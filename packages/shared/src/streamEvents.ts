@@ -1,0 +1,106 @@
+import { z } from 'zod';
+
+const streamErrorCodeSchema = z.enum([
+  'llm_error',
+  'llm_timeout',
+  'interrupted',
+  'invalid_request',
+  'not_found',
+  'unauthorized',
+  'internal',
+]);
+
+const deltaEventSchema = z.object({
+  type: z.literal('delta'),
+  text: z.string(),
+});
+
+const titleEventSchema = z.object({
+  type: z.literal('title'),
+  title: z.string().trim().min(1),
+});
+
+const doneEventSchema = z.object({
+  type: z.literal('done'),
+  messageId: z.uuid(),
+});
+
+const errorEventSchema = z.object({
+  type: z.literal('error'),
+  code: streamErrorCodeSchema,
+  message: z.string().min(1),
+});
+
+export const streamEventSchema = z.discriminatedUnion('type', [
+  deltaEventSchema,
+  titleEventSchema,
+  doneEventSchema,
+  errorEventSchema,
+]);
+
+export type StreamErrorCode = z.infer<typeof streamErrorCodeSchema>;
+export type StreamEvent = z.infer<typeof streamEventSchema>;
+
+const KNOWN_TYPES: ReadonlySet<unknown> = new Set(
+  streamEventSchema.options.map((option) => option.shape.type.value),
+);
+
+const DATA_FIELD = 'data:';
+
+/**
+ * Serialises one event as an SSE block, validating it first (unknown keys are stripped).
+ * The JSON `type` field is the source of truth; the `event:` line is informational.
+ * JSON.stringify never emits raw newlines, so the data stays on a single line.
+ */
+export function encodeStreamEvent(event: StreamEvent): string {
+  const parsed = streamEventSchema.parse(event);
+  return `event: ${parsed.type}\ndata: ${JSON.stringify(parsed)}\n\n`;
+}
+
+/**
+ * Parses one SSE block. Returns null when the block carries no data (keep-alive, comments)
+ * or an event type this version does not know. Throws on invalid JSON or an invalid payload
+ * of a known type.
+ */
+export function decodeStreamEvent(block: string): StreamEvent | null {
+  const dataLines = block
+    .split(/\r\n|\r|\n/)
+    .filter((line) => line.startsWith(DATA_FIELD))
+    .map((line) => line.slice(DATA_FIELD.length).replace(/^ /, ''));
+  if (dataLines.length === 0) {
+    return null;
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(dataLines.join('\n'));
+  } catch (cause) {
+    throw new Error('SSE data line is not valid JSON', { cause });
+  }
+  if (
+    typeof payload === 'object' &&
+    payload !== null &&
+    !Array.isArray(payload) &&
+    !KNOWN_TYPES.has((payload as { type?: unknown }).type)
+  ) {
+    return null;
+  }
+  return streamEventSchema.parse(payload);
+}
+
+/**
+ * Splits buffered SSE text into complete blocks and the unfinished tail.
+ * CRLF and CR are normalised to LF; a trailing CR is held back since it may be half of a CRLF.
+ */
+export function splitSseBlocks(buffer: string): { blocks: string[]; rest: string } {
+  const held = buffer.endsWith('\r') ? '\r' : '';
+  const text = buffer.slice(0, buffer.length - held.length).replace(/\r\n?/g, '\n');
+  const lastBreak = text.lastIndexOf('\n\n');
+  if (lastBreak === -1) {
+    return { blocks: [], rest: text + held };
+  }
+  const blocks = text
+    .slice(0, lastBreak)
+    .split('\n\n')
+    .filter((block) => block.trim() !== '');
+  return { blocks, rest: text.slice(lastBreak + 2) + held };
+}

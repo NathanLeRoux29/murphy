@@ -1,0 +1,10 @@
+pre-commit:
+  parallel: true
+  commands:
+    secrets:
+      run: pnpm exec secretlint --no-gitignore {staged_files}
+    format:
+      run: pnpm exec prettier --check --ignore-unknown {staged_files}
+    lint:
+      glob: '*.{ts,tsx,js,mjs,cjs}'
+      run: pnpm exec eslint --no-warn-ignored {staged_files}

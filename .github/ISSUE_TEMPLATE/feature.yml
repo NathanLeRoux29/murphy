@@ -1,0 +1,27 @@
+name: Fonctionnalité
+description: Une tâche issue d'un plan
+labels: ['feature']
+body:
+  - type: input
+    id: plan
+    attributes:
+      label: Plan et tâche
+      description: 'Ex. : Plan 2, tâche 5 (laisser vide pour une idée hors plan)'
+    validations:
+      required: false
+  - type: textarea
+    id: goal
+    attributes:
+      label: Objectif
+      description: Ce que cette tâche apporte, en une ou deux phrases.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Critères d'acceptation
+      description: Comportements vérifiables, chacun couvert par un test.
+      placeholder: |
+        - [ ]
+    validations:
+      required: true

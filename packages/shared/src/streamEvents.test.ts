@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import { ZodError } from 'zod';
+import {
+  decodeStreamEvent,
+  encodeStreamEvent,
+  splitSseBlocks,
+  type StreamEvent,
+} from './streamEvents';
+
+const MESSAGE_ID = '0b7e4c1e-6f1a-4c55-9a43-2f0f2d7f8a10';
+
+describe('encodeStreamEvent', () => {
+  it('encodes a delta event as an SSE block', () => {
+    expect(encodeStreamEvent({ type: 'delta', text: 'Salut' })).toBe(
+      'event: delta\ndata: {"type":"delta","text":"Salut"}\n\n',
+    );
+  });
+
+  it('keeps the block terminator unique when text contains blank lines', () => {
+    const block = encodeStreamEvent({ type: 'delta', text: 'a\n\nb\r\nc' });
+    expect(block.indexOf('\n\n')).toBe(block.length - 2);
+  });
+
+  it('rejects an invalid event', () => {
+    const invalid = { type: 'done', messageId: '42' } as StreamEvent;
+    expect(() => encodeStreamEvent(invalid)).toThrow(ZodError);
+  });
+
+  it('strips unknown keys', () => {
+    const event = { type: 'delta', text: 'x', extra: 1 } as StreamEvent;
+    expect(encodeStreamEvent(event)).toBe('event: delta\ndata: {"type":"delta","text":"x"}\n\n');
+  });
+});
+
+describe('decodeStreamEvent', () => {
+  const events: StreamEvent[] = [
+    { type: 'delta', text: 'Bonjour' },
+    { type: 'title', title: 'Idées de repas' },
+    { type: 'done', messageId: MESSAGE_ID },
+    { type: 'error', code: 'llm_timeout', message: 'Murphy ne répond pas.' },
+  ];
+
+  it.each(events)('round-trips %o', (event) => {
+    expect(decodeStreamEvent(encodeStreamEvent(event))).toEqual(event);
+  });
+
+  it('accepts an empty delta text', () => {
+    expect(decodeStreamEvent('data: {"type":"delta","text":""}\n\n')).toEqual({
+      type: 'delta',
+      text: '',
+    });
+  });
+
+  it('decodes CRLF blocks', () => {
+    expect(decodeStreamEvent('event: delta\r\ndata: {"type":"delta","text":"a"}\r\n\r\n')).toEqual({
+      type: 'delta',
+      text: 'a',
+    });
+  });
+
+  it('decodes CR-only blocks', () => {
+    expect(decodeStreamEvent('event: delta\rdata: {"type":"delta","text":"a"}\r\r')).toEqual({
+      type: 'delta',
+      text: 'a',
+    });
+  });
+
+  it('decodes a data line without a space after the colon', () => {
+    expect(decodeStreamEvent('data:{"type":"delta","text":"a"}\n\n')).toEqual({
+      type: 'delta',
+      text: 'a',
+    });
+  });
+
+  it('ignores a comment line before the data', () => {
+    expect(decodeStreamEvent(': hello\ndata: {"type":"delta","text":"a"}\n\n')).toEqual({
+      type: 'delta',
+      text: 'a',
+    });
+  });
+
+  it('joins multiple data lines with a newline', () => {
+    expect(decodeStreamEvent('data: {"type":"delta",\ndata: "text":"a"}\n\n')).toEqual({
+      type: 'delta',
+      text: 'a',
+    });
+  });
+
+  it('returns null for a comment-only block', () => {
+    expect(decodeStreamEvent(': ping\n\n')).toBeNull();
+  });
+
+  it('returns null for a block without a data line', () => {
+    expect(decodeStreamEvent('event: delta\n\n')).toBeNull();
+  });
+
+  it('returns null for an unknown event type', () => {
+    expect(decodeStreamEvent('data: {"type":"nope"}\n\n')).toBeNull();
+  });
+
+  it('throws on malformed JSON', () => {
+    expect(() => decodeStreamEvent('data: {oops\n\n')).toThrow('SSE data line is not valid JSON');
+  });
+
+  it('throws on a payload that is not an object with a known type', () => {
+    expect(() => decodeStreamEvent('data: 42\n\n')).toThrow(ZodError);
+  });
+
+  it('rejects an error event with an unknown code', () => {
+    expect(() =>
+      decodeStreamEvent('data: {"type":"error","code":"boom","message":"x"}\n\n'),
+    ).toThrow(ZodError);
+  });
+
+  it('rejects an error event with an empty message', () => {
+    expect(() =>
+      decodeStreamEvent('data: {"type":"error","code":"internal","message":""}\n\n'),
+    ).toThrow(ZodError);
+  });
+
+  it('rejects a done event whose messageId is not a uuid', () => {
+    expect(() => decodeStreamEvent('data: {"type":"done","messageId":"42"}\n\n')).toThrow(ZodError);
+  });
+
+  it('rejects an empty title', () => {
+    expect(() => decodeStreamEvent('data: {"type":"title","title":""}\n\n')).toThrow(ZodError);
+  });
+
+  it('rejects a whitespace-only title', () => {
+    expect(() => decodeStreamEvent('data: {"type":"title","title":"   "}\n\n')).toThrow(ZodError);
+  });
+});
+
+describe('splitSseBlocks', () => {
+  const events: StreamEvent[] = [
+    { type: 'delta', text: 'Bon' },
+    { type: 'delta', text: 'jour\n\nmonde' },
+    { type: 'done', messageId: MESSAGE_ID },
+  ];
+  const [first, second, third] = events as [StreamEvent, StreamEvent, StreamEvent];
+
+  function consume(stream: string, chunkSize: number): StreamEvent[] {
+    const decoded: StreamEvent[] = [];
+    let rest = '';
+    const drain = (): void => {
+      const result = splitSseBlocks(rest);
+      rest = result.rest;
+      for (const block of result.blocks) {
+        const event = decodeStreamEvent(block);
+        if (event !== null) decoded.push(event);
+      }
+    };
+    for (let i = 0; i < stream.length; i += chunkSize) {
+      rest += stream.slice(i, i + chunkSize);
+      drain();
+    }
+    return decoded;
+  }
+
+  const lfStream =
+    encodeStreamEvent(first) + ': ping\n\n' + encodeStreamEvent(second) + encodeStreamEvent(third);
+  const crlfStream = lfStream.replace(/\n/g, '\r\n');
+
+  it.each([
+    ['CRLF', crlfStream],
+    ['LF', lfStream],
+  ])('recovers all events from a %s stream for every chunk size', (_name, stream) => {
+    for (let size = 1; size <= stream.length; size++) {
+      expect(consume(stream, size), `chunk size ${String(size)}`).toEqual(events);
+    }
+  });
+
+  it('returns the buffer as rest when no block is complete', () => {
+    const buffer = 'event: delta\ndata: {"type"';
+    expect(splitSseBlocks(buffer)).toEqual({ blocks: [], rest: buffer });
+  });
+});

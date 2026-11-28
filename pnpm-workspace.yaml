@@ -1,0 +1,17 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+allowBuilds:
+  lefthook: false
+strictDepBuilds: true
+# Temporaire : le lockfile contient des paquets publiés il y a moins de 7 jours (fin nov. 2026).
+# Passer à 10080 (7 jours, aligné sur le cooldown Dependabot) à partir du 2026-12-04 — voir l'issue de suivi.
+# nosemgrep: package_managers.pnpm.pnpm-missing-minimum-release-age.pnpm-minimum-release-age
+minimumReleaseAge: 1440
+blockExoticSubdeps: true
+trustPolicy: no-downgrade
+catalog:
+  zod: ^4.6.7
+  typescript: ~6.0.3
+  vitest: ^5.1.2
+  '@vitest/coverage-v8': ^5.1.2

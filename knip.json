@@ -1,0 +1,8 @@
+{
+  "workspaces": {
+    ".": {},
+    "packages/shared": {
+      "project": ["src/**/*.ts"]
+    }
+  }
+}
