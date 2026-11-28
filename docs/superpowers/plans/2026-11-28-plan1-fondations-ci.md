@@ -1048,8 +1048,10 @@ Lancer : `pnpm secretlint && git log --all --format='%an <%ae>' | sort -u && git
 
 Si le `grep` trouve quelque chose dans d'anciens commits, on publie un historique propre **sans rien supprimer** :
 1. Garder l'historique actuel dans une branche locale de sauvegarde, jamais poussée : `git branch archive/historique-local`.
-2. Créer une branche orpheline qui contient l'arbre actuel, déjà propre, en un seul commit : `git switch --orphan publication && git add -A && git commit -m "chore: socle du projet Murphy (étape 1, plan 1)"`.
-3. Renommer les branches pour que `publication` devienne `main`, l'ancienne `main` restant sauvegardée : `git branch -m main archive/main-avant-publication && git branch -m publication main`.
+2. Créer un commit sans parent qui reprend **exactement l'arbre du dernier commit** : `NEW=$(git commit-tree "HEAD^{tree}" -m "chore: socle du projet Murphy (étape 1, plan 1)")`.
+3. Sauvegarder l'ancienne `main` et faire pointer `main` sur ce commit : `git branch archive/main-avant-publication && git branch -f main "$NEW"`. L'arbre étant identique, le dossier de travail ne change pas.
+
+> **Ne pas utiliser `git switch --orphan` suivi de `git add -A`.** `--orphan` retire du dossier les fichiers suivis, dont `.gitignore`, et `git add -A` indexe alors `node_modules`. C'est arrivé à l'exécution. Le commit fautif est conservé dans la branche locale `archive/publication-ratee`, qui ne doit jamais être poussée.
 
 Adresse e-mail des commits : configurer l'adresse `noreply` GitHub **dans ce dépôt uniquement**, pour ne pas publier l'adresse personnelle :
 
