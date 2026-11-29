@@ -1,9 +1,14 @@
 import { createMessageRequestSchema, type Message } from '@murphy/shared';
-import type { FastifyPluginCallback } from 'fastify';
+import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
-import { streamAssistantReply, type ActiveReplies, type ReplySettings } from '../stream/reply.js';
+import {
+  streamAssistantReply,
+  type ActiveReplies,
+  type PreviousReply,
+  type ReplySettings,
+} from '../stream/reply.js';
 import { openSseStream, type SseStream } from '../stream/sse.js';
 import { parseId, requireConversation } from './params.js';
 
@@ -14,42 +19,78 @@ interface MessageRoutesOptions {
   replySettings: ReplySettings;
 }
 
+/** The rows a reply works on, prepared under the conversation's lock. */
+interface ReplyRows {
+  userMessageId: string;
+  assistantMessageId: string;
+  /** Set when the reply regenerates an existing row. */
+  previous?: PreviousReply;
+}
+
+/** Saves the user message and its reply row: both or neither. */
+function appendExchange(db: Db, conversationId: string, content: string): ReplyRows {
+  return db.transaction(() => {
+    const user = db.messages.append({ conversationId, role: 'user', content, status: 'complete' });
+    return { userMessageId: user.id, assistantMessageId: appendReplyRow(db, conversationId).id };
+  });
+}
+
+/** Created before any text exists: a server stopped mid-reply leaves a coherent row. */
+function appendReplyRow(db: Db, conversationId: string): Message {
+  return db.messages.append({
+    conversationId,
+    role: 'assistant',
+    content: '',
+    status: 'interrupted',
+  });
+}
+
+/**
+ * The rows of a retry: the last reply when it did not complete, regenerated in
+ * place, or a new reply row when the server stopped between saving the user
+ * message and its reply. Anything else is a French 409.
+ */
+function retryRows(db: Db, conversationId: string): ReplyRows {
+  const last = db.messages.last(conversationId);
+  if (last?.role === 'user') {
+    return { userMessageId: last.id, assistantMessageId: appendReplyRow(db, conversationId).id };
+  }
+  const question = db.messages.list(conversationId).findLast((message) => message.role === 'user');
+  if (last === undefined || last.status === 'complete' || question === undefined) {
+    throw conflict('Rien à réessayer.');
+  }
+  return {
+    userMessageId: question.id,
+    assistantMessageId: last.id,
+    previous: { content: last.content, status: last.status },
+  };
+}
+
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app,
   { db, llm, activeReplies, replySettings },
   done,
 ) => {
-  app.post('/conversations/:id/messages', async (request, reply) => {
-    // Every refusal is a JSON error: the stream opens only once nothing can be refused.
-    const conversationId = parseId(request.params);
-    const body = createMessageRequestSchema.safeParse(request.body);
-    if (!body.success) {
-      throw invalidRequest('Le message doit contenir entre 1 et 20000 caractères.');
-    }
+  /**
+   * What sending and retrying share: the conversation must exist and be free,
+   * `prepareRows` runs under its lock, then the stream opens and the reply is
+   * generated. Every refusal is a JSON error: the stream opens only once nothing
+   * can be refused.
+   */
+  async function replyInConversation(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    conversationId: string,
+    prepareRows: () => ReplyRows,
+  ): Promise<void> {
     requireConversation(db, conversationId);
     const controller = activeReplies.start(conversationId);
     if (controller === undefined) throw conflict('Une réponse est déjà en cours.');
 
-    let userMessage: Message;
-    let assistantMessage: Message;
+    let rows: ReplyRows;
     let stream: SseStream;
     try {
-      // Both or neither: a user message is never saved without its reply row.
-      [userMessage, assistantMessage] = db.transaction((): [Message, Message] => [
-        db.messages.append({
-          conversationId,
-          role: 'user',
-          content: body.data.content,
-          status: 'complete',
-        }),
-        // Created before any text exists: a server stopped mid-reply leaves a coherent row.
-        db.messages.append({
-          conversationId,
-          role: 'assistant',
-          content: '',
-          status: 'interrupted',
-        }),
-      ]);
+      rows = prepareRows();
       stream = openSseStream(reply);
     } catch (error) {
       // Nothing else would release the lock: the reply has not started.
@@ -59,6 +100,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
 
     await streamAssistantReply({
       ...replySettings,
+      ...rows,
       db,
       llm,
       activeReplies,
@@ -66,9 +108,24 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
       stream,
       log: request.log,
       conversationId,
-      userMessageId: userMessage.id,
-      assistantMessageId: assistantMessage.id,
     });
+  }
+
+  app.post('/conversations/:id/messages', async (request, reply) => {
+    const conversationId = parseId(request.params);
+    const body = createMessageRequestSchema.safeParse(request.body);
+    if (!body.success) {
+      throw invalidRequest('Le message doit contenir entre 1 et 20000 caractères.');
+    }
+    await replyInConversation(request, reply, conversationId, () =>
+      appendExchange(db, conversationId, body.data.content),
+    );
+  });
+
+  // Without a body: whatever the client sends is ignored.
+  app.post('/conversations/:id/messages/retry', async (request, reply) => {
+    const conversationId = parseId(request.params);
+    await replyInConversation(request, reply, conversationId, () => retryRows(db, conversationId));
   });
 
   done();
