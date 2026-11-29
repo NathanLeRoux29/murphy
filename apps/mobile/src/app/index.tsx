@@ -2,27 +2,24 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { api } from '../api';
-import { failureMessage, failureOf } from '../api/errors';
+import { useConversationStore } from '../state/conversations';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 
 /**
  * Opens the most recent conversation, or creates one when there is none. `isLeft` tells whether
- * the screen was left meanwhile: nothing is done then.
+ * the screen was left meanwhile: nothing is done then. A refused access code opens Réglages
+ * through the conversation store, like any other call.
  */
 async function openMostRecent(isLeft: () => boolean, onError: (message: string) => void) {
-  try {
-    const conversations = await api.listConversations();
-    // The server lists the most recently updated conversation first.
-    const target = conversations[0] ?? (await api.createConversation());
-    if (!isLeft()) router.replace({ pathname: '/c/[id]', params: { id: target.id } });
-  } catch (caught) {
-    if (isLeft()) return;
-    const failure = failureOf(caught);
-    onError(failureMessage(failure));
-    if (failure.kind === 'unauthorized')
-      router.push({ pathname: '/settings', params: { error: 'unauthorized' } });
-  }
+  const store = useConversationStore.getState();
+  const listed = await store.refreshList();
+  // The list is sorted like the server's: the most recently updated conversation first.
+  const target = listed
+    ? (useConversationStore.getState().conversations[0] ?? (await store.create()))
+    : null;
+  if (isLeft()) return;
+  if (target === null) onError(useConversationStore.getState().error ?? '');
+  else router.replace({ pathname: '/c/[id]', params: { id: target.id } });
 }
 
 /**

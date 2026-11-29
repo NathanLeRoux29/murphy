@@ -1,12 +1,15 @@
 import { useFonts } from 'expo-font';
-import { Redirect, Stack, ThemeProvider, useSegments } from 'expo-router';
+import { Redirect, router, Stack, ThemeProvider, usePathname, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
+import { AppState } from 'react-native';
 
+import type { Settings } from '../api/client';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
+import { listenForeground, useConversationStore } from '../state/conversations';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
 
 // Appelés hors du composant, comme le recommande Expo : sinon l'écran de démarrage peut déjà être caché.
@@ -17,10 +20,50 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
   // Le fond natif est déjà noir (`backgroundColor` dans app.json) : rien d'autre à faire.
 });
 
+function refresh(): void {
+  void useConversationStore.getState().refresh();
+}
+
+/**
+ * Reads the conversation list once the settings are known and after each change of the settings;
+ * reads it again with the open conversation each time the app comes back to the foreground.
+ */
+function useRefresh(settings: Settings | null | undefined): void {
+  useEffect(() => {
+    if (settings != null) void useConversationStore.getState().refreshList();
+  }, [settings]);
+  useEffect(() => listenForeground(AppState, refresh), []);
+}
+
+/**
+ * Answers the failures of any call to the server (`reportFailure`): a refused access code opens
+ * Réglages, with « Code d'accès incorrect. »; a conversation deleted elsewhere leads back to the
+ * opening screen when it is the one on screen. Waits until the screens are `shown`: a failure that
+ * comes earlier is answered then.
+ */
+function useFailureRedirects(shown: boolean): void {
+  const redirect = useConversationStore((state) => state.redirect);
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (!shown || redirect === null) return;
+    useConversationStore.getState().clearRedirect();
+    if (redirect.kind === 'unauthorized') {
+      // Already on Réglages: they stay as they are, with what is being typed.
+      if (pathname !== '/settings') {
+        router.push({ pathname: '/settings', params: { error: 'unauthorized' } });
+      }
+    } else if (pathname === `/c/${redirect.conversationId}`) {
+      router.replace('/');
+    }
+  }, [shown, redirect, pathname]);
+}
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontMap);
-  const settingsLoaded = useSettingsStore((state) => state.settings !== undefined);
-  const settingsMissing = useSettingsStore((state) => state.settings === null);
+  const settings = useSettingsStore((state) => state.settings);
+  const settingsLoaded = settings !== undefined;
+  const settingsMissing = settings === null;
   const segments = useSegments();
   const loadSettings = useSettingsStore((state) => state.load);
   // Si la police ne se charge pas, l'appli s'affiche quand même avec la police du système.
@@ -34,6 +77,10 @@ export default function RootLayout() {
   useEffect(() => {
     if (ready) SplashScreen.hide();
   }, [ready]);
+
+  useRefresh(settings);
+  // The stack is rendered once ready, and with the settings: the redirect to Réglages comes first.
+  useFailureRedirects(ready && !settingsMissing);
 
   if (!ready) return null;
   // Premier lancement, ou réglages incomplets : toute route autre que les Réglages (accueil, lien

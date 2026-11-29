@@ -3,6 +3,7 @@ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testi
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
+import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
 import {
   CONVERSATION_ID,
@@ -46,15 +47,13 @@ beforeEach(() => {
   fetchMock.mockReset();
   // Comme au lancement de l'appli : aucune conversation ouverte (le store survit aux tests).
   useMessageStore.setState({ conversationId: null, loaded: false });
+  useConversationStore.setState({ conversations: [], loaded: false, error: null, redirect: null });
 });
 
 describe('ouverture de l’appli', () => {
   it('ouvre la conversation la plus récente', async () => {
-    const requests = server(() =>
-      json({
-        conversations: [conversation(CONVERSATION_ID), conversation(OTHER_CONVERSATION_ID)],
-      }),
-    );
+    const older = { ...conversation(OTHER_CONVERSATION_ID), updatedAt: '2026-11-29T09:00:00.000Z' };
+    const requests = server(() => json({ conversations: [conversation(CONVERSATION_ID), older] }));
 
     await renderRouter('./src/app');
 

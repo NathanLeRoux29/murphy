@@ -6,8 +6,10 @@ import * as SystemUI from 'expo-system-ui';
 import { useState } from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
+import { fetch as appFetch } from '../src/api/fetch';
 import { fontMap } from '../src/fonts';
 import { useSettingsStore } from '../src/settings/store';
+import { useConversationStore } from '../src/state/conversations';
 import { colors, fontFamily } from '../src/theme';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
@@ -182,6 +184,48 @@ describe('layout racine', () => {
         findHostProps(tree, 'RNSScreenContentWrapper')['style'] as StyleProp<ViewStyle>,
       ),
     ).toMatchObject({ backgroundColor: colors.background });
+  });
+
+  it('ouvre les Réglages pour un code refusé avant l’affichage des écrans, une fois affichés', async () => {
+    useConversationStore.setState({
+      conversations: [],
+      loaded: false,
+      error: null,
+      redirect: null,
+    });
+    jest
+      .mocked(appFetch)
+      .mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: 'unauthorized', message: "Code d'accès incorrect." } }),
+            { status: 401, headers: { 'content-type': 'application/json' } },
+          ),
+        ),
+      );
+    let finishLoading = (): void => {
+      throw new Error('useFonts n’a pas été appelé');
+    };
+    mockedUseFonts.mockImplementation(() => {
+      const [loaded, setLoaded] = useState(false);
+      finishLoading = () => {
+        setLoaded(true);
+      };
+      return [loaded, null];
+    });
+    await renderRouter('./src/app');
+    // La liste des conversations a été refusée pendant le chargement de la police.
+    expect(useConversationStore.getState().redirect).toEqual({ kind: 'unauthorized' });
+
+    await act(() => {
+      finishLoading();
+    });
+
+    expect(screen).toHavePathname('/settings');
+    expect(screen.getByText("Code d'accès incorrect.")).toBeOnTheScreen();
+    expect(useConversationStore.getState().redirect).toBeNull();
+    // Les autres tests gardent un serveur qui ne répond jamais.
+    jest.mocked(appFetch).mockImplementation(() => new Promise(() => undefined));
   });
 
   it('passe le fond de la vue racine en noir et les icônes de la barre d’état en clair', async () => {

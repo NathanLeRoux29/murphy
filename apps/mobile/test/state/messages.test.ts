@@ -40,6 +40,10 @@ interface Harness {
   requests: Request[];
   /** The SSE answers given so far, in order. */
   streams: FakeStream[];
+  /** Each title a stream brought, with its conversation. */
+  onTitle: jest.MockedFunction<NonNullable<MessageStoreDeps['onTitle']>>;
+  /** Each failure of a call to the server, with its conversation. */
+  onFailure: jest.MockedFunction<NonNullable<MessageStoreDeps['onFailure']>>;
 }
 
 const history = [message('user', 'Une recette de crêpes ?'), message('assistant', 'Voici…')];
@@ -48,10 +52,7 @@ const history = [message('user', 'Une recette de crêpes ?'), message('assistant
  * A store wired to a fake server. By default, the conversation holds `history`, and each send
  * opens a stream that the test feeds by hand. `handler` answers first; `undefined` falls back.
  */
-function setup(
-  handler?: (request: Request) => Response | Promise<Response> | undefined,
-  extra: Pick<MessageStoreDeps, 'onTitle'> = {},
-): Harness {
+function setup(handler?: (request: Request) => Response | Promise<Response> | undefined): Harness {
   const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
   const timers = manualTimers();
   const streams: FakeStream[] = [];
@@ -80,13 +81,16 @@ function setup(
     sleep: () => Promise.resolve(),
     timers,
   };
+  const onTitle: Harness['onTitle'] = jest.fn();
+  const onFailure: Harness['onFailure'] = jest.fn();
   const store = createMessageStore({
     api: createApiClient({ getSettings, fetch: fetchMock, timers }),
     stream,
     timers,
-    ...extra,
+    onTitle,
+    onFailure,
   });
-  return { store, timers, requests, streams };
+  return { store, timers, requests, streams, onTitle, onFailure };
 }
 
 /** The messages as shown, in order: role, text and status. */
@@ -120,7 +124,7 @@ function countRequests(harness: Harness, method: string, path: string): number {
 }
 
 describe('ouverture d’une conversation', () => {
-  it('charge les messages dans l’ordre du serveur, et le titre', async () => {
+  it('charge les messages dans l’ordre du serveur, sans lire la liste des conversations', async () => {
     const harness = setup();
 
     await openConversation(harness);
@@ -128,7 +132,9 @@ describe('ouverture d’une conversation', () => {
     const state = harness.store.getState();
     expect(state.conversationId).toBe(CONVERSATION_ID);
     expect(state.loaded).toBe(true);
-    expect(state.title).toBe('Recettes');
+    // Le titre appartient à la liste des conversations (state/conversations.ts).
+    expect(state).not.toHaveProperty('title');
+    expect(countRequests(harness, 'GET', '/conversations')).toBe(0);
     expect(state.keys).toEqual(history.map((m) => m.id));
     expect(shown(harness.store)).toEqual([
       ['user', 'Une recette de crêpes ?', 'complete'],
@@ -137,12 +143,11 @@ describe('ouverture d’une conversation', () => {
     expect(state.messages[history[0]?.id ?? '']).toMatchObject({ id: history[0]?.id });
   });
 
-  it('n’a pas de titre quand la conversation n’en a pas encore', async () => {
+  it('charge une conversation encore vide', async () => {
     const harness = setup();
 
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
 
-    expect(harness.store.getState().title).toBeNull();
     expect(harness.store.getState().keys).toEqual([]);
     expect(harness.store.getState().loaded).toBe(true);
   });
@@ -155,19 +160,21 @@ describe('ouverture d’une conversation', () => {
     const state = harness.store.getState();
     expect(state.loaded).toBe(false);
     expect(state.error).toBe('Murphy fait dodo : impossible de joindre le serveur.');
-    expect(state.redirect).toBeNull();
+    expect(harness.onFailure).toHaveBeenCalledWith({ kind: 'offline' }, CONVERSATION_ID);
   });
 
-  it('demande les Réglages quand le code d’accès est refusé', async () => {
+  it('signale le refus du code d’accès, avec la conversation, pour ouvrir les Réglages', async () => {
     const harness = setup(() => envelope(401, 'unauthorized', "Code d'accès incorrect."));
 
     await openConversation(harness);
 
-    expect(harness.store.getState().redirect).toBe('unauthorized');
+    expect(harness.onFailure).toHaveBeenCalledTimes(1);
+    expect(harness.onFailure).toHaveBeenCalledWith({ kind: 'unauthorized' }, CONVERSATION_ID);
     expect(harness.store.getState().error).toBe("Code d'accès incorrect.");
+    expect(harness.store.getState()).not.toHaveProperty('redirect');
   });
 
-  it('demande la liste des conversations quand la conversation n’existe plus', async () => {
+  it('signale une conversation qui n’existe plus, avec son identifiant', async () => {
     const harness = setup((request) =>
       request.path === MESSAGES_PATH
         ? envelope(404, 'not_found', 'Conversation introuvable.')
@@ -176,16 +183,7 @@ describe('ouverture d’une conversation', () => {
 
     await openConversation(harness);
 
-    expect(harness.store.getState().redirect).toBe('not_found');
-  });
-
-  it('« clearRedirect » oublie la redirection demandée', async () => {
-    const harness = setup(() => envelope(401, 'unauthorized', "Code d'accès incorrect."));
-    await openConversation(harness);
-
-    harness.store.getState().clearRedirect();
-
-    expect(harness.store.getState().redirect).toBeNull();
+    expect(harness.onFailure).toHaveBeenCalledWith({ kind: 'not_found' }, CONVERSATION_ID);
   });
 
   it('ignore la réponse d’une conversation quittée entre-temps', async () => {
@@ -208,7 +206,6 @@ describe('ouverture d’une conversation', () => {
 
     expect(harness.store.getState().conversationId).toBe(OTHER_CONVERSATION_ID);
     expect(harness.store.getState().keys).toEqual([]);
-    expect(harness.store.getState().title).toBeNull();
   });
 
   it('« reload » relit les messages de la conversation ouverte', async () => {
@@ -260,7 +257,8 @@ describe('ouverture d’une conversation', () => {
 
     expect(harness.store.getState().loaded).toBe(true);
     expect(harness.store.getState().error).toBeNull();
-    expect(harness.store.getState().title).toBe('Recettes');
+    expect(harness.store.getState().keys).toEqual(history.map((m) => m.id));
+    expect(countRequests(harness, 'GET', '/conversations')).toBe(0);
   });
 });
 
@@ -403,7 +401,7 @@ describe('envoi d’un message', () => {
     expect(stream.aborted()).toBe(false);
   });
 
-  it('applique le titre reçu après « done »', async () => {
+  it('transmet le titre reçu après « done », avec sa conversation', async () => {
     const harness = setup();
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
     const stream = await sendAndConnect(harness);
@@ -412,8 +410,9 @@ describe('envoi d’un message', () => {
     stream.close();
 
     await waitFor(() => {
-      expect(harness.store.getState().title).toBe('Gaufres');
+      expect(harness.onTitle).toHaveBeenCalledWith(OTHER_CONVERSATION_ID, 'Gaufres');
     });
+    expect(harness.onTitle).toHaveBeenCalledTimes(1);
     expect(harness.timers.pending()).toBe(0);
   });
 
@@ -431,7 +430,7 @@ describe('envoi d’un message', () => {
     first.close();
     second.push(start, delta('Deux.'));
     await waitFor(() => {
-      expect(harness.store.getState().title).toBe('Deux questions');
+      expect(harness.onTitle).toHaveBeenCalledWith(OTHER_CONVERSATION_ID, 'Deux questions');
     });
     await waitFor(() => {
       expect(harness.timers.pending()).toBeGreaterThan(0);
@@ -700,15 +699,15 @@ describe('fin d’une réponse', () => {
     );
     expect(harness.store.getState().keys).toHaveLength(history.length + 1);
     expect(harness.store.getState().replying).toBe(false);
-    expect(harness.store.getState().redirect).toBeNull();
+    expect(harness.onFailure).toHaveBeenCalledWith({ kind: 'offline' }, CONVERSATION_ID);
   });
 
   it.each([
     [401, 'unauthorized', "Code d'accès incorrect.", 'unauthorized'],
     [404, 'not_found', 'Conversation introuvable.', 'not_found'],
   ] as const)(
-    'échec %i avant le flux : demande la redirection « %s »',
-    async (status, code, text, redirect) => {
+    'échec %i avant le flux : signale « %s » avec la conversation',
+    async (status, code, text, kind) => {
       const harness = setup((request) =>
         request.method === 'POST' ? envelope(status, code, text) : undefined,
       );
@@ -717,7 +716,7 @@ describe('fin d’une réponse', () => {
       harness.store.getState().send('Et des gaufres ?');
 
       await waitFor(() => {
-        expect(harness.store.getState().redirect).toBe(redirect);
+        expect(harness.onFailure).toHaveBeenCalledWith({ kind }, CONVERSATION_ID);
       });
       expect(harness.store.getState().error).toBe(text);
       expect(shown(harness.store).at(-1)).toEqual(['user', 'Et des gaufres ?', 'unsent']);
@@ -746,7 +745,7 @@ describe('changement de conversation', () => {
     expect(state.conversationId).toBe(OTHER_CONVERSATION_ID);
     expect(state.keys).toEqual([]);
     expect(state.replying).toBe(false);
-    expect(state.title).toBeNull();
+    expect(harness.onTitle).not.toHaveBeenCalled();
   });
 
   it('rouvrir la même conversation pendant une réponse ne l’interrompt pas', async () => {
@@ -846,11 +845,11 @@ describe('changement de conversation', () => {
 
     expect(harness.store.getState().error).toBeNull();
     expect(harness.store.getState().loaded).toBe(true);
+    expect(harness.onFailure).not.toHaveBeenCalled();
   });
 
   it('transmet chaque titre avec sa conversation, même quittée entre-temps', async () => {
-    const onTitle = jest.fn();
-    const harness = setup(undefined, { onTitle });
+    const harness = setup();
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
     const stream = await sendAndConnect(harness);
     stream.push(start, delta('Oui.'), done);
@@ -862,12 +861,11 @@ describe('changement de conversation', () => {
     stream.push({ type: 'title', title: 'Ailleurs' });
 
     await waitFor(() => {
-      expect(onTitle).toHaveBeenCalledWith(OTHER_CONVERSATION_ID, 'Ailleurs');
+      expect(harness.onTitle).toHaveBeenCalledWith(OTHER_CONVERSATION_ID, 'Ailleurs');
     });
-    expect(harness.store.getState().title).toBe('Recettes');
   });
 
-  it('ignore le titre d’une conversation quittée pendant qu’il arrivait', async () => {
+  it('le titre d’une conversation quittée ne touche pas à la conversation ouverte', async () => {
     const harness = setup();
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
     const stream = await sendAndConnect(harness);
@@ -882,7 +880,12 @@ describe('changement de conversation', () => {
       setImmediate(resolve);
     });
 
-    expect(harness.store.getState().title).toBe('Recettes');
+    expect(harness.store.getState().conversationId).toBe(CONVERSATION_ID);
+    expect(shown(harness.store)).toEqual([
+      ['user', 'Une recette de crêpes ?', 'complete'],
+      ['assistant', 'Voici…', 'complete'],
+    ]);
+    expect(harness.store.getState().replying).toBe(false);
   });
 
   it('ignore une relecture qui revient après l’ouverture d’une autre conversation', async () => {
@@ -1576,7 +1579,7 @@ describe('reprise de la dernière réponse', () => {
     stream.push(done, { type: 'title', title: 'Crêpes' });
     stream.close();
     await waitFor(() => {
-      expect(harness.store.getState().title).toBe('Crêpes');
+      expect(harness.onTitle).toHaveBeenCalledWith(CONVERSATION_ID, 'Crêpes');
     });
     expect(shown(harness.store)).toEqual([
       ['user', 'Une recette de crêpes ?', 'complete'],
@@ -1716,7 +1719,31 @@ describe('reprise de la dernière réponse', () => {
     });
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'interrupted']);
     expect(harness.store.getState().replying).toBe(false);
+    expect(harness.onFailure).toHaveBeenCalledWith(
+      { kind: 'server', status: 409, code: 'conflict', message: 'Rien à réessayer.' },
+      CONVERSATION_ID,
+    );
   });
+
+  it.each([
+    [401, 'unauthorized', "Code d'accès incorrect."],
+    [404, 'not_found', 'Conversation introuvable.'],
+  ] as const)(
+    'refus %i avant le flux : signale « %s » avec la conversation',
+    async (status, kind, text) => {
+      const harness = setupRetry(undefined, (request) =>
+        request.method === 'POST' ? envelope(status, kind, text) : undefined,
+      );
+      await openConversation(harness);
+
+      expect(harness.store.getState().retry()).toBe(true);
+
+      await waitFor(() => {
+        expect(harness.onFailure).toHaveBeenCalledWith({ kind }, CONVERSATION_ID);
+      });
+      expect(harness.store.getState().error).toBe(text);
+    },
+  );
 
   it.each([
     [
