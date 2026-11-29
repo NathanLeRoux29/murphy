@@ -228,6 +228,11 @@ describe('startupFailureMessage', () => {
       message: "Le fichier de DB_PATH n'est pas une base SQLite valide.",
     },
     {
+      error: failure('SQLITE_CANTOPEN'),
+      message:
+        "La base ne peut pas être ouverte : vérifie que le dossier de DB_PATH existe et que l'utilisateur qui lance le serveur peut y écrire.",
+    },
+    {
       error: failure('ENOTFOUND', 'getaddrinfo'),
       message: "Adresse d'écoute invalide : vérifie HOST.",
     },
