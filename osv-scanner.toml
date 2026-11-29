@@ -1,0 +1,12 @@
+# Alertes ignorées temporairement. Chaque entrée : outillage de développement uniquement,
+# sans correctif compatible. Revoir à chaque échéance (au plus 90 jours) ou au prochain SDK Expo.
+
+[[IgnoredVulns]]
+id = "GHSA-3g3m-2fjr-6pw4"
+ignoreUntil = 2027-02-26
+reason = "glob 10 et 13, dépendance transitive de Jest (babel-plugin-istanbul, @jest/reporters, jest-config, jest-runtime) : outillage de test, jamais embarqué dans l'appli. Le correctif est la version majeure 14, que Jest 30 n'accepte pas. La faille ne touche qu'une annulation par AbortSignal, que Jest n'utilise pas sur des motifs venus de l'extérieur."
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-02-26
+reason = "minimatch 9 et 10, dépendance transitive de Jest (via glob) et de @expo/fingerprint : outillage de construction et de test, jamais embarqué dans l'appli. Le correctif est la version majeure 11, que ces paquets n'acceptent pas. Les motifs traités viennent de la configuration du dépôt, pas d'un attaquant."
