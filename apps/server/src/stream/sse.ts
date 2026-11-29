@@ -6,7 +6,7 @@ export interface SseStream {
   /** A comment line that keeps the connection alive; clients ignore it. */
   ping(): void;
   close(): void;
-  /** `callback` runs if the client leaves before the server ends the stream. */
+  /** `callback` runs if the client leaves before the server ends the stream; at once if it already left. */
   onClientClose(callback: () => void): void;
   /** True once the server ended the stream or the client left. */
   readonly closed: boolean;
@@ -27,19 +27,24 @@ const HEADERS = {
 export function openSseStream(reply: FastifyReply): SseStream {
   reply.hijack();
   const raw = reply.raw;
-  raw.writeHead(200, HEADERS);
-  // Without this, the client receives nothing until the first event is written.
-  raw.flushHeaders();
-  let closed = false;
+  // The client may have left while the request was being handled.
+  let clientGone = raw.destroyed;
+  let closed = clientGone;
   const clientCloseCallbacks: (() => void)[] = [];
-  // Never `request.raw`: it emits `close` as soon as the request body has been
-  // read, so on every POST. The response closes without having been ended only
-  // when the connection is lost.
-  raw.once('close', () => {
-    if (raw.writableEnded) return;
-    closed = true;
-    for (const callback of clientCloseCallbacks) callback();
-  });
+  if (!clientGone) {
+    raw.writeHead(200, HEADERS);
+    // Without this, the client receives nothing until the first event is written.
+    raw.flushHeaders();
+    // Never `request.raw`: it emits `close` as soon as the request body has been
+    // read, so on every POST. The response closes without having been ended only
+    // when the connection is lost.
+    raw.once('close', () => {
+      if (raw.writableEnded) return;
+      clientGone = true;
+      closed = true;
+      for (const callback of clientCloseCallbacks) callback();
+    });
+  }
 
   const write = (block: string): void => {
     if (!closed) raw.write(block);
@@ -58,7 +63,8 @@ export function openSseStream(reply: FastifyReply): SseStream {
       raw.end();
     },
     onClientClose(callback) {
-      clientCloseCallbacks.push(callback);
+      if (clientGone) callback();
+      else clientCloseCallbacks.push(callback);
     },
     get closed() {
       return closed;

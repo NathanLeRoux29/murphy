@@ -22,16 +22,19 @@ interface Opened {
 /**
  * A real server whose only route opens an SSE stream and hands it to the test.
  * `onClientClose` is registered in the handler itself, as a route does.
+ * `beforeOpen` delays the opening, to let something happen first.
  */
 async function serve(
   onClientClose: () => void = () => undefined,
+  beforeOpen: (response: ServerResponse) => Promise<unknown> = () => Promise.resolve(),
 ): Promise<{ url: string; opened: Promise<Opened> }> {
   const app = Fastify({ forceCloseConnections: true });
   let resolveOpened: (opened: Opened) => void;
   const opened = new Promise<Opened>((resolve) => {
     resolveOpened = resolve;
   });
-  app.post('/sse', (request, reply) => {
+  app.post('/sse', async (request, reply) => {
+    await beforeOpen(reply.raw);
     const stream = openSseStream(reply);
     stream.onClientClose(onClientClose);
     resolveOpened({ stream, request: request.raw, response: reply.raw });
@@ -137,5 +140,29 @@ describe('openSseStream', () => {
     stream.close();
     expect(write).not.toHaveBeenCalled();
     expect(raw.writableEnded).toBe(false);
+  });
+
+  it('reports at once a client that left before the stream opened', async () => {
+    const onClientClose = vi.fn();
+    const client = new AbortController();
+    let leave: () => void = () => undefined;
+    const { url, opened } = await serve(onClientClose, (raw) => {
+      const left = once(raw, 'close');
+      leave();
+      return left;
+    });
+    const requestReceived = new Promise<void>((resolve) => {
+      leave = resolve;
+    });
+    const response = fetch(url, { method: 'POST', signal: client.signal });
+    await requestReceived;
+    client.abort();
+    await expect(response).rejects.toThrow();
+
+    const { stream } = await opened;
+    expect(onClientClose).toHaveBeenCalledOnce();
+    expect(stream.closed).toBe(true);
+    stream.send(DELTA);
+    stream.close();
   });
 });
