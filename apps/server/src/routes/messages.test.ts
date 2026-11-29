@@ -1355,7 +1355,7 @@ describe('naming the conversation', () => {
   });
 
   it('logs neither the title nor the texts', async () => {
-    const { server, logs, ended } = await startRecordedServer();
+    const { server, logs, timers, ended } = await startRecordedServer();
     server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
     server.fake.enqueueJson({ kind: 'json', content: MODEL_TITLE });
     const { id } = server.db.conversations.create();
@@ -1368,5 +1368,6 @@ describe('naming the conversation', () => {
     expect(output).not.toContain('actuelle');
     expect(output).not.toContain('heure');
     expect(output).not.toContain('midi');
+    expectNoTimerLeft(timers);
   });
 });

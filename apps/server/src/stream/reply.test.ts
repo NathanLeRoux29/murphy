@@ -1133,6 +1133,7 @@ describe('streamAssistantReply, naming the conversation', () => {
     expect(llm.titleCalls).toEqual([]);
     expect(t.db.conversations.get(t.conversation.id)?.title).toBe(CONVERSATION_TITLE);
     expect(t.ended()).toMatchObject({ outcome: 'complete', titled: false });
+    t.expectAllReleased();
   });
 
   it.each([
@@ -1190,6 +1191,8 @@ describe('streamAssistantReply, naming the conversation', () => {
     expect(t.events.at(-1)).toEqual({ type: 'done', messageId: reply.id });
     expect(llm.titleCalls).toEqual([]);
     expect(t.db.conversations.get(t.conversation.id)?.title).toBeNull();
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: false });
+    t.expectAllReleased();
   });
 
   it.each([
@@ -1216,6 +1219,8 @@ describe('streamAssistantReply, naming the conversation', () => {
 
     expect(t.events.slice(-2)).toEqual([done(t), { type: 'title', title: MODEL_TITLE }]);
     expect(t.db.conversations.get(t.conversation.id)?.title).toBe(MODEL_TITLE);
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: true });
+    t.expectAllReleased();
   });
 
   it('runs a single title generation per conversation at a time', async () => {
@@ -1240,6 +1245,8 @@ describe('streamAssistantReply, naming the conversation', () => {
     title.resolve(MODEL_TITLE);
     await first;
     expect(t.events.at(-1)).toEqual({ type: 'title', title: MODEL_TITLE });
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: true });
+    t.expectAllReleased();
   });
 
   it.each([
@@ -1321,6 +1328,7 @@ describe('streamAssistantReply, naming the conversation', () => {
     expect(logged).not.toContain('Heure');
     expect(logged).not.toContain('heure');
     expect(logged).not.toContain('midi');
+    t.expectAllReleased();
   });
 });
 
