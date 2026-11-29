@@ -9,7 +9,7 @@ import type { LlmClient } from './llm/client.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
 import { messageRoutes } from './routes/messages.js';
-import { ActiveReplies } from './stream/reply.js';
+import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
@@ -74,9 +74,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   acceptEmptyJsonBody(app);
   await app.register(healthRoutes, { model: deps.config.llm.model });
   const activeReplies = new ActiveReplies();
-  // Each reply then ends its own stream and frees its lock.
+  // A reply frees its lock at `done`, before its title is generated: the titles have their own registry.
+  const titles = new TitleGenerations();
+  // Each reply then ends its own stream and frees its lock; an abandoned title is not saved.
   app.addHook('onClose', (_instance, done) => {
     activeReplies.abortAll();
+    void titles.abortAll();
     done();
   });
   await app.register(conversationRoutes, { db: deps.db, activeReplies });
@@ -84,9 +87,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     db: deps.db,
     llm: deps.llm,
     activeReplies,
+    titles,
     replySettings: {
       idleTimeoutMs: deps.config.llm.idleTimeoutMs,
       pingIntervalMs: options.pingIntervalMs,
+      titleTimeoutMs: options.titleTimeoutMs,
       timers: deps.timers ?? systemTimers,
     },
   });

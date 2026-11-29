@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type ChatMessage, type LlmChunk, type LlmClient } from '../llm/client.js';
+import { fallbackTitle } from '../llm/title.js';
 import {
   ActiveReplies,
   streamAssistantReply,
+  TitleGenerations,
   type PreviousReply,
   type ReplyContext,
 } from './reply.js';
@@ -98,6 +100,80 @@ describe('ActiveReplies', () => {
   });
 });
 
+/** A promise settled from outside. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('TitleGenerations', () => {
+  it('runs one generation at a time per conversation', async () => {
+    const titles = new TitleGenerations();
+    const first = deferred<string>();
+    const running = titles.run('a', () => first.promise);
+    expect(running).toBeInstanceOf(Promise);
+    const generate = vi.fn(() => Promise.resolve('autre'));
+    expect(titles.run('a', generate)).toBeUndefined();
+    expect(generate).not.toHaveBeenCalled();
+    // Another conversation is not blocked.
+    await expect(titles.run('b', generate)).resolves.toBe('autre');
+
+    first.resolve('titre');
+    await expect(running).resolves.toBe('titre');
+    await expect(titles.run('a', generate)).resolves.toBe('autre');
+  });
+
+  it('frees the conversation when a generation fails, even synchronously', async () => {
+    const titles = new TitleGenerations();
+    const failure = new Error('bug');
+    await expect(titles.run('a', () => Promise.reject(failure))).rejects.toBe(failure);
+    await expect(
+      titles.run('a', () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+    await expect(titles.run('a', () => Promise.resolve('ok'))).resolves.toBe('ok');
+  });
+
+  it('gives each generation its own signal, and aborts them all on shutdown', async () => {
+    const titles = new TitleGenerations();
+    const signals: AbortSignal[] = [];
+    const untilAborted = (signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<string>((_resolve, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            reject(new Error('aborted'));
+          },
+          { once: true },
+        );
+      });
+    };
+    const a = titles.run('a', untilAborted);
+    const b = titles.run('b', untilAborted);
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).not.toBe(signals[1]);
+    expect(signals.some((signal) => signal.aborted)).toBe(false);
+
+    // Resolves once every generation has settled, whatever its end: ready to be awaited on shutdown.
+    await expect(titles.abortAll()).resolves.toBeUndefined();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    await expect(a).rejects.toThrow('aborted');
+    await expect(b).rejects.toThrow('aborted');
+    await expect(titles.run('a', () => Promise.resolve('ok'))).resolves.toBe('ok');
+  });
+
+  it('resolves at once on shutdown when nothing runs', async () => {
+    await expect(new TitleGenerations().abortAll()).resolves.toBeUndefined();
+  });
+});
+
 interface FakeStream {
   stream: SseStream;
   events: StreamEvent[];
@@ -139,15 +215,27 @@ function fakeStream(): FakeStream {
   };
 }
 
+type CompleteInput = Parameters<LlmClient['complete']>[0];
+
 interface ScriptedLlm extends LlmClient {
   calls: { messages: ChatMessage[]; signal: AbortSignal }[];
+  /** The title requests. */
+  titleCalls: CompleteInput[];
 }
 
-/** Yields the chunks in order; an `Error` in the script is thrown at that point. */
-function scriptedLlm(script: (LlmChunk | Error)[]): ScriptedLlm {
+/**
+ * Yields the chunks in order; an `Error` in the script is thrown at that point.
+ * A title request answers with `complete`, an empty answer by default.
+ */
+function scriptedLlm(
+  script: (LlmChunk | Error)[],
+  complete: (input: CompleteInput) => Promise<string> = () => Promise.resolve(''),
+): ScriptedLlm {
   const calls: ScriptedLlm['calls'] = [];
+  const titleCalls: CompleteInput[] = [];
   return {
     calls,
+    titleCalls,
     async *streamChat(input) {
       calls.push(input);
       for (const step of script) {
@@ -156,7 +244,31 @@ function scriptedLlm(script: (LlmChunk | Error)[]): ScriptedLlm {
         yield step;
       }
     },
-    complete: () => Promise.resolve(''),
+    complete: (input) => {
+      titleCalls.push(input);
+      return complete(input);
+    },
+  };
+}
+
+/**
+ * A title request answered from outside, failing like the real client when its
+ * signal aborts.
+ */
+function pendingTitle() {
+  const answer = deferred<string>();
+  return {
+    ...answer,
+    complete: ({ signal }: CompleteInput) => {
+      signal.addEventListener(
+        'abort',
+        () => {
+          answer.reject(new LlmError('aborted'));
+        },
+        { once: true },
+      );
+      return answer.promise;
+    },
   };
 }
 
@@ -189,6 +301,8 @@ function text(value: string): LlmChunk {
 const ACTIVITY: LlmChunk = { type: 'activity' };
 const IDLE_TIMEOUT_MS = 100;
 const PING_INTERVAL_MS = 20;
+const TITLE_TIMEOUT_MS = 500;
+const CONVERSATION_TITLE = 'Déjà nommée';
 
 function streamError(code: StreamErrorCode, message: string): StreamEvent {
   return { type: 'error', code, message };
@@ -198,9 +312,24 @@ const LLM_ERROR = streamError('llm_error', 'Murphy a rencontré un problème. R�
 const LLM_TIMEOUT = streamError('llm_timeout', 'Murphy ne répond pas. Réessaie.');
 const INTERRUPTED = streamError('interrupted', 'La réponse a été interrompue.');
 
-async function setup(llm: LlmClient, timers: ManualTimers = manualTimers()) {
+interface SetupOptions {
+  timers?: ManualTimers;
+  /**
+   * The conversation has no title yet, so a complete reply to its first message
+   * names it. By default it already has one: the reply then asks for no title.
+   */
+  untitled?: boolean;
+}
+
+async function setup(
+  llm: LlmClient,
+  { timers = manualTimers(), untitled = false }: SetupOptions = {},
+) {
   const { db } = await buildTestApp();
-  const conversation = db.conversations.create();
+  const created = db.conversations.create();
+  const conversation = untitled
+    ? created
+    : (db.conversations.rename(created.id, CONVERSATION_TITLE) ?? created);
   const user = db.messages.append({
     conversationId: conversation.id,
     role: 'user',
@@ -214,6 +343,7 @@ async function setup(llm: LlmClient, timers: ManualTimers = manualTimers()) {
     status: 'interrupted',
   });
   const activeReplies = new ActiveReplies();
+  const titles = new TitleGenerations();
   const controller = activeReplies.start(conversation.id);
   if (controller === undefined) throw new Error('the lock must be free');
   const fake = fakeStream();
@@ -225,8 +355,10 @@ async function setup(llm: LlmClient, timers: ManualTimers = manualTimers()) {
     controller,
     stream: fake.stream,
     log,
+    titles,
     idleTimeoutMs: IDLE_TIMEOUT_MS,
     pingIntervalMs: PING_INTERVAL_MS,
+    titleTimeoutMs: TITLE_TIMEOUT_MS,
     timers,
     conversationId: conversation.id,
     userMessageId: user.id,
@@ -261,9 +393,12 @@ async function setup(llm: LlmClient, timers: ManualTimers = manualTimers()) {
     ...fake,
     db,
     conversation,
+    user,
     assistant,
     activeReplies,
+    titles,
     controller,
+    lockIsFree,
     timers,
     log,
     context,
@@ -299,8 +434,17 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     const fields = t.ended();
-    expect(Object.keys(fields).sort()).toEqual(['conversationId', 'durationMs', 'outcome']);
-    expect(fields).toMatchObject({ conversationId: t.conversation.id, outcome: 'complete' });
+    expect(Object.keys(fields).sort()).toEqual([
+      'conversationId',
+      'durationMs',
+      'outcome',
+      'titled',
+    ]);
+    expect(fields).toMatchObject({
+      conversationId: t.conversation.id,
+      outcome: 'complete',
+      titled: false,
+    });
     expect(fields['durationMs']).toBeTypeOf('number');
     expect(fields['durationMs']).toBeGreaterThanOrEqual(0);
     const logged = JSON.stringify(t.log.info.mock.calls);
@@ -413,7 +557,7 @@ describe('streamAssistantReply', () => {
         },
         complete: () => Promise.resolve(''),
       };
-      const t = await setup(llm, timers);
+      const t = await setup(llm, { timers });
       await streamAssistantReply(t.context);
 
       expect(t.events.at(-1)).toEqual({ type: 'done', messageId: t.assistant.id });
@@ -878,6 +1022,305 @@ describe('streamAssistantReply', () => {
       expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
       expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'error' });
     });
+  });
+});
+
+describe('streamAssistantReply, naming the conversation', () => {
+  const MODEL_TITLE = 'Heure actuelle';
+
+  function done(t: Setup): StreamEvent {
+    return { type: 'done', messageId: t.assistant.id };
+  }
+
+  /** Waits until `done` was sent, the title being generated. */
+  async function untilDone(t: Setup): Promise<void> {
+    await vi.waitFor(() => {
+      expect(t.events.at(-1)).toEqual(done(t));
+    });
+  }
+
+  it('names the conversation after the first complete reply: done, then title', async () => {
+    const llm = scriptedLlm([text('Midi.')], () => Promise.resolve(`« ${MODEL_TITLE} ».`));
+    const t = await setup(llm, { untitled: true });
+    await streamAssistantReply(t.context);
+
+    expect(t.events).toEqual([
+      t.start,
+      { type: 'delta', text: 'Midi.' },
+      done(t),
+      { type: 'title', title: MODEL_TITLE },
+    ]);
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBe(MODEL_TITLE);
+    expect(llm.titleCalls).toHaveLength(1);
+    expect(llm.titleCalls[0]?.prompt).toBe(QUESTION);
+    // Its own signal: never the reply's, which the client leaving aborts.
+    expect(llm.titleCalls[0]?.signal).not.toBe(t.controller.signal);
+    expect(llm.titleCalls[0]?.signal.aborted).toBe(false);
+    expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: true });
+    t.expectAllReleased();
+  });
+
+  it('frees the conversation as soon as done is sent, and keeps pinging while the title is generated', async () => {
+    const title = pendingTitle();
+    const t = await setup(scriptedLlm([text('Midi.')], title.complete), { untitled: true });
+    const finished = streamAssistantReply(t.context);
+    await untilDone(t);
+
+    expect(t.lockIsFree()).toBe(true);
+    expect(t.controller.signal.aborted).toBe(true);
+    expect(t.stream.closed).toBe(false);
+    expect(t.log.info).not.toHaveBeenCalled();
+    t.timers.advance(PING_INTERVAL_MS);
+    expect(t.pings()).toBe(1);
+
+    title.resolve(MODEL_TITLE);
+    await finished;
+    expect(t.events.at(-1)).toEqual({ type: 'title', title: MODEL_TITLE });
+    t.expectAllReleased();
+  });
+
+  it('still saves the title when the client leaves after done, and the reply stays complete', async () => {
+    const title = pendingTitle();
+    const llm = scriptedLlm([text('Midi.')], title.complete);
+    const t = await setup(llm, { untitled: true });
+    const finished = streamAssistantReply(t.context);
+    await untilDone(t);
+
+    t.clientLeaves();
+    expect(llm.titleCalls[0]?.signal.aborted).toBe(false);
+    title.resolve(MODEL_TITLE);
+    await finished;
+
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBe(MODEL_TITLE);
+    expect(t.events).toEqual([t.start, { type: 'delta', text: 'Midi.' }, done(t)]);
+    expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: true });
+    t.expectAllReleased();
+  });
+
+  it('falls back to the first message when the model gives no title in time', async () => {
+    const title = pendingTitle();
+    const t = await setup(scriptedLlm([text('Midi.')], title.complete), { untitled: true });
+    const finished = streamAssistantReply(t.context);
+    await untilDone(t);
+
+    t.timers.advance(TITLE_TIMEOUT_MS);
+    await finished;
+    expect(t.events.at(-1)).toEqual({ type: 'title', title: fallbackTitle(QUESTION) });
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBe(fallbackTitle(QUESTION));
+    t.expectAllReleased();
+  });
+
+  it('falls back to the first message when the model answers with reasoning only', async () => {
+    const t = await setup(
+      scriptedLlm([text('Midi.')], () => Promise.resolve('')),
+      {
+        untitled: true,
+      },
+    );
+    await streamAssistantReply(t.context);
+    expect(t.events.at(-1)).toEqual({ type: 'title', title: fallbackTitle(QUESTION) });
+    t.expectAllReleased();
+  });
+
+  it('asks for no title when the conversation already has one', async () => {
+    const llm = scriptedLlm([text('Midi.')]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(t.events.at(-1)).toEqual(done(t));
+    expect(llm.titleCalls).toEqual([]);
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBe(CONVERSATION_TITLE);
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: false });
+  });
+
+  it.each([
+    {
+      name: 'renamed',
+      change: (t: Setup) => {
+        t.db.conversations.rename(t.conversation.id, 'Mon titre');
+      },
+      title: 'Mon titre',
+    },
+    {
+      name: 'deleted',
+      change: (t: Setup) => {
+        t.db.conversations.remove(t.conversation.id);
+      },
+      title: undefined,
+    },
+  ])('sends no title when the conversation is $name meanwhile', async ({ change, title }) => {
+    const pending = pendingTitle();
+    const t = await setup(scriptedLlm([text('Midi.')], pending.complete), { untitled: true });
+    const finished = streamAssistantReply(t.context);
+    await untilDone(t);
+
+    change(t);
+    pending.resolve(MODEL_TITLE);
+    await finished;
+    expect(t.events.at(-1)).toEqual(done(t));
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBe(title);
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: false });
+    t.expectAllReleased();
+  });
+
+  it('asks for no title on the second exchange', async () => {
+    const llm = scriptedLlm([text('Oui.')]);
+    const t = await setup(llm, { untitled: true });
+    t.db.messages.update(t.assistant.id, { content: 'Midi.', status: 'complete' });
+    const second = t.db.messages.append({
+      conversationId: t.conversation.id,
+      role: 'user',
+      content: 'Tu es sûr ?',
+      status: 'complete',
+    });
+    const reply = t.db.messages.append({
+      conversationId: t.conversation.id,
+      role: 'assistant',
+      content: '',
+      status: 'interrupted',
+    });
+    await streamAssistantReply({
+      ...t.context,
+      userMessageId: second.id,
+      assistantMessageId: reply.id,
+    });
+
+    expect(t.events.at(-1)).toEqual({ type: 'done', messageId: reply.id });
+    expect(llm.titleCalls).toEqual([]);
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBeNull();
+  });
+
+  it.each([
+    { name: 'a model error', script: [new LlmError('http', 500)] },
+    { name: 'an interrupted reply', script: [text('Il est '), new LlmError('network')] },
+  ])('asks for no title after $name', async ({ script }) => {
+    const llm = scriptedLlm(script);
+    const t = await setup(llm, { untitled: true });
+    await streamAssistantReply(t.context);
+
+    expect(t.events.at(-1)?.type).toBe('error');
+    expect(llm.titleCalls).toEqual([]);
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBeNull();
+    expect(t.ended()).toMatchObject({ titled: false });
+    t.expectAllReleased();
+  });
+
+  it('names the conversation after a successful retry of its first exchange', async () => {
+    const llm = scriptedLlm([text('Midi.')], () => Promise.resolve(MODEL_TITLE));
+    const t = await setup(llm, { untitled: true });
+    const previous = { content: '', status: 'error' } as const;
+    t.db.messages.update(t.assistant.id, previous);
+    await streamAssistantReply({ ...t.context, previous });
+
+    expect(t.events.slice(-2)).toEqual([done(t), { type: 'title', title: MODEL_TITLE }]);
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBe(MODEL_TITLE);
+  });
+
+  it('runs a single title generation per conversation at a time', async () => {
+    const title = pendingTitle();
+    const llm = scriptedLlm([text('Midi.')], title.complete);
+    const t = await setup(llm, { untitled: true });
+    const first = streamAssistantReply(t.context);
+    await untilDone(t);
+
+    // Another reply to the same first message completes while the title is generated.
+    const controller = t.activeReplies.start(t.conversation.id);
+    if (controller === undefined) throw new Error('the lock must be free');
+    const other = fakeStream();
+    const log = { info: vi.fn(), error: vi.fn() };
+    await streamAssistantReply({ ...t.context, controller, stream: other.stream, log });
+
+    expect(other.events.at(-1)?.type).toBe('done');
+    expect(other.stream.closed).toBe(true);
+    expect(log.info.mock.calls[0]?.[0]).toMatchObject({ outcome: 'complete', titled: false });
+    expect(llm.titleCalls).toHaveLength(1);
+
+    title.resolve(MODEL_TITLE);
+    await first;
+    expect(t.events.at(-1)).toEqual({ type: 'title', title: MODEL_TITLE });
+  });
+
+  it.each([
+    {
+      name: 'the title cannot be saved',
+      breakIt: (t: Setup, failure: Error) =>
+        vi.spyOn(t.db.conversations, 'setTitleIfEmpty').mockImplementation(() => {
+          throw failure;
+        }),
+    },
+    {
+      name: 'the title event cannot be sent',
+      breakIt: (t: Setup, failure: Error) => {
+        const send = t.stream.send.bind(t.stream);
+        return vi.spyOn(t.stream, 'send').mockImplementation((event) => {
+          if (event.type === 'title') throw failure;
+          send(event);
+        });
+      },
+    },
+  ])('never sends an error nor changes the reply when $name, and logs it', async ({ breakIt }) => {
+    const t = await setup(
+      scriptedLlm([text('Midi.')], () => Promise.resolve(MODEL_TITLE)),
+      {
+        untitled: true,
+      },
+    );
+    const failure = new Error('disk full');
+    breakIt(t, failure);
+    const update = vi.spyOn(t.db.messages, 'update');
+    await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
+
+    expect(t.events).toEqual([t.start, { type: 'delta', text: 'Midi.' }, done(t)]);
+    expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
+    expect(update).toHaveBeenCalledOnce();
+    expect(t.log.info).not.toHaveBeenCalled();
+    expect(t.log.error).toHaveBeenCalledOnce();
+    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
+      err: failure,
+      outcome: 'complete',
+      titled: false,
+    });
+    t.expectAllReleased();
+  });
+
+  it('abandons the title on shutdown, without saving it', async () => {
+    const title = pendingTitle();
+    const llm = scriptedLlm([text('Midi.')], title.complete);
+    const t = await setup(llm, { untitled: true });
+    const finished = streamAssistantReply(t.context);
+    await untilDone(t);
+
+    // The lock is already free: only the title registry reaches the generation.
+    t.activeReplies.abortAll();
+    expect(llm.titleCalls[0]?.signal.aborted).toBe(false);
+    const stopped = t.titles.abortAll();
+    expect(llm.titleCalls[0]?.signal.aborted).toBe(true);
+    await stopped;
+    await finished;
+
+    expect(t.db.conversations.get(t.conversation.id)?.title).toBeNull();
+    expect(t.events.at(-1)).toEqual(done(t));
+    expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: false });
+    t.expectAllReleased();
+  });
+
+  it('logs neither the title nor any text', async () => {
+    const t = await setup(
+      scriptedLlm([text('Il est midi.')], () => Promise.resolve(MODEL_TITLE)),
+      {
+        untitled: true,
+      },
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.ended()).toMatchObject({ titled: true });
+    const logged = JSON.stringify([t.log.info.mock.calls, t.log.error.mock.calls]);
+    expect(logged).not.toContain('Heure');
+    expect(logged).not.toContain('heure');
+    expect(logged).not.toContain('midi');
   });
 });
 
