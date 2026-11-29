@@ -1,25 +1,27 @@
 import { ConfigError, loadConfig } from '../src/config.js';
-import {
-  formatSmokeReport,
-  probeConsecutiveUserMessages,
-  probeStreaming,
-  probeToolCalling,
-} from '../src/llm/probe.js';
+import { formatSmokeReport, runSmoke } from '../src/llm/probe.js';
 
-const TIMEOUT_MS = 120_000;
+const PROBE_TIMEOUT_MS = 40_000;
+
+// Never print an error object: it can carry the model URL, the request or the key.
+function fail(): void {
+  process.stderr.write('Erreur inattendue pendant le test.\n');
+  process.exitCode = 1;
+}
+
+process.on('unhandledRejection', fail);
+process.on('uncaughtException', fail);
 
 try {
   const { llm } = loadConfig(process.env);
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
-  const streaming = await probeStreaming(llm, signal);
-  const toolCalling = await probeToolCalling(llm, signal);
-  const consecutiveUsers = await probeConsecutiveUserMessages(llm, signal);
-  process.stdout.write(
-    `${formatSmokeReport({ streaming, toolCalling, consecutiveUsers }, llm.model)}\n`,
-  );
-  process.exitCode = streaming.ok ? 0 : 1;
+  const results = await runSmoke(llm, { timeoutMs: PROBE_TIMEOUT_MS });
+  process.stdout.write(`${formatSmokeReport(results, llm.model)}\n`);
+  process.exitCode = results.streaming.ok ? 0 : 1;
 } catch (error) {
-  if (!(error instanceof ConfigError)) throw error;
-  process.stderr.write(`${error.message}\n`);
-  process.exitCode = 1;
+  if (error instanceof ConfigError) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  } else {
+    fail();
+  }
 }
