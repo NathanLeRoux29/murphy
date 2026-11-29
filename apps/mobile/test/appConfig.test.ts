@@ -15,6 +15,14 @@ describe('app.json', () => {
     expect(expo.updates.enabled).toBe(false);
   });
 
+  it('affiche l’écran de démarrage et le fond de l’icône Android sur du noir', () => {
+    expect(expo.plugins).toContainEqual([
+      'expo-splash-screen',
+      expect.objectContaining({ backgroundColor: '#000000' }),
+    ]);
+    expect(expo.android.adaptiveIcon.backgroundColor).toBe('#000000');
+  });
+
   it('autorise le HTTP en clair sur Android via expo-build-properties', () => {
     expect(expo.plugins).toContainEqual([
       'expo-build-properties',
