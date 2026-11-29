@@ -1,0 +1,49 @@
+// Ce test écoute les rejets de promesse non gérés de Node.
+/// <reference types="node" />
+import { useFonts } from 'expo-font';
+import { renderRouter, screen } from 'expo-router/testing-library';
+import * as SplashScreen from 'expo-splash-screen';
+import * as SystemUI from 'expo-system-ui';
+
+jest.mock('expo-font', () => ({
+  ...jest.requireActual<object>('expo-font'),
+  useFonts: jest.fn(() => [true, null]),
+}));
+jest.mock('expo-splash-screen', () => ({
+  preventAutoHideAsync: jest.fn(() => Promise.reject(new Error('écran de démarrage absent'))),
+  hide: jest.fn(),
+}));
+jest.mock('expo-system-ui', () => ({
+  setBackgroundColorAsync: jest.fn(() => Promise.reject(new Error('fond indisponible'))),
+}));
+
+describe('layout racine, quand les appels de démarrage échouent', () => {
+  const unhandled: unknown[] = [];
+  const recordUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+
+  beforeAll(() => {
+    process.on('unhandledRejection', recordUnhandled);
+  });
+
+  afterAll(() => {
+    process.off('unhandledRejection', recordUnhandled);
+  });
+
+  it('rend quand même l’appli, sans rejet de promesse non géré', async () => {
+    await renderRouter('./src/app');
+    // Laisse Node signaler les rejets non gérés, émis après la file des microtâches. renderRouter
+    // active les fausses minuteries : on revient aux vraies pour ce seul tour de boucle, sans attente.
+    jest.useRealTimers();
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+
+    expect(jest.mocked(useFonts)).toHaveBeenCalled();
+    expect(SplashScreen.preventAutoHideAsync).toHaveBeenCalled();
+    expect(SystemUI.setBackgroundColorAsync).toHaveBeenCalled();
+    expect(screen.getByText('Murphy')).toBeOnTheScreen();
+    expect(unhandled).toEqual([]);
+  });
+});
