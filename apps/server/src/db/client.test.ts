@@ -1,0 +1,120 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { conversationSchema, messageSchema } from '@murphy/shared';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createDb } from './client';
+
+const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
+
+function makeIds() {
+  let counter = 0;
+  return () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`;
+}
+
+describe('createDb', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-db-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('enforces role, status, uniqueness of (conversation_id, seq) and foreign keys', () => {
+    const file = path.join(dir, 'raw.sqlite');
+    const db = createDb(file, { migrationsFolder, now: () => 1_000, newId: makeIds() });
+    const { id } = db.conversations.create();
+    db.close();
+    const raw = new Database(file);
+    const insert = (mid: string, role: string, status: string, seq: number) =>
+      raw
+        .prepare(
+          "INSERT INTO messages (id, conversation_id, role, content, status, created_at, seq) VALUES (?, ?, ?, '', ?, 0, ?)",
+        )
+        .run(mid, id, role, status, seq);
+    expect(() => insert('m1', 'system', 'complete', 1)).toThrow(/CHECK/);
+    expect(() => insert('m2', 'user', 'weird', 2)).toThrow(/CHECK/);
+    expect(() => insert('m3', 'user', 'complete', 3)).not.toThrow();
+    expect(() => insert('m4', 'user', 'complete', 3)).toThrow(/conversation_id.*seq/);
+    raw.close();
+  });
+
+  it('uses WAL journaling on a file database', () => {
+    const file = path.join(dir, 'wal.sqlite');
+    createDb(file, { migrationsFolder }).close();
+    const raw = new Database(file);
+    expect(raw.pragma('journal_mode', { simple: true })).toBe('wal');
+    raw.close();
+  });
+
+  it('keeps data after close and reopen, and creates the parent folder', () => {
+    const file = path.join(dir, 'nested', 'murphy.sqlite');
+    const first = createDb(file, { migrationsFolder, now: () => 1_000, newId: makeIds() });
+    const conversation = first.conversations.create();
+    first.messages.append({
+      conversationId: conversation.id,
+      role: 'user',
+      content: 'persisted',
+      status: 'complete',
+    });
+    first.close();
+    const second = createDb(file, { migrationsFolder, now: () => 1_000, newId: makeIds() });
+    expect(second.conversations.get(conversation.id)).toEqual(conversation);
+    expect(second.messages.list(conversation.id).map((m) => m.content)).toEqual(['persisted']);
+    second.close();
+  });
+
+  it('applies migrations twice in a row without error', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    createDb(file, { migrationsFolder }).close();
+    expect(() => {
+      createDb(file, { migrationsFolder }).close();
+    }).not.toThrow();
+  });
+
+  it('uses random UUIDs and the real clock by default, and close is idempotent', () => {
+    const before = Date.now();
+    const db = createDb(':memory:', { migrationsFolder });
+    const conversation = conversationSchema.parse(db.conversations.create());
+    const message = messageSchema.parse(
+      db.messages.append({
+        conversationId: conversation.id,
+        role: 'user',
+        content: 'x',
+        status: 'complete',
+      }),
+    );
+    expect(conversation.id).not.toBe(message.id);
+    const created = Date.parse(conversation.createdAt);
+    expect(created).toBeGreaterThanOrEqual(before);
+    expect(created).toBeLessThan(before + 5_000);
+    db.close();
+    expect(() => {
+      db.close();
+    }).not.toThrow();
+  });
+
+  it('fails with a French error naming the folder when migrations are wrong, and closes the handle', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    const wrong = path.join(dir, 'no-such-migrations');
+    expect(() => createDb(file, { migrationsFolder: wrong })).toThrow(
+      `Migrations introuvables ou invalides dans ${wrong}`,
+    );
+    // the handle is closed: an exclusive-locking connection can be opened and the file is usable
+    const raw = new Database(file);
+    expect(() => raw.pragma('locking_mode = exclusive')).not.toThrow();
+    raw.close();
+  });
+
+  it.skipIf(process.platform === 'win32')('restricts permissions of the folder and file', () => {
+    const folder = path.join(dir, 'private');
+    const file = path.join(folder, 'murphy.sqlite');
+    createDb(file, { migrationsFolder }).close();
+    expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  });
+});
