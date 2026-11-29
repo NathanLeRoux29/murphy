@@ -39,7 +39,7 @@ function ignore(): void {
 }
 
 /** Options shared by every call: one attempt, no telemetry, no SDK output. */
-const QUIET = {
+export const QUIET = {
   maxRetries: 0,
   telemetry: { isEnabled: false },
   onWarning: ignore,
@@ -62,14 +62,18 @@ function toLlmError(error: unknown, signal: AbortSignal): LlmError {
 const fetchWithoutRedirect: typeof fetch = (input, init) =>
   fetch(input, { ...init, redirect: 'error' });
 
-export function createLlmClient(config: Config['llm']): LlmClient {
+export function createChatModel(config: Config['llm']) {
   const provider = createOpenAICompatible({
     name: 'llm',
     baseURL: config.baseUrl,
     apiKey: config.apiKey,
     fetch: fetchWithoutRedirect,
   });
-  const model = provider(config.model);
+  return provider(config.model);
+}
+
+export function createLlmClient(config: Config['llm']): LlmClient {
+  const model = createChatModel(config);
 
   return {
     async *streamChat({ messages, signal }) {
