@@ -46,7 +46,8 @@ COPY --from=build /out/drizzle ./drizzle
 RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 VOLUME /data
 
-USER node
+# L'utilisateur `node` de l'image de base, en numérique : vérifiable par l'hôte (runAsNonRoot…).
+USER 1000:1000
 EXPOSE 3000
 
 # Le code d'accès est lu dans l'environnement du conteneur au moment du contrôle : il n'est jamais écrit dans l'image.
