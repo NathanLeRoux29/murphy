@@ -1,7 +1,8 @@
 import { apiErrorSchema } from '@murphy/shared';
 import { connect, type AddressInfo } from 'node:net';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildTestApp } from '../test/helpers.js';
+import { LlmError, type LlmClient } from './llm/client.js';
 
 describe('buildApp wiring', () => {
   it('answers 429 on the 4th bad-code request with rateLimitMax 3', async () => {
@@ -110,6 +111,44 @@ describe('buildApp wiring', () => {
     });
     expect(raw).toContain('400 Bad Request');
     expect(raw).toContain('"message":"Requête invalide."');
+  });
+
+  it('aborts the replies in progress when it closes, before the connections drop', async () => {
+    let modelSignal: AbortSignal | undefined;
+    const llm: LlmClient = {
+      // eslint-disable-next-line require-yield
+      async *streamChat({ signal }) {
+        modelSignal = signal;
+        await new Promise<void>((resolve) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        throw new LlmError('aborted');
+      },
+      complete: () => Promise.resolve(''),
+    };
+    const { app, db, authHeaders } = await buildTestApp({ llm });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as AddressInfo;
+    const { id } = db.conversations.create();
+    const response = await fetch(`http://127.0.0.1:${String(port)}/conversations/${id}/messages`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'Bonjour' }),
+    });
+    expect(response.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(modelSignal).toBeDefined();
+    });
+
+    await app.close();
+    // Already aborted: the closed connections are only noticed later.
+    expect(modelSignal?.aborted).toBe(true);
   });
 
   it('accepts the largest timer delay', async () => {

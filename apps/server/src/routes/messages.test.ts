@@ -1,0 +1,429 @@
+import { apiErrorSchema, encodeStreamEvent, type Message, type StreamEvent } from '@murphy/shared';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  readRawSse,
+  readSse,
+  sseEvents,
+  startTestServer,
+  TEST_TOKEN,
+  type TestServer,
+} from '../../test/helpers.js';
+
+const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
+const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
+const QUESTION = 'Quelle heure est-il ?';
+const JSON_TYPE = 'application/json; charset=utf-8';
+
+function post(server: TestServer, conversationId: string, init: RequestInit = {}) {
+  return fetch(`${server.url}/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    headers: { ...server.authHeaders, 'content-type': 'application/json' },
+    ...init,
+  });
+}
+
+function send(server: TestServer, conversationId: string, content: string, signal?: AbortSignal) {
+  return post(server, conversationId, {
+    body: JSON.stringify({ content }),
+    ...(signal === undefined ? {} : { signal }),
+  });
+}
+
+async function expectError(
+  response: Response,
+  status: number,
+  code: string,
+  message: string,
+): Promise<void> {
+  expect(response.status).toBe(status);
+  expect(response.headers.get('content-type')).toBe(JSON_TYPE);
+  expect(apiErrorSchema.parse(await response.json()).error).toEqual({ code, message });
+}
+
+function deltaText(events: StreamEvent[]): string {
+  return events.map((event) => (event.type === 'delta' ? event.text : '')).join('');
+}
+
+interface LogEntry {
+  level: number;
+  msg?: string;
+  [field: string]: unknown;
+}
+
+/** Captures the app's log; `streamEnds` are the lines written when a stream finishes. */
+function captureLogs() {
+  const lines: string[] = [];
+  const entries = () => lines.map((line) => JSON.parse(line) as LogEntry);
+  return {
+    lines,
+    overrides: {
+      logLevel: 'info',
+      loggerStream: { write: (line: string) => void lines.push(line) },
+    } as const,
+    errors: () => entries().filter((entry) => entry.level >= 50),
+    streamEnds: () => entries().filter((entry) => entry.msg === 'reply stream ended'),
+  };
+}
+
+describe('POST /conversations/:id/messages', () => {
+  it('answers 200 as an SSE stream while the model has sent nothing', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+
+    const response = await send(server, id, QUESTION);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    expect(response.headers.get('cache-control')).toBe('no-cache, no-transform');
+    expect((await sseEvents(response).next()).value).toMatchObject({ type: 'start' });
+
+    await vi.waitFor(() => {
+      expect(server.fake.requests).toHaveLength(1);
+    });
+    expect(server.fake.requests[0]?.aborted).toBe(false);
+    expect(server.db.messages.list(id)).toMatchObject([
+      { role: 'user', content: QUESTION, status: 'complete' },
+      { role: 'assistant', content: '', status: 'interrupted' },
+    ]);
+  });
+
+  it('streams start, the deltas, then done, and the deltas make the full text', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi', '.'] });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.map((event) => event.type)).toEqual(['start', 'delta', 'delta', 'delta', 'done']);
+    expect(deltaText(events)).toBe('Il est midi.');
+  });
+
+  it('identifies the saved user and assistant messages in start and done', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, `  ${QUESTION}  `));
+    const [user, assistant] = server.db.messages.list(id);
+    expect(server.db.messages.list(id)).toHaveLength(2);
+    expect(user).toMatchObject({ role: 'user', content: QUESTION, status: 'complete' });
+    expect(assistant).toMatchObject({ role: 'assistant', content: 'Midi.', status: 'complete' });
+    expect(events[0]).toEqual({
+      type: 'start',
+      userMessageId: user?.id,
+      assistantMessageId: assistant?.id,
+    });
+    expect(events.at(-1)).toEqual({ type: 'done', messageId: assistant?.id });
+  });
+
+  it('writes each event as an SSE block', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
+    const { id } = server.db.conversations.create();
+
+    const raw = await readRawSse(await send(server, id, QUESTION));
+    const [user, assistant] = server.db.messages.list(id) as [Message, Message];
+    const expected: StreamEvent[] = [
+      { type: 'start', userMessageId: user.id, assistantMessageId: assistant.id },
+      { type: 'delta', text: 'Il est ' },
+      { type: 'delta', text: 'midi.' },
+      { type: 'done', messageId: assistant.id },
+    ];
+    expect(raw).toBe(expected.map(encodeStreamEvent).join(''));
+  });
+
+  it('keeps the assistant row interrupted during the stream, complete afterwards', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
+    const { id } = server.db.conversations.create();
+    // The state of the conversation at the last moment of the stream: just before the final update.
+    let during: Message[] | undefined;
+    const update = server.db.messages.update.bind(server.db.messages);
+    vi.spyOn(server.db.messages, 'update').mockImplementation((messageId, patch) => {
+      during ??= server.db.messages.list(id);
+      return update(messageId, patch);
+    });
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.at(-1)?.type).toBe('done');
+    expect(during).toMatchObject([
+      { role: 'user', content: QUESTION, status: 'complete' },
+      { role: 'assistant', content: '', status: 'interrupted' },
+    ]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({
+      id: during?.[1]?.id,
+      content: 'Il est midi.',
+      status: 'complete',
+    });
+  });
+
+  it('sends the whole history on the second exchange, without the empty reply', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream(
+      { kind: 'stream', chunks: ['Midi.'] },
+      { kind: 'stream', chunks: ['Oui.'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    await readSse(await send(server, id, QUESTION));
+    const second = await readSse(await send(server, id, 'Tu es sûr ?'));
+    expect(deltaText(second)).toBe('Oui.');
+
+    expect(server.fake.requests).toHaveLength(2);
+    const sent = (request: number) =>
+      (server.fake.requests[request]?.body as { messages: { role: string }[] }).messages.filter(
+        (message) => message.role !== 'system',
+      );
+    expect(sent(0)).toEqual([{ role: 'user', content: QUESTION }]);
+    expect(sent(1)).toEqual([
+      { role: 'user', content: QUESTION },
+      { role: 'assistant', content: 'Midi.' },
+      { role: 'user', content: 'Tu es sûr ?' },
+    ]);
+  });
+
+  it('accepts a message of exactly 20000 characters', async () => {
+    const server = await startTestServer();
+    const { id } = server.db.conversations.create();
+    const events = await readSse(await send(server, id, 'a'.repeat(20_000)));
+    expect(events.at(-1)?.type).toBe('done');
+  });
+
+  it.each([
+    { name: 'no body', body: undefined },
+    { name: 'no content', body: '{}' },
+    { name: 'an empty content', body: JSON.stringify({ content: '' }) },
+    { name: 'a blank content', body: JSON.stringify({ content: ' \n\t ' }) },
+    { name: 'a content that is not text', body: JSON.stringify({ content: 42 }) },
+    {
+      name: 'a content of 20001 characters',
+      body: JSON.stringify({ content: 'a'.repeat(20_001) }),
+    },
+    { name: 'a body that is not an object', body: '"Bonjour"' },
+  ])(
+    'answers 400 in JSON to $name, saves nothing and does not call the model',
+    async ({ body }) => {
+      const server = await startTestServer();
+      const { id } = server.db.conversations.create();
+
+      const response = await post(server, id, body === undefined ? {} : { body });
+      await expectError(response, 400, 'invalid_request', INVALID_MESSAGE);
+      expect(server.db.messages.list(id)).toEqual([]);
+      expect(server.fake.requests).toEqual([]);
+    },
+  );
+
+  it('answers 400 to an invalid conversation id, before looking at the body', async () => {
+    const server = await startTestServer();
+    const response = await post(server, 'not-an-id', { body: '{}' });
+    await expectError(response, 400, 'invalid_request', 'Identifiant de conversation invalide.');
+  });
+
+  it('answers 404 in JSON to an unknown conversation', async () => {
+    const server = await startTestServer();
+    const response = await send(server, UNKNOWN_ID, QUESTION);
+    await expectError(response, 404, 'not_found', 'Conversation introuvable.');
+    expect(server.fake.requests).toEqual([]);
+  });
+
+  it('checks the body before the conversation', async () => {
+    const server = await startTestServer();
+    const response = await post(server, UNKNOWN_ID, { body: '{}' });
+    await expectError(response, 400, 'invalid_request', INVALID_MESSAGE);
+  });
+
+  it('answers 401 without the access code', async () => {
+    const server = await startTestServer();
+    const { id } = server.db.conversations.create();
+    const response = await post(server, id, {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: QUESTION }),
+    });
+    await expectError(response, 401, 'unauthorized', "Code d'accès incorrect.");
+    expect(server.db.messages.list(id)).toEqual([]);
+    expect(server.fake.requests).toEqual([]);
+  });
+
+  it('refuses a second message during a reply (409), then accepts one again', async () => {
+    const logs = captureLogs();
+    const server = await startTestServer(logs.overrides);
+    server.fake.enqueueStream(
+      { kind: 'stall', chunks: ['Il est '] },
+      { kind: 'stream', chunks: ['Midi.'] },
+      { kind: 'stream', chunks: ['Oui.'] },
+    );
+    const { id } = server.db.conversations.create();
+    const other = server.db.conversations.create();
+    const client = new AbortController();
+    const first = await send(server, id, QUESTION, client.signal);
+    await sseEvents(first).next();
+
+    await expectError(
+      await send(server, id, 'Et maintenant ?'),
+      409,
+      'conflict',
+      'Une réponse est déjà en cours.',
+    );
+    expect(server.db.messages.list(id)).toHaveLength(2);
+    // An invalid message is still a 400, and another conversation is not locked.
+    await expectError(
+      await post(server, id, { body: '{}' }),
+      400,
+      'invalid_request',
+      INVALID_MESSAGE,
+    );
+    expect(deltaText(await readSse(await send(server, other.id, QUESTION)))).toBe('Midi.');
+
+    client.abort();
+    await vi.waitFor(() => {
+      expect(logs.streamEnds().filter((entry) => entry['conversationId'] === id)).toHaveLength(1);
+    });
+    const third = await readSse(await send(server, id, 'Et maintenant ?'));
+    expect(third.at(-1)?.type).toBe('done');
+    expect(deltaText(third)).toBe('Oui.');
+  });
+
+  it('aborts the model call and keeps the text received when the client leaves', async () => {
+    const logs = captureLogs();
+    const server = await startTestServer(logs.overrides);
+    server.fake.enqueueStream({ kind: 'stall', chunks: ['Il est ', 'mi'] });
+    const { id } = server.db.conversations.create();
+    const client = new AbortController();
+    const events = sseEvents(await send(server, id, QUESTION, client.signal));
+    await events.next();
+    await events.next();
+    await events.next();
+
+    client.abort();
+    await vi.waitFor(() => {
+      expect(server.fake.requests[0]?.aborted).toBe(true);
+    });
+    await vi.waitFor(() => {
+      expect(logs.streamEnds()).toHaveLength(1);
+    });
+    expect(logs.streamEnds()[0]).toMatchObject({ conversationId: id, outcome: 'interrupted' });
+    expect(server.db.messages.list(id)[1]).toMatchObject({
+      content: 'Il est mi',
+      status: 'interrupted',
+    });
+    expect(logs.errors()).toEqual([]);
+  });
+
+  it('closes the stream and frees the conversation when the model fails', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream(
+      { kind: 'error', status: 500 },
+      { kind: 'stream', chunks: ['Midi.'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.map((event) => event.type)).toEqual(['start', 'error']);
+    expect(events[1]).toEqual({
+      type: 'error',
+      code: 'internal',
+      message: 'Erreur interne du serveur.',
+    });
+    expect(server.db.messages.list(id)).toMatchObject([
+      { role: 'user', content: QUESTION, status: 'complete' },
+      { role: 'assistant', content: '', status: 'interrupted' },
+    ]);
+
+    const again = await readSse(await send(server, id, QUESTION));
+    expect(again.at(-1)?.type).toBe('done');
+  });
+
+  it('answers 500 in JSON and frees the conversation when the message cannot be saved', async () => {
+    const server = await startTestServer();
+    const { id } = server.db.conversations.create();
+    vi.spyOn(server.db.messages, 'append').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+
+    const failed = await send(server, id, QUESTION);
+    await expectError(failed, 500, 'internal', 'Erreur interne du serveur.');
+    expect(server.fake.requests).toEqual([]);
+
+    const again = await readSse(await send(server, id, QUESTION));
+    expect(again.at(-1)?.type).toBe('done');
+  });
+
+  it('aborts the reply when its conversation is deleted, without logging an error', async () => {
+    const logs = captureLogs();
+    const server = await startTestServer(logs.overrides);
+    server.fake.enqueueStream({ kind: 'stall', chunks: ['Il est '] });
+    const { id } = server.db.conversations.create();
+    const events = sseEvents(await send(server, id, QUESTION));
+    await events.next();
+    expect((await events.next()).value).toEqual({ type: 'delta', text: 'Il est ' });
+
+    const deleted = await fetch(`${server.url}/conversations/${id}`, {
+      method: 'DELETE',
+      headers: server.authHeaders,
+    });
+    expect(deleted.status).toBe(204);
+    await vi.waitFor(() => {
+      expect(server.fake.requests[0]?.aborted).toBe(true);
+    });
+    // The stream ends cleanly, without another event.
+    expect((await events.next()).done).toBe(true);
+    await vi.waitFor(() => {
+      expect(logs.streamEnds()).toHaveLength(1);
+    });
+    expect(logs.streamEnds()[0]).toMatchObject({ conversationId: id, outcome: 'interrupted' });
+    expect(logs.errors()).toEqual([]);
+    expect(server.db.conversations.get(id)).toBeUndefined();
+    expect(server.db.messages.list(id)).toEqual([]);
+  });
+
+  it('closes quickly during a pending stream and aborts the model call', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    await sseEvents(await send(server, id, QUESTION)).next();
+    await vi.waitFor(() => {
+      expect(server.fake.requests).toHaveLength(1);
+    });
+
+    const startedAt = performance.now();
+    await server.app.close();
+    expect(performance.now() - startedAt).toBeLessThan(2_000);
+    await vi.waitFor(() => {
+      expect(server.fake.requests[0]?.aborted).toBe(true);
+    });
+  });
+
+  it('moves the conversation forward in time', async () => {
+    let clock = 1_000;
+    const server = await startTestServer({ dbOptions: { now: () => clock } });
+    const { id } = server.db.conversations.create();
+    clock = 2_000;
+    const newer = server.db.conversations.create();
+
+    clock = 3_000;
+    await readSse(await send(server, id, QUESTION));
+    expect(server.db.conversations.get(id)?.updatedAt).toBe(new Date(3_000).toISOString());
+    expect(server.db.conversations.list().map((conversation) => conversation.id)).toEqual([
+      id,
+      newer.id,
+    ]);
+  });
+
+  it('logs one line per stream, without the texts nor the access code', async () => {
+    const logs = captureLogs();
+    const server = await startTestServer(logs.overrides);
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
+    const { id } = server.db.conversations.create();
+
+    await readSse(await send(server, id, QUESTION));
+    await vi.waitFor(() => {
+      expect(logs.streamEnds()).toHaveLength(1);
+    });
+    const [end] = logs.streamEnds();
+    expect(end).toMatchObject({ level: 30, conversationId: id, outcome: 'complete' });
+    expect(end?.['durationMs']).toBeTypeOf('number');
+    const output = logs.lines.join('');
+    expect(output).not.toContain('heure');
+    expect(output).not.toContain('midi');
+    expect(output).not.toContain(TEST_TOKEN);
+  });
+});

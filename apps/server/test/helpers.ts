@@ -1,10 +1,13 @@
+import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { decodeStreamEvent, splitSseBlocks, type StreamEvent } from '@murphy/shared';
 import type { FastifyInstance } from 'fastify';
 import { onTestFinished } from 'vitest';
 import { buildApp, type AppOptions, type LogStream } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
-import type { LlmClient } from '../src/llm/client.js';
+import { createLlmClient, type LlmClient } from '../src/llm/client.js';
+import { startFakeLlm, type FakeLlm } from './fakeLlm.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
 export const MODEL = 'test-model';
@@ -38,9 +41,8 @@ function stubLlm(): LlmClient {
   };
 }
 
-/** Builds the real app on an in-memory database; closed automatically after each test. */
-export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<TestApp> {
-  const config = loadConfig({
+function testConfig(overrides: TestAppOverrides): Config {
+  return loadConfig({
     LLM_BASE_URL: 'http://llm.test/v1',
     LLM_API_KEY: 'test-api-key',
     LLM_MODEL: MODEL,
@@ -48,6 +50,11 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     LOG_LEVEL: overrides.logLevel ?? 'silent',
     ...overrides.env,
   });
+}
+
+/** Builds the real app on an in-memory database; closed automatically after each test. */
+export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<TestApp> {
+  const config = testConfig(overrides);
   const db = createDb(':memory:', { migrationsFolder, ...overrides.dbOptions });
   onTestFinished(() => {
     db.close();
@@ -62,4 +69,60 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
   // Cleanups run in reverse order: the app closes before the database.
   onTestFinished(() => app.close());
   return { app, db, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };
+}
+
+export interface TestServer extends TestApp {
+  fake: FakeLlm;
+  /** Origin of the listening app, without a trailing slash. */
+  url: string;
+}
+
+/**
+ * The real app listening on a free port, with the real model client pointed at
+ * a fake model. Everything is closed automatically after each test.
+ */
+export async function startTestServer(
+  overrides: Omit<TestAppOverrides, 'llm'> = {},
+): Promise<TestServer> {
+  const fake = await startFakeLlm();
+  // Registered first, so closed last: the app aborts its model calls before.
+  onTestFinished(() => fake.close());
+  const env = { ...overrides.env, LLM_BASE_URL: fake.baseUrl };
+  const llm = createLlmClient(testConfig({ ...overrides, env }).llm);
+  const test = await buildTestApp({ ...overrides, env, llm });
+  await test.app.listen({ port: 0, host: '127.0.0.1' });
+  const { port } = test.app.server.address() as AddressInfo;
+  return { ...test, fake, url: `http://127.0.0.1:${String(port)}` };
+}
+
+/** The events of an SSE response, decoded as they arrive. */
+export async function* sseEvents(response: Response): AsyncGenerator<StreamEvent> {
+  if (response.body === null) throw new Error('The response has no body.');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const decode = function* (blocks: string[]): Generator<StreamEvent> {
+    for (const block of blocks) {
+      const event = decodeStreamEvent(block);
+      if (event !== null) yield event;
+    }
+  };
+  for await (const chunk of response.body as ReadableStream<Uint8Array>) {
+    const { blocks, rest } = splitSseBlocks(buffer + decoder.decode(chunk, { stream: true }));
+    buffer = rest;
+    yield* decode(blocks);
+  }
+  // Final flush: a stream cut short may end without the blank line that closes a block.
+  yield* decode(splitSseBlocks(`${buffer}${decoder.decode()}\n\n`).blocks);
+}
+
+/** Reads an SSE response to its end and returns its events. */
+export async function readSse(response: Response): Promise<StreamEvent[]> {
+  const events: StreamEvent[] = [];
+  for await (const event of sseEvents(response)) events.push(event);
+  return events;
+}
+
+/** Reads an SSE response to its end and returns the raw text, comments included. */
+export function readRawSse(response: Response): Promise<string> {
+  return response.text();
 }
