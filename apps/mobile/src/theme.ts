@@ -27,6 +27,17 @@ export const colors = Object.freeze({
   onPrimaryButton: '#000000',
 } as const);
 
+/** Couleurs de la mascotte (spec §3.1), provisoire comme elle. */
+export const mascotColors = Object.freeze({
+  /** La bulle violette. */
+  body: colors.accent,
+  /** Yeux et bouche, sombres sur le violet. */
+  face: '#2E1065',
+  cheek: '#F9A8D4',
+  /** Le « z » du dodo, posé sur le fond de l'écran. */
+  sleep: colors.textSecondary,
+} as const);
+
 export const radii = Object.freeze({
   /** Boutons et champs. */
   control: 8,
