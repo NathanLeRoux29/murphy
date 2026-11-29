@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 const COMPLETIONS_SUFFIX = '/chat/completions';
+const PLACEHOLDER = 'remplace-moi';
+// Node clamps larger timer delays to 1 ms.
+const MAX_TIMER_MS = 2147483647;
 
 type LogLevel = (typeof LOG_LEVELS)[number];
 
@@ -36,54 +39,88 @@ function trimTrailingSlashes(value: string): string {
   return value.slice(0, end);
 }
 
-function normalizeBaseUrl(value: string): string {
-  const trimmed = trimTrailingSlashes(value);
+function normalizePath(pathname: string): string {
+  const trimmed = trimTrailingSlashes(pathname);
   const withoutSuffix = trimmed.endsWith(COMPLETIONS_SUFFIX)
     ? trimmed.slice(0, -COMPLETIONS_SUFFIX.length)
     : trimmed;
   return trimTrailingSlashes(withoutSuffix);
 }
 
-function isHttpUrl(value: string): boolean {
+function parseBaseUrl(raw: string): URL | string {
+  const value = raw.trim();
+  let url: URL;
   try {
-    const { protocol } = new URL(value);
-    return protocol === 'http:' || protocol === 'https:';
+    url = new URL(value);
   } catch {
-    return false;
+    return 'doit être une URL http ou https';
   }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return 'doit être une URL http ou https';
+  }
+  // The URL parser silently repairs "https:///host" into "https://host".
+  if (!/^https?:\/\/[^/\\]/i.test(value)) return "doit avoir un nom d'hôte";
+  if (url.username !== '' || url.password !== '') return "ne doit pas contenir d'identifiants";
+  if (url.search !== '' || url.hash !== '') return 'ne doit pas contenir de paramètres';
+  return url;
 }
 
-const text = z
-  .string({ error: (issue) => (issue.input === undefined ? 'manquante' : 'doit être du texte') })
-  .min(1, 'ne doit pas être vide');
+// Environment values are strings or undefined, so the only type error is a missing variable.
+const requiredString = z.string({ error: 'manquante' });
 
-function integer(min: number, max: number | undefined, rule: string) {
+const text = requiredString.min(1, 'ne doit pas être vide');
+
+const secret = text.regex(/^[^\s\p{Cc}]+$/u, "ne doit pas contenir d'espace");
+
+const baseUrl = text.transform((raw, ctx) => {
+  const parsed = parseBaseUrl(raw);
+  if (typeof parsed === 'string') {
+    ctx.issues.push({ code: 'custom', message: parsed, input: raw });
+    return z.NEVER;
+  }
+  return parsed.origin + normalizePath(parsed.pathname);
+});
+
+function integer(min: number, max: number) {
+  const rule = `doit être un entier entre ${String(min)} et ${String(max)}`;
   return z
     .string({ error: 'doit être un entier' })
     .regex(/^\d{1,15}$/, rule)
     .transform(Number)
-    .refine((n) => n >= min && (max === undefined || n <= max), rule);
+    .refine((n) => n >= min && n <= max, rule);
 }
 
 const schema = z.object({
-  LLM_BASE_URL: text
-    .refine(isHttpUrl, 'doit être une URL http ou https')
-    .transform(normalizeBaseUrl),
-  LLM_API_KEY: text,
-  LLM_MODEL: text,
-  ACCESS_TOKEN: text.min(16, 'doit faire au moins 16 caractères'),
-  PORT: integer(0, 65535, 'doit être un entier entre 0 et 65535').default(3000),
+  LLM_BASE_URL: baseUrl,
+  LLM_API_KEY: secret,
+  LLM_MODEL: requiredString.trim().min(1, 'ne doit pas être vide'),
+  ACCESS_TOKEN: secret
+    .refine((value) => !value.startsWith(PLACEHOLDER), 'doit être remplacé par un vrai code')
+    .refine((value) => value.length >= 16, 'doit faire au moins 16 caractères'),
+  PORT: integer(0, 65535).default(3000),
   HOST: text.default('0.0.0.0'),
   DB_PATH: text.default('./data/murphy.sqlite'),
-  LLM_IDLE_TIMEOUT_MS: integer(1, undefined, 'doit être un entier positif').default(60000),
-  LOG_LEVEL: z.enum(LOG_LEVELS, { error: `doit valoir ${LOG_LEVELS.join(', ')}` }).default('info'),
+  LLM_IDLE_TIMEOUT_MS: integer(1, MAX_TIMER_MS).default(60000),
+  LOG_LEVEL: z
+    .enum(LOG_LEVELS, {
+      error: `doit valoir l'une de ces valeurs : ${LOG_LEVELS.join(', ')}`,
+    })
+    .default('info'),
 });
+
+const OPTIONAL_VARIABLES = ['PORT', 'HOST', 'DB_PATH', 'LLM_IDLE_TIMEOUT_MS', 'LOG_LEVEL'];
 
 /** Names of every environment variable `loadConfig` reads. */
 export const CONFIG_VARIABLES: readonly string[] = Object.keys(schema.shape);
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const result = schema.safeParse(env);
+  // A blank optional variable counts as unset (docker compose expands `${VAR}` to "").
+  const input = Object.fromEntries(
+    Object.entries(env).filter(
+      ([name, value]) => !(OPTIONAL_VARIABLES.includes(name) && value?.trim() === ''),
+    ),
+  );
+  const result = schema.safeParse(input);
   if (!result.success) {
     const problems = new Map<string, string>();
     for (const issue of result.error.issues) {

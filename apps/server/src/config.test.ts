@@ -10,22 +10,32 @@ const validEnv = {
 };
 
 const required = ['LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL', 'ACCESS_TOKEN'] as const;
+const optional = ['PORT', 'HOST', 'DB_PATH', 'LLM_IDLE_TIMEOUT_MS', 'LOG_LEVEL'] as const;
 
-function messageOf(env: NodeJS.ProcessEnv): string {
+function errorOf(env: NodeJS.ProcessEnv): ConfigError {
   try {
     loadConfig(env);
   } catch (error) {
     expect(error).toBeInstanceOf(ConfigError);
-    return (error as ConfigError).message;
+    return error as ConfigError;
   }
   throw new Error('loadConfig should have thrown');
+}
+
+function messageOf(env: NodeJS.ProcessEnv): string {
+  return errorOf(env).message;
 }
 
 function parseEnvFile(path: URL): Record<string, string> {
   const entries: Record<string, string> = {};
   for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (line.trim() === '' || line.startsWith('#')) continue;
     const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
-    if (match?.[1] !== undefined && match[2] !== undefined) entries[match[1]] = match[2];
+    if (match?.[1] === undefined || match[2] === undefined) {
+      throw new Error(`Unexpected line in .env.example: ${line}`);
+    }
+    if (match[1] in entries) throw new Error(`Duplicate key in .env.example: ${match[1]}`);
+    entries[match[1]] = match[2];
   }
   return entries;
 }
@@ -54,17 +64,21 @@ describe('loadConfig', () => {
       ...validEnv,
       PORT: '0',
       HOST: '127.0.0.1',
-      DB_PATH: '/tmp/test.sqlite',
+      DB_PATH: './tmp/test.sqlite',
       LLM_IDLE_TIMEOUT_MS: '250',
       LOG_LEVEL: 'silent',
     });
     expect(config).toMatchObject({
       port: 0,
       host: '127.0.0.1',
-      dbPath: '/tmp/test.sqlite',
+      dbPath: './tmp/test.sqlite',
       llm: { idleTimeoutMs: 250 },
       logLevel: 'silent',
     });
+  });
+
+  it('throws an error named ConfigError', () => {
+    expect(errorOf({}).name).toBe('ConfigError');
   });
 
   it.each(required)('names %s when it is missing', (name) => {
@@ -74,8 +88,10 @@ describe('loadConfig', () => {
     expect(message).toContain('manquante');
   });
 
-  it.each(required)('names %s when it is empty', (name) => {
-    expect(messageOf({ ...validEnv, [name]: '' })).toContain(name);
+  it.each(required)('names %s when it is empty, with the reason', (name) => {
+    expect(messageOf({ ...validEnv, [name]: '' })).toBe(
+      `Configuration invalide : ${name} (ne doit pas être vide)`,
+    );
   });
 
   it('names every missing variable in a single error', () => {
@@ -86,65 +102,141 @@ describe('loadConfig', () => {
   it('never includes a provided value in the error message', () => {
     const message = messageOf({
       LLM_BASE_URL: 'valeur-url-secret',
-      LLM_API_KEY: '',
+      LLM_API_KEY: 'valeur cle secret',
       LLM_MODEL: '',
       ACCESS_TOKEN: 'jeton-secret',
       PORT: 'valeur-port-secret',
-      HOST: '',
-      DB_PATH: '',
+      HOST: 'ok',
+      DB_PATH: 'ok',
       LLM_IDLE_TIMEOUT_MS: 'valeur-delai-secret',
       LOG_LEVEL: 'valeur-niveau-secret',
     });
     expect(message).not.toMatch(/secret/);
-    for (const name of CONFIG_VARIABLES) expect(message).toContain(name);
+    for (const name of CONFIG_VARIABLES.filter((n) => n !== 'HOST' && n !== 'DB_PATH')) {
+      expect(message).toContain(name);
+    }
   });
 
-  it('strips a /chat/completions suffix and trailing slashes from LLM_BASE_URL', () => {
-    for (const url of [
-      'https://exemple.test/v1/chat/completions',
-      'https://exemple.test/v1/',
-      'https://exemple.test/v1/chat/completions/',
-    ]) {
-      expect(loadConfig({ ...validEnv, LLM_BASE_URL: url }).llm.baseUrl).toBe(
-        'https://exemple.test/v1',
+  describe('LLM_BASE_URL', () => {
+    it.each([
+      ['https://exemple.test/v1/chat/completions', 'https://exemple.test/v1'],
+      ['https://exemple.test/v1/', 'https://exemple.test/v1'],
+      ['https://exemple.test/v1/chat/completions/', 'https://exemple.test/v1'],
+      ['https://exemple.test', 'https://exemple.test'],
+      ['  https://exemple.test/v1  ', 'https://exemple.test/v1'],
+      ['HTTPS://Exemple.TEST/v1', 'https://exemple.test/v1'],
+      ['http://localhost:1234/v1', 'http://localhost:1234/v1'],
+      ['http://[::1]:1234/v1', 'http://[::1]:1234/v1'],
+      ['https://chat/completions', 'https://chat/completions'],
+    ])('normalises %j to %j', (input, expected) => {
+      expect(loadConfig({ ...validEnv, LLM_BASE_URL: input }).llm.baseUrl).toBe(expected);
+    });
+
+    it.each([
+      ['pas une url', 'doit être une URL http ou https'],
+      ['ftp://exemple.test/v1', 'doit être une URL http ou https'],
+      ['file:///fichier', 'doit être une URL http ou https'],
+      ['https:///chat/completions', "doit avoir un nom d'hôte"],
+      ['https://user@exemple.test/v1', "ne doit pas contenir d'identifiants"],
+      ['https://:motdepasse@exemple.test/v1', "ne doit pas contenir d'identifiants"],
+      ['https://exemple.test/v1?cle=1', 'ne doit pas contenir de paramètres'],
+      ['https://exemple.test/v1#ancre', 'ne doit pas contenir de paramètres'],
+    ])('rejects %j', (input, reason) => {
+      expect(messageOf({ ...validEnv, LLM_BASE_URL: input })).toBe(
+        `Configuration invalide : LLM_BASE_URL (${reason})`,
       );
-    }
+    });
+
+    it('does not leak the password of a URL with credentials', () => {
+      // Built at runtime so that secret scanners do not flag the test data.
+      const user = 'utilisateur';
+      const password = 'motdepasse-secret';
+      const message = messageOf({
+        ...validEnv,
+        LLM_BASE_URL: `https://${user}:${password}@exemple.test/v1`,
+      });
+      expect(message).toContain('LLM_BASE_URL');
+      expect(message).not.toMatch(/motdepasse|secret|utilisateur/);
+    });
   });
 
-  it.each(['pas une url', 'ftp://exemple.test/v1', 'file:///etc/passwd'])(
-    'rejects LLM_BASE_URL %s',
-    (url) => {
-      expect(messageOf({ ...validEnv, LLM_BASE_URL: url })).toContain('LLM_BASE_URL');
-    },
-  );
+  describe('secrets', () => {
+    it.each(['cle avec espace', 'cle\navec-retour', 'cle\tavec-tab', 'cle\u0000nul'])(
+      'rejects an API key containing whitespace or control characters (%j)',
+      (key) => {
+        expect(messageOf({ ...validEnv, LLM_API_KEY: key })).toBe(
+          "Configuration invalide : LLM_API_KEY (ne doit pas contenir d'espace)",
+        );
+      },
+    );
 
-  it('rejects a 15-character ACCESS_TOKEN and accepts a 16-character one', () => {
-    expect(messageOf({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(15) })).toContain('ACCESS_TOKEN');
-    expect(loadConfig({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(16) }).accessToken).toHaveLength(16);
+    it('rejects an ACCESS_TOKEN containing whitespace', () => {
+      expect(messageOf({ ...validEnv, ACCESS_TOKEN: `${'a'.repeat(16)} b` })).toBe(
+        "Configuration invalide : ACCESS_TOKEN (ne doit pas contenir d'espace)",
+      );
+    });
+
+    it('rejects a 15-character ACCESS_TOKEN and accepts a 16-character one', () => {
+      expect(messageOf({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(15) })).toBe(
+        'Configuration invalide : ACCESS_TOKEN (doit faire au moins 16 caractères)',
+      );
+      expect(loadConfig({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(16) }).accessToken).toHaveLength(
+        16,
+      );
+    });
+
+    it('rejects a long ACCESS_TOKEN that starts with the example placeholder', () => {
+      expect(messageOf({ ...validEnv, ACCESS_TOKEN: 'remplace-moi-et-plus-long' })).toBe(
+        'Configuration invalide : ACCESS_TOKEN (doit être remplacé par un vrai code)',
+      );
+    });
+
+    it('trims LLM_MODEL and rejects a blank one', () => {
+      expect(loadConfig({ ...validEnv, LLM_MODEL: '  glm-5  ' }).llm.model).toBe('glm-5');
+      expect(messageOf({ ...validEnv, LLM_MODEL: '   ' })).toBe(
+        'Configuration invalide : LLM_MODEL (ne doit pas être vide)',
+      );
+    });
   });
 
-  it.each(['abc', '-1', '70000', '1.5', ''])('rejects PORT %j', (port) => {
-    expect(messageOf({ ...validEnv, PORT: port })).toContain('PORT');
-  });
+  describe('optional variables', () => {
+    it.each(['', '   '])('treats %j as unset and applies the defaults', (blank) => {
+      const env = { ...validEnv, ...Object.fromEntries(optional.map((name) => [name, blank])) };
+      expect(loadConfig(env)).toEqual(loadConfig(validEnv));
+    });
 
-  it('accepts the boundary ports 0 and 65535', () => {
-    expect(loadConfig({ ...validEnv, PORT: '0' }).port).toBe(0);
-    expect(loadConfig({ ...validEnv, PORT: '65535' }).port).toBe(65535);
-  });
+    it.each(['abc', '-1', '65536', '70000', '1.5', '+80'])('rejects PORT %j', (port) => {
+      expect(messageOf({ ...validEnv, PORT: port })).toBe(
+        'Configuration invalide : PORT (doit être un entier entre 0 et 65535)',
+      );
+    });
 
-  it.each(['0', '-5', 'abc', '1.5'])('rejects LLM_IDLE_TIMEOUT_MS %j', (value) => {
-    expect(messageOf({ ...validEnv, LLM_IDLE_TIMEOUT_MS: value })).toContain('LLM_IDLE_TIMEOUT_MS');
-  });
+    it('accepts the boundary ports 0 and 65535', () => {
+      expect(loadConfig({ ...validEnv, PORT: '0' }).port).toBe(0);
+      expect(loadConfig({ ...validEnv, PORT: '65535' }).port).toBe(65535);
+    });
 
-  it.each(['HOST', 'DB_PATH'])('rejects an empty %s', (name) => {
-    expect(messageOf({ ...validEnv, [name]: '' })).toContain(name);
-  });
+    it.each(['0', '2147483648', '-5', 'abc', '1.5'])('rejects LLM_IDLE_TIMEOUT_MS %j', (value) => {
+      expect(messageOf({ ...validEnv, LLM_IDLE_TIMEOUT_MS: value })).toBe(
+        'Configuration invalide : LLM_IDLE_TIMEOUT_MS (doit être un entier entre 1 et 2147483647)',
+      );
+    });
 
-  it('rejects an unknown LOG_LEVEL and accepts every known one', () => {
-    expect(messageOf({ ...validEnv, LOG_LEVEL: 'verbose' })).toContain('LOG_LEVEL');
-    for (const level of ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']) {
-      expect(loadConfig({ ...validEnv, LOG_LEVEL: level }).logLevel).toBe(level);
-    }
+    it('accepts the boundary timeouts 1 and 2147483647', () => {
+      expect(loadConfig({ ...validEnv, LLM_IDLE_TIMEOUT_MS: '1' }).llm.idleTimeoutMs).toBe(1);
+      expect(loadConfig({ ...validEnv, LLM_IDLE_TIMEOUT_MS: '2147483647' }).llm.idleTimeoutMs).toBe(
+        2147483647,
+      );
+    });
+
+    it('rejects an unknown LOG_LEVEL and accepts every known one', () => {
+      expect(messageOf({ ...validEnv, LOG_LEVEL: 'verbose' })).toBe(
+        "Configuration invalide : LOG_LEVEL (doit valoir l'une de ces valeurs : fatal, error, warn, info, debug, trace, silent)",
+      );
+      for (const level of ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']) {
+        expect(loadConfig({ ...validEnv, LOG_LEVEL: level }).logLevel).toBe(level);
+      }
+    });
   });
 
   it('returns a frozen object', () => {
@@ -157,9 +249,9 @@ describe('loadConfig', () => {
     expect(Object.keys(parseEnvFile(envExampleUrl)).sort()).toEqual([...CONFIG_VARIABLES].sort());
   });
 
-  it('rejects .env.example as is because of ACCESS_TOKEN', () => {
-    const message = messageOf(parseEnvFile(envExampleUrl));
-    expect(message).toContain('ACCESS_TOKEN');
-    expect(message).not.toContain('LLM_BASE_URL');
+  it('rejects .env.example as is because of ACCESS_TOKEN only', () => {
+    expect(messageOf(parseEnvFile(envExampleUrl))).toBe(
+      'Configuration invalide : ACCESS_TOKEN (doit être remplacé par un vrai code)',
+    );
   });
 });
