@@ -129,6 +129,12 @@ async function press(label: string): Promise<void> {
   await fireEvent.press(screen.getByRole('button', { name: label }));
 }
 
+/** Opens Réglages from the side menu, as the user does. */
+async function openSettings(): Promise<void> {
+  await press('Ouvrir le menu');
+  await press('Réglages');
+}
+
 /** Types and sends `text`, then waits for the server stream. */
 async function send(server: Server, text = 'Et des gaufres ?'): Promise<FakeStream> {
   const count = server.streams.length;
@@ -276,12 +282,17 @@ describe('conversation chargée', () => {
     });
   });
 
-  it('le bouton ⚙ ouvre les Réglages', async () => {
+  it('l’en-tête montre ☰ puis le titre ; les Réglages s’ouvrent depuis le menu', async () => {
     startServer();
     await openChat();
     await waitForHistory();
 
-    await press('Réglages');
+    const buttons = within(header()).getAllByRole('button');
+    expect(buttons.map((button) => button.props['accessibilityLabel'] as unknown)).toEqual([
+      'Ouvrir le menu',
+    ]);
+    expect(within(header()).getByText('☰')).toBeOnTheScreen();
+    await openSettings();
 
     expect(screen).toHavePathname('/settings');
   });
@@ -393,9 +404,11 @@ describe('envoi', () => {
     expect(await screen.findByText('Oui.')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
     // La réponse de l'historique et la nouvelle.
-    expect(screen.getAllByTestId('murphy-content', { includeHiddenElements: true })).toHaveLength(
-      2,
-    );
+    expect(
+      within(screen.getByTestId('message-list')).getAllByTestId('murphy-content', {
+        includeHiddenElements: true,
+      }),
+    ).toHaveLength(2);
     expect(screen.queryByTestId('murphy-reflechit', { includeHiddenElements: true })).toBeNull();
   });
 
@@ -687,7 +700,7 @@ describe('erreurs de toute l’appli', () => {
     );
     await openChat();
     await waitForHistory();
-    await press('Réglages');
+    await openSettings();
     await fireEvent.changeText(screen.getByLabelText('Adresse du serveur'), 'http://10.0.0.2:3000');
     refused = true;
 
@@ -747,7 +760,7 @@ describe('erreurs de toute l’appli', () => {
     });
     await openChat();
     await waitForHistory();
-    await press('Réglages');
+    await openSettings();
     deleted = true;
 
     // Au retour au premier plan, la conversation ouverte est relue : elle n'existe plus.
@@ -873,7 +886,7 @@ describe('retour des Réglages', () => {
     stream.push(start, delta('Il faut du lait'));
     expect(await screen.findByText('Il faut du lait')).toBeOnTheScreen();
 
-    await press('Réglages');
+    await openSettings();
     await press('Enregistrer');
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
@@ -890,7 +903,7 @@ describe('retour des Réglages', () => {
     await openChat();
     await waitForHistory();
     const lists = countRequests(server, 'GET', '/conversations');
-    await press('Réglages');
+    await openSettings();
 
     await press('Enregistrer');
 
@@ -903,7 +916,7 @@ describe('retour des Réglages', () => {
     startServer();
     await openChat();
     await waitForHistory();
-    await press('Réglages');
+    await openSettings();
 
     await press('Enregistrer');
 

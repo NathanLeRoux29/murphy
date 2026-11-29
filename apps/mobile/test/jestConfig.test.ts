@@ -1,6 +1,7 @@
 interface JestConfigShape {
   transformIgnorePatterns: string[];
   fakeTimers?: { doNotFake?: string[] };
+  setupFiles?: string[];
 }
 
 function loadJestConfig(): JestConfigShape {
@@ -49,6 +50,11 @@ describe('jest.config.js', () => {
     expect(loadJestConfig().fakeTimers?.doNotFake).toEqual(
       expect.arrayContaining(['nextTick', 'queueMicrotask']),
     );
+  });
+
+  it('remplace le panneau animé du menu de côté par une doublure, et lui seul', () => {
+    // Jest ajoute ces fichiers à ceux de jest-expo, qui restent chargés avant.
+    expect(loadJestConfig().setupFiles).toEqual(['<rootDir>/test/drawerLayoutStandIn.tsx']);
   });
 
   it('laisse les autres paquets non transformés', () => {

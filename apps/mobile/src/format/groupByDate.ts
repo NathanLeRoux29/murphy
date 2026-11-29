@@ -1,5 +1,5 @@
 /** The date groups of the side menu, in their order on screen. */
-export type DateGroupKey = 'today' | 'yesterday' | 'older';
+type DateGroupKey = 'today' | 'yesterday' | 'older';
 
 export interface DateGroup<T> {
   key: DateGroupKey;

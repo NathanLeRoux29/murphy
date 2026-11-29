@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useNavigation } from 'expo-router';
+import type { DrawerNavigationProp } from 'expo-router/drawer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
@@ -13,11 +14,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Composer } from '../../components/Composer';
-import { MessageList } from '../../components/MessageList';
-import { displayTitle, useConversationStore } from '../../state/conversations';
-import { useMessageStore } from '../../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
+import { Composer } from '../../../components/Composer';
+import { MessageList } from '../../../components/MessageList';
+import { displayTitle, useConversationStore } from '../../../state/conversations';
+import { useMessageStore } from '../../../state/messages';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../../theme';
 
 /** How long « Copié » stays on screen. */
 const COPIED_MS = 1_500;
@@ -68,11 +69,13 @@ function retry(): void {
 }
 
 /**
- * A conversation with Murphy (provisional header: the menu comes with task 9). The list, the
- * input bar and each cell subscribe to their own part of the message store.
+ * A conversation with Murphy: the header (☰, which opens the side menu, and the title), the
+ * messages and the input bar. The list, the input bar and each cell subscribe to their own part of
+ * the message store.
  */
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<'/c/[id]'>();
+  const navigation = useNavigation<DrawerNavigationProp<Record<string, object | undefined>>>();
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
   const title = useConversationStore((state) =>
@@ -113,19 +116,19 @@ export default function ChatScreen() {
     <KeyboardAvoidingView testID="chat-screen" behavior="padding" style={styles.screen}>
       {replying && <KeepAwakeWhileReplying />}
       <View testID="chat-header" style={[styles.header, { paddingTop: insets.top }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Ouvrir le menu"
+          style={styles.iconButton}
+          onPress={() => {
+            navigation.openDrawer();
+          }}
+        >
+          <Text style={styles.icon}>☰</Text>
+        </Pressable>
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
           {title}
         </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Réglages"
-          style={styles.iconButton}
-          onPress={() => {
-            router.push('/settings');
-          }}
-        >
-          <Text style={styles.icon}>⚙</Text>
-        </Pressable>
       </View>
 
       <View style={styles.list}>
@@ -175,8 +178,9 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: spacing[4],
-    paddingRight: spacing[1],
+    gap: spacing[1],
+    paddingLeft: spacing[1],
+    paddingRight: spacing[4],
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
