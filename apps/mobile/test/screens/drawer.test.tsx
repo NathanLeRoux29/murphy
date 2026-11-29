@@ -399,69 +399,45 @@ describe('menu de côté', () => {
     expect(screen.queryByTestId('drawer-content')).toBeNull();
   });
 
-  it('« Nouvelle discussion » crée une conversation, l’ouvre et ferme le menu', async () => {
+  it('« Nouvelle discussion » ouvre l’écran Nouvelle discussion et ferme le menu, sans appel au serveur', async () => {
     const requests = startServer();
     await openChat();
     await openMenu();
+    // The menu reads the list and the open conversation again when it opens.
+    await waitFor(() => {
+      expect(countRequests(requests, 'GET', '/conversations')).toBe(2);
+    });
+    const before = requests.length;
 
     await fireEvent.press(within(menu()).getByTestId('drawer-new-conversation'));
 
-    await waitFor(() => {
-      expect(screen).toHavePathname(`/c/${NEW_ID}`);
-    });
-    expect(countRequests(requests, 'POST', '/conversations')).toBe(1);
+    expect(screen).toHavePathname('/');
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
     expect(screen.queryByTestId('drawer-content')).toBeNull();
-  });
-
-  it('un double appui sur « Nouvelle discussion » ne crée qu’une conversation', async () => {
-    let answer: (response: Response) => void = () => undefined;
-    const requests = startServer((request) =>
-      request.method === 'POST'
-        ? new Promise<Response>((resolve) => {
-            answer = resolve;
-          })
-        : undefined,
-    );
-    await openChat();
-    await openMenu();
-
-    const button = within(menu()).getByTestId('drawer-new-conversation');
-    await fireEvent.press(button);
-    await fireEvent.press(button);
+    // Other conversations exist: the screen stays all the same, the user asked for it.
     await act(async () => {
-      answer(json(conversation(NEW_ID, null), 201));
       await Promise.resolve();
     });
-
-    await waitFor(() => {
-      expect(screen).toHavePathname(`/c/${NEW_ID}`);
-    });
-    expect(countRequests(requests, 'POST', '/conversations')).toBe(1);
+    expect(screen).toHavePathname('/');
+    expect(requests).toHaveLength(before);
   });
 
-  it('après un échec de la création, « Nouvelle discussion » peut être réessayé', async () => {
-    let fail = true;
-    const requests = startServer((request) => {
-      if (request.method !== 'POST') return undefined;
-      if (!fail) return json(conversation(NEW_ID, null), 201);
-      fail = false;
-      return Promise.reject(new TypeError('Network request failed'));
-    });
+  it('« Nouvelle discussion » sur l’écran Nouvelle discussion ferme seulement le menu', async () => {
+    const requests = startServer();
     await openChat();
     await openMenu();
-    const button = within(menu()).getByTestId('drawer-new-conversation');
-
-    await fireEvent.press(button);
+    await fireEvent.press(within(menu()).getByTestId('drawer-new-conversation'));
+    await openMenu();
     await waitFor(() => {
-      expect(useConversationStore.getState().connectivity).toBe('offline');
+      expect(countRequests(requests, 'GET', '/conversations')).toBe(3);
     });
-    expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    const before = requests.length;
 
     await fireEvent.press(within(menu()).getByTestId('drawer-new-conversation'));
-    await waitFor(() => {
-      expect(screen).toHavePathname(`/c/${NEW_ID}`);
-    });
-    expect(countRequests(requests, 'POST', '/conversations')).toBe(2);
+
+    expect(screen).toHavePathname('/');
+    expect(screen.queryByTestId('drawer-content')).toBeNull();
+    expect(requests).toHaveLength(before);
   });
 
   it('le retour d’Android ferme d’abord le menu ouvert', async () => {
@@ -511,7 +487,7 @@ describe('menu de côté', () => {
         : undefined,
     );
     await renderRouter('./src/app');
-    expect(await screen.findByRole('button', { name: 'Réessayer' })).toBeOnTheScreen();
+    expect(await screen.findByText('Murphy fait dodo')).toBeOnTheScreen();
     await act(() => {
       router.navigate(`/c/${CONVERSATION_ID}`);
     });

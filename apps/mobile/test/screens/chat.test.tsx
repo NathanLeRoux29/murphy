@@ -672,7 +672,7 @@ describe('erreurs', () => {
     expect(server.requests.filter((r) => r.method === 'POST')).toHaveLength(1);
   });
 
-  it('« not_found » recharge la liste et ouvre la conversation la plus récente', async () => {
+  it('« not_found » recharge la liste et revient à Nouvelle discussion', async () => {
     let deleted = false;
     const server = startServer((request) => {
       if (!deleted) return undefined;
@@ -690,14 +690,14 @@ describe('erreurs', () => {
     await press('Envoyer');
 
     await waitFor(() => {
-      expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+      expect(screen).toHavePathname('/');
     });
-    expect(await within(header()).findByText('Autre')).toBeOnTheScreen();
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
     const lists = server.requests.filter((r) => r.method === 'GET' && r.path === '/conversations');
     expect(lists.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('« not_found » à l’ouverture mène aussi à la conversation la plus récente', async () => {
+  it('« not_found » à l’ouverture mène aussi à Nouvelle discussion', async () => {
     // La conversation a été supprimée ailleurs : elle n'est plus dans la liste.
     startServer((request) => {
       if (request.path === MESSAGES_PATH)
@@ -710,8 +710,9 @@ describe('erreurs', () => {
     await openChat();
 
     await waitFor(() => {
-      expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+      expect(screen).toHavePathname('/');
     });
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
   });
 });
 
@@ -801,7 +802,7 @@ describe('erreurs de toute l’appli', () => {
     },
   );
 
-  it('« not_found » de la conversation ouverte sous les Réglages : retour à l’accueil en les quittant', async () => {
+  it('« not_found » de la conversation ouverte sous les Réglages : Nouvelle discussion en les quittant', async () => {
     let deleted = false;
     startServer((request) => {
       if (!deleted) return undefined;
@@ -828,8 +829,9 @@ describe('erreurs de toute l’appli', () => {
     });
 
     await waitFor(() => {
-      expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+      expect(screen).toHavePathname('/');
     });
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
   });
 
   it('au premier lancement, sans réglages, le retour au premier plan ne lit rien', async () => {

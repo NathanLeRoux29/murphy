@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { Drawer, useDrawerStatus, type DrawerContentComponentProps } from 'expo-router/drawer';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { DrawerContent } from '../../components/DrawerContent';
 import { useConversationStore } from '../../state/conversations';
@@ -31,8 +31,6 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
     setWasOpen(open);
     if (open) setNow(new Date());
   }
-  // One creation at a time: a second press while the first one is under way does nothing.
-  const creating = useRef(false);
   const activeId = openConversationId(state);
 
   useEffect(() => {
@@ -51,24 +49,14 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
     router.navigate({ pathname: '/c/[id]', params: { id } });
   }
 
-  // Provisional, until the « Nouvelle discussion » screen (task 10): the conversation is created
-  // here, then opened. A failure is answered by the conversation store, like any other call
-  // (Réglages for a refused code, the server marked unreachable); the menu stays open.
-  async function createConversation() {
-    if (creating.current) return;
-    creating.current = true;
-    const created = await useConversationStore.getState().create();
-    creating.current = false;
-    if (created.ok) openConversation(created.value.id);
-  }
-
   return (
     <DrawerContent
       conversations={conversations}
       activeId={activeId}
       now={now}
       onNewConversation={() => {
-        void createConversation();
+        // The « Nouvelle discussion » screen: nothing is created until its first message.
+        router.navigate('/');
       }}
       onSelect={openConversation}
       onSettings={() => {

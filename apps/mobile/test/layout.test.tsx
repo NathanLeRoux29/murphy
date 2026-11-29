@@ -123,14 +123,14 @@ describe('layout racine', () => {
     useSettingsStore.setState({ load: () => undefined });
     try {
       await renderRouter('./src/app');
-      expect(screen.queryByText('Murphy')).toBeNull();
+      expect(screen.queryByText('Salut, moi c’est Murphy.')).toBeNull();
       expect(SplashScreen.hide).not.toHaveBeenCalled();
 
       await act(() => {
         load();
       });
 
-      expect(screen.getByText('Murphy')).toBeOnTheScreen();
+      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
       expect(SplashScreen.hide).toHaveBeenCalled();
     } finally {
       useSettingsStore.setState({ load });
@@ -149,14 +149,14 @@ describe('layout racine', () => {
       return [loaded, null];
     });
     await renderRouter('./src/app');
-    expect(screen.queryByText('Murphy')).toBeNull();
+    expect(screen.queryByText('Salut, moi c’est Murphy.')).toBeNull();
     expect(SplashScreen.hide).not.toHaveBeenCalled();
 
     await act(() => {
       finishLoading();
     });
 
-    expect(screen.getByText('Murphy')).toBeOnTheScreen();
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
     expect(SplashScreen.hide).toHaveBeenCalled();
   });
 
@@ -165,7 +165,7 @@ describe('layout racine', () => {
 
     await renderRouter('./src/app');
 
-    expect(screen.getByText('Murphy')).toBeOnTheScreen();
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
     expect(SplashScreen.hide).toHaveBeenCalled();
   });
 

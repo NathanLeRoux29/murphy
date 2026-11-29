@@ -63,7 +63,7 @@ describe('layout racine, quand les appels de démarrage échouent', () => {
     expect(jest.mocked(useFonts)).toHaveBeenCalled();
     expect(SplashScreen.preventAutoHideAsync).toHaveBeenCalled();
     expect(SystemUI.setBackgroundColorAsync).toHaveBeenCalled();
-    expect(screen.getByText('Murphy')).toBeOnTheScreen();
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
     expect(unhandled).toEqual([]);
   });
 });
