@@ -14,6 +14,12 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 | `pnpm test`          | Lance les tests Jest.                                                                               |
 | `pnpm test:coverage` | Lance les tests avec la couverture (seuils : 90 % lignes, fonctions, instructions ; 85 % branches). |
 
+## Thème
+
+L'appli est toujours sombre. Les couleurs (spec §3.2), les rayons, l'échelle d'espacement de 4 en 4, les polices et la taille tactile minimale (`MIN_TOUCH`, 44 px) sont des jetons figés de `src/theme.ts`. Le même fichier donne le thème de React Navigation (`navigationTheme`) et les options d'en-tête communes aux navigateurs (`headerScreenOptions`). Aucun autre fichier n'écrit de couleur en dur : un test parcourt tout `src/` sauf `src/theme.ts` et échoue sur toute chaîne de couleur (`'#…'`, `'white'`, `'black'`, `'transparent'`, `'rgb(…)'`…). Un autre vérifie le contraste (au moins 4.5:1 pour le texte, 3:1 pour l'accent).
+
+La police Plus Jakarta Sans (graisses 400 à 800, `src/fonts.ts`) est chargée par le layout racine, qui garde l'écran de démarrage tant qu'elle n'est pas prête. Chaque graisse a son propre nom de police (`fontFamily.bold`…) : ne pas ajouter de `fontWeight`, qu'Android appliquerait en plus. La barre de navigation d'Android n'est pas colorée : le SDK 58 affiche l'appli bord à bord.
+
 ## Versions des dépendances
 
 Les dépendances Expo et React Native s'installent avec `npx expo install <paquet>`, qui choisit la version attendue par le SDK et par Expo Go. Elles ne changent qu'au passage à un nouveau SDK, avec `npx expo install --fix` ; Dependabot les ignore. `npx expo install --check` vérifie qu'elles sont à jour.
