@@ -700,16 +700,24 @@ describe('connexion au serveur', () => {
   it.each([
     ['code refusé', { kind: 'unauthorized' }],
     ['conversation introuvable', { kind: 'not_found' }],
-    ['réponse illisible', { kind: 'invalid-response' }],
     [
       'erreur du serveur',
       { kind: 'server', status: 409, code: 'conflict', message: 'Une réponse est déjà en cours.' },
     ],
-  ] as const)('un autre échec (%s) ne change pas l’état de la connexion', (_case, failure) => {
+  ] as const)('un échec où le serveur a répondu (%s) repasse en ligne', (_case, failure) => {
     const harness = setup(() => json({ conversations: [] }));
     harness.store.getState().reportFailure({ kind: 'offline' }, null);
 
     harness.store.getState().reportFailure(failure, null);
+
+    expect(harness.store.getState().connectivity).toBe('online');
+  });
+
+  it('une réponse illisible ne change pas l’état de la connexion : rien ne dit que c’est le serveur', () => {
+    const harness = setup(() => json({ conversations: [] }));
+    harness.store.getState().reportFailure({ kind: 'offline' }, null);
+
+    harness.store.getState().reportFailure({ kind: 'invalid-response' }, null);
 
     expect(harness.store.getState().connectivity).toBe('offline');
   });

@@ -331,21 +331,74 @@ describe('conversation chargée', () => {
     expect(screen.getByTestId('chat-screen')).toHaveStyle({ backgroundColor: colors.background });
   });
 
-  it('propose de réessayer quand la conversation ne se charge pas', async () => {
+  it('hors ligne, laisse le bandeau seul le dire, et se recharge après son « Réessayer »', async () => {
     let offline = true;
-    startServer(() =>
-      offline ? Promise.reject(new TypeError('Network request failed')) : undefined,
+    startServer((request) => {
+      if (offline) return Promise.reject(new TypeError('Network request failed'));
+      return request.path === '/health' ? json({ status: 'ok', model: 'glm-5' }) : undefined;
+    });
+    await openChat();
+    expect(await screen.findByTestId('offline-banner')).toBeOnTheScreen();
+    expect(useMessageStore.getState().errorKind).toBe('offline');
+    // Ni la ligne d'erreur ni le « Réessayer » de l'écran : le même message deux fois.
+    expect(screen.queryByTestId('chat-error')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+    offline = false;
+
+    await press('Réessayer de joindre le serveur');
+
+    await waitForHistory();
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+  });
+
+  it('remontre la ligne et « Réessayer » si un autre appel réussit avant le chargement', async () => {
+    startServer(() => Promise.reject(new TypeError('Network request failed')));
+    await openChat();
+    expect(await screen.findByTestId('offline-banner')).toBeOnTheScreen();
+
+    await act(() => {
+      useConversationStore.getState().reportSuccess();
+    });
+
+    expect(screen.getByTestId('chat-error')).toHaveTextContent(
+      'Murphy fait dodo : impossible de joindre le serveur.',
+    );
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeOnTheScreen();
+  });
+
+  it('hors ligne, garde la ligne d’une erreur venue d’ailleurs que du réseau', async () => {
+    startServer((request) =>
+      request.path === MESSAGES_PATH
+        ? envelope(500, 'internal', 'Erreur interne du serveur.')
+        : undefined,
     );
     await openChat();
-    expect(
-      await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.'),
-    ).toBeOnTheScreen();
-    offline = false;
+    expect(await screen.findByTestId('chat-error')).toHaveTextContent('Erreur interne du serveur.');
+
+    await act(() => {
+      useConversationStore.getState().reportFailure({ kind: 'offline' }, null);
+    });
+
+    expect(screen.getByTestId('offline-banner')).toBeOnTheScreen();
+    expect(screen.getByTestId('chat-error')).toHaveTextContent('Erreur interne du serveur.');
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeOnTheScreen();
+  });
+
+  it('propose de réessayer quand la conversation ne se charge pas pour une autre raison', async () => {
+    let failing = true;
+    startServer((request) =>
+      failing && request.path === MESSAGES_PATH
+        ? envelope(500, 'internal', 'Erreur interne du serveur.')
+        : undefined,
+    );
+    await openChat();
+    expect(await screen.findByTestId('chat-error')).toHaveTextContent('Erreur interne du serveur.');
+    failing = false;
 
     await press('Réessayer');
 
     await waitForHistory();
-    expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
+    expect(screen.queryByTestId('chat-error')).toBeNull();
   });
 });
 

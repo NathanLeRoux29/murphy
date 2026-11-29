@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { renderRouter, screen as routerScreen, within } from 'expo-router/testing-library';
-import { StyleSheet, Text, type ViewStyle } from 'react-native';
+import { useState } from 'react';
+import { AccessibilityInfo, Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fetch as appFetch } from '../../src/api/fetch';
@@ -50,6 +51,14 @@ async function goOffline(): Promise<void> {
     useConversationStore.getState().reportFailure({ kind: 'offline' }, null);
   });
 }
+
+async function goOnline(): Promise<void> {
+  await act(() => {
+    useConversationStore.getState().reportSuccess();
+  });
+}
+
+const ANNOUNCEMENT = 'Murphy fait dodo : impossible de joindre le serveur.';
 
 /**
  * « Réessayer » on screen; a longer name for screen readers, since the screen below may have its
@@ -109,6 +118,60 @@ describe('bandeau « Murphy fait dodo »', () => {
     expect(screen.queryByRole('image')).toBeNull();
     expect(retryButton()).toBeEnabled();
     expect(retryButton()).toHaveTextContent('Réessayer');
+  });
+
+  it('est annoncé une fois à chaque passage hors ligne, iOS compris', async () => {
+    // Already a mock under jest-expo: it keeps the calls of the tests before.
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    announce.mockClear();
+    await renderBanner();
+    expect(announce).not.toHaveBeenCalled();
+
+    startServer(unreachable);
+    await goOffline();
+    await goOffline();
+    // A check that fails redraws the banner: nothing new to announce.
+    await fireEvent.press(retryButton());
+    await waitFor(() => {
+      expect(retryButton()).toBeEnabled();
+    });
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenLastCalledWith(ANNOUNCEMENT);
+
+    await goOnline();
+    expect(announce).toHaveBeenCalledTimes(1);
+    await goOffline();
+    expect(announce).toHaveBeenCalledTimes(2);
+    announce.mockRestore();
+  });
+
+  it('ne remonte pas les écrans : ils gardent leur état quand le bandeau va et vient', async () => {
+    function Counter() {
+      const [count, setCount] = useState(0);
+      return (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setCount(count + 1);
+          }}
+        >
+          <Text>{`compteur ${String(count)}`}</Text>
+        </Pressable>
+      );
+    }
+    await render(
+      <SafeAreaProvider initialMetrics={METRICS}>
+        <OfflineBanner>
+          <Counter />
+        </OfflineBanner>
+      </SafeAreaProvider>,
+    );
+    await fireEvent.press(screen.getByText('compteur 0'));
+
+    await goOffline();
+    await goOnline();
+
+    expect(screen.getByText('compteur 1')).toBeOnTheScreen();
   });
 
   it('prend la marge du haut de l’écran : les écrans en dessous ne la gardent pas', async () => {
@@ -222,7 +285,7 @@ describe('bandeau « Murphy fait dodo »', () => {
       expect(paths(requests)).toEqual(['/health']);
     });
 
-    it('signale un code refusé comme tout autre appel : l’appli ouvre les Réglages', async () => {
+    it('sur un code refusé, le serveur a répondu : le bandeau disparaît et l’appli ouvre les Réglages', async () => {
       startServer(() => envelope(401, 'unauthorized', 'Code d’accès manquant ou invalide.'));
       await renderBanner();
       await goOffline();
@@ -232,9 +295,32 @@ describe('bandeau « Murphy fait dodo »', () => {
       await waitFor(() => {
         expect(useConversationStore.getState().redirect).toEqual({ kind: 'unauthorized' });
       });
-      await waitFor(() => {
-        expect(retryButton()).toBeEnabled();
+      expect(screen.queryByText('Murphy fait dodo')).toBeNull();
+      expect(useConversationStore.getState().connectivity).toBe('online');
+    });
+
+    it('ne remet pas le bandeau si un autre appel a réussi pendant une vérification lente', async () => {
+      let fail!: (error: Error) => void;
+      startServer(
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      await renderBanner();
+      await goOffline();
+      await fireEvent.press(retryButton());
+
+      await goOnline();
+      await act(async () => {
+        fail(new TypeError('Network request failed'));
+        await Promise.resolve();
       });
+
+      await waitFor(() => {
+        expect(useConversationStore.getState().connectivity).toBe('online');
+      });
+      expect(screen.queryByText('Murphy fait dodo')).toBeNull();
     });
   });
 });
@@ -260,4 +346,38 @@ describe('bandeau dans l’appli', () => {
     expect(within(banner).getByText('Murphy fait dodo')).toBeOnTheScreen();
     expect(within(banner).getByRole('button', { name: RETRY_NAME })).toBeOnTheScreen();
   });
+
+  it('demande à l’en-tête natif des Réglages de laisser la marge du haut au bandeau', async () => {
+    fetchMock.mockImplementation(unreachable);
+    await renderRouter('./src/app', { initialUrl: '/settings' });
+    await routerScreen.findByTestId('offline-banner');
+
+    expect(nativeHeaderProps()['consumeTopInset']).toBe(false);
+
+    await goOnline();
+    expect(nativeHeaderProps()['consumeTopInset']).toBe(true);
+  });
 });
+
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children?: (HostNode | string)[] | null;
+}
+
+/** The props of the native header (react-native-screens) of the screen on top. */
+function nativeHeaderProps(): Record<string, unknown> {
+  const pending: unknown[] = [routerScreen.toJSON()];
+  let found: HostNode | null = null;
+  while (pending.length > 0) {
+    const node = pending.shift();
+    if (Array.isArray(node)) pending.push(...(node as unknown[]));
+    else if (node !== null && typeof node === 'object') {
+      const host = node as HostNode;
+      if (host.type === 'RNSScreenStackHeaderConfig') found = host;
+      pending.push(...(host.children ?? []));
+    }
+  }
+  if (found === null) throw new Error('Aucun en-tête natif dans l’arbre rendu');
+  return found.props;
+}

@@ -1,15 +1,32 @@
-import { useCallback, useState, type ReactElement, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '../api';
-import { failureOf } from '../api/errors';
+import { failureMessage, failureOf } from '../api/errors';
 import { useConversationStore } from '../state/conversations';
 import { refresh } from '../state/refresh';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { Murphy } from './Murphy';
 
 const MASCOT_SIZE = 32;
+
+/** What screen readers say when the banner appears: « Murphy fait dodo : impossible… ». */
+const ANNOUNCEMENT = failureMessage({ kind: 'offline' });
 
 interface ServerCheck {
   offline: boolean;
@@ -22,7 +39,8 @@ interface ServerCheck {
  * Whether the server is unreachable, from the calls of the whole app, and « Réessayer »: asks
  * `/health` (the button is disabled meanwhile). An answer makes the server reachable and reads
  * the list and the open conversation again; a failure is reported like that of any call (a
- * refused code opens Réglages).
+ * refused code opens Réglages), except an `offline` one that comes once another call has
+ * succeeded meanwhile: it is out of date.
  */
 function useServerCheck(): ServerCheck {
   const offline = useConversationStore((state) => state.connectivity === 'offline');
@@ -38,7 +56,10 @@ function useServerCheck(): ServerCheck {
           void refresh();
         },
         (error: unknown) => {
-          useConversationStore.getState().reportFailure(failureOf(error), null);
+          const failure = failureOf(error);
+          const store = useConversationStore.getState();
+          if (failure.kind === 'offline' && store.connectivity === 'online') return;
+          store.reportFailure(failure, null);
         },
       )
       .finally(() => {
@@ -50,6 +71,17 @@ function useServerCheck(): ServerCheck {
 }
 
 /**
+ * Announces the banner each time it appears. On iOS the live region (`accessibilityLiveRegion`)
+ * says nothing: only this announcement does.
+ */
+function useAnnounceWhenOffline(offline: boolean): void {
+  // Runs only when `offline` changes: once each time the server becomes unreachable.
+  useEffect(() => {
+    if (offline) AccessibilityInfo.announceForAccessibility(ANNOUNCEMENT);
+  }, [offline]);
+}
+
+/**
  * « Murphy fait dodo » above `children` (the screens) while the server is unreachable. The banner
  * then takes the top safe-area margin: the screens below get none, or the status bar's height
  * would be left empty twice. It goes away as soon as any call to the server succeeds.
@@ -57,6 +89,8 @@ function useServerCheck(): ServerCheck {
 export function OfflineBanner({ children }: { children: ReactNode }): ReactElement {
   const insets = useSafeAreaInsets();
   const { offline, checking, retry } = useServerCheck();
+  useAnnounceWhenOffline(offline);
+  const screenInsets = useMemo(() => (offline ? { ...insets, top: 0 } : insets), [offline, insets]);
 
   return (
     <View style={styles.container}>
@@ -79,7 +113,8 @@ export function OfflineBanner({ children }: { children: ReactNode }): ReactEleme
             accessibilityRole="button"
             // Longer than what it shows: the screen below may have its own « Réessayer ».
             accessibilityLabel="Réessayer de joindre le serveur"
-            accessibilityState={{ disabled: checking, busy: checking }}
+            // `disabled` already adds `accessibilityState.disabled`.
+            accessibilityState={{ busy: checking }}
             disabled={checking}
             style={styles.button}
             onPress={retry}
@@ -93,7 +128,7 @@ export function OfflineBanner({ children }: { children: ReactNode }): ReactEleme
         </View>
       )}
       {/* Always here, offline or not: the screens are never mounted again. */}
-      <SafeAreaInsetsContext.Provider value={offline ? { ...insets, top: 0 } : insets}>
+      <SafeAreaInsetsContext.Provider value={screenInsets}>
         {children}
       </SafeAreaInsetsContext.Provider>
     </View>
