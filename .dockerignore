@@ -1,0 +1,27 @@
+# Le contexte de build est la racine du dépôt. Un motif sans `**/` ne vaut qu'à
+# la racine : `**/` écarte aussi les fichiers des sous-dossiers (apps/server/.env…).
+
+# Secrets et données locales
+**/.env*
+!**/.env.example
+**/data
+**/*.sqlite*
+**/*.db
+**/*.db-*
+**/*.pem
+**/*.key
+
+# Produits locaux : l'image installe et construit elle-même
+**/node_modules
+**/coverage
+**/dist
+**/*.tsbuildinfo
+**/.eslintcache
+**/*.log
+
+# Hors de l'image
+.git
+.murphy-work
+.github
+.claude
+docs

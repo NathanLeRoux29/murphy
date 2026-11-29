@@ -1,0 +1,57 @@
+# syntax=docker/dockerfile:1
+# Image du serveur Murphy. À construire depuis la racine du dépôt :
+#   docker build -f apps/server/Dockerfile .
+# Aucun secret dans l'image : la configuration arrive par l'environnement au lancement.
+
+# node:24-slim (Debian bookworm), épinglée par l'empreinte de sa liste de manifestes.
+# Dependabot met à jour le tag et l'empreinte ensemble.
+FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
+
+WORKDIR /repo
+ENV CI=true \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
+# La version de pnpm (et son empreinte) vient du champ `packageManager` du package.json racine.
+COPY package.json ./
+RUN corepack enable pnpm && pnpm --version
+
+# Les manifestes seuls d'abord : la couche des dépendances reste en cache tant qu'ils ne changent pas.
+# La politique de pnpm-workspace.yaml (strictDepBuilds, minimumReleaseAge, trustPolicy) s'applique ici aussi.
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/server/package.json apps/server/
+COPY packages/shared/package.json packages/shared/
+RUN pnpm install --frozen-lockfile
+
+COPY . .
+RUN pnpm --filter @murphy/server build \
+ && pnpm --filter @murphy/server deploy --prod /out
+
+FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=3000 \
+    DB_PATH=/data/murphy.sqlite
+
+WORKDIR /app
+
+# Le champ `files` du package limite le dossier déployé à dist/ et drizzle/ ; drizzle/ reste à côté de dist/.
+COPY --from=build /out/package.json ./
+COPY --from=build /out/node_modules ./node_modules
+COPY --from=build /out/dist ./dist
+COPY --from=build /out/drizzle ./drizzle
+
+# Le serveur applique chmod 600 à la base à chaque démarrage : le volume doit appartenir à son utilisateur.
+# Le dossier est créé et attribué avant VOLUME, sinon Docker l'initialise au nom de root.
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
+VOLUME /data
+
+USER node
+EXPOSE 3000
+
+# Le code d'accès est lu dans l'environnement du conteneur au moment du contrôle : il n'est jamais écrit dans l'image.
+# Sans lui, chaque contrôle écrirait un 401 dans le journal.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health',{headers:{authorization:'Bearer '+process.env.ACCESS_TOKEN},signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+
+CMD ["node", "dist/server.js"]
