@@ -36,7 +36,9 @@ export const MessageBubble = memo(function MessageBubble({
       </Pressable>
       {onResend !== undefined && (
         <View style={styles.unsent}>
-          <Text style={styles.unsentText}>Non envoyé ·</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.unsentText}>
+            Non envoyé ·
+          </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Réessayer l’envoi"

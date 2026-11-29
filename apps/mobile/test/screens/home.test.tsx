@@ -1,5 +1,13 @@
 import { router } from 'expo-router';
-import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
+import {
+  act,
+  fireEvent,
+  getDefaultNormalizer,
+  renderRouter,
+  screen,
+  waitFor,
+  within,
+} from 'expo-router/testing-library';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
@@ -512,7 +520,7 @@ describe('échec de la création', () => {
     expect(screen.queryByText(OFFLINE_MESSAGE)).toBeNull();
   });
 
-  it('un nouveau message remplace celui qui n’a pas été envoyé', async () => {
+  it('tant qu’un message n’est pas envoyé, un nouveau reste dans la barre de saisie : seul « Réessayer » relance', async () => {
     let fail = true;
     const server = startServer(undefined, (request) =>
       fail && request.method === 'POST' ? envelope(429, 'rate_limited', RATE_LIMITED) : undefined,
@@ -524,11 +532,86 @@ describe('échec de la création', () => {
 
     await sendText('Bonsoir');
 
+    expect(input()).toHaveDisplayValue('Bonsoir');
+    expect(screen.getByText('Bonjour')).toBeOnTheScreen();
+    expect(count(server.requests, 'POST', '/conversations')).toBe(1);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Réessayer l’envoi' }));
+
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(server.requests.at(-1)?.body).toEqual({ content: 'Bonsoir' });
-    expect(count(server.requests, 'POST', NEW_MESSAGES_PATH)).toBe(1);
+    expect(server.requests.at(-1)?.body).toEqual({ content: 'Bonjour' });
+  });
+
+  it('montre le texte nettoyé dans la bulle', async () => {
+    startServer(undefined, (request) =>
+      request.method === 'POST' ? envelope(429, 'rate_limited', RATE_LIMITED) : undefined,
+    );
+    await openApp();
+
+    await sendText('  Bonjour\n');
+
+    expect(await screen.findByText('Non envoyé ·')).toBeOnTheScreen();
+    // Exact text, spaces included: the default matcher would ignore them.
+    const exactly = {
+      normalizer: getDefaultNormalizer({ trim: false, collapseWhitespace: false }),
+    };
+    expect(screen.getByText('Bonjour', exactly)).toBeOnTheScreen();
+  });
+
+  it('annonce « Non envoyé » aux lecteurs d’écran', async () => {
+    startServer(undefined, (request) =>
+      request.method === 'POST' ? envelope(429, 'rate_limited', RATE_LIMITED) : undefined,
+    );
+    await openApp();
+
+    await sendText('Bonjour');
+
+    expect(await screen.findByText('Non envoyé ·')).toHaveProp('accessibilityLiveRegion', 'polite');
+  });
+
+  it('hors ligne ensuite, garde visible une erreur de création qui ne vient pas du réseau', async () => {
+    startServer(undefined, (request) =>
+      request.method === 'POST' ? envelope(429, 'rate_limited', RATE_LIMITED) : undefined,
+    );
+    await openApp();
+    await sendText('Bonjour');
+    expect(await screen.findByText(RATE_LIMITED)).toBeOnTheScreen();
+
+    await act(() => {
+      useConversationStore.getState().reportFailure({ kind: 'offline' }, null);
+    });
+
+    expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+    expect(screen.getByText(RATE_LIMITED)).toBeOnTheScreen();
+  });
+
+  it('à une visite suivante, la bulle et « Réessayer » restent, mais plus l’erreur', async () => {
+    startServer(
+      () => json({ conversations: [conversation(CONVERSATION_ID)] }),
+      (request) =>
+        request.method === 'POST' && request.path === '/conversations'
+          ? envelope(429, 'rate_limited', RATE_LIMITED)
+          : undefined,
+    );
+    await renderRouter('./src/app', { initialUrl: `/c/${CONVERSATION_ID}` });
+    await act(() => {
+      router.navigate('/');
+    });
+    await sendText('Bonjour');
+    expect(await screen.findByText(RATE_LIMITED)).toBeOnTheScreen();
+
+    await act(() => {
+      router.navigate(`/c/${CONVERSATION_ID}`);
+    });
+    await act(() => {
+      router.navigate('/');
+    });
+
+    expect(screen.queryByText(RATE_LIMITED)).toBeNull();
+    expect(screen.getByText('Bonjour')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Réessayer l’envoi' })).toBeOnTheScreen();
   });
 
   it('code refusé : les Réglages s’ouvrent avec « Code d’accès incorrect. »', async () => {
@@ -545,5 +628,247 @@ describe('échec de la création', () => {
       expect(screen).toHavePathname('/settings');
     });
     expect(screen.getByText("Code d'accès incorrect.")).toBeOnTheScreen();
+  });
+});
+
+describe('écran quitté pendant la création', () => {
+  /** A server whose creation waits for the test; X (`CONVERSATION_ID`) exists. */
+  function startHeldCreation(): { server: Server; creation: ReturnType<typeof held> } {
+    const creation = held();
+    const server = startServer(
+      () => json({ conversations: [conversation(CONVERSATION_ID)] }),
+      (request) =>
+        request.method === 'POST' && request.path === '/conversations'
+          ? creation.respond()
+          : undefined,
+    );
+    return { server, creation };
+  }
+
+  /** Opens the app on another conversation, then goes to Nouvelle discussion. */
+  async function openNewConversation(): Promise<void> {
+    await renderRouter('./src/app', { initialUrl: `/c/${OTHER_CONVERSATION_ID}` });
+    await act(() => {
+      router.navigate('/');
+    });
+  }
+
+  async function finishCreation(creation: ReturnType<typeof held>): Promise<void> {
+    await act(async () => {
+      creation.answer(json(conversation(NEW_ID, null), 201));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    });
+  }
+
+  it('parti vers X, l’utilisateur y reste ; le message attend « Réessayer », qui l’envoie dans la conversation créée', async () => {
+    const { server, creation } = startHeldCreation();
+    await openNewConversation();
+    await sendText('Bonjour');
+    await act(() => {
+      router.navigate(`/c/${CONVERSATION_ID}`);
+    });
+
+    await finishCreation(creation);
+
+    expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    expect(count(server.requests, 'POST', NEW_MESSAGES_PATH)).toBe(0);
+
+    await act(() => {
+      router.navigate('/');
+    });
+    expect(screen.getByText('Non envoyé ·')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Réessayer l’envoi' }));
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${NEW_ID}`);
+    });
+    expect(count(server.requests, 'POST', '/conversations')).toBe(1);
+    expect(server.requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: NEW_MESSAGES_PATH,
+      body: { content: 'Bonjour' },
+    });
+  });
+
+  it('parti vers X où il écrit, puis revenu avant la fin de la création : rien n’est envoyé, la réponse de X continue', async () => {
+    const { server, creation } = startHeldCreation();
+    await openNewConversation();
+    await sendText('Bonjour');
+    await act(() => {
+      router.navigate(`/c/${CONVERSATION_ID}`);
+    });
+    await waitFor(() => {
+      expect(useMessageStore.getState().loaded).toBe(true);
+    });
+    await sendText('Dans X');
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    await act(() => {
+      router.navigate('/');
+    });
+
+    await finishCreation(creation);
+
+    expect(server.streams[0]?.aborted()).toBe(false);
+    expect(count(server.requests, 'POST', NEW_MESSAGES_PATH)).toBe(0);
+    expect(screen).toHavePathname('/');
+    expect(screen.getByRole('button', { name: 'Réessayer l’envoi' })).toBeOnTheScreen();
+  });
+
+  it('parti vers X où il écrit, la réponse de X n’est pas coupée', async () => {
+    const { server, creation } = startHeldCreation();
+    await openNewConversation();
+    await sendText('Bonjour');
+    await act(() => {
+      router.navigate(`/c/${CONVERSATION_ID}`);
+    });
+    await waitFor(() => {
+      expect(useMessageStore.getState().loaded).toBe(true);
+    });
+    await sendText('Dans X');
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Réponse X'));
+
+    await finishCreation(creation);
+
+    expect(server.streams[0]?.aborted()).toBe(false);
+    expect(useMessageStore.getState().conversationId).toBe(CONVERSATION_ID);
+    expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    expect(await screen.findByText('Réponse X')).toBeOnTheScreen();
+  });
+});
+
+describe('règle d’ouverture au lancement', () => {
+  const OK_HEALTH = { status: 'ok', model: 'modele-de-test' };
+
+  it('premier lancement : après l’enregistrement des Réglages, ouvre la conversation la plus récente', async () => {
+    resetSecureStore();
+    startServer(() => json({ conversations: [conversation(CONVERSATION_ID)] }));
+    await renderRouter('./src/app');
+    expect(screen).toHavePathname('/settings');
+    await fireEvent.changeText(
+      screen.getByLabelText('Adresse du serveur'),
+      TEST_SETTINGS.serverUrl,
+    );
+    await fireEvent.changeText(screen.getByLabelText("Code d'accès"), TEST_SETTINGS.accessToken);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer' }));
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+  });
+
+  it('code refusé au lancement puis corrigé : ouvre la conversation la plus récente', async () => {
+    let refuse = true;
+    startServer(() =>
+      refuse
+        ? envelope(401, 'unauthorized', "Code d'accès incorrect.")
+        : json({ conversations: [conversation(CONVERSATION_ID)] }),
+    );
+    await renderRouter('./src/app');
+    await waitFor(() => {
+      expect(screen).toHavePathname('/settings');
+    });
+    refuse = false;
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer' }));
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+  });
+
+  /** The server sleeps at launch (no call reaches it); `wake()` makes it answer, the list holding X. */
+  function sleepingServer(): { wake: () => void } {
+    let asleep = true;
+    startServer(
+      () => json({ conversations: [conversation(CONVERSATION_ID)] }),
+      (request) => {
+        if (asleep) return Promise.reject(new TypeError('Network request failed'));
+        return request.path === '/health' ? json(OK_HEALTH) : undefined;
+      },
+    );
+    return {
+      wake: () => {
+        asleep = false;
+      },
+    };
+  }
+
+  async function retryFromBanner(): Promise<void> {
+    await fireEvent.press(screen.getByRole('button', { name: 'Réessayer de joindre le serveur' }));
+    await waitFor(() => {
+      expect(useConversationStore.getState().loaded).toBe(true);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  it('serveur endormi au lancement, puis « Réessayer » du bandeau : ouvre la conversation la plus récente', async () => {
+    const server = sleepingServer();
+    await renderRouter('./src/app');
+    expect(await screen.findByText('Murphy fait dodo')).toBeOnTheScreen();
+    server.wake();
+
+    await retryFromBanner();
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+  });
+
+  it('ne s’applique qu’à la première lecture réussie : une conversation venue plus tard ne fait pas quitter l’écran', async () => {
+    let list: unknown[] = [];
+    startServer(() => json({ conversations: list }));
+    await openApp();
+    list = [conversation(CONVERSATION_ID)];
+
+    await act(async () => {
+      await useConversationStore.getState().refreshList();
+    });
+
+    expect(useConversationStore.getState().conversations).toHaveLength(1);
+    expect(screen).toHavePathname('/');
+  });
+
+  it('ne s’applique plus une fois que l’utilisateur a commencé à écrire', async () => {
+    const server = sleepingServer();
+    await renderRouter('./src/app');
+    expect(await screen.findByText('Murphy fait dodo')).toBeOnTheScreen();
+    await fireEvent.changeText(input(), 'Un brouillon');
+    server.wake();
+
+    await retryFromBanner();
+
+    expect(screen).toHavePathname('/');
+    expect(input()).toHaveDisplayValue('Un brouillon');
+  });
+
+  it('ne s’applique plus une fois que l’utilisateur a quitté l’écran pour une conversation', async () => {
+    const server = sleepingServer();
+    await renderRouter('./src/app');
+    expect(await screen.findByText('Murphy fait dodo')).toBeOnTheScreen();
+    await act(() => {
+      router.navigate(`/c/${OTHER_CONVERSATION_ID}`);
+    });
+    server.wake();
+    await retryFromBanner();
+
+    await act(() => {
+      router.navigate('/');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen).toHavePathname('/');
   });
 });

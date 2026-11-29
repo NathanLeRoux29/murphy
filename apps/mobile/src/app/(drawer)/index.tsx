@@ -1,5 +1,11 @@
 import { createMessageRequestSchema } from '@murphy/shared';
-import { router, useNavigation } from 'expo-router';
+import {
+  router,
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+  type NavigationState,
+} from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,11 +26,18 @@ const MASCOT_SIZE = 96;
 type FailedCreation = Extract<ActionResult<unknown>, { ok: false }>;
 
 /**
- * The first message, before its conversation exists: `sending` while the conversation is being
- * created, `unsent` when the creation failed.
+ * The first message, before it reaches a conversation: `sending` while the conversation is being
+ * created; `unsent` when the creation failed (`failed`, cleared once the screen is left), or when
+ * the user left the screen meanwhile (`conversationId`, the conversation created for it).
  */
 type FirstMessage =
-  { text: string; status: 'sending' } | { text: string; status: 'unsent'; failed: FailedCreation };
+  | { text: string; status: 'sending' }
+  | {
+      text: string;
+      status: 'unsent';
+      conversationId: string | null;
+      failed: FailedCreation | null;
+    };
 
 function stop(): void {
   // No reply comes on this screen: the input bar never shows its stop button here.
@@ -34,39 +47,48 @@ function ignoreCopy(): void {
   // Copying belongs to the conversation, once the message is in it.
 }
 
+/** Whether the menu has shown nothing but this screen so far: no conversation was opened. */
+function onlyThisScreenShown(state: NavigationState | undefined): boolean {
+  return state?.routes.every((route) => route.name === 'index') ?? false;
+}
+
 /**
- * At the opening of the app, the most recent conversation is opened, when there is one. This runs
- * when the screen mounts, and the menu keeps it mounted afterwards. Only an app opened on this
- * screen mounts it in focus: reached later (a link opened the app on a conversation, then the
- * menu's « Nouvelle discussion », or a conversation deleted), it is rendered before it is focused,
- * and stays. Nothing is done either once the screen was left or a first message started.
+ * The opening rule: an app opened on this screen goes to the most recent conversation, when there
+ * is one, as soon as the list has been read once (at launch, after the first save of Réglages,
+ * after a refused code is fixed, after the offline banner's « Réessayer »), while the screen is in
+ * view. It applies only while the menu has shown no conversation. This relies on the menu of
+ * expo-router 58.0.33, whose state holds only the screens reached so far (screens are lazy): a
+ * link that opens the app on a conversation, or a visit to a conversation, puts it in the state
+ * for good, while Réglages, opened over the menu, do not. The rule is disarmed for good once it
+ * applied, or once the user started typing. Returns `disarm`.
  */
-function useOpenMostRecentAtLaunch(started: { readonly current: boolean }): void {
+function useOpeningRule(): () => void {
   const navigation = useNavigation();
+  const focused = useIsFocused();
+  const armed = useRef(true);
+  const listRead = useConversationStore((state) => state.loaded);
+  const mostRecentId = useConversationStore((state) => state.conversations[0]?.id);
+
   useEffect(() => {
-    if (!navigation.isFocused()) return;
-    let current = true;
-    // Shared with the read the root layout starts at launch: the list is read only once.
-    void useConversationStore
-      .getState()
-      .refreshList()
-      .then((listed) => {
-        const [mostRecent] = listed.ok ? listed.value : [];
-        if (!current || started.current || !navigation.isFocused() || mostRecent === undefined)
-          return;
-        router.replace({ pathname: '/c/[id]', params: { id: mostRecent.id } });
-      });
-    return () => {
-      current = false;
-    };
-  }, [navigation, started]);
+    if (!armed.current || !focused || !listRead) return;
+    if (!onlyThisScreenShown(navigation.getState())) return;
+    armed.current = false;
+    if (mostRecentId !== undefined) {
+      router.replace({ pathname: '/c/[id]', params: { id: mostRecentId } });
+    }
+  }, [focused, listRead, mostRecentId, navigation]);
+
+  return useCallback(() => {
+    armed.current = false;
+  }, []);
 }
 
 /**
  * « Nouvelle discussion » (spec §3.3): the mascot, « Salut, moi c'est Murphy. », « De quoi
  * veux-tu parler ? » and the input bar. Opening it calls nothing on the server: the conversation
  * is created only by the first send, which then sends the message through the message store and
- * opens the conversation. The menu keeps this screen mounted: a draft stays until it is sent.
+ * opens the conversation. The menu keeps this screen mounted: a draft stays until it is sent, and
+ * so does a message not sent, with « Réessayer ».
  */
 export default function NewConversationScreen() {
   const insets = useSafeAreaInsets();
@@ -75,53 +97,80 @@ export default function NewConversationScreen() {
   const [first, setFirst] = useState<FirstMessage | null>(null);
   // One creation at a time: a second press while the first one is under way does nothing.
   const creating = useRef(false);
-  // Once a first message started, the opening no longer leads to another conversation.
-  const started = useRef(false);
+  // Counts the times the screen was left (another screen, Réglages over it): a creation that ends
+  // after it does not bring the user back.
+  const leaves = useRef(0);
+  const disarmOpeningRule = useOpeningRule();
 
-  useOpenMostRecentAtLaunch(started);
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        leaves.current += 1;
+        // The error was about that visit; the message itself stays, with « Réessayer ».
+        setFirst((current) =>
+          current?.status === 'unsent' ? { ...current, failed: null } : current,
+        );
+      },
+      [],
+    ),
+  );
 
   /**
-   * Creates the conversation, then sends `text` to it through the message store (its stream
-   * starts before the conversation is on screen, so no event is lost), then opens it. A failed
-   * creation leaves the message unsent here; the store answers the failure like any other call
-   * (Réglages for a refused code, the banner for an unreachable server). Returns `false`, doing
-   * nothing, while a creation is under way.
+   * Sends `text` to the conversation just created through the message store (its stream starts
+   * before the conversation is on screen, so no event is lost), then opens it.
    */
-  const begin = useCallback((text: string): boolean => {
-    if (creating.current) return false;
-    creating.current = true;
-    started.current = true;
-    setFirst({ text, status: 'sending' });
-    void useConversationStore
-      .getState()
-      .create()
-      .then((created) => {
-        creating.current = false;
-        if (!created.ok) {
-          setFirst({ text, status: 'unsent', failed: created });
-          return;
-        }
-        useMessageStore.getState().sendFirst(created.value.id, text);
-        setFirst(null);
-        router.navigate({ pathname: '/c/[id]', params: { id: created.value.id } });
-      });
-    return true;
+  const deliver = useCallback((conversationId: string, text: string) => {
+    useMessageStore.getState().sendFirst(conversationId, text);
+    setFirst(null);
+    router.navigate({ pathname: '/c/[id]', params: { id: conversationId } });
   }, []);
+
+  /**
+   * Creates the conversation, then delivers `text`. A failed creation leaves the message unsent
+   * here; the store answers the failure like any other call (Réglages for a refused code, the
+   * banner for an unreachable server). If the user left the screen meanwhile, nothing is sent and
+   * nobody is brought back: the message waits here, unsent, for that conversation. Returns
+   * `false`, doing nothing, while a creation is under way.
+   */
+  const begin = useCallback(
+    (text: string): boolean => {
+      if (creating.current) return false;
+      creating.current = true;
+      const leavesAtStart = leaves.current;
+      setFirst({ text, status: 'sending' });
+      void useConversationStore
+        .getState()
+        .create()
+        .then((created) => {
+          creating.current = false;
+          if (!created.ok) {
+            setFirst({ text, status: 'unsent', conversationId: null, failed: created });
+          } else if (leaves.current !== leavesAtStart) {
+            setFirst({ text, status: 'unsent', conversationId: created.value.id, failed: null });
+          } else {
+            deliver(created.value.id, text);
+          }
+        });
+      return true;
+    },
+    [deliver],
+  );
 
   const send = useCallback(
     (content: string): boolean => {
+      // A message not sent waits for « Réessayer »: the new text stays in the input bar.
+      if (first?.status === 'unsent') return false;
+      // The bubble shows the text as sent: trimmed.
       const parsed = createMessageRequestSchema.safeParse({ content });
-      // A new message replaces the one that could not be sent.
       return parsed.success && begin(parsed.data.content);
     },
-    [begin],
+    [begin, first],
   );
 
   // Unreachable server: the offline banner says it.
+  const failed = first?.status === 'unsent' ? first.failed : null;
   const error =
-    first?.status !== 'unsent' || (offline && first.failed.failure?.kind === 'offline')
-      ? null
-      : first.failed.message;
+    failed === null || (offline && failed.failure?.kind === 'offline') ? null : failed.message;
 
   return (
     <KeyboardAvoidingView testID="home-screen" behavior="padding" style={styles.screen}>
@@ -144,7 +193,8 @@ export default function NewConversationScreen() {
           onResend={
             first.status === 'unsent'
               ? () => {
-                  begin(first.text);
+                  if (first.conversationId === null) begin(first.text);
+                  else deliver(first.conversationId, first.text);
                 }
               : undefined
           }
@@ -159,7 +209,7 @@ export default function NewConversationScreen() {
         // As on the chat screen: the keyboard already covers the gesture bar.
         style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[2] }}
       >
-        <Composer replying={false} onSend={send} onStop={stop} />
+        <Composer replying={false} onSend={send} onStop={stop} onTextChange={disarmOpeningRule} />
       </View>
     </KeyboardAvoidingView>
   );
