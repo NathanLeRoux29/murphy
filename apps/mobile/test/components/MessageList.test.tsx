@@ -1,25 +1,36 @@
 import type { FlashListProps } from '@shopify/flash-list';
-import { render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import type { Ref } from 'react';
 
 import { MessageList } from '../../src/components/MessageList';
 import { useMessageStore, type ChatMessage } from '../../src/state/messages';
+import { MIN_TOUCH } from '../../src/theme';
 
 /** The props of each FlashList render; the real FlashList still renders the cells. */
 const flashListProps: FlashListProps<string>[] = [];
+/** What the list asks of the FlashList it holds through its ref. */
+const mockScrollToEnd = jest.fn();
 jest.mock('@shopify/flash-list', () => {
   const actual = jest.requireActual<typeof import('@shopify/flash-list')>('@shopify/flash-list');
-  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { createElement, useImperativeHandle } =
+    jest.requireActual<typeof import('react')>('react');
   return {
     ...actual,
-    FlashList: (props: FlashListProps<string>) => {
+    FlashList: ({ ref, ...props }: FlashListProps<string> & { ref?: Ref<unknown> }) => {
       flashListProps.push(props);
+      useImperativeHandle(ref, () => ({ scrollToEnd: mockScrollToEnd }), []);
       return createElement(actual.FlashList<string>, props);
     },
   };
 });
 
-function chat(key: string, role: ChatMessage['role'], content: string): ChatMessage {
-  return { key, id: key, role, content, status: 'complete' };
+function chat(
+  key: string,
+  role: ChatMessage['role'],
+  content: string,
+  status: ChatMessage['status'] = 'complete',
+): ChatMessage {
+  return { key, id: key, role, content, status };
 }
 
 function lastProps(): FlashListProps<string> {
@@ -28,13 +39,43 @@ function lastProps(): FlashListProps<string> {
   return props;
 }
 
+/** The store as the app creates it, put back after these tests. */
+const initialState = useMessageStore.getState();
+const retryMock = jest.fn(() => true);
+const sendMock = jest.fn(() => true);
+const resendMock = jest.fn(() => true);
+
 beforeEach(() => {
   flashListProps.length = 0;
+  mockScrollToEnd.mockClear();
+  retryMock.mockClear();
+  sendMock.mockClear();
+  resendMock.mockClear();
   useMessageStore.setState({
     keys: ['u1', 'a1'],
     messages: { u1: chat('u1', 'user', 'Question'), a1: chat('a1', 'assistant', 'Réponse') },
+    replying: false,
+    retry: retryMock,
+    send: sendMock,
+    resend: resendMock,
   });
 });
+
+afterAll(() => {
+  useMessageStore.setState(initialState, true);
+});
+
+/** Puts these messages in the store, in this order. */
+function showMessages(...items: ChatMessage[]): void {
+  useMessageStore.setState({
+    keys: items.map((item) => item.key),
+    messages: Object.fromEntries(items.map((item) => [item.key, item])),
+  });
+}
+
+function retryButtons() {
+  return screen.queryAllByRole('button', { name: 'Réessayer la réponse' });
+}
 
 describe('liste des messages', () => {
   it('donne les clés des messages à FlashList, la clé servant d’identifiant', async () => {
@@ -52,7 +93,8 @@ describe('liste des messages', () => {
 
     const position = lastProps().maintainVisibleContentPosition;
     expect(position).toMatchObject({ startRenderingFromBottom: true });
-    expect(position?.autoscrollToBottomThreshold).toEqual(expect.any(Number));
+    // Un cinquième d'écran : le même seuil fait apparaître le bouton « tout en bas ».
+    expect(position?.autoscrollToBottomThreshold).toBe(0.2);
     expect(position?.disabled).not.toBe(true);
   });
 
@@ -62,5 +104,184 @@ describe('liste des messages', () => {
     const { getItemType } = lastProps();
     expect(getItemType?.('u1', 0)).toBe('user');
     expect(getItemType?.('a1', 1)).toBe('assistant');
+  });
+});
+
+describe('« Réessayer » sous la dernière réponse', () => {
+  it.each(['error', 'interrupted'] as const)(
+    'la dernière réponse %s propose « Réessayer », qui appelle la reprise, pas un envoi',
+    async (status) => {
+      showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', 'Il faut', status));
+      await render(<MessageList onCopy={jest.fn()} />);
+
+      expect(retryButtons()).toHaveLength(1);
+      await fireEvent.press(screen.getByRole('button', { name: 'Réessayer la réponse' }));
+
+      expect(retryMock).toHaveBeenCalledTimes(1);
+      expect(sendMock).not.toHaveBeenCalled();
+      expect(resendMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('seule la dernière réponse en propose un : le serveur ne reprend que celle-là', async () => {
+    showMessages(
+      chat('u1', 'user', 'Question'),
+      chat('a1', 'assistant', 'Première, coupée', 'interrupted'),
+      chat('u2', 'user', 'Autre question'),
+      chat('a2', 'assistant', '', 'error'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    // Toutes les cellules rendues (FlashList part du bas) avant de compter les boutons.
+    expect(await screen.findByText('Première, coupée')).toBeOnTheScreen();
+    expect(retryButtons()).toHaveLength(1);
+    expect(screen.getByText("Murphy n'a pas pu répondre.")).toBeOnTheScreen();
+    // Celle qui n'est plus la dernière garde sa mention, sans bouton.
+    expect(screen.getByText('Réponse interrompue.')).toBeOnTheScreen();
+  });
+
+  it('aucun bouton quand la dernière réponse est complète', async () => {
+    showMessages(
+      chat('u1', 'user', 'Question'),
+      chat('a1', 'assistant', 'Coupée', 'interrupted'),
+      chat('u2', 'user', 'Autre'),
+      chat('a2', 'assistant', 'Complète'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Coupée')).toBeOnTheScreen();
+    expect(screen.getByText('Complète')).toBeOnTheScreen();
+    expect(retryButtons()).toHaveLength(0);
+  });
+
+  it('un message non envoyé à la fin n’empêche pas de reprendre la réponse d’avant', async () => {
+    showMessages(
+      chat('u1', 'user', 'Question'),
+      chat('a1', 'assistant', '', 'error'),
+      chat('local-user-1', 'user', 'Pas parti', 'unsent'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    // FlashList rend les cellules en partant du bas : la réponse arrive après le message.
+    expect(await screen.findByText("Murphy n'a pas pu répondre.")).toBeOnTheScreen();
+    expect(retryButtons()).toHaveLength(1);
+    expect(screen.getByText('Non envoyé ·')).toBeOnTheScreen();
+  });
+
+  it('aucun bouton quand le dernier message est celui de l’utilisateur', async () => {
+    showMessages(
+      chat('a0', 'assistant', '', 'error'),
+      chat('local-user-1', 'user', 'En vérification'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText("Murphy n'a pas pu répondre.")).toBeOnTheScreen();
+    expect(screen.getByText('En vérification')).toBeOnTheScreen();
+    expect(retryButtons()).toHaveLength(0);
+  });
+
+  it('le bouton disparaît quand la reprise commence', async () => {
+    showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', 'Il faut', 'interrupted'));
+    await render(<MessageList onCopy={jest.fn()} />);
+    expect(retryButtons()).toHaveLength(1);
+
+    await act(() => {
+      useMessageStore.setState({
+        replying: true,
+        messages: {
+          ...useMessageStore.getState().messages,
+          a1: chat('a1', 'assistant', 'Il faut', 'retrying'),
+        },
+      });
+    });
+
+    expect(retryButtons()).toHaveLength(0);
+  });
+});
+
+describe('bouton « tout en bas »', () => {
+  const SCREEN = 800;
+  const CONTENT = 3_000;
+
+  /** The list scrolled so that its top edge is `y` px below the top of its content. */
+  async function scrollTo(y: number): Promise<void> {
+    await fireEvent.scroll(screen.getByTestId('message-list'), {
+      nativeEvent: {
+        contentOffset: { x: 0, y },
+        contentSize: { width: 400, height: CONTENT },
+        layoutMeasurement: { width: 400, height: SCREEN },
+      },
+    });
+  }
+
+  function scrollButton() {
+    return screen.queryByRole('button', { name: 'Défiler tout en bas' });
+  }
+
+  it('n’apparaît pas tant que la liste est en bas', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+    expect(scrollButton()).toBeNull();
+
+    await scrollTo(CONTENT - SCREEN);
+
+    expect(scrollButton()).toBeNull();
+  });
+
+  it('apparaît quand l’utilisateur remonte, et ramène la liste en bas', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await scrollTo(1_000);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Défiler tout en bas' }));
+    expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: true });
+  });
+
+  it('a une zone tactile d’au moins 44 px et une flèche pour seul contenu', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+    await scrollTo(0);
+
+    const button = screen.getByRole('button', { name: 'Défiler tout en bas' });
+    expect(button).toHaveStyle({ minWidth: MIN_TOUCH, minHeight: MIN_TOUCH });
+    expect(within(button).getByText('↓')).toBeOnTheScreen();
+  });
+
+  it('reste caché à 0,15 écran du bas, là où la liste suit encore le texte', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await scrollTo(CONTENT - SCREEN - SCREEN * 0.15);
+
+    expect(scrollButton()).toBeNull();
+  });
+
+  it('apparaît à 0,25 écran du bas, là où la liste ne suit plus le texte', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await scrollTo(CONTENT - SCREEN - SCREEN * 0.25);
+
+    expect(scrollButton()).toBeOnTheScreen();
+  });
+
+  it('disparaît quand l’utilisateur revient en bas', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+    await scrollTo(1_000);
+    expect(scrollButton()).toBeOnTheScreen();
+
+    await scrollTo(CONTENT - SCREEN);
+
+    expect(scrollButton()).toBeNull();
+  });
+
+  it('n’apparaît pas pour une conversation plus courte que l’écran', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await fireEvent.scroll(screen.getByTestId('message-list'), {
+      nativeEvent: {
+        contentOffset: { x: 0, y: 0 },
+        contentSize: { width: 400, height: 300 },
+        layoutMeasurement: { width: 400, height: SCREEN },
+      },
+    });
+
+    expect(scrollButton()).toBeNull();
   });
 });

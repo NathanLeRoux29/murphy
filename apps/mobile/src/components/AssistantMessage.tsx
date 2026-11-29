@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import type { ChatMessageStatus } from '../state/messages';
-import { colors, fontFamily, fontSize, spacing } from '../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 
@@ -12,19 +12,32 @@ export interface AssistantMessageProps {
   status: ChatMessageStatus;
   /** Called with the raw text on a long press. */
   onCopy: (content: string) => void;
+  /** Given for the reply the server can generate again: « Réessayer » shows under it. */
+  onRetry?: (() => void) | undefined;
 }
 
-/** What an empty reply shows, by status. */
-const EMPTY_TEXT: Partial<Record<ChatMessageStatus, string>> = {
-  error: "Murphy n'a pas pu répondre.",
-  interrupted: 'Réponse interrompue.',
-};
+/** What a reply that did not end well says after its text, or instead of it. */
+function noteOf(content: string, status: ChatMessageStatus): string | null {
+  if (status === 'error' && content === '') return "Murphy n'a pas pu répondre.";
+  // An error after some text (`internal`) cut the reply too.
+  if (status === 'error' || status === 'interrupted') return 'Réponse interrompue.';
+  return null;
+}
 
 const AVATAR_SIZE = 24;
 
-/** Murphy thinks between the send and the first text of the reply, then is happy. */
+/** Whether Murphy is waiting for the first text: of a reply, or of a retry (old text shown). */
+function isWaiting(content: string, status: ChatMessageStatus): boolean {
+  return status === 'retrying' || (status === 'streaming' && content === '');
+}
+
+/**
+ * Murphy thinks until the first text of the reply, then is happy; a reply in error (the model
+ * failed or timed out) makes him `oups`.
+ */
 function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
-  return status === 'streaming' && content === '' ? 'reflechit' : 'content';
+  if (status === 'error') return 'oups';
+  return isWaiting(content, status) ? 'reflechit' : 'content';
 }
 
 /**
@@ -35,6 +48,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   content,
   status,
   onCopy,
+  onRetry,
 }: AssistantMessageProps) {
   // One renderer per text: see `replyMarkdown`.
   const markdown = useMemo(() => replyMarkdown(content), [content]);
@@ -44,40 +58,51 @@ export const AssistantMessage = memo(function AssistantMessage({
     theme: markdownTheme,
     colorScheme: 'dark',
   });
-  const emptyText = EMPTY_TEXT[status];
+  const note = noteOf(content, status);
   const mood = moodOf(content, status);
 
   return (
-    <Pressable
-      testID="assistant-message"
-      style={styles.message}
-      // « Murphy » is already said: the mood is said only while Murphy thinks, when there is no
-      // text yet to read.
-      {...(mood === 'reflechit' && { accessibilityLabel: MURPHY_LABELS.reflechit })}
-      accessibilityHint="Appui long pour copier le message"
-      onLongPress={() => {
-        if (content !== '') onCopy(content);
-      }}
-    >
-      <View style={styles.header}>
-        <Murphy mood={mood} size={AVATAR_SIZE} accessible={false} />
-        <Text style={styles.name}>Murphy</Text>
-      </View>
-      {content !== '' ? (
-        elements
-      ) : status === 'streaming' ? (
-        // The cell already says that Murphy thinks: the dots are for the eye only.
-        <Text
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={styles.secondary}
+    <>
+      <Pressable
+        testID="assistant-message"
+        style={styles.message}
+        // « Murphy » is already said: the mood is said only while Murphy thinks, when there is no
+        // text yet to read.
+        {...(mood === 'reflechit' && { accessibilityLabel: MURPHY_LABELS.reflechit })}
+        accessibilityHint="Appui long pour copier le message"
+        onLongPress={() => {
+          if (content !== '') onCopy(content);
+        }}
+      >
+        <View style={styles.header}>
+          <Murphy mood={mood} size={AVATAR_SIZE} accessible={false} />
+          <Text style={styles.name}>Murphy</Text>
+        </View>
+        {content !== '' && elements}
+        {isWaiting(content, status) && (
+          // The cell already says that Murphy thinks: the dots are for the eye only.
+          <Text
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.secondary}
+          >
+            …
+          </Text>
+        )}
+        {note !== null && <Text style={styles.secondary}>{note}</Text>}
+      </Pressable>
+      {onRetry !== undefined && (
+        // Outside the cell: a screen reader reaches it on its own.
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Réessayer la réponse"
+          style={styles.retry}
+          onPress={onRetry}
         >
-          …
-        </Text>
-      ) : emptyText !== undefined ? (
-        <Text style={styles.secondary}>{emptyText}</Text>
-      ) : null}
-    </Pressable>
+          <Text style={styles.retryText}>Réessayer</Text>
+        </Pressable>
+      )}
+    </>
   );
 });
 
@@ -90,4 +115,12 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSize.body,
   },
+  retry: {
+    alignSelf: 'flex-start',
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    marginLeft: spacing[4],
+  },
+  retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
 });

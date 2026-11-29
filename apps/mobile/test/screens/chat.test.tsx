@@ -1,5 +1,6 @@
 import { MAX_MESSAGE_LENGTH } from '@murphy/shared';
 import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { DeviceEventEmitter, StyleSheet, type TextStyle } from 'react-native';
 
@@ -87,7 +88,10 @@ function startServer(
       });
     if (request.method === 'GET' && request.path.endsWith('/messages'))
       return json({ messages: request.path === MESSAGES_PATH ? history : [] });
-    if (request.method === 'POST' && request.path.endsWith('/messages')) {
+    if (
+      request.method === 'POST' &&
+      (request.path.endsWith('/messages') || request.path.endsWith('/messages/retry'))
+    ) {
       const stream = fakeStream(request.signal);
       streams.push(stream);
       return stream.response;
@@ -516,8 +520,9 @@ describe('erreurs', () => {
     expect(line).toHaveTextContent('Murphy ne répond pas. Réessaie.');
     expect(line.props).toMatchObject({ numberOfLines: 1 });
     expect(line).toHaveStyle({ color: colors.danger });
-    // « Réessayer » ne sert qu'au chargement de la conversation.
+    // Le « Réessayer » du chargement n'apparaît pas : la réponse porte le sien.
     expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Réessayer la réponse' })).toBeOnTheScreen();
   });
 
   it('« unauthorized » ouvre les Réglages avec « Code d’accès incorrect. »', async () => {
@@ -615,5 +620,176 @@ describe('retour des Réglages', () => {
       expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
     });
     expect(await screen.findByText('Une recette de crêpes ?')).toBeOnTheScreen();
+  });
+});
+
+describe('humeurs et réponses interrompues', () => {
+  const RETRY_PATH = `${MESSAGES_PATH}/retry`;
+
+  function posts(server: Server): string[] {
+    return server.requests.filter((r) => r.method === 'POST').map((r) => r.path);
+  }
+
+  function oups() {
+    return screen.queryByTestId('murphy-oups', { includeHiddenElements: true });
+  }
+
+  /** Presses « Réessayer » under the reply, then waits for the retry stream. */
+  async function retryReply(server: Server): Promise<FakeStream> {
+    const count = server.streams.length;
+    await press('Réessayer la réponse');
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(count + 1);
+    });
+    const stream = server.streams[count];
+    if (stream === undefined) throw new Error('Flux absent');
+    return stream;
+  }
+
+  it.each([
+    ['llm_error', 'Murphy a rencontré un problème. Réessaie.'],
+    ['llm_timeout', 'Murphy ne répond pas. Réessaie.'],
+  ] as const)(
+    '« %s » : Murphy « oups », le message reçu, et « Réessayer » passe par la reprise',
+    async (code, text) => {
+      const server = startServer();
+      await openChat();
+      await waitForHistory();
+      const stream = await send(server);
+
+      stream.push(start, { type: 'error', code, message: text });
+      stream.close();
+
+      expect(await screen.findByTestId('chat-error')).toHaveTextContent(text);
+      await waitFor(() => {
+        expect(oups()).toBeOnTheScreen();
+      });
+      expect(screen.getByText("Murphy n'a pas pu répondre.")).toBeOnTheScreen();
+      // Le message envoyé reste affiché, une seule fois.
+      expect(screen.getAllByText('Et des gaufres ?')).toHaveLength(1);
+
+      const retried = await retryReply(server);
+
+      expect(posts(server)).toEqual([MESSAGES_PATH, RETRY_PATH]);
+      expect(server.requests.at(-1)?.body).toBeUndefined();
+      // En attendant le premier mot, Murphy réfléchit ; le bouton s'efface pendant la reprise.
+      expect(await screen.findByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+      expect(oups()).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Réessayer la réponse' })).toBeNull();
+      expect(screen.queryByTestId('chat-error')).toBeNull();
+      retried.push(start, delta('Des gaufres, oui.'), done);
+      expect(await screen.findByText('Des gaufres, oui.')).toBeOnTheScreen();
+      expect(screen.getAllByText('Et des gaufres ?')).toHaveLength(1);
+      expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
+    },
+  );
+
+  it('« interrupted » après du texte : le texte reste, « Réponse interrompue » et « Réessayer »', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server);
+
+    stream.push(start, delta('Il faut du lait'), {
+      type: 'error',
+      code: 'interrupted',
+      message: 'La réponse a été interrompue.',
+    });
+    stream.close();
+
+    expect(await screen.findByText('Réponse interrompue.')).toBeOnTheScreen();
+    expect(screen.getByText('Il faut du lait')).toBeOnTheScreen();
+    expect(oups()).toBeNull();
+    const retried = await retryReply(server);
+    expect(posts(server)).toEqual([MESSAGES_PATH, RETRY_PATH]);
+    // Le texte partiel reste jusqu'au premier mot de la nouvelle réponse, et Murphy réfléchit.
+    expect(screen.getByText('Il faut du lait')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+    expect(screen.queryByText('Réponse interrompue.')).toBeNull();
+    retried.push(start, delta('Il faut du beurre.'), done);
+    expect(await screen.findByText('Il faut du beurre.')).toBeOnTheScreen();
+    expect(screen.queryByText('Il faut du lait')).toBeNull();
+    expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+  });
+
+  it('coupure du flux après du texte : le texte reste, « Réponse interrompue » et « Réessayer »', async () => {
+    let saved = history;
+    const server = startServer((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: saved })
+        : undefined,
+    );
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server);
+    stream.push(start, delta('Il faut du lait'));
+    expect(await screen.findByText('Il faut du lait')).toBeOnTheScreen();
+    saved = [
+      ...history,
+      message('user', 'Et des gaufres ?'),
+      message('assistant', 'Il faut du lait', 'interrupted'),
+    ];
+
+    // Le serveur s'arrête : le flux se ferme sans « done » ni « error ».
+    stream.close();
+
+    expect(await screen.findByText('Réponse interrompue.')).toBeOnTheScreen();
+    expect(screen.getByText('Il faut du lait')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Réessayer la réponse' })).toBeEnabled();
+  });
+
+  it('une réponse en erreur relue depuis le serveur : Murphy « oups » et « Réessayer »', async () => {
+    const failed = [...history, message('user', 'Et après ?'), message('assistant', '', 'error')];
+    const server = startServer((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: failed })
+        : undefined,
+    );
+
+    await openChat();
+
+    expect(await screen.findByText("Murphy n'a pas pu répondre.")).toBeOnTheScreen();
+    expect(oups()).toBeOnTheScreen();
+    // Une seule reprise possible : celle de la dernière réponse.
+    expect(screen.getAllByRole('button', { name: 'Réessayer la réponse' })).toHaveLength(1);
+    await retryReply(server);
+    expect(posts(server)).toEqual([RETRY_PATH]);
+  });
+
+  it('une réponse complète ne propose pas de reprise', async () => {
+    startServer();
+
+    await openChat();
+    await waitForHistory();
+
+    expect(screen.queryByRole('button', { name: 'Réessayer la réponse' })).toBeNull();
+    expect(oups()).toBeNull();
+  });
+});
+
+describe('bouton « tout en bas »', () => {
+  it('ne passe pas d’une conversation à l’autre sur le même écran', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    await fireEvent.scroll(screen.getByTestId('message-list'), {
+      nativeEvent: {
+        contentOffset: { x: 0, y: 0 },
+        contentSize: { width: 400, height: 3_000 },
+        layoutMeasurement: { width: 400, height: 800 },
+      },
+    });
+    expect(screen.getByRole('button', { name: 'Défiler tout en bas' })).toBeOnTheScreen();
+
+    // Le menu (tâche 9) changera de conversation sans quitter l'écran.
+    await act(() => {
+      router.setParams({ id: OTHER_CONVERSATION_ID });
+    });
+
+    await waitFor(() => {
+      expect(useMessageStore.getState().conversationId).toBe(OTHER_CONVERSATION_ID);
+    });
+    expect(screen.getByTestId('chat-screen')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Défiler tout en bas' })).toBeNull();
   });
 });
