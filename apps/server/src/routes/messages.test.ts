@@ -9,6 +9,7 @@ import {
   TEST_TOKEN,
   type TestServer,
 } from '../../test/helpers.js';
+import type { FakeLlm } from '../../test/fakeLlm.js';
 import { recordingTimers, type RecordingTimers } from '../../test/timers.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
@@ -710,5 +711,406 @@ describe('POST /conversations/:id/messages', () => {
     expect(output).not.toContain('heure');
     expect(output).not.toContain('midi');
     expect(output).not.toContain(TEST_TOKEN);
+  });
+});
+
+describe('POST /conversations/:id/messages/retry', () => {
+  const NOTHING_TO_RETRY = 'Rien à réessayer.';
+  const BUSY = 'Une réponse est déjà en cours.';
+
+  function retry(server: TestServer, conversationId: string, init: RequestInit = {}) {
+    return fetch(`${server.url}/conversations/${conversationId}/messages/retry`, {
+      method: 'POST',
+      headers: server.authHeaders,
+      ...init,
+    });
+  }
+
+  type Row = Pick<Message, 'role' | 'content' | 'status'>;
+
+  /** A conversation holding these rows, in order. */
+  function conversationWith(server: TestServer, rows: Row[]): string {
+    const { id } = server.db.conversations.create();
+    for (const row of rows) server.db.messages.append({ conversationId: id, ...row });
+    return id;
+  }
+
+  const user = (content = QUESTION): Row => ({ role: 'user', content, status: 'complete' });
+  const PARTIAL: Row = { role: 'assistant', content: 'Il était ', status: 'interrupted' };
+
+  /** The messages the model received in its n-th request, without the system prompt. */
+  function sentToModel(server: TestServer, request: number) {
+    return (
+      server.fake.requests[request]?.body as { messages: { role: string }[] }
+    ).messages.filter((message) => message.role !== 'system');
+  }
+
+  it('regenerates a reply in error in place, without duplicating the user message', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream(
+      { kind: 'error', status: 500 },
+      { kind: 'stream', chunks: ['Il est ', 'midi.'] },
+    );
+    const { id } = server.db.conversations.create();
+    expect((await readSse(await send(server, id, QUESTION))).at(-1)).toEqual(LLM_ERROR);
+    const [question, failed] = server.db.messages.list(id) as [Message, Message];
+    expect(failed).toMatchObject({ content: '', status: 'error' });
+
+    const events = await readSse(await retry(server, id));
+    expect(events).toEqual([
+      { type: 'start', userMessageId: question.id, assistantMessageId: failed.id },
+      { type: 'delta', text: 'Il est ' },
+      { type: 'delta', text: 'midi.' },
+      { type: 'done', messageId: failed.id },
+    ]);
+    expect(server.db.messages.list(id)).toEqual([
+      question,
+      { ...failed, content: 'Il est midi.', status: 'complete' },
+    ]);
+    expect(await ended(2)).toMatchObject({ conversationId: id, outcome: 'complete' });
+    expectNoTimerLeft(timers);
+
+    // Now complete: there is nothing left to retry.
+    await expectError(await retry(server, id), 409, 'conflict', NOTHING_TO_RETRY);
+  });
+
+  it('replaces the partial text of an interrupted reply with the complete one', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream(
+      { kind: 'cut', chunks: ['Il était '] },
+      { kind: 'stream', chunks: ['Il est midi.'] },
+    );
+    const { id } = server.db.conversations.create();
+    expect((await readSse(await send(server, id, QUESTION))).at(-1)).toEqual(INTERRUPTED);
+    const [, interrupted] = server.db.messages.list(id) as [Message, Message];
+    expect(interrupted).toMatchObject({ content: 'Il était ', status: 'interrupted' });
+
+    const events = await readSse(await retry(server, id));
+    expect(deltaText(events)).toBe('Il est midi.');
+    expect(server.db.messages.list(id)).toMatchObject([
+      { role: 'user', content: QUESTION },
+      { id: interrupted.id, content: 'Il est midi.', status: 'complete' },
+    ]);
+  });
+
+  it.each([
+    { name: 'a JSON content type', headers: { 'content-type': 'application/json' } },
+    { name: 'no content type', headers: {} },
+  ])('accepts a request without a body and with $name', async ({ headers }) => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const id = conversationWith(server, [user(), PARTIAL]);
+
+    const response = await retry(server, id, { headers: { ...server.authHeaders, ...headers } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    expect((await readSse(response)).at(-1)?.type).toBe('done');
+  });
+
+  it('identifies the last user message and the regenerated reply in start', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Oui.'] });
+    const id = conversationWith(server, [
+      user(),
+      { role: 'assistant', content: 'Midi.', status: 'complete' },
+      user('Tu es sûr ?'),
+      PARTIAL,
+    ]);
+    const [, , last, reply] = server.db.messages.list(id);
+
+    const events = await readSse(await retry(server, id));
+    expect(events[0]).toEqual({
+      type: 'start',
+      userMessageId: last?.id,
+      assistantMessageId: reply?.id,
+    });
+    expect(events.at(-1)).toEqual({ type: 'done', messageId: reply?.id });
+  });
+
+  it('sends the model the history up to the last user message, without the regenerated reply', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Oui.'] });
+    const id = conversationWith(server, [
+      user(),
+      { role: 'assistant', content: 'Midi.', status: 'complete' },
+      user('Tu es sûr ?'),
+      PARTIAL,
+    ]);
+
+    await readSse(await retry(server, id));
+    expect(server.fake.requests).toHaveLength(1);
+    expect(sentToModel(server, 0)).toEqual([
+      { role: 'user', content: QUESTION },
+      { role: 'assistant', content: 'Midi.' },
+      { role: 'user', content: 'Tu es sûr ?' },
+    ]);
+  });
+
+  it('keeps the previous text and status when the retry fails before any text', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'error', status: 500 });
+    const id = conversationWith(server, [user(), PARTIAL]);
+    const before = server.db.messages.list(id);
+
+    const events = await readSse(await retry(server, id));
+    expect(events.map((event) => event.type)).toEqual(['start', 'error']);
+    expect(events[1]).toEqual(LLM_ERROR);
+    expect(server.db.messages.list(id)).toMatchObject(before);
+    expect(await ended()).toMatchObject({ outcome: 'error:llm_error' });
+    expectNoTimerLeft(timers);
+  });
+
+  it('keeps the previous text and status when the model stays silent: llm_timeout', async () => {
+    const { server, timers, ended } = await startRecordedServer({
+      env: { LLM_IDLE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS) },
+    });
+    server.fake.enqueueStream({ kind: 'hang' });
+    const id = conversationWith(server, [user(), PARTIAL]);
+    const before = server.db.messages.list(id);
+
+    const events = await readSse(await retry(server, id));
+    expect(events.slice(1)).toEqual([LLM_TIMEOUT]);
+    expect(server.db.messages.list(id)).toMatchObject(before);
+    expect(await ended()).toMatchObject({ outcome: 'error:llm_timeout' });
+    expectNoTimerLeft(timers);
+  });
+
+  it('replaces the previous text with the new partial text when the retry fails after it', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'cut', chunks: ['Il est ', 'mi'] });
+    const id = conversationWith(server, [user(), PARTIAL]);
+
+    const events = await readSse(await retry(server, id));
+    expect(events.slice(1)).toEqual([
+      { type: 'delta', text: 'Il est ' },
+      { type: 'delta', text: 'mi' },
+      INTERRUPTED,
+    ]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({
+      content: 'Il est mi',
+      status: 'interrupted',
+    });
+    expect(await ended()).toMatchObject({ outcome: 'error:interrupted' });
+    expectNoTimerLeft(timers);
+  });
+
+  it('keeps the previous text and status when the client stops the retry before any text', async () => {
+    const { server, logs, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'hang' });
+    const id = conversationWith(server, [user(), PARTIAL]);
+    const before = server.db.messages.list(id);
+    const client = new AbortController();
+    await sseEvents(await retry(server, id, { signal: client.signal })).next();
+    await vi.waitFor(() => {
+      expect(server.fake.requests).toHaveLength(1);
+    });
+
+    client.abort();
+    await vi.waitFor(() => {
+      expect(server.fake.requests[0]?.aborted).toBe(true);
+    });
+    expect(await ended()).toMatchObject({ conversationId: id, outcome: 'stopped' });
+    expect(server.db.messages.list(id)).toMatchObject(before);
+    expect(logs.errors()).toEqual([]);
+    expectNoTimerLeft(timers);
+  });
+
+  describe('when the retry changes nothing', () => {
+    /** A conversation to retry, older than another one; the clock then moves on. */
+    async function olderConversation(scenario: Parameters<FakeLlm['enqueueStream']>[0]) {
+      let clock = 1_000;
+      const recorded = await startRecordedServer({ dbOptions: { now: () => clock } });
+      const { server } = recorded;
+      server.fake.enqueueStream(scenario);
+      const id = conversationWith(server, [user(), PARTIAL]);
+      clock = 2_000;
+      const newer = server.db.conversations.create();
+      clock = 3_000;
+      const expectUnmoved = () => {
+        expect(server.db.conversations.get(id)?.updatedAt).toBe(new Date(1_000).toISOString());
+        expect(server.db.conversations.list().map((conversation) => conversation.id)).toEqual([
+          newer.id,
+          id,
+        ]);
+      };
+      return { ...recorded, id, expectUnmoved };
+    }
+
+    it('does not move the conversation when the retry fails before any text', async () => {
+      const { server, ended, id, expectUnmoved } = await olderConversation({
+        kind: 'error',
+        status: 500,
+      });
+
+      expect((await readSse(await retry(server, id))).at(-1)).toEqual(LLM_ERROR);
+      expect(await ended()).toMatchObject({ outcome: 'error:llm_error' });
+      expectUnmoved();
+    });
+
+    it('does not move the conversation when the retry is stopped before any text', async () => {
+      const { server, ended, id, expectUnmoved } = await olderConversation({ kind: 'hang' });
+      const client = new AbortController();
+      await sseEvents(await retry(server, id, { signal: client.signal })).next();
+      await vi.waitFor(() => {
+        expect(server.fake.requests).toHaveLength(1);
+      });
+
+      client.abort();
+      expect(await ended()).toMatchObject({ outcome: 'stopped' });
+      expectUnmoved();
+    });
+  });
+
+  it('aborts the retry when its conversation is deleted, without logging an error', async () => {
+    const { server, logs, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'hang' });
+    const id = conversationWith(server, [user(), PARTIAL]);
+    const events = sseEvents(await retry(server, id));
+    await events.next();
+    await vi.waitFor(() => {
+      expect(server.fake.requests).toHaveLength(1);
+    });
+
+    const deleted = await fetch(`${server.url}/conversations/${id}`, {
+      method: 'DELETE',
+      headers: server.authHeaders,
+    });
+    expect(deleted.status).toBe(204);
+    expect((await events.next()).done).toBe(true);
+    await vi.waitFor(() => {
+      expect(server.fake.requests[0]?.aborted).toBe(true);
+    });
+    expect(await ended()).toMatchObject({ conversationId: id, outcome: 'interrupted' });
+    expect(logs.errors()).toEqual([]);
+    expect(server.db.conversations.get(id)).toBeUndefined();
+    expect(server.db.messages.list(id)).toEqual([]);
+    expectNoTimerLeft(timers);
+  });
+
+  it('creates the reply of a user message left without one', async () => {
+    const { server, timers } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const id = conversationWith(server, [user()]);
+    const [question] = server.db.messages.list(id) as [Message];
+
+    const events = await readSse(await retry(server, id));
+    const messages = server.db.messages.list(id);
+    expect(messages).toMatchObject([
+      question,
+      { role: 'assistant', content: 'Midi.', status: 'complete' },
+    ]);
+    expect(events[0]).toEqual({
+      type: 'start',
+      userMessageId: question.id,
+      assistantMessageId: messages[1]?.id,
+    });
+    expect(sentToModel(server, 0)).toEqual([{ role: 'user', content: QUESTION }]);
+    expectNoTimerLeft(timers);
+  });
+
+  it('answers 500 in JSON and frees the conversation when the reply row cannot be created', async () => {
+    const server = await startTestServer();
+    const id = conversationWith(server, [user()]);
+    vi.spyOn(server.db.messages, 'append').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+
+    await expectError(await retry(server, id), 500, 'internal', 'Erreur interne du serveur.');
+    expect(server.db.messages.list(id)).toHaveLength(1);
+    expect(server.fake.requests).toEqual([]);
+
+    expect((await readSse(await retry(server, id))).at(-1)?.type).toBe('done');
+  });
+
+  it.each([
+    { name: 'the conversation is empty', rows: [] },
+    {
+      name: 'the last reply is complete',
+      rows: [user(), { role: 'assistant', content: 'Midi.', status: 'complete' } as const],
+    },
+    { name: 'no user message precedes the reply', rows: [PARTIAL] },
+  ])('answers 409 when $name, and calls nothing', async ({ rows }) => {
+    const server = await startTestServer();
+    const id = conversationWith(server, rows);
+    const before = server.db.messages.list(id);
+
+    await expectError(await retry(server, id), 409, 'conflict', NOTHING_TO_RETRY);
+    expect(server.db.messages.list(id)).toEqual(before);
+    expect(server.fake.requests).toEqual([]);
+    // The refusal released the lock.
+    expect(await send(server, id, QUESTION).then(readSse)).toContainEqual(
+      expect.objectContaining({ type: 'done' }),
+    );
+  });
+
+  it('answers 400 to an invalid conversation id', async () => {
+    const server = await startTestServer();
+    await expectError(
+      await retry(server, 'not-an-id'),
+      400,
+      'invalid_request',
+      'Identifiant de conversation invalide.',
+    );
+  });
+
+  it('answers 404 in JSON to an unknown conversation', async () => {
+    const server = await startTestServer();
+    await expectError(
+      await retry(server, UNKNOWN_ID),
+      404,
+      'not_found',
+      'Conversation introuvable.',
+    );
+    expect(server.fake.requests).toEqual([]);
+  });
+
+  it('answers 401 without the access code', async () => {
+    const server = await startTestServer();
+    const id = conversationWith(server, [user(), PARTIAL]);
+    await expectError(
+      await retry(server, id, { headers: {} }),
+      401,
+      'unauthorized',
+      "Code d'accès incorrect.",
+    );
+    expect(server.fake.requests).toEqual([]);
+  });
+
+  it('refuses a retry while a message gets its reply (409)', async () => {
+    const { server, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    const client = new AbortController();
+    await sseEvents(await send(server, id, QUESTION, client.signal)).next();
+
+    await expectError(await retry(server, id), 409, 'conflict', BUSY);
+    expect(server.db.messages.list(id)).toMatchObject([
+      { role: 'user' },
+      { role: 'assistant', content: '', status: 'interrupted' },
+    ]);
+    client.abort();
+    await ended();
+  });
+
+  it.each([
+    { name: 'another retry', again: (server: TestServer, id: string) => retry(server, id) },
+    {
+      name: 'a new message',
+      again: (server: TestServer, id: string) => send(server, id, 'Et maintenant ?'),
+    },
+  ])('refuses $name during a retry (409), then accepts it once done', async ({ again }) => {
+    const { server, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'hang' }, { kind: 'stream', chunks: ['Midi.'] });
+    const id = conversationWith(server, [user(), PARTIAL]);
+    const before = server.db.messages.list(id);
+    const client = new AbortController();
+    await sseEvents(await retry(server, id, { signal: client.signal })).next();
+
+    await expectError(await again(server, id), 409, 'conflict', BUSY);
+    expect(server.db.messages.list(id)).toEqual(before);
+
+    client.abort();
+    await ended();
+    expect((await readSse(await again(server, id))).at(-1)?.type).toBe('done');
   });
 });

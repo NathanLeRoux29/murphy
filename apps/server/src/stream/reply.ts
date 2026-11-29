@@ -1,4 +1,4 @@
-import type { StreamErrorCode } from '@murphy/shared';
+import type { MessageStatus, StreamErrorCode } from '@murphy/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
@@ -110,6 +110,17 @@ export interface ReplyContext extends ReplySettings {
   userMessageId: string;
   /** The row to fill, created or reused by the caller. */
   assistantMessageId: string;
+  /**
+   * What the row held before, when the reply regenerates it (retry): kept as it
+   * was if the reply ends without any new text. Absent for a new row.
+   */
+  previous?: PreviousReply;
+}
+
+/** The content and status of a reply row before it is regenerated: only one that did not complete is. */
+export interface PreviousReply {
+  content: string;
+  status: Exclude<MessageStatus, 'complete'>;
 }
 
 type FailureCode = Extract<
@@ -132,40 +143,70 @@ type ReplyOutcome = 'complete' | 'stopped' | 'interrupted' | `error:${FailureCod
 
 /** How a reply that did not complete ends. */
 interface Failure {
-  status: 'interrupted' | 'error';
-  content: string;
+  /** What to save in the reply row; absent when the row stays exactly as it was. */
+  row?: { status: 'interrupted' | 'error'; content: string };
   /** The error event to send; none when nobody is listening any more. */
   code?: FailureCode;
   outcome: ReplyOutcome;
 }
 
+/** Only visible text makes a reply: blanks alone count as nothing received. */
+function hasText(text: string): boolean {
+  return /\S/.test(text);
+}
+
 /**
- * Decided from why the call was aborted, never from the error: the model call
- * fails with the same `LlmError('aborted')` whatever the reason.
+ * The single place deciding what a reply that did not complete leaves in its
+ * row. A regenerated reply that received no new text leaves its row untouched,
+ * whatever the failure: a partial text is never lost to be replaced by nothing,
+ * and the row is not even rewritten, so the conversation does not move in the
+ * list. The event and the outcome stay those of the failure.
  */
-function describeFailure(error: unknown, reason: StopReason | undefined, text: string): Failure {
+function describeFailure(
+  error: unknown,
+  reason: StopReason | undefined,
+  text: string,
+  previous: PreviousReply | undefined,
+): Failure {
+  const { row, ...failure } = failureOfNewReply(error, reason, text);
+  // `previous` was read under the lock: the row still holds exactly that.
+  if (previous !== undefined && !hasText(text)) return failure;
+  return { ...failure, row };
+}
+
+/**
+ * How a reply whose row held nothing before fails. Decided from why the call
+ * was aborted, never from the error: the model call fails with the same
+ * `LlmError('aborted')` whatever the reason.
+ */
+function failureOfNewReply(
+  error: unknown,
+  reason: StopReason | undefined,
+  text: string,
+): Failure & Required<Pick<Failure, 'row'>> {
   if (reason !== undefined && reason !== 'idle') {
     // The client left, the conversation is being deleted or the server is closing: no event.
     return {
-      status: error instanceof LlmError ? 'interrupted' : 'error',
-      content: text,
+      row: { status: error instanceof LlmError ? 'interrupted' : 'error', content: text },
       outcome: reason === 'client' ? 'stopped' : 'interrupted',
     };
   }
   if (!(error instanceof LlmError)) {
-    return { status: 'error', content: text, code: 'internal', outcome: 'error:internal' };
-  }
-  // Only visible text makes a reply: blanks alone count as nothing received.
-  if (/\S/.test(text)) {
     return {
-      status: 'interrupted',
-      content: text,
+      row: { status: 'error', content: text },
+      code: 'internal',
+      outcome: 'error:internal',
+    };
+  }
+  if (hasText(text)) {
+    return {
+      row: { status: 'interrupted', content: text },
       code: 'interrupted',
       outcome: 'error:interrupted',
     };
   }
   const code = reason === 'idle' ? 'llm_timeout' : 'llm_error';
-  return { status: 'error', content: '', code, outcome: `error:${code}` };
+  return { row: { status: 'error', content: '' }, code, outcome: `error:${code}` };
 }
 
 /**
@@ -217,12 +258,12 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     // An `LlmError` carries nothing worth logging; anything else is a bug.
     // The first unexpected error is the one logged: later ones are its consequences.
     if (!(error instanceof LlmError)) unexpected = { error };
-    const failure = describeFailure(error, stopReasonOf(controller.signal), text);
+    const failure = describeFailure(error, stopReasonOf(controller.signal), text, context.previous);
     outcome = failure.outcome;
     // Saved first: sending the event may fail too, and must not lose the text.
     try {
       // Without a row (conversation deleted meanwhile), this changes nothing.
-      db.messages.update(assistantMessageId, { content: failure.content, status: failure.status });
+      if (failure.row !== undefined) db.messages.update(assistantMessageId, failure.row);
     } catch (saveError) {
       unexpected ??= { error: saveError };
       if (failure.code !== undefined) {

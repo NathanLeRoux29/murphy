@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type ChatMessage, type LlmChunk, type LlmClient } from '../llm/client.js';
-import { ActiveReplies, streamAssistantReply, type ReplyContext } from './reply.js';
+import {
+  ActiveReplies,
+  streamAssistantReply,
+  type PreviousReply,
+  type ReplyContext,
+} from './reply.js';
 import type { SseStream } from './sse.js';
 
 const QUESTION = 'Quelle heure est-il ?';
@@ -668,6 +673,210 @@ describe('streamAssistantReply', () => {
       expect(t.events).toEqual([t.start, INTERNAL_ERROR]);
       t.expectAllReleased();
       expect(t.log.error).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('when it regenerates a previous reply', () => {
+    const PREVIOUS = { content: 'Il était ', status: 'interrupted' } as const;
+
+    /**
+     * The reply row holds `previous`, and the context says the reply regenerates
+     * it. `update` spies on the row writes made from then on.
+     */
+    async function setupRetry(llm: LlmClient, previous: PreviousReply = PREVIOUS) {
+      const t = await setup(llm);
+      t.db.messages.update(t.assistant.id, previous);
+      const update = vi.spyOn(t.db.messages, 'update');
+      return { ...t, context: { ...t.context, previous }, update };
+    }
+
+    /** Waits for the reply to wait on the model, after `count` events. */
+    async function started(t: Setup, count = 1): Promise<void> {
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(count);
+      });
+    }
+
+    it('replaces the previous text with the new reply', async () => {
+      const t = await setupRetry(scriptedLlm([text('Il est '), text('midi.')]));
+      await streamAssistantReply(t.context);
+
+      expect(t.events.at(-1)).toEqual({ type: 'done', messageId: t.assistant.id });
+      expect(t.reply()).toMatchObject({
+        id: t.assistant.id,
+        content: 'Il est midi.',
+        status: 'complete',
+      });
+      t.expectAllReleased();
+    });
+
+    interface NoTextCase {
+      name: string;
+      llm: () => LlmClient;
+      /** Ends the reply once it waits on the model; nothing to do when the script ends it. */
+      act?: (t: Setup) => void;
+      /** The deltas sent before the end, if any. */
+      deltas?: StreamEvent[];
+      event?: StreamEvent;
+      outcome: string;
+    }
+
+    const noTextCases: NoTextCase[] = [
+      {
+        name: 'a model error',
+        llm: () => scriptedLlm([ACTIVITY, new LlmError('http', 500)]),
+        event: LLM_ERROR,
+        outcome: 'error:llm_error',
+      },
+      {
+        name: 'a model error after blanks only',
+        llm: () => scriptedLlm([text(' \n'), new LlmError('empty')]),
+        deltas: [{ type: 'delta', text: ' \n' }],
+        event: LLM_ERROR,
+        outcome: 'error:llm_error',
+      },
+      {
+        name: 'the idle timeout',
+        llm: () => silentLlm([ACTIVITY]),
+        act: (t) => {
+          t.timers.advance(IDLE_TIMEOUT_MS);
+        },
+        event: LLM_TIMEOUT,
+        outcome: 'error:llm_timeout',
+      },
+      {
+        name: 'the client leaving',
+        llm: () => silentLlm(),
+        act: (t) => {
+          t.clientLeaves();
+        },
+        outcome: 'stopped',
+      },
+      {
+        name: 'a deletion',
+        llm: () => silentLlm(),
+        act: (t) => {
+          t.activeReplies.abort(t.conversation.id);
+        },
+        outcome: 'interrupted',
+      },
+      {
+        name: 'the server shutting down',
+        llm: () => silentLlm(),
+        act: (t) => {
+          t.activeReplies.abortAll();
+        },
+        outcome: 'interrupted',
+      },
+    ];
+
+    it.each(noTextCases)(
+      'keeps the previous text and status after $name before any new text',
+      async ({ llm, act, deltas = [], event, outcome }) => {
+        const t = await setupRetry(llm());
+        const finished = streamAssistantReply(t.context);
+        if (act !== undefined) {
+          await started(t);
+          act(t);
+        }
+        await finished;
+
+        expect(t.events).toEqual([t.start, ...deltas, ...(event === undefined ? [] : [event])]);
+        expect(t.reply()).toMatchObject({ id: t.assistant.id, ...PREVIOUS });
+        // Not even rewritten as it was: that would move the conversation in the list.
+        expect(t.update).not.toHaveBeenCalled();
+        expect(t.ended()).toMatchObject({ outcome });
+        t.expectAllReleased();
+      },
+    );
+
+    it('keeps a previous error as an error when the client leaves before any text', async () => {
+      const previous = { content: '', status: 'error' } as const;
+      const t = await setupRetry(silentLlm(), previous);
+      const finished = streamAssistantReply(t.context);
+      await started(t);
+      t.clientLeaves();
+      await finished;
+
+      expect(t.reply()).toMatchObject(previous);
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+    });
+
+    // An unexpected error is reported as internal, but must not wipe the text it never replaced.
+    it('keeps the previous text and status after an unexpected error before any new text', async () => {
+      const failure = new Error('bug');
+      const t = await setupRetry(scriptedLlm([ACTIVITY, failure]));
+      await streamAssistantReply(t.context);
+
+      expect(t.events).toEqual([t.start, INTERNAL_ERROR]);
+      expect(t.reply()).toMatchObject(PREVIOUS);
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
+        err: failure,
+        outcome: 'error:internal',
+      });
+      t.expectAllReleased();
+    });
+
+    it('keeps the previous text and status when the client left before an unexpected error', async () => {
+      const llm: LlmClient = {
+        async *streamChat({ signal }) {
+          await new Promise<void>((resolve) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          yield* [];
+          throw new Error('bug');
+        },
+        complete: () => Promise.resolve(''),
+      };
+      const t = await setupRetry(llm);
+      const finished = streamAssistantReply(t.context);
+      await started(t);
+      t.clientLeaves();
+      await finished;
+
+      expect(t.events).toEqual([t.start]);
+      expect(t.reply()).toMatchObject(PREVIOUS);
+      expect(t.update).not.toHaveBeenCalled();
+      t.expectAllReleased();
+    });
+
+    it('replaces the previous text with the new partial text after a model error', async () => {
+      const t = await setupRetry(scriptedLlm([text('Il est '), new LlmError('network')]));
+      await streamAssistantReply(t.context);
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }, INTERRUPTED]);
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'error:interrupted' });
+    });
+
+    it('replaces the previous text with the new partial text when the client leaves', async () => {
+      const t = await setupRetry(silentLlm([text('Midi')]));
+      const finished = streamAssistantReply(t.context);
+      await started(t, 2);
+      t.clientLeaves();
+      await finished;
+
+      expect(t.reply()).toMatchObject({ content: 'Midi', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+    });
+
+    it('saves the new text as an error after an unexpected error', async () => {
+      const t = await setupRetry(scriptedLlm([text('Midi.')]));
+      vi.spyOn(t.db.messages, 'update').mockImplementationOnce(() => {
+        throw new Error('disk full');
+      });
+      await streamAssistantReply(t.context);
+
+      expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
+      expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'error' });
     });
   });
 });
