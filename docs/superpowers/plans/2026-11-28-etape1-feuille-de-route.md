@@ -42,6 +42,8 @@ Ils viennent de la revue qualité du plan 1.
 
 Fichier : [`2026-11-28-plan2-serveur.md`](2026-11-28-plan2-serveur.md)
 
+Notes issues des revues (exigences complémentaires par tâche) : [`2026-11-28-plan2-notes-de-revue.md`](2026-11-28-plan2-notes-de-revue.md)
+
 1. Schémas d'API partagés (conversations, messages, requêtes) dans `shared`
 2. Chargement et validation de la configuration (`.env`), refus de démarrer s'il en manque
 3. Base SQLite : schéma Drizzle, migrations, accès aux conversations et aux messages
