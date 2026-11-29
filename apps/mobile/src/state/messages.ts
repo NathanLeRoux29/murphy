@@ -18,6 +18,7 @@ import {
   type StreamHandlers,
 } from '../api/stream';
 import { systemTimers } from '../api/timers';
+import { useConversationStore } from './conversations';
 
 /**
  * `streaming` while the reply arrives; `retrying` while a retry waits for its first visible text
@@ -36,14 +37,9 @@ export interface ChatMessage {
   status: ChatMessageStatus;
 }
 
-/** A failure the screen answers by navigating: Réglages, or the most recent conversation. */
-type ChatRedirect = 'unauthorized' | 'not_found';
-
 interface MessagesState {
-  /** The open conversation. */
+  /** The open conversation. Its title belongs to the conversation list (`conversations.ts`). */
   conversationId: string | null;
-  /** Its title, `null` until it has one. */
-  title: string | null;
   /** The message keys, oldest first: the list subscribes to this array only. */
   keys: string[];
   /** The messages by key: each cell subscribes to its own entry. */
@@ -59,10 +55,8 @@ interface MessagesState {
    * for any other error and when there is none.
    */
   errorCode: StreamErrorCode | null;
-  /** Set on `unauthorized` or `not_found`; the screen navigates, then calls `clearRedirect`. */
-  redirect: ChatRedirect | null;
   /**
-   * Opens a conversation: stops the reply in progress, then reads its messages and title. The
+   * Opens a conversation: stops the reply in progress, then reads its messages. The
    * conversation already open is kept as is, its reply included, and only read again.
    */
   open(conversationId: string): Promise<void>;
@@ -90,20 +84,26 @@ interface MessagesState {
   retry(): boolean;
   /** Stops the reply in progress: the partial text stays. */
   stop(): void;
-  clearRedirect(): void;
 }
 
 export type MessageStore = UseBoundStore<StoreApi<MessagesState>>;
 
 export interface MessageStoreDeps {
-  api: Pick<ApiClient, 'listConversations' | 'listMessages'>;
+  api: Pick<ApiClient, 'listMessages'>;
   stream: StreamDeps;
   timers: Timers;
   /**
    * Called with each title a stream brings and the conversation of that stream, even when
-   * another conversation is open by then (for the conversation list, task 8b).
+   * another conversation is open by then (for the conversation list).
    */
   onTitle?: (conversationId: string, title: string) => void;
+  /**
+   * Called with each failure of a call to the server and its conversation, still open: the app
+   * answers `unauthorized` and `not_found` by navigating (`conversations.ts`).
+   */
+  onFailure?: (failure: ApiFailure, conversationId: string) => void;
+  /** Called after each call to the server that succeeded: a read, or a stream that started. */
+  onSuccess?: () => void;
 }
 
 /**
@@ -114,10 +114,6 @@ export const DELTA_FLUSH_MS = 50;
 
 /** Like the server, a reply counts as written from its first visible character on. */
 const VISIBLE = /\S/;
-
-function redirectFor(failure: ApiFailure): ChatRedirect | null {
-  return failure.kind === 'unauthorized' || failure.kind === 'not_found' ? failure.kind : null;
-}
 
 function fromServer(message: Message): ChatMessage {
   return {
@@ -163,9 +159,9 @@ export function retryableReply({
   return last?.role === 'assistant' && failed ? last.key : null;
 }
 
-/** The answer of a read still current: the messages (and the title, when asked), or a failure. */
+/** The answer of a read still current: the messages, or a failure and the conversation read. */
 type ReadResult =
-  { ok: true; messages: Message[]; title?: string | null } | { ok: false; failure: ApiFailure };
+  { ok: true; messages: Message[] } | { ok: false; failure: ApiFailure; conversationId: string };
 
 /** The bubble a reply stream writes to. */
 interface ReplyTarget {
@@ -218,8 +214,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       });
     }
 
-    function fail(failure: ApiFailure): void {
-      set({ error: failureMessage(failure), errorCode: null, redirect: redirectFor(failure) });
+    function fail(failure: ApiFailure, conversationId: string): void {
+      set({ error: failureMessage(failure), errorCode: null });
+      deps.onFailure?.(failure, conversationId);
     }
 
     /** Whether a send, a resend or a retry may start now. */
@@ -229,29 +226,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     /**
-     * Reads the messages; `withTitle` also reads the conversation list for the title. `null`
-     * when the answer is out of date: another conversation opened, or a message was sent.
+     * Reads the messages. `null` when the answer is out of date: another conversation opened, or
+     * a message was sent.
      */
-    async function fetchMessages(withTitle: boolean): Promise<ReadResult | null> {
+    async function fetchMessages(): Promise<ReadResult | null> {
       const id = get().conversationId;
       if (id === null) return null;
       const readGeneration = generation;
       const readSends = sends;
       const outdated = () => readGeneration !== generation || readSends !== sends;
       try {
-        const [messages, conversations] = await Promise.all([
-          deps.api.listMessages(id),
-          withTitle ? deps.api.listConversations() : undefined,
-        ]);
-        if (outdated()) return null;
-        if (conversations === undefined) return { ok: true, messages };
-        return {
-          ok: true,
-          messages,
-          title: conversations.find((c) => c.id === id)?.title ?? null,
-        };
+        const messages = await deps.api.listMessages(id);
+        deps.onSuccess?.();
+        return outdated() ? null : { ok: true, messages };
       } catch (error) {
-        return outdated() ? null : { ok: false, failure: failureOf(error) };
+        return outdated() ? null : { ok: false, failure: failureOf(error), conversationId: id };
       }
     }
 
@@ -285,21 +274,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
      * `afterStream`: the end of a stream, or a retry refused with a 409, reads again. Its error stays on screen, and a read
      * overtaken by a send is done again later (`staleRead`).
      */
-    async function read(withTitle: boolean, afterStream = false): Promise<void> {
+    async function read(afterStream = false): Promise<void> {
       const readGeneration = generation;
-      const result = await fetchMessages(withTitle);
+      const result = await fetchMessages();
       if (result === null) {
         if (afterStream && readGeneration === generation) staleRead = true;
         return;
       }
       if (!result.ok) {
-        fail(result.failure);
+        fail(result.failure, result.conversationId);
         return;
       }
-      showMessages(result.messages, {
-        ...(result.title !== undefined && { title: result.title }),
-        ...(afterStream && { error: get().error, errorCode: get().errorCode }),
-      });
+      showMessages(
+        result.messages,
+        afterStream ? { error: get().error, errorCode: get().errorCode } : {},
+      );
     }
 
     /**
@@ -309,7 +298,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
      * settles it the same way (`showMessages`).
      */
     async function confirmUnsent(userKey: string, failure: ApiFailure): Promise<void> {
-      const result = await fetchMessages(false);
+      const result = await fetchMessages();
       const check = checking.get(userKey);
       // Settled by another read, or another conversation opened.
       if (check === undefined) return;
@@ -368,6 +357,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const control = openStream({
         onStart({ userMessageId, assistantMessageId }) {
           started = true;
+          deps.onSuccess?.();
           if (userKey !== null) patch(userKey, { id: userMessageId });
           patch(replyKey, { id: assistantMessageId });
         },
@@ -381,12 +371,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           release();
           if (staleRead) {
             staleRead = false;
-            void read(false, true);
+            void read(true);
           }
         },
         onTitle(title) {
           deps.onTitle?.(conversationId, title);
-          if (current()) set({ title });
         },
         onError({ code, message }) {
           errorCode = code;
@@ -423,7 +412,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             staleRead
           ) {
             staleRead = false;
-            void read(false, true);
+            void read(true);
           }
         },
       });
@@ -459,7 +448,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           previousStatus: null,
           onFailure(failure) {
             remove(replyKey);
-            fail(failure);
+            fail(failure, conversationId);
             if (failure.kind === 'offline') {
               checking.set(userKey, { text, knownIds });
               void confirmUnsent(userKey, failure);
@@ -474,21 +463,19 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
 
     return {
       conversationId: null,
-      title: null,
       keys: [],
       messages: {},
       loaded: false,
       replying: false,
       error: null,
       errorCode: null,
-      redirect: null,
 
       open(conversationId) {
         const state = get();
         if (conversationId === state.conversationId && state.loaded) {
           // The conversation on screen, opened again (back from Réglages): nothing is reset and
           // a reply in progress goes on. Outside a reply, its messages are read again.
-          return state.replying ? Promise.resolve() : read(true);
+          return state.replying ? Promise.resolve() : read();
         }
         generation += 1;
         checking.clear();
@@ -497,23 +484,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         active = null;
         set({
           conversationId,
-          title: null,
           keys: [],
           messages: {},
           loaded: false,
           replying: false,
           error: null,
           errorCode: null,
-          redirect: null,
         });
         previous?.stop();
-        return read(true);
+        return read();
       },
 
       reload() {
         // Like `open`: the reply in progress is not read over.
         if (get().replying) return Promise.resolve();
-        return read(!get().loaded);
+        return read();
       },
 
       send(content) {
@@ -549,10 +534,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             previousStatus,
             onFailure(failure) {
               patch(last.key, { status: previousStatus });
-              fail(failure);
+              fail(failure, conversationId);
               // 409: a reply is under way, or done elsewhere (« Rien à réessayer. »). The messages
               // are read again to show where the server is; its error stays on screen.
-              if (failure.kind === 'server' && failure.status === 409) void read(false, true);
+              if (failure.kind === 'server' && failure.status === 409) void read(true);
             },
           },
           (handlers) => retryLastReply(deps.stream, conversationId, handlers),
@@ -563,19 +548,24 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       stop() {
         active?.stop();
       },
-
-      clearRedirect() {
-        set({ redirect: null });
-      },
     };
   });
 }
 
-/** The app's message store. */
+/** The app's message store: its titles, failures and successes go to the conversation list. */
 export const useMessageStore = createMessageStore({
   api,
   stream: streamDeps,
   timers: systemTimers,
+  onTitle(conversationId, title) {
+    useConversationStore.getState().applyTitle(conversationId, title);
+  },
+  onFailure(failure, conversationId) {
+    useConversationStore.getState().reportFailure(failure, conversationId);
+  },
+  onSuccess() {
+    useConversationStore.getState().reportSuccess();
+  },
 });
 
 /** One message, by key: the cell re-renders only when this message changes. */

@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Composer } from '../../components/Composer';
 import { MessageList } from '../../components/MessageList';
+import { displayTitle, useConversationStore } from '../../state/conversations';
 import { useMessageStore } from '../../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
@@ -74,28 +75,18 @@ export default function ChatScreen() {
   const { id } = useLocalSearchParams<'/c/[id]'>();
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
-  const title = useMessageStore((state) => state.title);
+  const title = useConversationStore((state) =>
+    displayTitle(state.conversations.find((conversation) => conversation.id === id)),
+  );
   const replying = useMessageStore((state) => state.replying);
   const loaded = useMessageStore((state) => state.loaded);
   const error = useMessageStore((state) => state.error);
-  const redirect = useMessageStore((state) => state.redirect);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     void useMessageStore.getState().open(id);
   }, [id]);
-
-  useEffect(() => {
-    if (redirect === null) return;
-    useMessageStore.getState().clearRedirect();
-    if (redirect === 'unauthorized') {
-      router.push({ pathname: '/settings', params: { error: 'unauthorized' } });
-    } else {
-      // The conversation was deleted elsewhere: the opening screen reads the list again.
-      router.replace('/');
-    }
-  }, [redirect]);
 
   useEffect(
     () => () => {
@@ -123,7 +114,7 @@ export default function ChatScreen() {
       {replying && <KeepAwakeWhileReplying />}
       <View testID="chat-header" style={[styles.header, { paddingTop: insets.top }]}>
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
-          {title ?? 'Nouvelle discussion'}
+          {title}
         </Text>
         <Pressable
           accessibilityRole="button"

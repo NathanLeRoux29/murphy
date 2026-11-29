@@ -3,6 +3,7 @@ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testi
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
+import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
 import {
   CONVERSATION_ID,
@@ -46,15 +47,13 @@ beforeEach(() => {
   fetchMock.mockReset();
   // Comme au lancement de l'appli : aucune conversation ouverte (le store survit aux tests).
   useMessageStore.setState({ conversationId: null, loaded: false });
+  useConversationStore.setState({ conversations: [], loaded: false, error: null, redirect: null });
 });
 
 describe('ouverture de l’appli', () => {
   it('ouvre la conversation la plus récente', async () => {
-    const requests = server(() =>
-      json({
-        conversations: [conversation(CONVERSATION_ID), conversation(OTHER_CONVERSATION_ID)],
-      }),
-    );
+    const older = { ...conversation(OTHER_CONVERSATION_ID), updatedAt: '2026-11-29T09:00:00.000Z' };
+    const requests = server(() => json({ conversations: [conversation(CONVERSATION_ID), older] }));
 
     await renderRouter('./src/app');
 
@@ -62,6 +61,19 @@ describe('ouverture de l’appli', () => {
       expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
     });
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
+  });
+
+  it('ne lit la liste qu’une fois au lancement : l’accueil et le layout partagent la lecture', async () => {
+    const requests = server(() => json({ conversations: [conversation(CONVERSATION_ID)] }));
+
+    await renderRouter('./src/app');
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+    expect(requests.filter((r) => r.method === 'GET' && r.path === '/conversations')).toHaveLength(
+      1,
+    );
   });
 
   it('crée une conversation quand il n’y en a aucune, puis l’ouvre', async () => {
@@ -78,12 +90,23 @@ describe('ouverture de l’appli', () => {
   });
 
   it('affiche « Murphy » pendant l’ouverture', async () => {
-    server(() => new Promise<Response>(() => undefined));
+    let answer: (response: Response) => void = () => undefined;
+    server(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
 
     await renderRouter('./src/app');
 
     expect(screen.getByText('Murphy')).toBeOnTheScreen();
     expect(screen).toHavePathname('/');
+    // La lecture en cours serait partagée par celles des tests suivants : elle se termine ici.
+    await act(async () => {
+      answer(json({ conversations: [conversation(CONVERSATION_ID)] }));
+      await Promise.resolve();
+    });
   });
 
   it('dit que le serveur est injoignable et propose de réessayer', async () => {

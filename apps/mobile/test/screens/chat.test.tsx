@@ -2,10 +2,17 @@ import { MAX_MESSAGE_LENGTH } from '@murphy/shared';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
-import { DeviceEventEmitter, StyleSheet, type TextStyle } from 'react-native';
+import {
+  AppState,
+  DeviceEventEmitter,
+  StyleSheet,
+  type AppStateStatus,
+  type TextStyle,
+} from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
+import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
 import { colors, fontFamily, spacing } from '../../src/theme';
 import {
@@ -59,12 +66,19 @@ jest.mock('expo-keep-awake', () => {
 });
 
 const fetchMock = jest.mocked(appFetch);
+const NEWER_ID = 'a1b2c3d4-e5f6-4789-8abc-def012345678';
 const MESSAGES_PATH = `/conversations/${CONVERSATION_ID}/messages`;
 
 const history = [
   message('user', 'Une recette de crêpes ?'),
   message('assistant', 'Il faut de la **farine** et des œufs.'),
 ];
+
+/** The second conversation, updated before the first one: the server lists it second. */
+const olderUntitled = {
+  ...conversation(OTHER_CONVERSATION_ID, null),
+  updatedAt: '2026-11-29T09:00:00.000Z',
+};
 
 interface Server {
   requests: Request[];
@@ -83,9 +97,7 @@ function startServer(
     const answer = override?.(request);
     if (answer !== undefined) return answer;
     if (request.method === 'GET' && request.path === '/conversations')
-      return json({
-        conversations: [conversation(CONVERSATION_ID), conversation(OTHER_CONVERSATION_ID, null)],
-      });
+      return json({ conversations: [conversation(CONVERSATION_ID), olderUntitled] });
     if (request.method === 'GET' && request.path.endsWith('/messages'))
       return json({ messages: request.path === MESSAGES_PATH ? history : [] });
     if (
@@ -169,6 +181,27 @@ function header(): ReturnType<typeof screen.getByTestId> {
   return screen.getByTestId('chat-header');
 }
 
+function countRequests(server: Server, method: string, path: string): number {
+  return server.requests.filter((r) => r.method === method && r.path === path).length;
+}
+
+/** How many Réglages screens are mounted: the stack keeps every screen of its history. */
+function settingsInHistory(): number {
+  return screen.queryAllByTestId('settings-screen', { includeHiddenElements: true }).length;
+}
+
+/** The listeners the app gave to `AppState`: the tests send them the changes of state. */
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+
+/** The phone puts the app in the background, then brings it back. */
+async function backToForeground(): Promise<void> {
+  await act(async () => {
+    for (const listener of appStateListeners) listener('background');
+    for (const listener of appStateListeners) listener('active');
+    await Promise.resolve();
+  });
+}
+
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
@@ -178,7 +211,29 @@ beforeEach(() => {
   fetchMock.mockReset();
   // Comme au lancement de l'appli : aucune conversation ouverte (le store survit aux tests).
   useMessageStore.setState({ conversationId: null, loaded: false });
+  useConversationStore.setState({
+    conversations: [],
+    loaded: false,
+    error: null,
+    redirect: null,
+    connectivity: 'online',
+  });
   jest.mocked(Clipboard.setStringAsync).mockClear();
+  appStateListeners.clear();
+  // React Native's mock of AppState gives a function here: the app is in the foreground.
+  Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    appStateListeners.add(listener);
+    return {
+      remove: () => {
+        appStateListeners.delete(listener);
+      },
+    };
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 describe('conversation chargée', () => {
@@ -308,9 +363,16 @@ describe('envoi', () => {
     expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue('');
     stream.push(start, delta('Il faut '), delta('du **sucre**.'));
     expect(await screen.findByText('sucre')).toBeOnTheScreen();
+    const lists = countRequests(server, 'GET', '/conversations');
     stream.push(done, { type: 'title', title: 'Gaufres' });
     stream.close();
     expect(await within(header()).findByText('Gaufres')).toBeOnTheScreen();
+    // Le titre renomme la conversation dans la liste, sans la relire.
+    expect(
+      useConversationStore.getState().conversations.find((c) => c.id === OTHER_CONVERSATION_ID)
+        ?.title,
+    ).toBe('Gaufres');
+    expect(countRequests(server, 'GET', '/conversations')).toBe(lists);
   });
 
   it('Murphy réfléchit de l’envoi au premier delta, puis il est content', async () => {
@@ -587,6 +649,221 @@ describe('erreurs', () => {
   });
 });
 
+describe('erreurs de toute l’appli', () => {
+  it('« unauthorized » à la lecture de la liste ouvre aussi les Réglages', async () => {
+    startServer((request) =>
+      request.path === '/conversations'
+        ? envelope(401, 'unauthorized', "Code d'accès incorrect.")
+        : undefined,
+    );
+
+    await openChat();
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/settings');
+    });
+    expect(screen.getByTestId('connection-result')).toHaveTextContent("Code d'accès incorrect.");
+  });
+
+  it('plusieurs refus en même temps n’ouvrent les Réglages qu’une fois', async () => {
+    startServer(() => envelope(401, 'unauthorized', "Code d'accès incorrect."));
+
+    await openChat();
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/settings');
+    });
+    // La liste et les messages ont tous deux été refusés.
+    await waitFor(() => {
+      expect(useMessageStore.getState().error).toBe("Code d'accès incorrect.");
+    });
+    expect(settingsInHistory()).toBe(1);
+  });
+
+  it('un refus pendant que les Réglages sont ouverts ne les rouvre pas', async () => {
+    let refused = false;
+    startServer(() =>
+      refused ? envelope(401, 'unauthorized', "Code d'accès incorrect.") : undefined,
+    );
+    await openChat();
+    await waitForHistory();
+    await press('Réglages');
+    await fireEvent.changeText(screen.getByLabelText('Adresse du serveur'), 'http://10.0.0.2:3000');
+    refused = true;
+
+    await backToForeground();
+
+    await waitFor(() => {
+      expect(useConversationStore.getState().error).toBe("Code d'accès incorrect.");
+    });
+    expect(screen).toHavePathname('/settings');
+    expect(settingsInHistory()).toBe(1);
+    // Ce qui est en train d'être tapé reste, et l'écran ne change pas de paramètres.
+    expect(screen.getByLabelText('Adresse du serveur')).toHaveDisplayValue('http://10.0.0.2:3000');
+    expect(screen.queryByTestId('connection-result')).toBeNull();
+  });
+
+  it.each(['sync', 'microtask'] as const)(
+    'deux refus coup sur coup (%s) ne laissent qu’un écran Réglages dans l’historique',
+    async (mode) => {
+      startServer();
+      await openChat();
+      await waitForHistory();
+      const push = router.push.bind(router);
+      let fired = false;
+      // A second refusal arrives as the first one opens Réglages, before the path changes.
+      jest.spyOn(router, 'push').mockImplementation((...args: Parameters<typeof router.push>) => {
+        push(...args);
+        if (fired) return;
+        fired = true;
+        const second = () => {
+          useConversationStore.getState().reportFailure({ kind: 'unauthorized' }, null);
+        };
+        if (mode === 'sync') second();
+        else queueMicrotask(second);
+      });
+
+      await act(async () => {
+        useConversationStore.getState().reportFailure({ kind: 'unauthorized' }, null);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(screen).toHavePathname('/settings');
+      });
+      expect(settingsInHistory()).toBe(1);
+    },
+  );
+
+  it('« not_found » de la conversation ouverte sous les Réglages : retour à l’accueil en les quittant', async () => {
+    let deleted = false;
+    startServer((request) => {
+      if (!deleted) return undefined;
+      if (request.path === MESSAGES_PATH)
+        return envelope(404, 'not_found', 'Conversation introuvable.');
+      if (request.path === '/conversations')
+        return json({ conversations: [conversation(OTHER_CONVERSATION_ID, 'Autre')] });
+      return undefined;
+    });
+    await openChat();
+    await waitForHistory();
+    await press('Réglages');
+    deleted = true;
+
+    // Au retour au premier plan, la conversation ouverte est relue : elle n'existe plus.
+    await backToForeground();
+    await waitFor(() => {
+      expect(useMessageStore.getState().error).toBe('Conversation introuvable.');
+    });
+    expect(screen).toHavePathname('/settings');
+
+    await act(() => {
+      router.back();
+    });
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+    });
+  });
+
+  it('au premier lancement, sans réglages, le retour au premier plan ne lit rien', async () => {
+    resetSecureStore();
+    startServer();
+    await renderRouter('./src/app');
+    await waitFor(() => {
+      expect(screen).toHavePathname('/settings');
+    });
+
+    await backToForeground();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(useConversationStore.getState().error).toBeNull();
+    expect(useConversationStore.getState().connectivity).toBe('online');
+  });
+
+  it('« not_found » d’une autre conversation ne quitte pas la conversation ouverte', async () => {
+    let deleted = false;
+    startServer((request) => {
+      if (request.method === 'PATCH')
+        return envelope(404, 'not_found', 'Conversation introuvable.');
+      // L'accueil ouvrirait cette conversation, plus récente, s'il était rouvert.
+      if (deleted && request.path === '/conversations')
+        return json({
+          conversations: [conversation(NEWER_ID, 'Plus récente'), conversation(CONVERSATION_ID)],
+        });
+      return undefined;
+    });
+    await openChat();
+    await waitForHistory();
+    deleted = true;
+
+    await act(async () => {
+      await useConversationStore.getState().rename(OTHER_CONVERSATION_ID, 'Autre nom');
+    });
+
+    await waitFor(() => {
+      expect(useConversationStore.getState().conversations[0]?.id).toBe(NEWER_ID);
+    });
+    expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    expect(useConversationStore.getState().redirect).toBeNull();
+  });
+});
+
+describe('retour au premier plan', () => {
+  it('relit la liste et la conversation ouverte', async () => {
+    let renamed = false;
+    const server = startServer((request) =>
+      renamed && request.path === '/conversations'
+        ? json({ conversations: [conversation(CONVERSATION_ID, 'Crêpes et gaufres')] })
+        : undefined,
+    );
+    await openChat();
+    expect(await within(header()).findByText('Recettes')).toBeOnTheScreen();
+    const lists = countRequests(server, 'GET', '/conversations');
+    const reads = countRequests(server, 'GET', MESSAGES_PATH);
+    renamed = true;
+
+    await backToForeground();
+
+    expect(await within(header()).findByText('Crêpes et gaufres')).toBeOnTheScreen();
+    expect(countRequests(server, 'GET', '/conversations')).toBe(lists + 1);
+    await waitFor(() => {
+      expect(countRequests(server, 'GET', MESSAGES_PATH)).toBe(reads + 1);
+    });
+  });
+
+  it('ne relit pas la conversation pendant une réponse : elle continue', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server);
+    stream.push(start, delta('Il faut du lait'));
+    expect(await screen.findByText('Il faut du lait')).toBeOnTheScreen();
+    const lists = countRequests(server, 'GET', '/conversations');
+    const reads = countRequests(server, 'GET', MESSAGES_PATH);
+
+    await backToForeground();
+
+    await waitFor(() => {
+      expect(countRequests(server, 'GET', '/conversations')).toBe(lists + 1);
+    });
+    expect(countRequests(server, 'GET', MESSAGES_PATH)).toBe(reads);
+    stream.push(delta(' et du sucre.'), done);
+    expect(await screen.findByText('Il faut du lait et du sucre.')).toBeOnTheScreen();
+  });
+
+  it('n’écoute plus le premier plan une fois l’appli fermée', async () => {
+    startServer();
+    const { unmount } = await renderRouter('./src/app', { initialUrl: `/c/${CONVERSATION_ID}` });
+    await waitForHistory();
+    expect(appStateListeners.size).toBe(1);
+
+    await unmount();
+
+    expect(appStateListeners.size).toBe(0);
+  });
+});
+
 describe('retour des Réglages', () => {
   it('Réglages puis Enregistrer pendant une réponse : la réponse continue', async () => {
     const server = startServer();
@@ -606,6 +883,20 @@ describe('retour des Réglages', () => {
     stream.push(delta(' et du sucre.'), done);
     expect(await screen.findByText('Il faut du lait et du sucre.')).toBeOnTheScreen();
     expect(await screen.findByRole('button', { name: 'Envoyer' })).toBeOnTheScreen();
+  });
+
+  it('après l’enregistrement, la liste des conversations est relue', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const lists = countRequests(server, 'GET', '/conversations');
+    await press('Réglages');
+
+    await press('Enregistrer');
+
+    await waitFor(() => {
+      expect(countRequests(server, 'GET', '/conversations')).toBeGreaterThan(lists);
+    });
   });
 
   it('après l’enregistrement, l’appli rouvre une conversation', async () => {

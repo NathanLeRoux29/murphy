@@ -6,6 +6,7 @@ import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import * as apiClient from '../../src/api/client';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
+import { useConversationStore } from '../../src/state/conversations';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import {
@@ -100,7 +101,16 @@ function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
 
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
+/**
+ * Le layout lit la liste des conversations dès que des réglages sont enregistrés. Ces tests ne
+ * regardent que l'écran Réglages : les réponses du faux `fetch` restent au test de connexion.
+ */
+let listRead: jest.SpyInstance;
+
 beforeEach(() => {
+  listRead = jest
+    .spyOn(useConversationStore.getState(), 'refreshList')
+    .mockResolvedValue({ ok: true, value: [] });
   resetSecureStore();
   // Comme au lancement de l'appli : les réglages ne sont pas encore lus.
   useSettingsStore.setState({ settings: undefined });
@@ -110,6 +120,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  listRead.mockRestore();
   // Le code d'accès n'est jamais journalisé.
   for (const spy of consoleSpies) {
     expect(JSON.stringify(spy.mock.calls)).not.toContain(TOKEN);
