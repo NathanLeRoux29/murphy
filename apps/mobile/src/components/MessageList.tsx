@@ -15,9 +15,16 @@ interface MessageRowProps {
 /** One cell: it subscribes to its own message, so a delta renders only the streaming cell. */
 const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowProps) {
   const message = useChatMessage(messageKey);
+  const resend = useCallback(() => {
+    useMessageStore.getState().resend(messageKey);
+  }, [messageKey]);
   if (message === undefined) return null;
   return message.role === 'user' ? (
-    <MessageBubble content={message.content} onCopy={onCopy} />
+    <MessageBubble
+      content={message.content}
+      onCopy={onCopy}
+      onResend={message.status === 'unsent' ? resend : undefined}
+    />
   ) : (
     <AssistantMessage content={message.content} status={message.status} onCopy={onCopy} />
   );

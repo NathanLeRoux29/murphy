@@ -447,6 +447,34 @@ describe('copie', () => {
   });
 });
 
+describe('message non envoyé', () => {
+  it('affiche « Non envoyé · Réessayer », et « Réessayer » renvoie le même texte une seule fois', async () => {
+    let posts = 0;
+    const server = startServer((request) => {
+      if (request.method !== 'POST') return undefined;
+      posts += 1;
+      return posts === 1 ? envelope(500, 'internal', 'Erreur interne du serveur.') : undefined;
+    });
+    await openChat();
+    await waitForHistory();
+    await typeMessage('Et des gaufres ?');
+    await press('Envoyer');
+
+    expect(await screen.findByText('Non envoyé ·')).toBeOnTheScreen();
+    await press('Réessayer l’envoi');
+
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    const bodies = server.requests.filter((r) => r.method === 'POST').map((r) => r.body);
+    expect(bodies).toEqual([{ content: 'Et des gaufres ?' }, { content: 'Et des gaufres ?' }]);
+    expect(screen.queryByText('Non envoyé ·')).toBeNull();
+    expect(screen.getAllByText('Et des gaufres ?')).toHaveLength(1);
+    server.streams[0]?.push(start, delta('Oui.'), done);
+    expect(await screen.findByText('Oui.')).toBeOnTheScreen();
+  });
+});
+
 describe('erreurs', () => {
   it('une erreur du flux affiche son message sur une ligne', async () => {
     const server = startServer();
