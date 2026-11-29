@@ -4,7 +4,7 @@ import { useMarkdown } from 'react-native-marked';
 
 import type { ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
-import { createReplyRenderer, markdownStyles, markdownTheme } from './markdown';
+import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
 
 export interface AssistantMessageProps {
   content: string;
@@ -30,11 +30,10 @@ export const AssistantMessage = memo(function AssistantMessage({
   status,
   onCopy,
 }: AssistantMessageProps) {
-  // One renderer per text: see `createReplyRenderer`.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `content` is the reason for a new renderer.
-  const renderer = useMemo(() => createReplyRenderer(), [content]);
-  const elements = useMarkdown(content, {
-    renderer,
+  // One renderer per text: see `replyMarkdown`.
+  const markdown = useMemo(() => replyMarkdown(content), [content]);
+  const elements = useMarkdown(markdown.text, {
+    renderer: markdown.renderer,
     styles: markdownStyles,
     theme: markdownTheme,
     colorScheme: 'dark',

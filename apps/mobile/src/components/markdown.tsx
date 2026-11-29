@@ -129,10 +129,13 @@ export const markdownTheme = {
 export { styles as markdownStyles };
 
 /**
- * A renderer for one text. A new renderer for each text restarts its key counter, so the keys
- * stay the same from one delta to the next and React updates the text in place instead of
- * mounting it again.
+ * A text with its own renderer, for `useMarkdown`. A new renderer for each text restarts its key
+ * counter, so the keys stay the same from one delta to the next and React updates the text in
+ * place instead of mounting it again.
+ *
+ * Both are made in this one call, which takes the text: memoised on the text, the React
+ * Compiler cannot keep the renderer across texts (it would, for a renderer made apart).
  */
-export function createReplyRenderer(): Renderer {
-  return new ReplyRenderer();
+export function replyMarkdown(text: string): { text: string; renderer: Renderer } {
+  return { text, renderer: new ReplyRenderer() };
 }
