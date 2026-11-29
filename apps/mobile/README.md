@@ -51,7 +51,7 @@ Pour ce premier essai, l'appli tourne dans **Expo Go**, sans rien installer d'au
 
 Expo Go ne sert qu'à ces essais. À la sortie du SDK 59, Expo Go ne prendra plus en charge le SDK 58 : l'APK de la tâche 15 deviendra l'appli de tous les jours.
 
-**À vérifier à la main sur le téléphone** (Jest ne mesure ni le clavier ni le défilement) : le clavier ne cache pas la barre de saisie ; la liste reste en bas pendant une réponse, sauf si l'on est remonté ; l'écran ne s'éteint pas pendant une longue réponse ; un lien s'ouvre dans le navigateur ; l'appui long copie et affiche « Copié ».
+**À vérifier à la main sur le téléphone** (Jest ne mesure ni le clavier ni le défilement) : le clavier ne cache pas la barre de saisie, et ne laisse pas non plus d'espace vide entre elle et lui (la marge de la barre de gestes est retirée tant que le clavier est ouvert) ; la liste reste en bas pendant une réponse, sauf si l'on est remonté ; l'écran ne s'éteint pas pendant une longue réponse ; un lien s'ouvre dans le navigateur ; l'appui long copie et affiche « Copié ».
 
 ## Discussion
 
@@ -60,7 +60,7 @@ L'écran de discussion (`src/app/c/[id].tsx`) est provisoire : son en-tête (tit
 - **État.** Les messages de la conversation ouverte sont dans un store zustand unique, `src/state/messages.ts`. La liste ne s'abonne qu'à la suite des clés des messages, et chaque cellule à son propre message : un morceau de réponse ne fait rendre que la cellule qui le reçoit. Les morceaux (`delta`) sont regroupés et appliqués toutes les 50 ms au plus.
 - **Liste.** `FlashList` 2, le plus récent en bas (`maintainVisibleContentPosition`, `startRenderingFromBottom`). Les messages de l'utilisateur sont des bulles à droite ; ceux de Murphy n'ont pas de bulle, portent le nom « Murphy » et un emplacement neutre pour la mascotte (tâche 7).
 - **Markdown.** Les réponses sont rendues par le hook `useMarkdown` de `react-native-marked`, avec les jetons du thème (police à chasse fixe du système pour le code). Une réponse vient d'un modèle : seuls les liens `http://`, `https://` et `mailto:` s'ouvrent, dans le navigateur ; les autres (`javascript:`, `intent:`, `file:`…) restent du texte. Les images ne sont jamais téléchargées : leur texte alternatif s'affiche à la place.
-- **Saisie.** « Écris à Murphy… », sur plusieurs lignes. L'envoi est désactivé si le texte est vide ou dépasse 20 000 caractères une fois les espaces retirés (règle partagée avec le serveur). Pendant une réponse, le bouton d'envoi devient stop ; on peut déjà écrire le message suivant, et l'envoi revient dès `done`, sans attendre le titre. L'écran reste allumé pendant la réponse (`expo-keep-awake`).
+- **Saisie.** « Écris à Murphy… », sur plusieurs lignes. L'envoi est désactivé si le texte est vide ou dépasse 20 000 caractères une fois les espaces retirés (règle partagée avec le serveur). Pendant une réponse, le bouton d'envoi devient stop (passer par les Réglages et revenir ne l'interrompt pas) ; on peut déjà écrire le message suivant, et l'envoi revient dès `done`, sans attendre le titre. L'écran reste allumé pendant la réponse (`expo-keep-awake`).
 - **Copie.** Un appui long sur un message copie son texte et affiche « Copié ».
 - **Erreurs.** Elles s'affichent sur une ligne, avec le message reçu du serveur. Un code d'accès refusé ouvre les Réglages avec « Code d'accès incorrect. » ; une conversation supprimée ailleurs ramène à l'accueil, qui ouvre la conversation la plus récente.
 

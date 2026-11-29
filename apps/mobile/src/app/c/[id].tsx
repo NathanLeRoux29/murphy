@@ -2,7 +2,15 @@ import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Composer } from '../../components/Composer';
@@ -18,6 +26,32 @@ function KeepAwakeWhileReplying() {
   // A failed release is ignored rather than left as an unhandled rejection.
   useKeepAwake(undefined, { suppressDeactivateWarnings: true });
   return null;
+}
+
+/** The keyboard events that KeyboardAvoidingView itself follows, on each platform. */
+const KEYBOARD_EVENTS =
+  Platform.OS === 'ios'
+    ? (['keyboardWillShow', 'keyboardWillHide'] as const)
+    : (['keyboardDidShow', 'keyboardDidHide'] as const);
+
+/** Whether the keyboard is open, in step with KeyboardAvoidingView. */
+function useKeyboardShown(): boolean {
+  const [shown, setShown] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const [showEvent, hideEvent] = KEYBOARD_EVENTS;
+    const subscriptions = [
+      Keyboard.addListener(showEvent, () => {
+        setShown(true);
+      }),
+      Keyboard.addListener(hideEvent, () => {
+        setShown(false);
+      }),
+    ];
+    return () => {
+      for (const subscription of subscriptions) subscription.remove();
+    };
+  }, []);
+  return shown;
 }
 
 function send(text: string): boolean {
@@ -39,6 +73,7 @@ function retry(): void {
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<'/c/[id]'>();
   const insets = useSafeAreaInsets();
+  const keyboardShown = useKeyboardShown();
   const title = useMessageStore((state) => state.title);
   const replying = useMessageStore((state) => state.replying);
   const loaded = useMessageStore((state) => state.loaded);
@@ -131,7 +166,12 @@ export default function ChatScreen() {
           <Text style={styles.retryText}>Réessayer</Text>
         </Pressable>
       )}
-      <View testID="composer-area" style={{ paddingBottom: insets.bottom + spacing[2] }}>
+      <View
+        testID="composer-area"
+        // KeyboardAvoidingView ends the screen at the top edge of the keyboard, which already
+        // covers the gesture bar: its margin would leave a gap above the keyboard.
+        style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[2] }}
+      >
         <Composer replying={replying} onSend={send} onStop={stop} />
       </View>
     </KeyboardAvoidingView>

@@ -1,7 +1,7 @@
 import { MAX_MESSAGE_LENGTH } from '@murphy/shared';
 import * as Clipboard from 'expo-clipboard';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
-import { StyleSheet, type TextStyle } from 'react-native';
+import { DeviceEventEmitter, StyleSheet, type TextStyle } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
@@ -22,6 +22,7 @@ import {
   type FakeStream,
   type Request,
 } from '../fakeServer';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
 jest.mock(
@@ -125,15 +126,54 @@ async function send(server: Server, text = 'Et des gaufres ?'): Promise<FakeStre
   return stream;
 }
 
+/** The keyboard events, sent on both platforms (iOS listens to `will`, Android to `did`). */
+async function emitKeyboard(name: 'Show' | 'Hide', screenY: number, height: number) {
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY, width: 400, height },
+    startCoordinates: { screenX: 0, screenY: screenY + height, width: 400, height },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit(`keyboardWill${name}`, event);
+    DeviceEventEmitter.emit(`keyboardDid${name}`, event);
+    await Promise.resolve();
+  });
+}
+
+/** Lays the screen out over the whole display, then opens a keyboard over its bottom part. */
+async function showKeyboard({
+  screenHeight,
+  keyboardHeight,
+}: {
+  screenHeight: number;
+  keyboardHeight: number;
+}) {
+  await fireEvent(screen.getByTestId('chat-screen'), 'layout', {
+    nativeEvent: { layout: { x: 0, y: 0, width: 400, height: screenHeight } },
+    persist: () => undefined,
+  });
+  await emitKeyboard('Show', screenHeight - keyboardHeight, keyboardHeight);
+}
+
+async function hideKeyboard() {
+  await emitKeyboard('Hide', 800, 0);
+}
+
 function header(): ReturnType<typeof screen.getByTestId> {
   return screen.getByTestId('chat-header');
 }
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
   resetSecureStore();
   seedSettings();
   useSettingsStore.setState({ settings: undefined });
   fetchMock.mockReset();
+  // Comme au lancement de l'appli : aucune conversation ouverte (le store survit aux tests).
+  useMessageStore.setState({ conversationId: null, loaded: false });
   jest.mocked(Clipboard.setStringAsync).mockClear();
 });
 
@@ -193,6 +233,32 @@ describe('conversation chargée', () => {
     await waitForHistory();
 
     expect(header()).toHaveStyle({ paddingTop: INSETS.top });
+    expect(screen.getByTestId('composer-area')).toHaveStyle({
+      paddingBottom: INSETS.bottom + spacing[2],
+    });
+  });
+
+  it('pousse le contenu au-dessus du clavier (KeyboardAvoidingView en « padding »)', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    await showKeyboard({ screenHeight: 800, keyboardHeight: 300 });
+
+    // En « padding », la marge basse de l'écran vaut la part de l'écran couverte par le clavier.
+    expect(screen.getByTestId('chat-screen')).toHaveStyle({ paddingBottom: 300 });
+  });
+
+  it('retire la marge de la barre de gestes tant que le clavier est ouvert', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    await showKeyboard({ screenHeight: 800, keyboardHeight: 300 });
+
+    // Le clavier couvre déjà la barre de gestes : la saisie se pose juste au-dessus de lui.
+    expect(screen.getByTestId('composer-area')).toHaveStyle({ paddingBottom: spacing[2] });
+    await hideKeyboard();
     expect(screen.getByTestId('composer-area')).toHaveStyle({
       paddingBottom: INSETS.bottom + spacing[2],
     });
@@ -347,6 +413,25 @@ describe('copie', () => {
     expect(screen.queryByText('Copié')).toBeNull();
   });
 
+  it('annule la minuterie de « Copié » quand l’écran est démonté', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = jest.spyOn(globalThis, 'clearTimeout');
+    await fireEvent(screen.getByTestId('user-message'), 'longPress');
+    expect(await screen.findByText('Copié')).toBeOnTheScreen();
+    const index = setTimeoutSpy.mock.calls.findIndex(([, ms]) => ms === 1_500);
+    const handle: unknown = setTimeoutSpy.mock.results[index]?.value;
+    expect(handle).toBeDefined();
+
+    await screen.unmount();
+
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(handle);
+    setTimeoutSpy.mockRestore();
+    clearTimeoutSpy.mockRestore();
+  });
+
   it('n’affiche pas « Copié » si la copie échoue', async () => {
     jest.mocked(Clipboard.setStringAsync).mockRejectedValueOnce(new Error('presse-papiers'));
     startServer();
@@ -446,6 +531,26 @@ describe('erreurs', () => {
 });
 
 describe('retour des Réglages', () => {
+  it('Réglages puis Enregistrer pendant une réponse : la réponse continue', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server);
+    stream.push(start, delta('Il faut du lait'));
+    expect(await screen.findByText('Il faut du lait')).toBeOnTheScreen();
+
+    await press('Réglages');
+    await press('Enregistrer');
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+
+    expect(stream.aborted()).toBe(false);
+    stream.push(delta(' et du sucre.'), done);
+    expect(await screen.findByText('Il faut du lait et du sucre.')).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Envoyer' })).toBeOnTheScreen();
+  });
+
   it('après l’enregistrement, l’appli rouvre une conversation', async () => {
     startServer();
     await openChat();
