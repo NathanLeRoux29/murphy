@@ -10,6 +10,12 @@ const streamErrorCodeSchema = z.enum([
   'internal',
 ]);
 
+const startEventSchema = z.object({
+  type: z.literal('start'),
+  userMessageId: z.uuid(),
+  assistantMessageId: z.uuid(),
+});
+
 const deltaEventSchema = z.object({
   type: z.literal('delta'),
   text: z.string(),
@@ -32,6 +38,7 @@ const errorEventSchema = z.object({
 });
 
 export const streamEventSchema = z.discriminatedUnion('type', [
+  startEventSchema,
   deltaEventSchema,
   titleEventSchema,
   doneEventSchema,
