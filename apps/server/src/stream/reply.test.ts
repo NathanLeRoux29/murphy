@@ -645,6 +645,21 @@ describe('streamAssistantReply', () => {
       expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure, outcome: 'stopped' });
     });
 
+    it('never throws, logs the end and frees the lock when the stream cannot be closed', async () => {
+      const t = await setup(scriptedLlm([text('Midi.')]));
+      const failure = new Error('socket gone');
+      vi.spyOn(t.stream, 'close').mockImplementation(() => {
+        throw failure;
+      });
+      await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
+
+      expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
+      expect(t.controller.signal.aborted).toBe(true);
+      expect(t.timers.pending()).toBe(0);
+      expect(t.activeReplies.start(t.conversation.id)).toBeInstanceOf(AbortController);
+      expect(t.ended()).toMatchObject({ conversationId: t.conversation.id, outcome: 'complete' });
+    });
+
     it('never throws, even when the reply can no longer be saved', async () => {
       const t = await setup(scriptedLlm([text('Midi.')]));
       t.db.close();

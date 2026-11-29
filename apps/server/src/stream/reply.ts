@@ -242,8 +242,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     timers.clearInterval(pingTimer);
     controller.abort();
     activeReplies.finish(conversationId, controller);
-    stream.close();
-    // One line per stream, never the text.
+    // One line per stream, never the text. Written before closing, which may throw.
     const fields = {
       conversationId,
       outcome,
@@ -251,5 +250,10 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     };
     if (unexpected === undefined) context.log.info(fields, 'reply stream ended');
     else context.log.error({ ...fields, err: unexpected.error }, 'reply stream failed');
+    try {
+      stream.close();
+    } catch {
+      // The connection is already broken: there is nothing left to answer, and this must not throw.
+    }
   }
 }
