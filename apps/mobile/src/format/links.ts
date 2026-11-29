@@ -5,8 +5,13 @@
  */
 const OPENABLE = /^(?:https?:\/\/|mailto:)[^\s\p{Cc}]+$/iu;
 
-/** The link to open, without surrounding spaces, or `null` when it must not be opened. */
+/**
+ * The link to open, without surrounding spaces and with its scheme in lower case (`HTTPS://…`
+ * becomes `https://…`, which every browser accepts), or `null` when it must not be opened.
+ */
 export function openableUrl(href: string): string | null {
   const url = href.trim();
-  return OPENABLE.test(url) ? url : null;
+  if (!OPENABLE.test(url)) return null;
+  const colon = url.indexOf(':');
+  return url.slice(0, colon).toLowerCase() + url.slice(colon);
 }

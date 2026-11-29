@@ -4,11 +4,17 @@ describe('liens ouverts depuis une réponse de Murphy', () => {
   it.each([
     'https://example.com',
     'http://example.com/chemin?q=1#ancre',
-    'HTTPS://EXAMPLE.COM',
     'mailto:quelquun@example.com',
-    'MailTo:quelquun@example.com',
   ])('accepte %s', (href) => {
     expect(openableUrl(href)).toBe(href);
+  });
+
+  it.each([
+    ['HTTPS://EXAMPLE.COM/Chemin', 'https://EXAMPLE.COM/Chemin'],
+    ['Http://example.com', 'http://example.com'],
+    ['MailTo:Quelquun@example.com', 'mailto:Quelquun@example.com'],
+  ])('écrit le schéma de %s en minuscules, sans toucher au reste', (href, expected) => {
+    expect(openableUrl(href)).toBe(expected);
   });
 
   it('retire les espaces autour du lien', () => {
