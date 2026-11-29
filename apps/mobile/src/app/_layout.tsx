@@ -1,5 +1,5 @@
 import { useFonts } from 'expo-font';
-import { Stack, ThemeProvider } from 'expo-router';
+import { Redirect, Stack, ThemeProvider, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
@@ -20,6 +20,8 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontMap);
   const settingsLoaded = useSettingsStore((state) => state.settings !== undefined);
+  const settingsMissing = useSettingsStore((state) => state.settings === null);
+  const segments = useSegments();
   const loadSettings = useSettingsStore((state) => state.load);
   // Si la police ne se charge pas, l'appli s'affiche quand même avec la police du système.
   const ready = (fontsLoaded || fontError !== null) && settingsLoaded;
@@ -34,6 +36,11 @@ export default function RootLayout() {
   }, [ready]);
 
   if (!ready) return null;
+  // Premier lancement, ou réglages incomplets : toute route autre que les Réglages (accueil, lien
+  // profond vers une conversation…) mène aux Réglages. La pile n'est pas rendue entre-temps, donc
+  // l'écran demandé n'est jamais monté sans réglages. `Stack.Protected` ne garderait que les écrans
+  // nommés ici : une route oubliée dans la liste resterait ouverte.
+  if (settingsMissing && segments[0] !== 'settings') return <Redirect href="/settings" />;
 
   return (
     <ThemeProvider value={navigationTheme}>

@@ -105,6 +105,26 @@ describe('layout racine', () => {
     expect(SplashScreen.hide).not.toHaveBeenCalled();
   });
 
+  it('ne rend rien et garde l’écran de démarrage tant que les réglages ne sont pas lus', async () => {
+    mockedUseFonts.mockReturnValue([true, null]);
+    const { load } = useSettingsStore.getState();
+    useSettingsStore.setState({ load: () => undefined });
+    try {
+      await renderRouter('./src/app');
+      expect(screen.queryByText('Murphy')).toBeNull();
+      expect(SplashScreen.hide).not.toHaveBeenCalled();
+
+      await act(() => {
+        load();
+      });
+
+      expect(screen.getByText('Murphy')).toBeOnTheScreen();
+      expect(SplashScreen.hide).toHaveBeenCalled();
+    } finally {
+      useSettingsStore.setState({ load });
+    }
+  });
+
   it('rend ses enfants et cache l’écran de démarrage une fois la police chargée', async () => {
     let finishLoading = (): void => {
       throw new Error('useFonts n’a pas été appelé');

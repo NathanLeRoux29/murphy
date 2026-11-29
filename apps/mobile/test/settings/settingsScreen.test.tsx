@@ -1,9 +1,10 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 
 import * as apiClient from '../../src/api/client';
+import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import {
@@ -18,6 +19,7 @@ jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
+jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
   default: { expoConfig: { name: 'Murphy', slug: 'murphy', version: '1.2.3' } },
@@ -26,8 +28,7 @@ jest.mock('expo-constants', () => ({
 const { serverUrl: URL, accessToken: TOKEN } = TEST_SETTINGS;
 const OTHER_TOKEN = 'autre-code-factice-9876543210';
 
-const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
-const originalFetch = globalThis.fetch;
+const fetchMock = jest.mocked(appFetch);
 const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
   jest.spyOn(console, method),
 );
@@ -65,6 +66,17 @@ function hostProps(type: string): Record<string, unknown> {
   throw new Error(`Aucun élément ${type} dans l’arbre rendu`);
 }
 
+/** Une route d'essai, qui n'est pas protégée par elle-même : seul le layout racine la garde. */
+const essaiRendered = jest.fn();
+function EssaiScreen() {
+  essaiRendered();
+  return <Text>Écran d’essai</Text>;
+}
+
+async function renderWithTestRoute(initialUrl: string): Promise<void> {
+  await renderRouter({ appDir: './src/app', overrides: { essai: EssaiScreen } }, { initialUrl });
+}
+
 async function openSettings(): Promise<void> {
   await renderRouter('./src/app', { initialUrl: '/settings' });
 }
@@ -85,19 +97,12 @@ function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
 }
 
-beforeAll(() => {
-  globalThis.fetch = fetchMock;
-});
-
-afterAll(() => {
-  globalThis.fetch = originalFetch;
-});
-
 beforeEach(() => {
   resetSecureStore();
   // Comme au lancement de l'appli : les réglages ne sont pas encore lus.
   useSettingsStore.setState({ settings: undefined });
   fetchMock.mockReset();
+  essaiRendered.mockClear();
   for (const spy of consoleSpies) spy.mockClear();
 });
 
@@ -116,6 +121,35 @@ describe('navigation des réglages', () => {
     expect(screen).toHavePathname('/settings');
     expect(screen.getByLabelText('Adresse du serveur')).toBeOnTheScreen();
     expect(screen.queryByText('Murphy')).toBeNull();
+  });
+
+  it('ouvre les Réglages au premier lancement depuis un lien vers une autre route', async () => {
+    await renderWithTestRoute('/essai');
+
+    expect(screen).toHavePathname('/settings');
+    expect(screen.queryByText('Écran d’essai')).toBeNull();
+    // L'écran protégé n'est jamais rendu, même un instant : il n'appelle pas le serveur sans réglages.
+    expect(essaiRendered).not.toHaveBeenCalled();
+  });
+
+  it('ouvre la route demandée quand les réglages sont complets', async () => {
+    seedSettings();
+
+    await renderWithTestRoute('/essai');
+
+    expect(screen).toHavePathname('/essai');
+    expect(screen.getByText('Écran d’essai')).toBeOnTheScreen();
+  });
+
+  it('enregistre depuis le premier lancement ouvert par un lien, puis revient à l’accueil', async () => {
+    await renderWithTestRoute('/essai');
+    await typeAddress(URL);
+    await typeCode(TOKEN);
+
+    await press('Enregistrer');
+
+    expect(screen).toHavePathname('/');
+    expect(screen.getByText('Murphy')).toBeOnTheScreen();
   });
 
   it('ouvre les Réglages quand les réglages enregistrés sont incomplets', async () => {
@@ -289,6 +323,117 @@ describe('écran Réglages', () => {
     expect(renderedText()).not.toContain(TOKEN);
   });
 
+  it('« Annuler » revient au code enregistré sans garder ce qui a été tapé', async () => {
+    seedSettings();
+    await openSettings();
+    await press("Modifier le code d'accès");
+    await typeCode(OTHER_TOKEN);
+
+    await press("Annuler la modification du code d'accès");
+
+    expect(screen.getByText('•••• enregistré')).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Code d'accès")).toBeNull();
+    expect(renderedText()).not.toContain(OTHER_TOKEN);
+    await typeAddress('http://192.168.1.20:3000');
+    await press('Enregistrer');
+    expect(secureStoreData.get('murphy.serverUrl')).toBe('http://192.168.1.20:3000');
+    expect(secureStoreData.get('murphy.accessToken')).toBe(TOKEN);
+  });
+
+  it('« Modifier » repart d’un champ vide même après un « Annuler »', async () => {
+    seedSettings();
+    await openSettings();
+    await press("Modifier le code d'accès");
+    await typeCode(OTHER_TOKEN);
+    await press("Annuler la modification du code d'accès");
+
+    await press("Modifier le code d'accès");
+
+    expect(screen.getByLabelText("Code d'accès")).toHaveDisplayValue('');
+  });
+
+  it('ne propose pas « Annuler » quand aucun code n’est enregistré', async () => {
+    await openSettings();
+
+    expect(
+      screen.queryByRole('button', { name: "Annuler la modification du code d'accès" }),
+    ).toBeNull();
+  });
+
+  it('efface l’ancien résultat du test quand on annule la modification du code', async () => {
+    seedSettings();
+    fetchMock.mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5' }));
+    await openSettings();
+    await press("Modifier le code d'accès");
+    await typeCode(OTHER_TOKEN);
+    await press('Tester la connexion');
+    await screen.findByText('Murphy est en ligne · modèle glm-5');
+
+    await press("Annuler la modification du code d'accès");
+
+    expect(screen.queryByText('Murphy est en ligne · modèle glm-5')).toBeNull();
+  });
+
+  it('annonce l’erreur d’enregistrement aux lecteurs d’écran', async () => {
+    await openSettings();
+    await typeAddress('');
+    await press('Enregistrer');
+
+    expect(screen.getByTestId('save-error').props).toMatchObject({
+      accessibilityLiveRegion: 'polite',
+    });
+    expect(screen.getByTestId('save-error')).toHaveTextContent("Indique l'adresse du serveur.");
+  });
+
+  it('désactive « Enregistrer » pendant l’enregistrement : un seul enregistrement, une seule navigation', async () => {
+    let finishWrite: () => void = () => undefined;
+    nativeSecureStoreMock.default.setValueWithKeyAsync.mockImplementationOnce(
+      (value: string, key: string) =>
+        new Promise<void>((resolve) => {
+          finishWrite = () => {
+            secureStoreData.set(key, value);
+            resolve();
+          };
+        }),
+    );
+    await renderRouter('./src/app');
+    await typeAddress(URL);
+    await typeCode(TOKEN);
+
+    await press('Enregistrer');
+    const button = screen.getByRole('button', { name: 'Enregistrer' });
+    expect(button).toBeDisabled();
+    expect(button).toBeBusy();
+    await fireEvent.press(button);
+    expect(nativeSecureStoreMock.default.setValueWithKeyAsync).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishWrite();
+      await Promise.resolve();
+    });
+
+    expect(screen).toHavePathname('/');
+    expect(router.canGoBack()).toBe(false);
+    // Une seule paire d'écritures : adresse puis code.
+    expect(nativeSecureStoreMock.default.setValueWithKeyAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('réactive « Enregistrer » après un échec, pour réessayer', async () => {
+    await openSettings();
+    await typeAddress(URL);
+    await typeCode(TOKEN);
+    nativeSecureStoreMock.default.setValueWithKeyAsync.mockImplementationOnce(() =>
+      Promise.reject(new Error('Keystore indisponible')),
+    );
+
+    await press('Enregistrer');
+
+    expect(
+      screen.getByText("Impossible d'enregistrer les réglages sur ce téléphone."),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled();
+  });
+
   it('garde le code enregistré quand seule l’adresse change', async () => {
     seedSettings();
     await openSettings();
@@ -339,6 +484,11 @@ describe('écran Réglages', () => {
         MIN_TOUCH,
       );
     }
+    await press("Modifier le code d'accès");
+    expect(
+      flatStyle(screen.getByRole('button', { name: "Annuler la modification du code d'accès" }))
+        .minHeight,
+    ).toBeGreaterThanOrEqual(MIN_TOUCH);
     expect(flatStyle(screen.getByLabelText('Adresse du serveur')).minHeight).toBeGreaterThanOrEqual(
       MIN_TOUCH,
     );
@@ -518,15 +668,49 @@ describe('« Tester la connexion »', () => {
     expect(screen.queryByText('Murphy est en ligne · modèle glm-5')).toBeNull();
   });
 
-  it('cache l’ancien résultat pendant un nouveau test, et garde seulement la réponse du dernier', async () => {
-    let answerSecond: (response: Response) => void = () => undefined;
+  it('affiche « Test en cours… » et désactive le bouton pendant le test, en cachant l’ancien résultat', async () => {
+    let answer: (response: Response) => void = () => undefined;
     fetchMock
       .mockResolvedValueOnce(
         json({ error: { code: 'unauthorized', message: "Code d'accès incorrect." } }, 401),
       )
       .mockReturnValueOnce(
         new Promise<Response>((resolve) => {
-          answerSecond = resolve;
+          answer = resolve;
+        }),
+      );
+    await openSettings();
+    await typeAddress(URL);
+    await typeCode(TOKEN);
+    await press('Tester la connexion');
+    await screen.findByText("Code d'accès incorrect.");
+
+    await press('Tester la connexion');
+
+    const button = screen.getByRole('button', { name: 'Tester la connexion' });
+    expect(screen.getByText('Test en cours…')).toBeOnTheScreen();
+    expect(button).toBeDisabled();
+    expect(button).toBeBusy();
+    expect(screen.queryByText("Code d'accès incorrect.")).toBeNull();
+    await fireEvent.press(button);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      answer(json({ status: 'ok', model: 'glm-5' }));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('Murphy est en ligne · modèle glm-5')).toBeOnTheScreen();
+    expect(screen.queryByText('Test en cours…')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Tester la connexion' })).toBeEnabled();
+  });
+
+  it('réactive le bouton dès qu’un champ change, et ignore la réponse du test périmé', async () => {
+    let answerFirst: (response: Response) => void = () => undefined;
+    fetchMock
+      .mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          answerFirst = resolve;
         }),
       )
       .mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5' }));
@@ -534,17 +718,13 @@ describe('« Tester la connexion »', () => {
     await typeAddress(URL);
     await typeCode(TOKEN);
     await press('Tester la connexion');
-    await screen.findByText("Code d'accès incorrect.");
 
-    // Le deuxième test reste en attente : l'ancien résultat disparaît.
-    await press('Tester la connexion');
-    expect(screen.queryByText("Code d'accès incorrect.")).toBeNull();
-
-    // Le troisième répond, puis la réponse périmée du deuxième arrive.
+    await typeAddress('http://192.168.1.20:3000');
+    expect(screen.getByRole('button', { name: 'Tester la connexion' })).toBeEnabled();
     await press('Tester la connexion');
     await screen.findByText('Murphy est en ligne · modèle glm-5');
     await act(async () => {
-      answerSecond(
+      answerFirst(
         json({ error: { code: 'unauthorized', message: "Code d'accès incorrect." } }, 401),
       );
       await Promise.resolve();
@@ -552,6 +732,27 @@ describe('« Tester la connexion »', () => {
 
     expect(screen.getByText('Murphy est en ligne · modèle glm-5')).toBeOnTheScreen();
     expect(screen.queryByText("Code d'accès incorrect.")).toBeNull();
+    expect(screen.getByRole('button', { name: 'Tester la connexion' })).toBeEnabled();
+  });
+
+  it('passe par le fetch de l’appli, jamais par le fetch global', async () => {
+    const globalFetch = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = globalFetch;
+    try {
+      fetchMock.mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5' }));
+      await openSettings();
+      await typeAddress(URL);
+      await typeCode(TOKEN);
+
+      await press('Tester la connexion');
+
+      await screen.findByText('Murphy est en ligne · modèle glm-5');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(globalFetch).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it('efface l’ancien résultat quand on choisit de modifier le code', async () => {

@@ -5,13 +5,15 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 
 import { createApiClient } from '../api/client';
 import { ApiError } from '../api/errors';
+import { fetch } from '../api/fetch';
 import { useSettingsStore } from '../settings/store';
 import { validateSettings } from '../settings/validation';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 
 type Result = { ok: boolean; message: string } | null;
 
-const OFFLINE_MESSAGE = 'Murphy fait dodo : impossible de joindre le serveur.';
+// Same wording as the API client, from its single source.
+const OFFLINE_MESSAGE = new ApiError({ kind: 'offline' }).message;
 const SAVE_FAILED_MESSAGE = "Impossible d'enregistrer les réglages sur ce téléphone.";
 
 export default function SettingsScreen() {
@@ -21,8 +23,10 @@ export default function SettingsScreen() {
   const [editingCode, setEditingCode] = useState(false);
   const [code, setCode] = useState('');
   const [testResult, setTestResult] = useState<Result>(null);
+  const [testing, setTesting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // Bumped on every edit and every test: a test answer that arrives afterwards is stale.
+  const [saving, setSaving] = useState(false);
+  // Bumped on every edit: a test answer that arrives afterwards is stale and ignored.
   const attempt = useRef(0);
   // The saved code is never put back in a field: only "•••• enregistré" is shown, until "Modifier".
   const keptToken = editingCode ? undefined : saved?.accessToken;
@@ -37,11 +41,11 @@ export default function SettingsScreen() {
   function onEdit() {
     attempt.current += 1;
     setTestResult(null);
+    setTesting(false);
     setSaveError(null);
   }
 
   async function testConnection() {
-    attempt.current += 1;
     const current = attempt.current;
     const draft = draftSettings();
     if (!draft.ok) {
@@ -49,10 +53,8 @@ export default function SettingsScreen() {
       return;
     }
     setTestResult(null);
-    const client = createApiClient({
-      getSettings: () => draft.value,
-      fetch: (input, init) => fetch(input, init),
-    });
+    setTesting(true);
+    const client = createApiClient({ getSettings: () => draft.value, fetch });
     let result: Result;
     try {
       const health = await client.health();
@@ -61,7 +63,10 @@ export default function SettingsScreen() {
       // ApiError carries no request detail; anything else is reported as unreachable.
       result = { ok: false, message: error instanceof ApiError ? error.message : OFFLINE_MESSAGE };
     }
-    if (attempt.current === current) setTestResult(result);
+    if (attempt.current === current) {
+      setTestResult(result);
+      setTesting(false);
+    }
   }
 
   async function onSave() {
@@ -70,14 +75,17 @@ export default function SettingsScreen() {
       setSaveError(draft.message);
       return;
     }
+    // A press is a discrete event: React renders the disabled button before the next press.
+    setSaving(true);
     try {
       await save(draft.value);
     } catch {
       // The storage error is dropped: it could describe the stored values.
+      setSaving(false);
       setSaveError(SAVE_FAILED_MESSAGE);
       return;
     }
-    // Leaving unmounts the screen: the typed code goes with it.
+    // Leaving unmounts the screen: the typed code goes with it. The button stays disabled until then.
     router.dismissTo('/');
   }
 
@@ -108,18 +116,34 @@ export default function SettingsScreen() {
 
       <Text style={styles.label}>Code d&apos;accès</Text>
       {keptToken === undefined ? (
-        <TextInput
-          accessibilityLabel="Code d'accès"
-          style={styles.input}
-          value={code}
-          onChangeText={(value) => {
-            setCode(value);
-            onEdit();
-          }}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
+        <>
+          <TextInput
+            accessibilityLabel="Code d'accès"
+            style={styles.input}
+            value={code}
+            onChangeText={(value) => {
+              setCode(value);
+              onEdit();
+            }}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          {saved != null && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Annuler la modification du code d'accès"
+              style={[styles.linkButton, styles.cancelButton]}
+              onPress={() => {
+                setEditingCode(false);
+                setCode('');
+                onEdit();
+              }}
+            >
+              <Text style={styles.linkButtonText}>Annuler</Text>
+            </Pressable>
+          )}
+        </>
       ) : (
         <View style={styles.savedCode}>
           <Text style={styles.savedCodeText}>•••• enregistré</Text>
@@ -140,10 +164,14 @@ export default function SettingsScreen() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Tester la connexion"
+        accessibilityState={{ busy: testing, disabled: testing }}
+        disabled={testing}
         style={[styles.button, styles.secondaryButton]}
         onPress={() => void testConnection()}
       >
-        <Text style={styles.secondaryButtonText}>Tester la connexion</Text>
+        <Text style={styles.secondaryButtonText}>
+          {testing ? 'Test en cours…' : 'Tester la connexion'}
+        </Text>
       </Pressable>
       {testResult !== null && (
         <View
@@ -160,13 +188,15 @@ export default function SettingsScreen() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Enregistrer"
+        accessibilityState={{ busy: saving, disabled: saving }}
+        disabled={saving}
         style={[styles.button, styles.primaryButton]}
         onPress={() => void onSave()}
       >
         <Text style={styles.primaryButtonText}>Enregistrer</Text>
       </Pressable>
       {saveError !== null && (
-        <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+        <Text testID="save-error" accessibilityLiveRegion="polite" style={styles.errorText}>
           {saveError}
         </Text>
       )}
@@ -214,6 +244,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing[3],
   },
+  cancelButton: { alignSelf: 'flex-end' },
   linkButtonText: {
     color: colors.accent,
     fontFamily: fontFamily.semiBold,
