@@ -25,6 +25,7 @@ updates:
       - dependency-name: react
       - dependency-name: react-dom
       - dependency-name: react-native
+      # À restreindre dès qu'un paquet react-native-* non géré par Expo arrive (ex. react-native-marked, tâche 6).
       - dependency-name: 'react-native-*'
       - dependency-name: '@shopify/flash-list'
       - dependency-name: jest-expo

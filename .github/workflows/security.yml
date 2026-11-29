@@ -51,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
       # Si une CVE bloque toutes les PR sans correctif disponible : ajouter un fichier
-      # osv-scanner.toml à la racine avec un bloc [[IgnoredVulns]] (id, ignoreUntil, reason).
+      # osv-scanner.toml à la racine avec un bloc [[IgnoredVulns]] (id, effectiveUntil, reason).
       - uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-

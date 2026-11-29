@@ -31,6 +31,8 @@ expo-env.d.ts
 *.db-*
 /apps/server/data/
 credentials.json
+google-services.json
+GoogleService-Info.plist
 *.jks
 *.keystore
 *.p8
