@@ -9,7 +9,7 @@ import type { LlmClient } from './llm/client.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
 import { messageRoutes } from './routes/messages.js';
-import { ActiveReplies } from './stream/reply.js';
+import { ActiveReplies, systemTimers, type Timers } from './stream/reply.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {
@@ -32,6 +32,8 @@ export interface AppDeps {
   llm: LlmClient;
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
+  /** The timers of the replies; the global ones by default. */
+  timers?: Timers;
 }
 
 const DEFAULT_OPTIONS: AppOptions = {
@@ -77,6 +79,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     done();
   });
   await app.register(conversationRoutes, { db: deps.db, activeReplies });
-  await app.register(messageRoutes, { db: deps.db, llm: deps.llm, activeReplies });
+  await app.register(messageRoutes, {
+    db: deps.db,
+    llm: deps.llm,
+    activeReplies,
+    replySettings: {
+      idleTimeoutMs: deps.config.llm.idleTimeoutMs,
+      pingIntervalMs: options.pingIntervalMs,
+      timers: deps.timers ?? systemTimers,
+    },
+  });
   return app;
 }

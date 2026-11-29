@@ -3,7 +3,7 @@ import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
-import { streamAssistantReply, type ActiveReplies } from '../stream/reply.js';
+import { streamAssistantReply, type ActiveReplies, type ReplySettings } from '../stream/reply.js';
 import { openSseStream, type SseStream } from '../stream/sse.js';
 import { parseId, requireConversation } from './params.js';
 
@@ -11,11 +11,12 @@ interface MessageRoutesOptions {
   db: Db;
   llm: LlmClient;
   activeReplies: ActiveReplies;
+  replySettings: ReplySettings;
 }
 
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app,
-  { db, llm, activeReplies },
+  { db, llm, activeReplies, replySettings },
   done,
 ) => {
   app.post('/conversations/:id/messages', async (request, reply) => {
@@ -57,6 +58,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     }
 
     await streamAssistantReply({
+      ...replySettings,
       db,
       llm,
       activeReplies,

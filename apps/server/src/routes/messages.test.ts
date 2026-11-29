@@ -9,6 +9,7 @@ import {
   TEST_TOKEN,
   type TestServer,
 } from '../../test/helpers.js';
+import { recordingTimers, type RecordingTimers } from '../../test/timers.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
@@ -67,7 +68,9 @@ interface LogEntry {
   [field: string]: unknown;
 }
 
-/** Captures the app's log; `streamEnds` are the lines written when a stream finishes. */
+const STREAM_END_MESSAGES = new Set(['reply stream ended', 'reply stream failed']);
+
+/** Captures the app's log; `streamEnds` are the lines written when a stream finishes, well or not. */
 function captureLogs() {
   const lines: string[] = [];
   const entries = () => lines.map((line) => JSON.parse(line) as LogEntry);
@@ -79,8 +82,49 @@ function captureLogs() {
     } as const,
     entries,
     errors: () => entries().filter((entry) => entry.level >= 50),
-    streamEnds: () => entries().filter((entry) => entry.msg === 'reply stream ended'),
+    streamEnds: () => entries().filter((entry) => STREAM_END_MESSAGES.has(entry.msg ?? '')),
   };
+}
+
+const LLM_ERROR: StreamEvent = {
+  type: 'error',
+  code: 'llm_error',
+  message: 'Murphy a rencontré un problème. Réessaie.',
+};
+const LLM_TIMEOUT: StreamEvent = {
+  type: 'error',
+  code: 'llm_timeout',
+  message: 'Murphy ne répond pas. Réessaie.',
+};
+const INTERRUPTED: StreamEvent = {
+  type: 'error',
+  code: 'interrupted',
+  message: 'La réponse a été interrompue.',
+};
+/** Short enough for a test, long enough for a fake model that answers at once. */
+const IDLE_TIMEOUT_MS = 100;
+
+/**
+ * The server with real timers it records and its log captured. `ended(n)` waits
+ * for the n-th stream to log its end, the very last thing a reply does.
+ */
+async function startRecordedServer(overrides: Parameters<typeof startTestServer>[0] = {}) {
+  const logs = captureLogs();
+  const timers = recordingTimers();
+  const server = await startTestServer({ ...logs.overrides, timers, ...overrides });
+  const ended = async (count = 1) => {
+    await vi.waitFor(() => {
+      expect(logs.streamEnds()).toHaveLength(count);
+    });
+    return logs.streamEnds()[count - 1];
+  };
+  return { server, logs, timers, ended };
+}
+
+/** Every timer the replies started, idle timeout and pings, has been cleared. */
+function expectNoTimerLeft(timers: RecordingTimers): void {
+  expect(timers.created()).toBeGreaterThanOrEqual(2);
+  expect(timers.uncleared()).toBe(0);
 }
 
 describe('POST /conversations/:id/messages', () => {
@@ -301,33 +345,45 @@ describe('POST /conversations/:id/messages', () => {
   });
 
   it('aborts the model call and keeps the text received when the client leaves', async () => {
-    const logs = captureLogs();
-    const server = await startTestServer(logs.overrides);
-    server.fake.enqueueStream({ kind: 'stall', chunks: ['Il est ', 'mi'] });
+    const { server, logs, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream(
+      { kind: 'stall', chunks: ['Il est '] },
+      { kind: 'stream', chunks: ['Midi.'] },
+    );
     const { id } = server.db.conversations.create();
     const client = new AbortController();
     const events = sseEvents(await send(server, id, QUESTION, client.signal));
     await events.next();
-    await events.next();
-    await events.next();
+    expect((await events.next()).value).toEqual({ type: 'delta', text: 'Il est ' });
 
     client.abort();
     await vi.waitFor(() => {
       expect(server.fake.requests[0]?.aborted).toBe(true);
     });
-    await vi.waitFor(() => {
-      expect(logs.streamEnds()).toHaveLength(1);
-    });
-    expect(logs.streamEnds()[0]).toMatchObject({ conversationId: id, outcome: 'interrupted' });
+    expect(await ended()).toMatchObject({ conversationId: id, outcome: 'stopped' });
     expect(server.db.messages.list(id)[1]).toMatchObject({
-      content: 'Il est mi',
+      content: 'Il est ',
       status: 'interrupted',
     });
     expect(logs.errors()).toEqual([]);
+    expectNoTimerLeft(timers);
+
+    const again = await readSse(await send(server, id, 'Et maintenant ?'));
+    expect(deltaText(again)).toBe('Midi.');
   });
 
-  it('closes the stream and frees the conversation when the model fails', async () => {
-    const server = await startTestServer();
+  it('completes a stream without leaving any timer behind', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const { id } = server.db.conversations.create();
+
+    expect((await readSse(await send(server, id, QUESTION))).at(-1)?.type).toBe('done');
+    expect(await ended()).toMatchObject({ outcome: 'complete' });
+    expectNoTimerLeft(timers);
+  });
+
+  it('reports a model error as llm_error, saves the reply as an error and frees the conversation', async () => {
+    const { server, timers, ended } = await startRecordedServer();
     server.fake.enqueueStream(
       { kind: 'error', status: 500 },
       { kind: 'stream', chunks: ['Midi.'] },
@@ -336,18 +392,165 @@ describe('POST /conversations/:id/messages', () => {
 
     const events = await readSse(await send(server, id, QUESTION));
     expect(events.map((event) => event.type)).toEqual(['start', 'error']);
-    expect(events[1]).toEqual({
-      type: 'error',
-      code: 'internal',
-      message: 'Erreur interne du serveur.',
-    });
+    expect(events[1]).toEqual(LLM_ERROR);
     expect(server.db.messages.list(id)).toMatchObject([
       { role: 'user', content: QUESTION, status: 'complete' },
-      { role: 'assistant', content: '', status: 'interrupted' },
+      { role: 'assistant', content: '', status: 'error' },
     ]);
+    expect(await ended()).toMatchObject({ outcome: 'error:llm_error' });
+    expectNoTimerLeft(timers);
 
     const again = await readSse(await send(server, id, QUESTION));
     expect(again.at(-1)?.type).toBe('done');
+  });
+
+  it('reports a stream without text as llm_error', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: [] });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.slice(1)).toEqual([LLM_ERROR]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({ content: '', status: 'error' });
+    await ended();
+    expectNoTimerLeft(timers);
+  });
+
+  it('gives up on a silent model after the idle timeout: llm_timeout', async () => {
+    const { server, timers, ended } = await startRecordedServer({
+      env: { LLM_IDLE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS) },
+    });
+    server.fake.enqueueStream({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.slice(1)).toEqual([LLM_TIMEOUT]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({ content: '', status: 'error' });
+    await vi.waitFor(() => {
+      expect(server.fake.requests[0]?.aborted).toBe(true);
+    });
+    expect(await ended()).toMatchObject({ outcome: 'error:llm_timeout' });
+    expectNoTimerLeft(timers);
+  });
+
+  it('keeps the text received when the model goes silent after it: interrupted', async () => {
+    const { server, timers, ended } = await startRecordedServer({
+      env: { LLM_IDLE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS) },
+    });
+    server.fake.enqueueStream({ kind: 'stall', chunks: ['Il est ', 'mi'] });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.slice(1)).toEqual([
+      { type: 'delta', text: 'Il est ' },
+      { type: 'delta', text: 'mi' },
+      INTERRUPTED,
+    ]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({
+      content: 'Il est mi',
+      status: 'interrupted',
+    });
+    await vi.waitFor(() => {
+      expect(server.fake.requests[0]?.aborted).toBe(true);
+    });
+    expect(await ended()).toMatchObject({ outcome: 'error:interrupted' });
+    expectNoTimerLeft(timers);
+  });
+
+  it('keeps the text received when the model connection is cut: interrupted', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'cut', chunks: ['Il est ', 'mi'] });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.slice(1)).toEqual([
+      { type: 'delta', text: 'Il est ' },
+      { type: 'delta', text: 'mi' },
+      INTERRUPTED,
+    ]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({
+      content: 'Il est mi',
+      status: 'interrupted',
+    });
+    await ended();
+    expectNoTimerLeft(timers);
+  });
+
+  it('completes a reasoning reply longer than the idle timeout when each chunk comes in time', async () => {
+    const idleTimeoutMs = 300;
+    const { server, timers, ended } = await startRecordedServer({
+      env: { LLM_IDLE_TIMEOUT_MS: String(idleTimeoutMs) },
+    });
+    // 20 gaps of 20 ms: 400 ms in all, but never more than a fifteenth of the timeout at once.
+    server.fake.enqueueStream({
+      kind: 'reasoning',
+      reasoning: Array.from({ length: 20 }, () => 'Je réfléchis. '),
+      chunks: ['Midi.'],
+      chunkDelayMs: 20,
+    });
+    const { id } = server.db.conversations.create();
+
+    const startedAt = performance.now();
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(performance.now() - startedAt).toBeGreaterThan(idleTimeoutMs);
+    expect(events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
+    expect(server.db.messages.list(id)[1]).toMatchObject({ content: 'Midi.', status: 'complete' });
+    await ended();
+    expectNoTimerLeft(timers);
+  });
+
+  it('pings while the stream waits for the model', async () => {
+    const { server, timers, ended } = await startRecordedServer({
+      options: { pingIntervalMs: 20 },
+    });
+    server.fake.enqueueStream({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    const client = new AbortController();
+    const response = await send(server, id, QUESTION, client.signal);
+    if (response.body === null) throw new Error('The response has no body.');
+
+    let raw = '';
+    const decoder = new TextDecoder();
+    const reading = (async () => {
+      for await (const chunk of response.body as ReadableStream<Uint8Array>) {
+        raw += decoder.decode(chunk, { stream: true });
+      }
+    })();
+    await vi.waitFor(() => {
+      expect(raw).toContain(': ping\n\n');
+    });
+    // Still waiting: the pings came before any other event than start.
+    expect(raw).not.toContain('event: delta');
+    expect(raw).not.toContain('event: error');
+
+    client.abort();
+    await expect(reading).rejects.toThrow();
+    expect(await ended()).toMatchObject({ outcome: 'stopped' });
+    expectNoTimerLeft(timers);
+  });
+
+  it('reports an unexpected error as internal, closes the stream and frees the conversation', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream(
+      { kind: 'stream', chunks: ['Midi.'] },
+      { kind: 'stream', chunks: ['Oui.'] },
+    );
+    const { id } = server.db.conversations.create();
+    vi.spyOn(server.db.messages, 'update').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.slice(1)).toEqual([
+      { type: 'delta', text: 'Midi.' },
+      { type: 'error', code: 'internal', message: 'Erreur interne du serveur.' },
+    ]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({ content: 'Midi.', status: 'error' });
+    expect(await ended()).toMatchObject({ outcome: 'error:internal' });
+    expectNoTimerLeft(timers);
+
+    const again = await readSse(await send(server, id, 'Et maintenant ?'));
+    expect(deltaText(again)).toBe('Oui.');
   });
 
   it('answers 500 in JSON and frees the conversation when the message cannot be saved', async () => {
@@ -417,8 +620,7 @@ describe('POST /conversations/:id/messages', () => {
   });
 
   it('aborts the reply when its conversation is deleted, without logging an error', async () => {
-    const logs = captureLogs();
-    const server = await startTestServer(logs.overrides);
+    const { server, logs, timers } = await startRecordedServer();
     server.fake.enqueueStream({ kind: 'stall', chunks: ['Il est '] });
     const { id } = server.db.conversations.create();
     const events = sseEvents(await send(server, id, QUESTION));
@@ -442,10 +644,11 @@ describe('POST /conversations/:id/messages', () => {
     expect(logs.errors()).toEqual([]);
     expect(server.db.conversations.get(id)).toBeUndefined();
     expect(server.db.messages.list(id)).toEqual([]);
+    expectNoTimerLeft(timers);
   });
 
   it('closes quickly during a pending stream and aborts the model call', async () => {
-    const server = await startTestServer();
+    const { server, timers, ended } = await startRecordedServer();
     server.fake.enqueueStream({ kind: 'hang' });
     const { id } = server.db.conversations.create();
     await sseEvents(await send(server, id, QUESTION)).next();
@@ -459,6 +662,8 @@ describe('POST /conversations/:id/messages', () => {
     await vi.waitFor(() => {
       expect(server.fake.requests[0]?.aborted).toBe(true);
     });
+    expect(await ended()).toMatchObject({ outcome: 'interrupted' });
+    expectNoTimerLeft(timers);
   });
 
   it('moves the conversation forward in time', async () => {
