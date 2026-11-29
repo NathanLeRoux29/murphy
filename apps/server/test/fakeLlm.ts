@@ -15,6 +15,7 @@ type StreamScenario =
   | { kind: 'cut'; chunks: string[] }
   | { kind: 'truncated'; chunks: string[] }
   | { kind: 'hang' }
+  | { kind: 'redirect'; location: string }
   | { kind: 'error'; status: number; body?: unknown };
 
 type JsonScenario =
@@ -116,6 +117,12 @@ const selfDestroyed = new WeakSet<ServerResponse>();
 
 async function playStream(res: ServerResponse, scenario: StreamScenario): Promise<void> {
   if (scenario.kind === 'hang') return;
+  if (scenario.kind === 'redirect') {
+    // 307: a client that follows it re-sends the method and the body to `location`.
+    res.writeHead(307, { location: scenario.location });
+    res.end();
+    return;
+  }
   if (scenario.kind === 'error') {
     sendJson(res, scenario.status, scenario.body ?? DEFAULT_ERROR_BODY);
     return;

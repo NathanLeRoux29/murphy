@@ -146,6 +146,32 @@ describe('startFakeLlm', () => {
     expect(await res.json()).toEqual({ error: { message: 'fake error', type: 'server_error' } });
   });
 
+  it('redirect answers 307 with the location, and a following client re-posts the body there', async () => {
+    const target = await startFakeLlm();
+    try {
+      const location = `${target.baseUrl}/chat/completions`;
+      fake.enqueueStream({ kind: 'redirect', location }, { kind: 'redirect', location });
+
+      const manual = await fetch(`${fake.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(streamBody),
+        redirect: 'manual',
+      });
+      expect(manual.status).toBe(307);
+      expect(manual.headers.get('location')).toBe(location);
+      expect(target.requests).toHaveLength(0);
+
+      const followed = await post(streamBody);
+      expect(followed.status).toBe(200);
+      await followed.text();
+      expect(target.requests).toHaveLength(1);
+      expect(target.requests[0]?.body).toEqual(streamBody);
+    } finally {
+      await target.close();
+    }
+  });
+
   it('cut drops the connection after the chunks', async () => {
     fake.enqueueStream({ kind: 'cut', chunks: ['a', 'b'] });
     const res = await post(streamBody);
