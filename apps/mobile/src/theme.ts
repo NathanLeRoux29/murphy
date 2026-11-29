@@ -1,0 +1,67 @@
+/**
+ * Jetons du thème sombre de Murphy (spec §3.2). C'est le seul fichier où une couleur, un rayon
+ * ou une police est écrit en dur : les écrans et les composants passent par ces jetons.
+ */
+
+export const colors = Object.freeze({
+  background: '#000000',
+  /** Menu de côté, cartes. */
+  surface: '#0A0A0A',
+  userBubble: '#1A1A1A',
+  border: '#1A1A1A',
+  borderStrong: '#262626',
+  text: '#EDEDED',
+  textStrong: '#FFFFFF',
+  textSecondary: '#A1A1A1',
+  /** Violet de la mascotte : la seule couleur vive. */
+  accent: '#A78BFA',
+  danger: '#F87171',
+  /** Texte de succès, posé sur `successBackground`. */
+  success: '#86EFAC',
+  successBackground: '#052E16',
+  /** Bouton principal blanc, texte noir. */
+  primaryButton: '#FFFFFF',
+  onPrimaryButton: '#000000',
+} as const);
+
+export const radii = Object.freeze({
+  /** Boutons et champs. */
+  control: 8,
+  bubble: 10,
+  /** Barre de saisie. */
+  composer: 12,
+  card: 12,
+  /** Panneau du bas. */
+  sheet: 14,
+} as const);
+
+/** Échelle d'espacement de 4 en 4 : `spacing[n]` vaut `n × 4` px. */
+export const spacing = Object.freeze({
+  1: 4,
+  2: 8,
+  3: 12,
+  4: 16,
+  5: 20,
+  6: 24,
+  8: 32,
+  10: 40,
+  12: 48,
+} as const);
+
+/** Noms des polices chargées par le layout racine, une par graisse. */
+export const fontFamily = Object.freeze({
+  regular: 'PlusJakartaSans_400Regular',
+  medium: 'PlusJakartaSans_500Medium',
+  semiBold: 'PlusJakartaSans_600SemiBold',
+  bold: 'PlusJakartaSans_700Bold',
+  extraBold: 'PlusJakartaSans_800ExtraBold',
+} as const);
+
+export const fontSize = Object.freeze({
+  caption: 13,
+  body: 16,
+  title: 22,
+} as const);
+
+/** Taille minimale d'une zone tactile, en px. */
+export const MIN_TOUCH = 44;
