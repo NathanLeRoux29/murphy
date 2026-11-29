@@ -98,6 +98,20 @@ describe('createDb', () => {
     }).not.toThrow();
   });
 
+  it('makes every store call throw once closed, reads and writes alike', () => {
+    const db = createDb(':memory:', { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    db.close();
+    const closed = 'The database connection is not open';
+    expect(() => db.conversations.list()).toThrow(closed);
+    expect(() => db.conversations.create()).toThrow(closed);
+    expect(() => db.messages.list(id)).toThrow(closed);
+    expect(() =>
+      db.messages.append({ conversationId: id, role: 'user', content: 'x', status: 'complete' }),
+    ).toThrow(closed);
+    expect(() => db.transaction(() => 1)).toThrow(closed);
+  });
+
   it('fails with a French error naming the folder when migrations are wrong, and closes the handle', () => {
     const file = path.join(dir, 'murphy.sqlite');
     const wrong = path.join(dir, 'no-such-migrations');

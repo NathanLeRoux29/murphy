@@ -80,23 +80,75 @@ describe('ActiveReplies', () => {
     expect(replies.start('unknown')).toBeInstanceOf(AbortController);
   });
 
-  it('aborts every reply in progress', () => {
+  it('aborts every reply in progress', async () => {
     const replies = new ActiveReplies();
     const a = replies.start('a');
     const b = replies.start('b');
-    replies.abortAll();
+    await replies.abortAll();
     expect(a?.signal.aborted).toBe(true);
     expect(b?.signal.aborted).toBe(true);
   });
 
-  it('gives the reason of each abort: a deletion, or the server shutting down', () => {
+  it('gives the reason of each abort: a deletion, or the server shutting down', async () => {
     const replies = new ActiveReplies();
     const a = lock(replies, 'a');
     const b = lock(replies, 'b');
     replies.abort('a');
-    replies.abortAll();
+    await replies.abortAll();
     expect(a.signal.reason).toEqual({ kind: 'delete' });
     expect(b.signal.reason).toEqual({ kind: 'shutdown' });
+  });
+
+  it('resolves at once on shutdown when nothing runs', async () => {
+    await expect(new ActiveReplies().abortAll()).resolves.toBeUndefined();
+  });
+
+  it('waits on shutdown for every tracked reply, even one whose lock is already free', async () => {
+    const replies = new ActiveReplies();
+    const controller = lock(replies, 'a');
+    const running = deferred<undefined>();
+    const naming = deferred<undefined>();
+    expect(replies.track(running.promise)).toBe(running.promise);
+    void replies.track(naming.promise);
+    // The reply of `b` is generating its title: its lock is already released.
+    replies.finish('b', lock(replies, 'b'));
+
+    let stopped = false;
+    const stopping = replies.abortAll().then(() => {
+      stopped = true;
+    });
+    expect(controller.signal.aborted).toBe(true);
+    running.resolve(undefined);
+    await running.promise;
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    naming.resolve(undefined);
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
+  it('waits for a tracked reply that fails, without failing itself', async () => {
+    const replies = new ActiveReplies();
+    const failing = deferred<undefined>();
+    const tracked = replies.track(failing.promise);
+    const stopping = replies.abortAll();
+    failing.reject(new Error('boom'));
+    await expect(tracked).rejects.toThrow('boom');
+    await expect(stopping).resolves.toBeUndefined();
+  });
+
+  it('counts the tracked replies until they settle', async () => {
+    const replies = new ActiveReplies();
+    const a = deferred<undefined>();
+    const b = deferred<undefined>();
+    void replies.track(a.promise);
+    replies.track(b.promise).catch(() => undefined);
+    expect(replies.inFlight).toBe(2);
+    a.resolve(undefined);
+    b.reject(new Error('boom'));
+    await vi.waitFor(() => {
+      expect(replies.inFlight).toBe(0);
+    });
   });
 });
 
@@ -224,6 +276,16 @@ describe('TitleGenerations', () => {
     answers.get('b')?.resolve('titre b');
     await expect(a).resolves.toBe('titre a');
     await expect(b).resolves.toBe('titre b');
+  });
+
+  it('counts the generations until they settle', async () => {
+    const titles = new TitleGenerations();
+    const answer = deferred<string>();
+    const named = titles.run('a', () => answer.promise);
+    expect(titles.inFlight).toBe(1);
+    answer.resolve('titre');
+    await named;
+    expect(titles.inFlight).toBe(0);
   });
 });
 
@@ -489,8 +551,10 @@ describe('streamAssistantReply', () => {
 
     const fields = t.ended();
     expect(Object.keys(fields).sort()).toEqual([
+      'chars',
       'conversationId',
       'durationMs',
+      'firstTokenMs',
       'outcome',
       'titled',
     ]);
@@ -498,12 +562,58 @@ describe('streamAssistantReply', () => {
       conversationId: t.conversation.id,
       outcome: 'complete',
       titled: false,
+      chars: 'Il est midi.'.length,
     });
     expect(fields['durationMs']).toBeTypeOf('number');
     expect(fields['durationMs']).toBeGreaterThanOrEqual(0);
+    expect(fields['firstTokenMs']).toBeTypeOf('number');
+    expect(fields['firstTokenMs']).toBeGreaterThanOrEqual(0);
+    expect(fields['firstTokenMs']).toBeLessThanOrEqual(fields['durationMs'] as number);
     const logged = JSON.stringify(t.log.info.mock.calls);
     expect(logged).not.toContain('midi');
     expect(logged).not.toContain('heure');
+  });
+
+  it('counts the characters of the reply, not its UTF-16 units', async () => {
+    const t = await setup(scriptedLlm([text('Été 🌞')]));
+    await streamAssistantReply(t.context);
+    expect(t.ended()).toMatchObject({ outcome: 'complete', chars: 5 });
+  });
+
+  it('logs no first token delay and no character when no text came', async () => {
+    const t = await setup(scriptedLlm([ACTIVITY, new LlmError('http', 500)]));
+    await streamAssistantReply(t.context);
+
+    const fields = t.ended();
+    expect(fields).toMatchObject({ outcome: 'error:llm_error', chars: 0, titled: false });
+    expect(fields).not.toHaveProperty('firstTokenMs');
+  });
+
+  it.each([
+    {
+      name: 'stopped when the client leaves',
+      stop: (t: Setup) => {
+        t.clientLeaves();
+      },
+      outcome: 'stopped',
+    },
+    {
+      name: 'interrupted on shutdown',
+      stop: (t: Setup) => {
+        void t.activeReplies.abortAll();
+      },
+      outcome: 'interrupted',
+    },
+  ])('logs the reply as $name, with the characters received', async ({ stop, outcome }) => {
+    const t = await setup(silentLlm([text('Il est ')]));
+    const finished = streamAssistantReply(t.context);
+    await vi.waitFor(() => {
+      expect(t.events.at(-1)).toEqual({ type: 'delta', text: 'Il est ' });
+    });
+    stop(t);
+    await finished;
+    expect(t.ended()).toMatchObject({ outcome, chars: 7, titled: false });
+    expect(t.ended()['firstTokenMs']).toBeTypeOf('number');
   });
 
   it('sends no event while the model works without producing text', async () => {
@@ -694,7 +804,7 @@ describe('streamAssistantReply', () => {
       {
         name: 'the server shuts down',
         stop: (t: Setup) => {
-          t.activeReplies.abortAll();
+          void t.activeReplies.abortAll();
         },
       },
       {
@@ -962,7 +1072,7 @@ describe('streamAssistantReply', () => {
         name: 'the server shutting down',
         llm: () => silentLlm(),
         act: (t) => {
-          t.activeReplies.abortAll();
+          void t.activeReplies.abortAll();
         },
         outcome: 'interrupted',
       },
@@ -1346,6 +1456,29 @@ describe('streamAssistantReply, naming the conversation', () => {
     t.expectAllReleased();
   });
 
+  it('registers the title in the same synchronous step that frees the lock', async () => {
+    // A shutdown arriving in between would find neither the reply's lock nor its title.
+    const title = pendingTitle();
+    const t = await setup(scriptedLlm([text('Midi.')], title.complete), { untitled: true });
+    const finish = t.activeReplies.finish.bind(t.activeReplies);
+    let titleRegistered: boolean | undefined;
+    vi.spyOn(t.activeReplies, 'finish').mockImplementationOnce((id, controller) => {
+      finish(id, controller);
+      // Runs at the first `await` after the lock is freed.
+      queueMicrotask(() => {
+        const probe = t.titles.run(id, () => Promise.resolve());
+        titleRegistered = probe === undefined;
+      });
+    });
+    const finished = streamAssistantReply(t.context);
+    await untilDone(t);
+
+    expect(titleRegistered).toBe(true);
+    title.resolve(MODEL_TITLE);
+    await finished;
+    expect(t.ended()).toMatchObject({ outcome: 'complete', titled: true });
+  });
+
   it('abandons the title on shutdown, without saving it', async () => {
     const title = pendingTitle();
     const llm = scriptedLlm([text('Midi.')], title.complete);
@@ -1354,7 +1487,7 @@ describe('streamAssistantReply, naming the conversation', () => {
     await untilDone(t);
 
     // The lock is already free: only the title registry reaches the generation.
-    t.activeReplies.abortAll();
+    void t.activeReplies.abortAll();
     expect(llm.titleCalls[0]?.signal.aborted).toBe(false);
     const stopped = t.titles.abortAll();
     expect(llm.titleCalls[0]?.signal.aborted).toBe(true);
