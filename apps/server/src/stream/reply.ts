@@ -1,9 +1,34 @@
+import type { StreamErrorCode } from '@murphy/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
 import { selectHistory } from '../llm/history.js';
 import type { SseStream } from './sse.js';
+
+/** Why a reply was aborted before its end. */
+type StopReason = 'client' | 'idle' | 'delete' | 'shutdown';
+
+/** The value given to `AbortController.abort`: the model call fails the same way whatever the reason. */
+interface ReplyAbort {
+  readonly kind: StopReason;
+}
+
+function stopReply(controller: AbortController, kind: StopReason): void {
+  // A no-op once aborted: the first reason stands.
+  controller.abort({ kind } satisfies ReplyAbort);
+}
+
+/**
+ * Why the reply was aborted; `undefined` while it runs. An abort without a known
+ * reason is treated as the server stopping the reply.
+ */
+function stopReasonOf(signal: AbortSignal): StopReason | undefined {
+  if (!signal.aborted) return undefined;
+  const reason: unknown = signal.reason;
+  const known = typeof reason === 'object' && reason !== null && 'kind' in reason;
+  return known ? (reason as ReplyAbort).kind : 'shutdown';
+}
 
 /**
  * The replies being generated, one at most per conversation. The entry is the
@@ -30,16 +55,49 @@ export class ActiveReplies {
     }
   }
 
+  /** The conversation is being deleted. */
   abort(conversationId: string): void {
-    this.#controllers.get(conversationId)?.abort();
+    const controller = this.#controllers.get(conversationId);
+    if (controller !== undefined) stopReply(controller, 'delete');
   }
 
+  /** The server is shutting down. */
   abortAll(): void {
-    for (const controller of this.#controllers.values()) controller.abort();
+    for (const controller of this.#controllers.values()) stopReply(controller, 'shutdown');
   }
 }
 
-export interface ReplyContext {
+/** The timer functions, injected so that tests can drive them or check they are all cleared. */
+export interface Timers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  setInterval(callback: () => void, ms: number): unknown;
+  clearInterval(handle: unknown): void;
+}
+
+type TimerHandle = ReturnType<typeof setTimeout>;
+
+export const systemTimers: Timers = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => {
+    clearTimeout(handle as TimerHandle);
+  },
+  setInterval: (callback, ms) => setInterval(callback, ms),
+  clearInterval: (handle) => {
+    clearInterval(handle as TimerHandle);
+  },
+};
+
+/** Settings shared by every reply of the app. */
+export interface ReplySettings {
+  /** The model call is abandoned after this long without any chunk. */
+  idleTimeoutMs: number;
+  /** A `ping` keeps the connection alive at this interval while the stream is open. */
+  pingIntervalMs: number;
+  timers: Timers;
+}
+
+export interface ReplyContext extends ReplySettings {
   db: Db;
   llm: LlmClient;
   activeReplies: ActiveReplies;
@@ -54,30 +112,99 @@ export interface ReplyContext {
   assistantMessageId: string;
 }
 
-type ReplyOutcome = 'complete' | 'interrupted' | 'error';
+type FailureCode = Extract<
+  StreamErrorCode,
+  'llm_error' | 'llm_timeout' | 'interrupted' | 'internal'
+>;
+
+const FAILURE_MESSAGES: Record<FailureCode, string> = {
+  llm_error: 'Murphy a rencontré un problème. Réessaie.',
+  llm_timeout: 'Murphy ne répond pas. Réessaie.',
+  interrupted: 'La réponse a été interrompue.',
+  internal: INTERNAL_MESSAGE,
+};
+
+/**
+ * `stopped`: the client left. `interrupted`: the server stopped the reply
+ * (deletion, shutdown). `error:<code>`: the reply failed with that error event.
+ */
+type ReplyOutcome = 'complete' | 'stopped' | 'interrupted' | `error:${FailureCode}`;
+
+/** How a reply that did not complete ends. */
+interface Failure {
+  status: 'interrupted' | 'error';
+  content: string;
+  /** The error event to send; none when nobody is listening any more. */
+  code?: FailureCode;
+  outcome: ReplyOutcome;
+}
+
+/**
+ * Decided from why the call was aborted, never from the error: the model call
+ * fails with the same `LlmError('aborted')` whatever the reason.
+ */
+function describeFailure(error: unknown, reason: StopReason | undefined, text: string): Failure {
+  if (reason !== undefined && reason !== 'idle') {
+    // The client left, the conversation is being deleted or the server is closing: no event.
+    return {
+      status: error instanceof LlmError ? 'interrupted' : 'error',
+      content: text,
+      outcome: reason === 'client' ? 'stopped' : 'interrupted',
+    };
+  }
+  if (!(error instanceof LlmError)) {
+    return { status: 'error', content: text, code: 'internal', outcome: 'error:internal' };
+  }
+  // Only visible text makes a reply: blanks alone count as nothing received.
+  if (/\S/.test(text)) {
+    return {
+      status: 'interrupted',
+      content: text,
+      code: 'interrupted',
+      outcome: 'error:interrupted',
+    };
+  }
+  const code = reason === 'idle' ? 'llm_timeout' : 'llm_error';
+  return { status: 'error', content: '', code, outcome: `error:${code}` };
+}
 
 /**
  * Generates the reply to the conversation and streams it: `start`, one `delta`
- * per piece of text, then `done`. Shared by a new message and a retry.
+ * per piece of text, then `done`, or an `error` event. Shared by a new message
+ * and a retry.
  *
  * Never throws. The stream is already hijacked, so Fastify's error handler can
- * no longer answer: whatever happens, this function closes the stream, aborts
- * the model call and releases the lock.
+ * no longer answer: whatever happens, this function clears its timers, closes
+ * the stream, aborts the model call and releases the lock.
  */
 export async function streamAssistantReply(context: ReplyContext): Promise<void> {
-  const { db, llm, activeReplies, controller, stream, conversationId, assistantMessageId } =
+  const { db, llm, activeReplies, controller, stream, timers, conversationId, assistantMessageId } =
     context;
   const startedAt = performance.now();
   let text = '';
-  let outcome: ReplyOutcome = 'error';
+  let outcome: ReplyOutcome = 'error:internal';
   let unexpected: { error: unknown } | undefined;
+  let pingTimer: unknown;
+  let idleTimer: unknown;
+  // Restarted on every chunk: only a model silent for the whole delay is abandoned.
+  const armIdleTimer = (): void => {
+    timers.clearTimeout(idleTimer);
+    idleTimer = timers.setTimeout(() => {
+      stopReply(controller, 'idle');
+    }, context.idleTimeoutMs);
+  };
   try {
     stream.onClientClose(() => {
-      controller.abort();
+      stopReply(controller, 'client');
     });
     stream.send({ type: 'start', userMessageId: context.userMessageId, assistantMessageId });
+    pingTimer = timers.setInterval(() => {
+      stream.ping();
+    }, context.pingIntervalMs);
+    armIdleTimer();
     const messages = selectHistory(db.messages.list(conversationId), undefined, assistantMessageId);
     for await (const chunk of llm.streamChat({ messages, signal: controller.signal })) {
+      armIdleTimer();
       if (chunk.type === 'text') {
         text += chunk.text;
         stream.send({ type: 'delta', text: chunk.text });
@@ -90,29 +217,32 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     // An `LlmError` carries nothing worth logging; anything else is a bug.
     // The first unexpected error is the one logged: later ones are its consequences.
     if (!(error instanceof LlmError)) unexpected = { error };
-    // The client left, the conversation was deleted or the server is closing.
-    const listening = !controller.signal.aborted;
-    if (!listening) outcome = 'interrupted';
+    const failure = describeFailure(error, stopReasonOf(controller.signal), text);
+    outcome = failure.outcome;
     // Saved first: sending the event may fail too, and must not lose the text.
     try {
       // Without a row (conversation deleted meanwhile), this changes nothing.
-      db.messages.update(assistantMessageId, { content: text, status: 'interrupted' });
+      db.messages.update(assistantMessageId, { content: failure.content, status: failure.status });
     } catch (saveError) {
       unexpected ??= { error: saveError };
+      if (failure.code !== undefined) {
+        failure.code = 'internal';
+        outcome = 'error:internal';
+      }
     }
-    // Nobody is listening once aborted: no event is sent.
-    if (listening) {
+    if (failure.code !== undefined) {
       try {
-        stream.send({ type: 'error', code: 'internal', message: INTERNAL_MESSAGE });
+        stream.send({ type: 'error', code: failure.code, message: FAILURE_MESSAGES[failure.code] });
       } catch (sendError) {
         unexpected ??= { error: sendError };
       }
     }
   } finally {
+    timers.clearTimeout(idleTimer);
+    timers.clearInterval(pingTimer);
     controller.abort();
     activeReplies.finish(conversationId, controller);
-    stream.close();
-    // One line per stream, never the text.
+    // One line per stream, never the text. Written before closing, which may throw.
     const fields = {
       conversationId,
       outcome,
@@ -120,5 +250,10 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     };
     if (unexpected === undefined) context.log.info(fields, 'reply stream ended');
     else context.log.error({ ...fields, err: unexpected.error }, 'reply stream failed');
+    try {
+      stream.close();
+    } catch {
+      // The connection is already broken: there is nothing left to answer, and this must not throw.
+    }
   }
 }

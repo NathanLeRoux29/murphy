@@ -1,6 +1,7 @@
-import type { StreamEvent } from '@murphy/shared';
+import type { StreamErrorCode, StreamEvent } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
+import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type ChatMessage, type LlmChunk, type LlmClient } from '../llm/client.js';
 import { ActiveReplies, streamAssistantReply, type ReplyContext } from './reply.js';
 import type { SseStream } from './sse.js';
@@ -80,11 +81,23 @@ describe('ActiveReplies', () => {
     expect(a?.signal.aborted).toBe(true);
     expect(b?.signal.aborted).toBe(true);
   });
+
+  it('gives the reason of each abort: a deletion, or the server shutting down', () => {
+    const replies = new ActiveReplies();
+    const a = lock(replies, 'a');
+    const b = lock(replies, 'b');
+    replies.abort('a');
+    replies.abortAll();
+    expect(a.signal.reason).toEqual({ kind: 'delete' });
+    expect(b.signal.reason).toEqual({ kind: 'shutdown' });
+  });
 });
 
 interface FakeStream {
   stream: SseStream;
   events: StreamEvent[];
+  /** How many pings were written while the stream was open. */
+  pings(): number;
   /** Simulates the client dropping the connection. */
   clientLeaves(): void;
 }
@@ -93,13 +106,17 @@ function fakeStream(): FakeStream {
   const events: StreamEvent[] = [];
   const callbacks: (() => void)[] = [];
   let closed = false;
+  let pings = 0;
   return {
     events,
+    pings: () => pings,
     stream: {
       send: (event) => {
         if (!closed) events.push(event);
       },
-      ping: () => undefined,
+      ping: () => {
+        if (!closed) pings += 1;
+      },
       close: () => {
         closed = true;
       },
@@ -138,11 +155,45 @@ function scriptedLlm(script: (LlmChunk | Error)[]): ScriptedLlm {
   };
 }
 
+/** Yields the chunks, then stays silent until the call is aborted, like the real client. */
+function silentLlm(chunks: LlmChunk[] = []): LlmClient {
+  return {
+    async *streamChat({ signal }) {
+      for (const chunk of chunks) yield chunk;
+      if (!signal.aborted) {
+        await new Promise<void>((resolve) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              resolve();
+            },
+            { once: true },
+          );
+        });
+      }
+      throw new LlmError('aborted');
+    },
+    complete: () => Promise.resolve(''),
+  };
+}
+
 function text(value: string): LlmChunk {
   return { type: 'text', text: value };
 }
 
-async function setup(llm: LlmClient) {
+const ACTIVITY: LlmChunk = { type: 'activity' };
+const IDLE_TIMEOUT_MS = 100;
+const PING_INTERVAL_MS = 20;
+
+function streamError(code: StreamErrorCode, message: string): StreamEvent {
+  return { type: 'error', code, message };
+}
+
+const LLM_ERROR = streamError('llm_error', 'Murphy a rencontré un problème. Réessaie.');
+const LLM_TIMEOUT = streamError('llm_timeout', 'Murphy ne répond pas. Réessaie.');
+const INTERRUPTED = streamError('interrupted', 'La réponse a été interrompue.');
+
+async function setup(llm: LlmClient, timers: ManualTimers = manualTimers()) {
   const { db } = await buildTestApp();
   const conversation = db.conversations.create();
   const user = db.messages.append({
@@ -169,6 +220,9 @@ async function setup(llm: LlmClient) {
     controller,
     stream: fake.stream,
     log,
+    idleTimeoutMs: IDLE_TIMEOUT_MS,
+    pingIntervalMs: PING_INTERVAL_MS,
+    timers,
     conversationId: conversation.id,
     userMessageId: user.id,
     assistantMessageId: assistant.id,
@@ -185,17 +239,33 @@ async function setup(llm: LlmClient) {
     activeReplies.finish(conversation.id, probe);
     return true;
   };
+  /** Whatever the path: stream closed, model call aborted, lock free, no timer left. */
+  const expectAllReleased = () => {
+    expect(fake.stream.closed).toBe(true);
+    expect(controller.signal.aborted).toBe(true);
+    expect(lockIsFree()).toBe(true);
+    expect(timers.pending()).toBe(0);
+  };
+  /** The single line logged at the end, at `info` level. */
+  const ended = () => {
+    expect(log.error).not.toHaveBeenCalled();
+    expect(log.info).toHaveBeenCalledOnce();
+    return log.info.mock.calls[0]?.[0] as Record<string, unknown>;
+  };
   return {
     ...fake,
     db,
     conversation,
     assistant,
+    activeReplies,
     controller,
+    timers,
     log,
     context,
     start,
     reply,
-    lockIsFree,
+    expectAllReleased,
+    ended,
   };
 }
 
@@ -216,18 +286,14 @@ describe('streamAssistantReply', () => {
       content: 'Il est midi.',
       status: 'complete',
     });
-    expect(t.stream.closed).toBe(true);
-    expect(t.controller.signal.aborted).toBe(true);
-    expect(t.lockIsFree()).toBe(true);
+    t.expectAllReleased();
   });
 
   it('logs one line at the end, without any text', async () => {
     const t = await setup(scriptedLlm([text('Il est '), text('midi.')]));
     await streamAssistantReply(t.context);
 
-    expect(t.log.error).not.toHaveBeenCalled();
-    expect(t.log.info).toHaveBeenCalledOnce();
-    const [fields] = t.log.info.mock.calls[0] as [Record<string, unknown>];
+    const fields = t.ended();
     expect(Object.keys(fields).sort()).toEqual(['conversationId', 'durationMs', 'outcome']);
     expect(fields).toMatchObject({ conversationId: t.conversation.id, outcome: 'complete' });
     expect(fields['durationMs']).toBeTypeOf('number');
@@ -238,7 +304,7 @@ describe('streamAssistantReply', () => {
   });
 
   it('sends no event while the model works without producing text', async () => {
-    const t = await setup(scriptedLlm([{ type: 'activity' }, text('Midi.'), { type: 'activity' }]));
+    const t = await setup(scriptedLlm([ACTIVITY, text('Midi.'), ACTIVITY]));
     await streamAssistantReply(t.context);
     expect(t.events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
     expect(t.reply()?.content).toBe('Midi.');
@@ -256,136 +322,354 @@ describe('streamAssistantReply', () => {
     expect(llm.calls[0]?.signal).toBe(t.controller.signal);
   });
 
-  it('closes the stream and frees the lock when the model fails', async () => {
-    const t = await setup(scriptedLlm([text('Il est '), new LlmError('http', 500)]));
-    await streamAssistantReply(t.context);
+  describe('when the model fails', () => {
+    it.each([
+      { kind: 'http', error: new LlmError('http', 500) },
+      { kind: 'network', error: new LlmError('network') },
+      { kind: 'empty', error: new LlmError('empty') },
+    ])('reports a $kind error before any text as llm_error', async ({ error }) => {
+      const t = await setup(scriptedLlm([ACTIVITY, error]));
+      await streamAssistantReply(t.context);
 
-    expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }, INTERNAL_ERROR]);
-    expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
-    expect(t.stream.closed).toBe(true);
-    expect(t.controller.signal.aborted).toBe(true);
-    expect(t.lockIsFree()).toBe(true);
-    expect(t.log.error).not.toHaveBeenCalled();
-    expect(t.log.info).toHaveBeenCalledOnce();
-    expect(t.log.info.mock.calls[0]?.[0]).toMatchObject({ outcome: 'error' });
+      expect(t.events).toEqual([t.start, LLM_ERROR]);
+      expect(t.reply()).toMatchObject({ content: '', status: 'error' });
+      expect(t.ended()).toMatchObject({ outcome: 'error:llm_error' });
+      t.expectAllReleased();
+    });
+
+    it('counts a reply of blanks only as no text', async () => {
+      const t = await setup(scriptedLlm([text(' \n'), new LlmError('empty')]));
+      await streamAssistantReply(t.context);
+
+      expect(t.events.at(-1)).toEqual(LLM_ERROR);
+      expect(t.reply()).toMatchObject({ content: '', status: 'error' });
+    });
+
+    it('keeps the text received and reports the reply as interrupted', async () => {
+      const t = await setup(scriptedLlm([text('Il est '), new LlmError('network')]));
+      await streamAssistantReply(t.context);
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }, INTERRUPTED]);
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'error:interrupted' });
+      t.expectAllReleased();
+    });
   });
 
-  it('aborts the model call when the client leaves, and keeps the text received', async () => {
-    const llm: LlmClient = {
-      async *streamChat({ signal }) {
-        yield text('Il est ');
-        await new Promise<void>((resolve) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              resolve();
-            },
-            { once: true },
-          );
-        });
-        throw new LlmError('aborted');
-      },
-      complete: () => Promise.resolve(''),
-    };
-    const t = await setup(llm);
+  describe('when the model goes silent', () => {
+    it('gives up after the idle timeout when no text came: llm_timeout', async () => {
+      const t = await setup(silentLlm([ACTIVITY]));
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toEqual([t.start]);
+      });
+
+      t.timers.advance(IDLE_TIMEOUT_MS - 1);
+      expect(t.controller.signal.aborted).toBe(false);
+      t.timers.advance(1);
+      expect(t.controller.signal.reason).toEqual({ kind: 'idle' });
+      await finished;
+
+      expect(t.events).toEqual([t.start, LLM_TIMEOUT]);
+      expect(t.reply()).toMatchObject({ content: '', status: 'error' });
+      expect(t.ended()).toMatchObject({ outcome: 'error:llm_timeout' });
+      t.expectAllReleased();
+    });
+
+    it('keeps the text received when the timeout comes after it: interrupted', async () => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+
+      t.timers.advance(IDLE_TIMEOUT_MS);
+      await finished;
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }, INTERRUPTED]);
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'error:interrupted' });
+      t.expectAllReleased();
+    });
+
+    it('restarts the timeout on every chunk, text or activity', async () => {
+      const timers = manualTimers();
+      // Each chunk comes 60 ms after the previous one: the whole reply lasts longer
+      // than the timeout, but no gap reaches it.
+      const script = [ACTIVITY, ACTIVITY, text('Il est '), text('midi.'), ACTIVITY];
+      const llm: LlmClient = {
+        async *streamChat({ signal }) {
+          for (const chunk of script) {
+            await Promise.resolve();
+            timers.advance(60);
+            if (signal.aborted) throw new LlmError('aborted');
+            yield chunk;
+          }
+        },
+        complete: () => Promise.resolve(''),
+      };
+      const t = await setup(llm, timers);
+      await streamAssistantReply(t.context);
+
+      expect(t.events.at(-1)).toEqual({ type: 'done', messageId: t.assistant.id });
+      expect(t.reply()).toMatchObject({ content: 'Il est midi.', status: 'complete' });
+      t.expectAllReleased();
+    });
+  });
+
+  it('pings while the stream is open, and stops pinging at the end', async () => {
+    const t = await setup(silentLlm());
     const finished = streamAssistantReply(t.context);
     await vi.waitFor(() => {
-      expect(t.events).toHaveLength(2);
+      expect(t.events).toEqual([t.start]);
     });
-    expect(t.controller.signal.aborted).toBe(false);
-    t.clientLeaves();
+    expect(t.pings()).toBe(0);
+
+    t.timers.advance(PING_INTERVAL_MS);
+    expect(t.pings()).toBe(1);
+    t.timers.advance(PING_INTERVAL_MS * 2);
+    expect(t.pings()).toBe(3);
+    t.activeReplies.abort(t.conversation.id);
     await finished;
-
-    expect(t.controller.signal.aborted).toBe(true);
-    expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
-    expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
-    expect(t.lockIsFree()).toBe(true);
-    expect(t.log.error).not.toHaveBeenCalled();
-    expect(t.log.info.mock.calls[0]?.[0]).toMatchObject({ outcome: 'interrupted' });
+    t.expectAllReleased();
   });
 
-  it('reports an unexpected error, closes the stream and frees the lock', async () => {
-    const t = await setup(scriptedLlm([text('Midi.')]));
-    const failure = new Error('disk full');
-    vi.spyOn(t.db.messages, 'update').mockImplementationOnce(() => {
-      throw failure;
-    });
-    await streamAssistantReply(t.context);
-
-    expect(t.events).toEqual([t.start, { type: 'delta', text: 'Midi.' }, INTERNAL_ERROR]);
-    expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'interrupted' });
-    expect(t.stream.closed).toBe(true);
-    expect(t.lockIsFree()).toBe(true);
-    expect(t.log.info).not.toHaveBeenCalled();
-    expect(t.log.error).toHaveBeenCalledOnce();
-    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
-      err: failure,
-      conversationId: t.conversation.id,
-      outcome: 'error',
-    });
-  });
-
-  it('saves the text received before sending the error, and never throws if that send fails', async () => {
-    const t = await setup(scriptedLlm([text('Il est '), new LlmError('network')]));
-    const failure = new Error('socket gone');
-    const send = t.stream.send.bind(t.stream);
-    vi.spyOn(t.stream, 'send').mockImplementation((event) => {
-      if (event.type === 'error') throw failure;
-      send(event);
-    });
-    await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
-
-    expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
-    expect(t.stream.closed).toBe(true);
-    expect(t.controller.signal.aborted).toBe(true);
-    expect(t.lockIsFree()).toBe(true);
-    expect(t.log.error).toHaveBeenCalledOnce();
-    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure, outcome: 'error' });
-  });
-
-  it('logs the original unexpected error when saving the text received fails too', async () => {
-    const t = await setup(scriptedLlm([text('Midi.')]));
-    const original = new Error('disk full');
-    vi.spyOn(t.db.messages, 'update')
-      .mockImplementationOnce(() => {
-        throw original;
-      })
-      .mockImplementationOnce(() => {
-        throw new Error('disk still full');
+  describe('when the reply is stopped', () => {
+    it('aborts the model call when the client leaves, and keeps the text received', async () => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
       });
-    await streamAssistantReply(t.context);
+      expect(t.controller.signal.aborted).toBe(false);
+      t.clientLeaves();
+      await finished;
 
-    expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
-    expect(t.lockIsFree()).toBe(true);
-    expect(t.log.error).toHaveBeenCalledOnce();
-    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: original, outcome: 'error' });
-  });
-
-  // A model error is expected and carries nothing worth logging: the save failure is the bug.
-  it('logs the failure to save the text received after a model error', async () => {
-    const t = await setup(scriptedLlm([text('Il est '), new LlmError('network')]));
-    const failure = new Error('disk full');
-    vi.spyOn(t.db.messages, 'update').mockImplementationOnce(() => {
-      throw failure;
+      expect(t.controller.signal.reason).toEqual({ kind: 'client' });
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+      t.expectAllReleased();
     });
-    await streamAssistantReply(t.context);
 
-    expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
-    expect(t.stream.closed).toBe(true);
-    expect(t.lockIsFree()).toBe(true);
-    expect(t.log.error).toHaveBeenCalledOnce();
-    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure, outcome: 'error' });
+    it('marks the reply interrupted when the client leaves before any text', async () => {
+      const t = await setup(silentLlm());
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toEqual([t.start]);
+      });
+      t.clientLeaves();
+      await finished;
+
+      expect(t.reply()).toMatchObject({ content: '', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+      t.expectAllReleased();
+    });
+
+    it('stays a client stop when the idle timeout falls due afterwards', async () => {
+      const t = await setup(silentLlm());
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toEqual([t.start]);
+      });
+      t.clientLeaves();
+      t.timers.advance(IDLE_TIMEOUT_MS);
+      await finished;
+
+      expect(t.controller.signal.reason).toEqual({ kind: 'client' });
+      expect(t.reply()).toMatchObject({ content: '', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+    });
+
+    it.each([
+      {
+        name: 'its conversation is deleted',
+        stop: (t: Setup) => {
+          t.activeReplies.abort(t.conversation.id);
+        },
+      },
+      {
+        name: 'the server shuts down',
+        stop: (t: Setup) => {
+          t.activeReplies.abortAll();
+        },
+      },
+      {
+        name: 'it is aborted without a reason',
+        stop: (t: Setup) => {
+          t.controller.abort();
+        },
+      },
+    ])('sends no event and keeps the text received when $name', async ({ stop }) => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+      stop(t);
+      await finished;
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'interrupted' });
+      t.expectAllReleased();
+    });
   });
 
-  it('never throws, even when the reply can no longer be saved', async () => {
-    const t = await setup(scriptedLlm([text('Midi.')]));
-    t.db.close();
-    await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
+  describe('when something unexpected happens', () => {
+    it('saves the reply as an error, reports it, closes the stream and frees the lock', async () => {
+      const t = await setup(scriptedLlm([text('Midi.')]));
+      const failure = new Error('disk full');
+      vi.spyOn(t.db.messages, 'update').mockImplementationOnce(() => {
+        throw failure;
+      });
+      await streamAssistantReply(t.context);
 
-    expect(t.events).toEqual([t.start, INTERNAL_ERROR]);
-    expect(t.stream.closed).toBe(true);
-    expect(t.controller.signal.aborted).toBe(true);
-    expect(t.lockIsFree()).toBe(true);
-    expect(t.log.error).toHaveBeenCalledOnce();
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Midi.' }, INTERNAL_ERROR]);
+      expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'error' });
+      t.expectAllReleased();
+      expect(t.log.info).not.toHaveBeenCalled();
+      expect(t.log.error).toHaveBeenCalledOnce();
+      expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
+        err: failure,
+        conversationId: t.conversation.id,
+        outcome: 'error:internal',
+      });
+    });
+
+    it('saves the text received before sending the error, and never throws if that send fails', async () => {
+      const t = await setup(scriptedLlm([text('Il est '), new LlmError('network')]));
+      const failure = new Error('socket gone');
+      const send = t.stream.send.bind(t.stream);
+      vi.spyOn(t.stream, 'send').mockImplementation((event) => {
+        if (event.type === 'error') throw failure;
+        send(event);
+      });
+      await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
+
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      t.expectAllReleased();
+      expect(t.log.error).toHaveBeenCalledOnce();
+      expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
+        err: failure,
+        outcome: 'error:interrupted',
+      });
+    });
+
+    it('logs the original unexpected error when saving the text received fails too', async () => {
+      const t = await setup(scriptedLlm([text('Midi.')]));
+      const original = new Error('disk full');
+      vi.spyOn(t.db.messages, 'update')
+        .mockImplementationOnce(() => {
+          throw original;
+        })
+        .mockImplementationOnce(() => {
+          throw new Error('disk still full');
+        });
+      await streamAssistantReply(t.context);
+
+      expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
+      t.expectAllReleased();
+      expect(t.log.error).toHaveBeenCalledOnce();
+      expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
+        err: original,
+        outcome: 'error:internal',
+      });
+    });
+
+    // A model error is expected and carries nothing worth logging: the save failure is the bug.
+    it('reports the failure to save the text received after a model error', async () => {
+      const t = await setup(scriptedLlm([text('Il est '), new LlmError('network')]));
+      const failure = new Error('disk full');
+      vi.spyOn(t.db.messages, 'update').mockImplementationOnce(() => {
+        throw failure;
+      });
+      await streamAssistantReply(t.context);
+
+      expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
+      t.expectAllReleased();
+      expect(t.log.error).toHaveBeenCalledOnce();
+      expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
+        err: failure,
+        outcome: 'error:internal',
+      });
+    });
+
+    it('sends no event after a deletion, even when the save fails', async () => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      const failure = new Error('disk full');
+      vi.spyOn(t.db.messages, 'update').mockImplementationOnce(() => {
+        throw failure;
+      });
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+      t.activeReplies.abort(t.conversation.id);
+      await finished;
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
+      t.expectAllReleased();
+      expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure });
+    });
+
+    it('saves the reply as an error, without any event, when it fails after the client left', async () => {
+      const failure = new Error('bug');
+      const llm: LlmClient = {
+        async *streamChat({ signal }) {
+          yield text('Il est ');
+          await new Promise<void>((resolve) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          throw failure;
+        },
+        complete: () => Promise.resolve(''),
+      };
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+      t.clientLeaves();
+      await finished;
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'error' });
+      t.expectAllReleased();
+      expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure, outcome: 'stopped' });
+    });
+
+    it('never throws, logs the end and frees the lock when the stream cannot be closed', async () => {
+      const t = await setup(scriptedLlm([text('Midi.')]));
+      const failure = new Error('socket gone');
+      vi.spyOn(t.stream, 'close').mockImplementation(() => {
+        throw failure;
+      });
+      await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
+
+      expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
+      expect(t.controller.signal.aborted).toBe(true);
+      expect(t.timers.pending()).toBe(0);
+      expect(t.activeReplies.start(t.conversation.id)).toBeInstanceOf(AbortController);
+      expect(t.ended()).toMatchObject({ conversationId: t.conversation.id, outcome: 'complete' });
+    });
+
+    it('never throws, even when the reply can no longer be saved', async () => {
+      const t = await setup(scriptedLlm([text('Midi.')]));
+      t.db.close();
+      await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
+
+      expect(t.events).toEqual([t.start, INTERNAL_ERROR]);
+      t.expectAllReleased();
+      expect(t.log.error).toHaveBeenCalledOnce();
+    });
   });
 });
+
+type Setup = Awaited<ReturnType<typeof setup>>;

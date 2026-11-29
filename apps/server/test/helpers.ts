@@ -7,6 +7,7 @@ import { buildApp, type AppOptions, type LogStream } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
 import { createLlmClient, type LlmClient } from '../src/llm/client.js';
+import type { Timers } from '../src/stream/reply.js';
 import { startFakeLlm, type FakeLlm } from './fakeLlm.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
@@ -22,6 +23,7 @@ export interface TestAppOverrides {
   dbOptions?: Partial<CreateDbOptions>;
   /** Environment variables merged into the test config before `loadConfig`. */
   env?: Record<string, string>;
+  timers?: Timers;
 }
 
 export interface TestApp {
@@ -65,6 +67,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     llm: overrides.llm ?? stubLlm(),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
+    ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),
   });
   // Cleanups run in reverse order: the app closes before the database.
   onTestFinished(() => app.close());
