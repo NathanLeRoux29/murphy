@@ -245,9 +245,6 @@ importers:
       '@fastify/rate-limit':
         specifier: ^11.3.0
         version: 11.3.0
-      '@murphy/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       ai:
         specifier: ^7.0.184
         version: 7.0.184(zod@4.6.7)
@@ -264,6 +261,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
+      '@murphy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@types/better-sqlite3':
         specifier: ^9.6.0
         version: 9.6.0

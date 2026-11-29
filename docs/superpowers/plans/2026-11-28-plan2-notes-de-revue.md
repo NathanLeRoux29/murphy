@@ -92,6 +92,18 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
 - **Contenu déployé.** Le champ `files` de `apps/server/package.json` (`dist`, `drizzle`) limite ce que `pnpm --filter @murphy/server deploy --prod` copie : ni `.env`, ni `src/`, ni `test/`, ni `coverage/` (vérifié sur une copie du dépôt).
 - **Chemin absolu dans le dossier déployé.** `pnpm deploy --prod` écrit dans le dossier déployé un `pnpm-workspace.yaml` qui contient un chemin absolu `file:///…` vers `packages/shared`. Sans danger dans l'image, mais il ne doit pas finir dans une couche d'image publiée qui compte pour le propriétaire, et il ne doit jamais être recopié dans le dépôt.
 
+### Suite (Docker)
+
+- **Architecture.** L'image n'est construite que pour amd64. Un Raspberry Pi ou un autre hôte arm64 demandera une construction multi-architecture (`platforms` de `docker/build-push-action`, avec QEMU ou un runner arm64). better-sqlite3 fournit déjà un binaire `linux-arm64`.
+- **Image de base.** Passer à une base distroless (sans shell ni gestionnaire de paquets) est un durcissement possible plus tard. Le contrôle de santé en `node -e` le permet déjà.
+- **Taille.** Retirer npm, corepack et yarn dans l'étape finale enlève leurs vulnérabilités de l'image, mais pas leur poids : ces fichiers restent dans la couche de `node:24-slim`, que l'image partage. Aplatir l'image en une couche (`FROM scratch` puis `COPY --from=… / /`) a été essayé :
+  - gain : 33 Mo décompressés et 4 Mo compressés ;
+  - coût : plus aucune couche partagée avec l'image de base, donc chaque mise à jour retélécharge toute l'image ;
+  - hadolint le signale (DL3067).
+
+  Ce choix n'a pas été retenu. Un vrai gain de taille passera par distroless.
+- **Corepack.** Corepack quitte Node après la version 24. À la prochaine version majeure de Node, l'installation de pnpm dans le Dockerfile devra changer : par exemple, télécharger la version du `packageManager` et vérifier son empreinte.
+
 ## Plan 3 — Appli mobile
 
 - **Lecture du flux.**

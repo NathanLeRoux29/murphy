@@ -24,15 +24,15 @@ describe('buildLoggerOptions', () => {
       logLevel: 'info',
       loggerStream: { write: (line: string) => lines.push(line) },
     });
-    await app.inject({ method: 'GET', url: '/health?secret=hunter2', headers: authHeaders });
+    await app.inject({ method: 'GET', url: '/conversations?secret=hunter2', headers: authHeaders });
     await app.inject({
       method: 'GET',
-      url: '/health',
+      url: '/conversations',
       headers: { authorization: 'Bearer wrong-code-value' },
     });
 
     const output = lines.join('');
-    expect(output).toContain('"path":"/health"');
+    expect(output).toContain('"path":"/conversations"');
     expect(output).not.toContain('hunter2');
     expect(output).not.toContain('secret=');
     expect(output).not.toContain(TEST_TOKEN);
@@ -41,7 +41,7 @@ describe('buildLoggerOptions', () => {
       .map((line) => JSON.parse(line) as { req?: Record<string, unknown> })
       .find((entry) => entry.req !== undefined)?.req;
     expect(Object.keys(request ?? {}).sort()).toEqual(['id', 'method', 'path']);
-    expect(request).toMatchObject({ method: 'GET', path: '/health' });
+    expect(request).toMatchObject({ method: 'GET', path: '/conversations' });
   });
 
   describe('the logged path', () => {

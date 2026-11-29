@@ -2,6 +2,10 @@ import type { HealthResponse } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 
 export const healthRoutes: FastifyPluginCallback<{ model: string }> = (app, options, done) => {
-  app.get('/health', (): HealthResponse => ({ status: 'ok', model: options.model }));
+  // The container healthcheck calls it every 30 s: no request lines below `warn`.
+  app.get('/health', { logLevel: 'warn' }, (): HealthResponse => ({
+    status: 'ok',
+    model: options.model,
+  }));
   done();
 };

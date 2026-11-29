@@ -78,6 +78,8 @@ const CODE_MESSAGES: Record<string, string> = {
     "Permission refusée sur la base : le fichier de DB_PATH et son dossier doivent appartenir à l'utilisateur qui lance le serveur.",
   ENOENT: 'Fichier ou dossier introuvable : vérifie DB_PATH.',
   SQLITE_NOTADB: "Le fichier de DB_PATH n'est pas une base SQLite valide.",
+  SQLITE_CANTOPEN:
+    "La base ne peut pas être ouverte : vérifie que le dossier de DB_PATH existe et que l'utilisateur qui lance le serveur peut y écrire.",
   ENOTFOUND: "Adresse d'écoute invalide : vérifie HOST.",
   EADDRNOTAVAIL: "Adresse d'écoute invalide : vérifie HOST.",
 };
