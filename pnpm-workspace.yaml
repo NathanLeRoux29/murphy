@@ -2,6 +2,7 @@ packages:
   - 'apps/*'
   - 'packages/*'
 allowBuilds:
+  esbuild: false
   lefthook: false
 strictDepBuilds: true
 # Temporaire : le lockfile contient des paquets publiés il y a moins de 7 jours (fin nov. 2026).
@@ -20,3 +21,5 @@ catalog:
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
   '@types/node': ^24.10.0
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.12

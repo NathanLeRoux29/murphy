@@ -170,9 +170,15 @@ describe('loadConfig', () => {
       },
     );
 
-    it('rejects an ACCESS_TOKEN containing whitespace', () => {
-      expect(messageOf({ ...validEnv, ACCESS_TOKEN: `${'a'.repeat(16)} b` })).toBe(
-        "Configuration invalide : ACCESS_TOKEN (ne doit pas contenir d'espace)",
+    it.each([
+      `${'a'.repeat(16)} b`,
+      `${'a'.repeat(16)}\tb`,
+      `${'a'.repeat(16)}\nb`,
+      `${'a'.repeat(15)}\u00e9`,
+      `${'a'.repeat(15)}\u0000`,
+    ])('rejects an ACCESS_TOKEN that is not printable ASCII without space (%j)', (token) => {
+      expect(messageOf({ ...validEnv, ACCESS_TOKEN: token })).toBe(
+        'Configuration invalide : ACCESS_TOKEN (ne doit contenir que des caractères ASCII sans espace)',
       );
     });
 
