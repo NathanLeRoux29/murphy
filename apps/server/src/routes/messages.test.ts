@@ -1,7 +1,9 @@
 import { ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { apiErrorSchema, encodeStreamEvent, type Message, type StreamEvent } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildTestApp,
   readRawSse,
   readSse,
   sseEvents,
@@ -11,6 +13,7 @@ import {
 } from '../../test/helpers.js';
 import type { FakeLlm } from '../../test/fakeLlm.js';
 import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
+import type { LlmClient } from '../llm/client.js';
 import { fallbackTitle } from '../llm/title.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
@@ -1140,7 +1143,8 @@ describe('POST /conversations/:id/messages/retry', () => {
 
 describe('naming the conversation', () => {
   const MODEL_TITLE = 'Heure actuelle';
-  const TITLE_TIMEOUT_MS = 1_000;
+  // Long: a title timeout left to the real timers would make the test time out.
+  const TITLE_TIMEOUT_MS = 60_000;
 
   function titleRequests(server: TestServer) {
     return server.fake.requests.filter((request) => !request.stream);
@@ -1352,6 +1356,75 @@ describe('naming the conversation', () => {
     expect(server.db.messages.list(id)[1]).toMatchObject({ status: 'complete' });
     expect(logs.errors()).toEqual([]);
     expect(timers.pending()).toBe(0);
+  });
+
+  it('abandons the title when the conversation is deleted during the generation', async () => {
+    const { server, logs, timers, ended } = await startManualServer();
+    server.fake.enqueueJson({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    const events = sseEvents(await send(server, id, QUESTION));
+    await untilDone(events);
+    await vi.waitFor(() => {
+      expect(titleRequests(server)).toHaveLength(1);
+    });
+
+    const deleted = await fetch(`${server.url}/conversations/${id}`, {
+      method: 'DELETE',
+      headers: server.authHeaders,
+    });
+    expect(deleted.status).toBe(204);
+    await vi.waitFor(() => {
+      expect(titleRequests(server)[0]?.aborted).toBe(true);
+    });
+    expect(await rest(events)).toEqual([]);
+    expect(await ended()).toMatchObject({ outcome: 'complete', titled: false });
+    expect(server.db.conversations.get(id)).toBeUndefined();
+    expect(logs.errors()).toEqual([]);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('starts no title once the app is closed, even when the model ignores the abort', async () => {
+    const logs = captureLogs();
+    let releaseReply = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      releaseReply = resolve;
+    });
+    let replyStarted = false;
+    const titleCalls: string[] = [];
+    // A model that finishes its reply and would give a title even once aborted.
+    const llm: LlmClient = {
+      async *streamChat() {
+        replyStarted = true;
+        await released;
+        yield { type: 'text', text: 'Midi.' };
+      },
+      complete: ({ prompt }) => {
+        titleCalls.push(prompt);
+        return Promise.resolve(MODEL_TITLE);
+      },
+    };
+    const test = await buildTestApp({ ...logs.overrides, llm });
+    await test.app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = test.app.server.address() as AddressInfo;
+    const { id } = test.db.conversations.create();
+    const response = fetch(`http://127.0.0.1:${String(port)}/conversations/${id}/messages`, {
+      method: 'POST',
+      headers: { ...test.authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: QUESTION }),
+    });
+    await vi.waitFor(() => {
+      expect(replyStarted).toBe(true);
+    });
+
+    await test.app.close();
+    releaseReply();
+    await vi.waitFor(() => {
+      expect(logs.streamEnds()).toHaveLength(1);
+    });
+    await response.then((answer) => answer.body?.cancel()).catch(() => undefined);
+    expect(titleCalls).toEqual([]);
+    expect(test.db.conversations.get(id)?.title).toBeNull();
+    expect(logs.streamEnds()[0]).toMatchObject({ titled: false });
   });
 
   it('logs neither the title nor the texts', async () => {

@@ -82,7 +82,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     void titles.abortAll();
     done();
   });
-  await app.register(conversationRoutes, { db: deps.db, activeReplies });
+  await app.register(conversationRoutes, { db: deps.db, activeReplies, titles });
   await app.register(messageRoutes, {
     db: deps.db,
     llm: deps.llm,

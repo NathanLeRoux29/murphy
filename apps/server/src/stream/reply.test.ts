@@ -166,11 +166,64 @@ describe('TitleGenerations', () => {
     expect(signals.every((signal) => signal.aborted)).toBe(true);
     await expect(a).rejects.toThrow('aborted');
     await expect(b).rejects.toThrow('aborted');
-    await expect(titles.run('a', () => Promise.resolve('ok'))).resolves.toBe('ok');
+    // Shut down for good.
+    expect(titles.run('a', () => Promise.resolve('ok'))).toBeUndefined();
   });
 
   it('resolves at once on shutdown when nothing runs', async () => {
     await expect(new TitleGenerations().abortAll()).resolves.toBeUndefined();
+  });
+
+  it('starts nothing once shut down', async () => {
+    const titles = new TitleGenerations();
+    await titles.abortAll();
+    const generate = vi.fn(() => Promise.resolve('titre'));
+    expect(titles.run('a', generate)).toBeUndefined();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('waits on shutdown for a generation that settles only after the abort', async () => {
+    const titles = new TitleGenerations();
+    const late = deferred<string>();
+    // Ignores its signal: settles only when the test says so.
+    const running = titles.run('a', () => late.promise);
+    let stopped = false;
+    const stopping = titles.abortAll().then(() => {
+      stopped = true;
+    });
+    for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+    expect(stopped).toBe(false);
+
+    late.resolve('titre');
+    await stopping;
+    expect(stopped).toBe(true);
+    await expect(running).resolves.toBe('titre');
+  });
+
+  it('aborts the generation of one conversation, and keeps it until it settles', async () => {
+    const titles = new TitleGenerations();
+    const signals = new Map<string, AbortSignal>();
+    const answers = new Map<string, ReturnType<typeof deferred<string>>>();
+    const generate = (id: string) => (signal: AbortSignal) => {
+      signals.set(id, signal);
+      const answer = deferred<string>();
+      answers.set(id, answer);
+      return answer.promise;
+    };
+    const a = titles.run('a', generate('a'));
+    const b = titles.run('b', generate('b'));
+
+    titles.abort('a');
+    titles.abort('unknown');
+    expect(signals.get('a')?.aborted).toBe(true);
+    expect(signals.get('b')?.aborted).toBe(false);
+    // Still running: no second generation until it settles.
+    expect(titles.run('a', generate('a2'))).toBeUndefined();
+
+    answers.get('a')?.resolve('titre a');
+    answers.get('b')?.resolve('titre b');
+    await expect(a).resolves.toBe('titre a');
+    await expect(b).resolves.toBe('titre b');
   });
 });
 
@@ -301,7 +354,8 @@ function text(value: string): LlmChunk {
 const ACTIVITY: LlmChunk = { type: 'activity' };
 const IDLE_TIMEOUT_MS = 100;
 const PING_INTERVAL_MS = 20;
-const TITLE_TIMEOUT_MS = 500;
+// Long: a title timeout left to the real timers would make the test time out.
+const TITLE_TIMEOUT_MS = 60_000;
 const CONVERSATION_TITLE = 'Déjà nommée';
 
 function streamError(code: StreamErrorCode, message: string): StreamEvent {

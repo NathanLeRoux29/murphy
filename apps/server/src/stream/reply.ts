@@ -86,16 +86,19 @@ function ignore(): void {
  */
 export class TitleGenerations {
   readonly #running = new Map<string, TitleGeneration>();
+  /** Set on shutdown: no generation starts any more. */
+  #closed = false;
 
   /**
    * Runs `generate` with its own abort signal; `undefined`, without calling it,
-   * when a title is already being generated for the conversation.
+   * when a title is already being generated for the conversation or once the
+   * server is shutting down.
    */
   run<T>(
     conversationId: string,
     generate: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> | undefined {
-    if (this.#running.has(conversationId)) return undefined;
+    if (this.#closed || this.#running.has(conversationId)) return undefined;
     // Registered before `generate` runs: it may fail synchronously, and must free the conversation.
     const generation: TitleGeneration = {
       controller: new AbortController(),
@@ -113,8 +116,17 @@ export class TitleGenerations {
     return result;
   }
 
-  /** The server is shutting down; resolves once every generation has settled. */
+  /** The conversation is being deleted: its title would have nowhere to go. */
+  abort(conversationId: string): void {
+    this.#running.get(conversationId)?.controller.abort();
+  }
+
+  /**
+   * The server is shutting down: no generation starts any more. Resolves once
+   * every generation has settled, even one that ignores its signal.
+   */
   async abortAll(): Promise<void> {
+    this.#closed = true;
     const generations = [...this.#running.values()];
     for (const generation of generations) generation.controller.abort();
     await Promise.all(generations.map((generation) => generation.settled));
@@ -308,6 +320,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   let idleTimer: unknown;
   let firstQuestion: string | undefined;
   // Set at the end of the reply: a client leaving afterwards no longer stops anything.
+  // It documents intent: `controller.abort()` right after it already makes that callback a no-op.
   let replyOver = false;
   // Restarted on every chunk: only a model silent for the whole delay is abandoned.
   const armIdleTimer = (): void => {
