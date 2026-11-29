@@ -1,0 +1,190 @@
+import * as Clipboard from 'expo-clipboard';
+import { useKeepAwake } from 'expo-keep-awake';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Composer } from '../../components/Composer';
+import { MessageList } from '../../components/MessageList';
+import { useMessageStore } from '../../state/messages';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
+
+/** How long « Copié » stays on screen. */
+const COPIED_MS = 1_500;
+
+/** Rendered while a reply arrives: the screen stays on until `done`. */
+function KeepAwakeWhileReplying() {
+  // A failed release is ignored rather than left as an unhandled rejection.
+  useKeepAwake(undefined, { suppressDeactivateWarnings: true });
+  return null;
+}
+
+function send(text: string): boolean {
+  return useMessageStore.getState().send(text);
+}
+
+function stop(): void {
+  useMessageStore.getState().stop();
+}
+
+function retry(): void {
+  void useMessageStore.getState().reload();
+}
+
+/**
+ * A conversation with Murphy (provisional header: the menu comes with task 9). The list, the
+ * input bar and each cell subscribe to their own part of the message store.
+ */
+export default function ChatScreen() {
+  const { id } = useLocalSearchParams<'/c/[id]'>();
+  const insets = useSafeAreaInsets();
+  const title = useMessageStore((state) => state.title);
+  const replying = useMessageStore((state) => state.replying);
+  const loaded = useMessageStore((state) => state.loaded);
+  const error = useMessageStore((state) => state.error);
+  const redirect = useMessageStore((state) => state.redirect);
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    void useMessageStore.getState().open(id);
+  }, [id]);
+
+  useEffect(() => {
+    if (redirect === null) return;
+    useMessageStore.getState().clearRedirect();
+    if (redirect === 'unauthorized') {
+      router.push({ pathname: '/settings', params: { error: 'unauthorized' } });
+    } else {
+      // The conversation was deleted elsewhere: the opening screen reads the list again.
+      router.replace('/');
+    }
+  }, [redirect]);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
+
+  const copy = useCallback((content: string) => {
+    Clipboard.setStringAsync(content)
+      .then(() => {
+        if (copiedTimer.current !== null) clearTimeout(copiedTimer.current);
+        setCopied(true);
+        copiedTimer.current = setTimeout(() => {
+          setCopied(false);
+        }, COPIED_MS);
+      })
+      .catch(() => {
+        // Nothing was copied: « Copié » is not shown.
+      });
+  }, []);
+
+  return (
+    <KeyboardAvoidingView testID="chat-screen" behavior="padding" style={styles.screen}>
+      {replying && <KeepAwakeWhileReplying />}
+      <View testID="chat-header" style={[styles.header, { paddingTop: insets.top }]}>
+        <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
+          {title ?? 'Nouvelle discussion'}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Réglages"
+          style={styles.iconButton}
+          onPress={() => {
+            router.push('/settings');
+          }}
+        >
+          <Text style={styles.icon}>⚙</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.list}>
+        <MessageList onCopy={copy} />
+      </View>
+
+      {copied && (
+        <Text accessibilityLiveRegion="polite" style={styles.copied}>
+          Copié
+        </Text>
+      )}
+      {error !== null && (
+        <Text
+          testID="chat-error"
+          accessibilityLiveRegion="polite"
+          numberOfLines={1}
+          style={styles.error}
+        >
+          {error}
+        </Text>
+      )}
+      {!loaded && error !== null && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Réessayer"
+          style={styles.retry}
+          onPress={retry}
+        >
+          <Text style={styles.retryText}>Réessayer</Text>
+        </Pressable>
+      )}
+      <View testID="composer-area" style={{ paddingBottom: insets.bottom + spacing[2] }}>
+        <Composer replying={replying} onSend={send} onStop={stop} />
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: spacing[4],
+    paddingRight: spacing[1],
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  title: {
+    flex: 1,
+    color: colors.textStrong,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
+  iconButton: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  icon: { color: colors.textStrong, fontSize: fontSize.title },
+  list: { flex: 1 },
+  copied: {
+    alignSelf: 'center',
+    marginTop: spacing[2],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[1],
+    borderRadius: radii.control,
+    backgroundColor: colors.userBubble,
+    color: colors.text,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.caption,
+  },
+  error: {
+    marginHorizontal: spacing[4],
+    marginTop: spacing[2],
+    color: colors.danger,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.caption,
+  },
+  retry: {
+    alignSelf: 'center',
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: spacing[4],
+  },
+  retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+});

@@ -14,6 +14,56 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 | `pnpm test`          | Lance les tests Jest.                                                                               |
 | `pnpm test:coverage` | Lance les tests avec la couverture (seuils : 90 % lignes, fonctions, instructions ; 85 % branches). |
 
+## Essayer l'appli sur le téléphone
+
+Pour ce premier essai, l'appli tourne dans **Expo Go**, sans rien installer d'autre sur le téléphone. Le téléphone et le PC doivent être sur le même Wi-Fi (ou tous les deux sur Tailscale, voir plus bas).
+
+1. **Lancer le serveur sur le PC.** Dans `apps/server/.env` (voir [`apps/server/README.md`](../server/README.md#configuration)), vérifier que `HOST` vaut `0.0.0.0` (c'est sa valeur par défaut) : le serveur écoute alors aussi le réseau local, et pas seulement le PC lui-même. Puis, depuis la racine du dépôt :
+
+   ```sh
+   pnpm --filter @murphy/server dev
+   ```
+
+   Le journal affiche `"msg":"server ready"` quand le serveur est prêt.
+
+2. **Lancer l'appli**, dans un autre terminal, depuis la racine du dépôt :
+
+   ```sh
+   pnpm --filter @murphy/mobile start
+   ```
+
+   Metro affiche un QR code.
+
+3. **Ouvrir l'appli dans Expo Go.** Installer **Expo Go** depuis le Play Store, puis scanner le QR code avec Expo Go (bouton « Scan QR code »).
+   - L'appli utilise le **SDK 58**. Une version d'Expo Go qui ne le prend pas en charge refuse de l'ouvrir et le dit (« incompatible with this version of Expo Go »). Le 2026-11-29, Expo annonçait l'Expo Go du SDK 58 sur le Play Store « dans les semaines » suivant la sortie du SDK, sans confirmation trouvée. Si le Play Store ne propose encore qu'une version plus ancienne, télécharger l'Expo Go du SDK 58 pour Android depuis [expo.dev/go](https://expo.dev/go) ; avec le téléphone branché en USB (débogage USB activé), `pnpm --filter @murphy/mobile android` l'installe aussi.
+   - Si aucune de ces versions ne convient, il faut un _build de développement_, ce qui demande un compte Expo à créer soi-même (tâche 15).
+   - Si le téléphone n'arrive pas à charger l'appli, vérifier que le pare-feu du PC laisse passer le port 8081 (Metro) et le port 3000 (serveur), par exemple avec `sudo ufw status`.
+
+4. **Régler et discuter.** Au premier lancement, l'appli ouvre les Réglages :
+   - **Adresse du serveur** : `http://<IP du PC sur le Wi-Fi>:3000`, ou l'adresse Tailscale du PC (`http://100.x.y.z:3000`) ;
+   - **Code d'accès** : celui de `ACCESS_TOKEN` dans `apps/server/.env`.
+
+   Toucher « Tester la connexion » : « Murphy est en ligne · modèle … » doit s'afficher. Toucher « Enregistrer » : l'appli ouvre la conversation la plus récente, ou en crée une. Écrire à Murphy.
+
+**Trouver l'IP du PC sur le Wi-Fi (Linux).** `hostname -I` affiche les adresses du PC : celle du Wi-Fi commence en général par `192.168.` ou `10.`. Pour la voir avec le nom de l'interface Wi-Fi (souvent `wlan0` ou `wlp…`) : `ip -4 addr show`, ligne `inet` de cette interface. Les adresses `127.0.0.1` (le PC lui-même), `172.17.…` (Docker) et `100.…` (Tailscale) ne sont pas celles du Wi-Fi.
+
+**Avec Tailscale.** Si Tailscale est installé sur le PC et sur le téléphone, avec le même compte ([`apps/server/README.md`](../server/README.md#accès-depuis-le-téléphone-avec-tailscale)), utiliser l'adresse `http://<adresse Tailscale>:3000` donnée par `tailscale ip -4`. Elle marche aussi hors de chez soi, et la liaison est chiffrée : c'est l'adresse à préférer, car sur le Wi-Fi sans Tailscale le code d'accès circule en clair. Le QR code de Metro, lui, reste sur l'adresse Wi-Fi du PC : pendant ces essais, le téléphone doit être sur le même Wi-Fi pour charger l'appli.
+
+Expo Go ne sert qu'à ces essais. À la sortie du SDK 59, Expo Go ne prendra plus en charge le SDK 58 : l'APK de la tâche 15 deviendra l'appli de tous les jours.
+
+**À vérifier à la main sur le téléphone** (Jest ne mesure ni le clavier ni le défilement) : le clavier ne cache pas la barre de saisie ; la liste reste en bas pendant une réponse, sauf si l'on est remonté ; l'écran ne s'éteint pas pendant une longue réponse ; un lien s'ouvre dans le navigateur ; l'appui long copie et affiche « Copié ».
+
+## Discussion
+
+L'écran de discussion (`src/app/c/[id].tsx`) est provisoire : son en-tête (titre et bouton ⚙ « Réglages ») sera remplacé par le menu de côté (tâche 9). Au lancement, l'accueil (`src/app/index.tsx`) ouvre la conversation la plus récente, ou en crée une s'il n'y en a aucune ; s'il n'y arrive pas, il affiche l'erreur et un bouton « Réessayer ».
+
+- **État.** Les messages de la conversation ouverte sont dans un store zustand unique, `src/state/messages.ts`. La liste ne s'abonne qu'à la suite des clés des messages, et chaque cellule à son propre message : un morceau de réponse ne fait rendre que la cellule qui le reçoit. Les morceaux (`delta`) sont regroupés et appliqués toutes les 50 ms au plus.
+- **Liste.** `FlashList` 2, le plus récent en bas (`maintainVisibleContentPosition`, `startRenderingFromBottom`). Les messages de l'utilisateur sont des bulles à droite ; ceux de Murphy n'ont pas de bulle, portent le nom « Murphy » et un emplacement neutre pour la mascotte (tâche 7).
+- **Markdown.** Les réponses sont rendues par le hook `useMarkdown` de `react-native-marked`, avec les jetons du thème (police à chasse fixe du système pour le code). Une réponse vient d'un modèle : seuls les liens `http://`, `https://` et `mailto:` s'ouvrent, dans le navigateur ; les autres (`javascript:`, `intent:`, `file:`…) restent du texte. Les images ne sont jamais téléchargées : leur texte alternatif s'affiche à la place.
+- **Saisie.** « Écris à Murphy… », sur plusieurs lignes. L'envoi est désactivé si le texte est vide ou dépasse 20 000 caractères une fois les espaces retirés (règle partagée avec le serveur). Pendant une réponse, le bouton d'envoi devient stop ; on peut déjà écrire le message suivant, et l'envoi revient dès `done`, sans attendre le titre. L'écran reste allumé pendant la réponse (`expo-keep-awake`).
+- **Copie.** Un appui long sur un message copie son texte et affiche « Copié ».
+- **Erreurs.** Elles s'affichent sur une ligne, avec le message reçu du serveur. Un code d'accès refusé ouvre les Réglages avec « Code d'accès incorrect. » ; une conversation supprimée ailleurs ramène à l'accueil, qui ouvre la conversation la plus récente.
+
 ## Thème
 
 L'appli est toujours sombre. Les couleurs (spec §3.2), les rayons, l'échelle d'espacement de 4 en 4, les polices et la taille tactile minimale (`MIN_TOUCH`, 44 px) sont des jetons figés de `src/theme.ts`. Le même fichier donne le thème de React Navigation (`navigationTheme`) et les options d'en-tête communes aux navigateurs (`headerScreenOptions`). Aucun autre fichier n'écrit de couleur en dur : un test parcourt tout `src/` sauf `src/theme.ts` et échoue sur toute chaîne de couleur (`'#…'`, `'white'`, `'black'`, `'transparent'`, `'rgb(…)'`…). Un autre vérifie le contraste (au moins 4.5:1 pour le texte, 3:1 pour l'accent).

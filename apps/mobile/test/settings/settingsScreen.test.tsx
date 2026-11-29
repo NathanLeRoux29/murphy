@@ -205,6 +205,34 @@ describe('navigation des réglages', () => {
 });
 
 describe('écran Réglages', () => {
+  it('affiche « Code d’accès incorrect. » quand il est ouvert après un code refusé', async () => {
+    seedSettings();
+
+    await renderRouter('./src/app', { initialUrl: '/settings?error=unauthorized' });
+
+    expect(screen.getByTestId('connection-result')).toHaveTextContent("Code d'accès incorrect.");
+    expect(screen.getByTestId('connection-result').props).toMatchObject({
+      accessibilityLiveRegion: 'polite',
+    });
+  });
+
+  it('efface « Code d’accès incorrect. » dès que le code change', async () => {
+    seedSettings();
+    await renderRouter('./src/app', { initialUrl: '/settings?error=unauthorized' });
+
+    await press("Modifier le code d'accès");
+
+    expect(screen.queryByText("Code d'accès incorrect.")).toBeNull();
+  });
+
+  it('n’affiche rien pour une autre raison inconnue passée à l’écran', async () => {
+    seedSettings();
+
+    await renderRouter('./src/app', { initialUrl: '/settings?error=autre' });
+
+    expect(screen.queryByTestId('connection-result')).toBeNull();
+  });
+
   it('propose l’adresse et le code d’accès masqué, vides au premier lancement', async () => {
     await openSettings();
 

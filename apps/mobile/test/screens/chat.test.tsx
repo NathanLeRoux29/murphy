@@ -1,0 +1,462 @@
+import { MAX_MESSAGE_LENGTH } from '@murphy/shared';
+import * as Clipboard from 'expo-clipboard';
+import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
+import { StyleSheet, type TextStyle } from 'react-native';
+
+import { fetch as appFetch } from '../../src/api/fetch';
+import { useSettingsStore } from '../../src/settings/store';
+import { useMessageStore } from '../../src/state/messages';
+import { colors, fontFamily, spacing } from '../../src/theme';
+import {
+  CONVERSATION_ID,
+  OTHER_CONVERSATION_ID,
+  conversation,
+  delta,
+  done,
+  envelope,
+  fakeStream,
+  json,
+  message,
+  serve,
+  start,
+  type FakeStream,
+  type Request,
+} from '../fakeServer';
+import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
+
+jest.mock(
+  'expo-secure-store/build/ExpoSecureStore',
+  () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
+);
+jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(() => Promise.resolve(true)) }));
+// Un téléphone avec une barre d'état et une barre de gestes : les marges doivent être appliquées.
+const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
+
+/** How many screens currently keep the phone awake. */
+let keptAwake = 0;
+/** The arguments of each `useKeepAwake` call. */
+const keepAwakeCalls: unknown[][] = [];
+jest.mock('expo-keep-awake', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
+  return {
+    useKeepAwake: (...args: unknown[]) => {
+      keepAwakeCalls.push(args);
+      useEffect(() => {
+        keptAwake += 1;
+        return () => {
+          keptAwake -= 1;
+        };
+      }, []);
+    },
+  };
+});
+
+const fetchMock = jest.mocked(appFetch);
+const MESSAGES_PATH = `/conversations/${CONVERSATION_ID}/messages`;
+
+const history = [
+  message('user', 'Une recette de crêpes ?'),
+  message('assistant', 'Il faut de la **farine** et des œufs.'),
+];
+
+interface Server {
+  requests: Request[];
+  streams: FakeStream[];
+}
+
+/**
+ * The server: two conversations, `history` in the first. Each send opens a stream fed by the
+ * test. `override` answers first; `undefined` falls back to this default.
+ */
+function startServer(
+  override?: (request: Request) => Response | Promise<Response> | undefined,
+): Server {
+  const streams: FakeStream[] = [];
+  const requests = serve(fetchMock, TEST_SETTINGS.serverUrl, (request) => {
+    const answer = override?.(request);
+    if (answer !== undefined) return answer;
+    if (request.method === 'GET' && request.path === '/conversations')
+      return json({
+        conversations: [conversation(CONVERSATION_ID), conversation(OTHER_CONVERSATION_ID, null)],
+      });
+    if (request.method === 'GET' && request.path.endsWith('/messages'))
+      return json({ messages: request.path === MESSAGES_PATH ? history : [] });
+    if (request.method === 'POST' && request.path.endsWith('/messages')) {
+      const stream = fakeStream(request.signal);
+      streams.push(stream);
+      return stream.response;
+    }
+    throw new Error(`Requête inattendue : ${request.method} ${request.path}`);
+  });
+  return { requests, streams };
+}
+
+async function openChat(id = CONVERSATION_ID): Promise<void> {
+  await renderRouter('./src/app', { initialUrl: `/c/${id}` });
+}
+
+async function waitForHistory(): Promise<void> {
+  expect(await screen.findByText('Une recette de crêpes ?')).toBeOnTheScreen();
+}
+
+async function typeMessage(text: string): Promise<void> {
+  await fireEvent.changeText(screen.getByLabelText('Message pour Murphy'), text);
+}
+
+async function press(label: string): Promise<void> {
+  await fireEvent.press(screen.getByRole('button', { name: label }));
+}
+
+/** Types and sends `text`, then waits for the server stream. */
+async function send(server: Server, text = 'Et des gaufres ?'): Promise<FakeStream> {
+  const count = server.streams.length;
+  await typeMessage(text);
+  await press('Envoyer');
+  await waitFor(() => {
+    expect(server.streams).toHaveLength(count + 1);
+  });
+  const stream = server.streams[count];
+  if (stream === undefined) throw new Error('Flux absent');
+  return stream;
+}
+
+function header(): ReturnType<typeof screen.getByTestId> {
+  return screen.getByTestId('chat-header');
+}
+
+beforeEach(() => {
+  resetSecureStore();
+  seedSettings();
+  useSettingsStore.setState({ settings: undefined });
+  fetchMock.mockReset();
+  jest.mocked(Clipboard.setStringAsync).mockClear();
+});
+
+describe('conversation chargée', () => {
+  it('affiche les messages dans l’ordre, l’utilisateur à droite et Murphy en Markdown', async () => {
+    startServer();
+
+    await openChat();
+    await waitForHistory();
+
+    const user = screen.getByTestId('user-message');
+    const reply = screen.getByTestId('assistant-message');
+    expect(user).toHaveTextContent('Une recette de crêpes ?');
+    expect(user).toHaveStyle({ alignSelf: 'flex-end' });
+    expect(within(reply).getByText('Murphy')).toBeOnTheScreen();
+    const bold = within(reply).getByText('farine');
+    expect(StyleSheet.flatten(bold.props['style'] as TextStyle)).toMatchObject({
+      fontFamily: fontFamily.bold,
+    });
+    // FlashList place ses cellules par position : l'ordre de l'arbre rendu n'est pas celui de
+    // l'écran. L'ordre affiché est celui des clés que reçoit la liste : la question, puis la réponse.
+    const { keys, messages } = useMessageStore.getState();
+    expect(keys.map((key) => messages[key]?.content)).toEqual(history.map((m) => m.content));
+  });
+
+  it('montre le titre de la conversation dans l’en-tête', async () => {
+    startServer();
+
+    await openChat();
+
+    expect(await within(header()).findByText('Recettes')).toBeOnTheScreen();
+  });
+
+  it('montre « Nouvelle discussion » tant que la conversation n’a pas de titre', async () => {
+    startServer();
+
+    await openChat(OTHER_CONVERSATION_ID);
+
+    await waitFor(() => {
+      expect(within(header()).getByText('Nouvelle discussion')).toBeOnTheScreen();
+    });
+  });
+
+  it('le bouton ⚙ ouvre les Réglages', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    await press('Réglages');
+
+    expect(screen).toHavePathname('/settings');
+  });
+
+  it('laisse la place de la barre d’état en haut et de la barre de gestes sous la saisie', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    expect(header()).toHaveStyle({ paddingTop: INSETS.top });
+    expect(screen.getByTestId('composer-area')).toHaveStyle({
+      paddingBottom: INSETS.bottom + spacing[2],
+    });
+  });
+
+  it('peint l’écran aux couleurs du thème', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    expect(screen.getByTestId('chat-screen')).toHaveStyle({ backgroundColor: colors.background });
+  });
+
+  it('propose de réessayer quand la conversation ne se charge pas', async () => {
+    let offline = true;
+    startServer(() =>
+      offline ? Promise.reject(new TypeError('Network request failed')) : undefined,
+    );
+    await openChat();
+    expect(
+      await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.'),
+    ).toBeOnTheScreen();
+    offline = false;
+
+    await press('Réessayer');
+
+    await waitForHistory();
+    expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
+  });
+});
+
+describe('envoi', () => {
+  it('affiche le message, puis la réponse au fil des deltas, puis le titre', async () => {
+    const server = startServer();
+    await openChat(OTHER_CONVERSATION_ID);
+    await waitFor(() => {
+      expect(within(header()).getByText('Nouvelle discussion')).toBeOnTheScreen();
+    });
+
+    const stream = await send(server, '  Et des gaufres ?  ');
+
+    expect(await screen.findByText('Et des gaufres ?')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue('');
+    stream.push(start, delta('Il faut '), delta('du **sucre**.'));
+    expect(await screen.findByText('sucre')).toBeOnTheScreen();
+    stream.push(done, { type: 'title', title: 'Gaufres' });
+    stream.close();
+    expect(await within(header()).findByText('Gaufres')).toBeOnTheScreen();
+  });
+
+  it('réactive l’envoi dès « done », avant le titre et la fin du flux', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server);
+    expect(screen.getByRole('button', { name: 'Arrêter la réponse' })).toBeOnTheScreen();
+
+    stream.push(start, delta('Oui.'), done);
+
+    expect(await screen.findByRole('button', { name: 'Envoyer' })).toBeOnTheScreen();
+    expect(stream.aborted()).toBe(false);
+    await typeMessage('La suite');
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled();
+  });
+
+  it('stop : le texte partiel reste affiché', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server);
+    stream.push(start, delta('Il faut du lait'));
+    expect(await screen.findByText('Il faut du lait')).toBeOnTheScreen();
+
+    await press('Arrêter la réponse');
+
+    expect(stream.aborted()).toBe(true);
+    expect(screen.getByText('Il faut du lait')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['vide', ''],
+    ['trop long', 'a'.repeat(MAX_MESSAGE_LENGTH + 1)],
+  ])('l’envoi est désactivé quand le texte est %s', async (_case, text) => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+
+    await typeMessage(text);
+
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled();
+    await press('Envoyer');
+    expect(server.requests.some((r) => r.method === 'POST')).toBe(false);
+  });
+
+  it('garde l’écran allumé pendant la réponse, jusqu’à « done »', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    expect(keptAwake).toBe(0);
+
+    const stream = await send(server);
+    expect(keptAwake).toBe(1);
+    // Le rejet éventuel de la désactivation est ignoré : aucun rejet de promesse non géré.
+    expect(keepAwakeCalls.at(-1)).toEqual([undefined, { suppressDeactivateWarnings: true }]);
+    stream.push(start, delta('Oui.'), done);
+
+    await waitFor(() => {
+      expect(keptAwake).toBe(0);
+    });
+  });
+});
+
+describe('copie', () => {
+  it('un appui long copie le texte de la réponse et affiche « Copié »', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    await fireEvent(screen.getByTestId('assistant-message'), 'longPress');
+
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith('Il faut de la **farine** et des œufs.');
+    expect(await screen.findByText('Copié')).toBeOnTheScreen();
+  });
+
+  it('un appui long copie aussi un message de l’utilisateur', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    await fireEvent(screen.getByTestId('user-message'), 'longPress');
+
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith('Une recette de crêpes ?');
+  });
+
+  it('« Copié » disparaît après un instant', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    jest.useFakeTimers();
+    await fireEvent(screen.getByTestId('user-message'), 'longPress');
+    expect(await screen.findByText('Copié')).toBeOnTheScreen();
+
+    await act(() => {
+      jest.advanceTimersByTime(1_499);
+    });
+    expect(screen.getByText('Copié')).toBeOnTheScreen();
+    await act(() => {
+      jest.advanceTimersByTime(1);
+    });
+
+    expect(screen.queryByText('Copié')).toBeNull();
+  });
+
+  it('n’affiche pas « Copié » si la copie échoue', async () => {
+    jest.mocked(Clipboard.setStringAsync).mockRejectedValueOnce(new Error('presse-papiers'));
+    startServer();
+    await openChat();
+    await waitForHistory();
+
+    await fireEvent(screen.getByTestId('user-message'), 'longPress');
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText('Copié')).toBeNull();
+  });
+});
+
+describe('erreurs', () => {
+  it('une erreur du flux affiche son message sur une ligne', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server);
+
+    stream.push(start, {
+      type: 'error',
+      code: 'llm_timeout',
+      message: 'Murphy ne répond pas. Réessaie.',
+    });
+
+    const line = await screen.findByTestId('chat-error');
+    expect(line).toHaveTextContent('Murphy ne répond pas. Réessaie.');
+    expect(line.props).toMatchObject({ numberOfLines: 1 });
+    expect(line).toHaveStyle({ color: colors.danger });
+    // « Réessayer » ne sert qu'au chargement de la conversation.
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+  });
+
+  it('« unauthorized » ouvre les Réglages avec « Code d’accès incorrect. »', async () => {
+    const server = startServer((request) =>
+      request.method === 'POST'
+        ? envelope(401, 'unauthorized', "Code d'accès incorrect.")
+        : undefined,
+    );
+    await openChat();
+    await waitForHistory();
+
+    await typeMessage('Bonjour');
+    await press('Envoyer');
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/settings');
+    });
+    expect(screen.getByTestId('connection-result')).toHaveTextContent("Code d'accès incorrect.");
+    expect(server.requests.filter((r) => r.method === 'POST')).toHaveLength(1);
+  });
+
+  it('« not_found » recharge la liste et ouvre la conversation la plus récente', async () => {
+    let deleted = false;
+    const server = startServer((request) => {
+      if (!deleted) return undefined;
+      if (request.path === MESSAGES_PATH || request.method === 'POST')
+        return envelope(404, 'not_found', 'Conversation introuvable.');
+      if (request.path === '/conversations')
+        return json({ conversations: [conversation(OTHER_CONVERSATION_ID, 'Autre')] });
+      return undefined;
+    });
+    await openChat();
+    await waitForHistory();
+    deleted = true;
+
+    await typeMessage('Bonjour');
+    await press('Envoyer');
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+    });
+    expect(await within(header()).findByText('Autre')).toBeOnTheScreen();
+    const lists = server.requests.filter((r) => r.method === 'GET' && r.path === '/conversations');
+    expect(lists.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('« not_found » à l’ouverture mène aussi à la conversation la plus récente', async () => {
+    // La conversation a été supprimée ailleurs : elle n'est plus dans la liste.
+    startServer((request) => {
+      if (request.path === MESSAGES_PATH)
+        return envelope(404, 'not_found', 'Conversation introuvable.');
+      if (request.path === '/conversations')
+        return json({ conversations: [conversation(OTHER_CONVERSATION_ID, 'Autre')] });
+      return undefined;
+    });
+
+    await openChat();
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+    });
+  });
+});
+
+describe('retour des Réglages', () => {
+  it('après l’enregistrement, l’appli rouvre une conversation', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    await press('Réglages');
+
+    await press('Enregistrer');
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+    expect(await screen.findByText('Une recette de crêpes ?')).toBeOnTheScreen();
+  });
+});

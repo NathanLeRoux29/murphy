@@ -8,6 +8,8 @@ jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
   () => jest.requireActual<typeof import('./secureStore')>('./secureStore').nativeSecureStoreMock,
 );
+// L'accueil ouvre une conversation : aucune requête ne part vers un vrai serveur, elle reste en attente.
+jest.mock('../src/api/fetch', () => ({ fetch: jest.fn(() => new Promise(() => undefined)) }));
 
 describe('écran racine', () => {
   beforeEach(() => {
