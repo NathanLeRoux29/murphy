@@ -15,9 +15,36 @@ function renderedTree(): string {
   return JSON.stringify(screen.toJSON());
 }
 
+type Mood = 'content' | 'reflechit';
+
+/** The mascot in this mood. It is hidden from screen readers: the cell speaks for it. */
+function mascot(mood: Mood) {
+  return screen.getByTestId(`murphy-${mood}`, { includeHiddenElements: true });
+}
+
+function queryMascot(mood: Mood) {
+  return screen.queryByTestId(`murphy-${mood}`, { includeHiddenElements: true });
+}
+
+/**
+ * The mascot is no focusable element of its own: no image, and no mood label anywhere but on the
+ * cell itself.
+ */
+function expectSilentMascot(): void {
+  expect(screen.queryByRole('image', { includeHiddenElements: true })).toBeNull();
+  const cell = screen.getByTestId('assistant-message');
+  const moodLabels = screen.queryAllByLabelText(
+    /^Murphy (est content|réfléchit|a eu un souci|fait dodo)$/,
+    { includeHiddenElements: true },
+  );
+  expect(moodLabels.filter((element) => element !== cell)).toEqual([]);
+}
+
 /** The rendered tree without the mascot, which is drawn in SVG. */
 function treeWithoutMascot(): string {
-  const mascot = JSON.stringify(screen.getByLabelText(/^Murphy /).toJSON());
+  const mascot = JSON.stringify(
+    screen.getByTestId(/^murphy-/, { includeHiddenElements: true }).toJSON(),
+  );
   const tree = renderedTree();
   expect(tree).toContain(mascot);
   return tree.replace(mascot, '');
@@ -41,7 +68,13 @@ describe('message de Murphy', () => {
     await renderReply('Bonjour !');
 
     expect(screen.getByText('Murphy')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
+    expect(mascot('content')).toBeOnTheScreen();
+    // « Murphy » est déjà dit : la cellule n'ajoute ni l'humeur, ni un arrêt pour la mascotte.
+    expectSilentMascot();
+    expect(
+      screen.queryByLabelText('Murphy est content', { includeHiddenElements: true }),
+    ).toBeNull();
+    expect(screen.getByTestId('assistant-message').props['accessibilityLabel']).toBeUndefined();
     // La mascotte remplace l'emplacement neutre de la tâche 6.
     expect(screen.queryByTestId('murphy-avatar')).toBeNull();
     expect(screen.getByTestId('assistant-message')).not.toHaveStyle({
@@ -146,10 +179,17 @@ describe('message de Murphy', () => {
   it('montre que Murphy réfléchit tant que rien n’est arrivé', async () => {
     await renderReply('', 'streaming');
 
-    expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
-    expect(screen.queryByLabelText('Murphy est content')).toBeNull();
-    // Les points de suspension ne doublent pas l'annonce de la mascotte au lecteur d'écran.
-    expect(screen.getByText('…', { includeHiddenElements: true })).toBeOnTheScreen();
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(queryMascot('content')).toBeNull();
+    // La cellule annonce l'attente, sans arrêt séparé pour la mascotte.
+    expect(screen.getByLabelText('Murphy réfléchit')).toBe(screen.getByTestId('assistant-message'));
+    expectSilentMascot();
+    // Les points de suspension ne doublent pas cette annonce au lecteur d'écran.
+    const dots = screen.getByText('…', { includeHiddenElements: true });
+    expect(dots.props).toMatchObject({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
     expect(screen.queryByText('…')).toBeNull();
   });
 
@@ -158,17 +198,20 @@ describe('message de Murphy', () => {
 
     expect(screen.getByText('Bien')).toBeOnTheScreen();
     expect(screen.queryByText('…', { includeHiddenElements: true })).toBeNull();
-    expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
+    expect(mascot('content')).toBeOnTheScreen();
+    expect(queryMascot('reflechit')).toBeNull();
     expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
   });
 
   it('passe de « réfléchit » à « content » dès le premier texte', async () => {
     await render(<AssistantMessage content="" status="streaming" onCopy={jest.fn()} />);
+    expect(mascot('reflechit')).toBeOnTheScreen();
     expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
 
     await screen.rerender(<AssistantMessage content="Bon" status="streaming" onCopy={jest.fn()} />);
 
-    expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
+    expect(mascot('content')).toBeOnTheScreen();
+    expect(queryMascot('reflechit')).toBeNull();
     expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
   });
 
@@ -177,14 +220,15 @@ describe('message de Murphy', () => {
     async (status) => {
       await renderReply('', status);
 
-      expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
+      expect(mascot('content')).toBeOnTheScreen();
+      expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
     },
   );
 
   it('dessine la mascotte en petit, à la taille d’une ligne de nom', async () => {
     await renderReply('Bonjour');
 
-    expect(screen.getByLabelText('Murphy est content')).toHaveStyle({ width: 24, height: 24 });
+    expect(mascot('content')).toHaveStyle({ width: 24, height: 24 });
   });
 
   it.each([

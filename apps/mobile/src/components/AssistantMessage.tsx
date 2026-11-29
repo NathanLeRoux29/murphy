@@ -5,7 +5,7 @@ import { useMarkdown } from 'react-native-marked';
 import type { ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, spacing } from '../theme';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
-import { Murphy, type MurphyMood } from './Murphy';
+import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 
 export interface AssistantMessageProps {
   content: string;
@@ -45,24 +45,28 @@ export const AssistantMessage = memo(function AssistantMessage({
     colorScheme: 'dark',
   });
   const emptyText = EMPTY_TEXT[status];
+  const mood = moodOf(content, status);
 
   return (
     <Pressable
       testID="assistant-message"
       style={styles.message}
+      // « Murphy » is already said: the mood is said only while Murphy thinks, when there is no
+      // text yet to read.
+      {...(mood === 'reflechit' && { accessibilityLabel: MURPHY_LABELS.reflechit })}
       accessibilityHint="Appui long pour copier le message"
       onLongPress={() => {
         if (content !== '') onCopy(content);
       }}
     >
       <View style={styles.header}>
-        <Murphy mood={moodOf(content, status)} size={AVATAR_SIZE} />
+        <Murphy mood={mood} size={AVATAR_SIZE} accessible={false} />
         <Text style={styles.name}>Murphy</Text>
       </View>
       {content !== '' ? (
         elements
       ) : status === 'streaming' ? (
-        // The mascot already says that Murphy thinks: the dots are for the eye only.
+        // The cell already says that Murphy thinks: the dots are for the eye only.
         <Text
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
