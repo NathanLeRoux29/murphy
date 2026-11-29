@@ -9,6 +9,7 @@ import {
   TEST_TOKEN,
   type TestServer,
 } from '../../test/helpers.js';
+import type { FakeLlm } from '../../test/fakeLlm.js';
 import { recordingTimers, type RecordingTimers } from '../../test/timers.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
@@ -912,6 +913,52 @@ describe('POST /conversations/:id/messages/retry', () => {
     expect(server.db.messages.list(id)).toMatchObject(before);
     expect(logs.errors()).toEqual([]);
     expectNoTimerLeft(timers);
+  });
+
+  describe('when the retry changes nothing', () => {
+    /** A conversation to retry, older than another one; the clock then moves on. */
+    async function olderConversation(scenario: Parameters<FakeLlm['enqueueStream']>[0]) {
+      let clock = 1_000;
+      const recorded = await startRecordedServer({ dbOptions: { now: () => clock } });
+      const { server } = recorded;
+      server.fake.enqueueStream(scenario);
+      const id = conversationWith(server, [user(), PARTIAL]);
+      clock = 2_000;
+      const newer = server.db.conversations.create();
+      clock = 3_000;
+      const expectUnmoved = () => {
+        expect(server.db.conversations.get(id)?.updatedAt).toBe(new Date(1_000).toISOString());
+        expect(server.db.conversations.list().map((conversation) => conversation.id)).toEqual([
+          newer.id,
+          id,
+        ]);
+      };
+      return { ...recorded, id, expectUnmoved };
+    }
+
+    it('does not move the conversation when the retry fails before any text', async () => {
+      const { server, ended, id, expectUnmoved } = await olderConversation({
+        kind: 'error',
+        status: 500,
+      });
+
+      expect((await readSse(await retry(server, id))).at(-1)).toEqual(LLM_ERROR);
+      expect(await ended()).toMatchObject({ outcome: 'error:llm_error' });
+      expectUnmoved();
+    });
+
+    it('does not move the conversation when the retry is stopped before any text', async () => {
+      const { server, ended, id, expectUnmoved } = await olderConversation({ kind: 'hang' });
+      const client = new AbortController();
+      await sseEvents(await retry(server, id, { signal: client.signal })).next();
+      await vi.waitFor(() => {
+        expect(server.fake.requests).toHaveLength(1);
+      });
+
+      client.abort();
+      expect(await ended()).toMatchObject({ outcome: 'stopped' });
+      expectUnmoved();
+    });
   });
 
   it('aborts the retry when its conversation is deleted, without logging an error', async () => {

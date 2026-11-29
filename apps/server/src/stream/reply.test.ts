@@ -679,11 +679,15 @@ describe('streamAssistantReply', () => {
   describe('when it regenerates a previous reply', () => {
     const PREVIOUS = { content: 'Il était ', status: 'interrupted' } as const;
 
-    /** The reply row holds `previous`, and the context says the reply regenerates it. */
-    async function setupRetry(llm: LlmClient, previous: PreviousReply = PREVIOUS): Promise<Setup> {
+    /**
+     * The reply row holds `previous`, and the context says the reply regenerates
+     * it. `update` spies on the row writes made from then on.
+     */
+    async function setupRetry(llm: LlmClient, previous: PreviousReply = PREVIOUS) {
       const t = await setup(llm);
       t.db.messages.update(t.assistant.id, previous);
-      return { ...t, context: { ...t.context, previous } };
+      const update = vi.spyOn(t.db.messages, 'update');
+      return { ...t, context: { ...t.context, previous }, update };
     }
 
     /** Waits for the reply to wait on the model, after `count` events. */
@@ -779,6 +783,8 @@ describe('streamAssistantReply', () => {
 
         expect(t.events).toEqual([t.start, ...deltas, ...(event === undefined ? [] : [event])]);
         expect(t.reply()).toMatchObject({ id: t.assistant.id, ...PREVIOUS });
+        // Not even rewritten as it was: that would move the conversation in the list.
+        expect(t.update).not.toHaveBeenCalled();
         expect(t.ended()).toMatchObject({ outcome });
         t.expectAllReleased();
       },
@@ -793,6 +799,7 @@ describe('streamAssistantReply', () => {
       await finished;
 
       expect(t.reply()).toMatchObject(previous);
+      expect(t.update).not.toHaveBeenCalled();
       expect(t.ended()).toMatchObject({ outcome: 'stopped' });
     });
 
@@ -804,6 +811,7 @@ describe('streamAssistantReply', () => {
 
       expect(t.events).toEqual([t.start, INTERNAL_ERROR]);
       expect(t.reply()).toMatchObject(PREVIOUS);
+      expect(t.update).not.toHaveBeenCalled();
       expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
         err: failure,
         outcome: 'error:internal',
@@ -836,6 +844,7 @@ describe('streamAssistantReply', () => {
 
       expect(t.events).toEqual([t.start]);
       expect(t.reply()).toMatchObject(PREVIOUS);
+      expect(t.update).not.toHaveBeenCalled();
       t.expectAllReleased();
     });
 

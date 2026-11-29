@@ -51,11 +51,12 @@ function appendReplyRow(db: Db, conversationId: string): Message {
  * message and its reply. Anything else is a French 409.
  */
 function retryRows(db: Db, conversationId: string): ReplyRows {
-  const last = db.messages.last(conversationId);
+  const messages = db.messages.list(conversationId);
+  const last = messages.at(-1);
   if (last?.role === 'user') {
     return { userMessageId: last.id, assistantMessageId: appendReplyRow(db, conversationId).id };
   }
-  const question = db.messages.list(conversationId).findLast((message) => message.role === 'user');
+  const question = messages.findLast((message) => message.role === 'user');
   if (last === undefined || last.status === 'complete' || question === undefined) {
     throw conflict('Rien à réessayer.');
   }
@@ -122,7 +123,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     );
   });
 
-  // Without a body: whatever the client sends is ignored.
+  // The body is not read; one declared as JSON must still be valid JSON.
   app.post('/conversations/:id/messages/retry', async (request, reply) => {
     const conversationId = parseId(request.params);
     await replyInConversation(request, reply, conversationId, () => retryRows(db, conversationId));
