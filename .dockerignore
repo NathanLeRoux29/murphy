@@ -10,6 +10,12 @@
 **/*.db-*
 **/*.pem
 **/*.key
+**/*.p12
+**/*.p8
+**/*.jks
+**/*.keystore
+**/credentials.json
+**/.npmrc
 
 # Produits locaux : l'image installe et construit elle-même
 **/node_modules

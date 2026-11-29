@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Image du serveur Murphy. À construire depuis la racine du dépôt :
 #   docker build -f apps/server/Dockerfile .
 # Aucun secret dans l'image : la configuration arrive par l'environnement au lancement.
@@ -22,7 +21,12 @@ COPY apps/server/package.json apps/server/
 COPY packages/shared/package.json packages/shared/
 RUN pnpm install --frozen-lockfile
 
-COPY . .
+# Seulement ce que le build lit : ni les tests, ni les docs, ni les fichiers locaux.
+COPY tsconfig.base.json ./
+COPY apps/server/tsconfig.json apps/server/tsdown.config.ts apps/server/
+COPY apps/server/src apps/server/src
+COPY apps/server/drizzle apps/server/drizzle
+COPY packages/shared/src packages/shared/src
 RUN pnpm --filter @murphy/server build \
  && pnpm --filter @murphy/server deploy --prod /out
 
@@ -41,9 +45,13 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/dist ./dist
 COPY --from=build /out/drizzle ./drizzle
 
+# npm, npx, corepack et yarn de l'image de base sont inutiles au serveur (le contrôle de santé utilise node -e) :
+# ils sont retirés, avec leurs vulnérabilités. Ils pèsent encore dans la couche de base, partagée avec node:24-slim.
 # Le serveur applique chmod 600 à la base à chaque démarrage : le volume doit appartenir à son utilisateur.
 # Le dossier est créé et attribué avant VOLUME, sinon Docker l'initialise au nom de root.
-RUN mkdir -p /data && chown node:node /data && chmod 700 /data
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && mkdir -p /data && chown node:node /data && chmod 700 /data
 VOLUME /data
 
 # L'utilisateur `node` de l'image de base, en numérique : vérifiable par l'hôte (runAsNonRoot…).
