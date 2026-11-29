@@ -17,6 +17,8 @@ export interface DrawerContentProps {
   now: Date;
   onNewConversation: () => void;
   onSelect: (id: string) => void;
+  /** A long press on a conversation: its actions (rename, delete). */
+  onLongPress: (id: string) => void;
   onSettings: () => void;
 }
 
@@ -24,22 +26,28 @@ interface ConversationRowProps {
   conversation: Conversation;
   active: boolean;
   onSelect: (id: string) => void;
+  onLongPress: (id: string) => void;
 }
 
 const ConversationRow = memo(function ConversationRow({
   conversation,
   active,
   onSelect,
+  onLongPress,
 }: ConversationRowProps) {
   const title = displayTitle(conversation);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={title}
+      accessibilityHint="Appui long pour renommer ou supprimer"
       accessibilityState={{ selected: active }}
       style={[styles.row, active && styles.activeRow]}
       onPress={() => {
         onSelect(conversation.id);
+      }}
+      onLongPress={() => {
+        onLongPress(conversation.id);
       }}
     >
       <Text numberOfLines={1} style={[styles.rowText, active && styles.activeRowText]}>
@@ -60,6 +68,7 @@ export function DrawerContent({
   now,
   onNewConversation,
   onSelect,
+  onLongPress,
   onSettings,
 }: DrawerContentProps) {
   const insets = useSafeAreaInsets();
@@ -100,6 +109,7 @@ export function DrawerContent({
                 conversation={conversation}
                 active={conversation.id === activeId}
                 onSelect={onSelect}
+                onLongPress={onLongPress}
               />
             ))}
           </View>

@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Drawer, useDrawerStatus, type DrawerContentComponentProps } from 'expo-router/drawer';
 import { useEffect, useRef, useState } from 'react';
 
+import { ConversationActions } from '../../components/ConversationActions';
 import { DrawerContent } from '../../components/DrawerContent';
 import { useConversationStore } from '../../state/conversations';
 import { refresh } from '../../state/refresh';
@@ -34,6 +35,10 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
   // One creation at a time: a second press while the first one is under way does nothing.
   const creating = useRef(false);
   const activeId = openConversationId(state);
+  // The conversation pressed long: its panel of actions. It closes by itself if the conversation
+  // leaves the list (deleted, here or elsewhere).
+  const [actionsId, setActionsId] = useState<string | null>(null);
+  const actionsFor = conversations.find((c) => c.id === actionsId) ?? null;
 
   useEffect(() => {
     if (!open) return;
@@ -62,7 +67,7 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
     if (created.ok) openConversation(created.value.id);
   }
 
-  return (
+  const content = (
     <DrawerContent
       conversations={conversations}
       activeId={activeId}
@@ -71,11 +76,31 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
         void createConversation();
       }}
       onSelect={openConversation}
+      onLongPress={setActionsId}
       onSettings={() => {
         navigation.closeDrawer();
         router.push('/settings');
       }}
     />
+  );
+
+  return (
+    <>
+      {content}
+      <ConversationActions
+        conversation={actionsFor}
+        rename={(id, title) => useConversationStore.getState().rename(id, title)}
+        remove={(id) => useConversationStore.getState().remove(id)}
+        onClose={() => {
+          setActionsId(null);
+        }}
+        onDeleted={(id) => {
+          // The conversation on screen is gone: back to the opening screen (« Nouvelle
+          // discussion »), in its place in the history.
+          if (id === activeId) router.replace('/');
+        }}
+      />
+    </>
   );
 }
 
