@@ -3,6 +3,7 @@ import {
   failureFromErrorResponse,
   failureFromResponse,
   failureMessage,
+  failureOf,
   parseJsonBody,
   type ApiFailure,
 } from '../../src/api/errors';
@@ -228,4 +229,17 @@ describe('failureFromResponse', () => {
       message: 'Code ••••.',
     });
   });
+});
+
+describe('failureOf', () => {
+  it('rend l’échec porté par une ApiError', () => {
+    expect(failureOf(new ApiError({ kind: 'not_found' }))).toEqual({ kind: 'not_found' });
+  });
+
+  it.each([new Error('autre'), new TypeError('Network request failed'), 'texte', undefined])(
+    'traite toute autre erreur comme un serveur injoignable : %p',
+    (error) => {
+      expect(failureOf(error)).toEqual({ kind: 'offline' });
+    },
+  );
 });

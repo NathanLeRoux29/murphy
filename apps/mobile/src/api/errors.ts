@@ -44,6 +44,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The failure behind an error thrown by the API client; anything else counts as unreachable. */
+export function failureOf(error: unknown): ApiFailure {
+  return error instanceof ApiError ? error.failure : { kind: 'offline' };
+}
+
 /** The media type of the answer, without its parameters (`charset`…), in lower case. */
 export function mediaTypeOf(response: Response): string | undefined {
   return response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();

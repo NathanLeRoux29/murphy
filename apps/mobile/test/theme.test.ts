@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 import {
   colors,
   fontFamily,
@@ -107,13 +109,15 @@ describe('formes, espacements et typographie', () => {
     expect(MIN_TOUCH).toBe(44);
   });
 
-  it('donne une famille Plus Jakarta Sans par graisse, de 400 à 800', () => {
+  it('donne une famille Plus Jakarta Sans par graisse, de 400 à 800, et une police à chasse fixe', () => {
     expect(fontFamily).toEqual({
       regular: 'PlusJakartaSans_400Regular',
       medium: 'PlusJakartaSans_500Medium',
       semiBold: 'PlusJakartaSans_600SemiBold',
       bold: 'PlusJakartaSans_700Bold',
       extraBold: 'PlusJakartaSans_800ExtraBold',
+      // Police du système, toujours présente : rien à charger pour les blocs de code.
+      mono: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     });
   });
 

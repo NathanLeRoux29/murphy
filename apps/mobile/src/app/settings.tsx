@@ -1,10 +1,10 @@
 import Constants from 'expo-constants';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { createApiClient } from '../api/client';
-import { ApiError, failureMessage } from '../api/errors';
+import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
 import { useSettingsStore } from '../settings/store';
 import { validateSettings } from '../settings/validation';
@@ -12,15 +12,26 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../them
 
 type Result = { ok: boolean; message: string } | null;
 
+/**
+ * Why another screen opened Réglages (`/settings?error=unauthorized`): the server refused the
+ * access code. Shown like a test result, until the next edit.
+ */
+function initialResult(error: string | string[] | undefined): Result {
+  return error === 'unauthorized'
+    ? { ok: false, message: failureMessage({ kind: 'unauthorized' }) }
+    : null;
+}
+
 const SAVE_FAILED_MESSAGE = "Impossible d'enregistrer les réglages sur ce téléphone.";
 
 export default function SettingsScreen() {
+  const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
   const save = useSettingsStore((state) => state.save);
   const [serverUrl, setServerUrl] = useState(saved?.serverUrl ?? '');
   const [editingCode, setEditingCode] = useState(false);
   const [code, setCode] = useState('');
-  const [testResult, setTestResult] = useState<Result>(null);
+  const [testResult, setTestResult] = useState<Result>(() => initialResult(error));
   const [testing, setTesting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -59,8 +70,7 @@ export default function SettingsScreen() {
       result = { ok: true, message: `Murphy est en ligne · modèle ${health.model}` };
     } catch (error) {
       // ApiError carries no request detail; anything else is reported as unreachable.
-      const failure = error instanceof ApiError ? error.failure : { kind: 'offline' as const };
-      result = { ok: false, message: failureMessage(failure) };
+      result = { ok: false, message: failureMessage(failureOf(error)) };
     }
     if (attempt.current === current) {
       setTestResult(result);
