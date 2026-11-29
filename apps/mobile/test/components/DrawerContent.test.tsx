@@ -163,6 +163,24 @@ describe('contenu du menu de côté', () => {
     }
   });
 
+  it('propose « Renommer » et « Supprimer » comme actions des lecteurs d’écran', async () => {
+    const { onSelect, onLongPress } = await renderContent();
+    const row = conversationButton('yesterday', 'Vacances');
+
+    expect(row).toHaveProp('accessibilityActions', [
+      { name: 'rename', label: 'Renommer' },
+      { name: 'delete', label: 'Supprimer' },
+    ]);
+    await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'rename' } });
+    expect(onLongPress).toHaveBeenLastCalledWith(YESTERDAY.id, 'rename');
+    await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'delete' } });
+    expect(onLongPress).toHaveBeenLastCalledWith(YESTERDAY.id, 'delete');
+    // Une action inconnue (« activate », « longpress »…) ne fait rien de plus.
+    await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'magicTap' } });
+    expect(onLongPress).toHaveBeenCalledTimes(2);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('« Nouvelle discussion » en haut du menu en demande une', async () => {
     const { onNewConversation, onSelect } = await renderContent();
 

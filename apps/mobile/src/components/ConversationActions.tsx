@@ -1,7 +1,7 @@
 import type { Conversation } from '@murphy/shared';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
+  AccessibilityInfo,
   Modal,
   Pressable,
   StyleSheet,
@@ -13,10 +13,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { displayTitle, type ActionResult } from '../state/conversations';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { useKeyboardShown } from './useKeyboardShown';
+
+/** An action a screen reader may ask for directly, from the menu row: the panel opens on it. */
+export type ConversationAction = 'rename' | 'delete';
 
 export interface ConversationActionsProps {
   /** The conversation pressed long in the menu; `null` while the panel is closed. */
   conversation: Conversation | null;
+  /** The step the panel opens on: the choice by default. */
+  initialStep?: ConversationAction | null;
   /** Renames once the server answers; refuses an empty or too long title (conversation store). */
   rename: (id: string, title: string) => Promise<ActionResult<Conversation>>;
   /** Deletes once the server answers (conversation store). */
@@ -27,7 +33,7 @@ export interface ConversationActionsProps {
 }
 
 /** The panel's steps: the two actions, the rename field, the delete confirmation. */
-type Step = 'actions' | 'rename' | 'delete';
+type Step = 'actions' | ConversationAction;
 
 /**
  * The panel that slides up from the bottom when a conversation of the menu is pressed long
@@ -35,6 +41,9 @@ type Step = 'actions' | 'rename' | 'delete';
  * Both wait for the server: the panel stays open meanwhile, and shows the failure, if any, until
  * the next try. Android's back button and a press beside the panel close it, except while the
  * server is answering.
+ *
+ * To rename, the panel moves to the top of the screen: the keyboard cannot cover it, whether or
+ * not the window makes room for the keyboard (an edge-to-edge modal on Android does not).
  */
 export function ConversationActions({ conversation, ...props }: ConversationActionsProps) {
   if (conversation === null) return null;
@@ -46,9 +55,17 @@ interface PanelProps extends Omit<ConversationActionsProps, 'conversation'> {
   conversation: Conversation;
 }
 
-function Panel({ conversation, rename, remove, onClose, onDeleted }: PanelProps) {
+function Panel({
+  conversation,
+  initialStep = null,
+  rename,
+  remove,
+  onClose,
+  onDeleted,
+}: PanelProps) {
   const insets = useSafeAreaInsets();
-  const [step, setStep] = useState<Step>('actions');
+  const keyboardShown = useKeyboardShown();
+  const [step, setStep] = useState<Step>(initialStep ?? 'actions');
   const [title, setTitle] = useState(conversation.title ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,6 +108,13 @@ function Panel({ conversation, rename, remove, onClose, onDeleted }: PanelProps)
   }
 
   const name = displayTitle(conversation);
+  const question = `Supprimer « ${name} » ? Cette discussion sera effacée.`;
+  const atTop = step === 'rename';
+
+  // The button pressed is gone: screen readers are told the question instead.
+  useEffect(() => {
+    if (step === 'delete') AccessibilityInfo.announceForAccessibility(question);
+  }, [step, question]);
 
   return (
     <Modal
@@ -102,23 +126,26 @@ function Panel({ conversation, rename, remove, onClose, onDeleted }: PanelProps)
       navigationBarTranslucent
       onRequestClose={close}
     >
-      {/* Dims the whole screen, the corners beside the rounded panel too. */}
-      <KeyboardAvoidingView
+      {/* Dims the whole screen, the corners beside the rounded panel too. The panel comes first,
+          for screen readers; at the bottom, the reversed direction draws it there. */}
+      <View
         testID="conversation-actions-veil"
-        behavior="padding"
-        style={styles.veil}
+        style={[styles.veil, atTop ? styles.veilTop : styles.veilBottom]}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Fermer le panneau"
-          style={styles.backdrop}
-          onPress={close}
-        />
         <View
           testID="conversation-actions-sheet"
           accessibilityViewIsModal
           onAccessibilityEscape={close}
-          style={[styles.sheet, { paddingBottom: insets.bottom + spacing[4] }]}
+          style={[
+            styles.sheet,
+            atTop
+              ? [styles.sheetTop, { paddingTop: insets.top + spacing[4] }]
+              : [
+                  styles.sheetBottom,
+                  // With the keyboard open, the gesture bar is under it.
+                  { paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[4] },
+                ],
+          ]}
         >
           <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
             {name}
@@ -170,9 +197,7 @@ function Panel({ conversation, rename, remove, onClose, onDeleted }: PanelProps)
 
           {step === 'delete' && (
             <>
-              <Text style={styles.body}>
-                {`Supprimer « ${name} » ? Cette discussion sera effacée.`}
-              </Text>
+              <Text style={styles.body}>{question}</Text>
               <ErrorText message={error} />
               <View style={styles.choices}>
                 <Action label="Annuler" disabled={busy} onPress={close} />
@@ -181,7 +206,13 @@ function Panel({ conversation, rename, remove, onClose, onDeleted }: PanelProps)
             </>
           )}
         </View>
-      </KeyboardAvoidingView>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Fermer le panneau"
+          style={styles.backdrop}
+          onPress={close}
+        />
+      </View>
     </Modal>
   );
 }
@@ -223,14 +254,24 @@ function ErrorText({ message }: { message: string | null }) {
 
 const styles = StyleSheet.create({
   veil: { flex: 1, backgroundColor: colors.backdrop },
+  veilTop: { flexDirection: 'column' },
+  veilBottom: { flexDirection: 'column-reverse' },
   backdrop: { flex: 1 },
   sheet: {
     gap: spacing[2],
     paddingHorizontal: spacing[4],
     paddingTop: spacing[4],
+    paddingBottom: spacing[4],
     backgroundColor: colors.surface,
-    borderTopWidth: 1,
     borderColor: colors.borderStrong,
+  },
+  sheetTop: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: radii.sheet,
+    borderBottomRightRadius: radii.sheet,
+  },
+  sheetBottom: {
+    borderTopWidth: 1,
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
   },

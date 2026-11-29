@@ -2,9 +2,10 @@ import { router } from 'expo-router';
 import { Drawer, useDrawerStatus, type DrawerContentComponentProps } from 'expo-router/drawer';
 import { useEffect, useRef, useState } from 'react';
 
-import { ConversationActions } from '../../components/ConversationActions';
+import { ConversationActions, type ConversationAction } from '../../components/ConversationActions';
 import { DrawerContent } from '../../components/DrawerContent';
 import { useConversationStore } from '../../state/conversations';
+import { useMessageStore } from '../../state/messages';
 import { refresh } from '../../state/refresh';
 import { colors, headerScreenOptions, radii } from '../../theme';
 
@@ -35,10 +36,18 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
   // One creation at a time: a second press while the first one is under way does nothing.
   const creating = useRef(false);
   const activeId = openConversationId(state);
-  // The conversation pressed long: its panel of actions. It closes by itself if the conversation
-  // leaves the list (deleted, here or elsewhere).
-  const [actionsId, setActionsId] = useState<string | null>(null);
-  const actionsFor = conversations.find((c) => c.id === actionsId) ?? null;
+  // The conversation on screen as of the last render: read when a deletion ends, the screen may
+  // have changed since the press.
+  const activeIdNow = useRef(activeId);
+  useEffect(() => {
+    activeIdNow.current = activeId;
+  });
+  // The conversation pressed long, and the action a screen reader asked for: its panel. It closes
+  // by itself if the conversation leaves the list (deleted, here or elsewhere).
+  const [actions, setActions] = useState<{ id: string; action: ConversationAction | null } | null>(
+    null,
+  );
+  const actionsFor = conversations.find((c) => c.id === actions?.id) ?? null;
 
   useEffect(() => {
     if (!open) return;
@@ -76,7 +85,9 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
         void createConversation();
       }}
       onSelect={openConversation}
-      onLongPress={setActionsId}
+      onLongPress={(id, action) => {
+        setActions({ id, action: action ?? null });
+      }}
       onSettings={() => {
         navigation.closeDrawer();
         router.push('/settings');
@@ -89,15 +100,18 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
       {content}
       <ConversationActions
         conversation={actionsFor}
+        initialStep={actions?.action ?? null}
         rename={(id, title) => useConversationStore.getState().rename(id, title)}
         remove={(id) => useConversationStore.getState().remove(id)}
         onClose={() => {
-          setActionsId(null);
+          setActions(null);
         }}
         onDeleted={(id) => {
-          // The conversation on screen is gone: back to the opening screen (« Nouvelle
-          // discussion »), in its place in the history.
-          if (id === activeId) router.replace('/');
+          // The conversation on screen is gone: its reply stops, and the app goes back to the
+          // opening screen (« Nouvelle discussion »), in its place in the history.
+          if (id !== activeIdNow.current) return;
+          useMessageStore.getState().reset();
+          router.replace('/');
         }}
       />
     </>

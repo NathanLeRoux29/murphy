@@ -11,8 +11,12 @@ import {
   CONVERSATION_ID,
   OTHER_CONVERSATION_ID,
   conversation,
+  fakeStream,
   json,
   serve,
+  start,
+  delta,
+  type FakeStream,
   type Request,
 } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -599,6 +603,163 @@ describe('menu de côté', () => {
         expect(screen).not.toHavePathname(`/c/${CONVERSATION_ID}`);
       } finally {
         await endList();
+      }
+    });
+
+    it('l’action « Supprimer » d’un lecteur d’écran ouvre le panneau sur la confirmation', async () => {
+      startServer();
+      await openChat();
+      await openMenu();
+
+      await fireEvent(menuButton('Vacances'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'delete' },
+      });
+
+      expect(
+        within(panel()).getByText('Supprimer « Vacances » ? Cette discussion sera effacée.'),
+      ).toBeOnTheScreen();
+      expect(within(panel()).queryByRole('button', { name: 'Renommer' })).toBeNull();
+    });
+
+    it('l’action « Renommer » d’un lecteur d’écran ouvre le panneau sur le champ', async () => {
+      startServer();
+      await openChat();
+      await openMenu();
+
+      await fireEvent(menuButton('Vacances'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'rename' },
+      });
+
+      expect(screen.getByLabelText('Nouveau titre')).toHaveDisplayValue('Vacances');
+    });
+
+    it('le panneau disparaît si la conversation n’est plus dans la liste relue', async () => {
+      let gone = false;
+      startServer((request) =>
+        gone && request.method === 'GET' && request.path === '/conversations'
+          ? json({ conversations: LIST.filter((c) => c.id !== OTHER_CONVERSATION_ID) })
+          : undefined,
+      );
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Vacances'), 'longPress');
+      expect(panel()).toBeOnTheScreen();
+
+      // Supprimée ailleurs : la liste relue ne l'a plus.
+      gone = true;
+      await act(async () => {
+        await useConversationStore.getState().refreshList();
+      });
+
+      expect(screen.queryByTestId('conversation-actions-sheet')).toBeNull();
+      expect(menu()).toBeOnTheScreen();
+    });
+
+    it('supprimer la conversation ouverte pendant une réponse arrête la réponse et vide la discussion', async () => {
+      const streams: FakeStream[] = [];
+      let deleted = false;
+      let answerList: (response: Response) => void = () => undefined;
+      startServer((request) => {
+        if (request.method === 'POST' && request.path.endsWith('/messages')) {
+          const stream = fakeStream(request.signal);
+          streams.push(stream);
+          return stream.response;
+        }
+        if (request.method === 'DELETE') {
+          deleted = true;
+          return new Response(null, { status: 204 });
+        }
+        // The list read after the deletion stays unanswered: the opening screen stays on `/`.
+        if (deleted && request.method === 'GET' && request.path === '/conversations')
+          return new Promise<Response>((resolve) => {
+            answerList = resolve;
+          });
+        return undefined;
+      });
+      await openChat();
+      await fireEvent.changeText(screen.getByLabelText('Message pour Murphy'), 'Des crêpes ?');
+      await fireEvent.press(screen.getByRole('button', { name: 'Envoyer' }));
+      await waitFor(() => {
+        expect(streams).toHaveLength(1);
+      });
+      const [stream] = streams;
+      if (stream === undefined) throw new Error('Flux absent');
+      stream.push(start, delta('Voici '));
+      await waitFor(() => {
+        expect(useMessageStore.getState().replying).toBe(true);
+      });
+      await openMenu();
+      await fireEvent(menuButton('Recettes'), 'longPress');
+
+      try {
+        await fireEvent.press(panelButton('Supprimer'));
+        await fireEvent.press(panelButton('Supprimer'));
+
+        await waitFor(() => {
+          expect(screen).toHavePathname('/');
+        });
+        expect(stream.aborted()).toBe(true);
+        expect(useMessageStore.getState()).toMatchObject({
+          conversationId: null,
+          keys: [],
+          replying: false,
+          error: null,
+        });
+      } finally {
+        await act(async () => {
+          answerList(json({ conversations: LIST.slice(1) }));
+          await Promise.resolve();
+        });
+      }
+    });
+
+    it('lit la conversation ouverte au moment où la suppression aboutit, pas à l’appui', async () => {
+      let answerDelete: (response: Response) => void = () => undefined;
+      let deleted = false;
+      let answerList: (response: Response) => void = () => undefined;
+      startServer((request) => {
+        if (request.method === 'DELETE')
+          return new Promise<Response>((resolve) => {
+            answerDelete = (response) => {
+              deleted = true;
+              resolve(response);
+            };
+          });
+        if (deleted && request.method === 'GET' && request.path === '/conversations')
+          return new Promise<Response>((resolve) => {
+            answerList = resolve;
+          });
+        return undefined;
+      });
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Vacances'), 'longPress');
+      await fireEvent.press(panelButton('Supprimer'));
+      await fireEvent.press(panelButton('Supprimer'));
+
+      // Pendant la suppression, « Vacances » devient la conversation ouverte.
+      await act(() => {
+        router.navigate(`/c/${OTHER_CONVERSATION_ID}`);
+      });
+      await waitFor(() => {
+        expect(useMessageStore.getState().conversationId).toBe(OTHER_CONVERSATION_ID);
+      });
+
+      try {
+        await act(async () => {
+          answerDelete(new Response(null, { status: 204 }));
+          await Promise.resolve();
+        });
+
+        await waitFor(() => {
+          expect(screen).toHavePathname('/');
+        });
+        expect(useMessageStore.getState().conversationId).toBeNull();
+      } finally {
+        await act(async () => {
+          answerList(json({ conversations: LIST.slice(0, 1) }));
+          await Promise.resolve();
+        });
       }
     });
 

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { groupByDate } from '../format/groupByDate';
 import { displayTitle } from '../state/conversations';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import type { ConversationAction } from './ConversationActions';
 import { Murphy } from './Murphy';
 
 export interface DrawerContentProps {
@@ -17,8 +18,11 @@ export interface DrawerContentProps {
   now: Date;
   onNewConversation: () => void;
   onSelect: (id: string) => void;
-  /** A long press on a conversation: its actions (rename, delete). */
-  onLongPress: (id: string) => void;
+  /**
+   * A long press on a conversation: its actions (rename, delete). A screen reader may also ask
+   * for one of them directly (`action`).
+   */
+  onLongPress: (id: string, action?: ConversationAction) => void;
   onSettings: () => void;
 }
 
@@ -26,7 +30,17 @@ interface ConversationRowProps {
   conversation: Conversation;
   active: boolean;
   onSelect: (id: string) => void;
-  onLongPress: (id: string) => void;
+  onLongPress: DrawerContentProps['onLongPress'];
+}
+
+/** The actions screen readers offer on a conversation, besides the long press. */
+const ROW_ACTIONS: { name: ConversationAction; label: string }[] = [
+  { name: 'rename', label: 'Renommer' },
+  { name: 'delete', label: 'Supprimer' },
+];
+
+function isConversationAction(name: string): name is ConversationAction {
+  return ROW_ACTIONS.some((action) => action.name === name);
 }
 
 const ConversationRow = memo(function ConversationRow({
@@ -42,6 +56,10 @@ const ConversationRow = memo(function ConversationRow({
       accessibilityLabel={title}
       accessibilityHint="Appui long pour renommer ou supprimer"
       accessibilityState={{ selected: active }}
+      accessibilityActions={ROW_ACTIONS}
+      onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+        if (isConversationAction(actionName)) onLongPress(conversation.id, actionName);
+      }}
       style={[styles.row, active && styles.activeRow]}
       onPress={() => {
         onSelect(conversation.id);

@@ -1,6 +1,6 @@
 import { MAX_TITLE_LENGTH } from '@murphy/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
-import { StyleSheet, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, DeviceEventEmitter, StyleSheet, type ViewStyle } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { createApiClient } from '../../src/api/client';
@@ -9,7 +9,7 @@ import {
   type ConversationActionsProps,
 } from '../../src/components/ConversationActions';
 import { createConversationStore, type ConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH, radii } from '../../src/theme';
+import { colors, MIN_TOUCH, radii, spacing } from '../../src/theme';
 import {
   CONVERSATION_ID,
   OTHER_CONVERSATION_ID,
@@ -126,6 +126,53 @@ function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as ViewStyle | undefined) ?? {};
 }
 
+interface Fiber {
+  memoizedProps: Record<string, unknown> | null;
+  return: Fiber | null;
+}
+
+/**
+ * Two presses in the same frame, before React renders again: the handler `fireEvent` would call
+ * (found the same way, up the fibers), called twice in one `act`. Two `fireEvent.press` at once
+ * would overlap their `act` calls, which React does not support.
+ */
+async function pressTwiceAtOnce(element: ReturnType<typeof button>): Promise<void> {
+  let fiber = (element as unknown as { unstable_fiber: Fiber | null }).unstable_fiber;
+  while (fiber !== null && typeof fiber.memoizedProps?.['onPress'] !== 'function') {
+    fiber = fiber.return;
+  }
+  const onPress = fiber?.memoizedProps?.['onPress'] as (() => void) | undefined;
+  if (onPress === undefined) throw new Error('Aucun gestionnaire onPress');
+  await act(() => {
+    onPress();
+    onPress();
+  });
+}
+
+/** The keyboard opens or closes (iOS listens to `will`, Android to `did`: both are sent). */
+async function emitKeyboard(name: 'Show' | 'Hide'): Promise<void> {
+  const height = name === 'Show' ? 300 : 0;
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY: 640 - height, width: 320, height },
+    startCoordinates: { screenX: 0, screenY: 640, width: 320, height },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit(`keyboardWill${name}`, event);
+    DeviceEventEmitter.emit(`keyboardDid${name}`, event);
+    await Promise.resolve();
+  });
+}
+
+/** The panel's container: its direction puts the panel at the top or at the bottom. */
+function veil() {
+  return screen.getByTestId('conversation-actions-veil');
+}
+
+const QUESTION = 'Supprimer « Recettes » ? Cette discussion sera effacée.';
+
 async function startRename(): Promise<void> {
   await fireEvent.press(button('Renommer'));
 }
@@ -142,6 +189,10 @@ async function startDelete(): Promise<void> {
 function writes(requests: Request[]): Request[] {
   return requests.filter((r) => r.method === 'PATCH' || r.method === 'DELETE');
 }
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
 
 describe('panneau des actions d’une conversation', () => {
   it('reste fermé sans conversation choisie', async () => {
@@ -180,6 +231,55 @@ describe('panneau des actions d’une conversation', () => {
       borderTopLeftRadius: radii.sheet,
       borderTopRightRadius: radii.sheet,
     });
+  });
+
+  it('se place en bas pour le choix et pour la confirmation de suppression', async () => {
+    await setup();
+    // In reverse order: the panel comes first for screen readers, but is drawn at the bottom.
+    expect(veil()).toHaveStyle({ flexDirection: 'column-reverse' });
+
+    await startDelete();
+
+    expect(veil()).toHaveStyle({ flexDirection: 'column-reverse' });
+    expect(sheet()).toHaveStyle({ borderTopLeftRadius: radii.sheet });
+  });
+
+  it('pour renommer, se place en haut, sous la barre d’état, là où le clavier ne peut pas le couvrir', async () => {
+    await setup();
+
+    await startRename();
+
+    expect(veil()).toHaveStyle({ flexDirection: 'column' });
+    expect(flatStyle(sheet()).paddingTop).toBeGreaterThan(INSETS.top);
+    expect(sheet()).toHaveStyle({
+      borderBottomLeftRadius: radii.sheet,
+      borderBottomRightRadius: radii.sheet,
+    });
+    expect(flatStyle(sheet()).borderTopLeftRadius).toBeUndefined();
+    // En haut, la barre de gestes n'a pas à être évitée.
+    expect(flatStyle(sheet()).paddingBottom).toBe(spacing[4]);
+  });
+
+  it('se lit avant « Fermer le panneau »', async () => {
+    await setup();
+
+    const [first] = veil().children;
+    expect(first).toBe(sheet());
+  });
+
+  it('clavier ouvert, le panneau du bas ne garde pas la place de la barre de gestes', async () => {
+    await setup();
+    const before = flatStyle(sheet()).paddingBottom as number;
+
+    await emitKeyboard('Show');
+
+    try {
+      expect(flatStyle(sheet()).paddingBottom).toBe(before - INSETS.bottom);
+    } finally {
+      // React Native remembers the keyboard as open for the next tests.
+      await emitKeyboard('Hide');
+    }
+    expect(flatStyle(sheet()).paddingBottom).toBe(before);
   });
 
   it('laisse la place de la barre de gestes en bas, plus une marge', async () => {
@@ -281,6 +381,7 @@ describe('renommer', () => {
 
     expect(titleField()).toHaveDisplayValue('Recettes');
     expect(titleField()).toHaveProp('autoFocus', true);
+    expect(titleField()).toHaveProp('selectTextOnFocus', true);
     expect(screen.queryByRole('button', { name: 'Supprimer' })).toBeNull();
   });
 
@@ -370,6 +471,31 @@ describe('renommer', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('deux appuis dans la même image n’envoient qu’une requête', async () => {
+    const pending = manual();
+    const { requests } = await setup({}, (request) =>
+      request.method === 'PATCH' ? pending.promise : undefined,
+    );
+    await startRename();
+    await fireEvent.changeText(titleField(), 'Crêpes');
+    const save = button('Enregistrer');
+
+    await pressTwiceAtOnce(save);
+
+    expect(writes(requests)).toHaveLength(1);
+    await act(async () => {
+      pending.answer(json({ ...RECETTES, title: 'Crêpes' }));
+      await Promise.resolve();
+    });
+  });
+
+  it('l’action « Renommer » d’un lecteur d’écran ouvre directement le champ', async () => {
+    await setup({ initialStep: 'rename' });
+
+    expect(titleField()).toHaveDisplayValue('Recettes');
+    expect(veil()).toHaveStyle({ flexDirection: 'column' });
+  });
+
   it('un échec garde le panneau, le texte saisi et le message du serveur', async () => {
     const { onClose } = await setup({}, (request) =>
       request.method === 'PATCH'
@@ -448,9 +574,7 @@ describe('supprimer', () => {
 
     await startDelete();
 
-    expect(
-      within(sheet()).getByText('Supprimer « Recettes » ? Cette discussion sera effacée.'),
-    ).toBeOnTheScreen();
+    expect(within(sheet()).getByText(QUESTION)).toBeOnTheScreen();
     expect(within(button('Supprimer')).getByText('Supprimer')).toHaveStyle({
       color: colors.danger,
     });
@@ -458,6 +582,48 @@ describe('supprimer', () => {
     expect(screen.queryByRole('button', { name: 'Renommer' })).toBeNull();
     expect(writes(requests)).toEqual([]);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('annonce la question aux lecteurs d’écran', async () => {
+    // Already a mock in React Native's Jest setup: its calls from other tests are cleared.
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    announce.mockClear();
+    await setup();
+    expect(announce).not.toHaveBeenCalled();
+
+    await startDelete();
+
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith(QUESTION);
+  });
+
+  it('l’action « Supprimer » d’un lecteur d’écran ouvre directement la confirmation, annoncée', async () => {
+    // Already a mock in React Native's Jest setup: its calls from other tests are cleared.
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    announce.mockClear();
+    const { requests } = await setup({ initialStep: 'delete' });
+
+    expect(within(sheet()).getByText(QUESTION)).toBeOnTheScreen();
+    expect(announce).toHaveBeenCalledWith(QUESTION);
+    expect(writes(requests)).toEqual([]);
+  });
+
+  it('deux appuis dans la même image ne suppriment qu’une fois', async () => {
+    const pending = manual();
+    const { requests, onDeleted } = await setup({}, (request) =>
+      request.method === 'DELETE' ? pending.promise : undefined,
+    );
+    await startDelete();
+    const confirm = button('Supprimer');
+
+    await pressTwiceAtOnce(confirm);
+
+    expect(writes(requests)).toHaveLength(1);
+    await act(async () => {
+      pending.answer(new Response(null, { status: 204 }));
+      await Promise.resolve();
+    });
+    expect(onDeleted).toHaveBeenCalledTimes(1);
   });
 
   it('« Annuler » ferme le panneau sans supprimer', async () => {
