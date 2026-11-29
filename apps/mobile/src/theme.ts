@@ -25,6 +25,8 @@ export const colors = Object.freeze({
   /** Bouton principal blanc, texte noir. */
   primaryButton: '#FFFFFF',
   onPrimaryButton: '#000000',
+  /** Voile qui assombrit l'écran sous le panneau du bas : noir à 70 %. */
+  backdrop: '#000000B3',
 } as const);
 
 /** Couleurs de la mascotte (spec §3.1), provisoire comme elle. */

@@ -51,6 +51,7 @@ async function renderContent(props: Partial<DrawerContentProps> = {}) {
   const handlers = {
     onNewConversation: jest.fn(),
     onSelect: jest.fn(),
+    onLongPress: jest.fn(),
     onSettings: jest.fn(),
   };
   const view = await render(
@@ -135,6 +136,49 @@ describe('contenu du menu de côté', () => {
 
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(YESTERDAY.id);
+  });
+
+  it('un appui long sur une conversation demande ses actions, sans l’ouvrir', async () => {
+    const { onSelect, onLongPress } = await renderContent();
+
+    await fireEvent(conversationButton('older', 'Jardin'), 'longPress');
+
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+    expect(onLongPress).toHaveBeenCalledWith(OLDER.id);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('dit aux lecteurs d’écran que l’appui long renomme ou supprime', async () => {
+    await renderContent();
+
+    for (const [group, title] of [
+      ['today', 'Crêpes'],
+      ['today', 'Nouvelle discussion'],
+      ['yesterday', 'Vacances'],
+    ] as const) {
+      expect(conversationButton(group, title)).toHaveProp(
+        'accessibilityHint',
+        'Appui long pour renommer ou supprimer',
+      );
+    }
+  });
+
+  it('propose « Renommer » et « Supprimer » comme actions des lecteurs d’écran', async () => {
+    const { onSelect, onLongPress } = await renderContent();
+    const row = conversationButton('yesterday', 'Vacances');
+
+    expect(row).toHaveProp('accessibilityActions', [
+      { name: 'rename', label: 'Renommer' },
+      { name: 'delete', label: 'Supprimer' },
+    ]);
+    await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'rename' } });
+    expect(onLongPress).toHaveBeenLastCalledWith(YESTERDAY.id, 'rename');
+    await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'delete' } });
+    expect(onLongPress).toHaveBeenLastCalledWith(YESTERDAY.id, 'delete');
+    // Une action inconnue (« activate », « longpress »…) ne fait rien de plus.
+    await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'magicTap' } });
+    expect(onLongPress).toHaveBeenCalledTimes(2);
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('« Nouvelle discussion » en haut du menu en demande une', async () => {

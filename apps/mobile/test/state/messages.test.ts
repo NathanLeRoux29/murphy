@@ -2153,3 +2153,85 @@ describe('type de l’échec affiché', () => {
     expect(harness.store.getState().errorKind).toBe('offline');
   });
 });
+
+describe('remise à zéro (conversation supprimée)', () => {
+  it('arrête la réponse en cours, vide la conversation ouverte et ignore la suite du flux', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, delta('Bien '));
+    await waitFor(() => {
+      expect(harness.store.getState().messages[keyOfLast(harness.store)]?.id).toBe(ASSISTANT_ID);
+    });
+    const reads = countRequests(harness, 'GET', MESSAGES_PATH);
+
+    harness.store.getState().reset();
+
+    expect(stream.aborted()).toBe(true);
+    expect(harness.store.getState()).toMatchObject({
+      conversationId: null,
+      keys: [],
+      messages: {},
+      loaded: false,
+      replying: false,
+      error: null,
+      errorCode: null,
+      errorKind: null,
+    });
+    stream.push(delta('trop tard'), done, { type: 'title', title: 'Ailleurs' });
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    harness.timers.advance(DELTA_FLUSH_MS);
+    expect(harness.store.getState().keys).toEqual([]);
+    expect(harness.store.getState().replying).toBe(false);
+    expect(harness.onTitle).not.toHaveBeenCalled();
+    // Rien n'est relu : la conversation n'existe plus.
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(reads);
+  });
+
+  it('efface l’erreur affichée', async () => {
+    const harness = setup(() => OFFLINE_ERROR());
+    await openConversation(harness);
+    expect(harness.store.getState().error).not.toBeNull();
+
+    harness.store.getState().reset();
+
+    expect(harness.store.getState().error).toBeNull();
+    expect(harness.store.getState().errorKind).toBeNull();
+  });
+
+  it('ignore une lecture des messages qui répond après', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+        : undefined,
+    );
+    const opening = openConversation(harness);
+    await waitFor(() => {
+      expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(1);
+    });
+
+    harness.store.getState().reset();
+    answer(json({ messages: history }));
+    await opening;
+
+    expect(harness.store.getState().keys).toEqual([]);
+    expect(harness.store.getState().loaded).toBe(false);
+    expect(harness.store.getState().conversationId).toBeNull();
+  });
+
+  it('refuse ensuite tout envoi, jusqu’à l’ouverture d’une conversation', async () => {
+    const harness = setup();
+    await openConversation(harness);
+
+    harness.store.getState().reset();
+
+    expect(harness.store.getState().send('Encore là ?')).toBe(false);
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+    expect(harness.store.getState().send('Bonjour')).toBe(true);
+  });
+});
