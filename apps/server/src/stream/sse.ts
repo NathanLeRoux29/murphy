@@ -12,17 +12,18 @@ export interface SseStream {
   readonly closed: boolean;
 }
 
+// No `connection` header: Node negotiates it, and closes the socket for a client that asks.
 const HEADERS = {
   'content-type': 'text/event-stream; charset=utf-8',
   'cache-control': 'no-cache, no-transform',
-  connection: 'keep-alive',
   'x-accel-buffering': 'no',
 };
 
 /**
  * Takes over the response and starts an SSE stream. From here on Fastify no
  * longer answers for this request, errors included: the caller must close the
- * stream on every path.
+ * stream on every path. If the headers cannot be sent, the connection is
+ * destroyed and the error rethrown.
  */
 export function openSseStream(reply: FastifyReply): SseStream {
   reply.hijack();
@@ -32,9 +33,15 @@ export function openSseStream(reply: FastifyReply): SseStream {
   let closed = clientGone;
   const clientCloseCallbacks: (() => void)[] = [];
   if (!clientGone) {
-    raw.writeHead(200, HEADERS);
-    // Without this, the client receives nothing until the first event is written.
-    raw.flushHeaders();
+    try {
+      raw.writeHead(200, HEADERS);
+      // Without this, the client receives nothing until the first event is written.
+      raw.flushHeaders();
+    } catch (error) {
+      // Hijacked: nothing else would ever end this connection.
+      raw.destroy();
+      throw error;
+    }
     // Never `request.raw`: it emits `close` as soon as the request body has been
     // read, so on every POST. The response closes without having been ended only
     // when the connection is lost.

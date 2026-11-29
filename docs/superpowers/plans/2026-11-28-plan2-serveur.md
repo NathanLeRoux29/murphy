@@ -526,7 +526,7 @@ export function createLlmClient(config: Config['llm']): LlmClient;
 
 **Fichiers :** créer `src/stream/sse.ts`, `src/stream/reply.ts`, `src/routes/messages.ts`, leurs tests ; compléter `test/helpers.ts` avec `readSse()` et `readRawSse()`.
 
-**`openSseStream(reply): SseStream`** prend la main sur la réponse (`reply.hijack()`), écrit les en-têtes (`content-type: text/event-stream; charset=utf-8`, `cache-control: no-cache, no-transform`, `connection: keep-alive`, `x-accel-buffering: no`) et **les envoie tout de suite** (`flushHeaders()`). Sans cela, le client ne reçoit rien avant le premier morceau du modèle (mesuré).
+**`openSseStream(reply): SseStream`** prend la main sur la réponse (`reply.hijack()`), écrit les en-têtes (`content-type: text/event-stream; charset=utf-8`, `cache-control: no-cache, no-transform`, `x-accel-buffering: no` ; l'en-tête `connection` est laissé à Node, qui ferme la connexion si le client le demande) et **les envoie tout de suite** (`flushHeaders()`). Si l'envoi des en-têtes échoue, la connexion est détruite et l'erreur relancée. Sans cela, le client ne reçoit rien avant le premier morceau du modèle (mesuré).
 
 ```ts
 interface SseStream {
