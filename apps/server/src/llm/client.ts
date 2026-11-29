@@ -39,13 +39,13 @@ function ignore(): void {
 }
 
 /** Options shared by every call: one attempt, no telemetry, no SDK output. */
-const QUIET = {
+export const QUIET = Object.freeze({
   maxRetries: 0,
-  telemetry: { isEnabled: false },
+  telemetry: Object.freeze({ isEnabled: false }),
   onWarning: ignore,
-} as const;
+} as const);
 
-function toLlmError(error: unknown, signal: AbortSignal): LlmError {
+export function toLlmError(error: unknown, signal: AbortSignal): LlmError {
   if (error instanceof LlmError) return error;
   // An aborted call fails with the signal's reason, which can be any value.
   if (signal.aborted) return new LlmError('aborted');
@@ -62,14 +62,18 @@ function toLlmError(error: unknown, signal: AbortSignal): LlmError {
 const fetchWithoutRedirect: typeof fetch = (input, init) =>
   fetch(input, { ...init, redirect: 'error' });
 
-export function createLlmClient(config: Config['llm']): LlmClient {
+export function createChatModel(config: Config['llm']) {
   const provider = createOpenAICompatible({
     name: 'llm',
     baseURL: config.baseUrl,
     apiKey: config.apiKey,
     fetch: fetchWithoutRedirect,
   });
-  const model = provider(config.model);
+  return provider(config.model);
+}
+
+export function createLlmClient(config: Config['llm']): LlmClient {
+  const model = createChatModel(config);
 
   return {
     async *streamChat({ messages, signal }) {
