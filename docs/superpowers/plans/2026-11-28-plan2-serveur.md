@@ -437,7 +437,7 @@ export function startFakeLlm(): Promise<FakeLlm>;
 - Sans scénario en file : un flux qui contient « ok » pour une requête en streaming, une réponse JSON « ok » pour une requête complète.
 - `requests[n].aborted` passe à `true` quand le client coupe la connexion avant la fin.
 - Le serveur écoute sur `127.0.0.1` et un port libre (`listen(0)`).
-- `closedPortUrl()` renvoie une URL dont le port vient d'être fermé, pour tester un modèle injoignable.
+- `closedPortUrl()` renvoie une URL sur un port qui refuse les connexions (port 2, hors de la plage éphémère, vérifié avant usage), pour tester un modèle injoignable.
 
 **Tests à écrire (avec `fetch`) :**
 - un flux renvoie les morceaux dans l'ordre, au format OpenAI, et se termine par `[DONE]` ;
