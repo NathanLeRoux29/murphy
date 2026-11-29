@@ -11,8 +11,12 @@ import {
   CONVERSATION_ID,
   OTHER_CONVERSATION_ID,
   conversation,
+  fakeStream,
   json,
   serve,
+  start,
+  delta,
+  type FakeStream,
   type Request,
 } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -462,6 +466,322 @@ describe('menu de côté', () => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
     expect(countRequests(requests, 'POST', '/conversations')).toBe(2);
+  });
+
+  describe('appui long sur une conversation', () => {
+    /** The panel of actions, once open. */
+    function panel(): ReturnType<typeof screen.getByTestId> {
+      return screen.getByTestId('conversation-actions-sheet');
+    }
+
+    function panelButton(name: string): ReturnType<typeof screen.getByTestId> {
+      return within(panel()).getByRole('button', { name });
+    }
+
+    /** The server, with renaming and deleting; `hangListAfterDelete` leaves the next list unanswered. */
+    function startActionsServer(options: { hangListAfterDelete?: boolean } = {}) {
+      let deleted: string | null = null;
+      let answerList: (response: Response) => void = () => undefined;
+      const requests = startServer((request) => {
+        if (request.method === 'PATCH') {
+          const { title } = request.body as { title: string };
+          const id = request.path.split('/').pop() ?? '';
+          return json({ ...conversation(id, title), updatedAt: '2026-11-29T11:00:00.000Z' });
+        }
+        if (request.method === 'DELETE') {
+          deleted = request.path.split('/').pop() ?? '';
+          return new Response(null, { status: 204 });
+        }
+        if (deleted !== null && request.method === 'GET' && request.path === '/conversations') {
+          if (options.hangListAfterDelete === true)
+            return new Promise<Response>((resolve) => {
+              answerList = resolve;
+            });
+          return json({ conversations: LIST.filter((c) => c.id !== deleted) });
+        }
+        return undefined;
+      });
+      return {
+        requests,
+        /** Ends the list left unanswered: it would be shared by the next reads. */
+        endList: async () => {
+          await act(async () => {
+            answerList(json({ conversations: LIST.filter((c) => c.id !== deleted) }));
+            await Promise.resolve();
+          });
+        },
+      };
+    }
+
+    it('ouvre le panneau de la conversation, par-dessus le menu', async () => {
+      startServer();
+      await openChat();
+      await openMenu();
+
+      await fireEvent(menuButton('Vacances'), 'longPress');
+
+      expect(within(panel()).getByRole('header', { name: 'Vacances' })).toBeOnTheScreen();
+      expect(panelButton('Renommer')).toBeOnTheScreen();
+      expect(panelButton('Supprimer')).toBeOnTheScreen();
+      // Ni ouverte, ni le menu fermé.
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+      expect(menu()).toBeOnTheScreen();
+    });
+
+    it('le retour d’Android ferme le panneau, et laisse le menu ouvert', async () => {
+      startServer();
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Vacances'), 'longPress');
+
+      await fireEvent(screen.getByTestId('conversation-actions'), 'requestClose');
+
+      expect(screen.queryByTestId('conversation-actions-sheet')).toBeNull();
+      expect(menu()).toBeOnTheScreen();
+    });
+
+    it('renommer change le nom dans le menu et ferme le panneau', async () => {
+      const { requests } = startActionsServer();
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Vacances'), 'longPress');
+
+      await fireEvent.press(panelButton('Renommer'));
+      await fireEvent.changeText(screen.getByLabelText('Nouveau titre'), ' Voyage ');
+      await fireEvent.press(panelButton('Enregistrer'));
+
+      expect(await within(menu()).findByRole('button', { name: 'Voyage' })).toBeOnTheScreen();
+      expect(within(menu()).queryByRole('button', { name: 'Vacances' })).toBeNull();
+      expect(screen.queryByTestId('conversation-actions-sheet')).toBeNull();
+      expect(requests.filter((r) => r.method === 'PATCH').map((r) => [r.path, r.body])).toEqual([
+        [`/conversations/${OTHER_CONVERSATION_ID}`, { title: 'Voyage' }],
+      ]);
+    });
+
+    it('supprimer une autre conversation la retire du menu, la discussion ouverte reste', async () => {
+      const { requests } = startActionsServer();
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Vacances'), 'longPress');
+
+      await fireEvent.press(panelButton('Supprimer'));
+      await fireEvent.press(panelButton('Supprimer'));
+
+      await waitFor(() => {
+        expect(within(menu()).queryByRole('button', { name: 'Vacances' })).toBeNull();
+      });
+      expect(screen.queryByTestId('conversation-actions-sheet')).toBeNull();
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+      expect(countRequests(requests, 'DELETE', `/conversations/${OTHER_CONVERSATION_ID}`)).toBe(1);
+    });
+
+    it('supprimer la conversation ouverte revient à « Nouvelle discussion »', async () => {
+      // La liste relue après la suppression reste sans réponse : l'écran d'ouverture ne repart pas
+      // aussitôt vers une autre conversation.
+      const { requests, endList } = startActionsServer({ hangListAfterDelete: true });
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Recettes'), 'longPress');
+
+      try {
+        await fireEvent.press(panelButton('Supprimer'));
+        await fireEvent.press(panelButton('Supprimer'));
+
+        await waitFor(() => {
+          expect(screen).toHavePathname('/');
+        });
+        expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
+        expect(screen.queryByTestId('conversation-actions-sheet')).toBeNull();
+        expect(screen.queryByTestId('drawer-content')).toBeNull();
+        expect(countRequests(requests, 'DELETE', `/conversations/${CONVERSATION_ID}`)).toBe(1);
+        expect(useConversationStore.getState().conversations.map((c) => c.id)).toEqual([
+          OTHER_CONVERSATION_ID,
+        ]);
+
+        // Le retour d'Android ne rouvre pas la conversation supprimée.
+        await pressBack();
+        expect(screen).not.toHavePathname(`/c/${CONVERSATION_ID}`);
+      } finally {
+        await endList();
+      }
+    });
+
+    it('l’action « Supprimer » d’un lecteur d’écran ouvre le panneau sur la confirmation', async () => {
+      startServer();
+      await openChat();
+      await openMenu();
+
+      await fireEvent(menuButton('Vacances'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'delete' },
+      });
+
+      expect(
+        within(panel()).getByText('Supprimer « Vacances » ? Cette discussion sera effacée.'),
+      ).toBeOnTheScreen();
+      expect(within(panel()).queryByRole('button', { name: 'Renommer' })).toBeNull();
+    });
+
+    it('l’action « Renommer » d’un lecteur d’écran ouvre le panneau sur le champ', async () => {
+      startServer();
+      await openChat();
+      await openMenu();
+
+      await fireEvent(menuButton('Vacances'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'rename' },
+      });
+
+      expect(screen.getByLabelText('Nouveau titre')).toHaveDisplayValue('Vacances');
+    });
+
+    it('le panneau disparaît si la conversation n’est plus dans la liste relue', async () => {
+      let gone = false;
+      startServer((request) =>
+        gone && request.method === 'GET' && request.path === '/conversations'
+          ? json({ conversations: LIST.filter((c) => c.id !== OTHER_CONVERSATION_ID) })
+          : undefined,
+      );
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Vacances'), 'longPress');
+      expect(panel()).toBeOnTheScreen();
+
+      // Supprimée ailleurs : la liste relue ne l'a plus.
+      gone = true;
+      await act(async () => {
+        await useConversationStore.getState().refreshList();
+      });
+
+      expect(screen.queryByTestId('conversation-actions-sheet')).toBeNull();
+      expect(menu()).toBeOnTheScreen();
+    });
+
+    it('supprimer la conversation ouverte pendant une réponse arrête la réponse et vide la discussion', async () => {
+      const streams: FakeStream[] = [];
+      let deleted = false;
+      let answerList: (response: Response) => void = () => undefined;
+      startServer((request) => {
+        if (request.method === 'POST' && request.path.endsWith('/messages')) {
+          const stream = fakeStream(request.signal);
+          streams.push(stream);
+          return stream.response;
+        }
+        if (request.method === 'DELETE') {
+          deleted = true;
+          return new Response(null, { status: 204 });
+        }
+        // The list read after the deletion stays unanswered: the opening screen stays on `/`.
+        if (deleted && request.method === 'GET' && request.path === '/conversations')
+          return new Promise<Response>((resolve) => {
+            answerList = resolve;
+          });
+        return undefined;
+      });
+      await openChat();
+      await fireEvent.changeText(screen.getByLabelText('Message pour Murphy'), 'Des crêpes ?');
+      await fireEvent.press(screen.getByRole('button', { name: 'Envoyer' }));
+      await waitFor(() => {
+        expect(streams).toHaveLength(1);
+      });
+      const [stream] = streams;
+      if (stream === undefined) throw new Error('Flux absent');
+      stream.push(start, delta('Voici '));
+      await waitFor(() => {
+        expect(useMessageStore.getState().replying).toBe(true);
+      });
+      await openMenu();
+      await fireEvent(menuButton('Recettes'), 'longPress');
+
+      try {
+        await fireEvent.press(panelButton('Supprimer'));
+        await fireEvent.press(panelButton('Supprimer'));
+
+        await waitFor(() => {
+          expect(screen).toHavePathname('/');
+        });
+        expect(stream.aborted()).toBe(true);
+        expect(useMessageStore.getState()).toMatchObject({
+          conversationId: null,
+          keys: [],
+          replying: false,
+          error: null,
+        });
+      } finally {
+        await act(async () => {
+          answerList(json({ conversations: LIST.slice(1) }));
+          await Promise.resolve();
+        });
+      }
+    });
+
+    it('lit la conversation ouverte au moment où la suppression aboutit, pas à l’appui', async () => {
+      let answerDelete: (response: Response) => void = () => undefined;
+      let deleted = false;
+      let answerList: (response: Response) => void = () => undefined;
+      startServer((request) => {
+        if (request.method === 'DELETE')
+          return new Promise<Response>((resolve) => {
+            answerDelete = (response) => {
+              deleted = true;
+              resolve(response);
+            };
+          });
+        if (deleted && request.method === 'GET' && request.path === '/conversations')
+          return new Promise<Response>((resolve) => {
+            answerList = resolve;
+          });
+        return undefined;
+      });
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Vacances'), 'longPress');
+      await fireEvent.press(panelButton('Supprimer'));
+      await fireEvent.press(panelButton('Supprimer'));
+
+      // Pendant la suppression, « Vacances » devient la conversation ouverte.
+      await act(() => {
+        router.navigate(`/c/${OTHER_CONVERSATION_ID}`);
+      });
+      await waitFor(() => {
+        expect(useMessageStore.getState().conversationId).toBe(OTHER_CONVERSATION_ID);
+      });
+
+      try {
+        await act(async () => {
+          answerDelete(new Response(null, { status: 204 }));
+          await Promise.resolve();
+        });
+
+        await waitFor(() => {
+          expect(screen).toHavePathname('/');
+        });
+        expect(useMessageStore.getState().conversationId).toBeNull();
+      } finally {
+        await act(async () => {
+          answerList(json({ conversations: LIST.slice(0, 1) }));
+          await Promise.resolve();
+        });
+      }
+    });
+
+    it('un échec de la suppression garde le panneau avec le message, et la discussion', async () => {
+      startServer((request) =>
+        request.method === 'DELETE'
+          ? Promise.reject(new TypeError('Network request failed'))
+          : undefined,
+      );
+      await openChat();
+      await openMenu();
+      await fireEvent(menuButton('Recettes'), 'longPress');
+
+      await fireEvent.press(panelButton('Supprimer'));
+      await fireEvent.press(panelButton('Supprimer'));
+
+      expect(
+        await within(panel()).findByText('Murphy fait dodo : impossible de joindre le serveur.'),
+      ).toBeOnTheScreen();
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+      expect(menuButton('Recettes')).toBeOnTheScreen();
+    });
   });
 
   it('le retour d’Android ferme d’abord le menu ouvert', async () => {

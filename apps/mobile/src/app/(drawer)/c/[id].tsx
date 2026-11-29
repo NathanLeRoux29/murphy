@@ -3,19 +3,12 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import type { DrawerNavigationProp } from 'expo-router/drawer';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Composer } from '../../../components/Composer';
 import { MessageList } from '../../../components/MessageList';
+import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../../theme';
@@ -28,32 +21,6 @@ function KeepAwakeWhileReplying() {
   // A failed release is ignored rather than left as an unhandled rejection.
   useKeepAwake(undefined, { suppressDeactivateWarnings: true });
   return null;
-}
-
-/** The keyboard events that KeyboardAvoidingView itself follows, on each platform. */
-const KEYBOARD_EVENTS =
-  Platform.OS === 'ios'
-    ? (['keyboardWillShow', 'keyboardWillHide'] as const)
-    : (['keyboardDidShow', 'keyboardDidHide'] as const);
-
-/** Whether the keyboard is open, in step with KeyboardAvoidingView. */
-function useKeyboardShown(): boolean {
-  const [shown, setShown] = useState(() => Keyboard.isVisible());
-  useEffect(() => {
-    const [showEvent, hideEvent] = KEYBOARD_EVENTS;
-    const subscriptions = [
-      Keyboard.addListener(showEvent, () => {
-        setShown(true);
-      }),
-      Keyboard.addListener(hideEvent, () => {
-        setShown(false);
-      }),
-    ];
-    return () => {
-      for (const subscription of subscriptions) subscription.remove();
-    };
-  }, []);
-  return shown;
 }
 
 function send(text: string): boolean {

@@ -89,6 +89,11 @@ interface MessagesState {
   retry(): boolean;
   /** Stops the reply in progress: the partial text stays. */
   stop(): void;
+  /**
+   * Leaves the open conversation, deleted: stops the reply in progress, ignores what its stream
+   * and reads bring afterwards, and empties the messages and the error. Nothing is read.
+   */
+  reset(): void;
 }
 
 export type MessageStore = UseBoundStore<StoreApi<MessagesState>>;
@@ -429,6 +434,30 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       active = control;
     }
 
+    /**
+     * Leaves the open conversation for `conversationId` (`null`: none): stops the reply in
+     * progress and empties the screen. The answers and stream events of the conversation left
+     * are ignored from now on.
+     */
+    function leave(conversationId: string | null): void {
+      generation += 1;
+      checking.clear();
+      staleRead = false;
+      const previous = active;
+      active = null;
+      set({
+        conversationId,
+        keys: [],
+        messages: {},
+        loaded: false,
+        replying: false,
+        error: null,
+        errorCode: null,
+        errorKind: null,
+      });
+      previous?.stop();
+    }
+
     function sendText(conversationId: string, text: string): void {
       localCount += 1;
       const userKey = `local-user-${String(localCount)}`;
@@ -488,22 +517,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           // a reply in progress goes on. Outside a reply, its messages are read again.
           return state.replying ? Promise.resolve() : read();
         }
-        generation += 1;
-        checking.clear();
-        staleRead = false;
-        const previous = active;
-        active = null;
-        set({
-          conversationId,
-          keys: [],
-          messages: {},
-          loaded: false,
-          replying: false,
-          error: null,
-          errorCode: null,
-          errorKind: null,
-        });
-        previous?.stop();
+        leave(conversationId);
         return read();
       },
 
@@ -559,6 +573,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
 
       stop() {
         active?.stop();
+      },
+
+      reset() {
+        leave(null);
       },
     };
   });

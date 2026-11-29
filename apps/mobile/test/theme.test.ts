@@ -59,6 +59,7 @@ describe('couleurs du thème (spec §3.2)', () => {
       successBackground: '#052E16',
       primaryButton: '#FFFFFF',
       onPrimaryButton: '#000000',
+      backdrop: '#000000B3',
     });
   });
 
