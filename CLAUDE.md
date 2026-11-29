@@ -13,4 +13,4 @@
 - L'agent s'appelle **Murphy** dans l'interface ; le nom du modèle n'apparaît que dans les Réglages.
 - Versions partagées (`zod`, `typescript`, `vitest`…) : passer par le `catalog:` de `pnpm-workspace.yaml`.
 - Avant de déclarer une tâche finie : `pnpm check` doit passer.
-- Le CI n'appelle jamais le vrai modèle : utiliser le faux modèle des tests (créé au plan 2).
+- Le CI n'appelle jamais le vrai modèle : utiliser le faux modèle des tests (`apps/server/test/fakeLlm.ts`).

@@ -1,0 +1,512 @@
+import { connect } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closedPortUrl, startFakeLlm, type FakeLlm } from './fakeLlm.js';
+
+let fake: FakeLlm;
+
+beforeEach(async () => {
+  fake = await startFakeLlm();
+});
+
+afterEach(async () => {
+  await fake.close();
+});
+
+function post(
+  body: unknown,
+  init: { signal?: AbortSignal; headers?: Record<string, string> } = {},
+) {
+  return fetch(`${fake.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...init.headers },
+    body: JSON.stringify(body),
+    ...(init.signal ? { signal: init.signal } : {}),
+  });
+}
+
+const streamBody = { model: 'm', stream: true, messages: [{ role: 'user', content: 'salut' }] };
+const jsonBody = { model: 'm', messages: [{ role: 'user', content: 'salut' }] };
+
+interface Chunk {
+  id: string;
+  object: string;
+  created: number;
+  model: string;
+  choices: {
+    index: number;
+    delta: { role?: string; content?: string; reasoning_content?: string };
+    finish_reason: string | null;
+  }[];
+}
+
+/** Parses the `data:` lines of an SSE body; `[DONE]` is returned as the string. */
+function parseSse(raw: string): (Chunk | '[DONE]')[] {
+  return raw
+    .split('\n\n')
+    .filter((block) => block.length > 0)
+    .map((block) => {
+      expect(block.startsWith('data: ')).toBe(true);
+      const payload = block.slice('data: '.length);
+      return payload === '[DONE]' ? '[DONE]' : (JSON.parse(payload) as Chunk);
+    });
+}
+
+describe('startFakeLlm', () => {
+  it('listens on 127.0.0.1 with a /v1 base url', () => {
+    expect(fake.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+  });
+
+  it('streams chunks in order in OpenAI format and ends with [DONE]', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['Bon', 'jour', ' !'] });
+    const res = await post(streamBody);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const events = parseSse(await res.text());
+    expect(events.at(-1)).toBe('[DONE]');
+    const chunks = events.slice(0, -1) as Chunk[];
+    // 3 content chunks + 1 final chunk
+    expect(chunks).toHaveLength(4);
+    expect(chunks.slice(0, 3).map((c) => c.choices[0]?.delta.content)).toEqual([
+      'Bon',
+      'jour',
+      ' !',
+    ]);
+    for (const chunk of chunks) {
+      expect(chunk.object).toBe('chat.completion.chunk');
+      expect(chunk.id).toMatch(/^chatcmpl-/);
+      expect(typeof chunk.created).toBe('number');
+      expect(typeof chunk.model).toBe('string');
+      expect(chunk.choices[0]?.index).toBe(0);
+    }
+    expect(chunks[0]?.choices[0]?.delta.role).toBe('assistant');
+    expect(chunks.slice(0, 3).every((c) => c.choices[0]?.finish_reason === null)).toBe(true);
+    const last = chunks[3];
+    expect(last?.choices[0]?.delta).toEqual({});
+    expect(last?.choices[0]?.finish_reason).toBe('stop');
+  });
+
+  it('delays chunks without reordering them', async () => {
+    fake.enqueueStream({
+      kind: 'stream',
+      chunks: ['a', 'b'],
+      chunkDelayMs: 3,
+      firstChunkDelayMs: 3,
+    });
+    const res = await post(streamBody);
+    const events = parseSse(await res.text()).slice(0, 2) as Chunk[];
+    expect(events.map((c) => c.choices[0]?.delta.content)).toEqual(['a', 'b']);
+  });
+
+  it('records body, headers and stream flag of each request', async () => {
+    await post(streamBody, { headers: { authorization: 'Bearer secret-key' } });
+    await post(jsonBody);
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[0]?.body).toEqual(streamBody);
+    expect(fake.requests[0]?.headers.authorization).toBe('Bearer secret-key');
+    expect(fake.requests[0]?.stream).toBe(true);
+    expect(fake.requests[1]?.body).toEqual(jsonBody);
+    expect(fake.requests[1]?.stream).toBe(false);
+    expect(fake.requests[0]?.aborted).toBe(false);
+  });
+
+  it('defaults to a stream containing "ok" and a JSON reply "ok"', async () => {
+    const streamed = parseSse(await (await post(streamBody)).text());
+    expect((streamed[0] as Chunk).choices[0]?.delta.content).toBe('ok');
+    expect(streamed.at(-1)).toBe('[DONE]');
+
+    const json = (await (await post(jsonBody)).json()) as {
+      object: string;
+      choices: { message: { role: string; content: string }; finish_reason: string }[];
+      usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    };
+    expect(json.object).toBe('chat.completion');
+    expect(json.choices[0]?.message).toEqual({ role: 'assistant', content: 'ok' });
+    expect(json.choices[0]?.finish_reason).toBe('stop');
+    expect(json.usage.total_tokens).toBe(json.usage.prompt_tokens + json.usage.completion_tokens);
+  });
+
+  it('error returns the requested status and body in the stream queue', async () => {
+    fake.enqueueStream({ kind: 'error', status: 429, body: { error: { message: 'slow down' } } });
+    const res = await post(streamBody);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: { message: 'slow down' } });
+  });
+
+  it('error returns the requested status and body in the json queue', async () => {
+    fake.enqueueJson({ kind: 'error', status: 503, body: { custom: true } });
+    const res = await post(jsonBody);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ custom: true });
+  });
+
+  it('error uses a default body', async () => {
+    fake.enqueueStream({ kind: 'error', status: 500 });
+    const res = await post(streamBody);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: { message: 'fake error', type: 'server_error' } });
+  });
+
+  it('cut drops the connection after the chunks', async () => {
+    fake.enqueueStream({ kind: 'cut', chunks: ['a', 'b'] });
+    const res = await post(streamBody);
+    const reader = bodyReader(res);
+    const decoder = new TextDecoder();
+    let received = '';
+    await expect(
+      (async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          received += decoder.decode(value);
+        }
+      })(),
+    ).rejects.toThrow();
+    expect(received).toContain('"content":"b"');
+    expect(received).not.toContain('[DONE]');
+  });
+
+  it('truncated ends cleanly without finish_reason nor [DONE]', async () => {
+    fake.enqueueStream({ kind: 'truncated', chunks: ['a', 'b'] });
+    const res = await post(streamBody);
+    const events = parseSse(await res.text()) as Chunk[];
+    expect(events).toHaveLength(2);
+    expect(events.map((c) => c.choices[0]?.delta.content)).toEqual(['a', 'b']);
+    expect(events.every((c) => c.choices[0]?.finish_reason === null)).toBe(true);
+  });
+
+  it('stall sends the chunks then keeps the connection open', async () => {
+    fake.enqueueStream({ kind: 'stall', chunks: ['a'] });
+    const controller = new AbortController();
+    const res = await post(streamBody, { signal: controller.signal });
+    const reader = bodyReader(res);
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain('"content":"a"');
+    // The next read stays pending until the client gives up.
+    const next = reader.read();
+    const outcome = await Promise.race([
+      next.then(() => 'data'),
+      new Promise((resolve) =>
+        setImmediate(() => {
+          resolve('pending');
+        }),
+      ),
+    ]);
+    expect(outcome).toBe('pending');
+    next.catch(() => undefined);
+    controller.abort();
+    await waitForAborted(0);
+  });
+
+  it('hang never answers and records aborted when the client gives up', async () => {
+    fake.enqueueStream({ kind: 'hang' });
+    const controller = new AbortController();
+    const pending = post(streamBody, { signal: controller.signal });
+    pending.catch(() => undefined);
+    await waitForRequests(1);
+    expect(fake.requests[0]?.aborted).toBe(false);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    await waitForAborted(0);
+  });
+
+  it('hang works in the json queue too', async () => {
+    fake.enqueueJson({ kind: 'hang' });
+    const controller = new AbortController();
+    const pending = post(jsonBody, { signal: controller.signal });
+    pending.catch(() => undefined);
+    await waitForRequests(1);
+    controller.abort();
+    await waitForAborted(0);
+  });
+
+  it('does not flag a completed request as aborted', async () => {
+    await (await post(streamBody)).text();
+    await (await post(jsonBody)).text();
+    expect(fake.requests.map((r) => r.aborted)).toEqual([false, false]);
+  });
+
+  it('reasoning sends reasoning chunks before the text', async () => {
+    fake.enqueueStream({ kind: 'reasoning', reasoning: ['hm', 'ok'], chunks: ['Réponse'] });
+    const events = parseSse(await (await post(streamBody)).text());
+    const chunks = events.slice(0, -1) as Chunk[];
+    const deltas = chunks.map((c) => c.choices[0]?.delta);
+    expect(deltas[0]).toMatchObject({ role: 'assistant', reasoning_content: 'hm' });
+    expect(deltas[1]).toMatchObject({ reasoning_content: 'ok' });
+    expect(deltas[2]).toMatchObject({ content: 'Réponse' });
+    expect(deltas[0]).not.toHaveProperty('content');
+    expect(chunks.at(-1)?.choices[0]?.finish_reason).toBe('stop');
+    expect(events.at(-1)).toBe('[DONE]');
+  });
+
+  it('json returns a complete response', async () => {
+    fake.enqueueJson({ kind: 'json', content: 'Un titre' });
+    const res = await post(jsonBody);
+    expect(res.headers.get('content-type')).toContain('application/json');
+    const body = (await res.json()) as { choices: { message: { content: string } }[] };
+    expect(body.choices[0]?.message.content).toBe('Un titre');
+  });
+
+  it('toolCall returns a tool call with finish_reason tool_calls', async () => {
+    fake.enqueueJson({ kind: 'toolCall', name: 'lookup', arguments: '{"q":"x"}' });
+    const body = (await (await post(jsonBody)).json()) as {
+      choices: {
+        message: {
+          content: unknown;
+          tool_calls: { id: string; type: string; function: { name: string; arguments: string } }[];
+        };
+        finish_reason: string;
+      }[];
+    };
+    const choice = body.choices[0];
+    if (!choice) throw new Error('no choice');
+    expect(choice.finish_reason).toBe('tool_calls');
+    expect(choice.message.content).toBeNull();
+    expect(choice.message.tool_calls).toHaveLength(1);
+    expect(choice.message.tool_calls[0]).toMatchObject({
+      type: 'function',
+      function: { name: 'lookup', arguments: '{"q":"x"}' },
+    });
+    expect(choice.message.tool_calls[0]?.id).toEqual(expect.any(String));
+  });
+
+  it('a json request does not consume the stream queue, and vice versa', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['flux'] });
+    fake.enqueueJson({ kind: 'json', content: 'complet' });
+    const json = (await (await post(jsonBody)).json()) as {
+      choices: { message: { content: string } }[];
+    };
+    expect(json.choices[0]?.message.content).toBe('complet');
+    const events = parseSse(await (await post(streamBody)).text());
+    expect((events[0] as Chunk).choices[0]?.delta.content).toBe('flux');
+  });
+
+  it('consumes the scenarios of a queue in order, then falls back to the default', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['un'] }, { kind: 'stream', chunks: ['deux'] });
+    const contents: (string | undefined)[] = [];
+    for (let i = 0; i < 3; i++) {
+      const events = parseSse(await (await post(streamBody)).text());
+      contents.push((events[0] as Chunk).choices[0]?.delta.content);
+    }
+    expect(contents).toEqual(['un', 'deux', 'ok']);
+  });
+
+  it('close() also closes pending connections', async () => {
+    fake.enqueueStream({ kind: 'hang' }, { kind: 'stall', chunks: ['a'] });
+    post(streamBody).catch(() => undefined);
+    const stalled = post(streamBody);
+    stalled.catch(() => undefined);
+    await waitForRequests(2);
+    await expect(fake.close()).resolves.toBeUndefined();
+  });
+});
+
+describe('fake behaviour details', () => {
+  const pendingTick = (): Promise<string> =>
+    new Promise((resolve) => {
+      setImmediate(() => {
+        resolve('pending');
+      });
+    });
+
+  it('serves a stream request first without taking the json scenario', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['flux'] });
+    fake.enqueueJson({ kind: 'json', content: 'complet' });
+    const events = parseSse(await (await post(streamBody)).text());
+    expect((events[0] as Chunk).choices[0]?.delta.content).toBe('flux');
+    const json = (await (await post(jsonBody)).json()) as {
+      choices: { message: { content: string } }[];
+    };
+    expect(json.choices[0]?.message.content).toBe('complet');
+  });
+
+  it('chunkDelayMs holds back the next chunk', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['a', 'b'], chunkDelayMs: 20 });
+    const reader = bodyReader(await post(streamBody));
+    const first = new TextDecoder().decode((await reader.read()).value);
+    expect(first).toContain('"content":"a"');
+    expect(first).not.toContain('"content":"b"');
+    await reader.cancel();
+  });
+
+  it('firstChunkDelayMs: headers arrive while the first read is pending', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['a'], firstChunkDelayMs: 20 });
+    const res = await post(streamBody);
+    expect(res.status).toBe(200);
+    const read = bodyReader(res).read();
+    expect(await Promise.race([read.then(() => 'data'), pendingTick()])).toBe('pending');
+    expect(new TextDecoder().decode((await read).value)).toContain('"content":"a"');
+  });
+
+  it('reasoning with chunkDelayMs delivers chunks in separate reads', async () => {
+    fake.enqueueStream({
+      kind: 'reasoning',
+      reasoning: ['r1', 'r2'],
+      chunks: ['t'],
+      chunkDelayMs: 5,
+    });
+    const reader = bodyReader(await post(streamBody));
+    const decoder = new TextDecoder();
+    const reads: string[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      reads.push(decoder.decode(value));
+    }
+    expect(reads[0]).toContain('"reasoning_content":"r1"');
+    expect(reads[0]).not.toContain('r2');
+    expect(reads.findIndex((r) => r.includes('"reasoning_content":"r2"'))).toBeGreaterThan(0);
+    expect(reads.findIndex((r) => r.includes('"content":"t"'))).toBeGreaterThan(1);
+  });
+
+  it('stall with no chunks still answers 200, unlike hang', async () => {
+    fake.enqueueStream({ kind: 'stall', chunks: [] });
+    const controller = new AbortController();
+    const res = await post(streamBody, { signal: controller.signal });
+    expect(res.status).toBe(200);
+    controller.abort();
+  });
+
+  it('close() clears the delay timer of a long firstChunkDelayMs', async () => {
+    const delayMs = 600_000;
+    const created: unknown[] = [];
+    const cleared: unknown[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn: () => void, ms?: number) => {
+      const handle = realSetTimeout(fn, ms);
+      if (ms === delayMs) created.push(handle);
+      return handle;
+    });
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle?: NodeJS.Timeout) => {
+      cleared.push(handle);
+      realClearTimeout(handle);
+    }) as typeof clearTimeout);
+    try {
+      fake.enqueueStream({ kind: 'stream', chunks: ['a'], firstChunkDelayMs: delayMs });
+      const res = await post(streamBody);
+      bodyReader(res)
+        .read()
+        .catch(() => undefined);
+      expect(created).toHaveLength(1);
+      await fake.close();
+      await vi.waitFor(() => {
+        expect(cleared).toContain(created[0]);
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('an upload aborted mid-body does not crash and is not served', async () => {
+    const { port } = new URL(fake.baseUrl);
+    const socket = connect(Number(port), '127.0.0.1');
+    await new Promise<void>((resolve) => {
+      socket.once('connect', resolve);
+    });
+    socket.write(
+      'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{"stream":',
+    );
+    socket.destroy();
+    // A later request is still served normally.
+    const res = await post(jsonBody);
+    expect(res.status).toBe(200);
+  });
+
+  it('cut leaves aborted false', async () => {
+    fake.enqueueStream({ kind: 'cut', chunks: ['a'] });
+    const res = await post(streamBody);
+    await res.text().catch(() => undefined);
+    // Wait for the server side to see the connection close.
+    await vi.waitFor(() => {
+      expect(fake.requests).toHaveLength(1);
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.requests[0]?.aborted).toBe(false);
+  });
+
+  it('close() on a pending hang leaves aborted false, a client abort sets it', async () => {
+    fake.enqueueStream({ kind: 'hang' }, { kind: 'hang' });
+    const controller = new AbortController();
+    const first = post(streamBody, { signal: controller.signal });
+    first.catch(() => undefined);
+    const second = post(streamBody);
+    second.catch(() => undefined);
+    await waitForRequests(2);
+    controller.abort();
+    await waitForAborted(0);
+    await fake.close();
+    await expect(second).rejects.toThrow();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.requests.map((r) => r.aborted)).toEqual([true, false]);
+  });
+
+  it('answers 404 on unknown routes without consuming scenarios', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['flux'] });
+    fake.enqueueJson({ kind: 'json', content: 'complet' });
+    const get = await fetch(`${fake.baseUrl}/nope`);
+    expect(get.status).toBe(404);
+    expect(await get.json()).toHaveProperty('error');
+    const other = await fetch(`${fake.baseUrl}/other`, {
+      method: 'POST',
+      body: JSON.stringify(streamBody),
+    });
+    expect(other.status).toBe(404);
+    const wrongMethod = await fetch(`${fake.baseUrl}/chat/completions`);
+    expect(wrongMethod.status).toBe(404);
+    expect(fake.requests).toHaveLength(3);
+    const events = parseSse(await (await post(streamBody)).text());
+    expect((events[0] as Chunk).choices[0]?.delta.content).toBe('flux');
+    const json = (await (await post(jsonBody)).json()) as {
+      choices: { message: { content: string } }[];
+    };
+    expect(json.choices[0]?.message.content).toBe('complet');
+  });
+
+  it('records method and url', async () => {
+    await post(jsonBody);
+    await fetch(`${fake.baseUrl}/nope`);
+    expect(fake.requests.map((r) => [r.method, r.url])).toEqual([
+      ['POST', '/v1/chat/completions'],
+      ['GET', '/v1/nope'],
+    ]);
+  });
+
+  it('uses the default error body in the json queue', async () => {
+    fake.enqueueJson({ kind: 'error', status: 500 });
+    const res = await post(jsonBody);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: { message: 'fake error', type: 'server_error' } });
+  });
+
+  it('treats stream: "true" as a non-stream request', async () => {
+    fake.enqueueJson({ kind: 'json', content: 'complet' });
+    const res = await post({ ...jsonBody, stream: 'true' });
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(fake.requests[0]?.stream).toBe(false);
+  });
+});
+
+describe('closedPortUrl', () => {
+  it('returns a url whose port refuses connections', async () => {
+    const url = await closedPortUrl();
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+    await expect(fetch(`${url}/chat/completions`, { method: 'POST' })).rejects.toThrow();
+  });
+});
+
+async function waitForRequests(count: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(fake.requests.length).toBeGreaterThanOrEqual(count);
+  });
+}
+
+async function waitForAborted(index: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(fake.requests[index]?.aborted).toBe(true);
+  });
+}
+
+function bodyReader(res: Response): ReadableStreamDefaultReader<Uint8Array> {
+  if (!res.body) throw new Error('no body');
+  return res.body.getReader();
+}
