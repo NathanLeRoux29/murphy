@@ -12,15 +12,21 @@ const INTERNAL_ERROR: StreamEvent = {
   message: 'Erreur interne du serveur.',
 };
 
+/** Takes the lock, which must be free. */
+function lock(replies: ActiveReplies, conversationId: string): AbortController {
+  const controller = replies.start(conversationId);
+  if (controller === undefined) throw new Error('the lock must be free');
+  return controller;
+}
+
 describe('ActiveReplies', () => {
   it('locks a conversation until its reply finishes', () => {
     const replies = new ActiveReplies();
-    const first = replies.start('a');
-    expect(first).toBeInstanceOf(AbortController);
-    expect(first?.signal.aborted).toBe(false);
+    const first = lock(replies, 'a');
+    expect(first.signal.aborted).toBe(false);
     expect(replies.start('a')).toBeUndefined();
 
-    replies.finish('a');
+    replies.finish('a', first);
     const second = replies.start('a');
     expect(second).toBeInstanceOf(AbortController);
     expect(second).not.toBe(first);
@@ -28,12 +34,25 @@ describe('ActiveReplies', () => {
 
   it('locks each conversation separately', () => {
     const replies = new ActiveReplies();
-    const a = replies.start('a');
+    const a = lock(replies, 'a');
     const b = replies.start('b');
     expect(b).toBeInstanceOf(AbortController);
     expect(b).not.toBe(a);
-    replies.finish('a');
+    replies.finish('a', a);
     expect(replies.start('b')).toBeUndefined();
+  });
+
+  it('ignores a stale finish from an older reply of the same conversation', () => {
+    const replies = new ActiveReplies();
+    const old = lock(replies, 'a');
+    replies.finish('a', old);
+    const newer = lock(replies, 'a');
+
+    // The old reply finishing late must not free the lock of the newer one.
+    replies.finish('a', old);
+    expect(replies.start('a')).toBeUndefined();
+    replies.finish('a', newer);
+    expect(replies.start('a')).toBeInstanceOf(AbortController);
   });
 
   it('aborts one reply and keeps its lock until the reply finishes', () => {
@@ -49,7 +68,7 @@ describe('ActiveReplies', () => {
   it('ignores an unknown conversation on abort and finish', () => {
     const replies = new ActiveReplies();
     replies.abort('unknown');
-    replies.finish('unknown');
+    replies.finish('unknown', new AbortController());
     expect(replies.start('unknown')).toBeInstanceOf(AbortController);
   });
 
@@ -161,9 +180,10 @@ async function setup(llm: LlmClient) {
   };
   const reply = () => db.messages.list(conversation.id)[1];
   const lockIsFree = () => {
-    const free = activeReplies.start(conversation.id) !== undefined;
-    activeReplies.finish(conversation.id);
-    return free;
+    const probe = activeReplies.start(conversation.id);
+    if (probe === undefined) return false;
+    activeReplies.finish(conversation.id, probe);
+    return true;
   };
   return {
     ...fake,
@@ -305,6 +325,43 @@ describe('streamAssistantReply', () => {
     });
   });
 
+  it('saves the text received before sending the error, and never throws if that send fails', async () => {
+    const t = await setup(scriptedLlm([text('Il est '), new LlmError('network')]));
+    const failure = new Error('socket gone');
+    const send = t.stream.send.bind(t.stream);
+    vi.spyOn(t.stream, 'send').mockImplementation((event) => {
+      if (event.type === 'error') throw failure;
+      send(event);
+    });
+    await expect(streamAssistantReply(t.context)).resolves.toBeUndefined();
+
+    expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+    expect(t.stream.closed).toBe(true);
+    expect(t.controller.signal.aborted).toBe(true);
+    expect(t.lockIsFree()).toBe(true);
+    expect(t.log.error).toHaveBeenCalledOnce();
+    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure, outcome: 'error' });
+  });
+
+  it('logs the original unexpected error when saving the text received fails too', async () => {
+    const t = await setup(scriptedLlm([text('Midi.')]));
+    const original = new Error('disk full');
+    vi.spyOn(t.db.messages, 'update')
+      .mockImplementationOnce(() => {
+        throw original;
+      })
+      .mockImplementationOnce(() => {
+        throw new Error('disk still full');
+      });
+    await streamAssistantReply(t.context);
+
+    expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
+    expect(t.lockIsFree()).toBe(true);
+    expect(t.log.error).toHaveBeenCalledOnce();
+    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: original, outcome: 'error' });
+  });
+
+  // A model error is expected and carries nothing worth logging: the save failure is the bug.
   it('logs the failure to save the text received after a model error', async () => {
     const t = await setup(scriptedLlm([text('Il est '), new LlmError('network')]));
     const failure = new Error('disk full');

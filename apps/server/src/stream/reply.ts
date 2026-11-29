@@ -20,8 +20,14 @@ export class ActiveReplies {
     return controller;
   }
 
-  finish(conversationId: string): void {
-    this.#controllers.delete(conversationId);
+  /**
+   * Releases the lock, only if it is still the one `controller` holds: a reply
+   * finishing late never frees the lock of a newer one.
+   */
+  finish(conversationId: string, controller: AbortController): void {
+    if (this.#controllers.get(conversationId) === controller) {
+      this.#controllers.delete(conversationId);
+    }
   }
 
   abort(conversationId: string): void {
@@ -82,23 +88,29 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     outcome = 'complete';
   } catch (error) {
     // An `LlmError` carries nothing worth logging; anything else is a bug.
+    // The first unexpected error is the one logged: later ones are its consequences.
     if (!(error instanceof LlmError)) unexpected = { error };
-    // The client left, the conversation was deleted or the server is closing:
-    // nobody is listening, so no event is sent.
-    if (controller.signal.aborted) {
-      outcome = 'interrupted';
-    } else {
-      stream.send({ type: 'error', code: 'internal', message: INTERNAL_MESSAGE });
-    }
+    // The client left, the conversation was deleted or the server is closing.
+    const listening = !controller.signal.aborted;
+    if (!listening) outcome = 'interrupted';
+    // Saved first: sending the event may fail too, and must not lose the text.
     try {
       // Without a row (conversation deleted meanwhile), this changes nothing.
       db.messages.update(assistantMessageId, { content: text, status: 'interrupted' });
     } catch (saveError) {
       unexpected ??= { error: saveError };
     }
+    // Nobody is listening once aborted: no event is sent.
+    if (listening) {
+      try {
+        stream.send({ type: 'error', code: 'internal', message: INTERNAL_MESSAGE });
+      } catch (sendError) {
+        unexpected ??= { error: sendError };
+      }
+    }
   } finally {
     controller.abort();
-    activeReplies.finish(conversationId);
+    activeReplies.finish(conversationId, controller);
     stream.close();
     // One line per stream, never the text.
     const fields = {

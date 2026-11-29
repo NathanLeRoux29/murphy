@@ -49,7 +49,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
       stream = openSseStream(reply);
     } catch (error) {
       // Nothing else would release the lock: the reply has not started.
-      activeReplies.finish(conversationId);
+      activeReplies.finish(conversationId, controller);
       throw error;
     }
 
