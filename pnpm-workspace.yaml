@@ -2,6 +2,8 @@ packages:
   - 'apps/*'
   - 'packages/*'
 allowBuilds:
+  # Binaires précompilés, tirés par Jest (appli mobile) : aucun script d'installation nécessaire.
+  '@parcel/watcher': false
   esbuild: false
   lefthook: false
 strictDepBuilds: true

@@ -1,17 +1,24 @@
 import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import prettier from 'eslint-config-prettier';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['**/node_modules/', '**/dist/', '**/coverage/', '**/.expo/']),
+  globalIgnores([
+    '**/node_modules/',
+    '**/dist/',
+    '**/coverage/',
+    '**/.expo/',
+    '**/android/',
+    '**/ios/',
+  ]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
   {
     languageOptions: {
-      globals: globals.node,
       parserOptions: {
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
@@ -22,15 +29,23 @@ export default defineConfig([
     },
   },
   {
+    files: ['eslint.config.js', '**/*.config.{js,ts}'],
+    languageOptions: { globals: globals.node },
+  },
+  {
     files: ['apps/server/src/**'],
     rules: { 'no-console': 'error' },
+  },
+  {
+    files: ['apps/mobile/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat.recommended],
   },
   {
     files: ['**/*.{js,mjs,cjs}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
   {
-    files: ['**/*.cjs'],
+    files: ['**/*.cjs', 'apps/mobile/*.config.js'],
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
   prettier,

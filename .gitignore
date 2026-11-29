@@ -5,6 +5,8 @@ coverage/
 web-build/
 expo-env.d.ts
 .metro-health-check*
+.kotlin/
+*.orig.*
 *.apk
 *.aab
 *.ipa
@@ -29,6 +31,8 @@ expo-env.d.ts
 *.db-*
 /apps/server/data/
 credentials.json
+google-services.json
+GoogleService-Info.plist
 *.jks
 *.keystore
 *.p8

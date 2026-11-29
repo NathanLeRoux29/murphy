@@ -3,6 +3,9 @@
     ".": {},
     "packages/shared": {
       "project": ["src/**/*.ts"]
+    },
+    "apps/mobile": {
+      "ignoreDependencies": ["@react-navigation/drawer"]
     }
   }
 }

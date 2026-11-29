@@ -5,7 +5,7 @@ Appli personnelle pour discuter avec Murphy, un agent IA, depuis son téléphone
 ## Structure
 
 ```
-apps/mobile      → appli Expo (React Native)   — plan 3 (à venir)
+apps/mobile      → appli Expo (React Native)   — plan 3 (voir apps/mobile/README.md)
 apps/server      → serveur Node.js             — plan 2 (voir apps/server/README.md)
 packages/shared  → schémas et types partagés
 docs/            → specs et plans
