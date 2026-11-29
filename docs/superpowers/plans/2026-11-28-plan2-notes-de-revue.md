@@ -68,6 +68,16 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
 - **Valeurs de la ligne de fin de flux.** `complete`, `interrupted`, `stopped` (arrêt par le client) et `error:<code>`. Cette ligne doit aussi indiquer le délai du premier mot et le nombre de caractères.
 - **Fastify.** Une URL mal formée produit « incoming request » sans « request completed ».
 - **Test manquant.** Vérifier qu'un appel aux stores échoue après `close()`.
+- **Arrêt et titres (revue de la tâche 10).**
+  - `onClose` devient asynchrone. Il attend `titles.abortAll()`, qui attend désormais chaque génération, et les réponses, avec une échéance. Ensuite seulement, `db.close()`.
+  - Invariant à garder et à tester : aucun `await` entre `activeReplies.finish` et `titles.run`.
+  - `app.close()` de Fastify coupe les sockets SSE détournées en 2 ms environ. Un client qui attend encore son titre reçoit donc un flux coupé après `done`.
+- **Découpage.** `reply.ts` dépasse 400 lignes. Envisager de déplacer `TitleGenerations`, `nameConversation` et `firstQuestionOf` dans `stream/title.ts`.
+
+## Tâche 12 — suite (smoke)
+
+- **Titre sur le vrai modèle.** `pnpm smoke` mesure aussi la durée d'une génération de titre, et la fréquence des réponses vides (raisonnement seul).
+- **Réflexion désactivée.** Si le point d'accès le permet, envisager une option du fournisseur qui désactive la réflexion pour la seule requête de titre.
 
 ## Tâche 13 — Test de performance
 
@@ -101,6 +111,12 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
 - **409 juste après un stop.** Le serveur peut répondre 409 « Une réponse est déjà en cours. » pendant environ 10 ms : le verrou n'est libéré qu'une fois la réponse enregistrée. L'appli réessaie une fois après un court délai au lieu d'afficher une erreur.
 - **Reprise qui échoue avant tout nouveau texte.** Le client reçoit `start` puis `error`, mais la ligne enregistrée garde son ancien contenu et son ancien statut. L'appli ne vide pas l'ancienne bulle à la réception de `start`. Elle ne la remplace qu'à l'arrivée du premier `delta`, ou relit les messages à la réception de `error`.
 - **Réponse faite uniquement d'espaces.** Elle est traitée comme une absence de texte (`llm_error`), même si des `delta` blancs ont été envoyés.
+- **Flux ouvert après `done`.** Le flux peut rester ouvert jusqu'à `titleTimeoutMs` (15 s) après `done`.
+  - L'appli traite `done` comme la fin de la réponse : elle réactive la saisie et termine la bulle.
+  - Elle continue de lire `title` en arrière-plan.
+  - Elle n'attend jamais la fermeture du flux avant l'envoi suivant.
+  - Une coupure après `done` n'est pas une erreur.
+- **Conversation sans titre.** Certaines conversations n'ont jamais de titre : la première réponse a échoué, ou la génération du titre a été coupée par un arrêt du serveur. L'appli affiche un titre provisoire quand `title` vaut `null`.
 
 ## Étape 2 — Outils
 

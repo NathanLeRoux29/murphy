@@ -1,9 +1,11 @@
-import type { MessageStatus, StreamErrorCode } from '@murphy/shared';
+import type { Message, MessageStatus, StreamErrorCode } from '@murphy/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
 import { selectHistory } from '../llm/history.js';
+import { generateTitle } from '../llm/title.js';
+import type { Timers } from '../timers.js';
 import type { SseStream } from './sse.js';
 
 /** Why a reply was aborted before its end. */
@@ -67,26 +69,69 @@ export class ActiveReplies {
   }
 }
 
-/** The timer functions, injected so that tests can drive them or check they are all cleared. */
-export interface Timers {
-  setTimeout(callback: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
-  setInterval(callback: () => void, ms: number): unknown;
-  clearInterval(handle: unknown): void;
+interface TitleGeneration {
+  readonly controller: AbortController;
+  /** Settles with the generation, never rejects: what a shutdown waits for. */
+  settled: Promise<void>;
 }
 
-type TimerHandle = ReturnType<typeof setTimeout>;
+function ignore(): void {
+  // A generation's own caller handles its result and its failure.
+}
 
-export const systemTimers: Timers = {
-  setTimeout: (callback, ms) => setTimeout(callback, ms),
-  clearTimeout: (handle) => {
-    clearTimeout(handle as TimerHandle);
-  },
-  setInterval: (callback, ms) => setInterval(callback, ms),
-  clearInterval: (handle) => {
-    clearInterval(handle as TimerHandle);
-  },
-};
+/**
+ * The titles being generated, one at most per conversation. Separate from
+ * `ActiveReplies`: the reply's lock is released at `done`, before the title is
+ * generated, and the title has its own abort signal.
+ */
+export class TitleGenerations {
+  readonly #running = new Map<string, TitleGeneration>();
+  /** Set on shutdown: no generation starts any more. */
+  #closed = false;
+
+  /**
+   * Runs `generate` with its own abort signal; `undefined`, without calling it,
+   * when a title is already being generated for the conversation or once the
+   * server is shutting down.
+   */
+  run<T>(
+    conversationId: string,
+    generate: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> | undefined {
+    if (this.#closed || this.#running.has(conversationId)) return undefined;
+    // Registered before `generate` runs: it may fail synchronously, and must free the conversation.
+    const generation: TitleGeneration = {
+      controller: new AbortController(),
+      settled: Promise.resolve(),
+    };
+    this.#running.set(conversationId, generation);
+    const result = (async () => {
+      try {
+        return await generate(generation.controller.signal);
+      } finally {
+        this.#running.delete(conversationId);
+      }
+    })();
+    generation.settled = result.then(ignore, ignore);
+    return result;
+  }
+
+  /** The conversation is being deleted: its title would have nowhere to go. */
+  abort(conversationId: string): void {
+    this.#running.get(conversationId)?.controller.abort();
+  }
+
+  /**
+   * The server is shutting down: no generation starts any more. Resolves once
+   * every generation has settled, even one that ignores its signal.
+   */
+  async abortAll(): Promise<void> {
+    this.#closed = true;
+    const generations = [...this.#running.values()];
+    for (const generation of generations) generation.controller.abort();
+    await Promise.all(generations.map((generation) => generation.settled));
+  }
+}
 
 /** Settings shared by every reply of the app. */
 export interface ReplySettings {
@@ -94,6 +139,8 @@ export interface ReplySettings {
   idleTimeoutMs: number;
   /** A `ping` keeps the connection alive at this interval while the stream is open. */
   pingIntervalMs: number;
+  /** The title request is abandoned after this long, for the fallback title. */
+  titleTimeoutMs: number;
   timers: Timers;
 }
 
@@ -101,6 +148,7 @@ export interface ReplyContext extends ReplySettings {
   db: Db;
   llm: LlmClient;
   activeReplies: ActiveReplies;
+  titles: TitleGenerations;
   /** The lock taken with `activeReplies.start(conversationId)`. */
   controller: AbortController;
   /** Already open: from here on, only this function answers the client. */
@@ -210,9 +258,51 @@ function failureOfNewReply(
 }
 
 /**
+ * The first user message of the conversation, when it is the one being
+ * answered: only that reply may name the conversation. Decided from the stored
+ * messages, so a retry of the first exchange qualifies too.
+ */
+function firstQuestionOf(messages: Message[], userMessageId: string): string | undefined {
+  const first = messages.find((message) => message.role === 'user');
+  return first?.id === userMessageId ? first.content : undefined;
+}
+
+/**
+ * Generates a title and saves it if the conversation still has none; the
+ * `title` event is sent only then. Returns whether it was saved. A title
+ * abandoned because the server shuts down is not saved.
+ */
+async function nameConversation(context: ReplyContext, firstQuestion: string): Promise<boolean> {
+  const { db, conversationId } = context;
+  // Renamed or deleted meanwhile: there is nothing to name.
+  if (db.conversations.get(conversationId)?.title !== null) return false;
+  const named = context.titles.run(conversationId, async (signal) => {
+    const title = await generateTitle(context.llm, firstQuestion, {
+      signal,
+      timeoutMs: context.titleTimeoutMs,
+      timers: context.timers,
+    });
+    if (signal.aborted) return false;
+    // False when the conversation was renamed or deleted during the generation.
+    if (!db.conversations.setTitleIfEmpty(conversationId, title)) return false;
+    // A no-op once the client has left: the title is saved all the same.
+    context.stream.send({ type: 'title', title });
+    return true;
+  });
+  // Another reply is already naming the conversation.
+  if (named === undefined) return false;
+  return named;
+}
+
+/**
  * Generates the reply to the conversation and streams it: `start`, one `delta`
  * per piece of text, then `done`, or an `error` event. Shared by a new message
- * and a retry.
+ * and a retry. After the first complete reply of a conversation without a
+ * title, a `title` event follows `done`.
+ *
+ * The reply ends at `done`: the lock is released at once, so the next message
+ * can be sent while the title is generated, and from then on nothing changes
+ * the reply row nor sends an `error` event.
  *
  * Never throws. The stream is already hijacked, so Fastify's error handler can
  * no longer answer: whatever happens, this function clears its timers, closes
@@ -224,9 +314,14 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   const startedAt = performance.now();
   let text = '';
   let outcome: ReplyOutcome = 'error:internal';
+  let titled = false;
   let unexpected: { error: unknown } | undefined;
   let pingTimer: unknown;
   let idleTimer: unknown;
+  let firstQuestion: string | undefined;
+  // Set at the end of the reply: a client leaving afterwards no longer stops anything.
+  // It documents intent: `controller.abort()` right after it already makes that callback a no-op.
+  let replyOver = false;
   // Restarted on every chunk: only a model silent for the whole delay is abandoned.
   const armIdleTimer = (): void => {
     timers.clearTimeout(idleTimer);
@@ -235,47 +330,76 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     }, context.idleTimeoutMs);
   };
   try {
-    stream.onClientClose(() => {
-      stopReply(controller, 'client');
-    });
-    stream.send({ type: 'start', userMessageId: context.userMessageId, assistantMessageId });
-    pingTimer = timers.setInterval(() => {
-      stream.ping();
-    }, context.pingIntervalMs);
-    armIdleTimer();
-    const messages = selectHistory(db.messages.list(conversationId), undefined, assistantMessageId);
-    for await (const chunk of llm.streamChat({ messages, signal: controller.signal })) {
-      armIdleTimer();
-      if (chunk.type === 'text') {
-        text += chunk.text;
-        stream.send({ type: 'delta', text: chunk.text });
-      }
-    }
-    db.messages.update(assistantMessageId, { content: text, status: 'complete' });
-    stream.send({ type: 'done', messageId: assistantMessageId });
-    outcome = 'complete';
-  } catch (error) {
-    // An `LlmError` carries nothing worth logging; anything else is a bug.
-    // The first unexpected error is the one logged: later ones are its consequences.
-    if (!(error instanceof LlmError)) unexpected = { error };
-    const failure = describeFailure(error, stopReasonOf(controller.signal), text, context.previous);
-    outcome = failure.outcome;
-    // Saved first: sending the event may fail too, and must not lose the text.
     try {
-      // Without a row (conversation deleted meanwhile), this changes nothing.
-      if (failure.row !== undefined) db.messages.update(assistantMessageId, failure.row);
-    } catch (saveError) {
-      unexpected ??= { error: saveError };
+      stream.onClientClose(() => {
+        if (!replyOver) stopReply(controller, 'client');
+      });
+      stream.send({ type: 'start', userMessageId: context.userMessageId, assistantMessageId });
+      pingTimer = timers.setInterval(() => {
+        stream.ping();
+      }, context.pingIntervalMs);
+      armIdleTimer();
+      const history = db.messages.list(conversationId);
+      firstQuestion = firstQuestionOf(history, context.userMessageId);
+      const messages = selectHistory(history, undefined, assistantMessageId);
+      for await (const chunk of llm.streamChat({ messages, signal: controller.signal })) {
+        armIdleTimer();
+        if (chunk.type === 'text') {
+          text += chunk.text;
+          stream.send({ type: 'delta', text: chunk.text });
+        }
+      }
+      db.messages.update(assistantMessageId, { content: text, status: 'complete' });
+      stream.send({ type: 'done', messageId: assistantMessageId });
+      outcome = 'complete';
+    } catch (error) {
+      // An `LlmError` carries nothing worth logging; anything else is a bug.
+      // The first unexpected error is the one logged: later ones are its consequences.
+      if (!(error instanceof LlmError)) unexpected = { error };
+      const failure = describeFailure(
+        error,
+        stopReasonOf(controller.signal),
+        text,
+        context.previous,
+      );
+      outcome = failure.outcome;
+      // Saved first: sending the event may fail too, and must not lose the text.
+      try {
+        // Without a row (conversation deleted meanwhile), this changes nothing.
+        if (failure.row !== undefined) db.messages.update(assistantMessageId, failure.row);
+      } catch (saveError) {
+        unexpected ??= { error: saveError };
+        if (failure.code !== undefined) {
+          failure.code = 'internal';
+          outcome = 'error:internal';
+        }
+      }
       if (failure.code !== undefined) {
-        failure.code = 'internal';
-        outcome = 'error:internal';
+        try {
+          stream.send({
+            type: 'error',
+            code: failure.code,
+            message: FAILURE_MESSAGES[failure.code],
+          });
+        } catch (sendError) {
+          unexpected ??= { error: sendError };
+        }
       }
     }
-    if (failure.code !== undefined) {
+
+    // The reply is over, whatever its end. All synchronous: no other request
+    // can come in between.
+    replyOver = true;
+    timers.clearTimeout(idleTimer);
+    controller.abort();
+    activeReplies.finish(conversationId, controller);
+
+    if (outcome === 'complete' && firstQuestion !== undefined) {
+      // Its own failures never reach the reply: no `error` event, the row stays complete.
       try {
-        stream.send({ type: 'error', code: failure.code, message: FAILURE_MESSAGES[failure.code] });
-      } catch (sendError) {
-        unexpected ??= { error: sendError };
+        titled = await nameConversation(context, firstQuestion);
+      } catch (error) {
+        unexpected ??= { error };
       }
     }
   } finally {
@@ -283,10 +407,11 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     timers.clearInterval(pingTimer);
     controller.abort();
     activeReplies.finish(conversationId, controller);
-    // One line per stream, never the text. Written before closing, which may throw.
+    // One line per stream, never a text nor the title. Written before closing, which may throw.
     const fields = {
       conversationId,
       outcome,
+      titled,
       durationMs: Math.round(performance.now() - startedAt),
     };
     if (unexpected === undefined) context.log.info(fields, 'reply stream ended');

@@ -7,7 +7,7 @@ import { buildApp, type AppOptions, type LogStream } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
 import { createLlmClient, type LlmClient } from '../src/llm/client.js';
-import type { Timers } from '../src/stream/reply.js';
+import type { Timers } from '../src/timers.js';
 import { startFakeLlm, type FakeLlm } from './fakeLlm.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';

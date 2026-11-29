@@ -7,17 +7,18 @@ import {
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
 import { invalidRequest, notFound } from '../errors.js';
-import type { ActiveReplies } from '../stream/reply.js';
+import type { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { parseId, requireConversation } from './params.js';
 
 interface ConversationRoutesOptions {
   db: Db;
   activeReplies: ActiveReplies;
+  titles: TitleGenerations;
 }
 
 export const conversationRoutes: FastifyPluginCallback<ConversationRoutesOptions> = (
   app,
-  { db, activeReplies },
+  { db, activeReplies, titles },
   done,
 ) => {
   app.get('/conversations', (): ConversationListResponse => ({
@@ -44,6 +45,8 @@ export const conversationRoutes: FastifyPluginCallback<ConversationRoutesOptions
     const id = parseId(request.params);
     // A reply in progress stops here; its final update finds no row and changes nothing.
     activeReplies.abort(id);
+    // So does a title being generated: it would have no conversation to name.
+    titles.abort(id);
     if (!db.conversations.remove(id)) throw notFound('Conversation introuvable.');
     return reply.code(204).send();
   });

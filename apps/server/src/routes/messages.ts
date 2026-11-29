@@ -8,6 +8,7 @@ import {
   type ActiveReplies,
   type PreviousReply,
   type ReplySettings,
+  type TitleGenerations,
 } from '../stream/reply.js';
 import { openSseStream, type SseStream } from '../stream/sse.js';
 import { parseId, requireConversation } from './params.js';
@@ -16,6 +17,7 @@ interface MessageRoutesOptions {
   db: Db;
   llm: LlmClient;
   activeReplies: ActiveReplies;
+  titles: TitleGenerations;
   replySettings: ReplySettings;
 }
 
@@ -69,7 +71,7 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
 
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app,
-  { db, llm, activeReplies, replySettings },
+  { db, llm, activeReplies, titles, replySettings },
   done,
 ) => {
   /**
@@ -105,6 +107,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
       db,
       llm,
       activeReplies,
+      titles,
       controller,
       stream,
       log: request.log,

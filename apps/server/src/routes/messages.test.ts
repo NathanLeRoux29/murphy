@@ -1,7 +1,9 @@
 import { ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { apiErrorSchema, encodeStreamEvent, type Message, type StreamEvent } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildTestApp,
   readRawSse,
   readSse,
   sseEvents,
@@ -10,7 +12,9 @@ import {
   type TestServer,
 } from '../../test/helpers.js';
 import type { FakeLlm } from '../../test/fakeLlm.js';
-import { recordingTimers, type RecordingTimers } from '../../test/timers.js';
+import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
+import type { LlmClient } from '../llm/client.js';
+import { fallbackTitle } from '../llm/title.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
@@ -57,6 +61,13 @@ async function expectError(
   expect(response.status).toBe(status);
   expect(response.headers.get('content-type')).toBe(JSON_TYPE);
   expect(apiErrorSchema.parse(await response.json()).error).toEqual({ code, message });
+}
+
+/** The reply completed: `done` came, followed by `title` when it named the conversation. */
+function expectCompleted(events: StreamEvent[]): void {
+  const types = events.map((event) => event.type);
+  expect(types).toContain('done');
+  expect(types).not.toContain('error');
 }
 
 function deltaText(events: StreamEvent[]): string {
@@ -156,7 +167,14 @@ describe('POST /conversations/:id/messages', () => {
     const { id } = server.db.conversations.create();
 
     const events = await readSse(await send(server, id, QUESTION));
-    expect(events.map((event) => event.type)).toEqual(['start', 'delta', 'delta', 'delta', 'done']);
+    expect(events.map((event) => event.type)).toEqual([
+      'start',
+      'delta',
+      'delta',
+      'delta',
+      'done',
+      'title',
+    ]);
     expect(deltaText(events)).toBe('Il est midi.');
   });
 
@@ -175,12 +193,13 @@ describe('POST /conversations/:id/messages', () => {
       userMessageId: user?.id,
       assistantMessageId: assistant?.id,
     });
-    expect(events.at(-1)).toEqual({ type: 'done', messageId: assistant?.id });
+    expect(events).toContainEqual({ type: 'done', messageId: assistant?.id });
   });
 
   it('writes each event as an SSE block', async () => {
     const server = await startTestServer();
     server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
+    server.fake.enqueueJson({ kind: 'json', content: 'Heure actuelle' });
     const { id } = server.db.conversations.create();
 
     const raw = await readRawSse(await send(server, id, QUESTION));
@@ -190,6 +209,7 @@ describe('POST /conversations/:id/messages', () => {
       { type: 'delta', text: 'Il est ' },
       { type: 'delta', text: 'midi.' },
       { type: 'done', messageId: assistant.id },
+      { type: 'title', title: 'Heure actuelle' },
     ];
     expect(raw).toBe(expected.map(encodeStreamEvent).join(''));
   });
@@ -207,7 +227,7 @@ describe('POST /conversations/:id/messages', () => {
     });
 
     const events = await readSse(await send(server, id, QUESTION));
-    expect(events.at(-1)?.type).toBe('done');
+    expectCompleted(events);
     expect(during).toMatchObject([
       { role: 'user', content: QUESTION, status: 'complete' },
       { role: 'assistant', content: '', status: 'interrupted' },
@@ -231,9 +251,11 @@ describe('POST /conversations/:id/messages', () => {
     const second = await readSse(await send(server, id, 'Tu es sûr ?'));
     expect(deltaText(second)).toBe('Oui.');
 
-    expect(server.fake.requests).toHaveLength(2);
+    // The title request of the first exchange is not a reply request.
+    const replies = server.fake.requests.filter((request) => request.stream);
+    expect(replies).toHaveLength(2);
     const sent = (request: number) =>
-      (server.fake.requests[request]?.body as { messages: { role: string }[] }).messages.filter(
+      (replies[request]?.body as { messages: { role: string }[] }).messages.filter(
         (message) => message.role !== 'system',
       );
     expect(sent(0)).toEqual([{ role: 'user', content: QUESTION }]);
@@ -248,7 +270,7 @@ describe('POST /conversations/:id/messages', () => {
     const server = await startTestServer();
     const { id } = server.db.conversations.create();
     const events = await readSse(await send(server, id, 'a'.repeat(20_000)));
-    expect(events.at(-1)?.type).toBe('done');
+    expectCompleted(events);
   });
 
   it.each([
@@ -341,7 +363,7 @@ describe('POST /conversations/:id/messages', () => {
       expect(logs.streamEnds().filter((entry) => entry['conversationId'] === id)).toHaveLength(1);
     });
     const third = await readSse(await send(server, id, 'Et maintenant ?'));
-    expect(third.at(-1)?.type).toBe('done');
+    expectCompleted(third);
     expect(deltaText(third)).toBe('Oui.');
   });
 
@@ -378,7 +400,7 @@ describe('POST /conversations/:id/messages', () => {
     server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
     const { id } = server.db.conversations.create();
 
-    expect((await readSse(await send(server, id, QUESTION))).at(-1)?.type).toBe('done');
+    expectCompleted(await readSse(await send(server, id, QUESTION)));
     expect(await ended()).toMatchObject({ outcome: 'complete' });
     expectNoTimerLeft(timers);
   });
@@ -402,7 +424,7 @@ describe('POST /conversations/:id/messages', () => {
     expectNoTimerLeft(timers);
 
     const again = await readSse(await send(server, id, QUESTION));
-    expect(again.at(-1)?.type).toBe('done');
+    expectCompleted(again);
   });
 
   it('reports a stream without text as llm_error', async () => {
@@ -494,7 +516,7 @@ describe('POST /conversations/:id/messages', () => {
     const startedAt = performance.now();
     const events = await readSse(await send(server, id, QUESTION));
     expect(performance.now() - startedAt).toBeGreaterThan(idleTimeoutMs);
-    expect(events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
+    expect(events.map((event) => event.type)).toEqual(['start', 'delta', 'done', 'title']);
     expect(server.db.messages.list(id)[1]).toMatchObject({ content: 'Midi.', status: 'complete' });
     await ended();
     expectNoTimerLeft(timers);
@@ -566,7 +588,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(server.fake.requests).toEqual([]);
 
     const again = await readSse(await send(server, id, QUESTION));
-    expect(again.at(-1)?.type).toBe('done');
+    expectCompleted(again);
   });
 
   it('saves neither message when the reply row cannot be created, and frees the conversation', async () => {
@@ -580,7 +602,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(server.fake.requests).toEqual([]);
 
     const again = await readSse(await send(server, id, QUESTION));
-    expect(again.at(-1)?.type).toBe('done');
+    expectCompleted(again);
     expect(server.db.messages.list(id)).toHaveLength(2);
   });
 
@@ -601,7 +623,7 @@ describe('POST /conversations/:id/messages', () => {
     ]);
 
     const again = await readSse(await send(server, id, QUESTION));
-    expect(again.at(-1)?.type).toBe('done');
+    expectCompleted(again);
   });
 
   it('does not lock a conversation that did not exist yet', async () => {
@@ -617,7 +639,7 @@ describe('POST /conversations/:id/messages', () => {
 
     const response = await send(server, id, QUESTION);
     expect(response.status).toBe(200);
-    expect((await readSse(response)).at(-1)?.type).toBe('done');
+    expectCompleted(await readSse(response));
   });
 
   it('aborts the reply when its conversation is deleted, without logging an error', async () => {
@@ -751,6 +773,7 @@ describe('POST /conversations/:id/messages/retry', () => {
       { kind: 'error', status: 500 },
       { kind: 'stream', chunks: ['Il est ', 'midi.'] },
     );
+    server.fake.enqueueJson({ kind: 'json', content: 'Heure actuelle' });
     const { id } = server.db.conversations.create();
     expect((await readSse(await send(server, id, QUESTION))).at(-1)).toEqual(LLM_ERROR);
     const [question, failed] = server.db.messages.list(id) as [Message, Message];
@@ -762,11 +785,14 @@ describe('POST /conversations/:id/messages/retry', () => {
       { type: 'delta', text: 'Il est ' },
       { type: 'delta', text: 'midi.' },
       { type: 'done', messageId: failed.id },
+      // The first exchange now complete names the conversation.
+      { type: 'title', title: 'Heure actuelle' },
     ]);
     expect(server.db.messages.list(id)).toEqual([
       question,
       { ...failed, content: 'Il est midi.', status: 'complete' },
     ]);
+    expect(server.db.conversations.get(id)?.title).toBe('Heure actuelle');
     expect(await ended(2)).toMatchObject({ conversationId: id, outcome: 'complete' });
     expectNoTimerLeft(timers);
 
@@ -804,7 +830,7 @@ describe('POST /conversations/:id/messages/retry', () => {
     const response = await retry(server, id, { headers: { ...server.authHeaders, ...headers } });
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
-    expect((await readSse(response)).at(-1)?.type).toBe('done');
+    expectCompleted(await readSse(response));
   });
 
   it('identifies the last user message and the regenerated reply in start', async () => {
@@ -1019,7 +1045,7 @@ describe('POST /conversations/:id/messages/retry', () => {
     expect(server.db.messages.list(id)).toHaveLength(1);
     expect(server.fake.requests).toEqual([]);
 
-    expect((await readSse(await retry(server, id))).at(-1)?.type).toBe('done');
+    expectCompleted(await readSse(await retry(server, id)));
   });
 
   it.each([
@@ -1111,6 +1137,310 @@ describe('POST /conversations/:id/messages/retry', () => {
 
     client.abort();
     await ended();
-    expect((await readSse(await again(server, id))).at(-1)?.type).toBe('done');
+    expectCompleted(await readSse(await again(server, id)));
+  });
+});
+
+describe('naming the conversation', () => {
+  const MODEL_TITLE = 'Heure actuelle';
+  // Long: a title timeout left to the real timers would make the test time out.
+  const TITLE_TIMEOUT_MS = 60_000;
+
+  function titleRequests(server: TestServer) {
+    return server.fake.requests.filter((request) => !request.stream);
+  }
+
+  /**
+   * The server on manual timers: a title the model never gives waits until the
+   * test moves the clock past the title timeout.
+   */
+  async function startManualServer() {
+    const logs = captureLogs();
+    const timers = manualTimers();
+    const server = await startTestServer({
+      ...logs.overrides,
+      timers,
+      options: { titleTimeoutMs: TITLE_TIMEOUT_MS },
+    });
+    const ended = async (count = 1) => {
+      await vi.waitFor(() => {
+        expect(logs.streamEnds()).toHaveLength(count);
+      });
+      return logs.streamEnds()[count - 1];
+    };
+    return { server, logs, timers, ended };
+  }
+
+  /** Reads the events up to `done` included, leaving the stream open. */
+  async function untilDone(events: AsyncGenerator<StreamEvent>): Promise<StreamEvent[]> {
+    const seen: StreamEvent[] = [];
+    for (;;) {
+      const next = await events.next();
+      if (next.done === true) throw new Error('The stream ended before done.');
+      seen.push(next.value);
+      if (next.value.type === 'done') return seen;
+    }
+  }
+
+  /** Reads the events left, to the end of the stream. */
+  async function rest(events: AsyncGenerator<StreamEvent>): Promise<StreamEvent[]> {
+    const seen: StreamEvent[] = [];
+    for await (const event of events) seen.push(event);
+    return seen;
+  }
+
+  it('names the conversation after the first exchange: start, the deltas, done, then title', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
+    server.fake.enqueueJson({ kind: 'json', content: `« ${MODEL_TITLE} ».` });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.map((event) => event.type)).toEqual(['start', 'delta', 'delta', 'done', 'title']);
+    expect(events.at(-1)).toEqual({ type: 'title', title: MODEL_TITLE });
+    expect(server.db.conversations.get(id)?.title).toBe(MODEL_TITLE);
+    expect(server.db.messages.list(id)[1]).toMatchObject({ status: 'complete' });
+
+    expect(titleRequests(server)).toHaveLength(1);
+    const body = titleRequests(server)[0]?.body as {
+      messages: { role: string; content: string }[];
+    };
+    expect(body.messages.find((message) => message.role === 'user')?.content).toBe(QUESTION);
+    expect(await ended()).toMatchObject({ outcome: 'complete', titled: true });
+    expectNoTimerLeft(timers);
+  });
+
+  it('asks for no title on the second exchange', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueJson({ kind: 'json', content: MODEL_TITLE });
+    const { id } = server.db.conversations.create();
+    await readSse(await send(server, id, QUESTION));
+
+    const second = await readSse(await send(server, id, 'Tu es sûr ?'));
+    expect(second.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
+    expect(titleRequests(server)).toHaveLength(1);
+    expect(server.db.conversations.get(id)?.title).toBe(MODEL_TITLE);
+    expect(await ended(2)).toMatchObject({ outcome: 'complete', titled: false });
+    expectNoTimerLeft(timers);
+  });
+
+  it('asks for no title when the first reply fails, nor on the next message', async () => {
+    const { server, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'error', status: 500 });
+    const { id } = server.db.conversations.create();
+
+    expect((await readSse(await send(server, id, QUESTION))).at(-1)).toEqual(LLM_ERROR);
+    expect(await ended()).toMatchObject({ titled: false });
+    const next = await readSse(await send(server, id, 'Tu es là ?'));
+    expectCompleted(next);
+    expect(titleRequests(server)).toEqual([]);
+    expect(server.db.conversations.get(id)?.title).toBeNull();
+    expectNoTimerLeft(timers);
+  });
+
+  it('keeps a title given during the generation, and sends no title event', async () => {
+    const { server, timers, ended } = await startManualServer();
+    server.fake.enqueueJson({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    const events = sseEvents(await send(server, id, QUESTION));
+    await untilDone(events);
+    await vi.waitFor(() => {
+      expect(titleRequests(server)).toHaveLength(1);
+    });
+
+    const renamed = await fetch(`${server.url}/conversations/${id}`, {
+      method: 'PATCH',
+      headers: { ...server.authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Mon titre' }),
+    });
+    expect(renamed.status).toBe(200);
+    timers.advance(TITLE_TIMEOUT_MS);
+
+    expect(await rest(events)).toEqual([]);
+    expect(server.db.conversations.get(id)?.title).toBe('Mon titre');
+    expect(await ended()).toMatchObject({ outcome: 'complete', titled: false });
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('accepts a second message while the title is generated, without a second generation', async () => {
+    const { server, timers, ended } = await startManualServer();
+    server.fake.enqueueJson({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    const first = sseEvents(await send(server, id, QUESTION));
+    await untilDone(first);
+
+    const second = await send(server, id, 'Et maintenant ?');
+    expect(second.status).toBe(200);
+    expect((await readSse(second)).map((event) => event.type)).toEqual(['start', 'delta', 'done']);
+    expect(await ended()).toMatchObject({ outcome: 'complete', titled: false });
+    expect(titleRequests(server)).toHaveLength(1);
+
+    timers.advance(TITLE_TIMEOUT_MS);
+    expect(await rest(first)).toEqual([{ type: 'title', title: fallbackTitle(QUESTION) }]);
+    expect(server.db.conversations.get(id)?.title).toBe(fallbackTitle(QUESTION));
+    expect(titleRequests(server)).toHaveLength(1);
+    expect(await ended(2)).toMatchObject({ outcome: 'complete', titled: true });
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('frees the conversation as soon as done arrives: a message sent at once is accepted', async () => {
+    const { server, timers, ended } = await startManualServer();
+    const firsts: AsyncGenerator<StreamEvent>[] = [];
+    const rounds = 20;
+    for (let round = 0; round < rounds; round += 1) {
+      server.fake.enqueueJson({ kind: 'hang' });
+      const { id } = server.db.conversations.create();
+      const first = sseEvents(await send(server, id, QUESTION));
+      firsts.push(first);
+      await untilDone(first);
+
+      const next = await send(server, id, 'Et maintenant ?');
+      expect(next.status).toBe(200);
+      expectCompleted(await readSse(next));
+    }
+
+    timers.advance(TITLE_TIMEOUT_MS);
+    for (const first of firsts) {
+      expect(await rest(first)).toEqual([{ type: 'title', title: fallbackTitle(QUESTION) }]);
+    }
+    await ended(rounds * 2);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('still saves the title when the client leaves just after done, and the reply stays complete', async () => {
+    const { server, logs, timers, ended } = await startManualServer();
+    server.fake.enqueueJson({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    const client = new AbortController();
+    await untilDone(sseEvents(await send(server, id, QUESTION, client.signal)));
+    await vi.waitFor(() => {
+      expect(titleRequests(server)).toHaveLength(1);
+    });
+
+    client.abort();
+    // The server has seen the client leave.
+    await vi.waitFor(async () => {
+      const open = await new Promise<number>((resolve, reject) => {
+        server.app.server.getConnections((error, count) => {
+          if (error) reject(error);
+          else resolve(count);
+        });
+      });
+      expect(open).toBe(0);
+    });
+    expect(titleRequests(server)[0]?.aborted).toBe(false);
+    timers.advance(TITLE_TIMEOUT_MS);
+
+    expect(await ended()).toMatchObject({ outcome: 'complete', titled: true });
+    expect(server.db.conversations.get(id)?.title).toBe(fallbackTitle(QUESTION));
+    expect(server.db.messages.list(id)[1]).toMatchObject({ content: 'ok', status: 'complete' });
+    expect(logs.errors()).toEqual([]);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('abandons the title when the app closes, without saving it', async () => {
+    const { server, logs, timers, ended } = await startManualServer();
+    server.fake.enqueueJson({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    await untilDone(sseEvents(await send(server, id, QUESTION)));
+    await vi.waitFor(() => {
+      expect(titleRequests(server)).toHaveLength(1);
+    });
+
+    await server.app.close();
+    await vi.waitFor(() => {
+      expect(titleRequests(server)[0]?.aborted).toBe(true);
+    });
+    expect(await ended()).toMatchObject({ outcome: 'complete', titled: false });
+    expect(server.db.conversations.get(id)?.title).toBeNull();
+    expect(server.db.messages.list(id)[1]).toMatchObject({ status: 'complete' });
+    expect(logs.errors()).toEqual([]);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('abandons the title when the conversation is deleted during the generation', async () => {
+    const { server, logs, timers, ended } = await startManualServer();
+    server.fake.enqueueJson({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    const events = sseEvents(await send(server, id, QUESTION));
+    await untilDone(events);
+    await vi.waitFor(() => {
+      expect(titleRequests(server)).toHaveLength(1);
+    });
+
+    const deleted = await fetch(`${server.url}/conversations/${id}`, {
+      method: 'DELETE',
+      headers: server.authHeaders,
+    });
+    expect(deleted.status).toBe(204);
+    await vi.waitFor(() => {
+      expect(titleRequests(server)[0]?.aborted).toBe(true);
+    });
+    expect(await rest(events)).toEqual([]);
+    expect(await ended()).toMatchObject({ outcome: 'complete', titled: false });
+    expect(server.db.conversations.get(id)).toBeUndefined();
+    expect(logs.errors()).toEqual([]);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('starts no title once the app is closed, even when the model ignores the abort', async () => {
+    const logs = captureLogs();
+    let releaseReply = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      releaseReply = resolve;
+    });
+    let replyStarted = false;
+    const titleCalls: string[] = [];
+    // A model that finishes its reply and would give a title even once aborted.
+    const llm: LlmClient = {
+      async *streamChat() {
+        replyStarted = true;
+        await released;
+        yield { type: 'text', text: 'Midi.' };
+      },
+      complete: ({ prompt }) => {
+        titleCalls.push(prompt);
+        return Promise.resolve(MODEL_TITLE);
+      },
+    };
+    const test = await buildTestApp({ ...logs.overrides, llm });
+    await test.app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = test.app.server.address() as AddressInfo;
+    const { id } = test.db.conversations.create();
+    const response = fetch(`http://127.0.0.1:${String(port)}/conversations/${id}/messages`, {
+      method: 'POST',
+      headers: { ...test.authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: QUESTION }),
+    });
+    await vi.waitFor(() => {
+      expect(replyStarted).toBe(true);
+    });
+
+    await test.app.close();
+    releaseReply();
+    await vi.waitFor(() => {
+      expect(logs.streamEnds()).toHaveLength(1);
+    });
+    await response.then((answer) => answer.body?.cancel()).catch(() => undefined);
+    expect(titleCalls).toEqual([]);
+    expect(test.db.conversations.get(id)?.title).toBeNull();
+    expect(logs.streamEnds()[0]).toMatchObject({ titled: false });
+  });
+
+  it('logs neither the title nor the texts', async () => {
+    const { server, logs, timers, ended } = await startRecordedServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
+    server.fake.enqueueJson({ kind: 'json', content: MODEL_TITLE });
+    const { id } = server.db.conversations.create();
+
+    await readSse(await send(server, id, QUESTION));
+    expect(await ended()).toMatchObject({ titled: true });
+    expect(server.db.conversations.get(id)?.title).toBe(MODEL_TITLE);
+    const output = logs.lines.join('');
+    expect(output).not.toContain(MODEL_TITLE);
+    expect(output).not.toContain('actuelle');
+    expect(output).not.toContain('heure');
+    expect(output).not.toContain('midi');
+    expectNoTimerLeft(timers);
   });
 });
