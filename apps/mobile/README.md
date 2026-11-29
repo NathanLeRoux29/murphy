@@ -1,0 +1,25 @@
+# Appli Murphy
+
+L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [Expo](https://expo.dev) (SDK 58), organisée avec Expo Router : les écrans sont dans `src/app/`. Elle ne parle qu'au serveur Murphy (voir [`apps/server/README.md`](../server/README.md)), jamais au modèle.
+
+## Commandes
+
+À lancer depuis `apps/mobile`, ou depuis la racine avec `pnpm --filter @murphy/mobile <commande>` :
+
+| Commande             | Rôle                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `pnpm start`         | Lance Metro et affiche le QR code à scanner avec Expo Go.                                           |
+| `pnpm android`       | Lance Metro et ouvre l'appli sur un émulateur ou un téléphone Android branché.                      |
+| `pnpm typecheck`     | Génère les types des routes (`.expo/types/router.d.ts`), puis vérifie les types.                    |
+| `pnpm test`          | Lance les tests Jest.                                                                               |
+| `pnpm test:coverage` | Lance les tests avec la couverture (seuils : 90 % lignes, fonctions, instructions ; 85 % branches). |
+
+## Versions des dépendances
+
+Les dépendances Expo et React Native s'installent avec `npx expo install <paquet>`, qui choisit la version attendue par le SDK et par Expo Go. Elles ne changent qu'au passage à un nouveau SDK, avec `npx expo install --fix` ; Dependabot les ignore. `npx expo install --check` vérifie qu'elles sont à jour.
+
+## HTTP en clair : décision
+
+Le serveur Murphy répond en HTTP, pas en HTTPS. Android refuse le HTTP en clair dans les APK de production (le mode débogage et Expo Go l'autorisent déjà). L'appli l'autorise donc avec le greffon `expo-build-properties` (`android.usesCleartextTraffic: true` dans `app.json`). Un test vérifie que ce réglage est présent.
+
+Le serveur est joint de préférence par [Tailscale](https://tailscale.com), y compris à la maison : la liaison est alors chiffrée par WireGuard. Sur le Wi-Fi local sans Tailscale, le code d'accès circule en clair sur le réseau.
