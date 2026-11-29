@@ -8,6 +8,7 @@ import {
 } from './streamEvents';
 
 const MESSAGE_ID = '0b7e4c1e-6f1a-4c55-9a43-2f0f2d7f8a10';
+const USER_MESSAGE_ID = '00000000-0000-4000-8000-000000000001';
 
 describe('encodeStreamEvent', () => {
   it('encodes a delta event as an SSE block', () => {
@@ -34,6 +35,7 @@ describe('encodeStreamEvent', () => {
 
 describe('decodeStreamEvent', () => {
   const events: StreamEvent[] = [
+    { type: 'start', userMessageId: USER_MESSAGE_ID, assistantMessageId: MESSAGE_ID },
     { type: 'delta', text: 'Bonjour' },
     { type: 'title', title: 'Idées de repas' },
     { type: 'done', messageId: MESSAGE_ID },
@@ -120,6 +122,19 @@ describe('decodeStreamEvent', () => {
 
   it('rejects a done event whose messageId is not a uuid', () => {
     expect(() => decodeStreamEvent('data: {"type":"done","messageId":"42"}\n\n')).toThrow(ZodError);
+  });
+
+  it('rejects a start event whose identifiers are not uuids', () => {
+    expect(() =>
+      decodeStreamEvent(
+        `data: {"type":"start","userMessageId":"42","assistantMessageId":"${MESSAGE_ID}"}\n\n`,
+      ),
+    ).toThrow(ZodError);
+    expect(() =>
+      decodeStreamEvent(
+        `data: {"type":"start","userMessageId":"${USER_MESSAGE_ID}","assistantMessageId":"nope"}\n\n`,
+      ),
+    ).toThrow(ZodError);
   });
 
   it('rejects an empty title', () => {
