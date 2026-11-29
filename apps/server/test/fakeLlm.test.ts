@@ -1,11 +1,58 @@
 import { connect } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closedPortUrl, startFakeLlm, type FakeLlm } from './fakeLlm.js';
+import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
+
+/**
+ * Timers handed to the fake. They pass through to the real ones until `hold()` is called; after
+ * that every delay of the fake stays pending until the test calls `release()`. Delay tests thus
+ * assert order and causality, never wall-clock timing or TCP read boundaries.
+ */
+class HeldTimer {
+  constructor(
+    readonly callback: () => void,
+    readonly ms: number,
+  ) {}
+}
+
+class ManualTimers implements FakeLlmTimers {
+  private held = false;
+  readonly pending: HeldTimer[] = [];
+
+  hold(): void {
+    this.held = true;
+  }
+
+  setTimeout(callback: () => void, ms: number): unknown {
+    if (!this.held) return setTimeout(callback, ms);
+    const timer = new HeldTimer(callback, ms);
+    this.pending.push(timer);
+    return timer;
+  }
+
+  clearTimeout(handle: unknown): void {
+    if (!(handle instanceof HeldTimer)) {
+      clearTimeout(handle as NodeJS.Timeout);
+      return;
+    }
+    const index = this.pending.indexOf(handle);
+    if (index >= 0) this.pending.splice(index, 1);
+  }
+
+  /** Waits until the fake is blocked on a delay, then lets that delay elapse. */
+  async release(): Promise<void> {
+    await vi.waitFor(() => {
+      expect(this.pending.length).toBeGreaterThan(0);
+    });
+    this.pending.shift()?.callback();
+  }
+}
 
 let fake: FakeLlm;
+let timers: ManualTimers;
 
 beforeEach(async () => {
-  fake = await startFakeLlm();
+  timers = new ManualTimers();
+  fake = await startFakeLlm({ timers });
 });
 
 afterEach(async () => {
@@ -345,43 +392,84 @@ describe('fake behaviour details', () => {
     expect(json.choices[0]?.message.content).toBe('complet');
   });
 
-  it('chunkDelayMs holds back the next chunk', async () => {
+  /**
+   * Accumulates the body in the background, so assertions never depend on how TCP splits or
+   * coalesces the writes into `read()` calls.
+   */
+  function collect(res: Response): {
+    text: string;
+    reader: ReadableStreamDefaultReader<Uint8Array>;
+  } {
+    const reader = bodyReader(res);
+    const received = { text: '', reader };
+    const decoder = new TextDecoder();
+    void (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        received.text += decoder.decode(value, { stream: true });
+      }
+    })().catch(() => undefined);
+    return received;
+  }
+
+  async function waitForText(received: { text: string }, fragment: string): Promise<void> {
+    await vi.waitFor(() => {
+      expect(received.text).toContain(fragment);
+    });
+  }
+
+  it('chunkDelayMs holds back the next chunk until its delay elapses', async () => {
+    timers.hold();
     fake.enqueueStream({ kind: 'stream', chunks: ['a', 'b'], chunkDelayMs: 20 });
-    const reader = bodyReader(await post(streamBody));
-    const first = new TextDecoder().decode((await reader.read()).value);
-    expect(first).toContain('"content":"a"');
-    expect(first).not.toContain('"content":"b"');
-    await reader.cancel();
+    const received = collect(await post(streamBody));
+    await waitForText(received, '"content":"a"');
+    // The fake is blocked on the chunk delay: "b" cannot have been written yet.
+    expect(timers.pending.map((t) => t.ms)).toEqual([20]);
+    await pendingTick();
+    expect(received.text).not.toContain('"content":"b"');
+    await timers.release();
+    await waitForText(received, '"content":"b"');
+    await received.reader.cancel();
   });
 
-  it('firstChunkDelayMs: headers arrive while the first read is pending', async () => {
+  it('firstChunkDelayMs: headers arrive while the first chunk is held back', async () => {
+    timers.hold();
     fake.enqueueStream({ kind: 'stream', chunks: ['a'], firstChunkDelayMs: 20 });
     const res = await post(streamBody);
     expect(res.status).toBe(200);
-    const read = bodyReader(res).read();
-    expect(await Promise.race([read.then(() => 'data'), pendingTick()])).toBe('pending');
-    expect(new TextDecoder().decode((await read).value)).toContain('"content":"a"');
+    expect(timers.pending.map((t) => t.ms)).toEqual([20]);
+    const received = collect(res);
+    await pendingTick();
+    expect(received.text).toBe('');
+    await timers.release();
+    await waitForText(received, '"content":"a"');
   });
 
-  it('reasoning with chunkDelayMs delivers chunks in separate reads', async () => {
+  it('reasoning with chunkDelayMs sends each chunk only after its delay elapses', async () => {
+    timers.hold();
     fake.enqueueStream({
       kind: 'reasoning',
       reasoning: ['r1', 'r2'],
       chunks: ['t'],
       chunkDelayMs: 5,
     });
-    const reader = bodyReader(await post(streamBody));
-    const decoder = new TextDecoder();
-    const reads: string[] = [];
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      reads.push(decoder.decode(value));
-    }
-    expect(reads[0]).toContain('"reasoning_content":"r1"');
-    expect(reads[0]).not.toContain('r2');
-    expect(reads.findIndex((r) => r.includes('"reasoning_content":"r2"'))).toBeGreaterThan(0);
-    expect(reads.findIndex((r) => r.includes('"content":"t"'))).toBeGreaterThan(1);
+    const received = collect(await post(streamBody));
+
+    await waitForText(received, '"reasoning_content":"r1"');
+    expect(timers.pending.map((t) => t.ms)).toEqual([5]);
+    await pendingTick();
+    expect(received.text).not.toContain('r2');
+
+    await timers.release();
+    await waitForText(received, '"reasoning_content":"r2"');
+    expect(timers.pending.map((t) => t.ms)).toEqual([5]);
+    await pendingTick();
+    expect(received.text).not.toContain('"content":"t"');
+
+    await timers.release();
+    await waitForText(received, '"content":"t"');
+    await received.reader.cancel();
   });
 
   it('stall with no chunks still answers 200, unlike hang', async () => {
