@@ -63,25 +63,31 @@ Notes issues des revues (exigences complémentaires par tâche) : [`2026-11-28-p
 14. Dockerfile et publication sur GHCR
 15. `.env.example` et documentation du serveur
 
-## Plan 3 — Appli mobile (à détailler)
+## Plan 3 — Appli mobile (détaillé)
+
+Fichier : [`2026-11-29-plan3-appli.md`](2026-11-29-plan3-appli.md)
 
 L'ordre est choisi pour que le propriétaire puisse **tester une discussion avec Murphy sur son téléphone dès la fin de la tâche 6**, c'est-à-dire avec une version minimale. Le reste vient s'ajouter ensuite.
 
 **Version minimale, testable sur le téléphone**
-1. Création de l'appli Expo (`apps/mobile`, Expo Router) intégrée au monorepo, au lint, à tsc, à Jest et au CI
+1. Création de l'appli Expo (`apps/mobile`, Expo Router) intégrée au monorepo, au lint, à tsc, à Jest et au CI, avec HTTP en clair autorisé et alertes d'outillage documentées
 2. Thème (couleurs, arrondis) et police Plus Jakarta Sans
-3. Réglages : stockage chiffré, écran, test de connexion
-4. Client API (authentification, erreurs, 401 → Réglages)
-5. Client de streaming SSE (`expo/fetch` + `splitSseBlocks` + `decodeStreamEvent`)
-6. Écran de discussion : FlashList, bulles, Markdown, streaming, stop, copier, dans une conversation unique → **point de test sur le téléphone**
+3. Client API (authentification, erreurs, délai, 5xx hors enveloppe)
+4. Réglages : stockage chiffré, écran, test de connexion
+5. Client de streaming SSE (`expo/fetch` + `splitSseBlocks` + `decodeStreamEvent`, délais de connexion et d'inactivité)
+6. Écran de discussion : FlashList, bulles, Markdown, streaming, stop, copier, clavier, accès aux Réglages → **point de test sur le téléphone**
 
 **Version complète**
 7. Composant `<Murphy mood>` avec ses quatre humeurs
-8. État des conversations et des messages, y compris « non envoyé »
-9. Menu de côté : conversations groupées par date, nouvelle discussion
-10. Appui long : renommer, supprimer avec confirmation
-11. Écran Nouvelle discussion
-12. États d'erreur : bandeau « Murphy fait dodo », oups, interrompue, non envoyé
+8. État de l'appli, en deux tâches :
+   - 8a. État des messages (non envoyé, reprise, coupure)
+   - 8b. État des conversations (titre, code refusé, conversation introuvable, retour au premier plan)
+9. Menu de côté : conversations groupées par date
+10. Écran Nouvelle discussion
+11. Appui long : renommer, supprimer avec confirmation
+12. Erreurs et humeurs, en deux tâches :
+   - 12a. Bandeau « Murphy fait dodo »
+   - 12b. Humeurs et réponses interrompues
 13. Tests de bout en bout Maestro et job CI avec émulateur Android
 14. Performance : Reassure, taille du bundle, temps de démarrage
 15. EAS Build (APK) et EAS Update
