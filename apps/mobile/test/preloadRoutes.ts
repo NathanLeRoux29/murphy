@@ -16,7 +16,8 @@ export const ROUTE_LOAD_TIMEOUT_MS = 60_000;
 export function preloadRoutes(): void {
   // Through the module registry, mocks included: renderRouter then finds them already loaded.
   jest.requireActual('../src/app/_layout');
-  jest.requireActual('../src/app/index');
+  jest.requireActual('../src/app/(drawer)/_layout');
+  jest.requireActual('../src/app/(drawer)/index');
   jest.requireActual('../src/app/settings');
-  jest.requireActual('../src/app/c/[id]');
+  jest.requireActual('../src/app/(drawer)/c/[id]');
 }

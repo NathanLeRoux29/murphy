@@ -35,7 +35,9 @@ jest.mock('expo-splash-screen', () => ({
 jest.mock('expo-system-ui', () => ({
   setBackgroundColorAsync: jest.fn(() => Promise.resolve()),
 }));
+// Only the component is replaced: the side menu's screens use the rest of the module.
 jest.mock('expo-status-bar', () => ({
+  ...jest.requireActual<object>('expo-status-bar'),
   StatusBar: jest.fn(() => null),
 }));
 

@@ -104,9 +104,8 @@ export default function RootLayout() {
     <ThemeProvider value={navigationTheme}>
       <StatusBar style="light" />
       <Stack screenOptions={headerScreenOptions} layout={offlineBannerLayout}>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-        {/* The chat screen draws its own header, with the safe-area margin. */}
-        <Stack.Screen name="c/[id]" options={{ headerShown: false }} />
+        {/* The side menu, over the opening screen and the conversations, which draw their own header. */}
+        <Stack.Screen name="(drawer)" options={{ headerShown: false }} />
         <Stack.Screen
           name="settings"
           options={{

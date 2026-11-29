@@ -25,6 +25,9 @@ module.exports = {
   // renderRouter installe une nouvelle horloge à chaque test : des microtâches mises sur l'horloge
   // d'un test précédent ne seraient jamais exécutées (lecture des flux bloquée).
   fakeTimers: { doNotFake: ['nextTick', 'queueMicrotask'] },
+  // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le reste
+  // du menu d'Expo Router est le vrai (voir le fichier). Ajouté aux fichiers de jest-expo.
+  setupFiles: ['<rootDir>/test/drawerLayoutStandIn.tsx'],
   transformIgnorePatterns: [withFlashList, ...otherPatterns],
   collectCoverageFrom: ['src/**/*.{ts,tsx}'],
   coverageReporters: ['text', ['lcov', { projectRoot: '../..' }]],

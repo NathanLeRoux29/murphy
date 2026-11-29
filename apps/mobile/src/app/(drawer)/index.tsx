@@ -3,8 +3,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { useConversationStore, type ActionResult } from '../state/conversations';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { useConversationStore, type ActionResult } from '../../state/conversations';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /**
  * Opens the most recent conversation, or creates one when there is none. `isLeft` tells whether
