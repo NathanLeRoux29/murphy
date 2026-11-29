@@ -9,7 +9,8 @@ import type { LlmClient } from './llm/client.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
 import { messageRoutes } from './routes/messages.js';
-import { ActiveReplies, systemTimers, type Timers } from './stream/reply.js';
+import { ActiveReplies } from './stream/reply.js';
+import { systemTimers, type Timers } from './timers.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {

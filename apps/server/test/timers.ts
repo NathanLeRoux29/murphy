@@ -1,4 +1,4 @@
-import { systemTimers, type Timers } from '../src/stream/reply.js';
+import { systemTimers, type Timers } from '../src/timers.js';
 
 interface ManualTimer {
   due: number;

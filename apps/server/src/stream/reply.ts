@@ -4,6 +4,7 @@ import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
 import { selectHistory } from '../llm/history.js';
+import type { Timers } from '../timers.js';
 import type { SseStream } from './sse.js';
 
 /** Why a reply was aborted before its end. */
@@ -66,27 +67,6 @@ export class ActiveReplies {
     for (const controller of this.#controllers.values()) stopReply(controller, 'shutdown');
   }
 }
-
-/** The timer functions, injected so that tests can drive them or check they are all cleared. */
-export interface Timers {
-  setTimeout(callback: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
-  setInterval(callback: () => void, ms: number): unknown;
-  clearInterval(handle: unknown): void;
-}
-
-type TimerHandle = ReturnType<typeof setTimeout>;
-
-export const systemTimers: Timers = {
-  setTimeout: (callback, ms) => setTimeout(callback, ms),
-  clearTimeout: (handle) => {
-    clearTimeout(handle as TimerHandle);
-  },
-  setInterval: (callback, ms) => setInterval(callback, ms),
-  clearInterval: (handle) => {
-    clearInterval(handle as TimerHandle);
-  },
-};
 
 /** Settings shared by every reply of the app. */
 export interface ReplySettings {
