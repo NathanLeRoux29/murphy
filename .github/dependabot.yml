@@ -30,3 +30,17 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  - package-ecosystem: docker
+    directory: /apps/server
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: ['dependencies', 'serveur']
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # L'image suit la version majeure de Node fixée par .nvmrc
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
