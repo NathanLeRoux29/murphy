@@ -8,7 +8,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
 import { createLlmClient, type LlmClient } from '../src/llm/client.js';
 import type { Timers } from '../src/timers.js';
-import { startFakeLlm, type FakeLlm } from './fakeLlm.js';
+import { startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
 export const MODEL = 'test-model';
@@ -90,14 +90,15 @@ export interface TestServer extends TestApp {
  * a fake model. Everything is closed automatically after each test.
  */
 export async function startTestServer(
-  overrides: Omit<TestAppOverrides, 'llm'> = {},
+  overrides: Omit<TestAppOverrides, 'llm'> & { fakeTimers?: FakeLlmTimers } = {},
 ): Promise<TestServer> {
-  const fake = await startFakeLlm();
+  const { fakeTimers, ...appOverrides } = overrides;
+  const fake = await startFakeLlm(fakeTimers === undefined ? {} : { timers: fakeTimers });
   // Registered first, so closed last: the app aborts its model calls before.
   onTestFinished(() => fake.close());
-  const env = { ...overrides.env, LLM_BASE_URL: fake.baseUrl };
-  const llm = createLlmClient(testConfig({ ...overrides, env }).llm);
-  const test = await buildTestApp({ ...overrides, env, llm });
+  const env = { ...appOverrides.env, LLM_BASE_URL: fake.baseUrl };
+  const llm = createLlmClient(testConfig({ ...appOverrides, env }).llm);
+  const test = await buildTestApp({ ...appOverrides, env, llm });
   await test.app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = test.app.server.address() as AddressInfo;
   return { ...test, fake, url: `http://127.0.0.1:${String(port)}` };
