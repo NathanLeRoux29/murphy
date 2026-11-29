@@ -1,8 +1,12 @@
+import {
+  ACCESS_TOKEN_MIN_LENGTH,
+  accessTokenProblem,
+  type AccessTokenProblem,
+} from '@murphy/shared';
 import { z } from 'zod';
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 const COMPLETIONS_SUFFIX = '/chat/completions';
-const PLACEHOLDER = 'remplace-moi';
 // Node clamps larger timer delays to 1 ms.
 export const MAX_TIMER_MS = 2147483647;
 
@@ -81,6 +85,21 @@ const baseUrl = text.transform((raw, ctx) => {
   return parsed.origin + normalizePath(parsed.pathname);
 });
 
+// The rule is shared with the app (`@murphy/shared`); only the wording is the server's.
+const ACCESS_TOKEN_MESSAGES: Record<AccessTokenProblem, string> = {
+  empty: 'ne doit pas être vide',
+  invalid_characters: 'ne doit contenir que des caractères ASCII sans espace',
+  placeholder: 'doit être remplacé par un vrai code',
+  too_short: `doit faire au moins ${String(ACCESS_TOKEN_MIN_LENGTH)} caractères`,
+};
+
+const accessToken = requiredString.check((ctx) => {
+  const problem = accessTokenProblem(ctx.value);
+  if (problem !== null) {
+    ctx.issues.push({ code: 'custom', message: ACCESS_TOKEN_MESSAGES[problem], input: ctx.value });
+  }
+});
+
 function integer(min: number, max: number) {
   const rule = `doit être un entier entre ${String(min)} et ${String(max)}`;
   return z
@@ -94,10 +113,7 @@ const schema = z.object({
   LLM_BASE_URL: baseUrl,
   LLM_API_KEY: secret,
   LLM_MODEL: requiredString.trim().min(1, 'ne doit pas être vide'),
-  ACCESS_TOKEN: text
-    .regex(/^[\x21-\x7e]+$/, 'ne doit contenir que des caractères ASCII sans espace')
-    .refine((value) => !value.startsWith(PLACEHOLDER), 'doit être remplacé par un vrai code')
-    .refine((value) => value.length >= 16, 'doit faire au moins 16 caractères'),
+  ACCESS_TOKEN: accessToken,
   PORT: integer(0, 65535).default(3000),
   HOST: text.default('0.0.0.0'),
   DB_PATH: text.default('./data/murphy.sqlite'),
