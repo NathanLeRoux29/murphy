@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
 
+// Datetimes are UTC with a `Z` suffix only (what `Date.toISOString()` produces); offsets are rejected.
 export const conversationSchema = z.object({
   id: z.uuid(),
   title: z.string().nullable(),
@@ -19,6 +20,7 @@ export const messageSchema = z.object({
   createdAt: z.iso.datetime(),
 });
 
+// Length limits are counted in UTF-16 code units (JS `string.length`), after trimming.
 export const MAX_MESSAGE_LENGTH = 20_000;
 export const MAX_TITLE_LENGTH = 120;
 
@@ -56,6 +58,8 @@ export type MessageRole = z.infer<typeof messageRoleSchema>;
 export type MessageStatus = z.infer<typeof messageStatusSchema>;
 export type CreateMessageRequest = z.infer<typeof createMessageRequestSchema>;
 export type RenameConversationRequest = z.infer<typeof renameConversationRequestSchema>;
+export type ConversationListResponse = z.infer<typeof conversationListResponseSchema>;
+export type MessageListResponse = z.infer<typeof messageListResponseSchema>;
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;

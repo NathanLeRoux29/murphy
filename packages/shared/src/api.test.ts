@@ -3,9 +3,13 @@ import { ZodError } from 'zod';
 import {
   MAX_MESSAGE_LENGTH,
   MAX_TITLE_LENGTH,
+  apiErrorCodeSchema,
   apiErrorSchema,
+  conversationListResponseSchema,
   conversationSchema,
   createMessageRequestSchema,
+  healthResponseSchema,
+  messageListResponseSchema,
   messageRoleSchema,
   messageSchema,
   messageStatusSchema,
@@ -31,6 +35,17 @@ describe('conversationSchema', () => {
     expect(() => conversationSchema.parse({ ...conversation, id: '42' })).toThrow(ZodError);
   });
 
+  it('accepts the output of Date.toISOString()', () => {
+    const now = new Date().toISOString();
+    expect(conversationSchema.parse({ ...conversation, createdAt: now }).createdAt).toBe(now);
+  });
+
+  it('rejects a datetime with a UTC offset', () => {
+    expect(() =>
+      conversationSchema.parse({ ...conversation, createdAt: '2026-01-01T10:00:00+01:00' }),
+    ).toThrow(ZodError);
+  });
+
   it('rejects a date that is not ISO', () => {
     expect(() => conversationSchema.parse({ ...conversation, createdAt: 'hier' })).toThrow(
       ZodError,
@@ -52,6 +67,10 @@ describe('messageSchema', () => {
     expect(messageSchema.parse(message)).toEqual(message);
   });
 
+  it('rejects a conversationId that is not a uuid', () => {
+    expect(() => messageSchema.parse({ ...message, conversationId: '42' })).toThrow(ZodError);
+  });
+
   it('rejects an unknown role', () => {
     expect(() => messageRoleSchema.parse('system')).toThrow(ZodError);
     expect(() => messageSchema.parse({ ...message, role: 'system' })).toThrow(ZodError);
@@ -69,6 +88,12 @@ describe.each([
 ] as const)('%s', (_name, schema, field, max) => {
   it('trims surrounding whitespace', () => {
     expect(schema.parse({ [field]: '  bonjour \n' })).toEqual({ [field]: 'bonjour' });
+  });
+
+  it('trims before checking the maximum length', () => {
+    expect(schema.parse({ [field]: '  ' + 'a'.repeat(max) + '\n' })).toEqual({
+      [field]: 'a'.repeat(max),
+    });
   });
 
   it('rejects an empty value', () => {
@@ -96,5 +121,80 @@ describe('apiErrorSchema', () => {
 
   it('rejects an unknown code', () => {
     expect(() => apiErrorSchema.parse({ error: { code: 'boom', message: 'x' } })).toThrow(ZodError);
+  });
+});
+
+describe('response schemas', () => {
+  const conversation = { id: ID, title: null, createdAt: DATE, updatedAt: DATE };
+  const message = {
+    id: ID,
+    conversationId: OTHER_ID,
+    role: 'assistant',
+    content: 'Salut',
+    status: 'interrupted',
+    createdAt: DATE,
+  };
+
+  it('accepts a health response', () => {
+    expect(healthResponseSchema.parse({ status: 'ok', model: 'm' })).toEqual({
+      status: 'ok',
+      model: 'm',
+    });
+  });
+
+  it('rejects a health response with another status or an empty model', () => {
+    expect(() => healthResponseSchema.parse({ status: 'down', model: 'm' })).toThrow(ZodError);
+    expect(() => healthResponseSchema.parse({ status: 'ok', model: '' })).toThrow(ZodError);
+  });
+
+  it('accepts a conversation list, empty or not', () => {
+    expect(conversationListResponseSchema.parse({ conversations: [] })).toEqual({
+      conversations: [],
+    });
+    expect(conversationListResponseSchema.parse({ conversations: [conversation] })).toEqual({
+      conversations: [conversation],
+    });
+  });
+
+  it('rejects a conversation list with an invalid item', () => {
+    expect(() =>
+      conversationListResponseSchema.parse({ conversations: [{ ...conversation, id: '42' }] }),
+    ).toThrow(ZodError);
+  });
+
+  it('accepts a message list, empty or not', () => {
+    expect(messageListResponseSchema.parse({ messages: [] })).toEqual({ messages: [] });
+    expect(messageListResponseSchema.parse({ messages: [message] })).toEqual({
+      messages: [message],
+    });
+  });
+
+  it('rejects a message list with an invalid item', () => {
+    expect(() =>
+      messageListResponseSchema.parse({ messages: [{ ...message, role: 'system' }] }),
+    ).toThrow(ZodError);
+  });
+});
+
+describe('enums and limits', () => {
+  it('pins the API error codes', () => {
+    expect(apiErrorCodeSchema.options).toEqual([
+      'invalid_request',
+      'unauthorized',
+      'not_found',
+      'conflict',
+      'rate_limited',
+      'internal',
+    ]);
+  });
+
+  it('pins the message statuses and roles', () => {
+    expect(messageStatusSchema.options).toEqual(['complete', 'interrupted', 'error']);
+    expect(messageRoleSchema.options).toEqual(['user', 'assistant']);
+  });
+
+  it('pins the length limits', () => {
+    expect(MAX_MESSAGE_LENGTH).toBe(20000);
+    expect(MAX_TITLE_LENGTH).toBe(120);
   });
 });
