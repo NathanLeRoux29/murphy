@@ -17,47 +17,49 @@ const TITLES: Readonly<Record<DateGroupKey, string>> = Object.freeze({
   older: 'Plus ancien',
 });
 
-/**
- * A calendar day, as the instant of its midnight in UTC: two days compare as numbers, and the day
- * before is counted on the calendar, not in hours, so a day of 23 or 25 hours (change of time)
- * makes no difference.
- */
-type CalendarDay = number;
+/** A date on the calendar, as `Date` gives it: `monthIndex` from 0 (January) to 11. */
+export interface CalendarDate {
+  year: number;
+  monthIndex: number;
+  day: number;
+}
 
-/** The calendar day of `instant` as `format` sees it, in its time zone; `offset` days later. */
-function calendarDay(format: Intl.DateTimeFormat, instant: Date, offset = 0): CalendarDay {
-  let year = 0;
-  let month = 0;
-  let day = 0;
-  for (const { type, value } of format.formatToParts(instant)) {
-    if (type === 'year') year = Number(value);
-    else if (type === 'month') month = Number(value);
-    else if (type === 'day') day = Number(value);
-  }
-  return Date.UTC(year, month - 1, day + offset);
+/** The calendar date of an instant, in some time zone. */
+export type CalendarDayOf = (instant: Date) => CalendarDate;
+
+/** The calendar date of an instant in the phone's time zone (local time). */
+const phoneCalendarDay: CalendarDayOf = (instant) => ({
+  year: instant.getFullYear(),
+  monthIndex: instant.getMonth(),
+  day: instant.getDate(),
+});
+
+/**
+ * A calendar day, as the instant of its midnight in UTC, `offset` days later: two days compare as
+ * numbers, and the day before is counted on the calendar, not in hours, so a day of 23 or 25 hours
+ * (change of time) makes no difference.
+ */
+function dayNumber({ year, monthIndex, day }: CalendarDate, offset = 0): number {
+  return Date.UTC(year, monthIndex, day + offset);
 }
 
 /**
- * Groups items by the calendar day of their last update (`updatedAt`) in `timeZone` (the phone's
- * when not given): « Aujourd'hui », « Hier », then « Plus ancien ». Empty groups are left out. A
- * date after today (the phone's clock behind the server's) counts as today.
+ * Groups items by the calendar day of their last update (`updatedAt`), in the phone's time zone
+ * (`dayOf`, given by the tests for other time zones): « Aujourd'hui », « Hier », then « Plus
+ * ancien ». Empty groups are left out. A date after today (the phone's clock behind the server's)
+ * counts as today.
  */
 export function groupByDate<T extends { updatedAt: string }>(
   items: readonly T[],
   now: Date,
-  timeZone?: string,
+  dayOf: CalendarDayOf = phoneCalendarDay,
 ): DateGroup<T>[] {
-  const format = new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    ...(timeZone === undefined ? {} : { timeZone }),
-  });
-  const today = calendarDay(format, now);
-  const yesterday = calendarDay(format, now, -1);
+  const nowDate = dayOf(now);
+  const today = dayNumber(nowDate);
+  const yesterday = dayNumber(nowDate, -1);
   const groups: Record<DateGroupKey, T[]> = { today: [], yesterday: [], older: [] };
   for (const item of items) {
-    const day = calendarDay(format, new Date(item.updatedAt));
+    const day = dayNumber(dayOf(new Date(item.updatedAt)));
     if (day >= today) groups.today.push(item);
     else if (day === yesterday) groups.yesterday.push(item);
     else groups.older.push(item);

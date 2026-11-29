@@ -1,5 +1,5 @@
 import type { Conversation } from '@murphy/shared';
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -63,7 +63,8 @@ export function DrawerContent({
   onSettings,
 }: DrawerContentProps) {
   const insets = useSafeAreaInsets();
-  const groups = groupByDate(conversations, now);
+  // Not counted again when only the highlight changes.
+  const groups = useMemo(() => groupByDate(conversations, now), [conversations, now]);
 
   return (
     <View

@@ -4,36 +4,46 @@ import { StyleSheet, type ViewStyle } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DrawerContent, type DrawerContentProps } from '../../src/components/DrawerContent';
+import { groupByDate } from '../../src/format/groupByDate';
 import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
+
+// The real grouping, counted: a render that changes neither the list nor `now` does not redo it.
+jest.mock('../../src/format/groupByDate', () => {
+  const actual = jest.requireActual<typeof import('../../src/format/groupByDate')>(
+    '../../src/format/groupByDate',
+  );
+  return { ...actual, groupByDate: jest.fn(actual.groupByDate) };
+});
 
 const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
 
-// Midday in UTC: each date below falls on the same calendar day in any time zone from -11 h to +11 h.
-const NOW = new Date('2026-11-29T12:00:00Z');
+// Local times, in the time zone of the machine that runs the tests: the groups are counted in the
+// phone's time zone, so each date stays in its group whatever that zone is.
+const NOW = new Date(2026, 10, 29, 12, 0);
 
-function conversation(id: string, title: string | null, updatedAt: string): Conversation {
-  return { id, title, createdAt: updatedAt, updatedAt };
+function conversation(id: string, title: string | null, updated: Date): Conversation {
+  return { id, title, createdAt: updated.toISOString(), updatedAt: updated.toISOString() };
 }
 
 const TODAY = conversation(
   '11111111-1111-4111-8111-111111111111',
   'Crêpes',
-  '2026-11-29T11:00:00Z',
+  new Date(2026, 10, 29, 11, 0),
 );
 const TODAY_UNTITLED = conversation(
   '22222222-2222-4222-8222-222222222222',
   null,
-  '2026-11-29T10:00:00Z',
+  new Date(2026, 10, 29, 10, 0),
 );
 const YESTERDAY = conversation(
   '33333333-3333-4333-8333-333333333333',
   'Vacances',
-  '2026-11-28T12:00:00Z',
+  new Date(2026, 10, 28, 12, 0),
 );
 const OLDER = conversation(
   '44444444-4444-4444-8444-444444444444',
   'Jardin',
-  '2026-11-20T12:00:00Z',
+  new Date(2026, 10, 20, 12, 0),
 );
 const ALL = [TODAY, TODAY_UNTITLED, YESTERDAY, OLDER];
 
@@ -90,11 +100,32 @@ describe('contenu du menu de côté', () => {
     expect(conversationButton('older', 'Jardin')).toBeOnTheScreen();
   });
 
+  it('ne regroupe à nouveau que si la liste ou le moment change', async () => {
+    const grouped = jest.mocked(groupByDate);
+    const { view, ...handlers } = await renderContent();
+    const rerender = (props: Partial<DrawerContentProps>) =>
+      view.rerender(
+        <SafeAreaProvider
+          initialMetrics={{ frame: { x: 0, y: 0, width: 320, height: 640 }, insets: INSETS }}
+        >
+          <DrawerContent conversations={ALL} activeId={null} now={NOW} {...handlers} {...props} />
+        </SafeAreaProvider>,
+      );
+    grouped.mockClear();
+
+    await rerender({ activeId: TODAY.id });
+    expect(grouped).not.toHaveBeenCalled();
+
+    await rerender({ activeId: TODAY.id, now: new Date(2026, 10, 30, 12, 0) });
+    expect(grouped).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Hier' })).toBeOnTheScreen();
+  });
+
   it('n’affiche aucun groupe sans conversation', async () => {
     await renderContent({ conversations: [] });
 
     expect(headings()).toEqual(['Murphy']);
-    expect(screen.queryByText('Aujourd’hui')).toBeNull();
+    expect(screen.queryByText("Aujourd'hui")).toBeNull();
   });
 
   it('un appui sur une conversation la choisit', async () => {
