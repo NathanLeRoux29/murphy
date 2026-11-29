@@ -530,6 +530,89 @@ describe('envoi d’un message', () => {
   });
 });
 
+describe('premier message d’une conversation créée ici', () => {
+  const NEW_ID = 'a1b2c3d4-e5f6-4789-8abc-def012345678';
+  const NEW_MESSAGES_PATH = `/conversations/${NEW_ID}/messages`;
+
+  it('ouvre la conversation sans lire ses messages et y envoie le texte nettoyé', async () => {
+    const harness = setup();
+
+    expect(harness.store.getState().sendFirst(NEW_ID, '  Bonjour Murphy\n')).toBe(true);
+
+    const state = harness.store.getState();
+    expect(state.conversationId).toBe(NEW_ID);
+    expect(state.loaded).toBe(true);
+    expect(state.replying).toBe(true);
+    expect(shown(harness.store)).toEqual([
+      ['user', 'Bonjour Murphy', 'complete'],
+      ['assistant', '', 'streaming'],
+    ]);
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+    expect(harness.requests).toEqual([
+      expect.objectContaining({
+        method: 'POST',
+        path: NEW_MESSAGES_PATH,
+        body: { content: 'Bonjour Murphy' },
+      }),
+    ]);
+  });
+
+  it('applique les événements du flux à la nouvelle conversation, du premier au dernier', async () => {
+    const harness = setup();
+    harness.store.getState().sendFirst(NEW_ID, 'Bonjour');
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    harness.streams[0]?.push(start, delta('Salut !'), done);
+
+    await waitFor(() => {
+      expect(shown(harness.store)).toEqual([
+        ['user', 'Bonjour', 'complete'],
+        ['assistant', 'Salut !', 'complete'],
+      ]);
+    });
+    const [userKey = ''] = harness.store.getState().keys;
+    expect(harness.store.getState().messages[userKey]?.id).toBe(USER_ID);
+    expect(harness.store.getState().replying).toBe(false);
+    expect(countRequests(harness, 'GET', NEW_MESSAGES_PATH)).toBe(0);
+  });
+
+  it('arrête la réponse de la conversation ouverte avant, et oublie ses messages', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const previous = await sendAndConnect(harness);
+
+    expect(harness.store.getState().sendFirst(NEW_ID, 'Bonjour')).toBe(true);
+
+    expect(previous.aborted()).toBe(true);
+    expect(shown(harness.store)).toEqual([
+      ['user', 'Bonjour', 'complete'],
+      ['assistant', '', 'streaming'],
+    ]);
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(2);
+    });
+    expect(harness.store.getState().replying).toBe(true);
+  });
+
+  it.each([
+    ['vide', '   '],
+    ['trop long', 'a'.repeat(MAX_MESSAGE_LENGTH + 1)],
+  ])('refuse un texte %s, sans rien ouvrir ni envoyer', async (_label, text) => {
+    const harness = setup();
+    await openConversation(harness);
+    const before = harness.requests.length;
+
+    expect(harness.store.getState().sendFirst(NEW_ID, text)).toBe(false);
+
+    expect(harness.store.getState().conversationId).toBe(CONVERSATION_ID);
+    expect(harness.requests).toHaveLength(before);
+  });
+});
+
 describe('connexion au serveur', () => {
   it('signale un flux ouvert par le serveur dès « start »', async () => {
     const harness = setup();

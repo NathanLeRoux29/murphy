@@ -77,6 +77,12 @@ interface MessagesState {
    */
   send(content: string): boolean;
   /**
+   * Opens a conversation just created here, known to be empty (nothing is read), and sends its
+   * first message, like `send`. The reply in progress elsewhere is stopped, as by `open`. Returns
+   * `false`, opening and sending nothing, when the text is empty or too long.
+   */
+  sendFirst(conversationId: string, content: string): boolean;
+  /**
    * Sends an `unsent` message again, as a new message at the end. Returns `false`, sending
    * nothing, when `key` is not an unsent message or `send` would refuse.
    */
@@ -429,6 +435,29 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       active = control;
     }
 
+    /**
+     * Leaves the open conversation for `conversationId`, with no messages: stops its reply and
+     * forgets its answers still to come. `loaded` for a conversation known to be empty.
+     */
+    function switchTo(conversationId: string, loaded: boolean): void {
+      generation += 1;
+      checking.clear();
+      staleRead = false;
+      const previous = active;
+      active = null;
+      set({
+        conversationId,
+        keys: [],
+        messages: {},
+        loaded,
+        replying: false,
+        error: null,
+        errorCode: null,
+        errorKind: null,
+      });
+      previous?.stop();
+    }
+
     function sendText(conversationId: string, text: string): void {
       localCount += 1;
       const userKey = `local-user-${String(localCount)}`;
@@ -488,22 +517,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           // a reply in progress goes on. Outside a reply, its messages are read again.
           return state.replying ? Promise.resolve() : read();
         }
-        generation += 1;
-        checking.clear();
-        staleRead = false;
-        const previous = active;
-        active = null;
-        set({
-          conversationId,
-          keys: [],
-          messages: {},
-          loaded: false,
-          replying: false,
-          error: null,
-          errorCode: null,
-          errorKind: null,
-        });
-        previous?.stop();
+        switchTo(conversationId, false);
         return read();
       },
 
@@ -511,6 +525,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         // Like `open`: the reply in progress is not read over.
         if (get().replying) return Promise.resolve();
         return read();
+      },
+
+      sendFirst(conversationId, content) {
+        const parsed = createMessageRequestSchema.safeParse({ content });
+        if (!parsed.success) return false;
+        // Created here a moment ago: it has no messages to read.
+        switchTo(conversationId, true);
+        sendText(conversationId, parsed.data.content);
+        return true;
       },
 
       send(content) {
