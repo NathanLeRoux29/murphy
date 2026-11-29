@@ -33,19 +33,22 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     let assistantMessage: Message;
     let stream: SseStream;
     try {
-      userMessage = db.messages.append({
-        conversationId,
-        role: 'user',
-        content: body.data.content,
-        status: 'complete',
-      });
-      // Created before any text exists: a server stopped mid-reply leaves a coherent row.
-      assistantMessage = db.messages.append({
-        conversationId,
-        role: 'assistant',
-        content: '',
-        status: 'interrupted',
-      });
+      // Both or neither: a user message is never saved without its reply row.
+      [userMessage, assistantMessage] = db.transaction((): [Message, Message] => [
+        db.messages.append({
+          conversationId,
+          role: 'user',
+          content: body.data.content,
+          status: 'complete',
+        }),
+        // Created before any text exists: a server stopped mid-reply leaves a coherent row.
+        db.messages.append({
+          conversationId,
+          role: 'assistant',
+          content: '',
+          status: 'interrupted',
+        }),
+      ]);
       stream = openSseStream(reply);
     } catch (error) {
       // Nothing else would release the lock: the reply has not started.

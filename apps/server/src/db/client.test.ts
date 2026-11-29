@@ -118,3 +118,38 @@ describe('createDb', () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
   });
 });
+
+describe('Db.transaction', () => {
+  function seed() {
+    const db = createDb(':memory:', { migrationsFolder, now: () => 1_000, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const append = (content: string) =>
+      db.messages.append({ conversationId: id, role: 'user', content, status: 'complete' });
+    return { db, id, append };
+  }
+
+  it('commits every write and returns the value of the function', () => {
+    const { db, id, append } = seed();
+    const result = db.transaction(() => [append('a').content, append('b').content]);
+    expect(result).toEqual(['a', 'b']);
+    expect(db.messages.list(id).map((message) => message.content)).toEqual(['a', 'b']);
+    db.close();
+  });
+
+  it('rolls back every write and rethrows when the function throws', () => {
+    const { db, id, append } = seed();
+    append('before');
+    const failure = new Error('second write failed');
+    expect(() =>
+      db.transaction(() => {
+        append('a');
+        throw failure;
+      }),
+    ).toThrow(failure);
+    expect(db.messages.list(id).map((message) => message.content)).toEqual(['before']);
+    // Still usable afterwards.
+    append('after');
+    expect(db.messages.list(id)).toHaveLength(2);
+    db.close();
+  });
+});

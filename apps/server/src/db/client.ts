@@ -13,6 +13,11 @@ export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 export interface Db {
   conversations: ConversationStore;
   messages: MessageStore;
+  /**
+   * Runs `fn` in one transaction: every store write inside it is kept, or none
+   * if it throws (the error is rethrown). `fn` must be synchronous.
+   */
+  transaction<T>(fn: () => T): T;
   close(): void;
 }
 
@@ -46,6 +51,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   return {
     conversations: createConversationStore(db, now, newId),
     messages: createMessageStore(db, now, newId),
+    // The stores' own transactions become savepoints inside this one.
+    transaction: (fn) => sqlite.transaction(fn)(),
     close: () => {
       sqlite.close();
     },

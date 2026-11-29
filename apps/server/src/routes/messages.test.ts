@@ -1,3 +1,4 @@
+import { ServerResponse } from 'node:http';
 import { apiErrorSchema, encodeStreamEvent, type Message, type StreamEvent } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -13,6 +14,22 @@ const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
 const QUESTION = 'Quelle heure est-il ?';
 const JSON_TYPE = 'application/json; charset=utf-8';
+
+/** Test ids in order: `00000000-0000-4000-8000-000000000001`, then 2, 3… */
+function testId(n: number): string {
+  return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+}
+
+/** Sequential ids; the calls listed in `repeatAt` reuse the previous id, so their insert fails. */
+function sequentialIds(repeatAt: number[] = []) {
+  let calls = 0;
+  let last = 0;
+  return () => {
+    calls += 1;
+    if (!repeatAt.includes(calls)) last += 1;
+    return testId(last);
+  };
+}
 
 function post(server: TestServer, conversationId: string, init: RequestInit = {}) {
   return fetch(`${server.url}/conversations/${conversationId}/messages`, {
@@ -60,6 +77,7 @@ function captureLogs() {
       logLevel: 'info',
       loggerStream: { write: (line: string) => void lines.push(line) },
     } as const,
+    entries,
     errors: () => entries().filter((entry) => entry.level >= 50),
     streamEnds: () => entries().filter((entry) => entry.msg === 'reply stream ended'),
   };
@@ -347,6 +365,57 @@ describe('POST /conversations/:id/messages', () => {
     expect(again.at(-1)?.type).toBe('done');
   });
 
+  it('saves neither message when the reply row cannot be created, and frees the conversation', async () => {
+    // Ids: the conversation, the user message, then the reply row reuses the user message id.
+    const server = await startTestServer({ dbOptions: { newId: sequentialIds([3]) } });
+    const { id } = server.db.conversations.create();
+
+    const failed = await send(server, id, QUESTION);
+    await expectError(failed, 500, 'internal', 'Erreur interne du serveur.');
+    expect(server.db.messages.list(id)).toEqual([]);
+    expect(server.fake.requests).toEqual([]);
+
+    const again = await readSse(await send(server, id, QUESTION));
+    expect(again.at(-1)?.type).toBe('done');
+    expect(server.db.messages.list(id)).toHaveLength(2);
+  });
+
+  it('closes the connection and frees the conversation when the headers cannot be sent', async () => {
+    const server = await startTestServer();
+    const { id } = server.db.conversations.create();
+    // The first flush is the stream's: the model is called only after it.
+    vi.spyOn(ServerResponse.prototype, 'flushHeaders').mockImplementationOnce(() => {
+      throw new Error('flush failed');
+    });
+
+    await expect(send(server, id, QUESTION)).rejects.toThrow();
+    expect(server.fake.requests).toEqual([]);
+    // The state a server stopped mid-reply leaves: a retry can pick it up.
+    expect(server.db.messages.list(id)).toMatchObject([
+      { role: 'user', content: QUESTION, status: 'complete' },
+      { role: 'assistant', content: '', status: 'interrupted' },
+    ]);
+
+    const again = await readSse(await send(server, id, QUESTION));
+    expect(again.at(-1)?.type).toBe('done');
+  });
+
+  it('does not lock a conversation that did not exist yet', async () => {
+    const server = await startTestServer({ dbOptions: { newId: sequentialIds() } });
+    await expectError(
+      await send(server, testId(1), QUESTION),
+      404,
+      'not_found',
+      'Conversation introuvable.',
+    );
+    const { id } = server.db.conversations.create();
+    expect(id).toBe(testId(1));
+
+    const response = await send(server, id, QUESTION);
+    expect(response.status).toBe(200);
+    expect((await readSse(response)).at(-1)?.type).toBe('done');
+  });
+
   it('aborts the reply when its conversation is deleted, without logging an error', async () => {
     const logs = captureLogs();
     const server = await startTestServer(logs.overrides);
@@ -411,7 +480,7 @@ describe('POST /conversations/:id/messages', () => {
   it('logs one line per stream, without the texts nor the access code', async () => {
     const logs = captureLogs();
     const server = await startTestServer(logs.overrides);
-    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'] });
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Il est ', 'midi.'], chunkDelayMs: 5 });
     const { id } = server.db.conversations.create();
 
     await readSse(await send(server, id, QUESTION));
@@ -421,6 +490,17 @@ describe('POST /conversations/:id/messages', () => {
     const [end] = logs.streamEnds();
     expect(end).toMatchObject({ level: 30, conversationId: id, outcome: 'complete' });
     expect(end?.['durationMs']).toBeTypeOf('number');
+    expect(end?.['durationMs']).toBeGreaterThan(0);
+    // Written by the request's logger: it carries the request id.
+    const incoming = logs
+      .entries()
+      .find(
+        (entry) =>
+          entry.msg === 'incoming request' &&
+          (entry['req'] as { method?: string } | undefined)?.method === 'POST',
+      );
+    expect(incoming?.['reqId']).toBeTypeOf('string');
+    expect(end?.['reqId']).toBe(incoming?.['reqId']);
     const output = logs.lines.join('');
     expect(output).not.toContain('heure');
     expect(output).not.toContain('midi');
