@@ -35,6 +35,12 @@ describe('app.json', () => {
     ]);
   });
 
+  it('déclare expo-secure-store, sans demande d’accès à Face ID', () => {
+    // Le greffon exclut le stockage chiffré des sauvegardes Android ; `false` retire de l'Info.plist
+    // iOS le texte NSFaceIDUsageDescription, inutile : l'appli ne demande pas de biométrie.
+    expect(expo.plugins).toContainEqual(['expo-secure-store', { faceIDPermission: false }]);
+  });
+
   it('ne garde pas la prise en charge du web', () => {
     expect(expo).not.toHaveProperty('web');
   });
