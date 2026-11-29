@@ -1,20 +1,42 @@
-import { FlashList, type ListRenderItem } from '@shopify/flash-list';
-import { memo, useCallback } from 'react';
-import { StyleSheet } from 'react-native';
+import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
+import { memo, useCallback, useRef, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 
-import { useChatMessage, useMessageStore } from '../state/messages';
-import { spacing } from '../theme';
+import { retryableReply, useChatMessage, useMessageStore } from '../state/messages';
+import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AssistantMessage } from './AssistantMessage';
 import { MessageBubble } from './MessageBubble';
+
+/**
+ * Within this fraction of a screen of the bottom, new text keeps the view at the bottom; further
+ * up, the view stays put and the « tout en bas » button shows.
+ */
+const AUTOSCROLL_THRESHOLD = 0.2;
 
 interface MessageRowProps {
   messageKey: string;
   onCopy: (content: string) => void;
 }
 
+function retry(): void {
+  useMessageStore.getState().retry();
+}
+
 /** One cell: it subscribes to its own message, so a delta renders only the streaming cell. */
 const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowProps) {
   const message = useChatMessage(messageKey);
+  // Only the last reply can be generated again: `null` for every other cell, else whether a
+  // reply is coming (the button is then disabled).
+  const retryBlocked = useMessageStore((state) =>
+    retryableReply(state) === messageKey ? state.replying : null,
+  );
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
@@ -26,7 +48,13 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       onResend={message.status === 'unsent' ? resend : undefined}
     />
   ) : (
-    <AssistantMessage content={message.content} status={message.status} onCopy={onCopy} />
+    <AssistantMessage
+      content={message.content}
+      status={message.status}
+      onCopy={onCopy}
+      onRetry={retryBlocked === null ? undefined : retry}
+      retryDisabled={retryBlocked === true}
+    />
   );
 });
 
@@ -39,9 +67,16 @@ function keyOf(key: string): string {
   return key;
 }
 
+/** Whether the user scrolled up past the distance where the view follows the bottom. */
+function isAwayFromBottom({ contentOffset, contentSize, layoutMeasurement }: NativeScrollEvent) {
+  const distance = contentSize.height - layoutMeasurement.height - contentOffset.y;
+  return distance > layoutMeasurement.height * AUTOSCROLL_THRESHOLD;
+}
+
 /**
  * The messages of the open conversation, the newest at the bottom. FlashList 2 keeps the view
- * at the bottom as messages and text arrive, unless the user scrolled up.
+ * at the bottom as messages and text arrive, unless the user scrolled up: a button then brings
+ * the view back down.
  */
 export const MessageList = memo(function MessageList({
   onCopy,
@@ -50,28 +85,66 @@ export const MessageList = memo(function MessageList({
 }) {
   // The list renders again only when a message is added or removed, not on each delta.
   const keys = useMessageStore((state) => state.keys);
+  const list = useRef<FlashListRef<string>>(null);
+  const [away, setAway] = useState(false);
   const renderItem: ListRenderItem<string> = useCallback(
     ({ item }) => <MessageRow messageKey={item} onCopy={onCopy} />,
     [onCopy],
   );
+  // Same value, no render: scrolling renders the list only when the button shows or hides.
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setAway(isAwayFromBottom(event.nativeEvent));
+  }, []);
+  const toBottom = useCallback(() => {
+    list.current?.scrollToEnd({ animated: true });
+  }, []);
 
   return (
-    <FlashList
-      data={keys}
-      renderItem={renderItem}
-      keyExtractor={keyOf}
-      getItemType={itemType}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-      maintainVisibleContentPosition={{
-        startRenderingFromBottom: true,
-        // Within a fifth of a screen of the bottom, new text keeps the view at the bottom.
-        autoscrollToBottomThreshold: 0.2,
-      }}
-    />
+    <View style={styles.container}>
+      <FlashList
+        ref={list}
+        testID="message-list"
+        data={keys}
+        renderItem={renderItem}
+        keyExtractor={keyOf}
+        getItemType={itemType}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        onScroll={onScroll}
+        maintainVisibleContentPosition={{
+          startRenderingFromBottom: true,
+          autoscrollToBottomThreshold: AUTOSCROLL_THRESHOLD,
+        }}
+      />
+      {away && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Défiler tout en bas"
+          style={styles.toBottom}
+          onPress={toBottom}
+        >
+          <Text style={styles.toBottomIcon}>↓</Text>
+        </Pressable>
+      )}
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
+  container: { flex: 1 },
   content: { paddingVertical: spacing[2] },
+  toBottom: {
+    position: 'absolute',
+    bottom: spacing[2],
+    alignSelf: 'center',
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.control,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+  },
+  toBottomIcon: { color: colors.textStrong, fontSize: fontSize.title },
 });

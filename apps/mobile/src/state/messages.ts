@@ -141,6 +141,27 @@ function isSaved(messages: Message[], check: PendingCheck): boolean {
   return lastUser?.content === check.text && !check.knownIds.has(lastUser.id);
 }
 
+/**
+ * The key of the reply `retry` generates again: the last message the server holds (unsent ones
+ * are local only), when it is a reply in `error` or `interrupted`; otherwise `null`.
+ */
+export function retryableReply({
+  keys,
+  messages,
+}: {
+  keys: readonly string[];
+  messages: Readonly<Record<string, ChatMessage>>;
+}): string | null {
+  // From the end: every cell asks on each change of the store, so this stops at the last message.
+  const key = keys.findLast((k) => {
+    const item = messages[k];
+    return item !== undefined && item.status !== 'unsent';
+  });
+  const last = key === undefined ? undefined : messages[key];
+  const failed = last?.status === 'error' || last?.status === 'interrupted';
+  return last?.role === 'assistant' && failed ? last.key : null;
+}
+
 /** The answer of a read still current: the messages (and the title, when asked), or a failure. */
 type ReadResult =
   { ok: true; messages: Message[]; title?: string | null } | { ok: false; failure: ApiFailure };
@@ -508,15 +529,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       retry() {
-        const { conversationId, keys, messages } = get();
-        if (conversationId === null || !canSend()) return false;
-        // The last message the server holds: unsent ones are local only.
-        const last = keys
-          .map((key) => messages[key])
-          .findLast((item) => item !== undefined && item.status !== 'unsent');
-        if (last?.role !== 'assistant') return false;
+        const state = get();
+        const { conversationId, messages } = state;
+        const key = retryableReply(state);
+        const last = key === null ? undefined : messages[key];
+        if (conversationId === null || !canSend() || last === undefined) return false;
         const previousStatus = last.status;
-        if (previousStatus !== 'error' && previousStatus !== 'interrupted') return false;
         patch(last.key, { status: 'streaming' });
         follow(
           {
