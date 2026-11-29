@@ -56,6 +56,11 @@ interface MessagesState {
    */
   errorCode: StreamErrorCode | null;
   /**
+   * The kind of the failed call behind `error` (`offline`, `server`…), `null` for a stream
+   * `error` event and when there is none: the screen leaves an `offline` one to the banner.
+   */
+  errorKind: ApiFailure['kind'] | null;
+  /**
    * Opens a conversation: stops the reply in progress, then reads its messages. The
    * conversation already open is kept as is, its reply included, and only read again.
    */
@@ -215,7 +220,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     function fail(failure: ApiFailure, conversationId: string): void {
-      set({ error: failureMessage(failure), errorCode: null });
+      set({ error: failureMessage(failure), errorCode: null, errorKind: failure.kind });
       deps.onFailure?.(failure, conversationId);
     }
 
@@ -266,6 +271,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         loaded: true,
         error: null,
         errorCode: null,
+        errorKind: null,
         ...extra,
       });
     }
@@ -287,7 +293,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       showMessages(
         result.messages,
-        afterStream ? { error: get().error, errorCode: get().errorCode } : {},
+        afterStream
+          ? { error: get().error, errorCode: get().errorCode, errorKind: get().errorKind }
+          : {},
       );
     }
 
@@ -310,7 +318,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       showMessages(
         result.messages,
-        isSaved(result.messages, check) ? {} : { error: failureMessage(failure) },
+        isSaved(result.messages, check)
+          ? {}
+          : { error: failureMessage(failure), errorKind: failure.kind },
       );
     }
 
@@ -322,7 +332,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const { conversationId, userKey, replyKey, previousStatus } = target;
       const followGeneration = generation;
       sends += 1;
-      set({ replying: true, error: null, errorCode: null });
+      set({ replying: true, error: null, errorCode: null, errorKind: null });
 
       let started = false;
       let failed = false;
@@ -379,7 +389,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         },
         onError({ code, message }) {
           errorCode = code;
-          set({ error: message, errorCode: code });
+          set({ error: message, errorCode: code, errorKind: null });
         },
         onFailure(failure) {
           failed = true;
@@ -469,6 +479,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       replying: false,
       error: null,
       errorCode: null,
+      errorKind: null,
 
       open(conversationId) {
         const state = get();
@@ -490,6 +501,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           replying: false,
           error: null,
           errorCode: null,
+          errorKind: null,
         });
         previous?.stop();
         return read();

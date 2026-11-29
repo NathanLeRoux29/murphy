@@ -1975,6 +1975,7 @@ describe('reprise de la dernière réponse', () => {
         expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Texte complet', 'complete']);
       });
       expect(harness.store.getState().error).toBe(text);
+      expect(harness.store.getState().errorKind).toBe('server');
       expect(harness.store.getState().replying).toBe(false);
     },
   );
@@ -2001,3 +2002,71 @@ function keyOfLast(store: MessageStore): string {
   if (key === undefined) throw new Error('Aucun message');
   return key;
 }
+
+describe('type de l’échec affiché', () => {
+  it('suit chaque lecture : « offline », « server », puis rien après une lecture réussie', async () => {
+    let mode: 'ok' | 'offline' | 'server' = 'offline';
+    const harness = setup((request) => {
+      if (request.method !== 'GET' || mode === 'ok') return undefined;
+      return mode === 'offline'
+        ? offline()
+        : envelope(500, 'internal', 'Erreur interne du serveur.');
+    });
+    expect(harness.store.getState().errorKind).toBeNull();
+
+    await openConversation(harness);
+    expect(harness.store.getState().errorKind).toBe('offline');
+    mode = 'server';
+    await harness.store.getState().reload();
+    expect(harness.store.getState().errorKind).toBe('server');
+    mode = 'ok';
+    await harness.store.getState().reload();
+
+    expect(harness.store.getState().error).toBeNull();
+    expect(harness.store.getState().errorKind).toBeNull();
+  });
+
+  it('s’efface à l’envoi, et reste vide pour une erreur du flux', async () => {
+    let readsFail = false;
+    const harness = setup((request) =>
+      readsFail && request.method === 'GET' ? offline() : undefined,
+    );
+    await openConversation(harness);
+    readsFail = true;
+    await harness.store.getState().reload();
+    expect(harness.store.getState().errorKind).toBe('offline');
+
+    const stream = await sendAndConnect(harness);
+    expect(harness.store.getState().errorKind).toBeNull();
+    stream.push(start, {
+      type: 'error',
+      code: 'llm_error',
+      message: 'Murphy a rencontré un problème. Réessaie.',
+    });
+
+    await waitFor(() => {
+      expect(harness.store.getState().errorCode).toBe('llm_error');
+    });
+    expect(harness.store.getState().errorKind).toBeNull();
+  });
+
+  it('« offline » pour un message non envoyé faute de réseau', async () => {
+    const reads = laterReads();
+    const harness = setup((request) =>
+      request.method === 'POST' ? offline() : reads.handler(request),
+    );
+    await openConversation(harness);
+    harness.store.getState().send('Et des gaufres ?');
+    await waitFor(() => {
+      expect(reads.reads()).toBe(2);
+    });
+
+    reads.answer(json({ messages: history }));
+
+    await waitFor(() => {
+      expect(shown(harness.store).at(-1)).toEqual(['user', 'Et des gaufres ?', 'unsent']);
+    });
+    expect(harness.store.getState().error).toBe(OFFLINE_TEXT);
+    expect(harness.store.getState().errorKind).toBe('offline');
+  });
+});
