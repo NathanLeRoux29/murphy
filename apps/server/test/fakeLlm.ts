@@ -306,16 +306,26 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
 }
 
 /**
- * Port 2 is privileged and outside the ephemeral range, so no test server listening on port 0
- * can get it. A just-released ephemeral port could be reused by the fake of a test file running
- * in parallel, which would then answer instead of refusing. Not on the fetch bad-port list.
+ * Port 2 is outside the ephemeral range, so no server listening on port 0 can ever take it,
+ * unlike a just-released ephemeral port that the fake of a test file running in parallel could
+ * reuse (it would then answer instead of refusing). It is not on the fetch bad-port list, and
+ * `closedPortUrl()` checks that it refuses connections before use.
  */
 const CLOSED_PORT = 2;
+const PROBE_TIMEOUT_MS = 1000;
 
 /** A base URL whose port refuses connections (checked before returning it). */
 export async function closedPortUrl(): Promise<string> {
   await new Promise<void>((resolve, reject) => {
     const socket = connect(CLOSED_PORT, '127.0.0.1');
+    socket.setTimeout(PROBE_TIMEOUT_MS, () => {
+      socket.destroy();
+      reject(
+        new Error(
+          `port ${String(CLOSED_PORT)} did not refuse the connection within ${String(PROBE_TIMEOUT_MS)} ms`,
+        ),
+      );
+    });
     socket.once('connect', () => {
       socket.destroy();
       reject(new Error(`port ${String(CLOSED_PORT)} unexpectedly accepts connections`));

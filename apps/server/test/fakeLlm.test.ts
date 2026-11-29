@@ -495,19 +495,26 @@ describe('fake behaviour details', () => {
       cleared.push(handle);
       realClearTimeout(handle);
     }) as typeof clearTimeout);
+    // A fake without options: this test covers the default (global) timers.
+    const own = await startFakeLlm();
     try {
-      fake.enqueueStream({ kind: 'stream', chunks: ['a'], firstChunkDelayMs: delayMs });
-      const res = await post(streamBody);
+      own.enqueueStream({ kind: 'stream', chunks: ['a'], firstChunkDelayMs: delayMs });
+      const res = await fetch(`${own.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(streamBody),
+      });
       bodyReader(res)
         .read()
         .catch(() => undefined);
       expect(created).toHaveLength(1);
-      await fake.close();
+      await own.close();
       await vi.waitFor(() => {
         expect(cleared).toContain(created[0]);
       });
     } finally {
       vi.restoreAllMocks();
+      await own.close();
     }
   });
 
@@ -604,7 +611,9 @@ describe('closedPortUrl', () => {
   it('returns a url whose port refuses connections', async () => {
     const url = await closedPortUrl();
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
-    await expect(fetch(`${url}/chat/completions`, { method: 'POST' })).rejects.toThrow();
+    await expect(fetch(`${url}/chat/completions`, { method: 'POST' })).rejects.toMatchObject({
+      cause: { code: 'ECONNREFUSED' },
+    });
   });
 });
 
