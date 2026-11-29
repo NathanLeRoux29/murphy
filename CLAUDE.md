@@ -2,6 +2,7 @@
 
 - Lire d'abord la spec de l'étape en cours (`docs/superpowers/specs/`) et la feuille de route (`docs/superpowers/plans/`, fichier `*-feuille-de-route.md` de l'étape en cours).
 - Suivre `CONTRIBUTING.md` : cycle d'issue, branches `<type>/<numéro>-<résumé>`, commits et titres de PR au format `type(portée): résumé en français` (le titre de PR devient le commit squashé).
+- Aucune signature d'outil dans les messages de commit ni dans les descriptions de PR (pas de `Co-Authored-By` ajouté par un outil, pas de mention « Generated with… »).
 - **TDD strict** : aucun code de production sans un test qui a d'abord échoué.
 - Chaque PR est relue par plusieurs agents indépendants (bugs, sécurité, propreté) avant fusion.
 - Dépôt **public** : ne jamais écrire d'URL de modèle, de clé, de code d'accès, de nom de personne, d'e-mail ni de chemin absolu (`/home/...`) dans un fichier suivi par Git.

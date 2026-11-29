@@ -14,6 +14,8 @@
 
 Format : `type(portée): résumé en français`. Types : `feat`, `fix`, `test`, `refactor`, `chore`, `docs`, `ci`, `perf`.
 
+Les messages de commit et les descriptions de PR ne contiennent aucune signature automatique d'outil (pas de ligne `Co-Authored-By` ajoutée par un outil, pas de mention « Generated with… »).
+
 ## Secrets
 
 Le dépôt est **public**. Aucune URL de modèle, clé, code d'accès, nom de personne, e-mail ni chemin absolu dans un fichier suivi par Git. La configuration passe par `.env` (ignoré par Git). Le hook pre-commit (secretlint) et le CI (Gitleaks) bloquent les fuites.
