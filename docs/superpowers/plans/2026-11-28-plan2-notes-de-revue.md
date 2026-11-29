@@ -6,8 +6,8 @@ Ce document réunit les exigences et constats issus des revues de code du plan 2
 
 - **Fin d'une réponse.**
   - `streamAssistantReply` (`apps/server/src/stream/reply.ts`) ne lève jamais d'exception.
-  - `describeFailure` est le seul endroit qui décide du statut et du contenu enregistrés en cas d'échec. Pour une reprise, il garde l'ancien contenu quand aucun nouveau texte n'est arrivé.
-- **Raisons d'abandon.** Elles sont typées : `client`, `idle`, `delete` et `shutdown`. La première raison donnée l'emporte. L'issue d'une réponse se décide toujours d'après cette raison, jamais d'après l'erreur du client du modèle, car `LlmError('aborted')` est identique dans les quatre cas.
+  - `describeFailure` est le seul endroit qui décide du statut et du contenu enregistrés en cas d'échec. Pour une reprise, il laisse la ligne intacte (contenu et statut) quand aucun nouveau texte visible n'est arrivé.
+- **Raisons d'abandon.** Elles sont typées : `client`, `idle`, `delete` et `shutdown`. La première raison donnée l'emporte. L'issue d'une réponse se décide toujours d'après cette raison, jamais d'après le `kind` de l'erreur, car `LlmError('aborted')` est identique dans les quatre cas.
 - **Verrou par conversation.** `ActiveReplies.finish(id, controller)` ne retire que sa propre entrée.
 - **Base de données.**
   - `Db.transaction(fn)` imbrique les transactions des stores sous forme de points de sauvegarde.
@@ -35,7 +35,7 @@ Versions : `ai` 7.0.184, `@ai-sdk/openai-compatible` 3.0.96, `maxRetries: 0`, it
 | `reasoning` | morceaux de raisonnement issus de `delta.reasoning_content`, puis le texte |
 | `stall` + abandon | texte, puis une partie `abort` |
 | `cut` | texte, puis une **exception** `APICallError` avec `statusCode` 200 → `network` |
-| `truncated` avec du texte | une **partie** `error` (`InvalidResponseDataError`, fin sans raison) après le texte → fin normale côté client |
+| `truncated` avec du texte | une **partie** `error` (`InvalidResponseDataError`, fin sans raison) après le texte → fin normale de `streamChat` |
 | `hang` + abandon | partie `abort` |
 | `error` 500 | partie `error`, `APICallError` avec `statusCode` 500 |
 | port fermé | partie `error`, `APICallError` sans statut. **Son message contient l'hôte et le port : ne jamais le journaliser.** |
@@ -56,7 +56,7 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
 - **Réponses de raisonnement seul.** `complete` renvoie `''` dans ce cas et ne retire pas les espaces. La requête de titre n'a pas de plafond de jetons : un modèle qui réfléchit raisonne d'abord. `titleTimeoutMs` compte donc.
 - **Envoi pendant le titre.** Un envoi lancé dès la réception de `done` doit obtenir 200, pas 409.
 
-## Tâche 11 — Journaux et arrêt
+## Tâche 11 — Journaux et point d'entrée
 
 - **Arrêt.** Aujourd'hui, `onClose` appelle `abortAll()` sans attendre : `app.close()` se termine en environ 3 ms alors que les réponses enregistrent encore, et un `db.close()` juste après perd le texte partiel.
   - `ActiveReplies` doit conserver la promesse de chaque réponse.
@@ -69,12 +69,12 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
 - **Fastify.** Une URL mal formée produit « incoming request » sans « request completed ».
 - **Test manquant.** Vérifier qu'un appel aux stores échoue après `close()`.
 
-## Tâche 13 — Performance
+## Tâche 13 — Test de performance
 
 - **Mesure.** Utiliser l'application réelle avec `rateLimitMax` relevé, pour que la limite de débit ne fausse pas la mesure.
 - **Seuil.** Seule la médiane fait foi. Le 95ᵉ centile est affiché à titre d'information.
 
-## Tâche 14 — Docker
+## Tâche 14 — Docker et publication
 
 - **Permissions.** `createDb` applique `chmod 600` au fichier de base à chaque démarrage. Sur un fichier dont le processus n'est pas propriétaire (volume Docker), cela lève un `EPERM` brut. Le volume doit appartenir à l'utilisateur du conteneur, et l'`EPERM` doit être intercepté avec un message clair en français.
 - **Chemin de la base.** La valeur par défaut de `DB_PATH` est relative au dossier courant. Fixer `DB_PATH` et `WORKDIR` dans l'image.
@@ -93,7 +93,11 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
   4. `title`, au premier échange seulement
   5. fermeture du flux
 
-  En cas d'échec, `error { code, message }` remplace la suite. Les codes possibles sont `llm_error`, `llm_timeout`, `interrupted` et `internal`. Après un stop, aucun événement n'est envoyé.
+  En cas d'échec, `error { code, message }` remplace la suite. Le serveur envoie l'un de ces codes : `llm_error`, `llm_timeout`, `interrupted` ou `internal`. Le schéma partagé accepte aussi `invalid_request`, `not_found` et `unauthorized` : l'appli doit tolérer tout code connu.
+
+  Deux cas sans événement d'erreur :
+  - si la conversation est supprimée ou si le serveur s'arrête, le flux se ferme sans `done` ni `error` : l'appli traite ce cas comme une interruption et relit les messages ;
+  - après un stop du client, aucun événement n'est envoyé.
 - **409 juste après un stop.** Le serveur peut répondre 409 « Une réponse est déjà en cours. » pendant environ 10 ms : le verrou n'est libéré qu'une fois la réponse enregistrée. L'appli réessaie une fois après un court délai au lieu d'afficher une erreur.
 - **Reprise qui échoue avant tout nouveau texte.** Le client reçoit `start` puis `error`, mais la ligne enregistrée garde son ancien contenu et son ancien statut. L'appli ne vide pas l'ancienne bulle à la réception de `start`. Elle ne la remplace qu'à l'arrivée du premier `delta`, ou relit les messages à la réception de `error`.
 - **Réponse faite uniquement d'espaces.** Elle est traitée comme une absence de texte (`llm_error`), même si des `delta` blancs ont été envoyés.
