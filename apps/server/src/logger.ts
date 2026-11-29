@@ -3,10 +3,11 @@ import type { FastifyLoggerOptions } from 'fastify';
 import type { Config } from './config.js';
 import { LlmError } from './llm/client.js';
 
+/** A Fastify request, or anything else logged by mistake under `req`. */
 interface LoggedRequest {
-  method: string;
-  url: string;
-  id: string;
+  method?: unknown;
+  url?: unknown;
+  id?: unknown;
 }
 
 const NON_PATH_TARGET = '<non-path target>';
@@ -76,9 +77,9 @@ export function buildLoggerOptions(config: Pick<Config, 'logLevel'>) {
     level: config.logLevel,
     serializers: {
       req: (request: LoggedRequest) => ({
-        method: request.method,
-        path: loggedPath(request.url),
-        id: request.id,
+        ...(typeof request.method === 'string' ? { method: request.method } : {}),
+        path: typeof request.url === 'string' ? loggedPath(request.url) : NON_PATH_TARGET,
+        ...(typeof request.id === 'string' ? { id: request.id } : {}),
       }),
       err: serializeError as unknown as FastifyErrorSerializer,
     },

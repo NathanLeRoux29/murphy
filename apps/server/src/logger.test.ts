@@ -102,20 +102,58 @@ describe('buildLoggerOptions', () => {
     });
   });
 
-  it('masks the secrets of a configuration logged by mistake', async () => {
+  it.each([
+    { name: 'req.headers.authorization', fields: { req: { headers: { authorization: 'S' } } } },
+    { name: 'req.headers.cookie', fields: { req: { headers: { cookie: 'S' } } } },
+    { name: 'headers.authorization', fields: { headers: { authorization: 'S' } } },
+    { name: 'headers.cookie', fields: { headers: { cookie: 'S' } } },
+    { name: 'config.accessToken', fields: { config: { accessToken: 'S' } } },
+    { name: 'config.llm.apiKey', fields: { config: { llm: { apiKey: 'S' } } } },
+    { name: 'accessToken', fields: { accessToken: 'S' } },
+    { name: 'apiKey', fields: { apiKey: 'S' } },
+  ])('masks $name when it is logged by mistake', async ({ name, fields }) => {
     const lines: string[] = [];
     const { app } = await buildTestApp({
       logLevel: 'info',
       loggerStream: { write: (line: string) => lines.push(line) },
     });
-    app.log.info({
-      config: { accessToken: 'the-access-code', llm: { apiKey: 'the-api-key' } },
-      headers: { authorization: 'Bearer the-access-code' },
+    const secret = `the-secret-${name}`;
+    // The leaf value 'S' becomes the secret, wherever the path puts it.
+    app.log.info(JSON.parse(JSON.stringify(fields).replace('"S"', JSON.stringify(secret))));
+    expect(lines).toHaveLength(1);
+    const entry = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>;
+    const value = name.split('.').reduce<unknown>((node, key) => {
+      return typeof node === 'object' && node !== null
+        ? (node as Record<string, unknown>)[key]
+        : undefined;
+    }, entry);
+    // Under `req`, the request serializer already drops every header: the mask is a second net.
+    expect(value).toBe(name.startsWith('req.') ? undefined : '[masqué]');
+    expect(lines[0]).not.toContain(secret);
+  });
+
+  it('never copies the message of an error into the log message', async () => {
+    const lines: string[] = [];
+    const { app, db, authHeaders } = await buildTestApp({
+      logLevel: 'info',
+      loggerStream: { write: (line: string) => lines.push(line) },
     });
+    db.conversations.list = () => {
+      throw new APICallError({
+        message: 'Cannot connect to http://secret-model-host:1/v1',
+        url: 'http://secret-model-host:1/v1/chat/completions',
+        requestBodyValues: {},
+      });
+    };
+    const response = await app.inject({
+      method: 'GET',
+      url: '/conversations',
+      headers: authHeaders,
+    });
+    expect(response.statusCode).toBe(500);
     const output = lines.join('');
-    expect(output).not.toContain('the-access-code');
-    expect(output).not.toContain('the-api-key');
-    expect(output).toContain('[masqué]');
+    expect(output).toContain('AI_APICallError');
+    expect(output).not.toContain('secret-model-host');
   });
 });
 
