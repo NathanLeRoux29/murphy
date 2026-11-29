@@ -9,7 +9,7 @@ import { createLlmClient, type LlmClient } from './llm/client.js';
 // Right from `src/start.ts` as from the bundled `dist/server.js`.
 const MIGRATIONS_FOLDER = fileURLToPath(new URL('../drizzle', import.meta.url));
 
-export interface StopResult {
+interface StopResult {
   /** The shutdown deadline was reached: some replies had not ended when the database closed. */
   deadlineReached: boolean;
 }
