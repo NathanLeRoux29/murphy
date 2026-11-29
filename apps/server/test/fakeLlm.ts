@@ -6,7 +6,7 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 
 type StreamScenario =
   | { kind: 'stream'; chunks: string[]; chunkDelayMs?: number; firstChunkDelayMs?: number }
@@ -44,15 +44,35 @@ export interface FakeLlm {
 const MODEL = 'fake-model';
 const DEFAULT_ERROR_BODY = { error: { message: 'fake error', type: 'server_error' } };
 
+/**
+ * Test-only seam: replaces the timer behind `chunkDelayMs` / `firstChunkDelayMs`, so a test can
+ * decide when a delay elapses instead of racing the wall clock. Defaults to the global timers.
+ */
+export interface FakeLlmTimers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export interface FakeLlmOptions {
+  timers?: FakeLlmTimers;
+}
+
+const globalTimers: FakeLlmTimers = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => {
+    clearTimeout(handle as NodeJS.Timeout);
+  },
+};
+
 /** Resolves after `ms`, or early (clearing its timer) when the response closes. */
-function delay(ms: number, res: ServerResponse): Promise<void> {
+function delay(ms: number, res: ServerResponse, timers: FakeLlmTimers): Promise<void> {
   return new Promise((resolve) => {
     const done = (): void => {
-      clearTimeout(timer);
+      timers.clearTimeout(timer);
       res.off('close', done);
       resolve();
     };
-    const timer = setTimeout(done, ms);
+    const timer = timers.setTimeout(done, ms);
     res.once('close', done);
   });
 }
@@ -115,7 +135,11 @@ function completion(message: Record<string, unknown>, finishReason: string) {
 
 const selfDestroyed = new WeakSet<ServerResponse>();
 
-async function playStream(res: ServerResponse, scenario: StreamScenario): Promise<void> {
+async function playStream(
+  res: ServerResponse,
+  scenario: StreamScenario,
+  timers: FakeLlmTimers,
+): Promise<void> {
   if (scenario.kind === 'hang') return;
   if (scenario.kind === 'redirect') {
     // 307: a client that follows it re-sends the method and the body to `location`.
@@ -147,7 +171,7 @@ async function playStream(res: ServerResponse, scenario: StreamScenario): Promis
   const firstChunkDelayMs = scenario.kind === 'stream' ? (scenario.firstChunkDelayMs ?? 0) : 0;
   for (const [index, delta] of deltas.entries()) {
     const wait = index === 0 ? firstChunkDelayMs : chunkDelayMs;
-    if (wait > 0) await delay(wait, res);
+    if (wait > 0) await delay(wait, res, timers);
     if (res.destroyed) return;
     res.write(chunkLine(id, index === 0 ? { role: 'assistant', ...delta } : delta, null));
   }
@@ -204,7 +228,8 @@ function playJson(res: ServerResponse, scenario: JsonScenario): void {
   }
 }
 
-export async function startFakeLlm(): Promise<FakeLlm> {
+export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLlm> {
+  const timers = options.timers ?? globalTimers;
   const streamQueue: StreamScenario[] = [];
   const jsonQueue: JsonScenario[] = [];
   const requests: RecordedRequest[] = [];
@@ -245,7 +270,7 @@ export async function startFakeLlm(): Promise<FakeLlm> {
       }
 
       if (stream) {
-        await playStream(res, streamQueue.shift() ?? { kind: 'stream', chunks: ['ok'] });
+        await playStream(res, streamQueue.shift() ?? { kind: 'stream', chunks: ['ok'] }, timers);
       } else {
         playJson(res, jsonQueue.shift() ?? { kind: 'json', content: 'ok' });
       }
@@ -280,18 +305,35 @@ export async function startFakeLlm(): Promise<FakeLlm> {
   };
 }
 
-/** A base URL whose port was just released: connecting to it fails. */
+/**
+ * Port 2 is outside the ephemeral range, so no server listening on port 0 can ever take it,
+ * unlike a just-released ephemeral port that the fake of a test file running in parallel could
+ * reuse (it would then answer instead of refusing). It is not on the fetch bad-port list, and
+ * `closedPortUrl()` checks that it refuses connections before use.
+ */
+const CLOSED_PORT = 2;
+const PROBE_TIMEOUT_MS = 1000;
+
+/** A base URL whose port refuses connections (checked before returning it). */
 export async function closedPortUrl(): Promise<string> {
-  const server = createServer();
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  const { port } = server.address() as AddressInfo;
   await new Promise<void>((resolve, reject) => {
-    server.close((error) => {
-      if (error) reject(error);
-      else resolve();
+    const socket = connect(CLOSED_PORT, '127.0.0.1');
+    socket.setTimeout(PROBE_TIMEOUT_MS, () => {
+      socket.destroy();
+      reject(
+        new Error(
+          `port ${String(CLOSED_PORT)} did not refuse the connection within ${String(PROBE_TIMEOUT_MS)} ms`,
+        ),
+      );
+    });
+    socket.once('connect', () => {
+      socket.destroy();
+      reject(new Error(`port ${String(CLOSED_PORT)} unexpectedly accepts connections`));
+    });
+    socket.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ECONNREFUSED') resolve();
+      else reject(error);
     });
   });
-  return `http://127.0.0.1:${String(port)}/v1`;
+  return `http://127.0.0.1:${String(CLOSED_PORT)}/v1`;
 }

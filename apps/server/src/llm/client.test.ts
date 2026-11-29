@@ -115,8 +115,8 @@ function expectNoPrivateData(error: unknown, baseUrl: string): void {
     expect(view).not.toContain(baseUrl);
   }
   // A stack trace is full of numbers, so the bare port is only searched outside of it.
-  expect(json).not.toContain(port);
-  expect(llmError.message).not.toContain(port);
+  expect(json).not.toContain(`:${port}`);
+  expect(llmError.message).not.toContain(`:${port}`);
 
   // No property may hold the SDK error (or any other object).
   expect(llmError.cause).toBeUndefined();
