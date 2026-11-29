@@ -16,9 +16,9 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 
 ## Thème
 
-L'appli est toujours sombre. Les couleurs (spec §3.2), les rayons, l'échelle d'espacement de 4 en 4, les polices et la taille tactile minimale (`MIN_TOUCH`, 44 px) sont des jetons figés de `src/theme.ts`. Les écrans et les composants n'écrivent aucune couleur en dur : un test parcourt `src/app/` et `src/components/` et échoue sur toute couleur `#…`. Un autre vérifie le contraste (au moins 4.5:1 pour le texte, 3:1 pour l'accent).
+L'appli est toujours sombre. Les couleurs (spec §3.2), les rayons, l'échelle d'espacement de 4 en 4, les polices et la taille tactile minimale (`MIN_TOUCH`, 44 px) sont des jetons figés de `src/theme.ts`. Le même fichier donne le thème de React Navigation (`navigationTheme`) et les options d'en-tête communes aux navigateurs (`headerScreenOptions`). Aucun autre fichier n'écrit de couleur en dur : un test parcourt tout `src/` sauf `src/theme.ts` et échoue sur toute chaîne de couleur (`'#…'`, `'white'`, `'black'`, `'transparent'`, `'rgb(…)'`…). Un autre vérifie le contraste (au moins 4.5:1 pour le texte, 3:1 pour l'accent).
 
-La police Plus Jakarta Sans (graisses 400 à 800) est chargée par le layout racine, qui garde l'écran de démarrage tant qu'elle n'est pas prête. Chaque graisse a son propre nom de police (`fontFamily.bold`…) : ne pas ajouter de `fontWeight`, qu'Android appliquerait en plus. La barre de navigation d'Android n'est pas colorée : le SDK 58 affiche l'appli bord à bord.
+La police Plus Jakarta Sans (graisses 400 à 800, `src/fonts.ts`) est chargée par le layout racine, qui garde l'écran de démarrage tant qu'elle n'est pas prête. Chaque graisse a son propre nom de police (`fontFamily.bold`…) : ne pas ajouter de `fontWeight`, qu'Android appliquerait en plus. La barre de navigation d'Android n'est pas colorée : le SDK 58 affiche l'appli bord à bord.
 
 ## Versions des dépendances
 

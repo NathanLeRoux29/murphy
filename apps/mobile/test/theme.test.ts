@@ -1,4 +1,13 @@
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../src/theme';
+import {
+  colors,
+  fontFamily,
+  fontSize,
+  headerScreenOptions,
+  MIN_TOUCH,
+  navigationTheme,
+  radii,
+  spacing,
+} from '../src/theme';
 
 /** Luminance relative WCAG 2.x d'une couleur `#RRGGBB`. */
 function relativeLuminance(hex: string): number {
@@ -76,7 +85,14 @@ describe('couleurs du thème (spec §3.2)', () => {
 
 describe('formes, espacements et typographie', () => {
   it('nomme les rayons par usage, de 8 à 14 px (spec §3.2)', () => {
-    expect(radii).toEqual({ control: 8, bubble: 10, composer: 12, card: 12, sheet: 14 });
+    expect(radii).toEqual({
+      control: 8,
+      bubble: 10,
+      composer: 12,
+      card: 12,
+      drawer: 14,
+      sheet: 14,
+    });
   });
 
   it('suit une échelle d’espacement de 4 en 4', () => {
@@ -101,9 +117,38 @@ describe('formes, espacements et typographie', () => {
     });
   });
 
-  it('propose des tailles pour la légende, le corps et le titre, de la plus petite à la plus grande', () => {
-    expect(fontSize.caption).toBeLessThan(fontSize.body);
-    expect(fontSize.body).toBeLessThan(fontSize.title);
+  it('propose des tailles pour la légende, le corps et le titre', () => {
+    expect(fontSize).toEqual({ caption: 13, body: 16, title: 22 });
+  });
+});
+
+describe('navigation', () => {
+  it('donne à React Navigation un thème sombre fait des jetons, sans graisse ajoutée aux polices', () => {
+    expect(navigationTheme).toEqual({
+      dark: true,
+      colors: {
+        primary: '#A78BFA',
+        background: '#000000',
+        card: '#000000',
+        text: '#FFFFFF',
+        border: '#1A1A1A',
+        notification: '#F87171',
+      },
+      fonts: {
+        regular: { fontFamily: 'PlusJakartaSans_400Regular', fontWeight: 'normal' },
+        medium: { fontFamily: 'PlusJakartaSans_500Medium', fontWeight: 'normal' },
+        bold: { fontFamily: 'PlusJakartaSans_600SemiBold', fontWeight: 'normal' },
+        heavy: { fontFamily: 'PlusJakartaSans_700Bold', fontWeight: 'normal' },
+      },
+    });
+  });
+
+  it('donne aux en-têtes un fond noir, un texte blanc et la police semi-grasse', () => {
+    expect(headerScreenOptions).toEqual({
+      headerStyle: { backgroundColor: '#000000' },
+      headerTintColor: '#FFFFFF',
+      headerTitleStyle: { fontFamily: 'PlusJakartaSans_600SemiBold' },
+    });
   });
 });
 
@@ -114,6 +159,16 @@ describe('jetons figés', () => {
     ['spacing', spacing],
     ['fontFamily', fontFamily],
     ['fontSize', fontSize],
+    ['navigationTheme', navigationTheme],
+    ['navigationTheme.colors', navigationTheme.colors],
+    ['navigationTheme.fonts', navigationTheme.fonts],
+    ['navigationTheme.fonts.regular', navigationTheme.fonts.regular],
+    ['navigationTheme.fonts.medium', navigationTheme.fonts.medium],
+    ['navigationTheme.fonts.bold', navigationTheme.fonts.bold],
+    ['navigationTheme.fonts.heavy', navigationTheme.fonts.heavy],
+    ['headerScreenOptions', headerScreenOptions],
+    ['headerScreenOptions.headerStyle', headerScreenOptions.headerStyle],
+    ['headerScreenOptions.headerTitleStyle', headerScreenOptions.headerTitleStyle],
   ])('%s ne peut pas être modifié', (_name, tokens) => {
     expect(Object.isFrozen(tokens)).toBe(true);
     expect(() => {

@@ -1,4 +1,5 @@
 import appJson from '../app.json';
+import { colors } from '../src/theme';
 
 const { expo } = appJson;
 
@@ -13,6 +14,10 @@ describe('app.json', () => {
   it('impose le thème sombre et désactive les mises à jour à distance', () => {
     expect(expo.userInterfaceStyle).toBe('dark');
     expect(expo.updates.enabled).toBe(false);
+  });
+
+  it('peint la vue racine native en noir avant même le démarrage du JavaScript', () => {
+    expect(expo).toHaveProperty('backgroundColor', colors.background);
   });
 
   it('affiche l’écran de démarrage et le fond de l’icône Android sur du noir', () => {

@@ -1,3 +1,5 @@
+import type { Theme } from 'expo-router';
+
 /**
  * Jetons du thème sombre de Murphy (spec §3.2). C'est le seul fichier où une couleur, un rayon
  * ou une police est écrit en dur : les écrans et les composants passent par ces jetons.
@@ -31,6 +33,8 @@ export const radii = Object.freeze({
   /** Barre de saisie. */
   composer: 12,
   card: 12,
+  /** Menu de côté. */
+  drawer: 14,
   /** Panneau du bas. */
   sheet: 14,
 } as const);
@@ -65,3 +69,32 @@ export const fontSize = Object.freeze({
 
 /** Taille minimale d'une zone tactile, en px. */
 export const MIN_TOUCH = 44;
+
+/**
+ * Thème de React Navigation, fait des jetons. Sans lui, le conteneur des piles d'écrans reste gris clair.
+ * La graisse est portée par le nom de la police : `fontWeight: 'normal'` évite qu'Android la grossisse encore.
+ */
+export const navigationTheme: Theme = Object.freeze({
+  dark: true,
+  colors: Object.freeze({
+    primary: colors.accent,
+    background: colors.background,
+    card: colors.background,
+    text: colors.textStrong,
+    border: colors.border,
+    notification: colors.danger,
+  }),
+  fonts: Object.freeze({
+    regular: Object.freeze({ fontFamily: fontFamily.regular, fontWeight: 'normal' }),
+    medium: Object.freeze({ fontFamily: fontFamily.medium, fontWeight: 'normal' }),
+    bold: Object.freeze({ fontFamily: fontFamily.semiBold, fontWeight: 'normal' }),
+    heavy: Object.freeze({ fontFamily: fontFamily.bold, fontWeight: 'normal' }),
+  }),
+} as const);
+
+/** Options d'en-tête communes aux navigateurs (pile d'écrans, menu de côté). */
+export const headerScreenOptions = Object.freeze({
+  headerStyle: Object.freeze({ backgroundColor: colors.background }),
+  headerTintColor: colors.textStrong,
+  headerTitleStyle: Object.freeze({ fontFamily: fontFamily.semiBold }),
+} as const);

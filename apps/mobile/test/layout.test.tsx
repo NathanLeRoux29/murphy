@@ -6,6 +6,7 @@ import * as SystemUI from 'expo-system-ui';
 import { useState } from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
+import { fontMap } from '../src/fonts';
 import { colors, fontFamily } from '../src/theme';
 
 jest.mock('expo-font', () => ({
@@ -47,18 +48,30 @@ function findHostProps(tree: unknown, type: string): Record<string, unknown> {
   throw new Error(`Aucun élément ${type} dans l’arbre rendu`);
 }
 
+/** Vrai si rien n'est rendu : pas d'arbre, ou une racine sans enfant. */
+function isEmptyTree(tree: unknown): boolean {
+  if (tree === null) return true;
+  if (Array.isArray(tree)) return tree.every(isEmptyTree);
+  const { children } = tree as HostNode;
+  return children === undefined || children === null || children.length === 0;
+}
+
 describe('layout racine', () => {
   beforeEach(() => {
     mockedUseFonts.mockReset();
     jest.mocked(SplashScreen.hide).mockClear();
   });
 
-  it('garde l’écran de démarrage dès le chargement du module', async () => {
+  it('garde l’écran de démarrage dès le chargement du module, avant le premier rendu', async () => {
     mockedUseFonts.mockReturnValue([true, null]);
 
     await renderRouter('./src/app');
 
-    expect(SplashScreen.preventAutoHideAsync).toHaveBeenCalled();
+    const preventOrder = jest.mocked(SplashScreen.preventAutoHideAsync).mock.invocationCallOrder[0];
+    const useFontsOrder = mockedUseFonts.mock.invocationCallOrder[0];
+    expect(preventOrder).toBeDefined();
+    expect(useFontsOrder).toBeDefined();
+    expect(preventOrder ?? Infinity).toBeLessThan(useFontsOrder ?? -Infinity);
   });
 
   it('charge Plus Jakarta Sans de 400 à 800 sous les noms du thème', async () => {
@@ -66,8 +79,7 @@ describe('layout racine', () => {
 
     await renderRouter('./src/app');
 
-    const fontMap = mockedUseFonts.mock.calls[0]?.[0];
-    expect(Object.keys(fontMap ?? {}).sort()).toEqual(Object.values(fontFamily).sort());
+    expect(mockedUseFonts.mock.calls[0]?.[0]).toBe(fontMap);
   });
 
   it('ne rend rien et garde l’écran de démarrage tant que la police n’est pas chargée', async () => {
@@ -75,7 +87,7 @@ describe('layout racine', () => {
 
     await renderRouter('./src/app');
 
-    expect(screen.queryByText('Murphy')).toBeNull();
+    expect(isEmptyTree(screen.toJSON())).toBe(true);
     expect(SplashScreen.hide).not.toHaveBeenCalled();
   });
 
@@ -139,6 +151,6 @@ describe('layout racine', () => {
     await renderRouter('./src/app');
 
     expect(SystemUI.setBackgroundColorAsync).toHaveBeenCalledWith(colors.background);
-    expect(StatusBar).toHaveBeenCalledWith(expect.objectContaining({ style: 'light' }), undefined);
+    expect(jest.mocked(StatusBar).mock.calls[0]?.[0]).toMatchObject({ style: 'light' });
   });
 });
