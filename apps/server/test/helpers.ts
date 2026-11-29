@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { onTestFinished } from 'vitest';
-import { buildApp, type AppOptions, type LlmClientDep, type LogStream } from '../src/app.js';
+import { buildApp, type AppOptions, type LogStream } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
+import type { LlmClient } from '../src/llm/client.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
 export const MODEL = 'test-model';
@@ -12,7 +13,7 @@ const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
 
 export interface TestAppOverrides {
   options?: Partial<AppOptions>;
-  llm?: LlmClientDep;
+  llm?: LlmClient;
   loggerStream?: LogStream;
   logLevel?: Config['logLevel'];
   dbOptions?: Partial<CreateDbOptions>;
@@ -27,7 +28,7 @@ export interface TestApp {
 }
 
 /** A fake model that streams nothing and answers with an empty string. */
-function stubLlm(): LlmClientDep {
+function stubLlm(): LlmClient {
   return {
     // eslint-disable-next-line @typescript-eslint/require-await, require-yield
     async *streamChat() {

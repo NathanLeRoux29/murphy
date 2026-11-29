@@ -5,23 +5,9 @@ import type { Db } from './db/client.js';
 import { acceptEmptyJsonBody } from './jsonBody.js';
 import { clientErrorHandler, frameworkErrorHandler } from './errors.js';
 import { buildLoggerOptions } from './logger.js';
+import type { LlmClient } from './llm/client.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
-
-interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-}
-type LlmChunk = { type: 'text'; text: string } | { type: 'activity' };
-
-/**
- * Structural type of the model client. To be replaced by the `LlmClient`
- * import from `./llm/client` once that file exists.
- */
-export interface LlmClientDep {
-  streamChat(input: { messages: ChatMessage[]; signal: AbortSignal }): AsyncIterable<LlmChunk>;
-  complete(input: { instructions: string; prompt: string; signal: AbortSignal }): Promise<string>;
-}
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {
@@ -41,7 +27,7 @@ export interface AppDeps {
    * `await app.close()` first, then `db.close()`.
    */
   db: Db;
-  llm: LlmClientDep;
+  llm: LlmClient;
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
 }

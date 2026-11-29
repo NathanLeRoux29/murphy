@@ -10,6 +10,10 @@ strictDepBuilds: true
 # nosemgrep: package_managers.pnpm.pnpm-missing-minimum-release-age.pnpm-minimum-release-age
 minimumReleaseAge: 1440
 blockExoticSubdeps: true
+# Le paquet `ai` propose des « skills » pour agents : refusées, une dépendance ne donne pas d'instructions aux agents.
+permissions:
+  ai:
+    skills: false
 trustPolicy: no-downgrade
 catalog:
   zod: ^4.6.7
