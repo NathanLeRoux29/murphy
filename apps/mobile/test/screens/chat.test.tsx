@@ -309,6 +309,30 @@ describe('envoi', () => {
     expect(await within(header()).findByText('Gaufres')).toBeOnTheScreen();
   });
 
+  it('Murphy réfléchit de l’envoi au premier delta, puis il est content', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+
+    const stream = await send(server);
+
+    expect(await screen.findByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+    expect(
+      screen.getByTestId('murphy-reflechit', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
+    stream.push(start);
+    expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+    stream.push(delta('Oui.'));
+    expect(await screen.findByText('Oui.')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+    // La réponse de l'historique et la nouvelle.
+    expect(screen.getAllByTestId('murphy-content', { includeHiddenElements: true })).toHaveLength(
+      2,
+    );
+    expect(screen.queryByTestId('murphy-reflechit', { includeHiddenElements: true })).toBeNull();
+  });
+
   it('réactive l’envoi dès « done », avant le titre et la fin du flux', async () => {
     const server = startServer();
     await openChat();
