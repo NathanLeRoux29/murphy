@@ -167,6 +167,8 @@ describe('buildApp wiring', () => {
     { name: 'titleTimeoutMs', value: -5 },
     { name: 'pingIntervalMs', value: 2_147_483_648 },
     { name: 'titleTimeoutMs', value: 2_147_483_648 },
+    { name: 'shutdownTimeoutMs', value: 0 },
+    { name: 'shutdownTimeoutMs', value: 2_147_483_648 },
   ])('rejects $name = $value', async ({ name, value }) => {
     await expect(buildTestApp({ options: { [name]: value } })).rejects.toThrow(name);
   });

@@ -88,7 +88,14 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   ): Promise<void> {
     requireConversation(db, conversationId);
     const controller = activeReplies.start(conversationId);
-    if (controller === undefined) throw conflict('Une réponse est déjà en cours.');
+    if (controller === undefined) {
+      // A request that got past Fastify's own 503 while the app was closing.
+      throw conflict(
+        activeReplies.closed
+          ? "Le serveur s'arrête. Réessaie dans un instant."
+          : 'Une réponse est déjà en cours.',
+      );
+    }
 
     let rows: ReplyRows;
     let stream: SseStream;
@@ -101,18 +108,21 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
       throw error;
     }
 
-    await streamAssistantReply({
-      ...replySettings,
-      ...rows,
-      db,
-      llm,
-      activeReplies,
-      titles,
-      controller,
-      stream,
-      log: request.log,
-      conversationId,
-    });
+    // Tracked until it fully ends, title included: a shutdown waits for it.
+    await activeReplies.track(
+      streamAssistantReply({
+        ...replySettings,
+        ...rows,
+        db,
+        llm,
+        activeReplies,
+        titles,
+        controller,
+        stream,
+        log: request.log,
+        conversationId,
+      }),
+    );
   }
 
   app.post('/conversations/:id/messages', async (request, reply) => {

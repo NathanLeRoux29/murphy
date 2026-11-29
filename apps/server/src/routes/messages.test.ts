@@ -1,9 +1,13 @@
+import fs from 'node:fs';
 import { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { apiErrorSchema, encodeStreamEvent, type Message, type StreamEvent } from '@murphy/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   buildTestApp,
+  migrationsFolder,
   readRawSse,
   readSse,
   sseEvents,
@@ -13,8 +17,13 @@ import {
 } from '../../test/helpers.js';
 import type { FakeLlm } from '../../test/fakeLlm.js';
 import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
+import Fastify from 'fastify';
+import { registerCore } from '../core.js';
+import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
 import { fallbackTitle } from '../llm/title.js';
+import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
+import { messageRoutes } from './messages.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
@@ -1403,7 +1412,8 @@ describe('naming the conversation', () => {
         return Promise.resolve(MODEL_TITLE);
       },
     };
-    const test = await buildTestApp({ ...logs.overrides, llm });
+    // The app stops waiting for the reply at once: the model only finishes once it is closed.
+    const test = await buildTestApp({ ...logs.overrides, llm, options: { shutdownTimeoutMs: 1 } });
     await test.app.listen({ port: 0, host: '127.0.0.1' });
     const { port } = test.app.server.address() as AddressInfo;
     const { id } = test.db.conversations.create();
@@ -1442,5 +1452,178 @@ describe('naming the conversation', () => {
     expect(output).not.toContain('heure');
     expect(output).not.toContain('midi');
     expectNoTimerLeft(timers);
+  });
+});
+
+describe('shutting down', () => {
+  it('refuses a reply that would start once the replies are shut down', async () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    const app = Fastify();
+    onTestFinished(() => app.close());
+    await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+    const activeReplies = new ActiveReplies();
+    await activeReplies.abortAll();
+    const streamChat = vi.fn<LlmClient['streamChat']>();
+    await app.register(messageRoutes, {
+      db,
+      llm: { streamChat, complete: () => Promise.resolve('') },
+      activeReplies,
+      titles: new TitleGenerations(),
+      replySettings: {
+        idleTimeoutMs: 1_000,
+        pingIntervalMs: 1_000,
+        titleTimeoutMs: 1_000,
+        timers: manualTimers(),
+      },
+    });
+    const { id } = db.conversations.create();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/conversations/${id}/messages`,
+      headers: { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'application/json' },
+      payload: { content: QUESTION },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(apiErrorSchema.parse(response.json()).error).toEqual({
+      code: 'conflict',
+      message: "Le serveur s'arrête. Réessaie dans un instant.",
+    });
+    expect(streamChat).not.toHaveBeenCalled();
+    expect(db.messages.list(id)).toEqual([]);
+  });
+
+  /** A database file in a temporary folder, removed after the test. */
+  function tempDbFile(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-shutdown-'));
+    onTestFinished(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    return path.join(dir, 'murphy.sqlite');
+  }
+
+  /** Reads `file` again once the app's own connection is closed. */
+  function reopen(file: string) {
+    const db = createDb(file, { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return db;
+  }
+
+  /** Reads the events until `type` included, leaving the stream open. */
+  async function until(events: AsyncGenerator<StreamEvent>, type: StreamEvent['type']) {
+    for (;;) {
+      const next = await events.next();
+      if (next.done === true) throw new Error(`The stream ended before ${type}.`);
+      if (next.value.type === type) return;
+    }
+  }
+
+  it('saves the partial text when the database closes right after the app', async () => {
+    const file = tempDbFile();
+    const { server, logs } = await startRecordedServer({ dbPath: file });
+    server.fake.enqueueStream({ kind: 'stall', chunks: ['Il est '] });
+    const { id } = server.db.conversations.create();
+    server.db.conversations.rename(id, 'Titre');
+    await until(sseEvents(await send(server, id, QUESTION)), 'delta');
+
+    await server.app.close();
+    server.db.close();
+
+    // Already logged when the app closed: the reply wrote nothing after the database closed.
+    expect(logs.streamEnds()).toHaveLength(1);
+    expect(logs.streamEnds()[0]).toMatchObject({ outcome: 'interrupted', chars: 7 });
+    expect(logs.errors()).toEqual([]);
+    expect(reopen(file).messages.list(id)[1]).toMatchObject({
+      content: 'Il est ',
+      status: 'interrupted',
+    });
+  });
+
+  it('writes nothing once closed when a title is being generated', async () => {
+    const file = tempDbFile();
+    const { server, logs } = await startRecordedServer({ dbPath: file });
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    server.fake.enqueueJson({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+    await until(sseEvents(await send(server, id, QUESTION)), 'done');
+    await vi.waitFor(() => {
+      expect(server.fake.requests.filter((request) => !request.stream)).toHaveLength(1);
+    });
+
+    await server.app.close();
+    server.db.close();
+
+    expect(logs.streamEnds()).toHaveLength(1);
+    expect(logs.streamEnds()[0]).toMatchObject({ outcome: 'complete', titled: false });
+    expect(logs.errors()).toEqual([]);
+    const db = reopen(file);
+    expect(db.conversations.get(id)?.title).toBeNull();
+    expect(db.messages.list(id)[1]).toMatchObject({ content: 'Midi.', status: 'complete' });
+  });
+
+  it('stops waiting after 5 s by default, on the injected timers, for replies that ignore their abort', async () => {
+    const logs = captureLogs();
+    const timers = manualTimers();
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // A model that never stops by itself, abort or not.
+    const llm: LlmClient = {
+      async *streamChat() {
+        yield { type: 'text', text: 'Il est ' };
+        await released;
+      },
+      complete: () => Promise.resolve(''),
+    };
+    const test = await buildTestApp({ ...logs.overrides, llm, timers });
+    await test.app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = test.app.server.address() as AddressInfo;
+    for (let reply = 0; reply < 2; reply += 1) {
+      const { id } = test.db.conversations.create();
+      test.db.conversations.rename(id, 'Titre');
+      const response = await fetch(
+        `http://127.0.0.1:${String(port)}/conversations/${id}/messages`,
+        {
+          method: 'POST',
+          headers: { ...test.authHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({ content: QUESTION }),
+        },
+      );
+      await until(sseEvents(response), 'delta');
+    }
+    // Each reply's idle timeout and ping.
+    const replyTimers = timers.pending();
+    expect(replyTimers).toBe(4);
+
+    let closed = false;
+    const closing = test.app.close().then(() => {
+      closed = true;
+    });
+    // The deadline is armed on the injected timers.
+    await vi.waitFor(() => {
+      expect(timers.pending()).toBe(replyTimers + 1);
+    });
+    const warnings = () => logs.entries().filter((entry) => entry.level === 40);
+    timers.advance(4_999);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    expect(warnings()).toEqual([]);
+
+    timers.advance(1);
+    await closing;
+    expect(logs.streamEnds()).toEqual([]);
+    expect(warnings()).toMatchObject([{ pending: 2, msg: 'shutdown deadline reached' }]);
+
+    // Released before the database closes, so that they end cleanly.
+    release();
+    await vi.waitFor(() => {
+      expect(logs.streamEnds()).toHaveLength(2);
+    });
   });
 });

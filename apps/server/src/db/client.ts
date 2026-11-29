@@ -21,6 +21,14 @@ export interface Db {
   close(): void;
 }
 
+/** The migrations folder is missing or holds invalid migrations. */
+export class MigrationsError extends Error {
+  constructor(migrationsFolder: string) {
+    super(`Migrations introuvables ou invalides dans ${migrationsFolder}`);
+    this.name = 'MigrationsError';
+  }
+}
+
 export interface CreateDbOptions {
   /** Folder of generated SQL migrations. Supplied by the caller: a path computed here would break once bundled. */
   migrationsFolder: string;
@@ -46,7 +54,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   } catch {
     sqlite.close();
     // No `cause`: driver errors can embed SQL. The folder belongs to the deployment.
-    throw new Error(`Migrations introuvables ou invalides dans ${options.migrationsFolder}`);
+    throw new MigrationsError(options.migrationsFolder);
   }
   return {
     conversations: createConversationStore(db, now, newId),

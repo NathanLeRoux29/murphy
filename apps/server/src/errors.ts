@@ -69,11 +69,12 @@ export function registerErrorHandler(app: FastifyInstance): void {
     if (status !== undefined) {
       return reply.code(status).send(envelope('invalid_request', INVALID_REQUEST_MESSAGE));
     }
-    request.log.error({
-      err: error,
-      method: request.method,
-      route: request.routeOptions.url,
-    });
+    // Always with a fixed message: without one, pino copies `err.message` into `msg`,
+    // past the error serializer.
+    request.log.error(
+      { err: error, method: request.method, route: request.routeOptions.url },
+      'request failed',
+    );
     return reply.code(500).send(envelope('internal', INTERNAL_MESSAGE));
   });
   app.setNotFoundHandler((_request, reply) =>

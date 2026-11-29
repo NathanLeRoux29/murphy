@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { conversationSchema, messageSchema } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDb } from './client';
+import { createDb, MigrationsError } from './client';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
@@ -98,12 +98,27 @@ describe('createDb', () => {
     }).not.toThrow();
   });
 
+  it('makes every store call throw once closed, reads and writes alike', () => {
+    const db = createDb(':memory:', { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    db.close();
+    const closed = 'The database connection is not open';
+    expect(() => db.conversations.list()).toThrow(closed);
+    expect(() => db.conversations.create()).toThrow(closed);
+    expect(() => db.messages.list(id)).toThrow(closed);
+    expect(() =>
+      db.messages.append({ conversationId: id, role: 'user', content: 'x', status: 'complete' }),
+    ).toThrow(closed);
+    expect(() => db.transaction(() => 1)).toThrow(closed);
+  });
+
   it('fails with a French error naming the folder when migrations are wrong, and closes the handle', () => {
     const file = path.join(dir, 'murphy.sqlite');
     const wrong = path.join(dir, 'no-such-migrations');
     expect(() => createDb(file, { migrationsFolder: wrong })).toThrow(
       `Migrations introuvables ou invalides dans ${wrong}`,
     );
+    expect(() => createDb(file, { migrationsFolder: wrong })).toThrow(MigrationsError);
     // the handle is closed: an exclusive-locking connection can be opened and the file is usable
     const raw = new Database(file);
     expect(() => raw.pragma('locking_mode = exclusive')).not.toThrow();

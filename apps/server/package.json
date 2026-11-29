@@ -3,8 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "files": [
+    "dist",
+    "drizzle"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "build": "tsdown",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "dev": "tsx watch --env-file=.env src/server.ts",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "test:coverage": "vitest run --coverage",
@@ -26,6 +33,7 @@
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "drizzle-kit": "^0.31.11",
+    "tsdown": "^0.23.7",
     "tsx": "^4.23.15",
     "typescript": "catalog:",
     "vitest": "catalog:"

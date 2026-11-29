@@ -21,6 +21,8 @@ export interface AppOptions {
   rateLimitMax: number;
   pingIntervalMs: number;
   titleTimeoutMs: number;
+  /** On close, how long to wait for the replies and the titles to end once aborted. */
+  shutdownTimeoutMs: number;
 }
 
 export interface AppDeps {
@@ -33,14 +35,33 @@ export interface AppDeps {
   llm: LlmClient;
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
-  /** The timers of the replies; the global ones by default. */
+  /** The timers of the replies and of the shutdown deadline; the global ones by default. */
   timers?: Timers;
+  /** Called on close when the shutdown deadline is reached before every reply has ended. */
+  onShutdownDeadline?: () => void;
+}
+
+/**
+ * Resolves with `true` once `work` has settled, or with `false` when `ms`
+ * elapse first. Its timer never outlives it.
+ */
+function settlesWithin(work: Promise<unknown>, ms: number, timers: Timers): Promise<boolean> {
+  return new Promise((resolve) => {
+    const deadline = timers.setTimeout(() => {
+      resolve(false);
+    }, ms);
+    void work.then(() => {
+      timers.clearTimeout(deadline);
+      resolve(true);
+    });
+  });
 }
 
 const DEFAULT_OPTIONS: AppOptions = {
   rateLimitMax: 300,
   pingIntervalMs: 15_000,
   titleTimeoutMs: 15_000,
+  shutdownTimeoutMs: 5_000,
 };
 
 function resolveOptions(overrides: Partial<AppOptions> = {}): AppOptions {
@@ -73,14 +94,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
   acceptEmptyJsonBody(app);
   await app.register(healthRoutes, { model: deps.config.llm.model });
+  const timers = deps.timers ?? systemTimers;
   const activeReplies = new ActiveReplies();
   // A reply frees its lock at `done`, before its title is generated: the titles have their own registry.
   const titles = new TitleGenerations();
-  // Each reply then ends its own stream and frees its lock; an abandoned title is not saved.
-  app.addHook('onClose', (_instance, done) => {
-    activeReplies.abortAll();
-    void titles.abortAll();
-    done();
+  // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
+  // title is not saved. Once this resolves, the caller may close the database.
+  app.addHook('onClose', async () => {
+    const ended = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
+    if (!(await settlesWithin(ended, options.shutdownTimeoutMs, timers))) {
+      // A reply still generating its title counts in both.
+      const pending = activeReplies.inFlight;
+      app.log.warn({ pending }, 'shutdown deadline reached');
+      deps.onShutdownDeadline?.();
+    }
   });
   await app.register(conversationRoutes, { db: deps.db, activeReplies, titles });
   await app.register(messageRoutes, {
@@ -92,7 +119,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       idleTimeoutMs: deps.config.llm.idleTimeoutMs,
       pingIntervalMs: options.pingIntervalMs,
       titleTimeoutMs: options.titleTimeoutMs,
-      timers: deps.timers ?? systemTimers,
+      timers,
     },
   });
   return app;

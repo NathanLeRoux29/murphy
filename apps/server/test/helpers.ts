@@ -13,7 +13,7 @@ import { startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 export const TEST_TOKEN = 'a-very-long-access-token';
 export const MODEL = 'test-model';
 
-const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
+export const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
 
 export interface TestAppOverrides {
   options?: Partial<AppOptions>;
@@ -21,6 +21,8 @@ export interface TestAppOverrides {
   loggerStream?: LogStream;
   logLevel?: Config['logLevel'];
   dbOptions?: Partial<CreateDbOptions>;
+  /** A database file instead of the in-memory database, to reopen it once closed. */
+  dbPath?: string;
   /** Environment variables merged into the test config before `loadConfig`. */
   env?: Record<string, string>;
   timers?: Timers;
@@ -54,10 +56,13 @@ function testConfig(overrides: TestAppOverrides): Config {
   });
 }
 
-/** Builds the real app on an in-memory database; closed automatically after each test. */
+/** Builds the real app on an in-memory database by default; closed automatically after each test. */
 export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<TestApp> {
   const config = testConfig(overrides);
-  const db = createDb(':memory:', { migrationsFolder, ...overrides.dbOptions });
+  const db = createDb(overrides.dbPath ?? ':memory:', {
+    migrationsFolder,
+    ...overrides.dbOptions,
+  });
   onTestFinished(() => {
     db.close();
   });

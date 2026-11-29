@@ -32,16 +32,46 @@ function stopReasonOf(signal: AbortSignal): StopReason | undefined {
   return known ? (reason as ReplyAbort).kind : 'shutdown';
 }
 
+function ignore(): void {
+  // Only the settling matters: each promise's own caller handles its result and its failure.
+}
+
 /**
  * The replies being generated, one at most per conversation. The entry is the
  * lock: it stays until the reply calls `finish`, even once aborted.
+ *
+ * Each reply's promise is tracked apart, until it settles: the lock is released
+ * at `done`, while the reply still names the conversation and logs its end.
  */
 export class ActiveReplies {
   readonly #controllers = new Map<string, AbortController>();
+  /** Settle with the replies, never reject: what a shutdown waits for. */
+  readonly #running = new Set<Promise<void>>();
+  /** Set on shutdown: no reply starts any more. */
+  #closed = false;
 
-  /** Takes the lock; `undefined` when a reply is already in progress. */
+  /** Keeps `reply` until it settles, for `abortAll` to wait for it; returns it unchanged. */
+  track(reply: Promise<void>): Promise<void> {
+    const settled: Promise<void> = reply.then(ignore, ignore).then(() => {
+      this.#running.delete(settled);
+    });
+    this.#running.add(settled);
+    return reply;
+  }
+
+  /** How many tracked replies have not settled yet. */
+  get inFlight(): number {
+    return this.#running.size;
+  }
+
+  /** Whether the server is shutting down: `start` then refuses every reply. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /** Takes the lock; `undefined` when a reply is already in progress or once shut down. */
   start(conversationId: string): AbortController | undefined {
-    if (this.#controllers.has(conversationId)) return undefined;
+    if (this.#closed || this.#controllers.has(conversationId)) return undefined;
     const controller = new AbortController();
     this.#controllers.set(conversationId, controller);
     return controller;
@@ -63,9 +93,15 @@ export class ActiveReplies {
     if (controller !== undefined) stopReply(controller, 'delete');
   }
 
-  /** The server is shutting down. */
-  abortAll(): void {
+  /**
+   * The server is shutting down: no reply starts any more, every reply is
+   * aborted, then this resolves once every tracked reply has settled. It never
+   * rejects; it waits without limit.
+   */
+  async abortAll(): Promise<void> {
+    this.#closed = true;
     for (const controller of this.#controllers.values()) stopReply(controller, 'shutdown');
+    await Promise.all(this.#running);
   }
 }
 
@@ -73,10 +109,6 @@ interface TitleGeneration {
   readonly controller: AbortController;
   /** Settles with the generation, never rejects: what a shutdown waits for. */
   settled: Promise<void>;
-}
-
-function ignore(): void {
-  // A generation's own caller handles its result and its failure.
 }
 
 /**
@@ -312,6 +344,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   const { db, llm, activeReplies, controller, stream, timers, conversationId, assistantMessageId } =
     context;
   const startedAt = performance.now();
+  let firstTokenAt: number | undefined;
   let text = '';
   let outcome: ReplyOutcome = 'error:internal';
   let titled = false;
@@ -345,6 +378,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       for await (const chunk of llm.streamChat({ messages, signal: controller.signal })) {
         armIdleTimer();
         if (chunk.type === 'text') {
+          firstTokenAt ??= performance.now();
           text += chunk.text;
           stream.send({ type: 'delta', text: chunk.text });
         }
@@ -413,6 +447,9 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       outcome,
       titled,
       durationMs: Math.round(performance.now() - startedAt),
+      ...(firstTokenAt === undefined ? {} : { firstTokenMs: Math.round(firstTokenAt - startedAt) }),
+      // In code points, as the API schemas count characters.
+      chars: Array.from(text).length,
     };
     if (unexpected === undefined) context.log.info(fields, 'reply stream ended');
     else context.log.error({ ...fields, err: unexpected.error }, 'reply stream failed');
