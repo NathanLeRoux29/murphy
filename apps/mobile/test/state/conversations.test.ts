@@ -44,7 +44,6 @@ const serverList = [recettes, voyage, untitled];
 interface Harness {
   store: ConversationStore;
   requests: Request[];
-  reloadOpen: jest.Mock<Promise<void>, []>;
 }
 
 type Answer = Response | Promise<Response> | undefined;
@@ -63,12 +62,10 @@ function setup(handler?: (request: Request) => Answer): Harness {
       return json({ conversations: serverList });
     throw new Error(`Requête inattendue : ${request.method} ${request.path}`);
   });
-  const reloadOpen = jest.fn(() => Promise.resolve());
   const store = createConversationStore({
     api: createApiClient({ getSettings, fetch: fetchMock, timers: manualTimers() }),
-    reloadOpen,
   });
-  return { store, requests, reloadOpen };
+  return { store, requests };
 }
 
 /** The ids of the listed conversations, in order. */
@@ -89,6 +86,8 @@ function deferred(): { promise: Promise<Response>; answer: (response: Response) 
   return { promise, answer };
 }
 
+const OFFLINE_MESSAGE = 'Murphy fait dodo : impossible de joindre le serveur.';
+const OFFLINE_RESULT = { ok: false, failure: { kind: 'offline' }, message: OFFLINE_MESSAGE };
 const UNAUTHORIZED = () => envelope(401, 'unauthorized', "Code d'accès incorrect.");
 const NOT_FOUND = () => envelope(404, 'not_found', 'Conversation introuvable.');
 const OFFLINE = () => Promise.reject(new TypeError('Network request failed'));
@@ -102,13 +101,17 @@ describe('liste', () => {
       loaded: false,
       error: null,
       redirect: null,
+      connectivity: 'online',
     });
   });
 
   it('lit la liste du serveur, la plus récemment modifiée en premier', async () => {
     const harness = setup();
 
-    await expect(harness.store.getState().refreshList()).resolves.toBe(true);
+    await expect(harness.store.getState().refreshList()).resolves.toEqual({
+      ok: true,
+      value: serverList,
+    });
 
     expect(harness.store.getState().conversations).toEqual(serverList);
     expect(harness.store.getState().loaded).toBe(true);
@@ -158,12 +161,10 @@ describe('liste', () => {
     await harness.store.getState().refreshList();
     offline = true;
 
-    await expect(harness.store.getState().refreshList()).resolves.toBe(false);
+    await expect(harness.store.getState().refreshList()).resolves.toEqual(OFFLINE_RESULT);
 
     expect(harness.store.getState().conversations).toEqual(serverList);
-    expect(harness.store.getState().error).toBe(
-      'Murphy fait dodo : impossible de joindre le serveur.',
-    );
+    expect(harness.store.getState().error).toBe(OFFLINE_MESSAGE);
     expect(harness.store.getState().redirect).toBeNull();
   });
 
@@ -179,37 +180,86 @@ describe('liste', () => {
     expect(harness.store.getState().loaded).toBe(true);
   });
 
-  it('une lecture dépassée par une lecture plus récente est ignorée', async () => {
-    const first = deferred();
-    let reads = 0;
-    const harness = setup((request) => {
-      if (request.method !== 'GET') return undefined;
-      reads += 1;
-      return reads === 1 ? first.promise : json({ conversations: [voyage] });
-    });
-    const firstRead = harness.store.getState().refreshList();
+  it('une lecture demandée pendant une autre, sans changement ici, la partage : un seul GET', async () => {
+    const answer = deferred();
+    const harness = setup(() => answer.promise);
+
+    const first = harness.store.getState().refreshList();
+    const second = harness.store.getState().refreshList();
+    answer.answer(json({ conversations: serverList }));
+
+    expect(second).toBe(first);
+    await expect(second).resolves.toEqual({ ok: true, value: serverList });
+    expect(countLists(harness)).toBe(1);
+  });
+
+  it('une lecture demandée après la fin de la précédente relit le serveur', async () => {
+    const harness = setup();
+
+    await harness.store.getState().refreshList();
     await harness.store.getState().refreshList();
 
-    first.answer(json({ conversations: serverList }));
+    expect(countLists(harness)).toBe(2);
+  });
 
-    await expect(firstRead).resolves.toBe(true);
-    expect(ids(harness.store)).toEqual([OTHER_CONVERSATION_ID]);
+  it('une lecture dépassée attend la plus récente, et rend sa liste', async () => {
+    const first = deferred();
+    const second = deferred();
+    let reads = 0;
+    const created = conv(NEW_ID, null, '2026-11-29T13:00:00.000Z');
+    const harness = setup((request) => {
+      if (request.method === 'POST') return json(created, 201);
+      reads += 1;
+      return reads === 1 ? first.promise : second.promise;
+    });
+    const firstRead = harness.store.getState().refreshList();
+    await waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    // A change made here: the next read cannot share the first one.
+    await harness.store.getState().create();
+    const secondRead = harness.store.getState().refreshList();
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+    let firstDone = false;
+    void firstRead.then(() => {
+      firstDone = true;
+    });
+
+    first.answer(json({ conversations: serverList }));
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    expect(firstDone).toBe(false);
+    // The answer of the first read is not shown: only the created conversation is listed.
+    expect(ids(harness.store)).toEqual([NEW_ID]);
+
+    second.answer(json({ conversations: [created, voyage] }));
+
+    const expected = { ok: true, value: [created, voyage] };
+    await expect(firstRead).resolves.toEqual(expected);
+    await expect(secondRead).resolves.toEqual(expected);
+    expect(ids(harness.store)).toEqual([NEW_ID, OTHER_CONVERSATION_ID]);
   });
 
   it('l’échec d’une lecture dépassée n’affiche rien', async () => {
     const first = deferred();
     let reads = 0;
-    const harness = setup((request) => {
-      if (request.method !== 'GET') return undefined;
+    const harness = setup(() => {
       reads += 1;
       return reads === 1 ? first.promise : undefined;
     });
     const firstRead = harness.store.getState().refreshList();
+    await waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    harness.store.getState().applyTitle(THIRD_ID, 'Jardin');
     await harness.store.getState().refreshList();
 
     first.answer(UNAUTHORIZED());
 
-    await expect(firstRead).resolves.toBe(true);
+    await expect(firstRead).resolves.toMatchObject({ ok: true });
     expect(harness.store.getState().error).toBeNull();
     expect(harness.store.getState().redirect).toBeNull();
   });
@@ -231,7 +281,7 @@ describe('liste', () => {
 
     first.answer(json({ conversations: serverList }));
 
-    await expect(read).resolves.toBe(true);
+    await expect(read).resolves.toMatchObject({ ok: true });
     expect(countLists(harness)).toBe(2);
     expect(ids(harness.store)).toEqual([NEW_ID, ...serverList.map((c) => c.id)]);
   });
@@ -274,7 +324,7 @@ describe('création', () => {
 
     answer.answer(json(created, 201));
 
-    await expect(creating).resolves.toEqual(created);
+    await expect(creating).resolves.toEqual({ ok: true, value: created });
     expect(ids(harness.store)).toEqual([NEW_ID, ...serverList.map((c) => c.id)]);
     expect(harness.requests.find((r) => r.method === 'POST')?.path).toBe('/conversations');
     expect(countLists(harness)).toBe(1);
@@ -288,24 +338,35 @@ describe('création', () => {
     );
     await harness.store.getState().refreshList();
 
-    await expect(harness.store.getState().create()).resolves.toBeNull();
+    await expect(harness.store.getState().create()).resolves.toEqual({
+      ok: false,
+      failure: {
+        kind: 'server',
+        status: 429,
+        code: 'rate_limited',
+        message: 'Trop de requêtes. Réessaie dans un instant.',
+      },
+      message: 'Trop de requêtes. Réessaie dans un instant.',
+    });
 
     expect(ids(harness.store)).toEqual(serverList.map((c) => c.id));
-    expect(harness.store.getState().error).toBe('Trop de requêtes. Réessaie dans un instant.');
     expect(harness.store.getState().redirect).toBeNull();
   });
 
-  it('une création réussie efface l’erreur précédente', async () => {
-    let offline = true;
+  it('l’échec d’une action est rendu à qui l’a demandée : l’erreur de la liste n’y touche pas', async () => {
+    let offline = false;
     const harness = setup((request) => {
-      if (offline) return OFFLINE();
-      return request.method === 'POST' ? json(created, 201) : undefined;
+      if (request.method === 'GET') return undefined;
+      return offline ? OFFLINE() : json(created, 201);
     });
     await harness.store.getState().refreshList();
+    offline = true;
+
+    await expect(harness.store.getState().create()).resolves.toEqual(OFFLINE_RESULT);
+    // Only a read of the list sets or clears the error of the list.
+    expect(harness.store.getState().error).toBeNull();
     offline = false;
-
-    await harness.store.getState().create();
-
+    await harness.store.getState().refreshList();
     expect(harness.store.getState().error).toBeNull();
   });
 });
@@ -327,7 +388,7 @@ describe('renommage', () => {
 
     answer.answer(json(renamed));
 
-    await expect(renaming).resolves.toBe(true);
+    await expect(renaming).resolves.toEqual({ ok: true, value: renamed });
     expect(harness.store.getState().conversations[0]).toEqual(renamed);
     expect(ids(harness.store)).toEqual([OTHER_CONVERSATION_ID, CONVERSATION_ID, THIRD_ID]);
     expect(harness.requests.find((r) => r.method === 'PATCH')).toMatchObject({
@@ -356,9 +417,12 @@ describe('renommage', () => {
     const harness = setup();
     await harness.store.getState().refreshList();
 
-    await expect(harness.store.getState().rename(OTHER_CONVERSATION_ID, title)).resolves.toBe(
-      false,
-    );
+    await expect(harness.store.getState().rename(OTHER_CONVERSATION_ID, title)).resolves.toEqual({
+      ok: false,
+      failure: null,
+      // The message the server gives for the same title.
+      message: 'Le titre doit contenir entre 1 et 120 caractères.',
+    });
 
     expect(harness.requests.filter((r) => r.method === 'PATCH')).toEqual([]);
     expect(harness.store.getState().conversations).toEqual(serverList);
@@ -370,7 +434,7 @@ describe('renommage', () => {
 
     await expect(
       harness.store.getState().rename(OTHER_CONVERSATION_ID, '🙂'.repeat(MAX_TITLE_LENGTH)),
-    ).resolves.toBe(true);
+    ).resolves.toMatchObject({ ok: true });
   });
 
   it('un échec garde l’ancien nom et donne le message du serveur', async () => {
@@ -381,12 +445,12 @@ describe('renommage', () => {
     );
     await harness.store.getState().refreshList();
 
-    await expect(harness.store.getState().rename(OTHER_CONVERSATION_ID, 'Vacances')).resolves.toBe(
-      false,
-    );
+    await expect(
+      harness.store.getState().rename(OTHER_CONVERSATION_ID, 'Vacances'),
+    ).resolves.toMatchObject({ ok: false, message: 'Le titre est trop long.' });
 
     expect(harness.store.getState().conversations).toEqual(serverList);
-    expect(harness.store.getState().error).toBe('Le titre est trop long.');
+    expect(harness.store.getState().error).toBeNull();
   });
 });
 
@@ -406,7 +470,7 @@ describe('suppression', () => {
 
     answer.answer(new Response(null, { status: 204 }));
 
-    await expect(removing).resolves.toBe(true);
+    await expect(removing).resolves.toEqual({ ok: true, value: null });
     expect(ids(harness.store)).toEqual([CONVERSATION_ID, THIRD_ID]);
     expect(harness.requests.find((r) => r.method === 'DELETE')?.path).toBe(PATH);
     expect(countLists(harness)).toBe(1);
@@ -416,12 +480,12 @@ describe('suppression', () => {
     const harness = setup((request) => (request.method === 'DELETE' ? OFFLINE() : undefined));
     await harness.store.getState().refreshList();
 
-    await expect(harness.store.getState().remove(OTHER_CONVERSATION_ID)).resolves.toBe(false);
+    await expect(harness.store.getState().remove(OTHER_CONVERSATION_ID)).resolves.toEqual(
+      OFFLINE_RESULT,
+    );
 
     expect(harness.store.getState().conversations).toEqual(serverList);
-    expect(harness.store.getState().error).toBe(
-      'Murphy fait dodo : impossible de joindre le serveur.',
-    );
+    expect(harness.store.getState().error).toBeNull();
   });
 });
 
@@ -452,6 +516,15 @@ describe('titre', () => {
     expect(after[1]).toBe(before[1]);
   });
 
+  it('ignore le titre d’une conversation qui en a déjà un : un renommage reste', async () => {
+    const harness = setup();
+    await harness.store.getState().refreshList();
+
+    harness.store.getState().applyTitle(CONVERSATION_ID, 'Titre automatique');
+
+    expect(harness.store.getState().conversations).toEqual(serverList);
+  });
+
   it('le titre d’une conversation absente de la liste ne change rien', async () => {
     const harness = setup();
     await harness.store.getState().refreshList();
@@ -472,7 +545,11 @@ describe('code d’accès refusé', () => {
   it('à la lecture de la liste : demande les Réglages', async () => {
     const harness = setup(UNAUTHORIZED);
 
-    await expect(harness.store.getState().refreshList()).resolves.toBe(false);
+    await expect(harness.store.getState().refreshList()).resolves.toEqual({
+      ok: false,
+      failure: { kind: 'unauthorized' },
+      message: "Code d'accès incorrect.",
+    });
 
     expect(harness.store.getState().redirect).toEqual({ kind: 'unauthorized' });
     expect(harness.store.getState().error).toBe("Code d'accès incorrect.");
@@ -545,7 +622,6 @@ describe('conversation introuvable', () => {
     await waitFor(() => {
       expect(ids(harness.store)).toEqual([OTHER_CONVERSATION_ID, THIRD_ID]);
     });
-    expect(harness.reloadOpen).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -560,45 +636,82 @@ describe('conversation introuvable', () => {
     await harness.store.getState().refreshList();
     deleted = true;
 
-    await expect(action(harness.store)).resolves.toBe(false);
+    await expect(action(harness.store)).resolves.toEqual({
+      ok: false,
+      failure: { kind: 'not_found' },
+      message: 'Conversation introuvable.',
+    });
 
     expect(harness.store.getState().redirect).toEqual({
       kind: 'not_found',
       conversationId: CONVERSATION_ID,
     });
-    expect(harness.store.getState().error).toBe('Conversation introuvable.');
     await waitFor(() => {
       expect(ids(harness.store)).toEqual([OTHER_CONVERSATION_ID, THIRD_ID]);
     });
   });
 });
 
-describe('rafraîchissement', () => {
-  it('relit la liste et la conversation ouverte', async () => {
-    let updated = false;
-    // A message added elsewhere to « Voyage »: it comes first.
-    const touched = { ...voyage, updatedAt: '2026-11-29T15:00:00.000Z' };
-    const harness = setup(() =>
-      updated ? json({ conversations: [touched, recettes, untitled] }) : undefined,
-    );
+describe('connexion au serveur', () => {
+  it('un échec « hors ligne » de la liste passe hors ligne, une lecture réussie en ligne', async () => {
+    let offline = true;
+    const harness = setup(() => (offline ? OFFLINE() : undefined));
+
     await harness.store.getState().refreshList();
-    updated = true;
+    expect(harness.store.getState().connectivity).toBe('offline');
+    offline = false;
+    await harness.store.getState().refreshList();
 
-    await harness.store.getState().refresh();
-
-    expect(ids(harness.store)).toEqual([OTHER_CONVERSATION_ID, CONVERSATION_ID, THIRD_ID]);
-    expect(harness.reloadOpen).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState().connectivity).toBe('online');
   });
 
-  it('relit la conversation ouverte même si la liste ne se lit pas', async () => {
-    const harness = setup(OFFLINE);
+  it.each([
+    ['création', (store: ConversationStore) => store.getState().create()],
+    ['renommage', (store: ConversationStore) => store.getState().rename(CONVERSATION_ID, 'Nom')],
+    ['suppression', (store: ConversationStore) => store.getState().remove(CONVERSATION_ID)],
+  ])('%s : hors ligne sur un échec du réseau, en ligne sur un succès', async (_case, action) => {
+    let offline = true;
+    const harness = setup((request) => {
+      if (offline) return OFFLINE();
+      if (request.method === 'POST') return json(conv(NEW_ID, null, '2026-11-29T13:00:00Z'), 201);
+      if (request.method === 'PATCH') return json({ ...recettes, title: 'Nom' });
+      if (request.method === 'DELETE') return new Response(null, { status: 204 });
+      return undefined;
+    });
 
-    await harness.store.getState().refresh();
+    await action(harness.store);
+    expect(harness.store.getState().connectivity).toBe('offline');
+    offline = false;
+    await action(harness.store);
 
-    expect(harness.reloadOpen).toHaveBeenCalledTimes(1);
-    expect(harness.store.getState().error).toBe(
-      'Murphy fait dodo : impossible de joindre le serveur.',
-    );
+    expect(harness.store.getState().connectivity).toBe('online');
+  });
+
+  it('les autres stores le signalent aussi : « reportFailure » et « reportSuccess »', () => {
+    const harness = setup();
+
+    harness.store.getState().reportFailure({ kind: 'offline' }, CONVERSATION_ID);
+    expect(harness.store.getState().connectivity).toBe('offline');
+    harness.store.getState().reportSuccess();
+
+    expect(harness.store.getState().connectivity).toBe('online');
+  });
+
+  it.each([
+    ['code refusé', { kind: 'unauthorized' }],
+    ['conversation introuvable', { kind: 'not_found' }],
+    ['réponse illisible', { kind: 'invalid-response' }],
+    [
+      'erreur du serveur',
+      { kind: 'server', status: 409, code: 'conflict', message: 'Une réponse est déjà en cours.' },
+    ],
+  ] as const)('un autre échec (%s) ne change pas l’état de la connexion', (_case, failure) => {
+    const harness = setup(() => json({ conversations: [] }));
+    harness.store.getState().reportFailure({ kind: 'offline' }, null);
+
+    harness.store.getState().reportFailure(failure, null);
+
+    expect(harness.store.getState().connectivity).toBe('offline');
   });
 });
 
@@ -629,21 +742,57 @@ describe('retour au premier plan', () => {
     };
   }
 
-  it.each(['background', 'inactive'] as const)(
-    'rafraîchit quand l’appli revient de « %s » à « active »',
-    (away) => {
-      const appState = fakeAppState('active');
-      const onForeground = jest.fn();
-      listenForeground(appState.source, onForeground);
+  it('rafraîchit quand l’appli revient de l’arrière-plan (« background ») à « active »', () => {
+    const appState = fakeAppState('active');
+    const onForeground = jest.fn();
+    listenForeground(appState.source, onForeground);
 
-      appState.change(away);
-      expect(onForeground).not.toHaveBeenCalled();
-      appState.change('active');
+    appState.change('background');
+    expect(onForeground).not.toHaveBeenCalled();
+    appState.change('active');
 
-      expect(onForeground).toHaveBeenCalledTimes(1);
-      expect(appState.addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
-    },
-  );
+    expect(onForeground).toHaveBeenCalledTimes(1);
+    expect(appState.addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
+  });
+
+  it('ne rafraîchit pas de « inactive » à « active » (centre de contrôle, Face ID sur iOS)', () => {
+    const appState = fakeAppState('active');
+    const onForeground = jest.fn();
+    listenForeground(appState.source, onForeground);
+
+    appState.change('inactive');
+    appState.change('active');
+    appState.change('inactive');
+    appState.change('active');
+
+    expect(onForeground).not.toHaveBeenCalled();
+  });
+
+  it('après un retour, « inactive » puis « active » ne rafraîchit pas une seconde fois', () => {
+    const appState = fakeAppState('active');
+    const onForeground = jest.fn();
+    listenForeground(appState.source, onForeground);
+
+    appState.change('background');
+    appState.change('active');
+    appState.change('inactive');
+    appState.change('active');
+
+    expect(onForeground).toHaveBeenCalledTimes(1);
+  });
+
+  it('rafraîchit une fois après un passage par l’arrière-plan, même via « inactive »', () => {
+    const appState = fakeAppState('active');
+    const onForeground = jest.fn();
+    listenForeground(appState.source, onForeground);
+
+    appState.change('inactive');
+    appState.change('background');
+    appState.change('inactive');
+    appState.change('active');
+
+    expect(onForeground).toHaveBeenCalledTimes(1);
+  });
 
   it('rafraîchit aussi si l’appli était déjà en arrière-plan à l’abonnement', () => {
     const appState = fakeAppState('background');

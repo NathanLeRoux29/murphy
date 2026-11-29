@@ -63,6 +63,19 @@ describe('ouverture de l’appli', () => {
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
   });
 
+  it('ne lit la liste qu’une fois au lancement : l’accueil et le layout partagent la lecture', async () => {
+    const requests = server(() => json({ conversations: [conversation(CONVERSATION_ID)] }));
+
+    await renderRouter('./src/app');
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+    expect(requests.filter((r) => r.method === 'GET' && r.path === '/conversations')).toHaveLength(
+      1,
+    );
+  });
+
   it('crée une conversation quand il n’y en a aucune, puis l’ouvre', async () => {
     const requests = server(() => json({ conversations: [] }));
 
@@ -77,12 +90,23 @@ describe('ouverture de l’appli', () => {
   });
 
   it('affiche « Murphy » pendant l’ouverture', async () => {
-    server(() => new Promise<Response>(() => undefined));
+    let answer: (response: Response) => void = () => undefined;
+    server(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
 
     await renderRouter('./src/app');
 
     expect(screen.getByText('Murphy')).toBeOnTheScreen();
     expect(screen).toHavePathname('/');
+    // La lecture en cours serait partagée par celles des tests suivants : elle se termine ici.
+    await act(async () => {
+      answer(json({ conversations: [conversation(CONVERSATION_ID)] }));
+      await Promise.resolve();
+    });
   });
 
   it('dit que le serveur est injoignable et propose de réessayer', async () => {

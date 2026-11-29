@@ -10,6 +10,7 @@ import type { Settings } from '../api/client';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
 import { listenForeground, useConversationStore } from '../state/conversations';
+import { refresh } from '../state/refresh';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
 
 // Appelés hors du composant, comme le recommande Expo : sinon l'écran de démarrage peut déjà être caché.
@@ -20,10 +21,6 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
   // Le fond natif est déjà noir (`backgroundColor` dans app.json) : rien d'autre à faire.
 });
 
-function refresh(): void {
-  void useConversationStore.getState().refresh();
-}
-
 /**
  * Reads the conversation list once the settings are known and after each change of the settings;
  * reads it again with the open conversation each time the app comes back to the foreground.
@@ -32,14 +29,22 @@ function useRefresh(settings: Settings | null | undefined): void {
   useEffect(() => {
     if (settings != null) void useConversationStore.getState().refreshList();
   }, [settings]);
-  useEffect(() => listenForeground(AppState, refresh), []);
+  useEffect(
+    () =>
+      listenForeground(AppState, () => {
+        void refresh();
+      }),
+    [],
+  );
 }
+
+const SETTINGS_PATH = '/settings';
 
 /**
  * Answers the failures of any call to the server (`reportFailure`): a refused access code opens
- * Réglages, with « Code d'accès incorrect. »; a conversation deleted elsewhere leads back to the
- * opening screen when it is the one on screen. Waits until the screens are `shown`: a failure that
- * comes earlier is answered then.
+ * Réglages, with « Code d'accès incorrect. », unless they are open; a conversation deleted
+ * elsewhere leads back to the opening screen when it is the one on screen. Waits until the screens
+ * are `shown`: a failure that comes earlier is answered then.
  */
 function useFailureRedirects(shown: boolean): void {
   const redirect = useConversationStore((state) => state.redirect);
@@ -47,12 +52,16 @@ function useFailureRedirects(shown: boolean): void {
 
   useEffect(() => {
     if (!shown || redirect === null) return;
+    // Under Réglages, the conversation on screen is not known: the redirect waits until they close.
+    if (redirect.kind === 'not_found' && pathname === SETTINGS_PATH) return;
     useConversationStore.getState().clearRedirect();
     if (redirect.kind === 'unauthorized') {
-      // Already on Réglages: they stay as they are, with what is being typed.
-      if (pathname !== '/settings') {
-        router.push({ pathname: '/settings', params: { error: 'unauthorized' } });
-      }
+      // Singular: Réglages already open stay as they are, with what is being typed, and a second
+      // refusal answered before the path changes does not stack a second Réglages screen.
+      router.push(
+        { pathname: SETTINGS_PATH, params: { error: 'unauthorized' } },
+        { dangerouslySingular: true },
+      );
     } else if (pathname === `/c/${redirect.conversationId}`) {
       router.replace('/');
     }

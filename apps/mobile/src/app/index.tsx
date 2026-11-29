@@ -1,8 +1,9 @@
+import type { Conversation } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { useConversationStore } from '../state/conversations';
+import { useConversationStore, type ActionResult } from '../state/conversations';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 
 /**
@@ -11,15 +12,19 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../them
  * through the conversation store, like any other call.
  */
 async function openMostRecent(isLeft: () => boolean, onError: (message: string) => void) {
+  const target = await mostRecentOrNew();
+  if (isLeft()) return;
+  if (target.ok) router.replace({ pathname: '/c/[id]', params: { id: target.value.id } });
+  else onError(target.message);
+}
+
+/** The most recently updated conversation (first in the list, sorted like the server's), or a new one. */
+async function mostRecentOrNew(): Promise<ActionResult<Conversation>> {
   const store = useConversationStore.getState();
   const listed = await store.refreshList();
-  // The list is sorted like the server's: the most recently updated conversation first.
-  const target = listed
-    ? (useConversationStore.getState().conversations[0] ?? (await store.create()))
-    : null;
-  if (isLeft()) return;
-  if (target === null) onError(useConversationStore.getState().error ?? '');
-  else router.replace({ pathname: '/c/[id]', params: { id: target.id } });
+  if (!listed.ok) return listed;
+  const [mostRecent] = listed.value;
+  return mostRecent === undefined ? store.create() : { ok: true, value: mostRecent };
 }
 
 /**

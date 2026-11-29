@@ -18,8 +18,11 @@ jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
   () => jest.requireActual<typeof import('./secureStore')>('./secureStore').nativeSecureStoreMock,
 );
-// L'accueil ouvre une conversation : aucune requête ne part vers un vrai serveur, elle reste en attente.
-jest.mock('../src/api/fetch', () => ({ fetch: jest.fn(() => new Promise(() => undefined)) }));
+// L'accueil ouvre une conversation : aucune requête ne part vers un vrai serveur, qui reste
+// injoignable. Une requête sans réponse resterait partagée par les lectures de la liste des tests
+// suivants (`refreshList`).
+const offline = () => Promise.reject(new TypeError('Network request failed'));
+jest.mock('../src/api/fetch', () => ({ fetch: jest.fn(() => offline()) }));
 
 jest.mock('expo-font', () => ({
   ...jest.requireActual<object>('expo-font'),
@@ -224,8 +227,8 @@ describe('layout racine', () => {
     expect(screen).toHavePathname('/settings');
     expect(screen.getByText("Code d'accès incorrect.")).toBeOnTheScreen();
     expect(useConversationStore.getState().redirect).toBeNull();
-    // Les autres tests gardent un serveur qui ne répond jamais.
-    jest.mocked(appFetch).mockImplementation(() => new Promise(() => undefined));
+    // Les autres tests gardent un serveur injoignable.
+    jest.mocked(appFetch).mockImplementation(offline);
   });
 
   it('passe le fond de la vue racine en noir et les icônes de la barre d’état en clair', async () => {

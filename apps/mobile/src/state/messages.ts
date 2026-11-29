@@ -18,7 +18,7 @@ import {
   type StreamHandlers,
 } from '../api/stream';
 import { systemTimers } from '../api/timers';
-import { setOpenConversationReload, useConversationStore } from './conversations';
+import { useConversationStore } from './conversations';
 
 /**
  * `streaming` while the reply arrives; `retrying` while a retry waits for its first visible text
@@ -102,6 +102,8 @@ export interface MessageStoreDeps {
    * answers `unauthorized` and `not_found` by navigating (`conversations.ts`).
    */
   onFailure?: (failure: ApiFailure, conversationId: string) => void;
+  /** Called after each call to the server that succeeded: a read, or a stream that started. */
+  onSuccess?: () => void;
 }
 
 /**
@@ -235,6 +237,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const outdated = () => readGeneration !== generation || readSends !== sends;
       try {
         const messages = await deps.api.listMessages(id);
+        deps.onSuccess?.();
         return outdated() ? null : { ok: true, messages };
       } catch (error) {
         return outdated() ? null : { ok: false, failure: failureOf(error), conversationId: id };
@@ -354,6 +357,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const control = openStream({
         onStart({ userMessageId, assistantMessageId }) {
           started = true;
+          deps.onSuccess?.();
           if (userKey !== null) patch(userKey, { id: userMessageId });
           patch(replyKey, { id: assistantMessageId });
         },
@@ -548,7 +552,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   });
 }
 
-/** The app's message store: its titles and failures go to the conversation list. */
+/** The app's message store: its titles, failures and successes go to the conversation list. */
 export const useMessageStore = createMessageStore({
   api,
   stream: streamDeps,
@@ -559,9 +563,10 @@ export const useMessageStore = createMessageStore({
   onFailure(failure, conversationId) {
     useConversationStore.getState().reportFailure(failure, conversationId);
   },
+  onSuccess() {
+    useConversationStore.getState().reportSuccess();
+  },
 });
-
-setOpenConversationReload(() => useMessageStore.getState().reload());
 
 /** One message, by key: the cell re-renders only when this message changes. */
 export function useChatMessage(key: string): ChatMessage | undefined {

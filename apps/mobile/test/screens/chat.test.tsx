@@ -211,7 +211,13 @@ beforeEach(() => {
   fetchMock.mockReset();
   // Comme au lancement de l'appli : aucune conversation ouverte (le store survit aux tests).
   useMessageStore.setState({ conversationId: null, loaded: false });
-  useConversationStore.setState({ conversations: [], loaded: false, error: null, redirect: null });
+  useConversationStore.setState({
+    conversations: [],
+    loaded: false,
+    error: null,
+    redirect: null,
+    connectivity: 'online',
+  });
   jest.mocked(Clipboard.setStringAsync).mockClear();
   appStateListeners.clear();
   // React Native's mock of AppState gives a function here: the app is in the foreground.
@@ -682,6 +688,7 @@ describe('erreurs de toute l’appli', () => {
     await openChat();
     await waitForHistory();
     await press('Réglages');
+    await fireEvent.changeText(screen.getByLabelText('Adresse du serveur'), 'http://10.0.0.2:3000');
     refused = true;
 
     await backToForeground();
@@ -691,6 +698,87 @@ describe('erreurs de toute l’appli', () => {
     });
     expect(screen).toHavePathname('/settings');
     expect(settingsInHistory()).toBe(1);
+    // Ce qui est en train d'être tapé reste, et l'écran ne change pas de paramètres.
+    expect(screen.getByLabelText('Adresse du serveur')).toHaveDisplayValue('http://10.0.0.2:3000');
+    expect(screen.queryByTestId('connection-result')).toBeNull();
+  });
+
+  it.each(['sync', 'microtask'] as const)(
+    'deux refus coup sur coup (%s) ne laissent qu’un écran Réglages dans l’historique',
+    async (mode) => {
+      startServer();
+      await openChat();
+      await waitForHistory();
+      const push = router.push.bind(router);
+      let fired = false;
+      // A second refusal arrives as the first one opens Réglages, before the path changes.
+      jest.spyOn(router, 'push').mockImplementation((...args: Parameters<typeof router.push>) => {
+        push(...args);
+        if (fired) return;
+        fired = true;
+        const second = () => {
+          useConversationStore.getState().reportFailure({ kind: 'unauthorized' }, null);
+        };
+        if (mode === 'sync') second();
+        else queueMicrotask(second);
+      });
+
+      await act(async () => {
+        useConversationStore.getState().reportFailure({ kind: 'unauthorized' }, null);
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(screen).toHavePathname('/settings');
+      });
+      expect(settingsInHistory()).toBe(1);
+    },
+  );
+
+  it('« not_found » de la conversation ouverte sous les Réglages : retour à l’accueil en les quittant', async () => {
+    let deleted = false;
+    startServer((request) => {
+      if (!deleted) return undefined;
+      if (request.path === MESSAGES_PATH)
+        return envelope(404, 'not_found', 'Conversation introuvable.');
+      if (request.path === '/conversations')
+        return json({ conversations: [conversation(OTHER_CONVERSATION_ID, 'Autre')] });
+      return undefined;
+    });
+    await openChat();
+    await waitForHistory();
+    await press('Réglages');
+    deleted = true;
+
+    // Au retour au premier plan, la conversation ouverte est relue : elle n'existe plus.
+    await backToForeground();
+    await waitFor(() => {
+      expect(useMessageStore.getState().error).toBe('Conversation introuvable.');
+    });
+    expect(screen).toHavePathname('/settings');
+
+    await act(() => {
+      router.back();
+    });
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+    });
+  });
+
+  it('au premier lancement, sans réglages, le retour au premier plan ne lit rien', async () => {
+    resetSecureStore();
+    startServer();
+    await renderRouter('./src/app');
+    await waitFor(() => {
+      expect(screen).toHavePathname('/settings');
+    });
+
+    await backToForeground();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(useConversationStore.getState().error).toBeNull();
+    expect(useConversationStore.getState().connectivity).toBe('online');
   });
 
   it('« not_found » d’une autre conversation ne quitte pas la conversation ouverte', async () => {

@@ -32,6 +32,7 @@ import { TEST_SETTINGS } from '../secureStore';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const BASE = TEST_SETTINGS.serverUrl;
+const OFFLINE_ERROR = () => Promise.reject(new TypeError('Network request failed'));
 const MESSAGES_PATH = `/conversations/${CONVERSATION_ID}/messages`;
 
 interface Harness {
@@ -44,6 +45,8 @@ interface Harness {
   onTitle: jest.MockedFunction<NonNullable<MessageStoreDeps['onTitle']>>;
   /** Each failure of a call to the server, with its conversation. */
   onFailure: jest.MockedFunction<NonNullable<MessageStoreDeps['onFailure']>>;
+  /** Each call to the server that succeeded. */
+  onSuccess: jest.MockedFunction<NonNullable<MessageStoreDeps['onSuccess']>>;
 }
 
 const history = [message('user', 'Une recette de crêpes ?'), message('assistant', 'Voici…')];
@@ -83,14 +86,16 @@ function setup(handler?: (request: Request) => Response | Promise<Response> | un
   };
   const onTitle: Harness['onTitle'] = jest.fn();
   const onFailure: Harness['onFailure'] = jest.fn();
+  const onSuccess: Harness['onSuccess'] = jest.fn();
   const store = createMessageStore({
     api: createApiClient({ getSettings, fetch: fetchMock, timers }),
     stream,
     timers,
     onTitle,
     onFailure,
+    onSuccess,
   });
-  return { store, timers, requests, streams, onTitle, onFailure };
+  return { store, timers, requests, streams, onTitle, onFailure, onSuccess };
 }
 
 /** The messages as shown, in order: role, text and status. */
@@ -172,6 +177,19 @@ describe('ouverture d’une conversation', () => {
     expect(harness.onFailure).toHaveBeenCalledWith({ kind: 'unauthorized' }, CONVERSATION_ID);
     expect(harness.store.getState().error).toBe("Code d'accès incorrect.");
     expect(harness.store.getState()).not.toHaveProperty('redirect');
+  });
+
+  it('signale chaque lecture réussie (le serveur est joignable), pas les échecs', async () => {
+    let offline = false;
+    const harness = setup(() => (offline ? OFFLINE_ERROR() : undefined));
+
+    await openConversation(harness);
+    expect(harness.onSuccess).toHaveBeenCalledTimes(1);
+    offline = true;
+    await harness.store.getState().reload();
+
+    expect(harness.onSuccess).toHaveBeenCalledTimes(1);
+    expect(harness.onFailure).toHaveBeenCalledWith({ kind: 'offline' }, CONVERSATION_ID);
   });
 
   it('signale une conversation qui n’existe plus, avec son identifiant', async () => {
@@ -509,6 +527,38 @@ describe('envoi d’un message', () => {
     await sendAndConnect(harness, 'Encore ?');
 
     expect(harness.store.getState().error).toBeNull();
+  });
+});
+
+describe('connexion au serveur', () => {
+  it('signale un flux ouvert par le serveur dès « start »', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    harness.onSuccess.mockClear();
+
+    stream.push(start);
+
+    await waitFor(() => {
+      expect(harness.onSuccess).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('ne signale rien quand l’envoi échoue avant le flux', async () => {
+    const harness = setup((request) => (request.method === 'POST' ? OFFLINE_ERROR() : undefined));
+    await openConversation(harness);
+    harness.onSuccess.mockClear();
+
+    harness.store.getState().send('Et des gaufres ?');
+
+    await waitFor(() => {
+      expect(harness.onFailure).toHaveBeenCalledWith({ kind: 'offline' }, CONVERSATION_ID);
+    });
+    // The read that follows an `offline` failure succeeds: only it is reported.
+    await waitFor(() => {
+      expect(harness.store.getState().messages).not.toEqual({});
+    });
+    expect(harness.onSuccess.mock.calls.length).toBeLessThanOrEqual(1);
   });
 });
 

@@ -108,7 +108,9 @@ beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 let listRead: jest.SpyInstance;
 
 beforeEach(() => {
-  listRead = jest.spyOn(useConversationStore.getState(), 'refreshList').mockResolvedValue(true);
+  listRead = jest
+    .spyOn(useConversationStore.getState(), 'refreshList')
+    .mockResolvedValue({ ok: true, value: [] });
   resetSecureStore();
   // Comme au lancement de l'appli : les réglages ne sont pas encore lus.
   useSettingsStore.setState({ settings: undefined });
