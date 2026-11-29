@@ -1,5 +1,7 @@
 # Plan 2 — Serveur Murphy : plan d'implémentation
 
+> **État d'exécution (2026-11-29) :** le plan 2 est **terminé** : la PR de la tâche 15 est la dernière. Seule reste la vérification finale avec un vrai `.env` (`pnpm smoke`, puis une discussion avec `curl`), que le propriétaire fait à la main : elle appelle le vrai modèle et ne passe jamais par le CI. Non fait : la mesure, par `pnpm smoke`, de la durée de génération du titre et de la fréquence des réponses vides (notes de revue, « Tâche 12 — suite ») ; elle est reportée à l'issue #55 « pnpm smoke : mesurer la durée du titre et la fréquence des réponses vides ». Le code de `apps/server` et de `packages/shared` fait désormais **référence** ; là où ce plan s'en écarte, c'est le code qui a raison. Les exigences et constats ajoutés pendant les revues sont dans [`2026-11-28-plan2-notes-de-revue.md`](2026-11-28-plan2-notes-de-revue.md), les écarts avec le design au §11 de la spec, et l'utilisation du serveur dans `apps/server/README.md`.
+
 > **Pour les agents :** sous-skill OBLIGATOIRE : utiliser superpowers:subagent-driven-development pour exécuter ce plan tâche par tâche. Chaque tâche correspond à une issue GitHub `[Plan 2.N]` et à une PR.
 
 **Objectif :** un serveur `apps/server` qui permet de discuter avec Murphy en streaming, d'enregistrer les conversations et de les gérer, protégé par un code d'accès, testé sans jamais appeler le vrai modèle.
