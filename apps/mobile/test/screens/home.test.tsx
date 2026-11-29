@@ -3,6 +3,7 @@ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testi
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
+import { useMessageStore } from '../../src/state/messages';
 import {
   CONVERSATION_ID,
   OTHER_CONVERSATION_ID,
@@ -12,6 +13,7 @@ import {
   serve,
   type Request,
 } from '../fakeServer';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
 jest.mock(
@@ -35,11 +37,15 @@ function server(list: (request: Request) => Response | Promise<Response>): Reque
   });
 }
 
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
+
 beforeEach(() => {
   resetSecureStore();
   seedSettings();
   useSettingsStore.setState({ settings: undefined });
   fetchMock.mockReset();
+  // Comme au lancement de l'appli : aucune conversation ouverte (le store survit aux tests).
+  useMessageStore.setState({ conversationId: null, loaded: false });
 });
 
 describe('ouverture de l’appli', () => {

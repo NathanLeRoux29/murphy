@@ -6,6 +6,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
 
 import { useSettingsStore } from '../src/settings/store';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
 
 jest.mock(
@@ -26,6 +27,8 @@ jest.mock('expo-splash-screen', () => ({
 jest.mock('expo-system-ui', () => ({
   setBackgroundColorAsync: jest.fn(() => Promise.reject(new Error('fond indisponible'))),
 }));
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 describe('layout racine, quand les appels de démarrage échouent', () => {
   beforeEach(() => {

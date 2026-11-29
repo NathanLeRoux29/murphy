@@ -9,6 +9,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { fontMap } from '../src/fonts';
 import { useSettingsStore } from '../src/settings/store';
 import { colors, fontFamily } from '../src/theme';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
 
 jest.mock(
@@ -64,6 +65,8 @@ function isEmptyTree(tree: unknown): boolean {
   const { children } = tree as HostNode;
   return children === undefined || children === null || children.length === 0;
 }
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 describe('layout racine', () => {
   beforeEach(() => {

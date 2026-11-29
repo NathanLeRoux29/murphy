@@ -7,6 +7,7 @@ import * as apiClient from '../../src/api/client';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { colors, MIN_TOUCH } from '../../src/theme';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import {
   TEST_SETTINGS,
   nativeSecureStoreMock,
@@ -96,6 +97,8 @@ async function press(label: string): Promise<void> {
 function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
 }
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
   resetSecureStore();
