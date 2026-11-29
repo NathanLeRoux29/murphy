@@ -1,0 +1,587 @@
+import { createApiClient, type ApiClient, type Settings } from '../../src/api/client';
+import { ApiError, type ApiFailure } from '../../src/api/errors';
+import { manualTimers, type ManualTimers } from '../timers';
+
+const TOKEN = 'code-secret-de-test-0123456789';
+const BASE = 'http://h:3000';
+const ID = '0b6c1a3e-5f2d-4c8a-9e7b-1d2f3a4b5c6d';
+
+const conversation = {
+  id: ID,
+  title: 'Recette de crêpes',
+  createdAt: '2026-11-29T16:39:51.300Z',
+  updatedAt: '2026-11-29T16:40:02.000Z',
+};
+const message = {
+  id: '7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
+  conversationId: ID,
+  role: 'assistant',
+  content: 'Bonjour !',
+  status: 'complete',
+  createdAt: '2026-11-29T16:40:02.000Z',
+};
+
+const JSON_TYPE = 'application/json; charset=utf-8';
+
+function json(body: unknown, status = 200, contentType = JSON_TYPE): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': contentType } });
+}
+
+function envelope(status: number, code: string, text: string): Response {
+  return json({ error: { code, message: text } }, status);
+}
+
+/** The body Fastify sends by itself while the server closes, without the Murphy envelope. */
+function fastify503(): Response {
+  return json(
+    { error: 'Service Unavailable', message: 'Service Unavailable', statusCode: 503 },
+    503,
+  );
+}
+
+interface Call {
+  url: string;
+  init: RequestInit;
+}
+
+type Responder = (call: Call) => Response | Promise<Response>;
+
+interface Harness {
+  client: ApiClient;
+  calls: Call[];
+  timers: ManualTimers;
+}
+
+function setup(
+  respond: Responder,
+  options: { settings?: () => Settings; timeoutMs?: number } = {},
+): Harness {
+  const calls: Call[] = [];
+  const timers = manualTimers();
+  const fakeFetch: typeof fetch = async (input, init = {}) => {
+    const call = { url: input as string, init };
+    calls.push(call);
+    await Promise.resolve();
+    return respond(call);
+  };
+  const client = createApiClient({
+    getSettings: options.settings ?? (() => ({ serverUrl: BASE, accessToken: TOKEN })),
+    fetch: fakeFetch,
+    timers,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  });
+  return { client, calls, timers };
+}
+
+/** A response that never comes: the promise only rejects when the request is aborted. */
+function hangUntilAborted({ init }: Call): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => {
+      reject(init.signal?.reason as Error);
+    });
+  });
+}
+
+function headersOf(call: Call | undefined): Headers {
+  return new Headers(call?.init.headers);
+}
+
+/** Waits for the promise to fail, checks the failure, and checks that the access code leaked nowhere. */
+async function expectFailure(promise: Promise<unknown>, failure: ApiFailure): Promise<void> {
+  const error: unknown = await promise.then(
+    () => {
+      throw new Error('la promesse aurait dû échouer');
+    },
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).failure).toEqual(failure);
+  expectNoSecret(error);
+}
+
+function expectNoSecret(error: unknown): void {
+  const err = error as Error;
+  const ownValues = Object.getOwnPropertyNames(err).map((key) =>
+    JSON.stringify((err as unknown as Record<string, unknown>)[key]),
+  );
+  for (const text of [JSON.stringify(err), String(err), err.message, err.stack, ...ownValues]) {
+    expect(text ?? '').not.toContain(TOKEN);
+  }
+}
+
+async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  return settled;
+}
+
+interface MethodCase {
+  name: keyof ApiClient;
+  call: (client: ApiClient) => Promise<unknown>;
+  method: string;
+  path: string;
+  body?: unknown;
+  conversationRoute: boolean;
+  success: () => Response;
+  expected: unknown;
+  /** A 2xx answer that does not match the contract. */
+  nonConforming: () => Response;
+}
+
+const methods: MethodCase[] = [
+  {
+    name: 'health',
+    call: (client) => client.health(),
+    method: 'GET',
+    path: '/health',
+    conversationRoute: false,
+    success: () => json({ status: 'ok', model: 'modele-de-test' }),
+    expected: { status: 'ok', model: 'modele-de-test' },
+    nonConforming: () => json({ status: 'ok', model: '' }),
+  },
+  {
+    name: 'listConversations',
+    call: (client) => client.listConversations(),
+    method: 'GET',
+    path: '/conversations',
+    conversationRoute: false,
+    success: () => json({ conversations: [conversation] }),
+    expected: [conversation],
+    nonConforming: () => json({ conversations: [{ ...conversation, id: 'pas-un-uuid' }] }),
+  },
+  {
+    name: 'createConversation',
+    call: (client) => client.createConversation(),
+    method: 'POST',
+    path: '/conversations',
+    conversationRoute: false,
+    success: () => json({ ...conversation, title: null }, 201),
+    expected: { ...conversation, title: null },
+    nonConforming: () => json({ ...conversation, title: 42 }, 201),
+  },
+  {
+    name: 'renameConversation',
+    call: (client) => client.renameConversation(ID, 'Nouveau titre'),
+    method: 'PATCH',
+    path: `/conversations/${ID}`,
+    body: { title: 'Nouveau titre' },
+    conversationRoute: true,
+    success: () => json({ ...conversation, title: 'Nouveau titre' }),
+    expected: { ...conversation, title: 'Nouveau titre' },
+    nonConforming: () => json({ conversation }),
+  },
+  {
+    name: 'deleteConversation',
+    call: (client) => client.deleteConversation(ID),
+    method: 'DELETE',
+    path: `/conversations/${ID}`,
+    conversationRoute: true,
+    success: () => new Response(null, { status: 204 }),
+    expected: undefined,
+    nonConforming: () => json({ deleted: true }, 200),
+  },
+  {
+    name: 'listMessages',
+    call: (client) => client.listMessages(ID),
+    method: 'GET',
+    path: `/conversations/${ID}/messages`,
+    conversationRoute: true,
+    success: () => json({ messages: [message] }),
+    expected: [message],
+    nonConforming: () => json({ messages: [{ ...message, role: 'system' }] }),
+  },
+];
+
+describe.each(methods)('$name', (m) => {
+  it('renvoie la réponse validée en cas de succès', async () => {
+    const { client, timers } = setup(() => m.success());
+
+    await expect(m.call(client)).resolves.toEqual(m.expected);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it(`envoie ${m.method} sur l’URL attendue avec le code d’accès`, async () => {
+    const { client, calls } = setup(() => m.success());
+
+    await m.call(client);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(BASE + m.path);
+    expect(calls[0]?.init.method).toBe(m.method);
+    expect(headersOf(calls[0]).get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('refuse de suivre les redirections', async () => {
+    const { client, calls } = setup(() => m.success());
+
+    await m.call(client);
+
+    expect(calls[0]?.init.redirect).toBe('error');
+  });
+
+  it('garde le chemin d’une adresse de base qui en a un', async () => {
+    const { client, calls } = setup(() => m.success(), {
+      settings: () => ({ serverUrl: 'http://h:3000/murphy', accessToken: TOKEN }),
+    });
+
+    await m.call(client);
+
+    expect(calls[0]?.url).toBe(`http://h:3000/murphy${m.path}`);
+  });
+
+  it(m.body === undefined ? 'n’envoie aucun corps' : 'envoie un corps JSON', async () => {
+    const { client, calls } = setup(() => m.success());
+
+    await m.call(client);
+
+    if (m.body === undefined) {
+      expect(calls[0]?.init.body).toBeUndefined();
+      expect(headersOf(calls[0]).has('content-type')).toBe(false);
+    } else {
+      expect(headersOf(calls[0]).get('content-type')).toBe('application/json');
+      expect(JSON.parse(calls[0]?.init.body as string)).toEqual(m.body);
+    }
+  });
+
+  it('donne unauthorized pour une 401', async () => {
+    const { client, timers } = setup(() =>
+      envelope(401, 'unauthorized', "Code d'accès incorrect."),
+    );
+
+    await expectFailure(m.call(client), { kind: 'unauthorized' });
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('traduit une 404 avec l’enveloppe d’erreur', async () => {
+    const text = m.conversationRoute ? 'Conversation introuvable.' : 'Route introuvable.';
+    const { client } = setup(() => envelope(404, 'not_found', text));
+
+    await expectFailure(
+      m.call(client),
+      m.conversationRoute
+        ? { kind: 'not_found' }
+        : { kind: 'server', status: 404, code: 'not_found', message: text },
+    );
+  });
+
+  it('donne offline pour une 503 sans l’enveloppe (arrêt du serveur)', async () => {
+    const { client } = setup(() => fastify503());
+
+    await expectFailure(m.call(client), { kind: 'offline' });
+  });
+
+  it('donne offline pour une erreur réseau', async () => {
+    const { client, timers } = setup(() => {
+      throw new TypeError('Network request failed');
+    });
+
+    await expectFailure(m.call(client), { kind: 'offline' });
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('donne offline quand le délai de 15 s est dépassé', async () => {
+    const { client, calls, timers } = setup(hangUntilAborted);
+
+    const promise = m.call(client);
+    await Promise.resolve();
+    timers.advance(14_999);
+
+    expect(await isSettled(promise)).toBe(false);
+    expect(calls[0]?.init.signal?.aborted).toBe(false);
+
+    timers.advance(1);
+
+    await expectFailure(promise, { kind: 'offline' });
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('donne invalid-response pour une réponse non conforme au contrat', async () => {
+    const { client, timers } = setup(() => m.nonConforming());
+
+    await expectFailure(m.call(client), { kind: 'invalid-response' });
+    expect(timers.pending()).toBe(0);
+  });
+});
+
+describe('réponses du serveur', () => {
+  it('donne server avec le statut, le code et le message français d’une autre erreur', async () => {
+    const { client } = setup(() =>
+      envelope(400, 'invalid_request', 'Le titre doit contenir entre 1 et 120 caractères.'),
+    );
+
+    await expectFailure(client.renameConversation(ID, ' '), {
+      kind: 'server',
+      status: 400,
+      code: 'invalid_request',
+      message: 'Le titre doit contenir entre 1 et 120 caractères.',
+    });
+  });
+
+  it('donne server pour une 500 avec l’enveloppe', async () => {
+    const { client } = setup(() => envelope(500, 'internal', 'Erreur interne du serveur.'));
+
+    await expectFailure(client.listConversations(), {
+      kind: 'server',
+      status: 500,
+      code: 'internal',
+      message: 'Erreur interne du serveur.',
+    });
+  });
+
+  it('donne offline pour une 502 en HTML d’un proxy', async () => {
+    const { client } = setup(
+      () =>
+        new Response('<html>Bad Gateway</html>', {
+          status: 502,
+          headers: { 'content-type': 'text/html' },
+        }),
+    );
+
+    await expectFailure(client.health(), { kind: 'offline' });
+  });
+
+  it('donne invalid-response pour une 404 sans l’enveloppe', async () => {
+    const { client } = setup(
+      () => new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } }),
+    );
+
+    await expectFailure(client.listMessages(ID), { kind: 'invalid-response' });
+  });
+
+  it('donne unauthorized pour une 401 sans corps', async () => {
+    const { client } = setup(() => new Response(null, { status: 401 }));
+
+    await expectFailure(client.health(), { kind: 'unauthorized' });
+  });
+
+  it('donne invalid-response pour un bon JSON avec un mauvais type de contenu', async () => {
+    const { client } = setup(() =>
+      json({ status: 'ok', model: 'modele-de-test' }, 200, 'text/html'),
+    );
+
+    await expectFailure(client.health(), { kind: 'invalid-response' });
+  });
+
+  it('donne invalid-response pour un corps qui n’est pas du JSON', async () => {
+    const { client } = setup(
+      () => new Response('{"status":', { status: 200, headers: { 'content-type': JSON_TYPE } }),
+    );
+
+    await expectFailure(client.health(), { kind: 'invalid-response' });
+  });
+
+  it('donne invalid-response pour un statut de succès inattendu', async () => {
+    const { client } = setup(() => json(conversation, 200));
+
+    await expectFailure(client.createConversation(), { kind: 'invalid-response' });
+  });
+
+  it('accepte le type de contenu JSON sans charset et en majuscules', async () => {
+    const { client } = setup(() =>
+      json({ status: 'ok', model: 'modele-de-test' }, 200, 'Application/JSON'),
+    );
+
+    await expect(client.health()).resolves.toEqual({ status: 'ok', model: 'modele-de-test' });
+  });
+});
+
+describe('validation par les schémas partagés', () => {
+  it('retire un champ en trop, comme le schéma', async () => {
+    const { client } = setup(() => json({ conversations: [{ ...conversation, extra: 1 }] }));
+
+    await expect(client.listConversations()).resolves.toEqual([conversation]);
+  });
+
+  it('refuse un champ manquant', async () => {
+    const withoutUpdatedAt = { id: ID, title: null, createdAt: conversation.createdAt };
+    const { client } = setup(() => json({ conversations: [withoutUpdatedAt] }));
+
+    await expectFailure(client.listConversations(), { kind: 'invalid-response' });
+  });
+
+  it('refuse une date avec un décalage horaire, comme le schéma', async () => {
+    const { client } = setup(() =>
+      json({ ...conversation, createdAt: '2026-11-29T17:39:51+01:00' }, 201),
+    );
+
+    await expectFailure(client.createConversation(), { kind: 'invalid-response' });
+  });
+});
+
+describe('requêtes', () => {
+  it('relit les réglages à chaque appel', async () => {
+    let settings: Settings = { serverUrl: BASE, accessToken: TOKEN };
+    const { client, calls } = setup(() => json({ status: 'ok', model: 'm' }), {
+      settings: () => settings,
+    });
+
+    await client.health();
+    settings = { serverUrl: 'http://autre:4000', accessToken: 'autre-code-0123456789' };
+    await client.health();
+
+    expect(calls[1]?.url).toBe('http://autre:4000/health');
+    expect(headersOf(calls[1]).get('authorization')).toBe('Bearer autre-code-0123456789');
+  });
+
+  it('encode l’identifiant dans le chemin', async () => {
+    const { client, calls } = setup(() => json({ messages: [] }));
+
+    await client.listMessages('a/../b?x');
+
+    expect(calls[0]?.url).toBe(`${BASE}/conversations/a%2F..%2Fb%3Fx/messages`);
+  });
+
+  it('respecte un délai personnalisé', async () => {
+    const { client, timers } = setup(hangUntilAborted, { timeoutMs: 100 });
+
+    const promise = client.health();
+    await Promise.resolve();
+    timers.advance(100);
+
+    await expectFailure(promise, { kind: 'offline' });
+  });
+
+  it('applique aussi le délai à la lecture du corps', async () => {
+    const { client, timers } = setup(
+      ({ init }) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              init.signal?.addEventListener('abort', () => {
+                controller.error(init.signal?.reason);
+              });
+            },
+          }),
+          { status: 200, headers: { 'content-type': JSON_TYPE } },
+        ),
+    );
+
+    const promise = client.health();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    timers.advance(15_000);
+
+    await expectFailure(promise, { kind: 'offline' });
+  });
+
+  it('donne offline si la connexion coupe pendant la lecture du corps', async () => {
+    const { client } = setup(
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('connexion réinitialisée'));
+            },
+          }),
+          { status: 200, headers: { 'content-type': JSON_TYPE } },
+        ),
+    );
+
+    await expectFailure(client.health(), { kind: 'offline' });
+  });
+
+  it('donne offline quand fetch refuse une redirection', async () => {
+    const { client } = setup(() => {
+      throw new TypeError('Redirect was not allowed');
+    });
+
+    await expectFailure(client.health(), { kind: 'offline' });
+  });
+
+  it('donne offline, sans laisser passer l’erreur brute, si les réglages sont illisibles', async () => {
+    const { client, calls, timers } = setup(() => json({ status: 'ok', model: 'm' }), {
+      settings: () => {
+        throw new Error(`stockage illisible : ${TOKEN}`);
+      },
+    });
+
+    await expectFailure(client.health(), { kind: 'offline' });
+    expect(calls).toHaveLength(0);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('accepte un type de contenu JSON entouré d’espaces', async () => {
+    const { client } = setup(() =>
+      json({ status: 'ok', model: 'm' }, 200, ' application/json ; charset=utf-8'),
+    );
+
+    await expect(client.health()).resolves.toEqual({ status: 'ok', model: 'm' });
+  });
+});
+
+describe('minuteries par défaut', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function defaultClient(respond: Responder): ApiClient {
+    return createApiClient({
+      getSettings: () => ({ serverUrl: BASE, accessToken: TOKEN }),
+      fetch: async (input, init = {}) => {
+        await Promise.resolve();
+        return respond({ url: input as string, init });
+      },
+    });
+  }
+
+  it('ne laisse aucune minuterie en attente après un succès', async () => {
+    const client = defaultClient(() => json({ status: 'ok', model: 'm' }));
+
+    await expect(client.health()).resolves.toEqual({ status: 'ok', model: 'm' });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('abandonne la requête au bout de 15 000 ms', async () => {
+    const client = defaultClient(hangUntilAborted);
+
+    const promise = client.health();
+    await jest.advanceTimersByTimeAsync(14_999);
+    expect(await isSettled(promise)).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+
+    await expectFailure(promise, { kind: 'offline' });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('le code d’accès ne fuit jamais', () => {
+  it('ni par une erreur réseau qui le contiendrait', async () => {
+    const { client } = setup(() => {
+      throw new Error(`échec avec Bearer ${TOKEN}`);
+    });
+
+    await expectFailure(client.health(), { kind: 'offline' });
+  });
+
+  it('ni par un message du serveur qui le renverrait', async () => {
+    const { client } = setup(() => envelope(400, 'invalid_request', `Code ${TOKEN} refusé.`));
+
+    await expectFailure(client.health(), {
+      kind: 'server',
+      status: 400,
+      code: 'invalid_request',
+      message: 'Code •••• refusé.',
+    });
+  });
+
+  it('ni par un corps illisible qui le contiendrait', async () => {
+    const { client } = setup(() => json({ status: 'ok', model: TOKEN, extra: TOKEN }, 201));
+
+    await expectFailure(client.health(), { kind: 'invalid-response' });
+  });
+
+  it('ni dans l’URL', async () => {
+    const { client, calls } = setup(() => json({ status: 'ok', model: 'm' }));
+
+    await client.health();
+
+    expect(calls[0]?.url).not.toContain(TOKEN);
+  });
+});
