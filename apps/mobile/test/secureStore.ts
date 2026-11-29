@@ -1,0 +1,36 @@
+/**
+ * In-memory stand-in for the native module behind `expo-secure-store`. The mock that jest-expo
+ * provides keeps nothing; this one keeps the values in a `Map` and answers `null` for a missing
+ * key, like the real module. The JavaScript layer of `expo-secure-store` (key checks) stays real.
+ *
+ * Usage, at the top of a test file:
+ * `jest.mock('expo-secure-store/build/ExpoSecureStore', () => jest.requireActual('./secureStore').nativeSecureStoreMock);`
+ */
+export const secureStoreData = new Map<string, string>();
+
+export const nativeSecureStoreMock = {
+  __esModule: true,
+  default: {
+    getValueWithKeySync: jest.fn((key: string) => secureStoreData.get(key) ?? null),
+    getValueWithKeyAsync: jest.fn((key: string) =>
+      Promise.resolve(secureStoreData.get(key) ?? null),
+    ),
+    setValueWithKeySync: jest.fn((value: string, key: string) => {
+      secureStoreData.set(key, value);
+    }),
+    setValueWithKeyAsync: jest.fn((value: string, key: string) => {
+      secureStoreData.set(key, value);
+      return Promise.resolve();
+    }),
+    deleteValueWithKeyAsync: jest.fn((key: string) => {
+      secureStoreData.delete(key);
+      return Promise.resolve();
+    }),
+  },
+};
+
+/** Empties the store and forgets the recorded calls. Override behaviours with `mockImplementationOnce`. */
+export function resetSecureStore(): void {
+  secureStoreData.clear();
+  for (const fn of Object.values(nativeSecureStoreMock.default)) fn.mockClear();
+}
