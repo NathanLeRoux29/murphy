@@ -1,0 +1,1103 @@
+import { encodeStreamEvent, type StreamEvent } from '@murphy/shared';
+import type { fetch as expoFetch } from 'expo/fetch';
+
+import type { Settings } from '../../src/api/client';
+import type { ApiFailure } from '../../src/api/errors';
+import {
+  retryLastReply,
+  sendMessage,
+  type StreamDeps,
+  type StreamEndReason,
+  type StreamHandlers,
+} from '../../src/api/stream';
+import { manualTimers, type ManualTimers } from '../timers';
+
+const TOKEN = 'code-secret-de-test-0123456789';
+const BASE = 'http://h:3000';
+const ID = '0b6c1a3e-5f2d-4c8a-9e7b-1d2f3a4b5c6d';
+const USER_ID = '40411e6d-fa34-4a15-b5ae-8d33a00f5ab6';
+const ASSISTANT_ID = '43531d85-3bde-4d34-9ed3-94eb257af57a';
+const MESSAGES_URL = `${BASE}/conversations/${ID}/messages`;
+const SSE_TYPE = 'text/event-stream; charset=utf-8';
+const JSON_TYPE = 'application/json; charset=utf-8';
+
+const start: StreamEvent = {
+  type: 'start',
+  userMessageId: USER_ID,
+  assistantMessageId: ASSISTANT_ID,
+};
+const done: StreamEvent = { type: 'done', messageId: ASSISTANT_ID };
+const PING = ': ping\n\n';
+
+function delta(text: string): StreamEvent {
+  return { type: 'delta', text };
+}
+
+function sse(...events: StreamEvent[]): string {
+  return events.map((event) => encodeStreamEvent(event)).join('');
+}
+
+/** The full answer to a first message, with accents and an emoji split across chunks later. */
+const NOMINAL = sse(start, delta('Bonjour ! '), delta('Crêpes, café et 🥞 au menu.'), done, {
+  type: 'title',
+  title: 'Petit-déjeuner',
+});
+
+type Recorded =
+  | ['start', { userMessageId: string; assistantMessageId: string }]
+  | ['delta', string]
+  | ['done', string]
+  | ['title', string]
+  | ['error', { code: string; message: string }]
+  | ['failure', ApiFailure]
+  | ['end', StreamEndReason];
+
+const NOMINAL_EVENTS: Recorded[] = [
+  ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+  ['delta', 'Bonjour ! '],
+  ['delta', 'Crêpes, café et 🥞 au menu.'],
+  ['done', ASSISTANT_ID],
+  ['title', 'Petit-déjeuner'],
+  ['end', 'done'],
+];
+
+interface Recorder {
+  handlers: StreamHandlers;
+  events: Recorded[];
+  ended: Promise<StreamEndReason>;
+}
+
+/** Records every handler call; `afterEach` runs right after each one, from inside the handler. */
+function recorder(afterEach: (event: Recorded) => void = () => undefined): Recorder {
+  const events: Recorded[] = [];
+  let resolveEnded!: (reason: StreamEndReason) => void;
+  const ended = new Promise<StreamEndReason>((resolve) => {
+    resolveEnded = resolve;
+  });
+  const record = (event: Recorded) => {
+    events.push(event);
+    afterEach(event);
+  };
+  const handlers: StreamHandlers = {
+    onStart: (ids) => {
+      record(['start', ids]);
+    },
+    onDelta: (text) => {
+      record(['delta', text]);
+    },
+    onDone: (messageId) => {
+      record(['done', messageId]);
+    },
+    onTitle: (title) => {
+      record(['title', title]);
+    },
+    onError: (error) => {
+      record(['error', error]);
+    },
+    onFailure: (failure) => {
+      record(['failure', failure]);
+    },
+    onEnd: (reason) => {
+      record(['end', reason]);
+      resolveEnded(reason);
+    },
+  };
+  return { handlers, events, ended };
+}
+
+/** A response body the test feeds by hand, like the network would. */
+interface FakeBody {
+  stream: ReadableStream<Uint8Array>;
+  push(chunk: string | Uint8Array): void;
+  close(): void;
+  /** The connection breaks: the pending read rejects. */
+  fail(): void;
+  /** Whether the reader cancelled the stream. */
+  cancelled(): boolean;
+}
+
+function fakeBody(): FakeBody {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  // Once the stream is cancelled or errored, the network has nobody left to talk to: ignore.
+  const quietly = (action: () => void) => {
+    try {
+      action();
+    } catch {
+      /* stream already closed */
+    }
+  };
+  return {
+    stream,
+    push: (chunk) => {
+      quietly(() => {
+        controller.enqueue(typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk);
+      });
+    },
+    close: () => {
+      quietly(() => {
+        controller.close();
+      });
+    },
+    fail: () => {
+      quietly(() => {
+        controller.error(new TypeError('network connection lost'));
+      });
+    },
+    cancelled: () => cancelled,
+  };
+}
+
+interface Call {
+  url: string;
+  init: RequestInit;
+}
+
+/**
+ * An SSE answer. When `call` is given, aborting its request errors the body, as expo/fetch does;
+ * without it, only the reader can end the stream.
+ */
+function sseResponse(body: FakeBody, call?: Call, contentType = SSE_TYPE): Response {
+  call?.init.signal?.addEventListener('abort', () => {
+    body.fail();
+  });
+  return new Response(body.stream, { status: 200, headers: { 'content-type': contentType } });
+}
+
+/** An SSE answer whose whole body is already there. */
+function sseText(text: string, call?: Call): Response {
+  const body = fakeBody();
+  body.push(text);
+  body.close();
+  return sseResponse(body, call);
+}
+
+function json(body: unknown, status: number, contentType = JSON_TYPE): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': contentType } });
+}
+
+function envelope(status: number, code: string, text: string): Response {
+  return json({ error: { code, message: text } }, status);
+}
+
+const conflict = () => envelope(409, 'conflict', 'Une réponse est déjà en cours.');
+
+/** A response that never comes: the promise only rejects when the request is aborted. */
+function hangUntilAborted({ init }: Call): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => {
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
+    });
+  });
+}
+
+type Responder = (call: Call, index: number) => Response | Promise<Response>;
+
+interface Harness {
+  deps: StreamDeps;
+  calls: Call[];
+  timers: ManualTimers;
+  sleeps: number[];
+}
+
+interface SetupOptions {
+  settings?: () => Settings;
+  sleep?: (ms: number) => Promise<void>;
+  connectTimeoutMs?: number;
+  idleTimeoutMs?: number;
+}
+
+function setup(respond: Responder, options: SetupOptions = {}): Harness {
+  const calls: Call[] = [];
+  const sleeps: number[] = [];
+  const timers = manualTimers();
+  const fakeFetch: typeof fetch = async (input, init = {}) => {
+    const call = { url: input as string, init };
+    calls.push(call);
+    await Promise.resolve();
+    if (init.signal?.aborted === true) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+    return respond(call, calls.length - 1);
+  };
+  const deps: StreamDeps = {
+    getSettings: options.settings ?? (() => ({ serverUrl: BASE, accessToken: TOKEN })),
+    fetch: fakeFetch,
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return options.sleep === undefined ? Promise.resolve() : options.sleep(ms);
+    },
+    timers,
+    ...(options.connectTimeoutMs === undefined
+      ? {}
+      : { connectTimeoutMs: options.connectTimeoutMs }),
+    ...(options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs }),
+  };
+  return { deps, calls, timers, sleeps };
+}
+
+/** Lets every pending promise chain run (stream reads go through several of them). */
+function flush(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+/**
+ * Waits for the end, then checks that `onEnd` came exactly once and last, even a little later,
+ * and that no timer is left behind.
+ */
+async function expectEnd(rec: Recorder, harness: Harness, expected: Recorded[]): Promise<void> {
+  await rec.ended;
+  await flush();
+  await flush();
+  expect(rec.events).toEqual(expected);
+  expect(rec.events.filter(([name]) => name === 'end')).toHaveLength(1);
+  expect(harness.timers.pending()).toBe(0);
+}
+
+function send(harness: Harness, rec: Recorder, content = 'Une recette de crêpes ?') {
+  return sendMessage(harness.deps, ID, content, rec.handlers);
+}
+
+async function waitForCalls(harness: Harness, count: number): Promise<void> {
+  for (let i = 0; i < 50 && harness.calls.length < count; i += 1) await flush();
+  expect(harness.calls).toHaveLength(count);
+}
+
+const unauthorizedEnd: Recorded[] = [
+  ['failure', { kind: 'unauthorized' }],
+  ['end', 'error'],
+];
+
+describe('sendMessage : séquence nominale', () => {
+  it('transmet start, les deltas, done et title, puis onEnd("done")', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+  });
+
+  it('envoie POST sur /conversations/:id/messages, avec le code d’accès et le contenu en JSON', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    send(harness, rec, 'Bonjour 🥞');
+    await rec.ended;
+    expect(harness.calls).toHaveLength(1);
+    const [call] = harness.calls;
+    expect(call?.url).toBe(MESSAGES_URL);
+    expect(call?.init.method).toBe('POST');
+    const headers = new Headers(call?.init.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get('content-type')).toBe('application/json');
+    expect(JSON.parse(call?.init.body as string)).toEqual({ content: 'Bonjour 🥞' });
+  });
+
+  it('refuse de suivre les redirections', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    send(harness, rec);
+    await rec.ended;
+    expect(harness.calls[0]?.init.redirect).toBe('error');
+  });
+
+  it('encode l’identifiant et garde le chemin d’une adresse de base qui en a un', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call), {
+      settings: () => ({ serverUrl: 'http://h:3000/murphy', accessToken: TOKEN }),
+    });
+    const rec = recorder();
+    sendMessage(harness.deps, 'a/b?c', 'Salut', rec.handlers);
+    await rec.ended;
+    expect(harness.calls[0]?.url).toBe('http://h:3000/murphy/conversations/a%2Fb%3Fc/messages');
+  });
+
+  it('accepte le type SSE sans charset et en majuscules', async () => {
+    const harness = setup((call) => {
+      const body = fakeBody();
+      body.push(NOMINAL);
+      body.close();
+      return sseResponse(body, call, 'TEXT/EVENT-STREAM');
+    });
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+  });
+
+  it('accepte expo/fetch tel quel (vérifié par tsc)', () => {
+    const inject = (expo: typeof expoFetch): StreamDeps['fetch'] => expo;
+    expect(inject).toBeInstanceOf(Function);
+  });
+});
+
+describe('retryLastReply', () => {
+  it('envoie POST sur /messages/retry sans corps et transmet le flux', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    retryLastReply(harness.deps, ID, rec.handlers);
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+    const [call] = harness.calls;
+    expect(call?.url).toBe(`${MESSAGES_URL}/retry`);
+    expect(call?.init.method).toBe('POST');
+    expect(call?.init.body).toBeUndefined();
+    const headers = new Headers(call?.init.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(headers.has('content-type')).toBe(false);
+    expect(call?.init.redirect).toBe('error');
+  });
+
+  it('encode l’identifiant de la conversation', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    retryLastReply(harness.deps, 'a/b', rec.handlers);
+    await rec.ended;
+    expect(harness.calls[0]?.url).toBe(`${BASE}/conversations/a%2Fb/messages/retry`);
+  });
+});
+
+describe('découpage du flux', () => {
+  /** Runs the nominal stream cut into chunks of `size` bytes and returns what the handlers saw. */
+  async function runInChunks(text: string, size: number): Promise<Recorded[]> {
+    const bytes = new TextEncoder().encode(text);
+    const harness = setup((call) => {
+      const body = fakeBody();
+      for (let offset = 0; offset < bytes.length; offset += size) {
+        body.push(bytes.slice(offset, offset + size));
+      }
+      body.close();
+      return sseResponse(body, call);
+    });
+    const rec = recorder();
+    send(harness, rec);
+    await rec.ended;
+    expect(harness.timers.pending()).toBe(0);
+    return rec.events;
+  }
+
+  it('donne les mêmes événements pour des morceaux de 1 octet jusqu’au flux entier, même au milieu d’un caractère UTF-8', async () => {
+    const length = new TextEncoder().encode(NOMINAL).length;
+    for (let size = 1; size <= length; size += 1) {
+      expect(await runInChunks(NOMINAL, size)).toEqual(NOMINAL_EVENTS);
+    }
+  });
+
+  it('accepte les fins de ligne CRLF, même coupées entre CR et LF', async () => {
+    const crlf = NOMINAL.replaceAll('\n', '\r\n');
+    for (const size of [1, 2, 3, 5, 8, 13, crlf.length]) {
+      expect(await runInChunks(crlf, size)).toEqual(NOMINAL_EVENTS);
+    }
+  });
+
+  it('ignore les pings et les types d’événement inconnus', async () => {
+    const text =
+      PING +
+      sse(start) +
+      PING +
+      'event: future\ndata: {"type":"future","value":1}\n\n' +
+      sse(delta('Salut'), done) +
+      PING;
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Salut'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('lit un dernier bloc qui n’est pas suivi d’une ligne vide', async () => {
+    const text = sse(start, done) + 'event: title\ndata: {"type":"title","title":"Crêpes"}\n';
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['done', ASSISTANT_ID],
+      ['title', 'Crêpes'],
+      ['end', 'done'],
+    ]);
+  });
+});
+
+describe('erreurs dans le flux', () => {
+  it('transmet un error après des deltas, puis onEnd("error"), et abandonne la requête', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(
+      sse(start, delta('Je '), {
+        type: 'error',
+        code: 'interrupted',
+        message: 'La réponse a été interrompue.',
+      }) + sse(delta('ignoré')),
+    );
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Je '],
+      ['error', { code: 'interrupted', message: 'La réponse a été interrompue.' }],
+      ['end', 'error'],
+    ]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it.each([
+    ['du JSON invalide', 'data: {pas du json\n\n'],
+    ['un événement connu mal formé', 'data: {"type":"start","userMessageId":"x"}\n\n'],
+  ])(
+    'abandonne sur un bloc illisible (%s) : internal « Réponse illisible du serveur. »',
+    async (_name, block) => {
+      const body = fakeBody();
+      const harness = setup((call) => sseResponse(body, call));
+      const rec = recorder();
+      send(harness, rec);
+      body.push(sse(start) + block + sse(delta('ignoré')));
+      await expectEnd(rec, harness, [
+        ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+        ['error', { code: 'internal', message: 'Réponse illisible du serveur.' }],
+        ['end', 'error'],
+      ]);
+      expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+    },
+  );
+
+  it.each([
+    ['un bloc illisible', 'data: {pas du json\n\n'],
+    ['un error', sse({ type: 'error', code: 'internal', message: 'Erreur interne du serveur.' })],
+  ])('après done, %s n’est pas une erreur : onEnd("done")', async (_name, block) => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start, delta('Fini.'), done) + block);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Fini.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+});
+
+describe('fin du flux', () => {
+  it('une fermeture avant done donne cut', async () => {
+    const harness = setup((call) => sseText(sse(start, delta('Je ')), call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Je '],
+      ['end', 'cut'],
+    ]);
+  });
+
+  it('une fermeture sans aucun événement donne cut', async () => {
+    const harness = setup((call) => sseText('', call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [['end', 'cut']]);
+  });
+
+  it('une fermeture après done, sans title, donne done', async () => {
+    const harness = setup((call) => sseText(sse(start, delta('Fini.'), done), call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Fini.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('une coupure du réseau avant done donne cut', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start, delta('Je ')));
+    await flush();
+    body.fail();
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Je '],
+      ['end', 'cut'],
+    ]);
+  });
+
+  it('une coupure du réseau après done donne done', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start, done));
+    await flush();
+    body.fail();
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+});
+
+describe('stop()', () => {
+  it('avant la réponse du serveur : abandonne la requête et donne stopped', async () => {
+    const harness = setup(hangUntilAborted);
+    const rec = recorder();
+    const stream = send(harness, rec);
+    await waitForCalls(harness, 1);
+    stream.stop();
+    await expectEnd(rec, harness, [['end', 'stopped']]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('appelé tout de suite : aucune requête ne part, et donne stopped', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    send(harness, rec).stop();
+    await expectEnd(rec, harness, [['end', 'stopped']]);
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it('avant start, flux ouvert : donne stopped, et un start tardif est ignoré', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    const stream = send(harness, rec);
+    await waitForCalls(harness, 1);
+    await flush();
+    stream.stop();
+    body.push(sse(start));
+    await expectEnd(rec, harness, [['end', 'stopped']]);
+  });
+
+  it('pendant le flux : donne stopped, annule la lecture, et ignore les morceaux tardifs', async () => {
+    const body = fakeBody();
+    // Not tied to the request: only the client's own cancel can end this stream.
+    const harness = setup(() => sseResponse(body));
+    const rec = recorder();
+    const stream = send(harness, rec);
+    body.push(sse(start, delta('Je ')));
+    for (let i = 0; i < 50 && rec.events.length < 2; i += 1) await flush();
+    stream.stop();
+    body.push(sse(delta('tard'), done));
+    // The cancel crosses the Response's own stream before reaching the source.
+    await flush();
+    expect(body.cancelled()).toBe(true);
+    body.push(sse(delta('encore plus tard')));
+    body.close();
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Je '],
+      ['end', 'stopped'],
+    ]);
+    expect(body.cancelled()).toBe(true);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('ignore un morceau que le lecteur livre encore après l’annulation', async () => {
+    const chunks = [new TextEncoder().encode(sse(start))];
+    let late: () => void = () => undefined;
+    // A reader that does not honour its own cancel: a late chunk still comes out.
+    const reader = {
+      read: () =>
+        new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) => {
+          const value = chunks.shift();
+          if (value !== undefined) {
+            resolve({ done: false, value });
+          } else {
+            late = () => {
+              resolve({ done: false, value: new TextEncoder().encode(sse(delta('tard'))) });
+            };
+          }
+        }),
+      cancel: () => Promise.resolve(),
+    };
+    const response = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': SSE_TYPE }),
+      body: { getReader: () => reader },
+    } as unknown as Response;
+    const harness = setup(() => response);
+    const rec = recorder();
+    const stream = send(harness, rec);
+    for (let i = 0; i < 50 && rec.events.length < 1; i += 1) await flush();
+    stream.stop();
+    late();
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'stopped'],
+    ]);
+  });
+
+  it('après done, en attendant le titre : donne done', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    const stream = send(harness, rec);
+    body.push(sse(start, done));
+    for (let i = 0; i < 50 && rec.events.length < 2; i += 1) await flush();
+    stream.stop();
+    body.push(sse({ type: 'title', title: 'Trop tard' }));
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('après la fin : sans effet', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    const stream = send(harness, rec);
+    await rec.ended;
+    stream.stop();
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+  });
+
+  it('depuis un gestionnaire : les événements suivants du même morceau ne sont pas transmis', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    let stop: () => void = () => undefined;
+    const rec = recorder(([name]) => {
+      if (name === 'delta') stop();
+    });
+    const stream = send(harness, rec);
+    stop = () => {
+      stream.stop();
+    };
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Bonjour ! '],
+      ['end', 'stopped'],
+    ]);
+  });
+
+  it('une réponse qui arrive malgré l’abandon est ignorée, sans délai laissé en route', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    // This fetch ignores the abort: the answer still comes after the stop.
+    const harness = setup(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const rec = recorder();
+    const stream = send(harness, rec);
+    await waitForCalls(harness, 1);
+    stream.stop();
+    answer(sseText(NOMINAL));
+    await expectEnd(rec, harness, [['end', 'stopped']]);
+  });
+
+  it('pendant la lecture du corps d’une 409 : ni attente, ni deuxième requête', async () => {
+    const body = fakeBody();
+    const harness = setup(
+      () => new Response(body.stream, { status: 409, headers: { 'content-type': JSON_TYPE } }),
+    );
+    const rec = recorder();
+    const stream = send(harness, rec);
+    await waitForCalls(harness, 1);
+    await flush();
+    stream.stop();
+    body.push(
+      JSON.stringify({ error: { code: 'conflict', message: 'Une réponse est déjà en cours.' } }),
+    );
+    body.close();
+    await expectEnd(rec, harness, [['end', 'stopped']]);
+    expect(harness.sleeps).toEqual([]);
+    expect(harness.calls).toHaveLength(1);
+  });
+
+  it('pendant l’attente après une 409 : aucune deuxième requête', async () => {
+    let wake: () => void = () => undefined;
+    const harness = setup(conflict, {
+      sleep: () =>
+        new Promise((resolve) => {
+          wake = resolve;
+        }),
+    });
+    const rec = recorder();
+    const stream = send(harness, rec);
+    for (let i = 0; i < 50 && harness.sleeps.length === 0; i += 1) await flush();
+    expect(harness.sleeps).toEqual([300]);
+    stream.stop();
+    wake();
+    await expectEnd(rec, harness, [['end', 'stopped']]);
+    expect(harness.calls).toHaveLength(1);
+  });
+});
+
+describe('réponses 409', () => {
+  it('une 409 puis un succès : deux requêtes identiques, 300 ms d’attente, puis le flux', async () => {
+    const harness = setup((call, index) => (index === 0 ? conflict() : sseText(NOMINAL, call)));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+    expect(harness.sleeps).toEqual([300]);
+    expect(harness.calls).toHaveLength(2);
+    expect(harness.calls[1]?.url).toBe(MESSAGES_URL);
+    expect(harness.calls[1]?.init.body).toBe(harness.calls[0]?.init.body);
+  });
+
+  it('deux 409 de suite : l’erreur du serveur, sans troisième requête', async () => {
+    const harness = setup(conflict);
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      [
+        'failure',
+        {
+          kind: 'server',
+          status: 409,
+          code: 'conflict',
+          message: 'Une réponse est déjà en cours.',
+        },
+      ],
+      ['end', 'error'],
+    ]);
+    expect(harness.calls).toHaveLength(2);
+    expect(harness.sleeps).toEqual([300]);
+  });
+
+  it('une 409 sur une reprise est aussi retentée', async () => {
+    const harness = setup((call, index) =>
+      index === 0 ? envelope(409, 'conflict', 'Rien à réessayer.') : sseText(NOMINAL, call),
+    );
+    const rec = recorder();
+    retryLastReply(harness.deps, ID, rec.handlers);
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+    expect(harness.calls.map((call) => call.url)).toEqual([
+      `${MESSAGES_URL}/retry`,
+      `${MESSAGES_URL}/retry`,
+    ]);
+  });
+
+  it('une 409 sans l’enveloppe d’erreur est aussi retentée', async () => {
+    const harness = setup((call, index) =>
+      index === 0 ? new Response('', { status: 409 }) : sseText(NOMINAL, call),
+    );
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+  });
+
+  it('la deuxième tentative a son propre délai de connexion, et aucun délai ne court pendant l’attente', async () => {
+    let wake: () => void = () => undefined;
+    const harness = setup((call, index) => (index === 0 ? conflict() : hangUntilAborted(call)), {
+      sleep: () =>
+        new Promise((resolve) => {
+          wake = resolve;
+        }),
+    });
+    const rec = recorder();
+    send(harness, rec);
+    for (let i = 0; i < 50 && harness.sleeps.length === 0; i += 1) await flush();
+    expect(harness.timers.pending()).toBe(0);
+    wake();
+    await waitForCalls(harness, 2);
+    harness.timers.advance(14_999);
+    await flush();
+    expect(rec.events).toEqual([]);
+    harness.timers.advance(1);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+});
+
+describe('réponses avant le flux', () => {
+  it('une 401 donne unauthorized', async () => {
+    const harness = setup(() => envelope(401, 'unauthorized', "Code d'accès incorrect."));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, unauthorizedEnd);
+  });
+
+  it('une 401 sans corps donne unauthorized', async () => {
+    const harness = setup(() => new Response(null, { status: 401 }));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, unauthorizedEnd);
+  });
+
+  it('une 404 avec l’enveloppe donne not_found', async () => {
+    const harness = setup(() => envelope(404, 'not_found', 'Conversation introuvable.'));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'not_found' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('une 400 donne server avec le message français, sans jamais le code d’accès', async () => {
+    const harness = setup(() => envelope(400, 'invalid_request', `Requête invalide ${TOKEN}`));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      [
+        'failure',
+        { kind: 'server', status: 400, code: 'invalid_request', message: 'Requête invalide ••••' },
+      ],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('une 503 sans l’enveloppe (arrêt du serveur) donne offline', async () => {
+    const harness = setup(() =>
+      json({ error: 'Service Unavailable', message: 'Service Unavailable', statusCode: 503 }, 503),
+    );
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('un succès qui n’est pas du SSE donne invalid-response', async () => {
+    const harness = setup(() => json({ ok: true }, 200));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'invalid-response' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('un succès SSE sans corps donne invalid-response', async () => {
+    const harness = setup(
+      () => new Response(null, { status: 200, headers: { 'content-type': SSE_TYPE } }),
+    );
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'invalid-response' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('un statut d’échec avec le type SSE suit les règles des erreurs', async () => {
+    const harness = setup(
+      () => new Response(sse(start), { status: 500, headers: { 'content-type': SSE_TYPE } }),
+    );
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('une erreur réseau donne offline', async () => {
+    const harness = setup(() => {
+      throw new TypeError(`Network request failed ${TOKEN}`);
+    });
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('une coupure pendant la lecture d’une réponse d’erreur donne offline', async () => {
+    const body = fakeBody();
+    const harness = setup(
+      () => new Response(body.stream, { status: 400, headers: { 'content-type': JSON_TYPE } }),
+    );
+    const rec = recorder();
+    send(harness, rec);
+    await waitForCalls(harness, 1);
+    await flush();
+    body.fail();
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('des réglages illisibles donnent offline, sans requête', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call), {
+      settings: () => {
+        throw new Error(`stockage illisible ${TOKEN}`);
+      },
+    });
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it('n’appelle aucun gestionnaire pendant l’appel lui-même', () => {
+    const harness = setup((call) => sseText(NOMINAL, call), {
+      settings: () => {
+        throw new Error('stockage illisible');
+      },
+    });
+    const rec = recorder();
+    send(harness, rec);
+    expect(rec.events).toEqual([]);
+  });
+});
+
+describe('délais', () => {
+  it('sans en-têtes au bout de 15 s : abandon et offline', async () => {
+    const harness = setup(hangUntilAborted);
+    const rec = recorder();
+    send(harness, rec);
+    await waitForCalls(harness, 1);
+    harness.timers.advance(14_999);
+    await flush();
+    expect(rec.events).toEqual([]);
+    harness.timers.advance(1);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('le délai de connexion se règle avec connectTimeoutMs', async () => {
+    const harness = setup(hangUntilAborted, { connectTimeoutMs: 1000 });
+    const rec = recorder();
+    send(harness, rec);
+    await waitForCalls(harness, 1);
+    harness.timers.advance(999);
+    await flush();
+    expect(rec.events).toEqual([]);
+    harness.timers.advance(1);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('le délai de connexion couvre la lecture du corps d’une réponse d’erreur', async () => {
+    const body = fakeBody();
+    const harness = setup(
+      () => new Response(body.stream, { status: 400, headers: { 'content-type': JSON_TYPE } }),
+    );
+    const rec = recorder();
+    send(harness, rec);
+    await waitForCalls(harness, 1);
+    await flush();
+    harness.timers.advance(15_000);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('le délai de connexion s’arrête quand le flux s’ouvre', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start));
+    for (let i = 0; i < 50 && rec.events.length < 1; i += 1) await flush();
+    harness.timers.advance(15_000);
+    await flush();
+    expect(rec.events).toEqual([
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+    ]);
+    expect(harness.timers.pending()).toBe(1);
+  });
+
+  it('rien pendant 45 s : abandon et cut', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start));
+    for (let i = 0; i < 50 && rec.events.length < 1; i += 1) await flush();
+    harness.timers.advance(44_999);
+    await flush();
+    expect(rec.events).toHaveLength(1);
+    harness.timers.advance(1);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'cut'],
+    ]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('le délai d’inactivité court dès l’ouverture du flux, avant tout octet', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    await waitForCalls(harness, 1);
+    await flush();
+    harness.timers.advance(45_000);
+    await expectEnd(rec, harness, [['end', 'cut']]);
+  });
+
+  it('chaque morceau reçu, ping compris, relance le délai d’inactivité', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start));
+    for (let i = 0; i < 50 && rec.events.length < 1; i += 1) await flush();
+    harness.timers.advance(40_000);
+    body.push(PING);
+    await flush();
+    harness.timers.advance(44_999);
+    await flush();
+    expect(rec.events).toHaveLength(1);
+    harness.timers.advance(1);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'cut'],
+    ]);
+  });
+
+  it('une inactivité après done donne done', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start, done));
+    for (let i = 0; i < 50 && rec.events.length < 2; i += 1) await flush();
+    harness.timers.advance(45_000);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('le délai d’inactivité se règle avec idleTimeoutMs', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call), { idleTimeoutMs: 2000 });
+    const rec = recorder();
+    send(harness, rec);
+    body.push(sse(start));
+    for (let i = 0; i < 50 && rec.events.length < 1; i += 1) await flush();
+    harness.timers.advance(1999);
+    await flush();
+    expect(rec.events).toHaveLength(1);
+    harness.timers.advance(1);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'cut'],
+    ]);
+  });
+});

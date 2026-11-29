@@ -61,7 +61,8 @@ interface Schema<T> {
   safeParse(data: unknown): { success: true; data: T } | { success: false };
 }
 
-function conversationPath(id: string): string {
+/** `/conversations/:id`, with the id encoded: it is appended to the server address as is. */
+export function conversationPath(id: string): string {
   return `/conversations/${encodeURIComponent(id)}`;
 }
 

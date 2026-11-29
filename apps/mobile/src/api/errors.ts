@@ -43,14 +43,14 @@ export class ApiError extends Error {
   }
 }
 
-function isJson(response: Response): boolean {
-  const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-  return mediaType === 'application/json';
+/** The media type of the answer, without its parameters (`charset`…), in lower case. */
+export function mediaTypeOf(response: Response): string | undefined {
+  return response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
 }
 
 /** The parsed body, or `undefined` when it is not JSON (content type or syntax). */
 export function parseJsonBody(response: Response, text: string): unknown {
-  if (!isJson(response)) return undefined;
+  if (mediaTypeOf(response) !== 'application/json') return undefined;
   try {
     return JSON.parse(text) as unknown;
   } catch {
