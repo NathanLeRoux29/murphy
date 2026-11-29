@@ -15,7 +15,7 @@ export class AppError extends Error {
 
 const INVALID_REQUEST_MESSAGE = 'Requête invalide.';
 const NOT_FOUND_MESSAGE = 'Route introuvable.';
-const INTERNAL_MESSAGE = 'Erreur interne du serveur.';
+export const INTERNAL_MESSAGE = 'Erreur interne du serveur.';
 const FASTIFY_ERROR_PREFIX = 'FST_ERR_';
 
 export function invalidRequest(message: string): AppError {

@@ -8,6 +8,8 @@ import { buildLoggerOptions } from './logger.js';
 import type { LlmClient } from './llm/client.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
+import { messageRoutes } from './routes/messages.js';
+import { ActiveReplies } from './stream/reply.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {
@@ -68,6 +70,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
   acceptEmptyJsonBody(app);
   await app.register(healthRoutes, { model: deps.config.llm.model });
-  await app.register(conversationRoutes, { db: deps.db });
+  const activeReplies = new ActiveReplies();
+  // Each reply then ends its own stream and frees its lock.
+  app.addHook('onClose', (_instance, done) => {
+    activeReplies.abortAll();
+    done();
+  });
+  await app.register(conversationRoutes, { db: deps.db, activeReplies });
+  await app.register(messageRoutes, { db: deps.db, llm: deps.llm, activeReplies });
   return app;
 }
