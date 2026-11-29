@@ -5,6 +5,7 @@ import {
   fontFamily,
   fontSize,
   headerScreenOptions,
+  mascotColors,
   MIN_TOUCH,
   navigationTheme,
   radii,
@@ -85,6 +86,30 @@ describe('couleurs du thème (spec §3.2)', () => {
   });
 });
 
+describe('couleurs de la mascotte (spec §3.1)', () => {
+  it('donne une bulle violette, un visage sombre et des joues roses', () => {
+    expect(mascotColors).toEqual({
+      body: '#A78BFA',
+      face: '#2E1065',
+      cheek: '#F9A8D4',
+      sleep: '#A1A1A1',
+    });
+  });
+
+  it('reprend le violet de l’accent pour la bulle', () => {
+    expect(mascotColors.body).toBe(colors.accent);
+  });
+
+  it('le visage se voit sur la bulle (3:1, élément graphique)', () => {
+    expect(contrastRatio(mascotColors.face, mascotColors.body)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('le « z » du dodo se voit sur le fond et sur la surface (3:1)', () => {
+    expect(contrastRatio(mascotColors.sleep, colors.background)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(mascotColors.sleep, colors.surface)).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe('formes, espacements et typographie', () => {
   it('nomme les rayons par usage, de 8 à 14 px (spec §3.2)', () => {
     expect(radii).toEqual({
@@ -159,6 +184,7 @@ describe('navigation', () => {
 describe('jetons figés', () => {
   it.each([
     ['colors', colors],
+    ['mascotColors', mascotColors],
     ['radii', radii],
     ['spacing', spacing],
     ['fontFamily', fontFamily],
