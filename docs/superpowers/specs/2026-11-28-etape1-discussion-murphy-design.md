@@ -120,6 +120,8 @@ Comme le dépôt est public, **aucune donnée personnelle n'y entre** : ni l'URL
 | `PORT` | Port d'écoute (3000 par défaut) |
 | `HOST` | Adresse d'écoute (`0.0.0.0` par défaut, pour être joignable depuis le téléphone) |
 | `DB_PATH` | Chemin du fichier SQLite |
+| `LLM_IDLE_TIMEOUT_MS` | Délai d'inactivité du modèle avant abandon d'une réponse (60 000 ms par défaut) — ajoutée pendant l'implémentation, voir §11 |
+| `LOG_LEVEL` | Niveau des journaux (`info` par défaut) — ajoutée pendant l'implémentation, voir §11 |
 
 `LLM_BASE_URL` accepte aussi une URL qui finit par `/chat/completions` : le serveur retire ce suffixe.
 
@@ -131,7 +133,8 @@ Au démarrage, le serveur refuse de se lancer s'il manque une variable obligatoi
 conversations(id uuid PK, title text NULL, created_at, updated_at)
 messages(id uuid PK, conversation_id FK → conversations ON DELETE CASCADE,
          role 'user'|'assistant', content text,
-         status 'complete'|'interrupted'|'error', created_at)
+         status 'complete'|'interrupted'|'error', created_at,
+         seq integer)   -- ajouté pendant l'implémentation, voir §11
 ```
 
 ### 4.5 API
@@ -160,7 +163,7 @@ La ligne de la réponse est créée en base dès le début (statut `interrupted`
 
 **Autres règles :**
 - Une seule réponse à la fois par conversation : un deuxième envoi pendant une réponse reçoit `409`.
-- Limitation de débit : 300 requêtes par minute et par adresse IP.
+- Limitation de débit : 300 requêtes par minute et par adresse IP, comptées **avant** la vérification du code d'accès (précision de l'implémentation, voir §11).
 - Murphy reçoit un message système fixe : assistant personnel, réponses en français, claires et concises.
 
 ### 4.6 Trajet d'un message
@@ -177,7 +180,7 @@ La ligne de la réponse est créée en base dès le début (statut `interrupted`
 |---|---|---|
 | Serveur injoignable | Erreur réseau ou absence de réponse de `/health` | Bandeau « Murphy fait dodo » (humeur `dodo`) avec Réessayer. Le message est marqué « Non envoyé · Réessayer ». |
 | Le modèle renvoie une erreur | Erreur de l'API du modèle | Événement `error`, message enregistré avec le statut `error`, affichage avec l'humeur `oups` et Réessayer. |
-| Le modèle n'envoie rien pendant 60 s | Délai d'inactivité côté serveur, qui repart à chaque morceau reçu | Avant tout texte : même chose qu'une erreur du modèle. Après du texte : la réponse est marquée « interrompue ». |
+| Le modèle n'envoie rien pendant 60 s (`LLM_IDLE_TIMEOUT_MS`, voir §11) | Délai d'inactivité côté serveur, qui repart à chaque morceau reçu | Avant tout texte : même chose qu'une erreur du modèle. Après du texte : la réponse est marquée « interrompue ». |
 | Coupure pendant une réponse | Flux interrompu | Le texte partiel est conservé et marqué « interrompue », avec Réessayer. |
 | Stop | Requête coupée par l'appli | Le texte partiel est enregistré avec le statut `interrupted`. |
 | Code d'accès incorrect | `401` | Redirection vers les Réglages avec un message explicatif. |
@@ -244,3 +247,24 @@ Couverture minimale exigée par le CI : **80 %**.
 - Un compte Expo (gratuit) pour EAS Build et EAS Update.
 - Un compte SonarCloud relié au dépôt.
 - Le fichier `.env` local avec l'URL du modèle, la clé et un code d'accès choisi.
+
+## 11. Écarts constatés pendant l'implémentation
+
+Le plan 2 (serveur) est terminé. Ce qui suit corrige ou précise ce document d'après le code fusionné, qui fait référence. La documentation d'utilisation est dans `apps/server/README.md`, et les constats des revues dans `docs/superpowers/plans/2026-11-28-plan2-notes-de-revue.md`.
+
+| Sujet | Ce document disait | Ce que fait le serveur |
+|---|---|---|
+| Variables d'environnement | Sept variables (§4.3) | Neuf : `LLM_IDLE_TIMEOUT_MS` (entier de 1 à 2147483647, 60000 par défaut) et `LOG_LEVEL` (`fatal` à `trace`, ou `silent` ; `info` par défaut) complètent la liste ; `HOST` vaut `0.0.0.0` par défaut. `DB_PATH` vaut `./data/murphy.sqlite` par défaut ; le fichier de la base reçoit les droits `600` à chaque démarrage, et son dossier, s'il est créé, les droits `700`. `PORT` accepte 0 à 65535. `ACCESS_TOKEN` doit faire au moins 16 caractères ASCII imprimables sans espace et ne pas commencer par `remplace-moi` ; `LLM_BASE_URL` doit être une URL `http` ou `https` sans identifiants ni paramètres. Une variable facultative vide compte comme absente. |
+| Ordre des messages | `created_at` seul (§4.4) | Une colonne `seq` (entier, unique par conversation) fixe l'ordre des messages : deux messages peuvent avoir le même `created_at`. |
+| Événement `start` | — | Premier événement du flux : `{ type: 'start', userMessageId, assistantMessageId }`. Ordre complet : `start`, `delta`…, `done`, puis `title` au premier échange seulement, puis fermeture du flux. |
+| Reprise d'une réponse | — | `POST /conversations/:id/messages/retry` régénère sur place la dernière réponse en `error` ou `interrupted` (même identifiant). Si la reprise s'arrête avant tout nouveau texte, la ligne enregistrée reste inchangée (contenu et statut), même si un événement `error` est envoyé. Réponse complète ou conversation vide : `409` « Rien à réessayer. ». |
+| Délai du modèle | « 60 s sans premier mot » (§5, §6) | Un délai d'**inactivité** (`LLM_IDLE_TIMEOUT_MS`, 60 s par défaut) qui repart à chaque morceau de texte ou de raisonnement. Expiré avant tout texte visible : `llm_timeout` ; après du texte visible : `interrupted`. |
+| Coupure du flux du modèle | « Coupure → interrompue » (§5) | Seulement après du texte visible. Une coupure, une erreur ou une réponse faite d'espaces **avant tout texte visible** donne `llm_error`, et la ligne passe en `error` avec un contenu vide (des `delta` faits d'espaces ont pu partir avant). |
+| Historique envoyé au modèle | Les 50 derniers messages (§4.6) | Les 50 derniers messages **non vides** (une réponse en erreur, vide, est sautée), en commençant par un message de l'utilisateur. La réponse en cours de génération n'y figure jamais. |
+| Limitation de débit | 300 requêtes par minute et par IP (§4.5) | Inchangé, mais comptée **avant** la vérification du code d'accès, sur toutes les routes, y compris les chemins inconnus. `trustProxy` reste désactivé. Au-delà : `429` « Trop de requêtes. Réessaie dans un instant. ». |
+| Titre automatique | 6 mots, secours à 40 caractères (§4.6) | Un titre n'est généré que pour la réponse au **premier message de l'utilisateur** : à l'envoi, ou lors d'une reprise réussie de cette réponse. Si cette première réponse échoue et que l'utilisateur envoie un autre message au lieu de réessayer, la conversation garde `title: null` jusqu'à ce qu'il la renomme. Le modèle reçoit au plus les 2 000 premiers points de code du premier message. Un titre de plus de 6 mots ou de plus de 120 caractères est refusé. Secours : première ligne lisible du premier message, coupée à 40 caractères puis « … », ou « Nouvelle conversation ». Délai de 15 s. Le verrou de la conversation est libéré dès `done` : le message suivant peut partir pendant la génération du titre. |
+| Arrêt du serveur | — | Pendant l'arrêt, un envoi ou une reprise reçoit `409` « Le serveur s'arrête. Réessaie dans un instant. » (ou le `503` de Fastify). Les réponses en cours enregistrent leur texte partiel en `interrupted`, avec une échéance de 5 s ; leur flux se ferme sans `done` ni `error`. Code de sortie 0, ou 1 si l'échéance est dépassée. |
+| Limites de longueur | « Données invalides : 400 » (§5) | Message : 1 à 20 000 caractères ; titre : 1 à 120 caractères. Les deux sont comptés en **points de code Unicode**, après retrait des espaces autour. Corps de plus de 1 Mio : `413`. |
+| Image Docker | Publiée sur GHCR (§7.3) | Image `ghcr.io/<propriétaire>/murphy-server`, construite pour **amd64 seulement**. Elle tourne sous l'utilisateur non root uid 1000 et garde la base dans un volume `/data` (`DB_PATH=/data/murphy.sqlite`), qui doit appartenir à l'uid 1000. Contrôle de santé sur `/health` avec le code d'accès. |
+| `pnpm smoke` | Streaming et appels d'outils (§6) | Un troisième essai, informatif, vérifie que le modèle accepte **deux messages utilisateur consécutifs** (la forme d'une conversation après une réponse en erreur). Les appels d'outils sont testés sans streaming. La mesure de la durée du titre et de la fréquence des réponses vides n'est pas faite : elle est reportée à l'issue #55. |
+| Couverture | 80 % minimum (§6) | Le serveur exige 90 % (lignes, fonctions, instructions) et 85 % (branches). |

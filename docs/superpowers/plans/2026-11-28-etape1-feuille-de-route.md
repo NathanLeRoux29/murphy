@@ -38,7 +38,9 @@ Ils viennent de la revue qualité du plan 1.
 - **Lecture du flux dans l'appli** : utiliser `splitSseBlocks` et `decodeStreamEvent` de `@murphy/shared`, en ignorant les `null` (commentaires de maintien de connexion, types inconnus). À la fin du flux, appeler une dernière fois `splitSseBlocks(rest + '\n\n')` pour ne pas perdre le dernier événement.
 - **Versions communes** : `zod`, `typescript`, `vitest` et `@vitest/coverage-v8` passent par le `catalog:` de `pnpm-workspace.yaml`. Les nouveaux packages doivent l'utiliser (`"zod": "catalog:"`).
 
-## Plan 2 — Serveur Murphy (détaillé)
+## Plan 2 — Serveur Murphy (terminé)
+
+**Statut : terminé** (2026-11-29). Toutes les tâches ci-dessous sont faites ; seule reste la vérification à la main contre le vrai modèle (`pnpm smoke`). La mesure de la durée du titre et de la fréquence des réponses vides par `pnpm smoke` n'est pas faite : elle est reportée à l'issue #55. Documentation du serveur : `apps/server/README.md`.
 
 Fichier : [`2026-11-28-plan2-serveur.md`](2026-11-28-plan2-serveur.md)
 
