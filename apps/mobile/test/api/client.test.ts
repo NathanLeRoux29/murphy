@@ -215,6 +215,14 @@ describe.each(methods)('$name', (m) => {
     expect(headersOf(calls[0]).get('authorization')).toBe(`Bearer ${TOKEN}`);
   });
 
+  it('refuse de suivre les redirections', async () => {
+    const { client, calls } = setup(() => m.success());
+
+    await m.call(client);
+
+    expect(calls[0]?.init.redirect).toBe('error');
+  });
+
   it('garde le chemin d’une adresse de base qui en a un', async () => {
     const { client, calls } = setup(() => m.success(), {
       settings: () => ({ serverUrl: 'http://h:3000/murphy', accessToken: TOKEN }),
@@ -475,13 +483,71 @@ describe('requêtes', () => {
     await expectFailure(client.health(), { kind: 'offline' });
   });
 
-  it('utilise les vraies minuteries par défaut', async () => {
-    const client = createApiClient({
-      getSettings: () => ({ serverUrl: BASE, accessToken: TOKEN }),
-      fetch: () => Promise.resolve(json({ status: 'ok', model: 'm' })),
+  it('donne offline quand fetch refuse une redirection', async () => {
+    const { client } = setup(() => {
+      throw new TypeError('Redirect was not allowed');
     });
 
+    await expectFailure(client.health(), { kind: 'offline' });
+  });
+
+  it('donne offline, sans laisser passer l’erreur brute, si les réglages sont illisibles', async () => {
+    const { client, calls, timers } = setup(() => json({ status: 'ok', model: 'm' }), {
+      settings: () => {
+        throw new Error(`stockage illisible : ${TOKEN}`);
+      },
+    });
+
+    await expectFailure(client.health(), { kind: 'offline' });
+    expect(calls).toHaveLength(0);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('accepte un type de contenu JSON entouré d’espaces', async () => {
+    const { client } = setup(() =>
+      json({ status: 'ok', model: 'm' }, 200, ' application/json ; charset=utf-8'),
+    );
+
     await expect(client.health()).resolves.toEqual({ status: 'ok', model: 'm' });
+  });
+});
+
+describe('minuteries par défaut', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function defaultClient(respond: Responder): ApiClient {
+    return createApiClient({
+      getSettings: () => ({ serverUrl: BASE, accessToken: TOKEN }),
+      fetch: async (input, init = {}) => {
+        await Promise.resolve();
+        return respond({ url: input as string, init });
+      },
+    });
+  }
+
+  it('ne laisse aucune minuterie en attente après un succès', async () => {
+    const client = defaultClient(() => json({ status: 'ok', model: 'm' }));
+
+    await expect(client.health()).resolves.toEqual({ status: 'ok', model: 'm' });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('abandonne la requête au bout de 15 000 ms', async () => {
+    const client = defaultClient(hangUntilAborted);
+
+    const promise = client.health();
+    await jest.advanceTimersByTimeAsync(14_999);
+    expect(await isSettled(promise)).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+
+    await expectFailure(promise, { kind: 'offline' });
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
 

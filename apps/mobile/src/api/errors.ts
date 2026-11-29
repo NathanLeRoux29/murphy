@@ -19,7 +19,10 @@ const MESSAGES = {
   'invalid-response': 'Réponse illisible du serveur.',
 } as const;
 
-/** What the access code is replaced with if a server message ever contains it. */
+/**
+ * What the access code is replaced with if a server message ever contains it. Best effort only:
+ * exact matches are masked, nothing else. The server's messages are fixed strings anyway.
+ */
 const MASK = '••••';
 
 function messageFor(failure: ApiFailure): string {
@@ -40,6 +43,37 @@ export class ApiError extends Error {
   }
 }
 
+function isJson(response: Response): boolean {
+  const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  return mediaType === 'application/json';
+}
+
+/** The parsed body, or `undefined` when it is not JSON (content type or syntax). */
+export function parseJsonBody(response: Response, text: string): unknown {
+  if (!isJson(response)) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+interface FailureOptions {
+  /** A 404 with the error envelope on this route means the conversation does not exist. */
+  conversationRoute: boolean;
+  /** The access code, masked if a server message contains it. */
+  secret: string;
+}
+
+/** Turns an HTTP error answer, whose body was read as `text`, into an `ApiFailure`. */
+export function failureFromResponse(
+  response: Response,
+  text: string,
+  options: FailureOptions,
+): ApiFailure {
+  return failureFromErrorResponse(response.status, parseJsonBody(response, text), options);
+}
+
 /**
  * Turns an HTTP error answer into an `ApiFailure`.
  * `body` is the parsed JSON body, or `undefined` when the body is not JSON.
@@ -47,7 +81,7 @@ export class ApiError extends Error {
 export function failureFromErrorResponse(
   status: number,
   body: unknown,
-  { conversationRoute, secret }: { conversationRoute: boolean; secret: string },
+  { conversationRoute, secret }: FailureOptions,
 ): ApiFailure {
   if (status === 401) return { kind: 'unauthorized' };
   const envelope = apiErrorSchema.safeParse(body);

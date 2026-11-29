@@ -1,4 +1,10 @@
-import { ApiError, failureFromErrorResponse, type ApiFailure } from '../../src/api/errors';
+import {
+  ApiError,
+  failureFromErrorResponse,
+  failureFromResponse,
+  parseJsonBody,
+  type ApiFailure,
+} from '../../src/api/errors';
 
 const SECRET = 'code-secret-de-test-0123456789';
 
@@ -85,6 +91,13 @@ describe('failureFromErrorResponse', () => {
     expect(failureFromErrorResponse(502, undefined, options)).toEqual({ kind: 'offline' });
   });
 
+  it('place la limite des 5xx à 500 inclus', () => {
+    expect(failureFromErrorResponse(500, undefined, options)).toEqual({ kind: 'offline' });
+    expect(failureFromErrorResponse(499, undefined, options)).toEqual({
+      kind: 'invalid-response',
+    });
+  });
+
   it('donne invalid-response pour une autre erreur sans enveloppe', () => {
     expect(failureFromErrorResponse(404, undefined, options)).toEqual({
       kind: 'invalid-response',
@@ -122,5 +135,88 @@ describe('failureFromErrorResponse', () => {
         secret: '',
       }),
     ).toEqual({ kind: 'server', status: 409, code: 'conflict', message: 'Rien à réessayer.' });
+  });
+});
+
+function response(body: string, status: number, contentType?: string): Response {
+  return new Response(body, {
+    status,
+    headers: contentType === undefined ? {} : { 'content-type': contentType },
+  });
+}
+
+describe('parseJsonBody', () => {
+  it('lit un corps JSON', () => {
+    expect(parseJsonBody(response('{"a":1}', 200, 'application/json'), '{"a":1}')).toEqual({
+      a: 1,
+    });
+  });
+
+  it.each([
+    'application/json; charset=utf-8',
+    'Application/JSON',
+    ' application/json ; charset=utf-8',
+  ])('reconnaît le type de contenu %j', (contentType) => {
+    expect(parseJsonBody(response('', 200, contentType), '[1]')).toEqual([1]);
+  });
+
+  it.each([['text/html'], ['application/jsonx'], ['text/plain; application/json']])(
+    'refuse le type de contenu %j',
+    (contentType) => {
+      expect(parseJsonBody(response('', 200, contentType), '[1]')).toBeUndefined();
+    },
+  );
+
+  it('refuse une réponse sans type de contenu', () => {
+    expect(parseJsonBody(response('', 200), '[1]')).toBeUndefined();
+  });
+
+  it('refuse un corps qui n’est pas du JSON', () => {
+    expect(parseJsonBody(response('', 200, 'application/json'), '{"a":')).toBeUndefined();
+  });
+});
+
+describe('failureFromResponse', () => {
+  const options = { conversationRoute: true, secret: SECRET };
+
+  it('détecte le JSON, le lit et applique la même règle que failureFromErrorResponse', () => {
+    const text = JSON.stringify(envelope('conflict', 'Une réponse est déjà en cours.'));
+
+    expect(failureFromResponse(response(text, 409, 'application/json'), text, options)).toEqual({
+      kind: 'server',
+      status: 409,
+      code: 'conflict',
+      message: 'Une réponse est déjà en cours.',
+    });
+  });
+
+  it('donne not_found pour une 404 avec enveloppe sur une route de conversation', () => {
+    const text = JSON.stringify(envelope('not_found', 'Conversation introuvable.'));
+
+    expect(failureFromResponse(response(text, 404, 'application/json'), text, options)).toEqual({
+      kind: 'not_found',
+    });
+  });
+
+  it('ignore une enveloppe servie avec un autre type de contenu', () => {
+    const text = JSON.stringify(envelope('internal', 'Erreur interne du serveur.'));
+
+    expect(failureFromResponse(response(text, 500, 'text/html'), text, options)).toEqual({
+      kind: 'offline',
+    });
+    expect(failureFromResponse(response(text, 409, 'text/html'), text, options)).toEqual({
+      kind: 'invalid-response',
+    });
+  });
+
+  it('masque le code d’accès dans le message du serveur', () => {
+    const text = JSON.stringify(envelope('invalid_request', `Code ${SECRET}.`));
+
+    expect(failureFromResponse(response(text, 400, 'application/json'), text, options)).toEqual({
+      kind: 'server',
+      status: 400,
+      code: 'invalid_request',
+      message: 'Code ••••.',
+    });
   });
 });

@@ -8,7 +8,7 @@ import {
   type Message,
 } from '@murphy/shared';
 
-import { ApiError, failureFromErrorResponse } from './errors';
+import { ApiError, failureFromResponse, parseJsonBody } from './errors';
 
 export interface Settings {
   serverUrl: string;
@@ -65,21 +65,6 @@ function conversationPath(id: string): string {
   return `/conversations/${encodeURIComponent(id)}`;
 }
 
-function isJson(response: Response): boolean {
-  const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-  return mediaType === 'application/json';
-}
-
-/** The parsed body, or `undefined` when it is not JSON (content type or syntax). */
-function parseJson(response: Response, text: string): unknown {
-  if (!isJson(response)) return undefined;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
 function validate<T>(schema: Schema<T>, data: unknown): T {
   const result = schema.safeParse(data);
   if (!result.success) throw new ApiError({ kind: 'invalid-response' });
@@ -92,10 +77,23 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
 
   /** Sends the request and returns the parsed JSON body of a success (`undefined` for a 204). */
   async function request(endpoint: Endpoint): Promise<unknown> {
-    const { serverUrl, accessToken } = deps.getSettings();
+    let settings: Settings;
+    try {
+      settings = deps.getSettings();
+    } catch {
+      // Unreadable settings: the server cannot be reached. The original error is dropped too.
+      throw new ApiError({ kind: 'offline' });
+    }
+    const { serverUrl, accessToken } = settings;
     const controller = new AbortController();
     const headers: Record<string, string> = { authorization: `Bearer ${accessToken}` };
-    const init: RequestInit = { method: endpoint.method, headers, signal: controller.signal };
+    const init: RequestInit = {
+      method: endpoint.method,
+      headers,
+      signal: controller.signal,
+      // A redirect could send the access code or the data to another server: it fails as `offline`.
+      redirect: 'error',
+    };
     if (endpoint.body !== undefined) {
       headers['content-type'] = 'application/json';
       init.body = JSON.stringify(endpoint.body);
@@ -111,7 +109,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       response = await deps.fetch(serverUrl + endpoint.path, init);
       text = await response.text();
     } catch {
-      // Network failure or timeout. The original error is dropped on purpose: no detail leaks.
+      // Network failure, refused redirect or timeout. The original error is dropped: no detail leaks.
       throw new ApiError({ kind: 'offline' });
     } finally {
       timers.clearTimeout(timer);
@@ -119,14 +117,14 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
 
     if (response.status !== endpoint.status) {
       throw new ApiError(
-        failureFromErrorResponse(response.status, parseJson(response, text), {
+        failureFromResponse(response, text, {
           conversationRoute: endpoint.conversationRoute,
           secret: accessToken,
         }),
       );
     }
     if (response.status === 204) return undefined;
-    const data = parseJson(response, text);
+    const data = parseJsonBody(response, text);
     if (data === undefined) throw new ApiError({ kind: 'invalid-response' });
     return data;
   }
