@@ -1,0 +1,15 @@
+# Serveur coupé : l'adresse pointe vers un port où rien n'écoute, et le bandeau
+# « Murphy fait dodo » s'affiche.
+appId: dev.murphy.app
+name: Serveur injoignable
+env:
+  SERVER_URL: http://10.0.2.2:2
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible: Murphy fait dodo
+    timeout: 20000
+- assertVisible: Impossible de joindre le serveur\.
+- takeScreenshot: hors-ligne

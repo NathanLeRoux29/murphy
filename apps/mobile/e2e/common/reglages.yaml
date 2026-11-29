@@ -1,0 +1,16 @@
+# Sous-parcours : ouvre l'appli neuve sur les Réglages et y saisit l'adresse du serveur et le code
+# d'accès. N'enregistre pas : chaque parcours décide de la suite.
+# SERVER_URL et ACCESS_CODE viennent du parcours appelant (par défaut : le serveur de bout en bout,
+# `pnpm --filter @murphy/server e2e:serve`, vu depuis l'émulateur).
+appId: dev.murphy.app
+---
+- clearState
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 30000
+- tapOn: Adresse du serveur
+- inputText: ${SERVER_URL}
+- tapOn: Code d'accès
+- inputText: ${ACCESS_CODE}

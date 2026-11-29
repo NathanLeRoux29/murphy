@@ -1,0 +1,55 @@
+# Création, renommage et suppression d'une conversation, depuis le menu de côté.
+appId: dev.murphy.app
+name: Création, renommage et suppression d'une conversation
+env:
+  SERVER_URL: http://10.0.2.2:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+# Création : le premier message crée la conversation, que le faux modèle titre.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Conversation a renommer
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: '.*Ceci est une réponse de test.*'
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Sujet : Conversation a renommer'
+    timeout: 20000
+
+# Renommage, par l'appui long sur la conversation dans le menu (sous « Nouvelle discussion » :
+# le titre de l'en-tête, derrière le menu, porte le même texte).
+- tapOn: Ouvrir le menu
+- longPressOn:
+    text: 'Sujet : Conversation a renommer'
+    below:
+      id: drawer-new-conversation
+- tapOn: Renommer
+- eraseText: 60
+- inputText: Titre renomme
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      text: Titre renomme
+      below:
+        id: drawer-new-conversation
+    timeout: 15000
+- takeScreenshot: conversation-renommee
+
+# Suppression, après confirmation : retour à « Nouvelle discussion ».
+- longPressOn:
+    text: Titre renomme
+    below:
+      id: drawer-new-conversation
+- tapOn: Supprimer
+- assertVisible: 'Supprimer « Titre renomme » \? Cette discussion sera effacée\.'
+- tapOn: Supprimer
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 15000
+- tapOn: Ouvrir le menu
+- assertNotVisible: Titre renomme

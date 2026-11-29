@@ -1,0 +1,20 @@
+# Premier lancement : les Réglages, le test de connexion, puis l'enregistrement.
+appId: dev.murphy.app
+name: Réglages et test de connexion
+env:
+  SERVER_URL: http://10.0.2.2:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- runFlow: common/reglages.yaml
+- tapOn: Tester la connexion
+- extendedWaitUntil:
+    visible: Murphy est en ligne · modèle faux-modele
+    timeout: 15000
+- takeScreenshot: reglages
+- tapOn: Enregistrer
+# L'appli s'ouvre sur « Nouvelle discussion », ou sur la conversation la plus récente si d'autres
+# parcours en ont déjà créé.
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
