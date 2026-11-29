@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { createApiClient } from '../api/client';
-import { ApiError } from '../api/errors';
+import { ApiError, failureMessage } from '../api/errors';
 import { fetch } from '../api/fetch';
 import { useSettingsStore } from '../settings/store';
 import { validateSettings } from '../settings/validation';
@@ -12,8 +12,6 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../them
 
 type Result = { ok: boolean; message: string } | null;
 
-// Same wording as the API client, from its single source.
-const OFFLINE_MESSAGE = new ApiError({ kind: 'offline' }).message;
 const SAVE_FAILED_MESSAGE = "Impossible d'enregistrer les réglages sur ce téléphone.";
 
 export default function SettingsScreen() {
@@ -61,7 +59,8 @@ export default function SettingsScreen() {
       result = { ok: true, message: `Murphy est en ligne · modèle ${health.model}` };
     } catch (error) {
       // ApiError carries no request detail; anything else is reported as unreachable.
-      result = { ok: false, message: error instanceof ApiError ? error.message : OFFLINE_MESSAGE };
+      const failure = error instanceof ApiError ? error.failure : { kind: 'offline' as const };
+      result = { ok: false, message: failureMessage(failure) };
     }
     if (attempt.current === current) {
       setTestResult(result);
