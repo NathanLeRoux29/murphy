@@ -75,6 +75,17 @@ describe('stockage des réglages', () => {
     expect(loadSettings()).toEqual({ serverUrl: URL, accessToken: TOKEN });
   });
 
+  it.each([undefined, {}])(
+    'considère les réglages absents si le stockage rend autre chose que du texte (%p)',
+    (value) => {
+      native.getValueWithKeySync
+        .mockImplementationOnce(() => value as never)
+        .mockImplementationOnce(() => value as never);
+
+      expect(loadSettings()).toBeNull();
+    },
+  );
+
   it('considère les réglages absents si le stockage chiffré est illisible', () => {
     secureStoreData.set(SERVER_URL_KEY, URL);
     secureStoreData.set(ACCESS_TOKEN_KEY, TOKEN);

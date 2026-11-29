@@ -34,3 +34,17 @@ export function resetSecureStore(): void {
   secureStoreData.clear();
   for (const fn of Object.values(nativeSecureStoreMock.default)) fn.mockClear();
 }
+
+/** Valid settings, with obviously fake values. */
+export const TEST_SETTINGS = Object.freeze({
+  serverUrl: 'http://192.168.1.10:3000',
+  accessToken: 'code-de-test-factice-0123456789',
+});
+
+/** Stores settings as the Settings screen would. */
+export function seedSettings(
+  settings: { serverUrl: string; accessToken: string } = TEST_SETTINGS,
+): void {
+  secureStoreData.set('murphy.serverUrl', settings.serverUrl);
+  secureStoreData.set('murphy.accessToken', settings.accessToken);
+}

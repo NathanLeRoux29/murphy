@@ -15,7 +15,7 @@ describe('validateServerUrl', () => {
     ['https://murphy.example.test/api/', 'https://murphy.example.test/api'],
     ['https://murphy.example.test/api//', 'https://murphy.example.test/api'],
     ['HTTP://Murphy.Example.Test:3000', 'http://murphy.example.test:3000'],
-    ['http://[fd7a:115c:a1e0::1]:3000', 'http://[fd7a:115c:a1e0::1]:3000'],
+    ['http://[2001:db8::1]:3000', 'http://[2001:db8::1]:3000'],
   ])('accepte %j et le normalise en %j', (raw, expected) => {
     expect(validateServerUrl(raw)).toEqual({ ok: true, value: expected });
   });
@@ -44,7 +44,7 @@ describe('validateServerUrl', () => {
     },
   );
 
-  it.each(['http://exa mple.test', 'http://192.168.1.10:99999', 'http://[fd7a::1'])(
+  it.each(['http://exa mple.test', 'http://192.168.1.10:99999', 'http://[2001:db8::1'])(
     'refuse une adresse mal formée (%j)',
     (raw) => {
       expect(validateServerUrl(raw)).toEqual({

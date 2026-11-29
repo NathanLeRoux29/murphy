@@ -5,6 +5,14 @@ import { renderRouter, screen } from 'expo-router/testing-library';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
 
+import { useSettingsStore } from '../src/settings/store';
+import { resetSecureStore, seedSettings } from './secureStore';
+
+jest.mock(
+  'expo-secure-store/build/ExpoSecureStore',
+  () => jest.requireActual<typeof import('./secureStore')>('./secureStore').nativeSecureStoreMock,
+);
+
 jest.mock('expo-font', () => ({
   ...jest.requireActual<object>('expo-font'),
   useFonts: jest.fn(() => [true, null]),
@@ -18,6 +26,13 @@ jest.mock('expo-system-ui', () => ({
 }));
 
 describe('layout racine, quand les appels de démarrage échouent', () => {
+  beforeEach(() => {
+    // Réglages complets : l'appli s'ouvre sur l'accueil, pas sur les Réglages.
+    resetSecureStore();
+    seedSettings();
+    useSettingsStore.setState({ settings: undefined });
+  });
+
   const unhandled: unknown[] = [];
   const recordUnhandled = (reason: unknown): void => {
     unhandled.push(reason);

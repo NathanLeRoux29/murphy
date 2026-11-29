@@ -7,7 +7,14 @@ import { useState } from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { fontMap } from '../src/fonts';
+import { useSettingsStore } from '../src/settings/store';
 import { colors, fontFamily } from '../src/theme';
+import { resetSecureStore, seedSettings } from './secureStore';
+
+jest.mock(
+  'expo-secure-store/build/ExpoSecureStore',
+  () => jest.requireActual<typeof import('./secureStore')>('./secureStore').nativeSecureStoreMock,
+);
 
 jest.mock('expo-font', () => ({
   ...jest.requireActual<object>('expo-font'),
@@ -57,6 +64,13 @@ function isEmptyTree(tree: unknown): boolean {
 }
 
 describe('layout racine', () => {
+  beforeEach(() => {
+    // Réglages complets : l'appli s'ouvre sur l'accueil, pas sur les Réglages.
+    resetSecureStore();
+    seedSettings();
+    useSettingsStore.setState({ settings: undefined });
+  });
+
   beforeEach(() => {
     mockedUseFonts.mockReset();
     jest.mocked(SplashScreen.hide).mockClear();

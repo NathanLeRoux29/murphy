@@ -11,8 +11,9 @@ export const ACCESS_TOKEN_KEY = 'murphy.accessToken';
  * synchronous (two short values) so that the first screen is chosen without a loading state.
  */
 export function loadSettings(): Settings | null {
-  let serverUrl: string | null;
-  let accessToken: string | null;
+  // Typed as `unknown`: anything but a string (`null` when missing) counts as missing.
+  let serverUrl: unknown;
+  let accessToken: unknown;
   try {
     serverUrl = SecureStore.getItem(SERVER_URL_KEY);
     accessToken = SecureStore.getItem(ACCESS_TOKEN_KEY);
@@ -20,7 +21,7 @@ export function loadSettings(): Settings | null {
     // The original error is dropped: nothing about the stored values leaks.
     return null;
   }
-  if (serverUrl === null || accessToken === null) return null;
+  if (typeof serverUrl !== 'string' || typeof accessToken !== 'string') return null;
   const url = validateServerUrl(serverUrl);
   const token = validateAccessToken(accessToken);
   if (!url.ok || !token.ok) return null;

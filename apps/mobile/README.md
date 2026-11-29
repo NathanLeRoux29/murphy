@@ -20,6 +20,15 @@ L'appli est toujours sombre. Les couleurs (spec §3.2), les rayons, l'échelle d
 
 La police Plus Jakarta Sans (graisses 400 à 800, `src/fonts.ts`) est chargée par le layout racine, qui garde l'écran de démarrage tant qu'elle n'est pas prête. Chaque graisse a son propre nom de police (`fontFamily.bold`…) : ne pas ajouter de `fontWeight`, qu'Android appliquerait en plus. La barre de navigation d'Android n'est pas colorée : le SDK 58 affiche l'appli bord à bord.
 
+## Réglages
+
+L'écran Réglages (`src/app/settings.tsx`) demande l'adresse du serveur et le code d'accès. Au premier lancement, ou si les réglages enregistrés sont incomplets, l'appli s'ouvre dessus ; après un enregistrement réussi, elle revient à l'accueil.
+
+- **Stockage.** Les deux valeurs sont gardées dans le stockage chiffré du téléphone (`expo-secure-store`), sous les clés `murphy.serverUrl` et `murphy.accessToken` (`src/settings/storage.ts`). Le greffon `expo-secure-store` les exclut des sauvegardes Android. `src/settings/store.ts` les garde en mémoire pour les écrans.
+- **Adresse.** Une URL `http` ou `https`, sans identifiants ni paramètres (`?`, `#`) ; les `/` finaux sont retirés. Exemple : `http://192.168.1.10:3000`.
+- **Code d'accès.** Les règles sont celles du serveur, partagées par `@murphy/shared` (`accessTokenProblem`) : au moins 16 caractères ASCII imprimables, sans espace, ne commençant pas par `remplace-moi`. Une fois enregistré, le code n'est plus jamais affiché : l'écran montre « •••• enregistré » et un bouton « Modifier » qui ouvre un champ vide.
+- **Tester la connexion.** Appelle `/health` avec les valeurs saisies, sans les enregistrer, et affiche « Murphy est en ligne · modèle … », « Code d'accès incorrect. », « Murphy fait dodo : impossible de joindre le serveur. » ou le message de validation.
+
 ## Versions des dépendances
 
 Les dépendances Expo et React Native s'installent avec `npx expo install <paquet>`, qui choisit la version attendue par le SDK et par Expo Go. Elles ne changent qu'au passage à un nouveau SDK, avec `npx expo install --fix` ; Dependabot les ignore. `npx expo install --check` vérifie qu'elles sont à jour.
