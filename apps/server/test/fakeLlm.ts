@@ -6,11 +6,11 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import type { AddressInfo } from 'node:net';
 
 type StreamScenario =
   | { kind: 'stream'; chunks: string[]; chunkDelayMs?: number; firstChunkDelayMs?: number }
-  | { kind: 'reasoning'; reasoning: string[]; chunks: string[] }
+  | { kind: 'reasoning'; reasoning: string[]; chunks: string[]; chunkDelayMs?: number }
   | { kind: 'stall'; chunks: string[] }
   | { kind: 'cut'; chunks: string[] }
   | { kind: 'truncated'; chunks: string[] }
@@ -24,6 +24,8 @@ type JsonScenario =
   | { kind: 'error'; status: number; body?: unknown };
 
 interface RecordedRequest {
+  method: string | undefined;
+  url: string | undefined;
   headers: IncomingHttpHeaders;
   body: unknown;
   stream: boolean;
@@ -41,8 +43,17 @@ export interface FakeLlm {
 const MODEL = 'fake-model';
 const DEFAULT_ERROR_BODY = { error: { message: 'fake error', type: 'server_error' } };
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves after `ms`, or early (clearing its timer) when the response closes. */
+function delay(ms: number, res: ServerResponse): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      res.off('close', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    res.once('close', done);
+  });
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -101,6 +112,8 @@ function completion(message: Record<string, unknown>, finishReason: string) {
   };
 }
 
+const selfDestroyed = new WeakSet<ServerResponse>();
+
 async function playStream(res: ServerResponse, scenario: StreamScenario): Promise<void> {
   if (scenario.kind === 'hang') return;
   if (scenario.kind === 'error') {
@@ -113,24 +126,23 @@ async function playStream(res: ServerResponse, scenario: StreamScenario): Promis
     'cache-control': 'no-cache',
     connection: 'keep-alive',
   });
+  res.flushHeaders();
   const id = `chatcmpl-${randomUUID()}`;
-  let first = true;
-  const write = (delta: ChunkDelta): void => {
-    res.write(chunkLine(id, first ? { role: 'assistant', ...delta } : delta, null));
-    first = false;
-  };
 
+  const deltas: ChunkDelta[] = [];
   if (scenario.kind === 'reasoning') {
-    for (const reasoning of scenario.reasoning) write({ reasoning_content: reasoning });
+    for (const reasoning of scenario.reasoning) deltas.push({ reasoning_content: reasoning });
   }
+  for (const content of scenario.chunks) deltas.push({ content });
 
-  const chunkDelayMs = scenario.kind === 'stream' ? (scenario.chunkDelayMs ?? 0) : 0;
+  const chunkDelayMs =
+    scenario.kind === 'stream' || scenario.kind === 'reasoning' ? (scenario.chunkDelayMs ?? 0) : 0;
   const firstChunkDelayMs = scenario.kind === 'stream' ? (scenario.firstChunkDelayMs ?? 0) : 0;
-  for (const [index, content] of scenario.chunks.entries()) {
+  for (const [index, delta] of deltas.entries()) {
     const wait = index === 0 ? firstChunkDelayMs : chunkDelayMs;
-    if (wait > 0) await delay(wait);
+    if (wait > 0) await delay(wait, res);
     if (res.destroyed) return;
-    write({ content });
+    res.write(chunkLine(id, index === 0 ? { role: 'assistant', ...delta } : delta, null));
   }
 
   switch (scenario.kind) {
@@ -138,7 +150,10 @@ async function playStream(res: ServerResponse, scenario: StreamScenario): Promis
       return;
     case 'cut':
       // Let the buffered chunks reach the client before dropping the connection.
-      res.write('', () => res.destroy());
+      res.write('', () => {
+        selfDestroyed.add(res);
+        res.destroy();
+      });
       return;
     case 'truncated':
       res.end();
@@ -186,20 +201,41 @@ export async function startFakeLlm(): Promise<FakeLlm> {
   const streamQueue: StreamScenario[] = [];
   const jsonQueue: JsonScenario[] = [];
   const requests: RecordedRequest[] = [];
-  const sockets = new Set<Socket>();
+  const openResponses = new Set<ServerResponse>();
   let closing: Promise<void> | undefined;
 
   const server: Server = createServer((req, res) => {
     void (async () => {
-      const body = parseJson(await readBody(req));
+      let raw: string;
+      try {
+        raw = await readBody(req);
+      } catch {
+        return;
+      }
+      const body = parseJson(raw);
       const stream =
         typeof body === 'object' && body !== null && (body as { stream?: unknown }).stream === true;
-      const record: RecordedRequest = { headers: req.headers, body, stream, aborted: false };
+      const record: RecordedRequest = {
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        body,
+        stream,
+        aborted: false,
+      };
       requests.push(record);
+      openResponses.add(res);
       // Not `req.on('close')`: it fires as soon as the body has been read.
       res.on('close', () => {
-        if (!res.writableFinished) record.aborted = true;
+        openResponses.delete(res);
+        if (!res.writableFinished && !selfDestroyed.has(res)) record.aborted = true;
       });
+
+      const path = (req.url ?? '').split('?')[0] ?? '';
+      if (req.method !== 'POST' || !path.endsWith('/chat/completions')) {
+        sendJson(res, 404, { error: { message: 'not found', type: 'invalid_request_error' } });
+        return;
+      }
 
       if (stream) {
         await playStream(res, streamQueue.shift() ?? { kind: 'stream', chunks: ['ok'] });
@@ -207,10 +243,6 @@ export async function startFakeLlm(): Promise<FakeLlm> {
         playJson(res, jsonQueue.shift() ?? { kind: 'json', content: 'ok' });
       }
     })();
-  });
-  server.on('connection', (socket) => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
   });
 
   await new Promise<void>((resolve) => {
@@ -233,7 +265,8 @@ export async function startFakeLlm(): Promise<FakeLlm> {
           if (error) reject(error);
           else resolve();
         });
-        for (const socket of sockets) socket.destroy();
+        for (const res of openResponses) selfDestroyed.add(res);
+        server.closeAllConnections();
       });
       return closing;
     },

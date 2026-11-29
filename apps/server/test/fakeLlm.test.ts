@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closedPortUrl, startFakeLlm, type FakeLlm } from './fakeLlm.js';
 
@@ -296,6 +297,192 @@ describe('startFakeLlm', () => {
     stalled.catch(() => undefined);
     await waitForRequests(2);
     await expect(fake.close()).resolves.toBeUndefined();
+  });
+});
+
+describe('fake behaviour details', () => {
+  const pendingTick = (): Promise<string> =>
+    new Promise((resolve) => {
+      setImmediate(() => {
+        resolve('pending');
+      });
+    });
+
+  it('serves a stream request first without taking the json scenario', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['flux'] });
+    fake.enqueueJson({ kind: 'json', content: 'complet' });
+    const events = parseSse(await (await post(streamBody)).text());
+    expect((events[0] as Chunk).choices[0]?.delta.content).toBe('flux');
+    const json = (await (await post(jsonBody)).json()) as {
+      choices: { message: { content: string } }[];
+    };
+    expect(json.choices[0]?.message.content).toBe('complet');
+  });
+
+  it('chunkDelayMs holds back the next chunk', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['a', 'b'], chunkDelayMs: 20 });
+    const reader = bodyReader(await post(streamBody));
+    const first = new TextDecoder().decode((await reader.read()).value);
+    expect(first).toContain('"content":"a"');
+    expect(first).not.toContain('"content":"b"');
+    await reader.cancel();
+  });
+
+  it('firstChunkDelayMs: headers arrive while the first read is pending', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['a'], firstChunkDelayMs: 20 });
+    const res = await post(streamBody);
+    expect(res.status).toBe(200);
+    const read = bodyReader(res).read();
+    expect(await Promise.race([read.then(() => 'data'), pendingTick()])).toBe('pending');
+    expect(new TextDecoder().decode((await read).value)).toContain('"content":"a"');
+  });
+
+  it('reasoning with chunkDelayMs delivers chunks in separate reads', async () => {
+    fake.enqueueStream({
+      kind: 'reasoning',
+      reasoning: ['r1', 'r2'],
+      chunks: ['t'],
+      chunkDelayMs: 5,
+    });
+    const reader = bodyReader(await post(streamBody));
+    const decoder = new TextDecoder();
+    const reads: string[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      reads.push(decoder.decode(value));
+    }
+    expect(reads[0]).toContain('"reasoning_content":"r1"');
+    expect(reads[0]).not.toContain('r2');
+    expect(reads.findIndex((r) => r.includes('"reasoning_content":"r2"'))).toBeGreaterThan(0);
+    expect(reads.findIndex((r) => r.includes('"content":"t"'))).toBeGreaterThan(1);
+  });
+
+  it('stall with no chunks still answers 200, unlike hang', async () => {
+    fake.enqueueStream({ kind: 'stall', chunks: [] });
+    const controller = new AbortController();
+    const res = await post(streamBody, { signal: controller.signal });
+    expect(res.status).toBe(200);
+    controller.abort();
+  });
+
+  it('close() clears the delay timer of a long firstChunkDelayMs', async () => {
+    const delayMs = 600_000;
+    const created: unknown[] = [];
+    const cleared: unknown[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn: () => void, ms?: number) => {
+      const handle = realSetTimeout(fn, ms);
+      if (ms === delayMs) created.push(handle);
+      return handle;
+    });
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle?: NodeJS.Timeout) => {
+      cleared.push(handle);
+      realClearTimeout(handle);
+    }) as typeof clearTimeout);
+    try {
+      fake.enqueueStream({ kind: 'stream', chunks: ['a'], firstChunkDelayMs: delayMs });
+      const res = await post(streamBody);
+      bodyReader(res)
+        .read()
+        .catch(() => undefined);
+      expect(created).toHaveLength(1);
+      await fake.close();
+      await vi.waitFor(() => {
+        expect(cleared).toContain(created[0]);
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('an upload aborted mid-body does not crash and is not served', async () => {
+    const { port } = new URL(fake.baseUrl);
+    const socket = connect(Number(port), '127.0.0.1');
+    await new Promise<void>((resolve) => {
+      socket.once('connect', resolve);
+    });
+    socket.write(
+      'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{"stream":',
+    );
+    socket.destroy();
+    // A later request is still served normally.
+    const res = await post(jsonBody);
+    expect(res.status).toBe(200);
+  });
+
+  it('cut leaves aborted false', async () => {
+    fake.enqueueStream({ kind: 'cut', chunks: ['a'] });
+    const res = await post(streamBody);
+    await res.text().catch(() => undefined);
+    // Wait for the server side to see the connection close.
+    await vi.waitFor(() => {
+      expect(fake.requests).toHaveLength(1);
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.requests[0]?.aborted).toBe(false);
+  });
+
+  it('close() on a pending hang leaves aborted false, a client abort sets it', async () => {
+    fake.enqueueStream({ kind: 'hang' }, { kind: 'hang' });
+    const controller = new AbortController();
+    const first = post(streamBody, { signal: controller.signal });
+    first.catch(() => undefined);
+    const second = post(streamBody);
+    second.catch(() => undefined);
+    await waitForRequests(2);
+    controller.abort();
+    await waitForAborted(0);
+    await fake.close();
+    await expect(second).rejects.toThrow();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.requests.map((r) => r.aborted)).toEqual([true, false]);
+  });
+
+  it('answers 404 on unknown routes without consuming scenarios', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['flux'] });
+    fake.enqueueJson({ kind: 'json', content: 'complet' });
+    const get = await fetch(`${fake.baseUrl}/nope`);
+    expect(get.status).toBe(404);
+    expect(await get.json()).toHaveProperty('error');
+    const other = await fetch(`${fake.baseUrl}/other`, {
+      method: 'POST',
+      body: JSON.stringify(streamBody),
+    });
+    expect(other.status).toBe(404);
+    const wrongMethod = await fetch(`${fake.baseUrl}/chat/completions`);
+    expect(wrongMethod.status).toBe(404);
+    expect(fake.requests).toHaveLength(3);
+    const events = parseSse(await (await post(streamBody)).text());
+    expect((events[0] as Chunk).choices[0]?.delta.content).toBe('flux');
+    const json = (await (await post(jsonBody)).json()) as {
+      choices: { message: { content: string } }[];
+    };
+    expect(json.choices[0]?.message.content).toBe('complet');
+  });
+
+  it('records method and url', async () => {
+    await post(jsonBody);
+    await fetch(`${fake.baseUrl}/nope`);
+    expect(fake.requests.map((r) => [r.method, r.url])).toEqual([
+      ['POST', '/v1/chat/completions'],
+      ['GET', '/v1/nope'],
+    ]);
+  });
+
+  it('uses the default error body in the json queue', async () => {
+    fake.enqueueJson({ kind: 'error', status: 500 });
+    const res = await post(jsonBody);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: { message: 'fake error', type: 'server_error' } });
+  });
+
+  it('treats stream: "true" as a non-stream request', async () => {
+    fake.enqueueJson({ kind: 'json', content: 'complet' });
+    const res = await post({ ...jsonBody, stream: 'true' });
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(fake.requests[0]?.stream).toBe(false);
   });
 });
 
