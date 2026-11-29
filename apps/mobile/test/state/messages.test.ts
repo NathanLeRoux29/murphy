@@ -258,6 +258,44 @@ describe('envoi d’un message', () => {
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Bien sûr !', 'streaming']);
   });
 
+  it('un delta toutes les 20 ms : le texte grandit environ toutes les 50 ms, pas à chaque delta', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start);
+    await waitFor(() => {
+      expect(harness.store.getState().messages[keyOfLast(harness.store)]?.id).toBe(ASSISTANT_ID);
+    });
+    const lastText = () => shown(harness.store).at(-1)?.[1] ?? '';
+    /** The times (ms) at which the text changed, and the text at each of them. */
+    const changes: [number, string][] = [];
+    let previous = lastText();
+
+    // Pendant 200 ms, un delta toutes les 20 ms ; l'horloge avance de 10 ms en 10 ms.
+    for (let time = 0; time < 200; time += 10) {
+      if (time % 20 === 0) {
+        stream.push(delta(`${String(time)};`));
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+      }
+      harness.timers.advance(10);
+      const text = lastText();
+      if (text !== previous) changes.push([time + 10, text]);
+      previous = text;
+    }
+
+    // Le premier regroupement part du premier delta (0 ms) et se vide à 50 ms ; chacun des
+    // suivants part du premier delta qui suit le vidage précédent.
+    expect(changes).toEqual([
+      [50, '0;20;40;'],
+      [110, '0;20;40;60;80;100;'],
+      [170, '0;20;40;60;80;100;120;140;160;'],
+    ]);
+    const gaps = changes.slice(1).map(([time], index) => time - (changes[index]?.[0] ?? 0));
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(50);
+  });
+
   it('regroupe les deltas : rien ne change avant la fin de l’intervalle', async () => {
     const harness = setup();
     await openConversation(harness);
@@ -624,6 +662,69 @@ describe('changement de conversation', () => {
     expect(state.title).toBeNull();
   });
 
+  it('rouvrir la même conversation pendant une réponse ne l’interrompt pas', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, delta('Bien '));
+    await waitFor(() => {
+      expect(harness.store.getState().messages[keyOfLast(harness.store)]?.id).toBe(ASSISTANT_ID);
+    });
+
+    await openConversation(harness);
+
+    expect(stream.aborted()).toBe(false);
+    expect(harness.store.getState().replying).toBe(true);
+    expect(harness.store.getState().keys).toHaveLength(history.length + 2);
+    stream.push(delta('sûr !'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Bien sûr !', 'complete']);
+  });
+
+  it('rouvrir une conversation qui n’a pas pu se charger repart de zéro : l’ancienne erreur disparaît', async () => {
+    let offline = true;
+    const harness = setup(() =>
+      offline ? Promise.reject(new TypeError('Network request failed')) : undefined,
+    );
+    await openConversation(harness);
+    expect(harness.store.getState().error).not.toBeNull();
+    offline = false;
+
+    const reopen = harness.store.getState().open(CONVERSATION_ID);
+
+    expect(harness.store.getState().error).toBeNull();
+    await reopen;
+    expect(harness.store.getState().loaded).toBe(true);
+  });
+
+  it('rouvrir la même conversation hors réponse relit ses messages sans les vider', async () => {
+    let answerReload: (response: Response) => void = () => undefined;
+    let reads = 0;
+    const harness = setup((request) => {
+      if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+      reads += 1;
+      if (reads === 1) return json({ messages: history });
+      return new Promise<Response>((resolve) => {
+        answerReload = resolve;
+      });
+    });
+    await openConversation(harness);
+
+    const reopen = harness.store.getState().open(CONVERSATION_ID);
+
+    // Rien ne clignote : les messages restent affichés pendant la relecture.
+    expect(harness.store.getState().keys).toEqual(history.map((m) => m.id));
+    expect(harness.store.getState().loaded).toBe(true);
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+    answerReload(json({ messages: [...history, message('user', 'Ajouté ailleurs')] }));
+    await reopen;
+    expect(harness.store.getState().keys).toHaveLength(history.length + 1);
+  });
+
   it('n’oublie aucune minuterie quand on quitte une réponse en cours d’écriture', async () => {
     const harness = setup();
     await openConversation(harness);
@@ -724,6 +825,81 @@ describe('changement de conversation', () => {
     await reload;
 
     expect(harness.store.getState().keys).toHaveLength(history.length + 2);
+  });
+
+  it('une relecture tardive après une coupure n’efface pas l’échange suivant', async () => {
+    let releaseReload: () => void = () => undefined;
+    let reads = 0;
+    const harness = setup((request) => {
+      if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+      reads += 1;
+      if (reads === 1) return json({ messages: history });
+      // La relecture lancée par la coupure reste en attente : sa réponse date d'avant le second envoi.
+      return new Promise<Response>((resolve) => {
+        releaseReload = () => {
+          resolve(json({ messages: history }));
+        };
+      });
+    });
+    await openConversation(harness);
+    const cut = await sendAndConnect(harness, 'Premier');
+    cut.push(start, delta('Un'));
+    cut.close();
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+    expect(harness.store.getState().replying).toBe(false);
+
+    const second = await sendAndConnect(harness, 'Second');
+    second.push(start, delta('Deux.'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    releaseReload();
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+
+    expect(shown(harness.store).slice(-2)).toEqual([
+      ['user', 'Second', 'complete'],
+      ['assistant', 'Deux.', 'complete'],
+    ]);
+    expect(harness.store.getState().error).toBeNull();
+  });
+
+  it('l’échec d’une relecture tardive n’affiche pas d’erreur après l’échange suivant', async () => {
+    let releaseReload: () => void = () => undefined;
+    let reads = 0;
+    const harness = setup((request) => {
+      if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+      reads += 1;
+      if (reads === 1) return json({ messages: history });
+      return new Promise<Response>((_resolve, reject) => {
+        releaseReload = () => {
+          reject(new TypeError('Network request failed'));
+        };
+      });
+    });
+    await openConversation(harness);
+    const cut = await sendAndConnect(harness, 'Premier');
+    cut.push(start, delta('Un'));
+    cut.close();
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+
+    const second = await sendAndConnect(harness, 'Second');
+    second.push(start, delta('Deux.'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    releaseReload();
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+
+    expect(harness.store.getState().error).toBeNull();
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Deux.', 'complete']);
   });
 
   it('une relecture qui échoue garde les messages affichés et montre l’erreur', async () => {

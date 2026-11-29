@@ -45,7 +45,10 @@ interface MessagesState {
   error: string | null;
   /** Set on `unauthorized` or `not_found`; the screen navigates, then calls `clearRedirect`. */
   redirect: ChatRedirect | null;
-  /** Opens a conversation: stops the reply in progress, then reads its messages and title. */
+  /**
+   * Opens a conversation: stops the reply in progress, then reads its messages and title. The
+   * conversation already open is kept as is, its reply included, and only read again.
+   */
   open(conversationId: string): Promise<void>;
   /** Reads the messages of the open conversation again. */
   reload(): Promise<void>;
@@ -94,6 +97,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   let localCount = 0;
   /** The stream of the reply in progress, until `done` or its end. */
   let active: StreamControl | null = null;
+  /**
+   * Bumped by each send (and by each retry, task 12b): a read started before it describes an
+   * older conversation, so its answer and its error are both ignored.
+   */
+  let sends = 0;
 
   return create<MessagesState>()((set, get) => {
     function patch(key: string, change: Partial<ChatMessage>): void {
@@ -120,13 +128,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const id = get().conversationId;
       if (id === null) return;
       const readGeneration = generation;
+      const readSends = sends;
+      const outdated = () => readGeneration !== generation || readSends !== sends;
       try {
         const [messages, conversations] = await Promise.all([
           deps.api.listMessages(id),
           withTitle ? deps.api.listConversations() : undefined,
         ]);
-        // Another conversation opened, or a reply started: the answer is out of date.
-        if (readGeneration !== generation || get().replying) return;
+        // Another conversation opened, or a message was sent: the answer is out of date.
+        if (outdated()) return;
         set({
           keys: messages.map((message) => message.id),
           messages: Object.fromEntries(messages.map((m) => [m.id, fromServer(m)])),
@@ -137,7 +147,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           }),
         });
       } catch (error) {
-        if (readGeneration === generation) fail(failureOf(error));
+        if (!outdated()) fail(failureOf(error));
       }
     }
 
@@ -152,6 +162,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       redirect: null,
 
       open(conversationId) {
+        const state = get();
+        if (conversationId === state.conversationId && state.loaded) {
+          // The conversation on screen, opened again (back from Réglages): nothing is reset and
+          // a reply in progress goes on. Outside a reply, its messages are read again.
+          return state.replying ? Promise.resolve() : read(true);
+        }
         generation += 1;
         const previous = active;
         active = null;
@@ -179,6 +195,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         if (conversationId === null || !loaded || replying || !parsed.success) return false;
         const text = parsed.data.content;
         const sendGeneration = generation;
+        sends += 1;
         localCount += 1;
         const userKey = `local-user-${String(localCount)}`;
         const replyKey = `local-reply-${String(localCount)}`;
