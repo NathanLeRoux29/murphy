@@ -22,6 +22,10 @@ export default defineConfig([
     },
   },
   {
+    files: ['apps/server/src/**'],
+    rules: { 'no-console': 'error' },
+  },
+  {
     files: ['**/*.{js,mjs,cjs}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
