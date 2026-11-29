@@ -1,0 +1,760 @@
+# Serveur Murphy
+
+Le serveur fait le lien entre l'appli et le modèle d'IA. Il reçoit les messages de l'appli, les envoie au modèle, renvoie la réponse au fur et à mesure (en _streaming_) et enregistre les conversations dans un fichier SQLite. Il est protégé par un code d'accès.
+
+Ce guide explique comment l'installer, le configurer, le lancer (directement ou avec Docker), l'utiliser avec `curl` et le dépanner.
+
+## Sommaire
+
+- [Prérequis](#prérequis)
+- [Configuration](#configuration)
+- [Commandes](#commandes)
+- [Vérifier le modèle avec `pnpm smoke`](#vérifier-le-modèle-avec-pnpm-smoke)
+- [Référence de l'API](#référence-de-lapi)
+- [Événements du flux (SSE)](#événements-du-flux-sse)
+- [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl)
+- [Docker](#docker)
+- [Données et sauvegarde](#données-et-sauvegarde)
+- [Journaux](#journaux)
+- [Arrêt du serveur](#arrêt-du-serveur)
+- [Dépannage](#dépannage)
+- [Accès depuis le téléphone avec Tailscale](#accès-depuis-le-téléphone-avec-tailscale)
+
+## Prérequis
+
+- **Node.js 24**, installé avec [nvm](https://github.com/nvm-sh/nvm). À la racine du dépôt, `nvm use` lit la version dans `.nvmrc`.
+- **pnpm**, fourni par corepack, qui est livré avec Node : `corepack enable` une fois, puis `pnpm install` à la racine du dépôt.
+- **Docker** est facultatif. Il ne sert que pour lancer le serveur dans un conteneur (voir [Docker](#docker)).
+
+```bash
+nvm use
+corepack enable
+pnpm install
+```
+
+## Configuration
+
+Le serveur lit sa configuration dans des variables d'environnement. Le plus simple est de les écrire dans un fichier `.env` dans le dossier `apps/server` :
+
+```bash
+cd apps/server
+cp .env.example .env
+```
+
+Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est jamais committé** : il est ignoré par Git, car il contient la clé du modèle et le code d'accès.
+
+| Variable              | Rôle                                                                                | Règle                                                                                                                                                                                                | Par défaut             |
+| --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `LLM_BASE_URL`        | Adresse de l'API du modèle, compatible OpenAI                                       | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe. | aucune                 |
+| `LLM_API_KEY`         | Clé d'API du modèle                                                                 | Obligatoire, non vide, sans espace                                                                                                                                                                   | aucune                 |
+| `LLM_MODEL`           | Nom du modèle (par exemple `glm-5`)                                                 | Obligatoire, non vide                                                                                                                                                                                | aucune                 |
+| `ACCESS_TOKEN`        | Code d'accès que l'appli (ou `curl`) doit présenter                                 | Obligatoire. Au moins 16 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                              | aucune                 |
+| `PORT`                | Port d'écoute                                                                       | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                    | `3000`                 |
+| `HOST`                | Adresse d'écoute                                                                    | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                           | `0.0.0.0`              |
+| `DB_PATH`             | Chemin du fichier SQLite                                                            | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                       | `./data/murphy.sqlite` |
+| `LLM_IDLE_TIMEOUT_MS` | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée | Entier de 1 à 2147483647                                                                                                                                                                             | `60000` (60 s)         |
+| `LOG_LEVEL`           | Niveau des journaux                                                                 | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                       | `info`                 |
+
+Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
+
+### Choisir un code d'accès
+
+Le code d'accès protège le serveur : sans lui, personne ne peut lire ni envoyer de messages. Il doit faire **au moins 16 caractères ASCII imprimables, sans espace** (lettres sans accent, chiffres et signes comme `-`, `_`, `!`). La valeur d'exemple `remplace-moi` est refusée exprès.
+
+Le plus sûr est de le faire tirer au hasard par Node :
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
+```
+
+La commande affiche un code de 32 caractères (lettres, chiffres, `-` et `_`). Copie-le dans `ACCESS_TOKEN`, puis garde-le pour les Réglages de l'appli. Ne le partage pas et ne le colle jamais dans une issue ou une PR.
+
+## Commandes
+
+Toutes les commandes se lancent depuis `apps/server`. Depuis la racine du dépôt, la forme `pnpm --filter @murphy/server <commande>` fait la même chose.
+
+| Commande           | Ce qu'elle fait                                                                                                                                                                      | Depuis la racine                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| `pnpm dev`         | Lance le serveur depuis les sources et le relance à chaque modification. Lit `.env`, qui doit exister.                                                                               | `pnpm --filter @murphy/server dev`         |
+| `pnpm test`        | Lance les tests du serveur. Ils utilisent un faux modèle local : ils n'appellent jamais le vrai modèle et n'ont pas besoin de `.env`.                                                | `pnpm test` (tous les packages)            |
+| `pnpm perf`        | Mesure le délai que le serveur ajoute avant le premier mot, face au faux modèle. Échoue si la médiane dépasse 50 ms.                                                                 | `pnpm --filter @murphy/server perf`        |
+| `pnpm smoke`       | Teste le **vrai** modèle configuré dans `.env` (voir la section suivante). À lancer à la main seulement.                                                                             | `pnpm smoke`                               |
+| `pnpm build`       | Construit `dist/server.js`, un seul fichier prêt à lancer.                                                                                                                           | `pnpm --filter @murphy/server build`       |
+| `pnpm start`       | Lance le serveur construit (`dist/server.js`). Lit `.env` s'il existe ; sinon, les variables doivent être dans l'environnement. Le dossier `drizzle/` doit rester à côté de `dist/`. | `pnpm --filter @murphy/server start`       |
+| `pnpm db:generate` | Génère une migration SQL dans `drizzle/` après une modification de `src/db/schema.ts`. Sans modification, elle affiche `No schema changes, nothing to migrate`.                      | `pnpm --filter @murphy/server db:generate` |
+
+Deux commandes utiles en plus : `pnpm test:coverage` (tests avec mesure de la couverture) et `pnpm typecheck` (vérification des types). À la racine, `pnpm check` lance toutes les vérifications du dépôt.
+
+Exemple de sortie de `pnpm perf` :
+
+```text
+Délai ajouté avant le premier mot (100 envois) : médiane 2.5 ms, p95 3.4 ms, max 7.4 ms (premier morceau du faux modèle en direct : 0.5 ms).
+```
+
+Pour lancer le serveur en production sans Docker :
+
+```bash
+cd apps/server
+pnpm build
+pnpm start
+```
+
+Au démarrage, le journal affiche une ligne `"msg":"server ready"` avec le port d'écoute.
+
+## Vérifier le modèle avec `pnpm smoke`
+
+`pnpm smoke` vérifie que le serveur peut parler au **vrai** modèle, avec la configuration de `.env`. Il ne démarre pas le serveur : il appelle directement le modèle. Il n'est jamais lancé dans le CI.
+
+Il fait trois essais, l'un après l'autre, chacun avec un délai maximal de 40 s :
+
+1. **Streaming** : il demande « Réponds par le mot : pong » et mesure le délai avant le premier mot et la durée totale. C'est le seul essai qui compte pour le résultat.
+2. **Appels d'outils, sans streaming** (informatif) : il déclare un outil `get_time` et regarde si le modèle l'appelle. Cela prépare l'étape 2. Un « OUI » ne garantit pas que les appels d'outils marchent aussi en streaming.
+3. **Deux messages utilisateur consécutifs** (informatif) : c'est la forme d'une conversation après une réponse en erreur. Il regarde si le modèle l'accepte.
+
+Exemple de compte rendu (ici contre le faux modèle des tests) :
+
+```text
+Test contre le modèle « glm-5 »
+Streaming : OK, premier mot après 38 ms, réponse complète en 49 ms (4 caractères)
+Appels d'outils (informatif) : OUI : Le modèle a appelé l'outil get_time.
+Messages utilisateur consécutifs (informatif) : ACCEPTÉ
+Remarque : ce test vérifie les appels d'outils sans streaming.
+```
+
+Et en cas d'échec :
+
+```text
+Test contre le modèle « glm-5 »
+Streaming : ÉCHEC (erreur HTTP 401)
+Appels d'outils (informatif) : NON : le serveur du modèle a refusé la requête avec outils (HTTP 400) ; les appels d'outils n'y sont probablement pas activés.
+Messages utilisateur consécutifs (informatif) : REFUSÉ (erreur HTTP 401)
+Remarque : ce test vérifie les appels d'outils sans streaming.
+```
+
+Comment lire le compte rendu :
+
+- **Streaming** : `OK` avec les mesures, ou `ÉCHEC` avec la cause : `erreur HTTP <code>` (un 401 signale souvent une mauvaise clé, un 404 une mauvaise URL ou un mauvais nom de modèle), `réseau ou réponse invalide`, `délai dépassé` ou `réponse vide`.
+- **Appels d'outils** : `OUI`, `NON` avec la raison, ou `NON DÉTERMINÉ` quand la requête elle-même a échoué.
+- **Messages consécutifs** : `ACCEPTÉ`, `REFUSÉ` (le modèle a répondu par une erreur HTTP) ou `NON DÉTERMINÉ`.
+- **Code de sortie** : 0 si le streaming fonctionne, 1 sinon (ou si la configuration est invalide).
+
+Le compte rendu n'affiche **ni la clé, ni l'URL, ni le nom d'hôte du modèle** : seul le nom du modèle apparaît. Il peut donc être collé dans une issue ou une PR.
+
+## Référence de l'API
+
+Toutes les réponses sont en JSON, sauf les flux de réponse, qui sont en SSE (voir la section suivante).
+
+### Authentification
+
+Chaque requête, `/health` compris, doit porter l'en-tête :
+
+```text
+Authorization: Bearer <code d'accès>
+```
+
+Le mot `Bearer` peut s'écrire en majuscules ou en minuscules ; il est suivi d'une seule espace. Sans code, ou avec un mauvais code, le serveur répond `401` avec l'en-tête `WWW-Authenticate: Bearer`, sans lire le corps de la requête. Le code est comparé en temps constant : la durée de la comparaison ne révèle rien.
+
+### Limitation de débit
+
+Le serveur accepte **300 requêtes par minute et par adresse IP**, sur toutes les routes. Les requêtes sont comptées **avant** la vérification du code d'accès : les essais avec un mauvais code comptent aussi, ce qui empêche de deviner le code par essais successifs. Au-delà, il répond `429` avec un en-tête `retry-after` (le nombre de secondes à attendre). Les réponses JSON portent les en-têtes `x-ratelimit-limit`, `x-ratelimit-remaining` et `x-ratelimit-reset`.
+
+Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un proxy inverse, toutes les requêtes partageraient la même limite.
+
+### Routes
+
+| Méthode  | Chemin                              | Rôle                                                                                                | Succès                          |
+| -------- | ----------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                               | `200`                           |
+| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`       | `200`                           |
+| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                         | `201`, la conversation          |
+| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                  | `200`, la conversation          |
+| `DELETE` | `/conversations/:id`                | Supprime la conversation et ses messages ; une réponse en cours est abandonnée                      | `204`, sans corps               |
+| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                        | `200`                           |
+| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…" }`. La réponse arrive en flux SSE.                      | `200`, flux `text/event-stream` |
+| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE. | `200`, flux `text/event-stream` |
+
+Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
+
+Un **message** a la forme `{ "id", "conversationId", "role", "content", "status", "createdAt" }` :
+
+- `role` : `user` (l'utilisateur) ou `assistant` (Murphy) ;
+- `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec).
+
+`updatedAt` avance quand un message est ajouté ou mis à jour, et quand la conversation est renommée. Ce n'est pas le cas quand le titre automatique est enregistré.
+
+### Limites des corps
+
+- **Message** : de 1 à 20 000 caractères, après retrait des espaces au début et à la fin. Le texte enregistré est le texte ainsi nettoyé.
+- **Titre** : de 1 à 120 caractères, après le même nettoyage.
+- Les caractères sont comptés en **points de code Unicode** : un emoji simple compte pour 1, même si JavaScript le compte pour 2.
+- Un corps de plus de 1 Mio est refusé (`413`).
+
+### Erreurs
+
+Toutes les erreurs JSON ont la même forme :
+
+```json
+{ "error": { "code": "not_found", "message": "Conversation introuvable." } }
+```
+
+| Statut | `code`            | Message                                                 | Quand                                                                                                                                         |
+| ------ | ----------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                 | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                              |
+| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.` | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                 |
+| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`     | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                              |
+| `400`  | `invalid_request` | `Requête invalide.`                                     | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                    |
+| `413`  | `invalid_request` | `Requête invalide.`                                     | Corps de plus de 1 Mio                                                                                                                        |
+| `415`  | `invalid_request` | `Requête invalide.`                                     | Type de contenu non pris en charge (utiliser `Content-Type: application/json`)                                                                |
+| `401`  | `unauthorized`    | `Code d'accès incorrect.`                               | Code d'accès absent ou incorrect                                                                                                              |
+| `404`  | `not_found`       | `Conversation introuvable.`                             | Aucune conversation avec cet identifiant                                                                                                      |
+| `404`  | `not_found`       | `Route introuvable.`                                    | Chemin inconnu                                                                                                                                |
+| `409`  | `conflict`        | `Une réponse est déjà en cours.`                        | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes. |
+| `409`  | `conflict`        | `Rien à réessayer.`                                     | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                           |
+| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`        | Envoi ou reprise pendant l'arrêt du serveur                                                                                                   |
+| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`           | Plus de 300 requêtes dans la minute depuis la même adresse IP                                                                                 |
+| `500`  | `internal`        | `Erreur interne du serveur.`                            | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
+
+Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
+
+Une erreur détectée **avant** l'ouverture du flux (corps invalide, conversation inconnue, `409`…) est toujours une réponse JSON. Une fois le flux ouvert, les problèmes arrivent sous forme d'événement `error`.
+
+## Événements du flux (SSE)
+
+L'envoi d'un message et la reprise répondent par un flux SSE (_Server-Sent Events_ : une réponse HTTP qui reste ouverte et reçoit des événements au fil de l'eau). En-têtes : `content-type: text/event-stream; charset=utf-8`, `cache-control: no-cache, no-transform`, `x-accel-buffering: no`.
+
+Chaque événement est un bloc de deux lignes suivi d'une ligne vide. Le champ `type` du JSON fait foi ; la ligne `event:` n'est qu'indicative.
+
+```text
+event: delta
+data: {"type":"delta","text":"Bonjour ! "}
+```
+
+### Ordre des événements
+
+1. `start` : `{ "type": "start", "userMessageId", "assistantMessageId" }`, envoyé dès l'ouverture du flux. L'appli connaît ainsi les deux identifiants, même si la suite échoue.
+2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout.
+3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
+4. `title` : `{ "type": "title", "title" }`, **au premier échange seulement**, si la conversation n'a pas encore de titre.
+5. Le serveur ferme le flux.
+
+Dès `done`, la réponse est finie : on peut envoyer le message suivant sans attendre `title` ni la fermeture du flux. Le flux peut rester ouvert jusqu'à 15 s après `done`, le temps de générer le titre.
+
+### Le titre automatique
+
+Après la première réponse complète d'une conversation sans titre, le serveur demande au modèle un titre de **6 mots maximum** (au plus 120 caractères). Il ne lui envoie que les 2 000 premiers caractères du premier message. Si le modèle échoue, dépasse 15 s ou donne un titre inutilisable, le titre de secours est la première ligne lisible du premier message, coupée à 40 caractères et terminée par « … » ; s'il n'y a rien de lisible, c'est « Nouvelle conversation ». Une conversation renommée entre-temps garde son nom, et aucun `title` n'est envoyé. Une reprise réussie du premier échange produit aussi un titre.
+
+### Maintien de la connexion
+
+Toutes les 15 s, tant que le flux est ouvert, le serveur envoie un commentaire :
+
+```text
+: ping
+```
+
+Il ne porte aucune donnée : un client l'ignore. Il évite qu'un proxy ou le téléphone coupe une connexion silencieuse.
+
+### Événement `error`
+
+En cas d'échec, un seul événement `{ "type": "error", "code", "message" }` remplace la suite (pas de `done`), puis le flux se ferme.
+
+| `code`        | Message                                     | Quand                                                                                                              | Message enregistré           |
+| ------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `llm_error`   | `Murphy a rencontré un problème. Réessaie.` | Avant tout texte : le modèle renvoie une erreur, est injoignable, ou renvoie une réponse vide (ou faite d'espaces) | `error`, contenu vide        |
+| `llm_timeout` | `Murphy ne répond pas. Réessaie.`           | Le modèle n'envoie rien pendant `LLM_IDLE_TIMEOUT_MS`, avant tout texte                                            | `error`, contenu vide        |
+| `interrupted` | `La réponse a été interrompue.`             | Erreur, coupure ou inactivité du modèle **après** du texte                                                         | `interrupted`, texte partiel |
+| `internal`    | `Erreur interne du serveur.`                | Erreur inattendue du serveur                                                                                       | `error`, texte partiel       |
+
+Le délai d'inactivité repart à chaque morceau reçu du modèle, texte ou raisonnement : un modèle qui réfléchit longtemps mais envoie régulièrement quelque chose n'est pas coupé.
+
+### Cas où le flux se ferme sans `done` ni `error`
+
+- **Stop par le client** : si le client coupe la connexion (bouton stop de l'appli, `Ctrl+C` sur `curl`), le serveur abandonne l'appel au modèle et enregistre le texte reçu jusque-là avec le statut `interrupted`, même s'il est vide. Aucun événement n'est envoyé : plus personne n'écoute. Un départ du client **après** `done` ne change rien : le message reste `complete` et le titre est quand même enregistré.
+- **Suppression de la conversation** pendant la réponse : la réponse est abandonnée et le flux se ferme, sans `done` ni `error`. La conversation et ses messages n'existent plus.
+- **Arrêt du serveur** pendant la réponse : le texte reçu est enregistré avec le statut `interrupted`, puis la connexion est coupée, sans `done` ni `error`. Un client qui attendait encore le `title` voit aussi sa connexion coupée après `done`.
+
+Dans ces cas, le client traite la fin du flux comme une interruption et relit les messages avec `GET /conversations/:id/messages`.
+
+### Reprise d'une réponse (`retry`)
+
+`POST /conversations/:id/messages/retry` régénère **sur place** la dernière réponse si son statut est `error` ou `interrupted` :
+
+- le message de l'utilisateur n'est pas dupliqué ;
+- la réponse garde **le même identifiant** ; `start` porte l'identifiant du dernier message de l'utilisateur et celui de cette réponse ;
+- la réponse en échec n'est pas envoyée au modèle dans l'historique ;
+- les événements, les erreurs et la règle « une réponse à la fois » sont les mêmes que pour un envoi.
+
+Si la reprise s'arrête **avant tout nouveau texte** (erreur du modèle, stop, arrêt du serveur), **la ligne enregistrée reste inchangée** (même contenu, même statut) : un texte partiel n'est jamais remplacé par rien, et la conversation ne remonte pas dans la liste. En cas d'erreur, le client reçoit quand même `start` puis `error` : il ne doit donc pas effacer l'ancienne réponse dès `start`, mais seulement au premier `delta`. Si la reprise s'arrête après du nouveau texte, ce nouveau texte partiel remplace l'ancien, avec le statut `interrupted`.
+
+Si la dernière réponse est `complete`, ou si la conversation est vide, le serveur répond `409` « Rien à réessayer. ». Cas rare : si le serveur s'est arrêté entre l'enregistrement du message de l'utilisateur et celui de la réponse, la reprise crée la réponse manquante.
+
+La route ne lit pas de corps. Si la requête annonce `Content-Type: application/json`, le corps doit être vide ou du JSON valide.
+
+### Ce que reçoit le modèle
+
+À chaque réponse, le modèle reçoit des instructions fixes (Murphy, assistant personnel, en français, clair et concis) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
+
+## Une discussion complète avec `curl`
+
+Cet exemple utilise le serveur local sur `http://localhost:3000`. Les sorties montrées viennent d'un vrai lancement contre le faux modèle des tests (les identifiants changent à chaque fois). Le serveur renvoie le JSON sur une seule ligne ; il est mis en forme ici pour la lecture.
+
+Prépare deux variables dans ton terminal. `read -rs` lit le code sans l'afficher ni l'écrire dans l'historique du shell :
+
+```bash
+export MURPHY_URL=http://localhost:3000
+read -rs ACCESS_TOKEN && export ACCESS_TOKEN
+```
+
+L'option `-N` de `curl` affiche le flux au fur et à mesure au lieu d'attendre la fin.
+
+**1. Vérifier le serveur**
+
+```bash
+curl -s "$MURPHY_URL/health" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```json
+{ "status": "ok", "model": "glm-5" }
+```
+
+Sans le code, la réponse est un `401` :
+
+```json
+{ "error": { "code": "unauthorized", "message": "Code d'accès incorrect." } }
+```
+
+**2. Créer une conversation**
+
+```bash
+curl -s -X POST "$MURPHY_URL/conversations" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```json
+{
+  "id": "8d374352-5726-4d41-96dd-31e13a2003c3",
+  "title": null,
+  "createdAt": "2026-11-29T16:39:51.300Z",
+  "updatedAt": "2026-11-29T16:39:51.300Z"
+}
+```
+
+Garde l'identifiant (si `jq` est installé : `| jq -r .id`) :
+
+```bash
+CONV=8d374352-5726-4d41-96dd-31e13a2003c3
+```
+
+**3. Envoyer un message et voir la réponse arriver**
+
+```bash
+curl -N -X POST "$MURPHY_URL/conversations/$CONV/messages" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"Bonjour, qui es-tu ?"}'
+```
+
+```text
+event: start
+data: {"type":"start","userMessageId":"40411e6d-fa34-4a15-b5ae-8d33a00f5ab6","assistantMessageId":"43531d85-3bde-4d34-9ed3-94eb257af57a"}
+
+event: delta
+data: {"type":"delta","text":"Bonjour ! "}
+
+event: delta
+data: {"type":"delta","text":"Je suis Murphy, "}
+
+event: delta
+data: {"type":"delta","text":"ton assistant personnel."}
+
+event: done
+data: {"type":"done","messageId":"43531d85-3bde-4d34-9ed3-94eb257af57a"}
+
+event: title
+data: {"type":"title","title":"Présentation de Murphy"}
+```
+
+Pour arrêter une réponse en cours (le « stop »), appuie sur `Ctrl+C` : le texte déjà reçu est enregistré avec le statut `interrupted`.
+
+**4. Lister les conversations et relire les messages**
+
+```bash
+curl -s "$MURPHY_URL/conversations" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```json
+{
+  "conversations": [
+    {
+      "id": "8d374352-5726-4d41-96dd-31e13a2003c3",
+      "title": "Présentation de Murphy",
+      "createdAt": "2026-11-29T16:39:51.300Z",
+      "updatedAt": "2026-11-29T16:39:55.726Z"
+    }
+  ]
+}
+```
+
+```bash
+curl -s "$MURPHY_URL/conversations/$CONV/messages" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```json
+{
+  "messages": [
+    {
+      "id": "40411e6d-fa34-4a15-b5ae-8d33a00f5ab6",
+      "conversationId": "8d374352-5726-4d41-96dd-31e13a2003c3",
+      "role": "user",
+      "content": "Bonjour, qui es-tu ?",
+      "status": "complete",
+      "createdAt": "2026-11-29T16:39:55.564Z"
+    },
+    {
+      "id": "43531d85-3bde-4d34-9ed3-94eb257af57a",
+      "conversationId": "8d374352-5726-4d41-96dd-31e13a2003c3",
+      "role": "assistant",
+      "content": "Bonjour ! Je suis Murphy, ton assistant personnel.",
+      "status": "complete",
+      "createdAt": "2026-11-29T16:39:55.566Z"
+    }
+  ]
+}
+```
+
+**5. Renommer la conversation**
+
+```bash
+curl -s -X PATCH "$MURPHY_URL/conversations/$CONV" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Première discussion"}'
+```
+
+```json
+{
+  "id": "8d374352-5726-4d41-96dd-31e13a2003c3",
+  "title": "Première discussion",
+  "createdAt": "2026-11-29T16:39:51.300Z",
+  "updatedAt": "2026-11-29T16:40:06.481Z"
+}
+```
+
+Avec un titre vide, la réponse est un `400` :
+
+```json
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "Le titre doit contenir entre 1 et 120 caractères."
+  }
+}
+```
+
+**6. Réessayer après une erreur**
+
+Quand le modèle échoue, le flux ressemble à ceci, et la réponse est enregistrée avec le statut `error` et un contenu vide :
+
+```text
+event: start
+data: {"type":"start","userMessageId":"83ddac4c-d63f-4174-85ad-a5b9c29ee27b","assistantMessageId":"70e729fc-7f20-43ca-9b31-e67b938de4f0"}
+
+event: error
+data: {"type":"error","code":"llm_error","message":"Murphy a rencontré un problème. Réessaie."}
+```
+
+La reprise régénère cette réponse, avec le même identifiant :
+
+```bash
+curl -N -X POST "$MURPHY_URL/conversations/$CONV/messages/retry" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```text
+event: start
+data: {"type":"start","userMessageId":"83ddac4c-d63f-4174-85ad-a5b9c29ee27b","assistantMessageId":"70e729fc-7f20-43ca-9b31-e67b938de4f0"}
+
+event: delta
+data: {"type":"delta","text":"Essaie une "}
+
+event: delta
+data: {"type":"delta","text":"omelette aux herbes."}
+
+event: done
+data: {"type":"done","messageId":"70e729fc-7f20-43ca-9b31-e67b938de4f0"}
+```
+
+Il n'y a pas de `title` : la conversation en a déjà un. Une nouvelle reprise répond maintenant `409` :
+
+```json
+{ "error": { "code": "conflict", "message": "Rien à réessayer." } }
+```
+
+**7. Supprimer la conversation**
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE "$MURPHY_URL/conversations/$CONV" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```text
+204
+```
+
+Ensuite, la conversation n'existe plus :
+
+```json
+{ "error": { "code": "not_found", "message": "Conversation introuvable." } }
+```
+
+## Docker
+
+L'image contient le serveur construit et ses dépendances, **sans aucun secret** : la configuration arrive par l'environnement au lancement. Elle est construite pour **amd64 seulement** (PC ou serveur x86 64 bits). Un Raspberry Pi ou un autre hôte ARM demandera une construction multi-architecture.
+
+### Obtenir l'image
+
+Soit la récupérer sur GitHub Container Registry, où elle est publiée à chaque fusion sur `main` (étiquettes `latest` et empreinte complète du commit) :
+
+```bash
+docker pull ghcr.io/<propriétaire>/murphy-server:latest
+```
+
+Remplace `<propriétaire>` par le nom du compte GitHub, en minuscules. Si le paquet est privé, connecte-toi d'abord avec `docker login ghcr.io`.
+
+Soit la construire en local, **depuis la racine du dépôt** :
+
+```bash
+docker build -f apps/server/Dockerfile -t murphy-server .
+```
+
+Les fichiers `.env`, les bases SQLite et les dossiers `data/` sont exclus du contexte de construction : ils n'entrent jamais dans l'image.
+
+### Lancer le conteneur
+
+Écris la configuration dans un fichier **hors du dépôt**, par exemple `~/murphy/murphy.env`, lisible par toi seul (`chmod 600 ~/murphy/murphy.env`). Format : une ligne `VARIABLE=valeur` par variable, **sans guillemets** (Docker les garderait dans la valeur).
+
+```text
+LLM_BASE_URL=https://exemple.invalid/v1
+LLM_API_KEY=…
+LLM_MODEL=glm-5
+ACCESS_TOKEN=…
+```
+
+Puis :
+
+```bash
+docker run -d --name murphy \
+  --restart unless-stopped \
+  --env-file ~/murphy/murphy.env \
+  -p 3000:3000 \
+  -v murphy-data:/data \
+  ghcr.io/<propriétaire>/murphy-server:latest
+```
+
+Sans fichier, passe les variables avec `-e`. Écrite sans valeur (`-e ACCESS_TOKEN`), l'option reprend la valeur de ton terminal, ce qui évite d'écrire le secret dans la commande :
+
+```bash
+docker run -d --name murphy \
+  -e LLM_BASE_URL -e LLM_API_KEY -e LLM_MODEL -e ACCESS_TOKEN \
+  -p 3000:3000 \
+  -v murphy-data:/data \
+  ghcr.io/<propriétaire>/murphy-server:latest
+```
+
+Ce que fixe l'image :
+
+- `PORT=3000`, `HOST=0.0.0.0` et `DB_PATH=/data/murphy.sqlite` ;
+- le port **3000** est exposé ; `-p 3000:3000` le rend joignable sur la machine hôte ;
+- la base vit dans le **volume `/data`** : avec `-v murphy-data:/data`, un volume nommé garde les conversations quand le conteneur est recréé ou mis à jour ;
+- le serveur tourne sous l'utilisateur non root **uid 1000** (`node`).
+
+### Droits sur le volume
+
+Le serveur applique `chmod 600` à la base à chaque démarrage : **le dossier monté sur `/data` doit appartenir à l'uid 1000**.
+
+- Avec un **volume nommé** (`-v murphy-data:/data`), Docker s'en charge : un volume neuf reprend les droits du dossier `/data` de l'image.
+- Avec un **dossier de la machine** (`-v /srv/murphy:/data`), donne-le à l'uid 1000 avant le premier lancement :
+
+  ```bash
+  sudo mkdir -p /srv/murphy
+  sudo chown 1000:1000 /srv/murphy
+  sudo chmod 700 /srv/murphy
+  ```
+
+  Sinon, le serveur s'arrête avec « La base ne peut pas être ouverte… » ou « Permission refusée sur la base… ».
+
+### Contrôle de santé
+
+L'image appelle `/health` toutes les 30 s (délai 5 s, 3 essais, 10 s de grâce au démarrage), avec le code d'accès lu dans l'environnement du conteneur. Le conteneur passe `healthy` quand le serveur répond `200`. Ces appels n'écrivent rien dans le journal au niveau `info`.
+
+```bash
+docker inspect --format '{{.State.Health.Status}}' murphy
+```
+
+### Exemple avec `docker compose`
+
+Fichier `compose.yaml`, à placer hors du dépôt, à côté de `murphy.env` :
+
+```yaml
+services:
+  murphy:
+    image: ghcr.io/<propriétaire>/murphy-server:latest
+    restart: unless-stopped
+    env_file: ./murphy.env
+    ports:
+      - '3000:3000'
+    volumes:
+      - murphy-data:/data
+
+volumes:
+  murphy-data:
+```
+
+```bash
+docker compose up -d
+docker compose logs -f murphy
+```
+
+Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les conversations restent dans le volume.
+
+## Données et sauvegarde
+
+Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
+
+- `apps/server/data/murphy.sqlite` avec la valeur par défaut et les commandes `pnpm` ;
+- `/data/murphy.sqlite` dans le conteneur Docker.
+
+Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mode WAL (_write-ahead log_) : à côté du fichier, SQLite tient deux fichiers compagnons, `murphy.sqlite-wal` et `murphy.sqlite-shm`. Les dernières écritures peuvent se trouver dans le `-wal` : **copier seulement `murphy.sqlite` pendant que le serveur tourne peut donner une sauvegarde incomplète ou abîmée.**
+
+Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits.
+
+### Sauvegarder pendant que le serveur tourne
+
+Avec l'outil `sqlite3`, s'il est installé :
+
+```bash
+sqlite3 apps/server/data/murphy.sqlite ".backup 'sauvegarde.sqlite'"
+```
+
+Sans `sqlite3`, la même sauvegarde avec Node, depuis `apps/server` :
+
+```bash
+node -e "require('better-sqlite3')('data/murphy.sqlite',{readonly:true}).backup('sauvegarde.sqlite').then(()=>console.log('Sauvegarde terminée.'))"
+```
+
+Avec Docker (`sqlite3` n'est pas dans l'image, mais Node l'est) :
+
+```bash
+docker exec murphy node -e "require('better-sqlite3')('/data/murphy.sqlite',{readonly:true}).backup('/data/sauvegarde.sqlite').then(()=>console.log('Sauvegarde terminée.'))"
+docker cp murphy:/data/sauvegarde.sqlite ./sauvegarde.sqlite
+```
+
+La sauvegarde est un seul fichier complet. Elle contient toutes les conversations : protège-la avec `chmod 600 sauvegarde.sqlite` et garde-la hors du dépôt.
+
+### Sauvegarder serveur arrêté
+
+Arrête le serveur (voir [Arrêt du serveur](#arrêt-du-serveur)), puis copie **tous** les fichiers `murphy.sqlite*` du dossier.
+
+### Restaurer
+
+Arrête le serveur, mets les fichiers `murphy.sqlite-wal` et `murphy.sqlite-shm` de côté, remplace `murphy.sqlite` par la sauvegarde, puis relance le serveur.
+
+## Journaux
+
+Le serveur écrit ses journaux sur la sortie standard, une ligne JSON par événement (format pino). Avec Docker : `docker logs murphy`.
+
+**Ce qu'ils contiennent :**
+
+- le niveau, l'heure, le numéro de processus et le nom de la machine ;
+- au démarrage, les adresses d'écoute (`Server listening at …`) puis `server ready` avec le port ;
+- pour chaque requête : la méthode, le chemin **sans** la partie `?…`, un identifiant de requête, le statut et la durée. `/health` n'écrit rien au niveau `info` ;
+- pour chaque flux de réponse, une ligne `reply stream ended` : identifiant de conversation, issue (`complete`, `stopped` pour un stop du client, `interrupted` pour une suppression ou un arrêt du serveur, `error:llm_error`, `error:llm_timeout`, `error:interrupted` ou `error:internal`), titre généré ou non, durée totale, délai du premier mot et nombre de caractères ;
+- pour une erreur inattendue : le type et le message de l'erreur interne, au niveau `error` ; pour une erreur du modèle, seulement son type et son statut HTTP.
+
+Exemple de ligne de fin de flux (extrait, sans l'heure, le processus, la machine ni l'identifiant de requête) :
+
+```json
+{
+  "level": 30,
+  "msg": "reply stream ended",
+  "conversationId": "8d374352-5726-4d41-96dd-31e13a2003c3",
+  "outcome": "complete",
+  "titled": true,
+  "durationMs": 167,
+  "firstTokenMs": 33,
+  "chars": 50
+}
+```
+
+**Ce qu'ils ne contiennent jamais :** le code d'accès (ni un mauvais code essayé), la clé du modèle, l'URL du modèle, les en-têtes des requêtes, les corps des requêtes, le texte des messages, le texte des réponses ou les titres. Les erreurs brutes du SDK du modèle, qui contiennent l'URL et les corps échangés, ne sont jamais écrites.
+
+## Arrêt du serveur
+
+Le serveur s'arrête proprement sur `SIGTERM` (envoyé par `docker stop` ou `systemctl stop`) ou `SIGINT` (`Ctrl+C` dans le terminal) :
+
+1. il n'accepte plus de nouvelle réponse (`409` « Le serveur s'arrête. Réessaie dans un instant. » ou `503`) ;
+2. il abandonne les réponses en cours, qui enregistrent leur texte partiel avec le statut `interrupted`, et les générations de titre, dont le résultat n'est pas enregistré ;
+3. il attend que tout soit enregistré, **5 s au plus**, puis ferme la base.
+
+| Code de sortie | Signification                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------- |
+| `0`            | Arrêt normal                                                                                                    |
+| `1`            | Démarrage impossible (message en français sur la sortie d'erreur)                                               |
+| `1`            | Arrêt au-delà de l'échéance de 5 s (ligne `shutdown deadline reached` dans le journal) ou échec pendant l'arrêt |
+| `1`            | Second signal reçu pendant l'arrêt : sortie immédiate                                                           |
+
+Un signal reçu pendant le démarrage est pris en compte dès que le serveur a fini de démarrer : il s'arrête alors aussitôt.
+
+## Dépannage
+
+Quand le serveur ne peut pas démarrer, il affiche **une ligne en français** sur la sortie d'erreur et s'arrête avec le code 1. Ces messages ne contiennent jamais de valeur secrète ni de chemin.
+
+| Message                                                                                                                                | Que faire                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Configuration invalide : VARIABLE (raison), …`                                                                                        | Corrige chaque variable citée dans `.env` ou dans l'environnement. Les raisons possibles sont détaillées ci-dessous.                                                         |
+| `Migrations introuvables ou invalides : le dossier drizzle doit accompagner dist/server.js.`                                           | Le dossier `drizzle/` doit se trouver à côté de `dist/` (c'est le cas dans `apps/server` et dans l'image Docker). Ne déplace pas `dist/server.js` seul.                      |
+| `Le port demandé est déjà utilisé : choisis un autre PORT ou arrête l'autre serveur.`                                                  | Un autre programme écoute déjà sur ce port (souvent un serveur Murphy déjà lancé). Arrête-le ou change `PORT`.                                                               |
+| `Accès refusé au port demandé : un port inférieur à 1024 demande des droits, choisis un autre PORT.`                                   | Utilise un port à partir de 1024, par exemple `3000`.                                                                                                                        |
+| `Accès refusé au dossier ou au fichier de la base : vérifie les droits sur DB_PATH.`                                                   | L'utilisateur qui lance le serveur doit pouvoir écrire dans le dossier de `DB_PATH` et dans le fichier.                                                                      |
+| `Permission refusée sur la base : le fichier de DB_PATH et son dossier doivent appartenir à l'utilisateur qui lance le serveur.`       | Le fichier existe mais appartient à un autre utilisateur. Avec Docker, donne le dossier monté sur `/data` à l'uid 1000 (voir [Droits sur le volume](#droits-sur-le-volume)). |
+| `Fichier ou dossier introuvable : vérifie DB_PATH.`                                                                                    | Vérifie le chemin de `DB_PATH`.                                                                                                                                              |
+| `Le fichier de DB_PATH n'est pas une base SQLite valide.`                                                                              | `DB_PATH` désigne un fichier qui n'est pas une base SQLite. Corrige le chemin, ou restaure une sauvegarde.                                                                   |
+| `La base ne peut pas être ouverte : vérifie que le dossier de DB_PATH existe et que l'utilisateur qui lance le serveur peut y écrire.` | Même chose que pour les droits : le dossier doit exister et être accessible en écriture. Avec Docker, c'est souvent un dossier monté qui appartient à root.                  |
+| `Adresse d'écoute invalide : vérifie HOST.`                                                                                            | `HOST` doit être une adresse de cette machine, ou `0.0.0.0`. Si c'est l'adresse Tailscale, Tailscale doit être démarré avant le serveur.                                     |
+| `Démarrage impossible (code …).`                                                                                                       | Erreur système rare : cherche le code affiché.                                                                                                                               |
+| `Démarrage impossible : erreur inattendue.`                                                                                            | Erreur sans code connu. Vérifie la configuration et les droits sur `DB_PATH`, puis relance. Si elle persiste, ouvre une issue, sans y coller de secret.                      |
+
+Raisons possibles dans `Configuration invalide` :
+
+| Raison                                                  | Variable                      | Que faire                                                                                                  |
+| ------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `manquante`                                             | toute variable obligatoire    | Ajoute la variable.                                                                                        |
+| `ne doit pas être vide`                                 | toutes                        | Donne-lui une valeur.                                                                                      |
+| `doit être une URL http ou https`                       | `LLM_BASE_URL`                | Écris une adresse complète, qui commence par `http://` ou `https://`.                                      |
+| `doit avoir un nom d'hôte`                              | `LLM_BASE_URL`                | Vérifie qu'il n'y a pas de `/` en trop après `https://`.                                                   |
+| `ne doit pas contenir d'identifiants`                   | `LLM_BASE_URL`                | Retire `utilisateur:motdepasse@` de l'adresse ; la clé va dans `LLM_API_KEY`.                              |
+| `ne doit pas contenir de paramètres`                    | `LLM_BASE_URL`                | Retire la partie `?…` ou `#…`.                                                                             |
+| `ne doit pas contenir d'espace`                         | `LLM_API_KEY`                 | Retire les espaces, souvent copiés par erreur au début ou à la fin.                                        |
+| `ne doit contenir que des caractères ASCII sans espace` | `ACCESS_TOKEN`                | Retire espaces et accents, ou génère un code avec la commande de [Configuration](#choisir-un-code-daccès). |
+| `doit être remplacé par un vrai code`                   | `ACCESS_TOKEN`                | Remplace la valeur d'exemple `remplace-moi`.                                                               |
+| `doit faire au moins 16 caractères`                     | `ACCESS_TOKEN`                | Choisis un code plus long.                                                                                 |
+| `doit être un entier entre … et …`                      | `PORT`, `LLM_IDLE_TIMEOUT_MS` | Écris un nombre entier dans l'intervalle indiqué, sans unité.                                              |
+| `doit valoir l'une de ces valeurs : …`                  | `LOG_LEVEL`                   | Choisis l'une des valeurs listées.                                                                         |
+
+Autres situations :
+
+- **`node: .env: not found`** avec `pnpm dev` ou `pnpm smoke` : ces commandes exigent un fichier `apps/server/.env`. Crée-le à partir de `.env.example`.
+- **`401` alors que le code semble bon** : vérifie l'en-tête exact (`Authorization: Bearer <code>`, une seule espace) et qu'aucune espace ne s'est glissée en copiant le code.
+- **`429` en rafale** : la limite de 300 requêtes par minute et par adresse IP est atteinte. Attends le nombre de secondes indiqué par `retry-after`.
+- **Les réponses échouent toutes avec `llm_error`** : lance `pnpm smoke` pour tester l'accès au modèle (URL, clé, nom du modèle).
+
+## Accès depuis le téléphone avec Tailscale
+
+Le serveur ne doit **jamais être exposé sur Internet**. Pour le joindre depuis le téléphone, y compris hors de chez soi, on utilise [Tailscale](https://tailscale.com), un réseau privé entre tes appareils. Le trafic y est chiffré, et seuls les appareils de ton compte Tailscale peuvent joindre le serveur. Le code d'accès reste une deuxième protection.
+
+1. Installe Tailscale sur la machine du serveur et sur le téléphone, et connecte-les au même compte.
+2. Sur la machine du serveur, `tailscale ip -4` affiche son adresse Tailscale (de la forme `100.x.y.z`). Le nom de la machine fonctionne aussi si MagicDNS est activé.
+3. Dans les Réglages de l'appli, mets l'adresse `http://<adresse Tailscale>:3000` et le code d'accès, puis « Tester la connexion ».
+
+N'ouvre **aucun port** sur ta box ou ton routeur. Avec `HOST=0.0.0.0`, le serveur est aussi joignable depuis ton réseau local (le Wi-Fi de la maison). Pour n'écouter que sur Tailscale :
+
+- sans Docker, mets `HOST` à l'adresse Tailscale ; Tailscale doit alors être démarré avant le serveur ;
+- avec Docker, publie le port sur cette seule adresse : `-p 100.x.y.z:3000:3000` (ou `'100.x.y.z:3000:3000'` dans `compose.yaml`). Docker contourne souvent le pare-feu de la machine (`ufw`), d'où l'intérêt de choisir l'adresse ici.
