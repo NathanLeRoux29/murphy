@@ -40,7 +40,7 @@ Ils viennent de la revue qualité du plan 1.
 
 ## Plan 2 — Serveur Murphy (terminé)
 
-**Statut : terminé** (2026-11-29). Toutes les tâches ci-dessous sont faites ; seule reste la vérification à la main contre le vrai modèle (`pnpm smoke`). Documentation du serveur : `apps/server/README.md`.
+**Statut : terminé** (2026-11-29). Toutes les tâches ci-dessous sont faites ; seule reste la vérification à la main contre le vrai modèle (`pnpm smoke`). La mesure de la durée du titre et de la fréquence des réponses vides par `pnpm smoke` n'est pas faite : elle est reportée à l'issue #55. Documentation du serveur : `apps/server/README.md`.
 
 Fichier : [`2026-11-28-plan2-serveur.md`](2026-11-28-plan2-serveur.md)
 

@@ -99,7 +99,7 @@ pnpm build
 pnpm start
 ```
 
-Au démarrage, le journal affiche une ligne `"msg":"server ready"` avec le port d'écoute.
+Au démarrage, le journal affiche une ligne `"msg":"server ready"` avec le port d'écoute. Sans fichier `.env`, `pnpm start` affiche d'abord `.env not found. Continuing without it.` : c'est normal si les variables sont déjà dans l'environnement.
 
 ## Vérifier le modèle avec `pnpm smoke`
 
@@ -121,12 +121,12 @@ Messages utilisateur consécutifs (informatif) : ACCEPTÉ
 Remarque : ce test vérifie les appels d'outils sans streaming.
 ```
 
-Et en cas d'échec :
+Et avec une mauvaise clé :
 
 ```text
 Test contre le modèle « glm-5 »
 Streaming : ÉCHEC (erreur HTTP 401)
-Appels d'outils (informatif) : NON : le serveur du modèle a refusé la requête avec outils (HTTP 400) ; les appels d'outils n'y sont probablement pas activés.
+Appels d'outils (informatif) : NON DÉTERMINÉ : erreur HTTP 401.
 Messages utilisateur consécutifs (informatif) : REFUSÉ (erreur HTTP 401)
 Remarque : ce test vérifie les appels d'outils sans streaming.
 ```
@@ -234,14 +234,16 @@ data: {"type":"delta","text":"Bonjour ! "}
 1. `start` : `{ "type": "start", "userMessageId", "assistantMessageId" }`, envoyé dès l'ouverture du flux. L'appli connaît ainsi les deux identifiants, même si la suite échoue.
 2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout.
 3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
-4. `title` : `{ "type": "title", "title" }`, **au premier échange seulement**, si la conversation n'a pas encore de titre.
+4. `title` : `{ "type": "title", "title" }`, **seulement pour la réponse au premier message de l'utilisateur**, si la conversation n'a pas encore de titre (voir [Le titre automatique](#le-titre-automatique)).
 5. Le serveur ferme le flux.
 
 Dès `done`, la réponse est finie : on peut envoyer le message suivant sans attendre `title` ni la fermeture du flux. Le flux peut rester ouvert jusqu'à 15 s après `done`, le temps de générer le titre.
 
 ### Le titre automatique
 
-Après la première réponse complète d'une conversation sans titre, le serveur demande au modèle un titre de **6 mots maximum** (au plus 120 caractères). Il ne lui envoie que les 2 000 premiers caractères du premier message. Si le modèle échoue, dépasse 15 s ou donne un titre inutilisable, le titre de secours est la première ligne lisible du premier message, coupée à 40 caractères et terminée par « … » ; s'il n'y a rien de lisible, c'est « Nouvelle conversation ». Une conversation renommée entre-temps garde son nom, et aucun `title` n'est envoyé. Une reprise réussie du premier échange produit aussi un titre.
+Un titre n'est généré que pour la réponse au **premier message de l'utilisateur** : à l'envoi de ce message, ou lors d'une reprise réussie de cette réponse. Si cette première réponse échoue et que l'utilisateur envoie un autre message au lieu de réessayer, la conversation garde `title: null` jusqu'à ce qu'il la renomme.
+
+Quand cette réponse est complète et que la conversation n'a pas de titre, le serveur demande au modèle un titre de **6 mots maximum** (au plus 120 caractères). Il ne lui envoie que les 2 000 premiers caractères du premier message. Si le modèle échoue, dépasse 15 s ou donne un titre inutilisable, le titre de secours est la première ligne lisible du premier message, coupée à 40 caractères et terminée par « … » ; s'il n'y a rien de lisible, c'est « Nouvelle conversation ». Une conversation renommée entre-temps garde son nom, et aucun `title` n'est envoyé.
 
 ### Maintien de la connexion
 
@@ -257,12 +259,12 @@ Il ne porte aucune donnée : un client l'ignore. Il évite qu'un proxy ou le té
 
 En cas d'échec, un seul événement `{ "type": "error", "code", "message" }` remplace la suite (pas de `done`), puis le flux se ferme.
 
-| `code`        | Message                                     | Quand                                                                                                              | Message enregistré           |
-| ------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `llm_error`   | `Murphy a rencontré un problème. Réessaie.` | Avant tout texte : le modèle renvoie une erreur, est injoignable, ou renvoie une réponse vide (ou faite d'espaces) | `error`, contenu vide        |
-| `llm_timeout` | `Murphy ne répond pas. Réessaie.`           | Le modèle n'envoie rien pendant `LLM_IDLE_TIMEOUT_MS`, avant tout texte                                            | `error`, contenu vide        |
-| `interrupted` | `La réponse a été interrompue.`             | Erreur, coupure ou inactivité du modèle **après** du texte                                                         | `interrupted`, texte partiel |
-| `internal`    | `Erreur interne du serveur.`                | Erreur inattendue du serveur                                                                                       | `error`, texte partiel       |
+| `code`        | Message                                     | Quand                                                                                                                                                                               | Message enregistré           |
+| ------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `llm_error`   | `Murphy a rencontré un problème. Réessaie.` | Avant tout texte visible (des `delta` faits d'espaces ont pu partir) : le modèle renvoie une erreur, est injoignable, coupe le flux, ou renvoie une réponse vide ou faite d'espaces | `error`, contenu vide        |
+| `llm_timeout` | `Murphy ne répond pas. Réessaie.`           | Avant tout texte visible (des `delta` faits d'espaces ont pu partir) : le modèle n'envoie rien pendant `LLM_IDLE_TIMEOUT_MS`                                                        | `error`, contenu vide        |
+| `interrupted` | `La réponse a été interrompue.`             | Erreur, coupure ou inactivité du modèle **après** du texte visible                                                                                                                  | `interrupted`, texte partiel |
+| `internal`    | `Erreur interne du serveur.`                | Erreur inattendue du serveur                                                                                                                                                        | `error`, texte partiel       |
 
 Le délai d'inactivité repart à chaque morceau reçu du modèle, texte ou raisonnement : un modèle qui réfléchit longtemps mais envoie régulièrement quelque chose n'est pas coupé.
 
@@ -283,9 +285,9 @@ Dans ces cas, le client traite la fin du flux comme une interruption et relit le
 - la réponse en échec n'est pas envoyée au modèle dans l'historique ;
 - les événements, les erreurs et la règle « une réponse à la fois » sont les mêmes que pour un envoi.
 
-Si la reprise s'arrête **avant tout nouveau texte** (erreur du modèle, stop, arrêt du serveur), **la ligne enregistrée reste inchangée** (même contenu, même statut) : un texte partiel n'est jamais remplacé par rien, et la conversation ne remonte pas dans la liste. En cas d'erreur, le client reçoit quand même `start` puis `error` : il ne doit donc pas effacer l'ancienne réponse dès `start`, mais seulement au premier `delta`. Si la reprise s'arrête après du nouveau texte, ce nouveau texte partiel remplace l'ancien, avec le statut `interrupted`.
+Si la reprise s'arrête **avant tout nouveau texte visible** (erreur du modèle, stop, arrêt du serveur), **la ligne enregistrée reste inchangée** (même contenu, même statut) : un texte partiel n'est jamais remplacé par rien, et la conversation ne remonte pas dans la liste. En cas d'erreur, le client reçoit quand même `start`, parfois des `delta` faits d'espaces, puis `error`. Il ne doit donc pas effacer l'ancienne réponse dès `start`, mais seulement au premier `delta` qui contient un caractère visible ; après un `error`, il relit les messages. Si la reprise s'arrête après du nouveau texte visible, ce nouveau texte partiel remplace l'ancien, avec le statut `interrupted`.
 
-Si la dernière réponse est `complete`, ou si la conversation est vide, le serveur répond `409` « Rien à réessayer. ». Cas rare : si le serveur s'est arrêté entre l'enregistrement du message de l'utilisateur et celui de la réponse, la reprise crée la réponse manquante.
+Si la dernière réponse est `complete`, ou si la conversation est vide, le serveur répond `409` « Rien à réessayer. ». Cas qui ne devrait pas arriver (les deux lignes sont écrites ensemble) : si le dernier message est celui de l'utilisateur, la reprise crée la réponse manquante.
 
 La route ne lit pas de corps. Si la requête annonce `Content-Type: application/json`, le corps doit être vide ou du JSON valide.
 
@@ -501,13 +503,17 @@ curl -s -o /dev/null -w "%{http_code}\n" -X DELETE "$MURPHY_URL/conversations/$C
 
 Ensuite, la conversation n'existe plus :
 
+```bash
+curl -s "$MURPHY_URL/conversations/$CONV/messages" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
 ```json
 { "error": { "code": "not_found", "message": "Conversation introuvable." } }
 ```
 
 ## Docker
 
-L'image contient le serveur construit et ses dépendances, **sans aucun secret** : la configuration arrive par l'environnement au lancement. Elle est construite pour **amd64 seulement** (PC ou serveur x86 64 bits). Un Raspberry Pi ou un autre hôte ARM demandera une construction multi-architecture.
+L'image contient le serveur construit et ses dépendances, **sans aucun secret** : la configuration arrive par l'environnement au lancement. L'image **publiée** sur GHCR est construite pour **amd64 seulement** (PC ou serveur x86 64 bits) : elle ne tourne pas sur un Raspberry Pi ou un autre hôte ARM. Sur une machine arm64, construire l'image soi-même (voir ci-dessous) peut fonctionner, mais n'a pas été testé.
 
 ### Obtenir l'image
 
@@ -517,7 +523,7 @@ Soit la récupérer sur GitHub Container Registry, où elle est publiée à chaq
 docker pull ghcr.io/<propriétaire>/murphy-server:latest
 ```
 
-Remplace `<propriétaire>` par le nom du compte GitHub, en minuscules. Si le paquet est privé, connecte-toi d'abord avec `docker login ghcr.io`.
+Remplace `<propriétaire>` par le nom du compte GitHub, en minuscules. Si le paquet est privé, connecte-toi d'abord avec `docker login ghcr.io` : le nom d'utilisateur est ton compte GitHub, et le mot de passe un jeton GitHub (_personal access token_) qui a le droit `read:packages`.
 
 Soit la construire en local, **depuis la racine du dépôt** :
 
@@ -529,7 +535,15 @@ Les fichiers `.env`, les bases SQLite et les dossiers `data/` sont exclus du con
 
 ### Lancer le conteneur
 
-Écris la configuration dans un fichier **hors du dépôt**, par exemple `~/murphy/murphy.env`, lisible par toi seul (`chmod 600 ~/murphy/murphy.env`). Format : une ligne `VARIABLE=valeur` par variable, **sans guillemets** (Docker les garderait dans la valeur).
+Écris la configuration dans un fichier dédié, **hors du dépôt**, par exemple `~/murphy/murphy.env`, lisible par toi seul :
+
+```bash
+mkdir -p ~/murphy
+touch ~/murphy/murphy.env
+chmod 600 ~/murphy/murphy.env
+```
+
+Format : une ligne `VARIABLE=valeur` par variable, **sans guillemets** (Docker les garderait dans la valeur). **Ne mets pas `DB_PATH`** dans ce fichier : l'image le fixe à `/data/murphy.sqlite`, dans le volume.
 
 ```text
 LLM_BASE_URL=https://exemple.invalid/v1
@@ -549,10 +563,17 @@ docker run -d --name murphy \
   ghcr.io/<propriétaire>/murphy-server:latest
 ```
 
-Sans fichier, passe les variables avec `-e`. Écrite sans valeur (`-e ACCESS_TOKEN`), l'option reprend la valeur de ton terminal, ce qui évite d'écrire le secret dans la commande :
+**Ne réutilise pas `apps/server/.env` avec `--env-file`.** Il contient `DB_PATH=./data/murphy.sqlite`, qui remplace la valeur de l'image : la base ne serait plus dans le volume `/data`, et le serveur s'arrêterait avec « Accès refusé au dossier ou au fichier de la base : vérifie les droits sur DB_PATH. ».
+
+Sans fichier, passe les variables avec `-e`. Écrite sans valeur (`-e ACCESS_TOKEN`), l'option reprend la valeur de ton terminal. Pour que les secrets n'apparaissent ni dans la commande ni dans l'historique du shell, saisis-les avec `read -rs` (rien ne s'affiche pendant la saisie ; valide avec Entrée) :
 
 ```bash
+export LLM_BASE_URL=https://exemple.invalid/v1
+export LLM_MODEL=glm-5
+read -rs LLM_API_KEY && export LLM_API_KEY
+read -rs ACCESS_TOKEN && export ACCESS_TOKEN
 docker run -d --name murphy \
+  --restart unless-stopped \
   -e LLM_BASE_URL -e LLM_API_KEY -e LLM_MODEL -e ACCESS_TOKEN \
   -p 3000:3000 \
   -v murphy-data:/data \
@@ -613,6 +634,16 @@ docker compose up -d
 docker compose logs -f murphy
 ```
 
+Compose nomme le conteneur `<dossier>-murphy-1` et le volume `<dossier>_murphy-data`, où `<dossier>` est le nom du dossier qui contient `compose.yaml`. Les commandes de ce guide qui visent le conteneur `murphy` ont leur équivalent compose, lancé depuis ce dossier :
+
+| Avec `docker run`            | Avec `docker compose`                |
+| ---------------------------- | ------------------------------------ |
+| `docker logs murphy`         | `docker compose logs murphy`         |
+| `docker exec murphy …`       | `docker compose exec murphy …`       |
+| `docker cp murphy:/chemin …` | `docker compose cp murphy:/chemin …` |
+| `docker stop murphy`         | `docker compose stop murphy`         |
+| `docker start murphy`        | `docker compose start murphy`        |
+
 Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les conversations restent dans le volume.
 
 ## Données et sauvegarde
@@ -628,34 +659,56 @@ Le serveur applique les droits `600` au fichier de la base à chaque démarrage 
 
 ### Sauvegarder pendant que le serveur tourne
 
-Avec l'outil `sqlite3`, s'il est installé :
+La sauvegarde est un seul fichier complet. Elle contient toutes les conversations : garde-la hors du dépôt, lisible par toi seul. Dans les commandes ci-dessous, `umask 077` fait que le fichier créé a directement les droits `600` ; la parenthèse limite ce réglage à la commande.
+
+Avec l'outil `sqlite3`, s'il est installé, **depuis la racine du dépôt** :
 
 ```bash
-sqlite3 apps/server/data/murphy.sqlite ".backup 'sauvegarde.sqlite'"
+(umask 077 && sqlite3 apps/server/data/murphy.sqlite ".backup 'sauvegarde.sqlite'")
 ```
 
-Sans `sqlite3`, la même sauvegarde avec Node, depuis `apps/server` :
+Sans `sqlite3`, la même sauvegarde avec Node, **depuis `apps/server`** :
 
 ```bash
-node -e "require('better-sqlite3')('data/murphy.sqlite',{readonly:true}).backup('sauvegarde.sqlite').then(()=>console.log('Sauvegarde terminée.'))"
+(umask 077 && node -e "require('better-sqlite3')('data/murphy.sqlite',{readonly:true}).backup('sauvegarde.sqlite').then(()=>console.log('Sauvegarde terminée.'))")
 ```
 
-Avec Docker (`sqlite3` n'est pas dans l'image, mais Node l'est) :
+Avec Docker (`sqlite3` n'est pas dans l'image, mais Node l'est). La sauvegarde est écrite dans `/tmp` du conteneur, avec les droits `600`, puis copiée sur la machine : aucune copie ne reste dans le volume `/data`.
 
 ```bash
-docker exec murphy node -e "require('better-sqlite3')('/data/murphy.sqlite',{readonly:true}).backup('/data/sauvegarde.sqlite').then(()=>console.log('Sauvegarde terminée.'))"
-docker cp murphy:/data/sauvegarde.sqlite ./sauvegarde.sqlite
+docker exec murphy node -e "process.umask(0o077);require('better-sqlite3')('/data/murphy.sqlite',{readonly:true}).backup('/tmp/murphy-sauvegarde.sqlite').then(()=>console.log('Sauvegarde terminée.'))"
+docker cp murphy:/tmp/murphy-sauvegarde.sqlite ./sauvegarde.sqlite
 ```
 
-La sauvegarde est un seul fichier complet. Elle contient toutes les conversations : protège-la avec `chmod 600 sauvegarde.sqlite` et garde-la hors du dépôt.
+`docker cp` garde les droits du fichier d'origine : la copie sur la machine est donc aussi en `600`. Le fichier de `/tmp` reste dans le conteneur jusqu'à ce qu'il soit recréé, lisible seulement par l'utilisateur du serveur.
 
 ### Sauvegarder serveur arrêté
 
-Arrête le serveur (voir [Arrêt du serveur](#arrêt-du-serveur)), puis copie **tous** les fichiers `murphy.sqlite*` du dossier.
+Sans Docker : arrête le serveur (voir [Arrêt du serveur](#arrêt-du-serveur)), puis copie **tous** les fichiers `murphy.sqlite*` du dossier.
+
+Avec Docker : après un `docker stop`, le serveur a fermé la base proprement et le fichier `murphy.sqlite` suffit :
+
+```bash
+docker stop murphy
+docker cp murphy:/data/murphy.sqlite ./sauvegarde.sqlite
+docker start murphy
+```
 
 ### Restaurer
 
-Arrête le serveur, mets les fichiers `murphy.sqlite-wal` et `murphy.sqlite-shm` de côté, remplace `murphy.sqlite` par la sauvegarde, puis relance le serveur.
+Sans Docker : arrête le serveur, mets les fichiers `murphy.sqlite-wal` et `murphy.sqlite-shm` de côté s'ils existent, remplace `murphy.sqlite` par la sauvegarde, puis relance le serveur.
+
+Avec Docker :
+
+```bash
+docker stop murphy
+docker cp ./sauvegarde.sqlite murphy:/data/murphy.sqlite
+docker run --rm --user 0 --volumes-from murphy ghcr.io/<propriétaire>/murphy-server:latest \
+  sh -c 'chown 1000:1000 /data/murphy.sqlite && chmod 600 /data/murphy.sqlite'
+docker start murphy
+```
+
+`docker cp` garde le propriétaire et les droits du fichier copié depuis la machine. La troisième commande rend le fichier à l'uid 1000 avec les droits `600` ; sans elle, si ton utilisateur n'a pas l'uid 1000, le serveur refuse de démarrer avec « Permission refusée sur la base… ». Avec compose, utilise `docker compose stop`, `cp` et `start` comme dans le tableau plus haut, et donne à `--volumes-from` le nom complet du conteneur (`<dossier>-murphy-1`).
 
 ## Journaux
 
@@ -667,7 +720,7 @@ Le serveur écrit ses journaux sur la sortie standard, une ligne JSON par évén
 - au démarrage, les adresses d'écoute (`Server listening at …`) puis `server ready` avec le port ;
 - pour chaque requête : la méthode, le chemin **sans** la partie `?…`, un identifiant de requête, le statut et la durée. `/health` n'écrit rien au niveau `info` ;
 - pour chaque flux de réponse, une ligne `reply stream ended` : identifiant de conversation, issue (`complete`, `stopped` pour un stop du client, `interrupted` pour une suppression ou un arrêt du serveur, `error:llm_error`, `error:llm_timeout`, `error:interrupted` ou `error:internal`), titre généré ou non, durée totale, délai du premier mot et nombre de caractères ;
-- pour une erreur inattendue : le type et le message de l'erreur interne, au niveau `error` ; pour une erreur du modèle, seulement son type et son statut HTTP.
+- une erreur du modèle n'est pas détaillée : la ligne `reply stream ended` donne seulement l'issue (`error:llm_error`, `error:llm_timeout`…), sans statut HTTP. Pour en connaître la cause, lance `pnpm smoke`. Une erreur inattendue du serveur écrit à la place une ligne `reply stream failed`, au niveau `error`, avec le type, le message et la pile d'appels de l'erreur.
 
 Exemple de ligne de fin de flux (extrait, sans l'heure, le processus, la machine ni l'identifiant de requête) :
 
@@ -690,7 +743,7 @@ Exemple de ligne de fin de flux (extrait, sans l'heure, le processus, la machine
 
 Le serveur s'arrête proprement sur `SIGTERM` (envoyé par `docker stop` ou `systemctl stop`) ou `SIGINT` (`Ctrl+C` dans le terminal) :
 
-1. il n'accepte plus de nouvelle réponse (`409` « Le serveur s'arrête. Réessaie dans un instant. » ou `503`) ;
+1. il n'accepte plus de nouvelle réponse (`409` « Le serveur s'arrête. Réessaie dans un instant. », `503`, ou la connexion est refusée) ;
 2. il abandonne les réponses en cours, qui enregistrent leur texte partiel avec le statut `interrupted`, et les générations de titre, dont le résultat n'est pas enregistré ;
 3. il attend que tout soit enregistré, **5 s au plus**, puis ferme la base.
 
@@ -727,7 +780,7 @@ Raisons possibles dans `Configuration invalide` :
 | Raison                                                  | Variable                      | Que faire                                                                                                  |
 | ------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `manquante`                                             | toute variable obligatoire    | Ajoute la variable.                                                                                        |
-| `ne doit pas être vide`                                 | toutes                        | Donne-lui une valeur.                                                                                      |
+| `ne doit pas être vide`                                 | toute variable obligatoire    | Donne-lui une valeur. (Une variable facultative vide prend sa valeur par défaut.)                          |
 | `doit être une URL http ou https`                       | `LLM_BASE_URL`                | Écris une adresse complète, qui commence par `http://` ou `https://`.                                      |
 | `doit avoir un nom d'hôte`                              | `LLM_BASE_URL`                | Vérifie qu'il n'y a pas de `/` en trop après `https://`.                                                   |
 | `ne doit pas contenir d'identifiants`                   | `LLM_BASE_URL`                | Retire `utilisateur:motdepasse@` de l'adresse ; la clé va dans `LLM_API_KEY`.                              |
@@ -757,4 +810,6 @@ Le serveur ne doit **jamais être exposé sur Internet**. Pour le joindre depuis
 N'ouvre **aucun port** sur ta box ou ton routeur. Avec `HOST=0.0.0.0`, le serveur est aussi joignable depuis ton réseau local (le Wi-Fi de la maison). Pour n'écouter que sur Tailscale :
 
 - sans Docker, mets `HOST` à l'adresse Tailscale ; Tailscale doit alors être démarré avant le serveur ;
-- avec Docker, publie le port sur cette seule adresse : `-p 100.x.y.z:3000:3000` (ou `'100.x.y.z:3000:3000'` dans `compose.yaml`). Docker contourne souvent le pare-feu de la machine (`ufw`), d'où l'intérêt de choisir l'adresse ici.
+- avec Docker, publie le port sur cette seule adresse : `-p 100.x.y.z:3000:3000` (ou `'100.x.y.z:3000:3000'` dans `compose.yaml`). Docker contourne souvent le pare-feu de la machine (`ufw`), d'où l'intérêt de choisir l'adresse ici. Tailscale doit alors être démarré **avant** le conteneur : sinon le lancement échoue avec `failed to bind host port 100.x.y.z:3000/tcp: cannot assign requested address`, et le conteneur reste créé sans tourner. Une fois Tailscale démarré, relance-le avec `docker start murphy`.
+
+N'active **jamais Tailscale Funnel** pour ce serveur : Funnel publie un service sur Internet, ce qui est exactement ce qu'on veut éviter.
