@@ -1,5 +1,6 @@
 interface JestConfigShape {
   transformIgnorePatterns: string[];
+  fakeTimers?: { doNotFake?: string[] };
 }
 
 function loadJestConfig(): JestConfigShape {
@@ -25,6 +26,37 @@ describe('jest.config.js', () => {
     expect(config.transformIgnorePatterns).toHaveLength(defaults.length);
     expect(config.transformIgnorePatterns[0]).toContain('(?!(@shopify/flash-list|');
     expect(config.transformIgnorePatterns.slice(1)).toEqual(defaults.slice(1));
+  });
+
+  it.each([
+    'marked/lib/marked.esm.js',
+    'github-slugger/index.js',
+    'html-entities/dist/esm/index.js',
+    'svg-parser/dist/svg-parser.esm.js',
+    '@jsamr/counter-style/lib/index.js',
+    '@jsamr/react-native-li/lib/index.js',
+  ])('transforme %s, publié en modules ES, que react-native-marked importe', (file) => {
+    const [pattern = ''] = loadJestConfig().transformIgnorePatterns;
+    const pnpmPath = `/repo/node_modules/.pnpm/x@1.0.0/node_modules/${file}`;
+
+    expect(new RegExp(pattern).test(pnpmPath)).toBe(false);
+  });
+
+  it('laisse les microtâches réelles sous les fausses minuteries de renderRouter', () => {
+    // renderRouter installe une nouvelle horloge à chaque test : des microtâches mises sur
+    // l'horloge d'un test précédent ne seraient jamais exécutées, et la lecture des flux simulés
+    // resterait bloquée à partir du deuxième test d'un fichier.
+    expect(loadJestConfig().fakeTimers?.doNotFake).toEqual(
+      expect.arrayContaining(['nextTick', 'queueMicrotask']),
+    );
+  });
+
+  it('laisse les autres paquets non transformés', () => {
+    const [pattern = ''] = loadJestConfig().transformIgnorePatterns;
+
+    expect(
+      new RegExp(pattern).test('/repo/node_modules/.pnpm/x@1.0.0/node_modules/lodash/index.js'),
+    ).toBe(true);
   });
 
   it('échoue clairement si le motif de jest-expo change de format', () => {

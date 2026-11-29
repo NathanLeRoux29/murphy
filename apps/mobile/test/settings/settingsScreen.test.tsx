@@ -7,6 +7,7 @@ import * as apiClient from '../../src/api/client';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { colors, MIN_TOUCH } from '../../src/theme';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import {
   TEST_SETTINGS,
   nativeSecureStoreMock,
@@ -96,6 +97,8 @@ async function press(label: string): Promise<void> {
 function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
 }
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
   resetSecureStore();
@@ -205,6 +208,34 @@ describe('navigation des réglages', () => {
 });
 
 describe('écran Réglages', () => {
+  it('affiche « Code d’accès incorrect. » quand il est ouvert après un code refusé', async () => {
+    seedSettings();
+
+    await renderRouter('./src/app', { initialUrl: '/settings?error=unauthorized' });
+
+    expect(screen.getByTestId('connection-result')).toHaveTextContent("Code d'accès incorrect.");
+    expect(screen.getByTestId('connection-result').props).toMatchObject({
+      accessibilityLiveRegion: 'polite',
+    });
+  });
+
+  it('efface « Code d’accès incorrect. » dès que le code change', async () => {
+    seedSettings();
+    await renderRouter('./src/app', { initialUrl: '/settings?error=unauthorized' });
+
+    await press("Modifier le code d'accès");
+
+    expect(screen.queryByText("Code d'accès incorrect.")).toBeNull();
+  });
+
+  it('n’affiche rien pour une autre raison inconnue passée à l’écran', async () => {
+    seedSettings();
+
+    await renderRouter('./src/app', { initialUrl: '/settings?error=autre' });
+
+    expect(screen.queryByTestId('connection-result')).toBeNull();
+  });
+
   it('propose l’adresse et le code d’accès masqué, vides au premier lancement', async () => {
     await openSettings();
 

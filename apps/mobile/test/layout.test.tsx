@@ -9,12 +9,15 @@ import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { fontMap } from '../src/fonts';
 import { useSettingsStore } from '../src/settings/store';
 import { colors, fontFamily } from '../src/theme';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
 
 jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
   () => jest.requireActual<typeof import('./secureStore')>('./secureStore').nativeSecureStoreMock,
 );
+// L'accueil ouvre une conversation : aucune requête ne part vers un vrai serveur, elle reste en attente.
+jest.mock('../src/api/fetch', () => ({ fetch: jest.fn(() => new Promise(() => undefined)) }));
 
 jest.mock('expo-font', () => ({
   ...jest.requireActual<object>('expo-font'),
@@ -62,6 +65,8 @@ function isEmptyTree(tree: unknown): boolean {
   const { children } = tree as HostNode;
   return children === undefined || children === null || children.length === 0;
 }
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 describe('layout racine', () => {
   beforeEach(() => {

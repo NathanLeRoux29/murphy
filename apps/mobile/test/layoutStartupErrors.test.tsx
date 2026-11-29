@@ -6,12 +6,15 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
 
 import { useSettingsStore } from '../src/settings/store';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
 
 jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
   () => jest.requireActual<typeof import('./secureStore')>('./secureStore').nativeSecureStoreMock,
 );
+// L'accueil ouvre une conversation : aucune requête ne part vers un vrai serveur, elle reste en attente.
+jest.mock('../src/api/fetch', () => ({ fetch: jest.fn(() => new Promise(() => undefined)) }));
 
 jest.mock('expo-font', () => ({
   ...jest.requireActual<object>('expo-font'),
@@ -24,6 +27,8 @@ jest.mock('expo-splash-screen', () => ({
 jest.mock('expo-system-ui', () => ({
   setBackgroundColorAsync: jest.fn(() => Promise.reject(new Error('fond indisponible'))),
 }));
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 describe('layout racine, quand les appels de démarrage échouent', () => {
   beforeEach(() => {

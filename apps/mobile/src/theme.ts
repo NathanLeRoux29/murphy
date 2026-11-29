@@ -1,4 +1,5 @@
 import type { Theme } from 'expo-router';
+import { Platform } from 'react-native';
 
 /**
  * Jetons du thème sombre de Murphy (spec §3.2). C'est le seul fichier où une couleur, un rayon
@@ -59,6 +60,8 @@ export const fontFamily = Object.freeze({
   semiBold: 'PlusJakartaSans_600SemiBold',
   bold: 'PlusJakartaSans_700Bold',
   extraBold: 'PlusJakartaSans_800ExtraBold',
+  /** Police à chasse fixe du système, pour le code : rien à charger. */
+  mono: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
 } as const);
 
 export const fontSize = Object.freeze({
