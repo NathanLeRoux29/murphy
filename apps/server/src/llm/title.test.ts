@@ -56,6 +56,49 @@ describe('fallbackTitle', () => {
 
   it('gives a generic title to a message without any visible text', () => {
     expect(fallbackTitle(' \n\t ')).toBe('Nouvelle conversation');
+    expect(fallbackTitle('...\n?!\n\u200b')).toBe('Nouvelle conversation');
+    expect(fallbackTitle('```\n```')).toBe('Nouvelle conversation');
+  });
+
+  it('skips the lines without any visible character', () => {
+    expect(fallbackTitle('...\n---\nVraie question')).toBe('Vraie question');
+  });
+
+  it('skips the code fence lines, with or without a language', () => {
+    expect(fallbackTitle('```ts\nconst x = 1;\n```')).toBe('const x = 1;');
+    expect(fallbackTitle('  ```  \nconst y = 2;')).toBe('const y = 2;');
+    expect(fallbackTitle('```c++\nint z;')).toBe('int z;');
+  });
+
+  it('never cuts a ZWJ emoji in half', () => {
+    const family = '👨‍👩‍👧';
+    expect(Array.from(family)).toHaveLength(5);
+    // 36 + 5 = 41 code points: the family no longer fits within 40.
+    const title = fallbackTitle(`${'a'.repeat(36)}${family} et la suite`);
+    expect(title).toBe(`${'a'.repeat(36)}…`);
+    // It fits whole when it ends at 40 code points exactly.
+    expect(fallbackTitle(`${'a'.repeat(35)}${family} et la suite`)).toBe(
+      `${'a'.repeat(35)}${family}…`,
+    );
+  });
+
+  it('never separates an accent from its letter', () => {
+    const decomposed = 'e\u0301';
+    const title = fallbackTitle(`${'a'.repeat(39)}${decomposed}t${'é'.repeat(10)}`);
+    expect(title).toBe(`${'a'.repeat(39)}…`);
+  });
+
+  it('cuts by code points when a single character is longer than the limit', () => {
+    const zalgo = `a${'\u0301'.repeat(60)}`;
+    const title = fallbackTitle(zalgo);
+    expect(length(title)).toBe(41);
+    expect(title.endsWith('…')).toBe(true);
+  });
+
+  it('always fits the API title length', () => {
+    for (const message of ['😀'.repeat(200), '👨‍👩‍👧'.repeat(30), 'a'.repeat(5000)]) {
+      expect(length(fallbackTitle(message))).toBeLessThanOrEqual(MAX_TITLE_LENGTH);
+    }
   });
 });
 
@@ -83,8 +126,77 @@ describe('cleanTitle', () => {
     expect(cleanTitle('Recette de tarte…')).toBe('Recette de tarte');
   });
 
-  it('removes the line breaks and reduces the spaces', () => {
-    expect(cleanTitle('\n  Recette   de\ntarte \r\n')).toBe('Recette de tarte');
+  it('removes the line breaks around it and reduces the spaces', () => {
+    expect(cleanTitle('\n  Recette   de \t tarte \r\n')).toBe('Recette de tarte');
+  });
+
+  it('keeps only the first non-empty line of a multi-line answer', () => {
+    expect(cleanTitle('\n\nRecette de tarte\nCe titre résume bien la question posée.')).toBe(
+      'Recette de tarte',
+    );
+    expect(cleanTitle('Recette de tarte\r\nSuite')).toBe('Recette de tarte');
+    expect(cleanTitle('Recette de tarte\rSuite')).toBe('Recette de tarte');
+    expect(cleanTitle('Titre :\nRecette de tarte\nExplication')).toBe('Recette de tarte');
+  });
+
+  it.each([
+    { name: 'low quotes', raw: '„Recette de tarte‟' },
+    { name: 'backticks', raw: '`Recette de tarte`' },
+    { name: 'single quotes inside spaces', raw: "  'Recette de tarte'  " },
+    { name: 'bold markdown', raw: '**Recette de tarte**' },
+    { name: 'italic markdown', raw: '_Recette de tarte_' },
+    { name: 'a heading marker', raw: '# Recette de tarte' },
+    { name: 'a deep heading marker', raw: '###   Recette de tarte' },
+    { name: 'a French prefix', raw: 'Titre : Recette de tarte' },
+    { name: 'an English prefix', raw: 'Title:Recette de tarte' },
+    { name: 'an upper-case prefix', raw: 'TITRE  :  Recette de tarte' },
+    { name: 'a bold prefix', raw: '**Titre :** Recette de tarte' },
+    { name: 'a heading and a prefix', raw: '## Titre : « Recette de tarte ».' },
+  ])('removes $name', ({ raw }) => {
+    expect(cleanTitle(raw)).toBe('Recette de tarte');
+  });
+
+  it('keeps a hash that is not a heading marker', () => {
+    expect(cleanTitle('#1 des ventes')).toBe('#1 des ventes');
+    expect(cleanTitle('Apprendre le C#')).toBe('Apprendre le C#');
+  });
+
+  it('keeps a dot inside the title', () => {
+    expect(cleanTitle('Node.js 24')).toBe('Node.js 24');
+    expect(cleanTitle('Node.js 24.')).toBe('Node.js 24');
+  });
+
+  it('removes the control characters and the invisible marks', () => {
+    expect(cleanTitle('Rec\u0007ette de\u0000 tarte\u007f')).toBe('Recette de tarte');
+    for (const mark of [
+      '\u200b',
+      '\u200e',
+      '\u200f',
+      '\u202a',
+      '\u202b',
+      '\u202c',
+      '\u202d',
+      '\u202e',
+      '\u2066',
+      '\u2067',
+      '\u2068',
+      '\u2069',
+      '\ufeff',
+    ]) {
+      expect(cleanTitle(`${mark}Recette${mark} de tarte${mark}`)).toBe('Recette de tarte');
+    }
+  });
+
+  it('keeps the zero width joiner of a family emoji', () => {
+    expect(cleanTitle('Famille 👨‍👩‍👧')).toBe('Famille 👨‍👩‍👧');
+  });
+
+  it('accepts a title made of a symbol only', () => {
+    expect(cleanTitle('🎉')).toBe('🎉');
+  });
+
+  it('keeps HTML as text: the app shows plain text', () => {
+    expect(cleanTitle('<b>Recette</b> de tarte')).toBe('<b>Recette</b> de tarte');
   });
 
   it('accepts 6 words, refuses 7', () => {
@@ -92,12 +204,24 @@ describe('cleanTitle', () => {
     expect(cleanTitle('un deux trois quatre cinq six sept')).toBeUndefined();
   });
 
-  it.each(['', '   ', '\n', '""', '« »', '.', '...'])(
-    'refuses a title that is empty once cleaned (%j)',
-    (raw) => {
-      expect(cleanTitle(raw)).toBeUndefined();
-    },
-  );
+  it.each([
+    '',
+    '   ',
+    '\n',
+    '""',
+    '« »',
+    '.',
+    '...',
+    '\u200b',
+    '\u200b\u200b',
+    '!?',
+    '— –',
+    '**',
+    '# ',
+    'Titre :',
+  ])('refuses a title that is empty once cleaned (%j)', (raw) => {
+    expect(cleanTitle(raw)).toBeUndefined();
+  });
 
   it('refuses a title longer than MAX_TITLE_LENGTH', () => {
     const word = 'a'.repeat(60);
@@ -162,7 +286,40 @@ describe('generateTitle', () => {
     expect(instructions).toContain('6 mots maximum');
     expect(instructions).toContain('sans guillemets ni ponctuation finale');
     expect(instructions).toContain('dans la langue du message');
+    expect(instructions).toContain('Réponds par le titre seul');
     expect(body.messages.find((message) => message.role === 'user')?.content).toBe(QUESTION);
+  });
+
+  it('sends at most the first 2000 characters of the message', async () => {
+    const t = await setup();
+    // Emoji: 2 UTF-16 units each, so the cut is in code points.
+    const long = `${'😀'.repeat(1999)}ab${'c'.repeat(500)}`;
+    await t.generate(long);
+    await t.generate('😀'.repeat(2000));
+
+    const prompt = (request: number) =>
+      (
+        t.fake.requests[request]?.body as { messages: { role: string; content: string }[] }
+      ).messages.find((message) => message.role === 'user')?.content;
+    expect(prompt(0)).toBe(`${'😀'.repeat(1999)}a`);
+    expect(prompt(1)).toBe('😀'.repeat(2000));
+  });
+
+  it('uses the timers it is given, even for a long timeout', async () => {
+    const t = await setup();
+    t.fake.enqueueJson({ kind: 'hang' });
+    const title = generateTitle(t.llm, QUESTION, {
+      signal: new AbortController().signal,
+      timeoutMs: 60_000,
+      timers: t.timers,
+    });
+    await vi.waitFor(() => {
+      expect(t.fake.requests).toHaveLength(1);
+    });
+    expect(t.timers.pending()).toBe(1);
+    t.timers.advance(60_000);
+    await expect(title).resolves.toBe(fallbackTitle(QUESTION));
+    expect(t.timers.pending()).toBe(0);
   });
 
   it('falls back when the model answers with too many words', async () => {
