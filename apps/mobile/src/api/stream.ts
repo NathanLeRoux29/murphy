@@ -105,7 +105,14 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
 
   function startTimer(ms: number, onTimeout: () => void): void {
     clearTimer();
-    timer = timers.setTimeout(onTimeout, ms);
+    timer = timers.setTimeout(() => {
+      try {
+        onTimeout();
+      } catch {
+        // A throw from a timer would crash a release build. `onTimeout` always calls `finish`,
+        // so a handler that throws here does so after `onEnd` came, once: nothing is left to do.
+      }
+    }, ms);
   }
 
   /**
@@ -122,6 +129,18 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
       if (!gotDone) notify?.();
     } finally {
       handlers.onEnd(gotDone ? 'done' : reason);
+    }
+  }
+
+  /**
+   * A handler threw: the stream ends as `cut`, unless `finish` already ran (then `onEnd` came
+   * once). Nothing is left to report if `onEnd` throws too.
+   */
+  function endAfterHandlerError(): void {
+    try {
+      finish('cut');
+    } catch {
+      // `onEnd` threw: the stream is over anyway.
     }
   }
 
@@ -273,14 +292,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
     if (body !== undefined && body !== 'conflict') await read(body);
   }
 
-  run().catch(() => {
-    // A handler threw: the stream ends as cut. Nothing is left to report if `onEnd` throws too.
-    try {
-      finish('cut');
-    } catch {
-      // `onEnd` threw: the stream is over anyway.
-    }
-  });
+  run().catch(endAfterHandlerError);
   return {
     stop() {
       finish('stopped');

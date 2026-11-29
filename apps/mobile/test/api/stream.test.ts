@@ -1253,4 +1253,36 @@ describe('gestionnaires qui lèvent une erreur', () => {
       ['end', 'cut'],
     ]);
   });
+
+  it('un onFailure qui lève sur le délai de connexion ne fait pas lever la minuterie', async () => {
+    const harness = setup(hangUntilAborted);
+    const rec = recorder(throwingOn('failure'));
+    send(harness, rec);
+    await waitForCalls(harness, 1);
+    expect(() => {
+      harness.timers.advance(15_000);
+    }).not.toThrow();
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('un onEnd qui lève sur le délai d’inactivité ne fait pas lever la minuterie', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder(throwingOn('end'));
+    send(harness, rec);
+    body.push(sse(start));
+    for (let i = 0; i < 50 && rec.events.length < 1; i += 1) await flush();
+    expect(() => {
+      harness.timers.advance(45_000);
+    }).not.toThrow();
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'cut'],
+    ]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
 });
