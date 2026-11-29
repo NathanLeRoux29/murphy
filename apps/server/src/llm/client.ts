@@ -55,16 +55,27 @@ function toLlmError(error: unknown, signal: AbortSignal): LlmError {
   return new LlmError('network');
 }
 
+/**
+ * A redirect is never followed: the conversation and the API key must not be
+ * re-sent to another address than the configured one.
+ */
+const fetchWithoutRedirect: typeof fetch = (input, init) =>
+  fetch(input, { ...init, redirect: 'error' });
+
 export function createLlmClient(config: Config['llm']): LlmClient {
   const provider = createOpenAICompatible({
     name: 'llm',
     baseURL: config.baseUrl,
     apiKey: config.apiKey,
+    fetch: fetchWithoutRedirect,
   });
   const model = provider(config.model);
 
   return {
     async *streamChat({ messages, signal }) {
+      // A consumer that stops iterating (break, throw) does not make the SDK cancel
+      // the request: this controller does, whatever way the iteration ends.
+      const upstream = new AbortController();
       let hasText = false;
       try {
         const result = streamText({
@@ -72,15 +83,17 @@ export function createLlmClient(config: Config['llm']): LlmClient {
           model,
           instructions: SYSTEM_PROMPT,
           messages,
-          abortSignal: signal,
+          abortSignal: AbortSignal.any([signal, upstream.signal]),
           onError: ignore,
         });
         // The text-only stream ends normally on every failure: only the full stream reports them.
         for await (const part of result.stream) {
           if (part.type === 'text-delta') {
-            // The SDK can forward an empty delta (one that only carries provider metadata).
+            // This provider drops empty deltas, but the SDK core forwards one that
+            // carries only provider metadata: it must not reach the consumer.
             if (part.text !== '') {
-              hasText = true;
+              // Whitespace is passed on, but only visible text makes a reply.
+              hasText ||= /\S/.test(part.text);
               yield { type: 'text', text: part.text };
             }
           } else if (part.type === 'reasoning-delta') {
@@ -90,11 +103,16 @@ export function createLlmClient(config: Config['llm']): LlmClient {
           } else if (part.type === 'error' && !InvalidResponseDataError.isInstance(part.error)) {
             throw toLlmError(part.error, signal);
           }
-          // An invalid-response part means the stream ended without a finish reason:
-          // what was received stands, and the check below handles a stream without text.
+          // An invalid-response error part has a single known source: the provider's
+          // streaming path emits it when the stream ends without a finish reason. What
+          // was received stands, and the check below handles a stream without text.
+          // Re-verify that it is still the only source when upgrading the SDK.
         }
       } catch (error) {
+        // The caller's signal only: the internal abort is never reported as `aborted`.
         throw toLlmError(error, signal);
+      } finally {
+        upstream.abort();
       }
       if (!hasText) throw new LlmError('empty');
     },

@@ -182,7 +182,7 @@ describe('streamChat', () => {
     expect(fake.requests[0]?.headers.authorization).toBe(`Bearer ${API_KEY}`);
   });
 
-  it('skips empty text chunks', async () => {
+  it('never yields an empty chunk when the model sends empty deltas (the SDK already drops them)', async () => {
     fake.enqueueStream({ kind: 'stream', chunks: ['', 'Bon', '', 'jour', ''] });
 
     const { chunks, error } = await streamHistory();
@@ -267,6 +267,24 @@ describe('streamChat', () => {
     },
   );
 
+  it('yields whitespace chunks as they come, then maps a whitespace-only reply to empty', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: [' ', '\n'] });
+
+    const { chunks, error } = await streamHistory();
+
+    expect(chunks).toEqual(text(' ', '\n'));
+    expectLlmError(error, 'empty');
+  });
+
+  it('ends normally when text follows leading whitespace', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['  ', 'ok'] });
+
+    const { chunks, error } = await streamHistory();
+
+    expect(error).toBeUndefined();
+    expect(chunks).toEqual(text('  ', 'ok'));
+  });
+
   it('maps reasoning without any text to empty', async () => {
     fake.enqueueStream({ kind: 'reasoning', reasoning: ['Hum'], chunks: [] });
 
@@ -327,6 +345,66 @@ describe('streamChat', () => {
     expect(chunks).toEqual([]);
     expectLlmError(error, 'aborted');
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it('cancels the request when the consumer stops iterating', async () => {
+    fake.enqueueStream({ kind: 'stall', chunks: ['Bon', 'jour'] });
+    const received: LlmChunk[] = [];
+
+    for await (const chunk of client.streamChat({ messages: HISTORY, signal: signal() })) {
+      received.push(chunk);
+      break;
+    }
+
+    expect(received).toEqual(text('Bon'));
+    await waitForRequestAborted();
+  });
+
+  it('cancels the request when the consumer throws while iterating', async () => {
+    fake.enqueueStream({ kind: 'stall', chunks: ['Bon', 'jour'] });
+    const failure = new Error('consumer failure');
+
+    const thrown = await rejection(
+      (async () => {
+        for await (const chunk of client.streamChat({ messages: HISTORY, signal: signal() })) {
+          expect(chunk).toEqual({ type: 'text', text: 'Bon' });
+          throw failure;
+        }
+      })(),
+    );
+
+    expect(thrown).toBe(failure);
+    await waitForRequestAborted();
+  });
+
+  it('does not flag a completed request as aborted', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['Bon', 'jour'] });
+
+    const first = await streamHistory();
+    // A second round trip leaves the fake time to see the first connection close, if it did.
+    const second = await streamHistory();
+
+    expect(first.error).toBeUndefined();
+    expect(first.chunks).toEqual(text('Bon', 'jour'));
+    expect(second.error).toBeUndefined();
+    expect(fake.requests.map((request) => request.aborted)).toEqual([false, false]);
+  });
+
+  it('refuses a redirect: network error, and nothing is sent to the redirect target', async () => {
+    const target = await startFakeLlm();
+    try {
+      fake.enqueueStream({ kind: 'redirect', location: `${target.baseUrl}/chat/completions` });
+
+      const { chunks, error } = await streamHistory();
+
+      expect(chunks).toEqual([]);
+      expectLlmError(error, 'network');
+      expectNoPrivateData(error, target.baseUrl);
+      expect(fake.requests).toHaveLength(1);
+      expect(target.requests).toHaveLength(0);
+    } finally {
+      await target.close();
+    }
   });
 
   it('maps an unreachable model to network', async () => {
