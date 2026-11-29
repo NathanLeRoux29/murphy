@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { Linking, StyleSheet, type TextStyle } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
-import { colors, fontFamily } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
 
 const openURL = jest.spyOn(Linking, 'openURL');
 
@@ -15,7 +15,7 @@ function renderedTree(): string {
   return JSON.stringify(screen.toJSON());
 }
 
-type Mood = 'content' | 'reflechit';
+type Mood = 'content' | 'reflechit' | 'oups';
 
 /** The mascot in this mood. It is hidden from screen readers: the cell speaks for it. */
 function mascot(mood: Mood) {
@@ -215,13 +215,78 @@ describe('message de Murphy', () => {
     expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
   });
 
-  it.each(['complete', 'error', 'interrupted'] as const)(
+  it.each(['complete', 'interrupted'] as const)(
     'ne réfléchit plus une fois la réponse %s, même vide',
     async (status) => {
       await renderReply('', status);
 
       expect(mascot('content')).toBeOnTheScreen();
       expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+    },
+  );
+
+  it.each([
+    ['vide', ''],
+    ['avec du texte', 'Il faut du'],
+  ])('une réponse en erreur, %s, montre Murphy « oups »', async (_case, content) => {
+    await renderReply(content, 'error');
+
+    expect(mascot('oups')).toBeOnTheScreen();
+    expect(queryMascot('content')).toBeNull();
+    expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+    expectSilentMascot();
+  });
+
+  it('une réponse interrompue après du texte garde ce texte et le dit', async () => {
+    await renderReply('Il faut du **lait**', 'interrupted');
+
+    expect(screen.getByText('lait')).toBeOnTheScreen();
+    expect(screen.getByText('Réponse interrompue.')).toBeOnTheScreen();
+    // La mention fait partie du message : la cellule la lit avec le texte.
+    expect(
+      within(screen.getByTestId('assistant-message')).getByText('Réponse interrompue.'),
+    ).toBeOnTheScreen();
+    expect(mascot('content')).toBeOnTheScreen();
+  });
+
+  it('une réponse en erreur après du texte garde ce texte et dit qu’elle est interrompue', async () => {
+    await renderReply('Il faut du lait', 'error');
+
+    expect(screen.getByText('Il faut du lait')).toBeOnTheScreen();
+    expect(screen.getByText('Réponse interrompue.')).toBeOnTheScreen();
+    expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
+  });
+
+  it('pendant une reprise, Murphy réfléchit et l’ancien texte reste visible, sans mention', async () => {
+    await renderReply('Il faut du **lait**', 'retrying');
+
+    expect(screen.getByText('lait')).toBeOnTheScreen();
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(queryMascot('content')).toBeNull();
+    expect(screen.getByLabelText('Murphy réfléchit')).toBe(screen.getByTestId('assistant-message'));
+    expectSilentMascot();
+    // Les points disent l'attente à l'œil seulement ; la mention de l'ancienne réponse s'efface.
+    const dots = screen.getByText('…', { includeHiddenElements: true });
+    expect(dots.props).toMatchObject({ accessibilityElementsHidden: true });
+    expect(screen.queryByText('Réponse interrompue.')).toBeNull();
+    expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
+  });
+
+  it('pendant la reprise d’une réponse vide, Murphy réfléchit aussi', async () => {
+    await renderReply('', 'retrying');
+
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(screen.getByText('…', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
+  });
+
+  it.each(['complete', 'streaming'] as const)(
+    'une réponse %s ne porte aucune mention',
+    async (status) => {
+      await renderReply('Bonjour', status);
+
+      expect(screen.queryByText('Réponse interrompue.')).toBeNull();
+      expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
     },
   );
 
@@ -274,5 +339,63 @@ describe('message de Murphy', () => {
     await renderReply('Bonjour');
 
     expect(screen.getByText('Bonjour').props).toMatchObject({ selectable: false });
+  });
+});
+
+describe('« Réessayer » sous une réponse', () => {
+  function retryButton() {
+    return screen.getByRole('button', { name: 'Réessayer la réponse' });
+  }
+
+  it.each(['error', 'interrupted'] as const)(
+    'une réponse %s propose « Réessayer », qui appelle onRetry',
+    async (status) => {
+      const onRetry = jest.fn();
+      await render(
+        <AssistantMessage content="" status={status} onCopy={jest.fn()} onRetry={onRetry} />,
+      );
+
+      expect(within(retryButton()).getByText('Réessayer')).toBeOnTheScreen();
+      expect(retryButton()).toBeEnabled();
+      await fireEvent.press(retryButton());
+
+      expect(onRetry).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('le bouton est hors de la cellule, pour que le lecteur d’écran l’atteigne seul', async () => {
+    await render(
+      <AssistantMessage
+        content="Il faut"
+        status="interrupted"
+        onCopy={jest.fn()}
+        onRetry={jest.fn()}
+      />,
+    );
+
+    expect(
+      within(screen.getByTestId('assistant-message')).queryByRole('button', {
+        name: 'Réessayer la réponse',
+      }),
+    ).toBeNull();
+    expect(retryButton()).toBeOnTheScreen();
+  });
+
+  it('a une zone tactile d’au moins 44 px', async () => {
+    await render(
+      <AssistantMessage content="" status="error" onCopy={jest.fn()} onRetry={jest.fn()} />,
+    );
+
+    expect(retryButton()).toHaveStyle({ minHeight: MIN_TOUCH, minWidth: MIN_TOUCH });
+    expect(
+      StyleSheet.flatten(within(retryButton()).getByText('Réessayer').props['style'] as TextStyle),
+    ).toMatchObject({ color: colors.accent });
+  });
+
+  it('sans onRetry, aucun bouton', async () => {
+    await renderReply('', 'error');
+
+    expect(screen.queryByRole('button', { name: 'Réessayer la réponse' })).toBeNull();
+    expect(screen.queryByText('Réessayer')).toBeNull();
   });
 });

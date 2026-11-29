@@ -1562,12 +1562,14 @@ describe('reprise de la dernière réponse', () => {
     expect(post).toMatchObject({ path: RETRY_PATH, body: undefined });
     expect(harness.store.getState().replying).toBe(true);
     expect(shown(harness.store)).toHaveLength(failedHistory.length);
+    // « retrying » : l'ancien texte reste, en attendant le premier mot de la nouvelle réponse.
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'retrying']);
     stream.push(start, delta(' '), delta('\n'));
     await waitFor(() => {
       expect(harness.timers.pending()).toBe(2);
     });
     harness.timers.advance(DELTA_FLUSH_MS);
-    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'streaming']);
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'retrying']);
 
     stream.push(delta('Nouveau'));
     await waitFor(() => {
@@ -1593,6 +1595,7 @@ describe('reprise de la dernière réponse', () => {
     const harness = setupRetry(reads);
     await openConversation(harness);
     const stream = await retryAndConnect(harness);
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'retrying']);
 
     stream.push(start, delta('  '), llmError);
 
@@ -1862,8 +1865,84 @@ describe('reprise de la dernière réponse', () => {
 
     expect(shown(harness.store)).toEqual([
       ['user', 'Une recette de crêpes ?', 'complete'],
-      ['assistant', 'Ancien texte', 'streaming'],
+      ['assistant', 'Ancien texte', 'retrying'],
     ]);
+  });
+
+  it('une réponse en échec et vide : « retrying », puis « error » de nouveau sur une erreur précoce', async () => {
+    const harness = setupRetry(
+      laterReads([message('user', 'Une question'), message('assistant', '', 'error')]),
+    );
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', '', 'retrying']);
+
+    stream.push(start, llmError);
+
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', '', 'error']);
+  });
+
+  it('refuse une reprise pendant une réponse, même sur une réponse en échec', async () => {
+    const harness = setupRetry(
+      laterReads([message('user', 'Une question'), message('assistant', '', 'error')]),
+    );
+    await openConversation(harness);
+    harness.store.setState({ replying: true });
+
+    expect(harness.store.getState().retry()).toBe(false);
+
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', '', 'error']);
+    expect(harness.requests.some((r) => r.method === 'POST')).toBe(false);
+  });
+
+  it.each(['Rien à réessayer.', 'Une réponse est déjà en cours.'])(
+    'refus 409 « %s » : l’appli relit les messages, et l’erreur reste affichée',
+    async (text) => {
+      const reads = laterReads(failedHistory);
+      const harness = setupRetry(reads, (request) =>
+        request.method === 'POST' ? envelope(409, 'conflict', text) : undefined,
+      );
+      await openConversation(harness);
+
+      expect(harness.store.getState().retry()).toBe(true);
+
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+      // Une reprise faite ailleurs a terminé la réponse.
+      reads.answer(
+        json({
+          messages: [
+            message('user', 'Une recette de crêpes ?'),
+            message('assistant', 'Texte complet', 'complete'),
+          ],
+        }),
+      );
+      await waitFor(() => {
+        expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Texte complet', 'complete']);
+      });
+      expect(harness.store.getState().error).toBe(text);
+      expect(harness.store.getState().replying).toBe(false);
+    },
+  );
+
+  it('un autre refus avant le flux ne relit pas les messages', async () => {
+    const reads = laterReads(failedHistory);
+    const harness = setupRetry(reads, (request) =>
+      request.method === 'POST' ? envelope(400, 'invalid_request', 'Requête invalide.') : undefined,
+    );
+    await openConversation(harness);
+
+    expect(harness.store.getState().retry()).toBe(true);
+
+    await waitFor(() => {
+      expect(harness.store.getState().error).toBe('Requête invalide.');
+    });
+    await tick();
+    expect(reads.reads()).toBe(1);
   });
 });
 
