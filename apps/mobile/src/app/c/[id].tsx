@@ -138,7 +138,8 @@ export default function ChatScreen() {
       </View>
 
       <View style={styles.list}>
-        <MessageList onCopy={copy} />
+        {/* One list per conversation: its scroll state does not carry over to the next one. */}
+        <MessageList key={id} onCopy={copy} />
       </View>
 
       {copied && (

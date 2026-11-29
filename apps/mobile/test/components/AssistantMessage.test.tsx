@@ -257,6 +257,29 @@ describe('message de Murphy', () => {
     expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
   });
 
+  it('pendant une reprise, Murphy réfléchit et l’ancien texte reste visible, sans mention', async () => {
+    await renderReply('Il faut du **lait**', 'retrying');
+
+    expect(screen.getByText('lait')).toBeOnTheScreen();
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(queryMascot('content')).toBeNull();
+    expect(screen.getByLabelText('Murphy réfléchit')).toBe(screen.getByTestId('assistant-message'));
+    expectSilentMascot();
+    // Les points disent l'attente à l'œil seulement ; la mention de l'ancienne réponse s'efface.
+    const dots = screen.getByText('…', { includeHiddenElements: true });
+    expect(dots.props).toMatchObject({ accessibilityElementsHidden: true });
+    expect(screen.queryByText('Réponse interrompue.')).toBeNull();
+    expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
+  });
+
+  it('pendant la reprise d’une réponse vide, Murphy réfléchit aussi', async () => {
+    await renderReply('', 'retrying');
+
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(screen.getByText('…', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
+  });
+
   it.each(['complete', 'streaming'] as const)(
     'une réponse %s ne porte aucune mention',
     async (status) => {
@@ -367,26 +390,6 @@ describe('« Réessayer » sous une réponse', () => {
     expect(
       StyleSheet.flatten(within(retryButton()).getByText('Réessayer').props['style'] as TextStyle),
     ).toMatchObject({ color: colors.accent });
-  });
-
-  it('désactivé, il n’appelle pas onRetry', async () => {
-    const onRetry = jest.fn();
-    await render(
-      <AssistantMessage
-        content=""
-        status="error"
-        onCopy={jest.fn()}
-        onRetry={onRetry}
-        retryDisabled
-      />,
-    );
-
-    expect(retryButton()).toBeDisabled();
-    // Grisé : il ne prend plus la couleur vive.
-    expect(textStyle('Réessayer')).toMatchObject({ color: colors.textSecondary });
-    await fireEvent.press(retryButton());
-
-    expect(onRetry).not.toHaveBeenCalled();
   });
 
   it('sans onRetry, aucun bouton', async () => {

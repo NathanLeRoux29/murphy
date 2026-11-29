@@ -93,7 +93,8 @@ describe('liste des messages', () => {
 
     const position = lastProps().maintainVisibleContentPosition;
     expect(position).toMatchObject({ startRenderingFromBottom: true });
-    expect(position?.autoscrollToBottomThreshold).toEqual(expect.any(Number));
+    // Un cinquième d'écran : le même seuil fait apparaître le bouton « tout en bas ».
+    expect(position?.autoscrollToBottomThreshold).toBe(0.2);
     expect(position?.disabled).not.toBe(true);
   });
 
@@ -179,22 +180,6 @@ describe('« Réessayer » sous la dernière réponse', () => {
     expect(retryButtons()).toHaveLength(0);
   });
 
-  it('le bouton est désactivé pendant une réponse', async () => {
-    showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', '', 'error'));
-    useMessageStore.setState({ replying: true });
-    await render(<MessageList onCopy={jest.fn()} />);
-
-    const button = screen.getByRole('button', { name: 'Réessayer la réponse' });
-    expect(button).toBeDisabled();
-    await fireEvent.press(button);
-    expect(retryMock).not.toHaveBeenCalled();
-
-    await act(() => {
-      useMessageStore.setState({ replying: false });
-    });
-    expect(screen.getByRole('button', { name: 'Réessayer la réponse' })).toBeEnabled();
-  });
-
   it('le bouton disparaît quand la reprise commence', async () => {
     showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', 'Il faut', 'interrupted'));
     await render(<MessageList onCopy={jest.fn()} />);
@@ -205,7 +190,7 @@ describe('« Réessayer » sous la dernière réponse', () => {
         replying: true,
         messages: {
           ...useMessageStore.getState().messages,
-          a1: chat('a1', 'assistant', 'Il faut', 'streaming'),
+          a1: chat('a1', 'assistant', 'Il faut', 'retrying'),
         },
       });
     });
@@ -260,13 +245,20 @@ describe('bouton « tout en bas »', () => {
     expect(within(button).getByText('↓')).toBeOnTheScreen();
   });
 
-  it('reste caché tout près du bas, là où la liste suit encore le texte', async () => {
+  it('reste caché à 0,15 écran du bas, là où la liste suit encore le texte', async () => {
     await render(<MessageList onCopy={jest.fn()} />);
 
-    // À un huitième d'écran du bas : la liste suit encore le bas (seuil d'un cinquième).
-    await scrollTo(CONTENT - SCREEN - SCREEN / 8);
+    await scrollTo(CONTENT - SCREEN - SCREEN * 0.15);
 
     expect(scrollButton()).toBeNull();
+  });
+
+  it('apparaît à 0,25 écran du bas, là où la liste ne suit plus le texte', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await scrollTo(CONTENT - SCREEN - SCREEN * 0.25);
+
+    expect(scrollButton()).toBeOnTheScreen();
   });
 
   it('disparaît quand l’utilisateur revient en bas', async () => {

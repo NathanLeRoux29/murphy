@@ -14,8 +14,6 @@ export interface AssistantMessageProps {
   onCopy: (content: string) => void;
   /** Given for the reply the server can generate again: « Réessayer » shows under it. */
   onRetry?: (() => void) | undefined;
-  /** « Réessayer » is greyed out (a reply is coming). */
-  retryDisabled?: boolean;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -28,13 +26,18 @@ function noteOf(content: string, status: ChatMessageStatus): string | null {
 
 const AVATAR_SIZE = 24;
 
+/** Whether Murphy is waiting for the first text: of a reply, or of a retry (old text shown). */
+function isWaiting(content: string, status: ChatMessageStatus): boolean {
+  return status === 'retrying' || (status === 'streaming' && content === '');
+}
+
 /**
- * Murphy thinks between the send and the first text of the reply, then is happy; a reply in
- * error (the model failed or timed out) makes him `oups`.
+ * Murphy thinks until the first text of the reply, then is happy; a reply in error (the model
+ * failed or timed out) makes him `oups`.
  */
 function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
   if (status === 'error') return 'oups';
-  return status === 'streaming' && content === '' ? 'reflechit' : 'content';
+  return isWaiting(content, status) ? 'reflechit' : 'content';
 }
 
 /**
@@ -46,7 +49,6 @@ export const AssistantMessage = memo(function AssistantMessage({
   status,
   onCopy,
   onRetry,
-  retryDisabled = false,
 }: AssistantMessageProps) {
   // One renderer per text: see `replyMarkdown`.
   const markdown = useMemo(() => replyMarkdown(content), [content]);
@@ -77,7 +79,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           <Text style={styles.name}>Murphy</Text>
         </View>
         {content !== '' && elements}
-        {content === '' && status === 'streaming' && (
+        {isWaiting(content, status) && (
           // The cell already says that Murphy thinks: the dots are for the eye only.
           <Text
             accessibilityElementsHidden
@@ -94,13 +96,10 @@ export const AssistantMessage = memo(function AssistantMessage({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Réessayer la réponse"
-          disabled={retryDisabled}
           style={styles.retry}
           onPress={onRetry}
         >
-          <Text style={[styles.retryText, retryDisabled && styles.retryTextDisabled]}>
-            Réessayer
-          </Text>
+          <Text style={styles.retryText}>Réessayer</Text>
         </Pressable>
       )}
     </>
@@ -124,5 +123,4 @@ const styles = StyleSheet.create({
     marginLeft: spacing[4],
   },
   retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
-  retryTextDisabled: { color: colors.textSecondary },
 });

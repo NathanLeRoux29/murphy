@@ -20,10 +20,11 @@ import {
 import { systemTimers } from '../api/timers';
 
 /**
- * `streaming` while the reply arrives; `unsent` for a message of the user the server did not
- * get; otherwise the status the server saved.
+ * `streaming` while the reply arrives; `retrying` while a retry waits for its first visible text
+ * (the old text stays); `unsent` for a message of the user the server did not get; otherwise the
+ * status the server saved.
  */
-export type ChatMessageStatus = MessageStatus | 'streaming' | 'unsent';
+export type ChatMessageStatus = MessageStatus | 'streaming' | 'retrying' | 'unsent';
 
 export interface ChatMessage {
   /** Stable list key: the server id for loaded messages, a local key for the ones sent here. */
@@ -281,7 +282,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     /**
-     * `afterStream`: the end of a stream reads again. Its error stays on screen, and a read
+     * `afterStream`: the end of a stream, or a retry refused with a 409, reads again. Its error stays on screen, and a read
      * overtaken by a send is done again later (`staleRead`).
      */
     async function read(withTitle: boolean, afterStream = false): Promise<void> {
@@ -347,7 +348,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         deps.timers.clearTimeout(flushTimer);
         flushTimer = null;
         if (!visible()) return;
-        if (get().messages[replyKey]?.content !== received) patch(replyKey, { content: received });
+        const reply = get().messages[replyKey];
+        // A retry: its first visible text replaces the old one, and the reply is streaming.
+        if (reply?.status === 'retrying')
+          patch(replyKey, { content: received, status: 'streaming' });
+        else if (reply?.content !== received) patch(replyKey, { content: received });
       }
 
       /** The reply is over for the user: the send button comes back. */
@@ -535,7 +540,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const last = key === null ? undefined : messages[key];
         if (conversationId === null || !canSend() || last === undefined) return false;
         const previousStatus = last.status;
-        patch(last.key, { status: 'streaming' });
+        patch(last.key, { status: 'retrying' });
         follow(
           {
             conversationId,
@@ -545,6 +550,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             onFailure(failure) {
               patch(last.key, { status: previousStatus });
               fail(failure);
+              // 409: a reply is under way, or done elsewhere (« Rien à réessayer. »). The messages
+              // are read again to show where the server is; its error stays on screen.
+              if (failure.kind === 'server' && failure.status === 409) void read(false, true);
             },
           },
           (handlers) => retryLastReply(deps.stream, conversationId, handlers),

@@ -32,11 +32,8 @@ function retry(): void {
 /** One cell: it subscribes to its own message, so a delta renders only the streaming cell. */
 const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowProps) {
   const message = useChatMessage(messageKey);
-  // Only the last reply can be generated again: `null` for every other cell, else whether a
-  // reply is coming (the button is then disabled).
-  const retryBlocked = useMessageStore((state) =>
-    retryableReply(state) === messageKey ? state.replying : null,
-  );
+  // Only the last reply can be generated again. During a reply, `retry` itself refuses.
+  const retryable = useMessageStore((state) => retryableReply(state) === messageKey);
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
@@ -52,8 +49,7 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       content={message.content}
       status={message.status}
       onCopy={onCopy}
-      onRetry={retryBlocked === null ? undefined : retry}
-      retryDisabled={retryBlocked === true}
+      onRetry={retryable ? retry : undefined}
     />
   );
 });

@@ -1,5 +1,6 @@
 import { MAX_MESSAGE_LENGTH } from '@murphy/shared';
 import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { DeviceEventEmitter, StyleSheet, type TextStyle } from 'react-native';
 
@@ -699,10 +700,16 @@ describe('humeurs et réponses interrompues', () => {
     expect(await screen.findByText('Réponse interrompue.')).toBeOnTheScreen();
     expect(screen.getByText('Il faut du lait')).toBeOnTheScreen();
     expect(oups()).toBeNull();
-    await retryReply(server);
+    const retried = await retryReply(server);
     expect(posts(server)).toEqual([MESSAGES_PATH, RETRY_PATH]);
-    // Le texte partiel reste jusqu'au premier mot de la nouvelle réponse.
+    // Le texte partiel reste jusqu'au premier mot de la nouvelle réponse, et Murphy réfléchit.
     expect(screen.getByText('Il faut du lait')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+    expect(screen.queryByText('Réponse interrompue.')).toBeNull();
+    retried.push(start, delta('Il faut du beurre.'), done);
+    expect(await screen.findByText('Il faut du beurre.')).toBeOnTheScreen();
+    expect(screen.queryByText('Il faut du lait')).toBeNull();
+    expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
   });
 
   it('coupure du flux après du texte : le texte reste, « Réponse interrompue » et « Réessayer »', async () => {
@@ -757,5 +764,32 @@ describe('humeurs et réponses interrompues', () => {
 
     expect(screen.queryByRole('button', { name: 'Réessayer la réponse' })).toBeNull();
     expect(oups()).toBeNull();
+  });
+});
+
+describe('bouton « tout en bas »', () => {
+  it('ne passe pas d’une conversation à l’autre sur le même écran', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    await fireEvent.scroll(screen.getByTestId('message-list'), {
+      nativeEvent: {
+        contentOffset: { x: 0, y: 0 },
+        contentSize: { width: 400, height: 3_000 },
+        layoutMeasurement: { width: 400, height: 800 },
+      },
+    });
+    expect(screen.getByRole('button', { name: 'Défiler tout en bas' })).toBeOnTheScreen();
+
+    // Le menu (tâche 9) changera de conversation sans quitter l'écran.
+    await act(() => {
+      router.setParams({ id: OTHER_CONVERSATION_ID });
+    });
+
+    await waitFor(() => {
+      expect(useMessageStore.getState().conversationId).toBe(OTHER_CONVERSATION_ID);
+    });
+    expect(screen.getByTestId('chat-screen')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Défiler tout en bas' })).toBeNull();
   });
 });
