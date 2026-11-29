@@ -25,7 +25,8 @@ const MESSAGES = {
  */
 const MASK = '••••';
 
-function messageFor(failure: ApiFailure): string {
+/** The French message shown for a failure: the server's own message for `server`. */
+export function failureMessage(failure: ApiFailure): string {
   return failure.kind === 'server' ? failure.message : MESSAGES[failure.kind];
 }
 
@@ -38,7 +39,7 @@ export class ApiError extends Error {
   readonly failure: ApiFailure;
 
   constructor(failure: ApiFailure) {
-    super(messageFor(failure));
+    super(failureMessage(failure));
     this.failure = failure;
   }
 }

@@ -130,6 +130,7 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
   - Elle continue de lire `title` en arrière-plan.
   - Elle n'attend jamais la fermeture du flux avant l'envoi suivant.
   - Une coupure après `done` n'est pas une erreur.
+- **`offline` avant le flux (tâche 8a).** Un `onFailure({ kind: 'offline' })` du client de streaming ne prouve pas que le message n'a pas été enregistré. Le serveur enregistre le message de l'utilisateur **avant** d'envoyer ses en-têtes : si le délai de connexion expire ou si le réseau tombe à ce moment-là, le message peut déjà exister. Après un `offline`, l'appli relit donc les messages avant de proposer « Non envoyé · Réessayer ». Sinon, « Réessayer » créerait un doublon, ou recevrait une 409 si la réponse est encore en cours.
 - **Conversation sans titre.** Certaines conversations n'ont jamais de titre : la première réponse a échoué, ou la génération du titre a été coupée par un arrêt du serveur. L'appli affiche un titre provisoire quand `title` vaut `null`.
 
 ## Étape 2 — Outils

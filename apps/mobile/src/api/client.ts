@@ -9,6 +9,7 @@ import {
 } from '@murphy/shared';
 
 import { ApiError, failureFromResponse, parseJsonBody } from './errors';
+import { systemTimers } from './timers';
 
 export interface Settings {
   serverUrl: string;
@@ -39,22 +40,44 @@ export interface ApiClientDeps {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-const systemTimers: Timers = {
-  setTimeout: (callback, ms) => setTimeout(callback, ms),
-  clearTimeout: (handle) => {
-    clearTimeout(handle as ReturnType<typeof setTimeout>);
-  },
-};
-
-interface Endpoint {
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
-  /** Appended to the server address as is: `new URL(path, base)` would drop the base's path. */
-  path: string;
-  body?: unknown;
+interface Endpoint extends Route {
   /** The only success status the contract allows for this route. */
   status: number;
   /** A 404 with the error envelope on this route means the conversation does not exist. */
   conversationRoute: boolean;
+}
+
+/** What a request to the server needs, for the API client and the stream client alike. */
+export interface Route {
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  /** Appended to the server address as is: `new URL(path, base)` would drop the base's path. */
+  path: string;
+  /** Sent as JSON when present. */
+  body?: unknown;
+}
+
+/**
+ * Builds every request sent to the server, so that its rules live in one place: the access code
+ * in the `Authorization` header only, no redirect, the URL built by concatenation.
+ */
+export function buildRequest(
+  settings: Settings,
+  route: Route,
+  signal: AbortSignal,
+): { url: string; init: RequestInit } {
+  const headers: Record<string, string> = { authorization: `Bearer ${settings.accessToken}` };
+  const init: RequestInit = {
+    method: route.method,
+    headers,
+    signal,
+    // A redirect could send the access code or the data to another server: it fails as `offline`.
+    redirect: 'error',
+  };
+  if (route.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    init.body = JSON.stringify(route.body);
+  }
+  return { url: settings.serverUrl + route.path, init };
 }
 
 interface Schema<T> {
@@ -85,20 +108,8 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       // Unreadable settings: the server cannot be reached. The original error is dropped too.
       throw new ApiError({ kind: 'offline' });
     }
-    const { serverUrl, accessToken } = settings;
     const controller = new AbortController();
-    const headers: Record<string, string> = { authorization: `Bearer ${accessToken}` };
-    const init: RequestInit = {
-      method: endpoint.method,
-      headers,
-      signal: controller.signal,
-      // A redirect could send the access code or the data to another server: it fails as `offline`.
-      redirect: 'error',
-    };
-    if (endpoint.body !== undefined) {
-      headers['content-type'] = 'application/json';
-      init.body = JSON.stringify(endpoint.body);
-    }
+    const { url, init } = buildRequest(settings, endpoint, controller.signal);
 
     const timer = timers.setTimeout(() => {
       controller.abort();
@@ -107,7 +118,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     let text: string;
     try {
       // The timeout covers the body too: an abort during `text()` rejects it.
-      response = await deps.fetch(serverUrl + endpoint.path, init);
+      response = await deps.fetch(url, init);
       text = await response.text();
     } catch {
       // Network failure, refused redirect or timeout. The original error is dropped: no detail leaks.
@@ -120,7 +131,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       throw new ApiError(
         failureFromResponse(response, text, {
           conversationRoute: endpoint.conversationRoute,
-          secret: accessToken,
+          secret: settings.accessToken,
         }),
       );
     }

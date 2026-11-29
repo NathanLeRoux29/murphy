@@ -2,6 +2,7 @@ import {
   ApiError,
   failureFromErrorResponse,
   failureFromResponse,
+  failureMessage,
   parseJsonBody,
   type ApiFailure,
 } from '../../src/api/errors';
@@ -11,6 +12,17 @@ const SECRET = 'code-secret-de-test-0123456789';
 function envelope(code: string, message: string): unknown {
   return { error: { code, message } };
 }
+
+const FRENCH_MESSAGES: [ApiFailure, string][] = [
+  [{ kind: 'offline' }, 'Murphy fait dodo : impossible de joindre le serveur.'],
+  [{ kind: 'unauthorized' }, "Code d'accès incorrect."],
+  [{ kind: 'not_found' }, 'Conversation introuvable.'],
+  [{ kind: 'invalid-response' }, 'Réponse illisible du serveur.'],
+  [
+    { kind: 'server', status: 409, code: 'conflict', message: 'Une réponse est déjà en cours.' },
+    'Une réponse est déjà en cours.',
+  ],
+];
 
 describe('ApiError', () => {
   it('est une Error nommée ApiError qui porte son échec', () => {
@@ -24,20 +36,17 @@ describe('ApiError', () => {
     expect(error.failure).toBe(failure);
   });
 
-  it.each<[ApiFailure, string]>([
-    [{ kind: 'offline' }, 'Murphy fait dodo : impossible de joindre le serveur.'],
-    [{ kind: 'unauthorized' }, "Code d'accès incorrect."],
-    [{ kind: 'not_found' }, 'Conversation introuvable.'],
-    [{ kind: 'invalid-response' }, 'Réponse illisible du serveur.'],
-    [
-      { kind: 'server', status: 409, code: 'conflict', message: 'Une réponse est déjà en cours.' },
-      'Une réponse est déjà en cours.',
-    ],
-  ])('donne un message en français pour %j', (failure, message) => {
+  it.each(FRENCH_MESSAGES)('donne un message en français pour %j', (failure, message) => {
     const error = new ApiError(failure);
 
     expect(error.message).toBe(message);
     expect(String(error)).toBe(`ApiError: ${message}`);
+  });
+});
+
+describe('failureMessage', () => {
+  it.each(FRENCH_MESSAGES)('donne le message en français de %j', (failure, message) => {
+    expect(failureMessage(failure)).toBe(message);
   });
 });
 

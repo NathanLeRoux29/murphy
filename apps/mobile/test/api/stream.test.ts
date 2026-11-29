@@ -98,8 +98,9 @@ function recorder(afterEach: (event: Recorded) => void = () => undefined): Recor
       record(['failure', failure]);
     },
     onEnd: (reason) => {
-      record(['end', reason]);
+      // Resolved first: `afterEach` may throw.
       resolveEnded(reason);
+      record(['end', reason]);
     },
   };
   return { handlers, events, ended };
@@ -426,9 +427,76 @@ describe('découpage du flux', () => {
       ['end', 'done'],
     ]);
   });
+
+  it.each([
+    ['du JSON coupé', 'data: {"type":"delta","te'],
+    ['un événement connu incomplet', 'data: {"type":"start","userMessageId":"40411e6d"}'],
+  ])('abandonne un dernier événement tronqué (%s) : cut, sans erreur', async (_name, truncated) => {
+    const harness = setup((call) => sseText(sse(start, delta('Je ')) + truncated, call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Je '],
+      ['end', 'cut'],
+    ]);
+  });
+
+  it('abandonne un dernier événement tronqué au milieu d’un caractère UTF-8', async () => {
+    const bytes = new TextEncoder().encode(sse(start) + 'data: {"type":"delta","text":"é');
+    const harness = setup((call) => {
+      const body = fakeBody();
+      // The stream ends after the first byte of « é ».
+      body.push(bytes.slice(0, bytes.length - 1));
+      body.close();
+      return sseResponse(body, call);
+    });
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'cut'],
+    ]);
+  });
+
+  it('vide le décodeur à la fin : un octet UTF-8 incomplet après le JSON rend le dernier bloc illisible', async () => {
+    const harness = setup((call) => {
+      const body = fakeBody();
+      body.push(sse(start) + 'data: {"type":"delta","text":"Je "}');
+      // First byte of « é », never completed.
+      body.push(new Uint8Array([0xc3]));
+      body.close();
+      return sseResponse(body, call);
+    });
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'cut'],
+    ]);
+  });
 });
 
 describe('erreurs dans le flux', () => {
+  it.each([
+    ['llm_error', 'Murphy a rencontré un problème. Réessaie.'],
+    ['llm_timeout', 'Murphy ne répond pas. Réessaie.'],
+    ['interrupted', 'La réponse a été interrompue.'],
+    ['internal', 'Erreur interne du serveur.'],
+    ['invalid_request', 'Requête invalide.'],
+    ['not_found', 'Conversation introuvable.'],
+    ['unauthorized', "Code d'accès incorrect."],
+  ] as const)('transmet le code %s tel quel', async (code, message) => {
+    const harness = setup((call) => sseText(sse(start, { type: 'error', code, message }), call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['error', { code, message }],
+      ['end', 'error'],
+    ]);
+  });
+
   it('transmet un error après des deltas, puis onEnd("error"), et abandonne la requête', async () => {
     const body = fakeBody();
     const harness = setup((call) => sseResponse(body, call));
@@ -1095,6 +1163,91 @@ describe('délais', () => {
     await flush();
     expect(rec.events).toHaveLength(1);
     harness.timers.advance(1);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['end', 'cut'],
+    ]);
+  });
+});
+
+/**
+ * A bug in a handler must not leave the request open, a timer pending or a promise rejected
+ * without a handler: Jest fails a test on an unhandled rejection.
+ */
+describe('gestionnaires qui lèvent une erreur', () => {
+  /** Throws from inside the handler named `name`, right after it is recorded. */
+  function throwingOn(name: Recorded[0]) {
+    return ([recorded]: Recorded) => {
+      if (recorded === name) throw new Error(`bogue dans le gestionnaire ${name}`);
+    };
+  }
+
+  it.each([
+    [
+      'start',
+      [['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }]] as Recorded[],
+    ],
+    [
+      'delta',
+      [
+        ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+        ['delta', 'Je '],
+      ] as Recorded[],
+    ],
+  ] as const)(
+    'un gestionnaire de %s qui lève donne cut une seule fois, requête abandonnée, sans délai en attente',
+    async (name, before) => {
+      const body = fakeBody();
+      const harness = setup((call) => sseResponse(body, call));
+      const rec = recorder(throwingOn(name));
+      send(harness, rec);
+      body.push(sse(start, delta('Je '), delta('ignoré')));
+      await expectEnd(rec, harness, [...before, ['end', 'cut']]);
+      expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+    },
+  );
+
+  it('un onFailure qui lève donne quand même onEnd("error")', async () => {
+    const harness = setup(() => {
+      throw new TypeError('Network request failed');
+    });
+    const rec = recorder(throwingOn('failure'));
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['failure', { kind: 'offline' }],
+      ['end', 'error'],
+    ]);
+  });
+
+  it('un onError qui lève donne quand même onEnd("error"), requête abandonnée', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder(throwingOn('error'));
+    send(harness, rec);
+    body.push(sse(start, { type: 'error', code: 'llm_error', message: 'Échec.' }));
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['error', { code: 'llm_error', message: 'Échec.' }],
+      ['end', 'error'],
+    ]);
+    expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('un onEnd qui lève ne laisse aucune promesse rejetée', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder(throwingOn('end'));
+    send(harness, rec);
+    await expectEnd(rec, harness, NOMINAL_EVENTS);
+  });
+
+  it('un onEnd qui lève après un onStart qui lève ne laisse aucune promesse rejetée', async () => {
+    const body = fakeBody();
+    const harness = setup((call) => sseResponse(body, call));
+    const rec = recorder((event) => {
+      if (event[0] === 'start' || event[0] === 'end') throw new Error('bogue');
+    });
+    send(harness, rec);
+    body.push(sse(start));
     await expectEnd(rec, harness, [
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['end', 'cut'],

@@ -5,8 +5,8 @@ import {
   type StreamEvent,
 } from '@murphy/shared';
 
-import { conversationPath, type Settings, type Timers } from './client';
-import { failureFromResponse, mediaTypeOf, type ApiFailure } from './errors';
+import { buildRequest, conversationPath, type Route, type Settings, type Timers } from './client';
+import { failureFromResponse, failureMessage, mediaTypeOf, type ApiFailure } from './errors';
 
 export type StreamEndReason = 'done' | 'error' | 'cut' | 'stopped';
 
@@ -55,12 +55,10 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 45_000;
 /** Right after a stop, the server answers 409 for a few milliseconds, until the reply is saved. */
 const CONFLICT_RETRY_DELAY_MS = 300;
-const UNREADABLE = { code: 'internal', message: 'Réponse illisible du serveur.' } as const;
-
-interface StreamRequest {
-  path: string;
-  body?: unknown;
-}
+const UNREADABLE = {
+  code: 'internal',
+  message: failureMessage({ kind: 'invalid-response' }),
+} as const;
 
 export function sendMessage(
   deps: StreamDeps,
@@ -70,7 +68,7 @@ export function sendMessage(
 ): StreamControl {
   return openStream(
     deps,
-    { path: `${conversationPath(conversationId)}/messages`, body: { content } },
+    { method: 'POST', path: `${conversationPath(conversationId)}/messages`, body: { content } },
     handlers,
   );
 }
@@ -80,14 +78,14 @@ export function retryLastReply(
   conversationId: string,
   handlers: StreamHandlers,
 ): StreamControl {
-  return openStream(deps, { path: `${conversationPath(conversationId)}/messages/retry` }, handlers);
+  return openStream(
+    deps,
+    { method: 'POST', path: `${conversationPath(conversationId)}/messages/retry` },
+    handlers,
+  );
 }
 
-function openStream(
-  deps: StreamDeps,
-  request: StreamRequest,
-  handlers: StreamHandlers,
-): StreamControl {
+function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): StreamControl {
   const connectTimeoutMs = deps.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const idleTimeoutMs = deps.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const { timers } = deps;
@@ -110,15 +108,21 @@ function openStream(
     timer = timers.setTimeout(onTimeout, ms);
   }
 
-  /** Ends the stream once: aborts the request, then `notify` (skipped after `done`), then `onEnd`. */
+  /**
+   * Ends the stream once: aborts the request, then `notify` (skipped after `done`), then `onEnd`,
+   * even if `notify` throws.
+   */
   function finish(reason: StreamEndReason, notify?: () => void): void {
     if (finished) return;
     finished = true;
     clearTimer();
     controller?.abort();
     reader?.cancel().catch(() => undefined);
-    if (!gotDone) notify?.();
-    handlers.onEnd(gotDone ? 'done' : reason);
+    try {
+      if (!gotDone) notify?.();
+    } finally {
+      handlers.onEnd(gotDone ? 'done' : reason);
+    }
   }
 
   function fail(failure: ApiFailure): void {
@@ -136,25 +140,14 @@ function openStream(
     mayRetryConflict: boolean,
   ): Promise<ReadableStream<Uint8Array> | 'conflict' | undefined> {
     controller = new AbortController();
-    const headers: Record<string, string> = { authorization: `Bearer ${settings.accessToken}` };
-    const init: RequestInit = {
-      method: 'POST',
-      headers,
-      signal: controller.signal,
-      // A redirect could send the access code or the message to another server.
-      redirect: 'error',
-    };
-    if (request.body !== undefined) {
-      headers['content-type'] = 'application/json';
-      init.body = JSON.stringify(request.body);
-    }
+    const { url, init } = buildRequest(settings, route, controller.signal);
     startTimer(connectTimeoutMs, () => {
       fail({ kind: 'offline' });
     });
     let response: Response;
     let text: string;
     try {
-      response = await deps.fetch(settings.serverUrl + request.path, init);
+      response = await deps.fetch(url, init);
       if (isFinished()) return undefined;
       if (response.ok && mediaTypeOf(response) === 'text/event-stream' && response.body !== null)
         return response.body;
@@ -204,16 +197,22 @@ function openStream(
     }
   }
 
-  function handleBlocks(blocks: string[]): void {
+  /** `last`: the final flush, whose block had no blank line after it and may be truncated. */
+  function handleBlocks(blocks: string[], last = false): void {
     for (const block of blocks) {
       if (finished) return;
       let event: StreamEvent | null;
       try {
         event = decodeStreamEvent(block);
       } catch {
-        finish('error', () => {
-          handlers.onError(UNREADABLE);
-        });
+        if (last) {
+          // An unfinished last event is dropped, as in SSE: the stream was cut.
+          finish('cut');
+        } else {
+          finish('error', () => {
+            handlers.onError(UNREADABLE);
+          });
+        }
         return;
       }
       // `null`: a ping or an event type this version does not know.
@@ -241,7 +240,7 @@ function openStream(
       }
       if (finished) return;
       if (chunk.done) {
-        handleBlocks(splitSseBlocks(rest + '\n\n').blocks);
+        handleBlocks(splitSseBlocks(rest + decoder.decode() + '\n\n').blocks, true);
         finish('cut');
         return;
       }
@@ -274,7 +273,14 @@ function openStream(
     if (body !== undefined && body !== 'conflict') await read(body);
   }
 
-  void run();
+  run().catch(() => {
+    // A handler threw: the stream ends as cut. Nothing is left to report if `onEnd` throws too.
+    try {
+      finish('cut');
+    } catch {
+      // `onEnd` threw: the stream is over anyway.
+    }
+  });
   return {
     stop() {
       finish('stopped');
