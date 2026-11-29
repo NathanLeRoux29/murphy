@@ -89,6 +89,8 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
 - **Permissions.** `createDb` applique `chmod 600` au fichier de base à chaque démarrage. Sur un fichier dont le processus n'est pas propriétaire (volume Docker), cela lève un `EPERM` brut. Le volume doit appartenir à l'utilisateur du conteneur, et l'`EPERM` doit être intercepté avec un message clair en français.
 - **Chemin de la base.** La valeur par défaut de `DB_PATH` est relative au dossier courant. Fixer `DB_PATH` et `WORKDIR` dans l'image.
 - **Dépendance vulnérable.** L'`override` d'esbuild (dépendance de drizzle-kit) doit rester en place.
+- **Contenu déployé.** Le champ `files` de `apps/server/package.json` (`dist`, `drizzle`) limite ce que `pnpm --filter @murphy/server deploy --prod` copie : ni `.env`, ni `src/`, ni `test/`, ni `coverage/` (vérifié sur une copie du dépôt).
+- **Chemin absolu dans le dossier déployé.** `pnpm deploy --prod` écrit dans le dossier déployé un `pnpm-workspace.yaml` qui contient un chemin absolu `file:///…` vers `packages/shared`. Sans danger dans l'image, mais il ne doit pas finir dans une couche d'image publiée qui compte pour le propriétaire, et il ne doit jamais être recopié dans le dépôt.
 
 ## Plan 3 — Appli mobile
 
