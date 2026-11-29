@@ -38,11 +38,6 @@ export function createMessageStore(
       // better-sqlite3 transactions are synchronous: seq is computed and used atomically.
       return db.transaction((tx) => {
         const timestamp = now();
-        const next = tx
-          .select({ value: sql<number>`coalesce(max(${messages.seq}), 0) + 1` })
-          .from(messages)
-          .where(eq(messages.conversationId, input.conversationId))
-          .get();
         const row = tx
           .insert(messages)
           .values({
@@ -52,7 +47,7 @@ export function createMessageStore(
             content: input.content,
             status: input.status,
             createdAt: timestamp,
-            seq: next?.value ?? 1,
+            seq: sql`(SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE conversation_id = ${input.conversationId})`,
           })
           .returning()
           .get();
@@ -65,13 +60,12 @@ export function createMessageStore(
     },
     update(id, patch) {
       return db.transaction((tx) => {
-        // Drizzle types `.get()` as non-undefined, but it is undefined when no row matches.
-        const row = tx
+        const [row] = tx
           .update(messages)
           .set({ content: patch.content, status: patch.status })
           .where(eq(messages.id, id))
           .returning()
-          .get() as Row | undefined;
+          .all();
         if (!row) return undefined;
         tx.update(conversations)
           .set({ updatedAt: now() })

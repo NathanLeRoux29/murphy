@@ -42,7 +42,11 @@ export function createConversationStore(
       return db
         .select()
         .from(conversations)
-        .orderBy(desc(conversations.updatedAt))
+        .orderBy(
+          desc(conversations.updatedAt),
+          desc(conversations.createdAt),
+          desc(conversations.id),
+        )
         .all()
         .map(toConversation);
     },
@@ -51,19 +55,18 @@ export function createConversationStore(
       return row ? toConversation(row) : undefined;
     },
     rename(id, title) {
-      // Drizzle types `.get()` as non-undefined, but it is undefined when no row matches.
-      const row = db
+      const [row] = db
         .update(conversations)
         .set({ title, updatedAt: now() })
         .where(eq(conversations.id, id))
         .returning()
-        .get() as Row | undefined;
+        .all();
       return row ? toConversation(row) : undefined;
     },
     setTitleIfEmpty(id, title) {
       const result = db
         .update(conversations)
-        .set({ title, updatedAt: now() })
+        .set({ title })
         .where(and(eq(conversations.id, id), isNull(conversations.title)))
         .run();
       return result.changes > 0;

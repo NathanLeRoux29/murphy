@@ -27,13 +27,22 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   const now = options.now ?? Date.now;
   const newId = options.newId ?? randomUUID;
   if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
   }
   const sqlite = new Database(dbPath);
+  if (dbPath !== ':memory:') {
+    fs.chmodSync(dbPath, 0o600);
+  }
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
   const db = drizzle(sqlite, { schema });
-  migrate(db, { migrationsFolder: options.migrationsFolder });
+  try {
+    migrate(db, { migrationsFolder: options.migrationsFolder });
+  } catch {
+    sqlite.close();
+    // No `cause`: driver errors can embed SQL. The folder belongs to the deployment.
+    throw new Error(`Migrations introuvables ou invalides dans ${options.migrationsFolder}`);
+  }
   return {
     conversations: createConversationStore(db, now, newId),
     messages: createMessageStore(db, now, newId),

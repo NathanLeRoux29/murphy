@@ -17,3 +17,5 @@ catalog:
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
   '@types/node': ^24.10.0
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.12
