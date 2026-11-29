@@ -70,6 +70,24 @@ describe('selectHistory', () => {
     expect(history.at(-1)).toEqual({ role: 'assistant', content: 'message 59' });
   });
 
+  it('pins the default limit to 50 with messages of a single role', () => {
+    const messages = Array.from({ length: 60 }, (_, index) => message(index, { role: 'user' }));
+
+    const history = selectHistory(messages);
+
+    expect(history).toHaveLength(50);
+    expect(history[0]).toEqual({ role: 'user', content: 'message 10' });
+  });
+
+  it('keeps everything when there are fewer messages than the limit', () => {
+    expect(selectHistory(conversation(30))).toHaveLength(30);
+    expect(selectHistory(conversation(3), 5)).toEqual([
+      { role: 'user', content: 'message 0' },
+      { role: 'assistant', content: 'message 1' },
+      { role: 'user', content: 'message 2' },
+    ]);
+  });
+
   it('applies the limit after removing the excluded and the empty messages', () => {
     const messages = [
       message(0),
