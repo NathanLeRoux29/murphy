@@ -94,7 +94,8 @@ const schema = z.object({
   LLM_BASE_URL: baseUrl,
   LLM_API_KEY: secret,
   LLM_MODEL: requiredString.trim().min(1, 'ne doit pas être vide'),
-  ACCESS_TOKEN: secret
+  ACCESS_TOKEN: text
+    .regex(/^[\x21-\x7e]+$/, 'ne doit contenir que des caractères ASCII sans espace')
     .refine((value) => !value.startsWith(PLACEHOLDER), 'doit être remplacé par un vrai code')
     .refine((value) => value.length >= 16, 'doit faire au moins 16 caractères'),
   PORT: integer(0, 65535).default(3000),

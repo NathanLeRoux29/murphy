@@ -1,64 +1,22 @@
+import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
+import { connect, type Socket } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { apiErrorSchema } from '@murphy/shared';
-import Fastify, { type FastifyInstance } from 'fastify';
+import type { FastifyInstance } from 'fastify';
+import Fastify from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AUTH, buildMinimalApp, fastifyOptions, routes, TOKEN } from '../test/minimalApp.js';
 import {
   AppError,
+  clientErrorHandler,
   conflict,
   invalidRequest,
   notFound,
+  rateLimited,
   registerErrorHandler,
   unauthorized,
 } from './errors.js';
-import { registerAuth } from './auth.js';
-import { registerRateLimit } from './rateLimit.js';
-
-const TOKEN = 'a-very-long-access-token';
-const AUTH = { authorization: `Bearer ${TOKEN}` };
-
-interface Options {
-  max?: number;
-  bodyLimit?: number;
-  logStream?: { write: (line: string) => void };
-}
-
-async function buildApp({
-  max = 1000,
-  bodyLimit,
-  logStream,
-}: Options = {}): Promise<FastifyInstance> {
-  const app = Fastify({
-    logger: logStream === undefined ? false : { level: 'error', stream: logStream },
-    ...(bodyLimit === undefined ? {} : { bodyLimit }),
-  });
-  registerErrorHandler(app);
-  await registerRateLimit(app, { max });
-  registerAuth(app, TOKEN);
-  await app.register((instance, _opts, done) => {
-    instance.get('/ping', () => ({ ok: true }));
-    instance.post('/echo', (request) => ({ body: request.body }));
-    instance.get('/app-error', () => {
-      throw new AppError(409, 'conflict', 'Déjà là.');
-    });
-    instance.get('/invalid', () => {
-      throw invalidRequest('Champ manquant.');
-    });
-    instance.get('/missing', () => {
-      throw notFound('Introuvable.');
-    });
-    instance.get('/conflict', () => {
-      throw conflict('Conflit.');
-    });
-    instance.get('/unauthorized', () => {
-      throw unauthorized();
-    });
-    instance.get('/boom', () => {
-      throw new Error('secret internal detail');
-    });
-    done();
-  });
-  await app.ready();
-  return app;
-}
 
 let app: FastifyInstance | undefined;
 afterEach(async () => {
@@ -66,147 +24,89 @@ afterEach(async () => {
   app = undefined;
 });
 
-function expectEnvelope(body: string, code: string): { code: string; message: string } {
+function envelope(body: string, code: string): { code: string; message: string } {
   const parsed = apiErrorSchema.parse(JSON.parse(body));
   expect(parsed.error.code).toBe(code);
   return parsed.error;
 }
 
-describe('authentication', () => {
-  it('rejects a request without header', async () => {
-    app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/ping' });
-    expect(res.statusCode).toBe(401);
-    expect(res.headers['www-authenticate']).toBe('Bearer');
-    expect(expectEnvelope(res.body, 'unauthorized').message).toBe("Code d'accès incorrect.");
-  });
+async function internalError(url: string, lines?: string[]) {
+  app = await buildMinimalApp(lines === undefined ? {} : { logLines: lines });
+  const res = await app.inject({ method: 'GET', url, headers: AUTH });
+  expect(res.statusCode).toBe(500);
+  expect(envelope(res.body, 'internal').message).toBe('Erreur interne du serveur.');
+  return res;
+}
 
-  it('rejects the Basic scheme', async () => {
-    app = await buildApp();
-    const res = await app.inject({
-      method: 'GET',
-      url: '/ping',
-      headers: { authorization: `Basic ${TOKEN}` },
-    });
-    expect(res.statusCode).toBe(401);
-    expectEnvelope(res.body, 'unauthorized');
-  });
-
+describe('factories', () => {
   it.each([
-    ['same length', 'b'.repeat(TOKEN.length)],
-    ['shorter', TOKEN.slice(0, -1)],
-    ['longer', `${TOKEN}x`],
-  ])('rejects a Bearer code that is %s', async (_name, code) => {
-    app = await buildApp();
-    const res = await app.inject({
-      method: 'GET',
-      url: '/ping',
-      headers: { authorization: `Bearer ${code}` },
-    });
-    expect(res.statusCode).toBe(401);
-    expectEnvelope(res.body, 'unauthorized');
-  });
-
-  it('accepts the right code', async () => {
-    app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/ping', headers: AUTH });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true });
-  });
-
-  it('never parses the body of an unauthorized request', async () => {
-    app = await buildApp();
-    const res = await app.inject({
-      method: 'POST',
-      url: '/echo',
-      headers: { authorization: 'Bearer wrong', 'content-type': 'application/json' },
-      payload: '{not json',
-    });
-    expect(res.statusCode).toBe(401);
-    expectEnvelope(res.body, 'unauthorized');
-  });
-});
-
-describe('rate limiting', () => {
-  it('counts requests with a bad code: the 4th gets 429', async () => {
-    app = await buildApp({ max: 3 });
-    const bad = { authorization: 'Bearer wrong' };
-    for (let i = 0; i < 3; i += 1) {
-      const res = await app.inject({ method: 'GET', url: '/ping', headers: bad });
-      expect(res.statusCode).toBe(401);
-    }
-    const res = await app.inject({ method: 'GET', url: '/ping', headers: bad });
-    expect(res.statusCode).toBe(429);
-    expect(expectEnvelope(res.body, 'rate_limited').message).toBe(
-      'Trop de requêtes. Réessaie dans un instant.',
-    );
-  });
-
-  it('limits valid requests too', async () => {
-    app = await buildApp({ max: 3 });
-    for (let i = 0; i < 3; i += 1) {
-      const res = await app.inject({ method: 'GET', url: '/ping', headers: AUTH });
-      expect(res.statusCode).toBe(200);
-    }
-    const res = await app.inject({ method: 'GET', url: '/ping', headers: AUTH });
-    expect(res.statusCode).toBe(429);
-    expectEnvelope(res.body, 'rate_limited');
-  });
-
-  it('limits the not-found handler', async () => {
-    app = await buildApp({ max: 3 });
-    for (let i = 0; i < 3; i += 1) {
-      const res = await app.inject({ method: 'GET', url: '/nope', headers: AUTH });
-      expect(res.statusCode).toBe(404);
-    }
-    const res = await app.inject({ method: 'GET', url: '/nope', headers: AUTH });
-    expect(res.statusCode).toBe(429);
-    expectEnvelope(res.body, 'rate_limited');
-  });
-
-  it('limits unknown routes called with a bad code', async () => {
-    app = await buildApp({ max: 3 });
-    const statuses: number[] = [];
-    for (let i = 0; i < 4; i += 1) {
-      const res = await app.inject({ method: 'GET', url: '/nope' });
-      statuses.push(res.statusCode);
-    }
-    expect(statuses).toEqual([401, 401, 401, 429]);
+    [invalidRequest('x'), 400, 'invalid_request', 'x'],
+    [unauthorized(), 401, 'unauthorized', "Code d'accès incorrect."],
+    [notFound('x'), 404, 'not_found', 'x'],
+    [conflict('x'), 409, 'conflict', 'x'],
+    [rateLimited(), 429, 'rate_limited', 'Trop de requêtes. Réessaie dans un instant.'],
+  ])('builds %o', (error, statusCode, code, message) => {
+    expect(error).toBeInstanceOf(AppError);
+    expect(error).toMatchObject({ statusCode, code, message });
   });
 });
 
 describe('error handler', () => {
   it('maps an AppError to its status and code', async () => {
-    app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: '/app-error', headers: AUTH });
+    app = Fastify();
+    registerErrorHandler(app);
+    app.get('/x', () => {
+      throw new AppError(409, 'conflict', 'Déjà là.');
+    });
+    const res = await app.inject({ method: 'GET', url: '/x' });
     expect(res.statusCode).toBe(409);
-    expect(expectEnvelope(res.body, 'conflict').message).toBe('Déjà là.');
-  });
-
-  it.each([
-    ['/invalid', 400, 'invalid_request'],
-    ['/missing', 404, 'not_found'],
-    ['/conflict', 409, 'conflict'],
-    ['/unauthorized', 401, 'unauthorized'],
-  ])('factory behind %s', async (url, status, code) => {
-    app = await buildApp();
-    const res = await app.inject({ method: 'GET', url, headers: AUTH });
-    expect(res.statusCode).toBe(status);
-    expectEnvelope(res.body, code);
+    expect(envelope(res.body, 'conflict').message).toBe('Déjà là.');
   });
 
   it('hides unexpected errors and logs the original', async () => {
     const lines: string[] = [];
-    app = await buildApp({ logStream: { write: (line) => lines.push(line) } });
-    const res = await app.inject({ method: 'GET', url: '/boom', headers: AUTH });
-    expect(res.statusCode).toBe(500);
-    expect(expectEnvelope(res.body, 'internal').message).toBe('Erreur interne du serveur.');
+    const res = await internalError('/boom', lines);
     expect(res.body).not.toContain('secret internal detail');
     expect(lines.join('')).toContain('secret internal detail');
   });
 
+  it.each(['/throw-null', '/throw-undefined', '/reject-empty'])(
+    'answers the 500 envelope when %s throws a non-error',
+    async (url) => {
+      await internalError(url);
+    },
+  );
+
+  it.each(['/status-503', '/status-401', '/status-404', '/status-429'])(
+    'does not trust the statusCode of a non-Fastify error (%s)',
+    async (url) => {
+      const lines: string[] = [];
+      await internalError(url, lines);
+      expect(lines.join('')).toContain('carries a status');
+    },
+  );
+
+  it('logs the method and the route pattern, never the url, token or body', async () => {
+    const lines: string[] = [];
+    app = await buildMinimalApp({ logLines: lines });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/boom/private-id-123?q=private-query',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      payload: JSON.stringify({ text: 'private body text' }),
+    });
+    expect(res.statusCode).toBe(500);
+    const log = lines.join('');
+    expect(log).toContain('POST');
+    expect(log).toContain('/boom/:id');
+    expect(log).not.toContain('private-id-123');
+    expect(log).not.toContain('private-query');
+    expect(log).not.toContain('private body text');
+    expect(log).not.toContain(TOKEN);
+  });
+
   it('answers 400 to invalid JSON', async () => {
-    app = await buildApp();
+    app = await buildMinimalApp();
     const res = await app.inject({
       method: 'POST',
       url: '/echo',
@@ -214,22 +114,22 @@ describe('error handler', () => {
       payload: '{not json',
     });
     expect(res.statusCode).toBe(400);
-    expect(expectEnvelope(res.body, 'invalid_request').message).toBe('Requête invalide.');
+    expect(envelope(res.body, 'invalid_request').message).toBe('Requête invalide.');
   });
 
   it('answers 400 to an empty JSON body', async () => {
-    app = await buildApp();
+    app = await buildMinimalApp();
     const res = await app.inject({
       method: 'POST',
       url: '/echo',
       headers: { ...AUTH, 'content-type': 'application/json' },
     });
     expect(res.statusCode).toBe(400);
-    expectEnvelope(res.body, 'invalid_request');
+    envelope(res.body, 'invalid_request');
   });
 
   it('answers 415 to an unknown content type', async () => {
-    app = await buildApp();
+    app = await buildMinimalApp();
     const res = await app.inject({
       method: 'POST',
       url: '/echo',
@@ -237,11 +137,11 @@ describe('error handler', () => {
       payload: '<a/>',
     });
     expect(res.statusCode).toBe(415);
-    expectEnvelope(res.body, 'invalid_request');
+    envelope(res.body, 'invalid_request');
   });
 
   it('answers 413 to an oversized body', async () => {
-    app = await buildApp({ bodyLimit: 16 });
+    app = await buildMinimalApp({ bodyLimit: 16 });
     const res = await app.inject({
       method: 'POST',
       url: '/echo',
@@ -249,13 +149,126 @@ describe('error handler', () => {
       payload: JSON.stringify({ text: 'x'.repeat(100) }),
     });
     expect(res.statusCode).toBe(413);
-    expectEnvelope(res.body, 'invalid_request');
+    envelope(res.body, 'invalid_request');
   });
 
   it('answers 404 not_found to an unknown route', async () => {
-    app = await buildApp();
+    app = await buildMinimalApp();
     const res = await app.inject({ method: 'GET', url: '/nope', headers: AUTH });
     expect(res.statusCode).toBe(404);
-    expect(expectEnvelope(res.body, 'not_found').message).toBe('Route introuvable.');
+    expect(envelope(res.body, 'not_found').message).toBe('Route introuvable.');
+  });
+});
+
+async function listen(instance: FastifyInstance): Promise<number> {
+  await instance.listen({ port: 0, host: '127.0.0.1' });
+  return (instance.server.address() as AddressInfo).port;
+}
+
+function rawGet(port: number, path: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ port, host: '127.0.0.1', path, headers: AUTH }, (res) => {
+      let body = '';
+      res.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      res.on('end', () => {
+        resolve({ status: res.statusCode ?? 0, body });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function rawExchange(port: number, payload: string): Promise<string> {
+  const socket = connect(port, '127.0.0.1');
+  await once(socket, 'connect');
+  socket.write(payload);
+  let data = '';
+  socket.on('data', (chunk: Buffer) => (data += chunk.toString()));
+  await once(socket, 'close');
+  return data;
+}
+
+describe('framework errors (real server)', () => {
+  it('answers 400 invalid_request to a malformed URL, without echoing the path', async () => {
+    app = await buildMinimalApp();
+    const port = await listen(app);
+    const res = await rawGet(port, '/item/%zz-private-path');
+    expect(res.status).toBe(400);
+    expect(envelope(res.body, 'invalid_request').message).toBe('Requête invalide.');
+    expect(res.body).not.toContain('private-path');
+  });
+
+  it('answers 400 invalid_request to an over-long parameter', async () => {
+    app = Fastify(fastifyOptions({ maxParamLength: 8 }));
+    registerErrorHandler(app);
+    await app.register(routes);
+    const port = await listen(app);
+    const res = await rawGet(port, `/item/${'a'.repeat(50)}`);
+    expect(res.status).toBe(400);
+    expect(envelope(res.body, 'invalid_request').message).toBe('Requête invalide.');
+    expect(res.body).not.toContain('aaaaaaaa');
+  });
+});
+
+describe('client errors (real server)', () => {
+  it('answers a minimal envelope to a garbage request', async () => {
+    app = await buildMinimalApp();
+    const port = await listen(app);
+    const raw = await rawExchange(port, 'this is not http\r\n\r\n');
+    expect(raw.startsWith('HTTP/1.1 400 ')).toBe(true);
+    expect(raw).toContain('content-type: application/json');
+    envelope(raw.slice(raw.indexOf('\r\n\r\n') + 4), 'invalid_request');
+  });
+
+  it('answers 431 to oversized headers', async () => {
+    app = await buildMinimalApp();
+    const port = await listen(app);
+    const raw = await rawExchange(
+      port,
+      `GET /ping HTTP/1.1\r\nhost: x\r\nx-big: ${'a'.repeat(40000)}\r\n\r\n`,
+    );
+    expect(raw.startsWith('HTTP/1.1 431 ')).toBe(true);
+    envelope(raw.slice(raw.indexOf('\r\n\r\n') + 4), 'invalid_request');
+  });
+});
+
+describe('clientErrorHandler (unit)', () => {
+  function fakeSocket(writable: boolean): {
+    socket: Socket;
+    written: string[];
+    destroyed: boolean[];
+  } {
+    const written: string[] = [];
+    const destroyed: boolean[] = [];
+    const socket = {
+      writable,
+      write: (data: string) => written.push(data),
+      destroy: () => destroyed.push(true),
+    } as unknown as Socket;
+    return { socket, written, destroyed };
+  }
+
+  it('only destroys the socket on a connection reset', () => {
+    const { socket, written, destroyed } = fakeSocket(true);
+    clientErrorHandler(Object.assign(new Error('reset'), { code: 'ECONNRESET' }), socket);
+    expect(written).toEqual([]);
+    expect(destroyed).toEqual([true]);
+  });
+
+  it('does not write on a socket that is no longer writable', () => {
+    const { socket, written, destroyed } = fakeSocket(false);
+    clientErrorHandler(Object.assign(new Error('x'), { code: 'HPE_INVALID_METHOD' }), socket);
+    expect(written).toEqual([]);
+    expect(destroyed).toEqual([true]);
+  });
+
+  it('answers 408 to a request timeout', () => {
+    const { socket, written } = fakeSocket(true);
+    clientErrorHandler(
+      Object.assign(new Error('timeout'), { code: 'ERR_HTTP_REQUEST_TIMEOUT' }),
+      socket,
+    );
+    expect(written.join('')).toMatch(/^HTTP\/1\.1 408 /);
   });
 });
