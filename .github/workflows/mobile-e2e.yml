@@ -1,0 +1,134 @@
+name: Mobile E2E
+
+# Parcours Maestro de l'appli (apps/mobile/e2e) sur un émulateur Android, contre le vrai serveur
+# branché sur le faux modèle (`pnpm --filter @murphy/server e2e:serve`). Le vrai modèle n'est
+# jamais appelé : aucun secret n'est utilisé.
+# Ce workflow ne fait pas partie des contrôles obligatoires de main.
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'apps/server/**'
+      - 'packages/shared/**'
+      - '.github/workflows/mobile-e2e.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Maestro, téléchargé depuis sa release GitHub. Pour le mettre à jour : changer la version et la
+  # somme ensemble, en recopiant la somme du fichier checksums_sha256.txt de la release.
+  MAESTRO_VERSION: 2.12.1
+  MAESTRO_SHA256: 54dbb0716425626604973cbb374c585ca30272375d9ce15177a1152765ddd9d7
+  MAESTRO_CLI_NO_ANALYTICS: '1'
+  MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+  APK: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pnpm install --frozen-lockfile
+
+      - name: Activer KVM pour l'émulateur
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # Le dossier android/ est généré, jamais committé. Le build release est signé avec la clé de
+      # debug fournie par le modèle d'Expo (signingConfigs.debug) : il ne sert qu'à ces tests.
+      - name: Génération du projet Android
+        working-directory: apps/mobile
+        env:
+          CI: '1'
+        run: pnpm exec expo prebuild --platform android --no-install
+      - name: Build release (x86_64, pour l'émulateur)
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+
+      - name: Installation de Maestro ${{ env.MAESTRO_VERSION }}
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/maestro.zip" \
+            "https://github.com/mobile-dev-inc/maestro/releases/download/cli-${MAESTRO_VERSION}/maestro.zip"
+          echo "${MAESTRO_SHA256}  $RUNNER_TEMP/maestro.zip" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
+          echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Démarrage du serveur de bout en bout
+        run: |
+          nohup pnpm --filter @murphy/server e2e:serve > "$RUNNER_TEMP/e2e-server.log" 2>&1 &
+          timeout 60 bash -c 'until grep -q "prêt" "$RUNNER_TEMP/e2e-server.log"; do sleep 1; done' \
+            || { cat "$RUNNER_TEMP/e2e-server.log"; exit 1; }
+          cat "$RUNNER_TEMP/e2e-server.log"
+
+      # Chaque ligne de `script` est lancée à part, avec sh.
+      - name: Émulateur, démarrage à froid et parcours Maestro
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          disable-spellchecker: true
+          script: |
+            adb install -r "$APK"
+            for run in 1 2 3; do adb shell am force-stop dev.murphy.app; adb shell am start -W -n dev.murphy.app/.MainActivity | tee -a "$RUNNER_TEMP/cold-start.txt"; sleep 5; done
+            adb shell am force-stop dev.murphy.app
+            maestro test --format junit --output "$RUNNER_TEMP/maestro-output/rapport.xml" --test-output-dir "$RUNNER_TEMP/maestro-output" apps/mobile/e2e
+
+      - name: Démarrage à froid dans le résumé
+        if: ${{ !cancelled() }}
+        run: |
+          measures="$RUNNER_TEMP/cold-start.txt"
+          [ -f "$measures" ] || exit 0
+          {
+            echo '### Démarrage à froid (information)'
+            echo
+            echo "Mesuré avec \`adb shell am start -W\` sur l'émulateur (API 35, x86_64), après un arrêt forcé."
+            echo
+            echo '| Essai | TotalTime (ms) | WaitTime (ms) |'
+            echo '| --- | --- | --- |'
+            paste <(awk '/^TotalTime/ {print $2}' "$measures") <(awk '/^WaitTime/ {print $2}' "$measures") \
+              | awk '{printf "| %d | %s | %s |\n", NR, $1, $2}'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Artefacts Maestro en cas d'échec
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maestro
+          path: |
+            ${{ runner.temp }}/maestro-output
+            ${{ runner.temp }}/e2e-server.log
+            ${{ runner.temp }}/cold-start.txt
+          if-no-files-found: ignore
+          retention-days: 7
