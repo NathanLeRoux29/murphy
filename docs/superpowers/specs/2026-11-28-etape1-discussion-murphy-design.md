@@ -118,7 +118,10 @@ Comme le dépôt est public, **aucune donnée personnelle n'y entre** : ni l'URL
 | `LLM_MODEL` | Modèle utilisé (`glm-5`) |
 | `ACCESS_TOKEN` | Code d'accès attendu de l'appli |
 | `PORT` | Port d'écoute (3000 par défaut) |
+| `HOST` | Adresse d'écoute (`0.0.0.0` par défaut, pour être joignable depuis le téléphone) |
 | `DB_PATH` | Chemin du fichier SQLite |
+
+`LLM_BASE_URL` accepte aussi une URL qui finit par `/chat/completions` : le serveur retire ce suffixe.
 
 Au démarrage, le serveur refuse de se lancer s'il manque une variable obligatoire.
 
@@ -143,8 +146,22 @@ Chaque requête porte l'en-tête `Authorization: Bearer <code d'accès>`. Si le 
 | DELETE | `/conversations/:id` | Supprime la conversation et ses messages |
 | GET | `/conversations/:id/messages` | Historique |
 | POST | `/conversations/:id/messages` | Envoie un message, la réponse arrive en **SSE** |
+| POST | `/conversations/:id/messages/retry` | Régénère la dernière réponse (en erreur ou interrompue) sans dupliquer le message de l'utilisateur, en **SSE** |
 
-**Événements SSE** : `delta` (un morceau de texte), `title` (titre généré), `done` (identifiant du message enregistré), `error` (code et message lisible).
+**Événements SSE**, dans l'ordre :
+1. `start` : identifiants du message de l'utilisateur et de la réponse, envoyés dès l'ouverture du flux ;
+2. `delta` : un morceau de texte, autant de fois que nécessaire ;
+3. `done` : identifiant du message enregistré ;
+4. `title` : titre généré, au premier échange seulement.
+
+En cas de problème, un événement `error` (code et message lisible) remplace la suite. Pendant l'attente, le serveur envoie un commentaire `: ping` toutes les 15 s pour garder la connexion ouverte.
+
+La ligne de la réponse est créée en base dès le début (statut `interrupted`, contenu vide), puis mise à jour à la fin. Si le serveur s'arrête brutalement, il reste donc une trace cohérente.
+
+**Autres règles :**
+- Une seule réponse à la fois par conversation : un deuxième envoi pendant une réponse reçoit `409`.
+- Limitation de débit : 300 requêtes par minute et par adresse IP.
+- Murphy reçoit un message système fixe : assistant personnel, réponses en français, claires et concises.
 
 ### 4.6 Trajet d'un message
 1. L'appli envoie `POST /conversations/:id/messages` avec le texte.
@@ -160,7 +177,7 @@ Chaque requête porte l'en-tête `Authorization: Bearer <code d'accès>`. Si le 
 |---|---|---|
 | Serveur injoignable | Erreur réseau ou absence de réponse de `/health` | Bandeau « Murphy fait dodo » (humeur `dodo`) avec Réessayer. Le message est marqué « Non envoyé · Réessayer ». |
 | Le modèle renvoie une erreur | Erreur de l'API du modèle | Événement `error`, message enregistré avec le statut `error`, affichage avec l'humeur `oups` et Réessayer. |
-| Pas de premier mot au bout de 60 s | Délai dépassé côté serveur | Même chose qu'une erreur du modèle. |
+| Le modèle n'envoie rien pendant 60 s | Délai d'inactivité côté serveur, qui repart à chaque morceau reçu | Avant tout texte : même chose qu'une erreur du modèle. Après du texte : la réponse est marquée « interrompue ». |
 | Coupure pendant une réponse | Flux interrompu | Le texte partiel est conservé et marqué « interrompue », avec Réessayer. |
 | Stop | Requête coupée par l'appli | Le texte partiel est enregistré avec le statut `interrupted`. |
 | Code d'accès incorrect | `401` | Redirection vers les Réglages avec un message explicatif. |

@@ -38,7 +38,9 @@ Ils viennent de la revue qualité du plan 1.
 - **Lecture du flux dans l'appli** : utiliser `splitSseBlocks` et `decodeStreamEvent` de `@murphy/shared`, en ignorant les `null` (commentaires de maintien de connexion, types inconnus). À la fin du flux, appeler une dernière fois `splitSseBlocks(rest + '\n\n')` pour ne pas perdre le dernier événement.
 - **Versions communes** : `zod`, `typescript`, `vitest` et `@vitest/coverage-v8` passent par le `catalog:` de `pnpm-workspace.yaml`. Les nouveaux packages doivent l'utiliser (`"zod": "catalog:"`).
 
-## Plan 2 — Serveur Murphy (à détailler)
+## Plan 2 — Serveur Murphy (détaillé)
+
+Fichier : [`2026-11-28-plan2-serveur.md`](2026-11-28-plan2-serveur.md)
 
 1. Schémas d'API partagés (conversations, messages, requêtes) dans `shared`
 2. Chargement et validation de la configuration (`.env`), refus de démarrer s'il en manque
@@ -49,6 +51,7 @@ Ils viennent de la revue qualité du plan 1.
 7. Service modèle (Vercel AI SDK, fournisseur openai-compatible) et sélection des 50 derniers messages
 8. Route `POST /conversations/:id/messages` en SSE (`delta`, `done`) avec enregistrement
 9. Erreurs du flux : erreur du modèle, délai de 60 s, coupure, stop → statuts `error` / `interrupted`
+   - 9b. Reprise d'une réponse (`POST /conversations/:id/messages/retry`)
 10. Génération du titre et titre de secours
 11. Journaux pino avec masquage des secrets
 12. Script `pnpm smoke` contre le vrai modèle, avec test des appels d'outils

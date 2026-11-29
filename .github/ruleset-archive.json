@@ -1,0 +1,7 @@
+{
+  "name": "Branches archive interdites sur le dépôt distant",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/archive/**"], "exclude": [] } },
+  "rules": [{ "type": "creation" }, { "type": "update" }]
+}

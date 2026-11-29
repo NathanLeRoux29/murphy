@@ -2,6 +2,17 @@
 
 > **Pour les agents :** sous-skill OBLIGATOIRE : utiliser superpowers:subagent-driven-development (recommandé) ou superpowers:executing-plans pour exécuter ce plan tâche par tâche. Les étapes utilisent des cases à cocher (`- [ ]`) pour le suivi.
 
+> **État d'exécution (2026-11-28) : plan terminé.**
+> - Toutes les tâches sont faites, sauf deux qui demandent une action du propriétaire :
+>   - le tableau GitHub Projects (étapes 11.6 et 13.2), qui nécessite l'autorisation `project` ;
+>   - le branchement de SonarCloud (étape 11.7).
+> - Les revues ont fait évoluer plusieurs fichiers après la rédaction de ce plan : scripts `prepare` et `secretlint`, politique pnpm, ESLint, lefthook, Dependabot, workflows épinglés par SHA. **Les blocs de code ci-dessous sont la version initiale ; la référence est le contenu du dépôt.**
+> - Réglages GitHub ajoutés à la fin :
+>   - alertes et correctifs de sécurité Dependabot activés ;
+>   - titre de PR utilisé comme titre du commit squashé ;
+>   - signalement privé de vulnérabilités activé ;
+>   - un second ruleset (`.github/ruleset-archive.json`) interdit de pousser des branches `archive/**`.
+
 **Objectif :** un monorepo `murphy` public sur GitHub, avec TypeScript strict, des tests, l'analyse du code, la sécurité et la protection de `main`. Le CI doit être vert, et une première brique réelle doit exister : les événements de streaming partagés.
 
 **Architecture :** monorepo pnpm (`apps/*`, `packages/*`). Le package `@murphy/shared` exporte directement ses sources TypeScript, consommées par le serveur (plan 2) et par l'appli (plan 3). La qualité est vérifiée à trois niveaux :
