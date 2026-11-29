@@ -30,5 +30,6 @@ describe('buildLoggerOptions', () => {
       .map((line) => JSON.parse(line) as { req?: Record<string, unknown> })
       .find((entry) => entry.req !== undefined)?.req;
     expect(Object.keys(request ?? {}).sort()).toEqual(['id', 'method', 'path']);
+    expect(request).toMatchObject({ method: 'GET', path: '/health' });
   });
 });

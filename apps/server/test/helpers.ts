@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
-import { afterEach } from 'vitest';
+import { onTestFinished } from 'vitest';
 import { buildApp, type AppOptions, type LlmClientDep, type LogStream } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
@@ -16,6 +16,8 @@ export interface TestAppOverrides {
   loggerStream?: LogStream;
   logLevel?: Config['logLevel'];
   dbOptions?: Partial<CreateDbOptions>;
+  /** Environment variables merged into the test config before `loadConfig`. */
+  env?: Record<string, string>;
 }
 
 export interface TestApp {
@@ -25,7 +27,7 @@ export interface TestApp {
 }
 
 /** A fake model that streams nothing and answers with an empty string. */
-function fakeLlm(): LlmClientDep {
+function stubLlm(): LlmClientDep {
   return {
     // eslint-disable-next-line @typescript-eslint/require-await, require-yield
     async *streamChat() {
@@ -35,12 +37,6 @@ function fakeLlm(): LlmClientDep {
   };
 }
 
-const cleanups: (() => Promise<void> | void)[] = [];
-
-afterEach(async () => {
-  while (cleanups.length > 0) await cleanups.pop()?.();
-});
-
 /** Builds the real app on an in-memory database; closed automatically after each test. */
 export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<TestApp> {
   const config = loadConfig({
@@ -49,18 +45,20 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     LLM_MODEL: MODEL,
     ACCESS_TOKEN: TEST_TOKEN,
     LOG_LEVEL: overrides.logLevel ?? 'silent',
+    ...overrides.env,
   });
   const db = createDb(':memory:', { migrationsFolder, ...overrides.dbOptions });
-  cleanups.push(() => {
+  onTestFinished(() => {
     db.close();
   });
   const app = await buildApp({
     config,
     db,
-    llm: overrides.llm ?? fakeLlm(),
+    llm: overrides.llm ?? stubLlm(),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
   });
-  cleanups.push(() => app.close());
+  // Cleanups run in reverse order: the app closes before the database.
+  onTestFinished(() => app.close());
   return { app, db, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };
 }

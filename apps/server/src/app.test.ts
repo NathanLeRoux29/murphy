@@ -18,6 +18,48 @@ describe('buildApp wiring', () => {
     expect(statuses).toEqual([401, 401, 401, 429]);
   });
 
+  it('does not trust x-forwarded-for: one client, one rate limit bucket', async () => {
+    const { app } = await buildTestApp({ options: { rateLimitMax: 3 } });
+    const statuses: number[] = [];
+    for (let i = 1; i <= 4; i += 1) {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/health',
+        headers: {
+          authorization: 'Bearer wrong-code-value',
+          'x-forwarded-for': `10.0.0.${String(i)}`,
+        },
+      });
+      statuses.push(response.statusCode);
+    }
+    expect(statuses).toEqual([401, 401, 401, 429]);
+  });
+
+  it('defaults to 300 requests per minute', async () => {
+    const { app, authHeaders } = await buildTestApp();
+    const response = await app.inject({ method: 'GET', url: '/health', headers: authHeaders });
+    expect(response.headers['x-ratelimit-limit']).toBe('300');
+  });
+
+  it('closes keep-alive connections on shutdown', async () => {
+    const { app } = await buildTestApp();
+    expect(app.initialConfig.forceCloseConnections).toBe(true);
+  });
+
+  it('accepts an empty JSON body on a route declared in another plugin', async () => {
+    const { app, authHeaders } = await buildTestApp();
+    await app.register((instance, _options, done) => {
+      instance.post('/other', () => ({ ok: true }));
+      done();
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/other',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
   it('answers 401 with the envelope on a wrong letter case', async () => {
     const { app, authHeaders } = await buildTestApp();
     const response = await app.inject({
@@ -70,6 +112,13 @@ describe('buildApp wiring', () => {
     expect(raw).toContain('"message":"Requête invalide."');
   });
 
+  it('accepts the largest timer delay', async () => {
+    const { app } = await buildTestApp({
+      options: { pingIntervalMs: 2_147_483_647, titleTimeoutMs: 2_147_483_647 },
+    });
+    expect(app).toBeDefined();
+  });
+
   it.each([
     { name: 'rateLimitMax', value: 0 },
     { name: 'rateLimitMax', value: Number.NaN },
@@ -77,6 +126,8 @@ describe('buildApp wiring', () => {
     { name: 'rateLimitMax', value: 1.5 },
     { name: 'pingIntervalMs', value: 0 },
     { name: 'titleTimeoutMs', value: -5 },
+    { name: 'pingIntervalMs', value: 2_147_483_648 },
+    { name: 'titleTimeoutMs', value: 2_147_483_648 },
   ])('rejects $name = $value', async ({ name, value }) => {
     await expect(buildTestApp({ options: { [name]: value } })).rejects.toThrow(name);
   });

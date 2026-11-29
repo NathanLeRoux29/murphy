@@ -111,6 +111,37 @@ describe('conversation routes', () => {
     expect(db.conversations.get(id)?.title).toBeNull();
   });
 
+  it.each([
+    '{"__proto__":{"x":1},"title":"a"}',
+    '{"constructor":{"prototype":{"x":1}},"title":"a"}',
+  ])('rejects poisoned JSON %s', async (payload) => {
+    const { app, db, authHeaders } = await buildTestApp();
+    const { id } = db.conversations.create();
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/conversations/${id}`,
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      payload,
+    });
+    expect(response.statusCode).toBe(400);
+    expectError(response.json(), 'invalid_request', 'Requête invalide.');
+  });
+
+  it.each([
+    ['braces', '{00000000-0000-4000-8000-000000000001}'],
+    ['no dashes', '00000000000040008000000000000001'],
+    ['urn prefix', 'urn:uuid:00000000-0000-4000-8000-000000000001'],
+  ])('rejects an identifier with %s', async (_name, id) => {
+    const { app, authHeaders } = await buildTestApp();
+    const response = await app.inject({
+      method: 'DELETE',
+      url: `/conversations/${encodeURIComponent(id)}`,
+      headers: authHeaders,
+    });
+    expect(response.statusCode).toBe(400);
+    expectError(response.json(), 'invalid_request', 'Identifiant de conversation invalide.');
+  });
+
   it('rejects a PATCH without a body with the title message', async () => {
     const { app, db, authHeaders } = await buildTestApp();
     const { id } = db.conversations.create();
@@ -120,6 +151,11 @@ describe('conversation routes', () => {
       headers: authHeaders,
     });
     expect(response.statusCode).toBe(400);
+    expectError(
+      response.json(),
+      'invalid_request',
+      'Le titre doit contenir entre 1 et 120 caractères.',
+    );
   });
 
   it('answers 404 for an unknown conversation', async () => {
@@ -220,5 +256,37 @@ describe('conversation routes', () => {
       headers: authHeaders,
     });
     expect(messageListResponseSchema.parse(response.json()).messages).toEqual([]);
+  });
+
+  it('returns no key beyond the shared schemas', async () => {
+    const { app, db, authHeaders } = await buildTestApp();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/conversations',
+      headers: authHeaders,
+    });
+    const conversation = conversationSchema.parse(created.json());
+    db.messages.append({
+      conversationId: conversation.id,
+      role: 'user',
+      content: 'hi',
+      status: 'complete',
+    });
+    const list = await app.inject({ method: 'GET', url: '/conversations', headers: authHeaders });
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/conversations/${conversation.id}`,
+      headers: authHeaders,
+      payload: { title: 'T' },
+    });
+    const messages = await app.inject({
+      method: 'GET',
+      url: `/conversations/${conversation.id}/messages`,
+      headers: authHeaders,
+    });
+    expect(created.json()).toEqual(conversationSchema.parse(created.json()));
+    expect(list.json()).toEqual(conversationListResponseSchema.parse(list.json()));
+    expect(patched.json()).toEqual(conversationSchema.parse(patched.json()));
+    expect(messages.json()).toEqual(messageListResponseSchema.parse(messages.json()));
   });
 });

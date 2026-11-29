@@ -1,7 +1,8 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import type { Config } from './config.js';
+import { MAX_TIMER_MS, type Config } from './config.js';
 import { registerCore } from './core.js';
 import type { Db } from './db/client.js';
+import { acceptEmptyJsonBody } from './jsonBody.js';
 import { clientErrorHandler, frameworkErrorHandler } from './errors.js';
 import { buildLoggerOptions } from './logger.js';
 import { conversationRoutes } from './routes/conversations.js';
@@ -35,6 +36,10 @@ export interface AppOptions {
 
 export interface AppDeps {
   config: Config;
+  /**
+   * Owned by the caller: `buildApp` never closes it. On shutdown, run
+   * `await app.close()` first, then `db.close()`.
+   */
   db: Db;
   llm: LlmClientDep;
   options?: Partial<AppOptions>;
@@ -50,8 +55,9 @@ const DEFAULT_OPTIONS: AppOptions = {
 function resolveOptions(overrides: Partial<AppOptions> = {}): AppOptions {
   const options = { ...DEFAULT_OPTIONS, ...overrides };
   for (const name of Object.keys(DEFAULT_OPTIONS) as (keyof AppOptions)[]) {
-    if (!Number.isInteger(options[name]) || options[name] <= 0) {
-      throw new Error(`Option ${name} must be a positive integer.`);
+    const max = name === 'rateLimitMax' ? Number.MAX_SAFE_INTEGER : MAX_TIMER_MS;
+    if (!Number.isInteger(options[name]) || options[name] <= 0 || options[name] > max) {
+      throw new Error(`Option ${name} must be an integer between 1 and ${String(max)}.`);
     }
   }
   return options;
@@ -74,6 +80,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     rateLimitMax: options.rateLimitMax,
     accessToken: deps.config.accessToken,
   });
+  acceptEmptyJsonBody(app);
   await app.register(healthRoutes, { model: deps.config.llm.model });
   await app.register(conversationRoutes, { db: deps.db });
   return app;

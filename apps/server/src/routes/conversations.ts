@@ -5,34 +5,11 @@ import {
   type MessageListResponse,
 } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
-import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { invalidRequest, notFound } from '../errors.js';
-
-const idSchema = z.uuid();
-
-function parseId(params: unknown): string {
-  const id = idSchema.safeParse((params as { id?: unknown }).id);
-  if (!id.success) throw invalidRequest('Identifiant de conversation invalide.');
-  return id.data;
-}
+import { parseId, requireConversation } from './params.js';
 
 export const conversationRoutes: FastifyPluginCallback<{ db: Db }> = (app, { db }, done) => {
-  // `POST /conversations` takes no body: accept an empty one even when the
-  // client declares a JSON content type (Fastify rejects that by default).
-  const parseJson = app.getDefaultJsonParser('error', 'error');
-  app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, parsed) => {
-    if (body === '') {
-      parsed(null, undefined);
-      return;
-    }
-    void parseJson(request, body as string, parsed);
-  });
-
-  const requireConversation = (id: string): void => {
-    if (db.conversations.get(id) === undefined) throw notFound('Conversation introuvable.');
-  };
-
   app.get('/conversations', (): ConversationListResponse => ({
     conversations: db.conversations.list(),
   }));
@@ -61,7 +38,7 @@ export const conversationRoutes: FastifyPluginCallback<{ db: Db }> = (app, { db 
 
   app.get('/conversations/:id/messages', (request): MessageListResponse => {
     const id = parseId(request.params);
-    requireConversation(id);
+    requireConversation(db, id);
     return { messages: db.messages.list(id) };
   });
 
