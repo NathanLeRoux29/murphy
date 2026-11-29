@@ -1,0 +1,164 @@
+import {
+  encodeStreamEvent,
+  type Conversation,
+  type Message,
+  type StreamEvent,
+} from '@murphy/shared';
+
+/**
+ * A stand-in for the Murphy server, behind a fake `fetch`: the tests decide every answer, and no
+ * test ever reaches a real server. Stream answers are fed by hand, event by event.
+ */
+
+export const CONVERSATION_ID = '0b6c1a3e-5f2d-4c8a-9e7b-1d2f3a4b5c6d';
+export const OTHER_CONVERSATION_ID = '7f0c2b1e-8a3d-4e5f-9b6a-2c1d0e9f8a7b';
+export const USER_ID = '40411e6d-fa34-4a15-b5ae-8d33a00f5ab6';
+export const ASSISTANT_ID = '43531d85-3bde-4d34-9ed3-94eb257af57a';
+
+export function conversation(id: string, title: string | null = 'Recettes'): Conversation {
+  return {
+    id,
+    title,
+    createdAt: '2026-11-29T10:00:00.000Z',
+    updatedAt: '2026-11-29T10:00:00.000Z',
+  };
+}
+
+let messageCount = 0;
+
+/** A saved message, with a fresh valid id. */
+export function message(
+  role: Message['role'],
+  content: string,
+  status: Message['status'] = 'complete',
+  conversationId = CONVERSATION_ID,
+): Message {
+  messageCount += 1;
+  const suffix = messageCount.toString(16).padStart(12, '0');
+  return {
+    id: `00000000-0000-4000-8000-${suffix}`,
+    conversationId,
+    role,
+    content,
+    status,
+    createdAt: '2026-11-29T10:00:00.000Z',
+  };
+}
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  });
+}
+
+export function envelope(status: number, code: string, text: string): Response {
+  return json({ error: { code, message: text } }, status);
+}
+
+export const start: StreamEvent = {
+  type: 'start',
+  userMessageId: USER_ID,
+  assistantMessageId: ASSISTANT_ID,
+};
+export const done: StreamEvent = { type: 'done', messageId: ASSISTANT_ID };
+
+export function delta(text: string): StreamEvent {
+  return { type: 'delta', text };
+}
+
+/** An open SSE answer: the test pushes events, then closes it. */
+export interface FakeStream {
+  response: Response;
+  push(...events: StreamEvent[]): void;
+  close(): void;
+  /** Whether the app aborted the request (stop, or another conversation opened). */
+  aborted(): boolean;
+}
+
+export function fakeStream(signal?: AbortSignal | null): FakeStream {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let aborted = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  const quietly = (action: () => void) => {
+    try {
+      action();
+    } catch {
+      // The stream is already closed or errored: the network has nobody left to talk to.
+    }
+  };
+  // Like expo/fetch: aborting the request errors the body.
+  signal?.addEventListener('abort', () => {
+    aborted = true;
+    quietly(() => {
+      controller.error(new DOMException('The operation was aborted.', 'AbortError'));
+    });
+  });
+  return {
+    response: new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+    }),
+    push: (...events) => {
+      quietly(() => {
+        controller.enqueue(
+          new TextEncoder().encode(events.map((event) => encodeStreamEvent(event)).join('')),
+        );
+      });
+    },
+    close: () => {
+      quietly(() => {
+        controller.close();
+      });
+    },
+    aborted: () => aborted,
+  };
+}
+
+export interface Request {
+  method: string;
+  /** The path after the server address, e.g. `/conversations`. */
+  path: string;
+  body: unknown;
+  signal: AbortSignal | null | undefined;
+}
+
+export type Handler = (request: Request) => Response | Promise<Response>;
+
+/** A request that never gets an answer, until it is aborted. */
+export function hang({ signal }: Request): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => {
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
+    });
+  });
+}
+
+/**
+ * Wires `fetchMock` to `handler`. `base` is the server address of the settings: a request to
+ * any other address fails the test.
+ */
+export function serve(
+  fetchMock: jest.MockedFunction<typeof fetch>,
+  base: string,
+  handler: Handler,
+): Request[] {
+  const requests: Request[] = [];
+  fetchMock.mockImplementation((input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith(base)) throw new Error(`Adresse inattendue : ${url}`);
+    const request: Request = {
+      method: init?.method ?? 'GET',
+      path: url.slice(base.length),
+      body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+      signal: init?.signal,
+    };
+    requests.push(request);
+    return Promise.resolve(handler(request));
+  });
+  return requests;
+}
