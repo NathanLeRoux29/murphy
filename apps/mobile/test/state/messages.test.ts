@@ -3,7 +3,12 @@ import { waitFor } from '@testing-library/react-native';
 
 import { createApiClient, type Settings } from '../../src/api/client';
 import type { StreamDeps } from '../../src/api/stream';
-import { createMessageStore, DELTA_FLUSH_MS, type MessageStore } from '../../src/state/messages';
+import {
+  createMessageStore,
+  DELTA_FLUSH_MS,
+  type MessageStore,
+  type MessageStoreDeps,
+} from '../../src/state/messages';
 import {
   ASSISTANT_ID,
   CONVERSATION_ID,
@@ -43,7 +48,10 @@ const history = [message('user', 'Une recette de crêpes ?'), message('assistant
  * A store wired to a fake server. By default, the conversation holds `history`, and each send
  * opens a stream that the test feeds by hand. `handler` answers first; `undefined` falls back.
  */
-function setup(handler?: (request: Request) => Response | Promise<Response> | undefined): Harness {
+function setup(
+  handler?: (request: Request) => Response | Promise<Response> | undefined,
+  extra: Pick<MessageStoreDeps, 'onTitle'> = {},
+): Harness {
   const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
   const timers = manualTimers();
   const streams: FakeStream[] = [];
@@ -76,6 +84,7 @@ function setup(handler?: (request: Request) => Response | Promise<Response> | un
     api: createApiClient({ getSettings, fetch: fetchMock, timers }),
     stream,
     timers,
+    ...extra,
   });
   return { store, timers, requests, streams };
 }
@@ -211,6 +220,24 @@ describe('ouverture d’une conversation', () => {
     expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(2);
     expect(harness.store.getState().loaded).toBe(true);
     expect(harness.store.getState().error).toBeNull();
+  });
+
+  it('« reload » pendant une réponse ne fait rien : la bulle en cours reste', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, delta('Bien '));
+    await waitFor(() => {
+      expect(harness.timers.pending()).toBe(2);
+    });
+    harness.timers.advance(DELTA_FLUSH_MS);
+
+    await harness.store.getState().reload();
+    await tick();
+
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(1);
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Bien ', 'streaming']);
+    expect(harness.store.getState().replying).toBe(true);
   });
 
   it('« reload » sans conversation ouverte ne fait rien', async () => {
@@ -552,6 +579,58 @@ describe('fin d’une réponse', () => {
     expect(harness.timers.pending()).toBe(0);
   });
 
+  it('erreur « internal » après du texte : la réponse est en échec, avec son texte partiel', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(start, delta('Bien '), {
+      type: 'error',
+      code: 'internal',
+      message: 'Erreur interne du serveur.',
+    });
+
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Bien ', 'error']);
+    expect(harness.store.getState().errorCode).toBe('internal');
+  });
+
+  it('garde le code de l’erreur du flux, et l’oublie à l’envoi suivant ou sur un autre échec', async () => {
+    let readsFail = false;
+    const harness = setup((request) =>
+      readsFail && request.method === 'GET' ? offline() : undefined,
+    );
+    await openConversation(harness);
+    expect(harness.store.getState().errorCode).toBeNull();
+    const stream = await sendAndConnect(harness);
+    stream.push(start, {
+      type: 'error',
+      code: 'llm_timeout',
+      message: 'Murphy ne répond pas. Réessaie.',
+    });
+    await waitFor(() => {
+      expect(harness.store.getState().errorCode).toBe('llm_timeout');
+    });
+
+    await sendAndConnect(harness, 'Encore ?');
+    expect(harness.store.getState().errorCode).toBeNull();
+    harness.streams[1]?.push(start, {
+      type: 'error',
+      code: 'llm_error',
+      message: 'Murphy a rencontré un problème. Réessaie.',
+    });
+    await waitFor(() => {
+      expect(harness.store.getState().errorCode).toBe('llm_error');
+    });
+
+    readsFail = true;
+    await harness.store.getState().reload();
+    expect(harness.store.getState().error).toBe(OFFLINE_TEXT);
+    expect(harness.store.getState().errorCode).toBeNull();
+  });
+
   it('erreur du flux avant tout texte : la réponse est en échec', async () => {
     const harness = setup();
     await openConversation(harness);
@@ -567,6 +646,7 @@ describe('fin d’une réponse', () => {
       expect(harness.store.getState().error).toBe('Murphy a rencontré un problème. Réessaie.');
     });
     expect(shown(harness.store).at(-1)).toEqual(['assistant', '', 'error']);
+    expect(harness.store.getState().errorCode).toBe('llm_error');
   });
 
   it('coupure avant « done » : garde le texte reçu et relit les messages', async () => {
@@ -768,6 +848,25 @@ describe('changement de conversation', () => {
     expect(harness.store.getState().loaded).toBe(true);
   });
 
+  it('transmet chaque titre avec sa conversation, même quittée entre-temps', async () => {
+    const onTitle = jest.fn();
+    const harness = setup(undefined, { onTitle });
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, delta('Oui.'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+
+    await openConversation(harness);
+    stream.push({ type: 'title', title: 'Ailleurs' });
+
+    await waitFor(() => {
+      expect(onTitle).toHaveBeenCalledWith(OTHER_CONVERSATION_ID, 'Ailleurs');
+    });
+    expect(harness.store.getState().title).toBe('Recettes');
+  });
+
   it('ignore le titre d’une conversation quittée pendant qu’il arrivait', async () => {
     const harness = setup();
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
@@ -874,6 +973,117 @@ describe('changement de conversation', () => {
     expect(harness.store.getState().error).toBeNull();
   });
 
+  it.each([
+    [
+      'un stop avant « start »',
+      (_stream: FakeStream, harness: Harness) => {
+        harness.store.getState().stop();
+      },
+    ],
+    [
+      'une coupure',
+      (stream: FakeStream) => {
+        stream.push(start, delta('Un'));
+        stream.close();
+      },
+    ],
+  ])(
+    'une relecture abandonnée après %s par un nouvel envoi est refaite après le « done » suivant',
+    async (_case, end) => {
+      const reads = laterReads();
+      const harness = setup(reads.handler);
+      await openConversation(harness);
+      const first = await sendAndConnect(harness, 'Premier');
+      end(first, harness);
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+
+      const second = await sendAndConnect(harness, 'Second');
+      reads.answer(json({ messages: history }));
+      await tick();
+      expect(reads.reads()).toBe(2);
+      second.push(start, delta('Deux.'), done);
+
+      await waitFor(() => {
+        expect(reads.reads()).toBe(3);
+      });
+      const server = [
+        ...history,
+        message('user', 'Premier'),
+        message('assistant', 'Un', 'interrupted'),
+        message('user', 'Second'),
+        message('assistant', 'Deux.'),
+      ];
+      reads.answer(json({ messages: server }));
+      await waitFor(() => {
+        expect(harness.store.getState().keys).toEqual(server.map((m) => m.id));
+      });
+    },
+  );
+
+  it('une relecture abandonnée est refaite aussi quand l’échange suivant finit en erreur', async () => {
+    const reads = laterReads();
+    const harness = setup(reads.handler);
+    await openConversation(harness);
+    await sendAndConnect(harness, 'Premier');
+    harness.store.getState().stop();
+    await waitFor(() => {
+      expect(reads.reads()).toBe(2);
+    });
+    const second = await sendAndConnect(harness, 'Second');
+    reads.answer(json({ messages: history }));
+    await tick();
+
+    second.push(start, {
+      type: 'error',
+      code: 'llm_error',
+      message: 'Murphy a rencontré un problème. Réessaie.',
+    });
+
+    await waitFor(() => {
+      expect(reads.reads()).toBe(3);
+    });
+  });
+
+  it.each([
+    ['abandonnée par l’ouverture d’une autre conversation', false],
+    ['abandonnée par un envoi, puis la conversation quittée', true],
+  ])(
+    'une relecture %s n’est pas refaite dans la nouvelle conversation',
+    async (_case, sendFirst) => {
+      const reads = laterReads();
+      const harness = setup(reads.handler);
+      await openConversation(harness);
+      const cut = await sendAndConnect(harness, 'Premier');
+      cut.push(start, delta('Un'));
+      cut.close();
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+      if (sendFirst) {
+        // La relecture revient après l'envoi : elle est à refaire, puis la conversation est quittée.
+        await sendAndConnect(harness, 'Second');
+        reads.answer(json({ messages: history }));
+        await tick();
+        await harness.store.getState().open(OTHER_CONVERSATION_ID);
+      } else {
+        await harness.store.getState().open(OTHER_CONVERSATION_ID);
+        reads.answer(json({ messages: history }));
+        await tick();
+      }
+      const other = await sendAndConnect(harness, 'Ailleurs');
+      other.push(start, delta('Oui.'), done);
+      await waitFor(() => {
+        expect(harness.store.getState().replying).toBe(false);
+      });
+      await tick();
+
+      const otherPath = `/conversations/${OTHER_CONVERSATION_ID}/messages`;
+      expect(countRequests(harness, 'GET', otherPath)).toBe(1);
+    },
+  );
+
   it('l’échec d’une relecture tardive n’affiche pas d’erreur après l’échange suivant', async () => {
     let releaseReload: () => void = () => undefined;
     let reads = 0;
@@ -944,26 +1154,28 @@ async function tick(): Promise<void> {
 function laterReads(first: Message[] = history): {
   handler: (request: Request) => Promise<Response> | Response | undefined;
   reads: () => number;
-  answer: (response: Response | Error) => void;
+  /** Answers the oldest pending read, or the newest with `'last'`. */
+  answer: (response: Response | Error, which?: 'first' | 'last') => void;
 } {
   let reads = 0;
-  let pending: ((response: Response | Error) => void) | null = null;
+  const pending: ((response: Response | Error) => void)[] = [];
   return {
     handler: (request) => {
       if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
       reads += 1;
       if (reads === 1) return json({ messages: first });
       return new Promise<Response>((resolve, reject) => {
-        pending = (answer) => {
+        pending.push((answer) => {
           if (answer instanceof Error) reject(answer);
           else resolve(answer);
-        };
+        });
       });
     },
     reads: () => reads,
-    answer: (response) => {
-      if (pending === null) throw new Error('Aucune relecture en attente');
-      pending(response);
+    answer: (response, which = 'first') => {
+      const next = which === 'first' ? pending.shift() : pending.pop();
+      if (next === undefined) throw new Error('Aucune relecture en attente');
+      next(response);
     },
   };
 }
@@ -1075,6 +1287,86 @@ describe('message non envoyé', () => {
     await waitFor(() => {
       expect(shown(harness.store).at(-1)).toEqual(['user', 'Et des gaufres ?', 'unsent']);
     });
+  });
+
+  it('une réponse de Murphy qui a le même texte ne prouve pas que le message est arrivé', async () => {
+    const reads = laterReads();
+    const harness = setup((request) =>
+      request.method === 'POST' ? offline() : reads.handler(request),
+    );
+    await openConversation(harness);
+    harness.store.getState().send('Et des gaufres ?');
+    await waitFor(() => {
+      expect(reads.reads()).toBe(2);
+    });
+
+    reads.answer(json({ messages: [...history, message('assistant', 'Et des gaufres ?')] }));
+
+    await waitFor(() => {
+      expect(shown(harness.store).at(-1)).toEqual(['user', 'Et des gaufres ?', 'unsent']);
+    });
+  });
+
+  it.each([
+    ['absent du serveur', false],
+    ['enregistré par le serveur', true],
+  ])(
+    'une relecture qui arrive pendant la vérification garde le message, puis le règle (%s)',
+    async (_case, savedOnServer) => {
+      const saved = [
+        ...history,
+        message('user', 'Et des gaufres ?'),
+        message('assistant', '', 'interrupted'),
+      ];
+      const fresh = savedOnServer ? saved : history;
+      const reads = laterReads();
+      const harness = setup((request) =>
+        request.method === 'POST' ? offline() : reads.handler(request),
+      );
+      await openConversation(harness);
+      harness.store.getState().send('Et des gaufres ?');
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+
+      // Retour des Réglages pendant la vérification : la conversation est relue.
+      const reopen = harness.store.getState().open(CONVERSATION_ID);
+      await waitFor(() => {
+        expect(reads.reads()).toBe(3);
+      });
+      reads.answer(json({ messages: fresh }), 'last');
+      await reopen;
+
+      const expected = savedOnServer
+        ? saved.map((m): [string, string, string] => [m.role, m.content, m.status])
+        : [
+            ...history.map((m): [string, string, string] => [m.role, m.content, m.status]),
+            ['user', 'Et des gaufres ?', 'unsent'],
+          ];
+      expect(shown(harness.store)).toEqual(expected);
+
+      // La vérification, demandée avant, répond après, et autrement : sa réponse est ignorée.
+      reads.answer(json({ messages: savedOnServer ? history : saved }));
+      await tick();
+      expect(shown(harness.store)).toEqual(expected);
+    },
+  );
+
+  it('les messages non envoyés disparaissent quand une autre conversation s’ouvre', async () => {
+    const harness = setup((request) =>
+      request.method === 'POST'
+        ? envelope(500, 'internal', 'Erreur interne du serveur.')
+        : undefined,
+    );
+    await openConversation(harness);
+    harness.store.getState().send('Et des gaufres ?');
+    await waitFor(() => {
+      expect(shown(harness.store).at(-1)?.[2]).toBe('unsent');
+    });
+
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    expect(harness.store.getState().keys).toEqual([]);
   });
 
   it('hors ligne, et la relecture échoue aussi : « non envoyé »', async () => {
@@ -1311,8 +1603,9 @@ describe('reprise de la dernière réponse', () => {
     await tick();
     expect(harness.timers.pending()).toBe(0);
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'interrupted']);
-    // La relecture n'efface pas le message d'erreur de la reprise.
+    // La relecture n'efface ni le message ni le code de l'erreur de la reprise.
     expect(harness.store.getState().error).toBe('Murphy a rencontré un problème. Réessaie.');
+    expect(harness.store.getState().errorCode).toBe('llm_error');
   });
 
   it('coupure avant tout texte visible : l’ancien texte reste, puis l’appli relit', async () => {
@@ -1377,6 +1670,23 @@ describe('reprise de la dernière réponse', () => {
       expect(harness.store.getState().replying).toBe(false);
     });
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Nouv', 'interrupted']);
+  });
+
+  it('erreur « internal » après du nouveau texte : le nouveau texte reste, en échec', async () => {
+    const harness = setupRetry();
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+
+    stream.push(start, delta('Nouv'), {
+      type: 'error',
+      code: 'internal',
+      message: 'Erreur interne du serveur.',
+    });
+
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Nouv', 'error']);
   });
 
   it('coupure après du nouveau texte : le nouveau texte reste, interrompu', async () => {

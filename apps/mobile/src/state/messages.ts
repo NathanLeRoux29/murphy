@@ -3,6 +3,7 @@ import {
   type Message,
   type MessageRole,
   type MessageStatus,
+  type StreamErrorCode,
 } from '@murphy/shared';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
@@ -52,6 +53,11 @@ interface MessagesState {
   replying: boolean;
   /** The last error, one line of French text. Cleared by the next send or a successful read. */
   error: string | null;
+  /**
+   * The code of the stream `error` event behind `error` (`llm_error`, `interrupted`…), `null`
+   * for any other error and when there is none.
+   */
+  errorCode: StreamErrorCode | null;
   /** Set on `unauthorized` or `not_found`; the screen navigates, then calls `clearRedirect`. */
   redirect: ChatRedirect | null;
   /**
@@ -59,7 +65,10 @@ interface MessagesState {
    * conversation already open is kept as is, its reply included, and only read again.
    */
   open(conversationId: string): Promise<void>;
-  /** Reads the messages of the open conversation again. Unsent messages stay, at the end. */
+  /**
+   * Reads the messages of the open conversation again. Unsent messages stay, at the end. Does
+   * nothing while a reply is coming.
+   */
   reload(): Promise<void>;
   /**
    * Sends a message (trimmed, validated by the shared schema) to the open conversation.
@@ -89,6 +98,11 @@ export interface MessageStoreDeps {
   api: Pick<ApiClient, 'listConversations' | 'listMessages'>;
   stream: StreamDeps;
   timers: Timers;
+  /**
+   * Called with each title a stream brings and the conversation of that stream, even when
+   * another conversation is open by then (for the conversation list, task 8b).
+   */
+  onTitle?: (conversationId: string, title: string) => void;
 }
 
 /**
@@ -114,12 +128,27 @@ function fromServer(message: Message): ChatMessage {
   };
 }
 
+/** A message sent here whose request failed `offline`: the server may hold it or not. */
+interface PendingCheck {
+  text: string;
+  /** The ids of the messages shown when it was sent. */
+  knownIds: ReadonlySet<string>;
+}
+
+/** Whether the server saved it: its last message of the user is this text, and a new one. */
+function isSaved(messages: Message[], check: PendingCheck): boolean {
+  const lastUser = messages.findLast((message) => message.role === 'user');
+  return lastUser?.content === check.text && !check.knownIds.has(lastUser.id);
+}
+
 /** The answer of a read still current: the messages (and the title, when asked), or a failure. */
 type ReadResult =
   { ok: true; messages: Message[]; title?: string | null } | { ok: false; failure: ApiFailure };
 
 /** The bubble a reply stream writes to. */
 interface ReplyTarget {
+  /** The conversation of the stream. */
+  conversationId: string;
   /** The local message of the user, which `start` gives its server id (a send only). */
   userKey: string | null;
   replyKey: string;
@@ -143,6 +172,13 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * conversation, so its answer and its error are both ignored.
    */
   let sends = 0;
+  /** The messages awaiting the check that follows an `offline` failure, by key. */
+  const checking = new Map<string, PendingCheck>();
+  /**
+   * A read asked by the end of a stream was overtaken by a quick send: it is done again after
+   * the next `done`, or at the next end of a stream.
+   */
+  let staleRead = false;
 
   return create<MessagesState>()((set, get) => {
     function patch(key: string, change: Partial<ChatMessage>): void {
@@ -161,7 +197,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     function fail(failure: ApiFailure): void {
-      set({ error: failureMessage(failure), redirect: redirectFor(failure) });
+      set({ error: failureMessage(failure), errorCode: null, redirect: redirectFor(failure) });
     }
 
     /** Whether a send, a resend or a retry may start now. */
@@ -199,6 +235,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
 
     /** Shows the messages the server holds; the unsent ones stay after them, in their order. */
     function showMessages(messages: Message[], extra: Partial<MessagesState> = {}): void {
+      // A fresh list settles the messages awaiting their check: the server shows its own copy,
+      // or they are unsent.
+      for (const [key, check] of checking) {
+        if (!isSaved(messages, check)) patch(key, { status: 'unsent' });
+      }
+      checking.clear();
       const { keys, messages: local } = get();
       const unsent = keys.flatMap((key) => {
         const item = local[key];
@@ -212,44 +254,53 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         ]),
         loaded: true,
         error: null,
+        errorCode: null,
         ...extra,
       });
     }
 
-    /** `keepError`: the end of a stream reads again, and its error stays on screen. */
-    async function read(withTitle: boolean, keepError = false): Promise<void> {
+    /**
+     * `afterStream`: the end of a stream reads again. Its error stays on screen, and a read
+     * overtaken by a send is done again later (`staleRead`).
+     */
+    async function read(withTitle: boolean, afterStream = false): Promise<void> {
+      const readGeneration = generation;
       const result = await fetchMessages(withTitle);
-      if (result === null) return;
+      if (result === null) {
+        if (afterStream && readGeneration === generation) staleRead = true;
+        return;
+      }
       if (!result.ok) {
         fail(result.failure);
         return;
       }
       showMessages(result.messages, {
         ...(result.title !== undefined && { title: result.title }),
-        ...(keepError && { error: get().error }),
+        ...(afterStream && { error: get().error, errorCode: get().errorCode }),
       });
     }
 
     /**
      * After an `offline` failure: the server saves the message before its headers, so it may
      * hold it. The messages are read first; only a message the server lacks becomes `unsent`,
-     * as does one whose read fails or is overtaken by another send.
+     * as does one whose read fails or is overtaken by another send. A read that lands first
+     * settles it the same way (`showMessages`).
      */
-    async function confirmUnsent(
-      userKey: string,
-      text: string,
-      knownIds: ReadonlySet<string>,
-      failure: ApiFailure,
-    ): Promise<void> {
+    async function confirmUnsent(userKey: string, failure: ApiFailure): Promise<void> {
       const result = await fetchMessages(false);
-      const saved =
-        result?.ok === true &&
-        result.messages.some((m) => m.role === 'user' && m.content === text && !knownIds.has(m.id));
-      // Saved: the local message is not `unsent`, so the server's copy replaces it.
-      if (!saved) patch(userKey, { status: 'unsent' });
-      // A failed read leaves the error of the send on screen.
-      if (result?.ok !== true) return;
-      showMessages(result.messages, saved ? {} : { error: failureMessage(failure) });
+      const check = checking.get(userKey);
+      // Settled by another read, or another conversation opened.
+      if (check === undefined) return;
+      if (result?.ok !== true) {
+        // The error of the send stays on screen.
+        checking.delete(userKey);
+        patch(userKey, { status: 'unsent' });
+        return;
+      }
+      showMessages(
+        result.messages,
+        isSaved(result.messages, check) ? {} : { error: failureMessage(failure) },
+      );
     }
 
     /**
@@ -257,25 +308,24 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
      * title, errors, and the end (`stopped`, `cut`, `error`). Starts the reply for the screen.
      */
     function follow(target: ReplyTarget, openStream: (handlers: StreamHandlers) => StreamControl) {
-      const { userKey, replyKey, previousStatus } = target;
+      const { conversationId, userKey, replyKey, previousStatus } = target;
       const followGeneration = generation;
       sends += 1;
-      set({ replying: true, error: null });
+      set({ replying: true, error: null, errorCode: null });
 
       let started = false;
       let failed = false;
-      /** Every delta so far: shown once it holds a visible character. */
+      let errorCode: StreamErrorCode | null = null;
+      /** Every delta so far: it replaces the text of the bubble once it holds a visible one. */
       let received = '';
-      /** Whether `received` replaced the text of the bubble. */
-      let written = false;
       let flushTimer: unknown = null;
       const current = () => followGeneration === generation;
+      const visible = () => VISIBLE.test(received);
 
       function flush(): void {
         deps.timers.clearTimeout(flushTimer);
         flushTimer = null;
-        if (!written && !VISIBLE.test(received)) return;
-        written = true;
+        if (!visible()) return;
         if (get().messages[replyKey]?.content !== received) patch(replyKey, { content: received });
       }
 
@@ -303,12 +353,18 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           flush();
           patch(replyKey, { status: 'complete' });
           release();
+          if (staleRead) {
+            staleRead = false;
+            void read(false, true);
+          }
         },
         onTitle(title) {
+          deps.onTitle?.(conversationId, title);
           if (current()) set({ title });
         },
-        onError({ message }) {
-          set({ error: message });
+        onError({ code, message }) {
+          errorCode = code;
+          set({ error: message, errorCode: code });
         },
         onFailure(failure) {
           failed = true;
@@ -322,17 +378,25 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           flush();
           release();
           if (reason === 'done' || failed) return;
-          if (previousStatus !== null && !written) {
+          if (previousStatus !== null && !visible()) {
             // A retry with no visible text yet: the server kept the reply as it was.
             patch(replyKey, { status: previousStatus });
           } else if (reason === 'stopped' && !started) {
             remove(replyKey);
           } else {
-            patch(replyKey, { status: reason === 'error' && !written ? 'error' : 'interrupted' });
+            // As saved by the server: only `interrupted` keeps a reply interrupted.
+            const failedReply = reason === 'error' && errorCode !== 'interrupted';
+            patch(replyKey, { status: failedReply ? 'error' : 'interrupted' });
           }
           // Read what the server holds: a message stopped before `start` may be saved, a cut
           // may have saved more than what arrived here, and a retry that failed kept its row.
-          if (!started || reason === 'cut' || (reason === 'error' && previousStatus !== null)) {
+          if (
+            !started ||
+            reason === 'cut' ||
+            (reason === 'error' && previousStatus !== null) ||
+            staleRead
+          ) {
+            staleRead = false;
             void read(false, true);
           }
         },
@@ -363,6 +427,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       });
       follow(
         {
+          conversationId,
           userKey,
           replyKey,
           previousStatus: null,
@@ -370,7 +435,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             remove(replyKey);
             fail(failure);
             if (failure.kind === 'offline') {
-              void confirmUnsent(userKey, text, knownIds, failure);
+              checking.set(userKey, { text, knownIds });
+              void confirmUnsent(userKey, failure);
             } else {
               patch(userKey, { status: 'unsent' });
             }
@@ -388,6 +454,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       loaded: false,
       replying: false,
       error: null,
+      errorCode: null,
       redirect: null,
 
       open(conversationId) {
@@ -398,6 +465,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           return state.replying ? Promise.resolve() : read(true);
         }
         generation += 1;
+        checking.clear();
+        staleRead = false;
         const previous = active;
         active = null;
         set({
@@ -408,6 +477,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           loaded: false,
           replying: false,
           error: null,
+          errorCode: null,
           redirect: null,
         });
         previous?.stop();
@@ -415,6 +485,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       reload() {
+        // Like `open`: the reply in progress is not read over.
+        if (get().replying) return Promise.resolve();
         return read(!get().loaded);
       },
 
@@ -448,6 +520,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         patch(last.key, { status: 'streaming' });
         follow(
           {
+            conversationId,
             userKey: null,
             replyKey: last.key,
             previousStatus,
