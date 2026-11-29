@@ -3,8 +3,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import type { ChatMessageStatus } from '../state/messages';
-import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, spacing } from '../theme';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
+import { Murphy, type MurphyMood } from './Murphy';
 
 export interface AssistantMessageProps {
   content: string;
@@ -21,9 +22,14 @@ const EMPTY_TEXT: Partial<Record<ChatMessageStatus, string>> = {
 
 const AVATAR_SIZE = 24;
 
+/** Murphy thinks between the send and the first text of the reply, then is happy. */
+function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
+  return status === 'streaming' && content === '' ? 'reflechit' : 'content';
+}
+
 /**
- * A reply of Murphy: no bubble, the name above, and a neutral spot where the mascot will go
- * (task 7). The text is Markdown, rendered in the cell itself (`useMarkdown`).
+ * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
+ * Markdown, rendered in the cell itself (`useMarkdown`).
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
@@ -50,13 +56,18 @@ export const AssistantMessage = memo(function AssistantMessage({
       }}
     >
       <View style={styles.header}>
-        <View testID="murphy-avatar" style={styles.avatar} />
+        <Murphy mood={moodOf(content, status)} size={AVATAR_SIZE} />
         <Text style={styles.name}>Murphy</Text>
       </View>
       {content !== '' ? (
         elements
       ) : status === 'streaming' ? (
-        <Text accessibilityLabel="Murphy écrit…" style={styles.secondary}>
+        // The mascot already says that Murphy thinks: the dots are for the eye only.
+        <Text
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.secondary}
+        >
           …
         </Text>
       ) : emptyText !== undefined ? (
@@ -69,12 +80,6 @@ export const AssistantMessage = memo(function AssistantMessage({
 const styles = StyleSheet.create({
   message: { paddingHorizontal: spacing[4], paddingVertical: spacing[2] },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] },
-  avatar: {
-    width: AVATAR_SIZE,
-    height: AVATAR_SIZE,
-    borderRadius: radii.composer,
-    backgroundColor: colors.borderStrong,
-  },
   name: { color: colors.textStrong, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
   secondary: {
     color: colors.textSecondary,
