@@ -20,7 +20,7 @@ export const messageSchema = z.object({
   createdAt: z.iso.datetime(),
 });
 
-// Length limits are counted in UTF-16 code units (JS `string.length`), after trimming.
+// Length limits are counted in Unicode code points (zod 4), not UTF-16 code units, after trimming.
 export const MAX_MESSAGE_LENGTH = 20_000;
 export const MAX_TITLE_LENGTH = 120;
 

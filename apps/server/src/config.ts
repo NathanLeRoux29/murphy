@@ -4,7 +4,7 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 const COMPLETIONS_SUFFIX = '/chat/completions';
 const PLACEHOLDER = 'remplace-moi';
 // Node clamps larger timer delays to 1 ms.
-const MAX_TIMER_MS = 2147483647;
+export const MAX_TIMER_MS = 2147483647;
 
 type LogLevel = (typeof LOG_LEVELS)[number];
 
