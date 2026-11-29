@@ -33,8 +33,6 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
     setWasOpen(open);
     if (open) setNow(new Date());
   }
-  // One creation at a time: a second press while the first one is under way does nothing.
-  const creating = useRef(false);
   const activeId = openConversationId(state);
   // The conversation on screen as of the last render: read when a deletion ends, the screen may
   // have changed since the press.
@@ -65,24 +63,14 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
     router.navigate({ pathname: '/c/[id]', params: { id } });
   }
 
-  // Provisional, until the « Nouvelle discussion » screen (task 10): the conversation is created
-  // here, then opened. A failure is answered by the conversation store, like any other call
-  // (Réglages for a refused code, the server marked unreachable); the menu stays open.
-  async function createConversation() {
-    if (creating.current) return;
-    creating.current = true;
-    const created = await useConversationStore.getState().create();
-    creating.current = false;
-    if (created.ok) openConversation(created.value.id);
-  }
-
   const content = (
     <DrawerContent
       conversations={conversations}
       activeId={activeId}
       now={now}
       onNewConversation={() => {
-        void createConversation();
+        // The « Nouvelle discussion » screen: nothing is created until its first message.
+        router.navigate('/');
       }}
       onSelect={openConversation}
       onLongPress={(id, action) => {

@@ -9,7 +9,7 @@ jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
   () => jest.requireActual<typeof import('./secureStore')>('./secureStore').nativeSecureStoreMock,
 );
-// L'accueil ouvre une conversation : aucune requête ne part vers un vrai serveur, elle reste en attente.
+// L'accueil lit la liste des conversations : aucune requête ne part vers un vrai serveur, elle reste en attente.
 jest.mock('../src/api/fetch', () => ({ fetch: jest.fn(() => new Promise(() => undefined)) }));
 
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
@@ -22,17 +22,17 @@ describe('écran racine', () => {
     useSettingsStore.setState({ settings: undefined });
   });
 
-  it('affiche « Murphy » à la racine', async () => {
+  it('affiche Nouvelle discussion à la racine', async () => {
     await renderRouter('./src/app');
 
     expect(screen).toHavePathname('/');
-    expect(await screen.findByText('Murphy')).toBeOnTheScreen();
+    expect(await screen.findByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
   });
 
-  it('écrit « Murphy » en blanc, en Plus Jakarta Sans, sur le fond noir du thème', async () => {
+  it('écrit le salut de Murphy en blanc, en Plus Jakarta Sans, sur le fond noir du thème', async () => {
     await renderRouter('./src/app');
 
-    expect(await screen.findByText('Murphy')).toHaveStyle({
+    expect(await screen.findByText('Salut, moi c’est Murphy.')).toHaveStyle({
       color: colors.textStrong,
       fontFamily: fontFamily.extraBold,
     });

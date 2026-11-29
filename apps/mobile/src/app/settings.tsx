@@ -95,7 +95,10 @@ export default function SettingsScreen() {
       return;
     }
     // Leaving unmounts the screen: the typed code goes with it. The button stays disabled until then.
-    router.dismissTo('/');
+    // Back to the screen they were opened from (a conversation, « Nouvelle discussion »); at the
+    // first launch nothing is under them, and the app opens.
+    if (router.canDismiss()) router.dismiss();
+    else router.dismissTo('/');
   }
 
   const version = Constants.expoConfig?.version ?? 'inconnue';

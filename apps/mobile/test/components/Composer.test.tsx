@@ -91,6 +91,23 @@ describe('barre de saisie', () => {
     expect(field()).toHaveDisplayValue('Bonjour Murphy');
   });
 
+  it('signale chaque changement du texte, quand on le lui demande', async () => {
+    const onTextChange = jest.fn();
+    await render(
+      <Composer
+        replying={false}
+        onSend={() => true}
+        onStop={jest.fn()}
+        onTextChange={onTextChange}
+      />,
+    );
+
+    await type('Bon');
+
+    expect(onTextChange).toHaveBeenCalledWith('Bon');
+    expect(field()).toHaveDisplayValue('Bon');
+  });
+
   it('pendant la réponse, le bouton devient stop et arrête la réponse', async () => {
     const { onSend, onStop } = await renderComposer({ replying: true });
     await type('La suite');

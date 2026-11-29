@@ -10,6 +10,8 @@ export interface ComposerProps {
   /** Sends the text; returns `false` when it was not sent (the text then stays). */
   onSend: (text: string) => boolean;
   onStop: () => void;
+  /** Called with the text each time the user changes it. */
+  onTextChange?: (text: string) => void;
 }
 
 /** About six lines: the field grows with the text up to this height, then scrolls. */
@@ -19,7 +21,12 @@ const MAX_INPUT_HEIGHT = 160;
  * The input bar. Typing stays possible during a reply, to prepare the next message; sending
  * comes back with `done`. The text state lives here: typing renders only this bar.
  */
-export const Composer = memo(function Composer({ replying, onSend, onStop }: ComposerProps) {
+export const Composer = memo(function Composer({
+  replying,
+  onSend,
+  onStop,
+  onTextChange,
+}: ComposerProps) {
   const [text, setText] = useState('');
   // Same rule as the server: 1 to 20 000 code points once trimmed.
   const canSend = createMessageRequestSchema.safeParse({ content: text }).success;
@@ -30,7 +37,10 @@ export const Composer = memo(function Composer({ replying, onSend, onStop }: Com
         accessibilityLabel="Message pour Murphy"
         style={styles.input}
         value={text}
-        onChangeText={setText}
+        onChangeText={(value) => {
+          setText(value);
+          onTextChange?.(value);
+        }}
         placeholder="Écris à Murphy…"
         placeholderTextColor={colors.textSecondary}
         multiline

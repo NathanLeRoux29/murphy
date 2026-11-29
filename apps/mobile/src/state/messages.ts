@@ -77,6 +77,12 @@ interface MessagesState {
    */
   send(content: string): boolean;
   /**
+   * Opens a conversation just created here, known to be empty (nothing is read), and sends its
+   * first message, like `send`. The reply in progress elsewhere is stopped, as by `open`. Returns
+   * `false`, opening and sending nothing, when the text is empty or too long.
+   */
+  sendFirst(conversationId: string, content: string): boolean;
+  /**
    * Sends an `unsent` message again, as a new message at the end. Returns `false`, sending
    * nothing, when `key` is not an unsent message or `send` would refuse.
    */
@@ -437,9 +443,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     /**
      * Leaves the open conversation for `conversationId` (`null`: none): stops the reply in
      * progress and empties the screen. The answers and stream events of the conversation left
-     * are ignored from now on.
+     * are ignored from now on. `loaded` for a conversation known to be empty (just created here).
      */
-    function leave(conversationId: string | null): void {
+    function leave(conversationId: string | null, loaded = false): void {
       generation += 1;
       checking.clear();
       staleRead = false;
@@ -449,7 +455,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         conversationId,
         keys: [],
         messages: {},
-        loaded: false,
+        loaded,
         replying: false,
         error: null,
         errorCode: null,
@@ -525,6 +531,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         // Like `open`: the reply in progress is not read over.
         if (get().replying) return Promise.resolve();
         return read();
+      },
+
+      sendFirst(conversationId, content) {
+        const parsed = createMessageRequestSchema.safeParse({ content });
+        if (!parsed.success) return false;
+        // Created here a moment ago: it has no messages to read.
+        leave(conversationId, true);
+        sendText(conversationId, parsed.data.content);
+        return true;
       },
 
       send(content) {

@@ -1,12 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useLocalSearchParams, useNavigation } from 'expo-router';
-import type { DrawerNavigationProp } from 'expo-router/drawer';
+import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Composer } from '../../../components/Composer';
+import { MenuButton } from '../../../components/MenuButton';
 import { MessageList } from '../../../components/MessageList';
 import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
@@ -42,7 +42,6 @@ function retry(): void {
  */
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<'/c/[id]'>();
-  const navigation = useNavigation<DrawerNavigationProp<Record<string, object | undefined>>>();
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
   const title = useConversationStore((state) =>
@@ -87,16 +86,7 @@ export default function ChatScreen() {
     <KeyboardAvoidingView testID="chat-screen" behavior="padding" style={styles.screen}>
       {replying && <KeepAwakeWhileReplying />}
       <View testID="chat-header" style={[styles.header, { paddingTop: insets.top }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Ouvrir le menu"
-          style={styles.iconButton}
-          onPress={() => {
-            navigation.openDrawer();
-          }}
-        >
-          <Text style={styles.icon}>☰</Text>
-        </Pressable>
+        <MenuButton />
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
           {title}
         </Text>
@@ -162,13 +152,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
   },
-  iconButton: {
-    minWidth: MIN_TOUCH,
-    minHeight: MIN_TOUCH,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  icon: { color: colors.textStrong, fontSize: fontSize.title },
   list: { flex: 1 },
   copied: {
     alignSelf: 'center',
