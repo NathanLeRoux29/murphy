@@ -2,6 +2,7 @@ packages:
   - 'apps/*'
   - 'packages/*'
 allowBuilds:
+  esbuild: false
   lefthook: false
 strictDepBuilds: true
 # Temporaire : le lockfile contient des paquets publiés il y a moins de 7 jours (fin nov. 2026).

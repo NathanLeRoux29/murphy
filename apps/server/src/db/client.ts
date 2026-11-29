@@ -1,0 +1,44 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { createConversationStore, type ConversationStore } from './conversations';
+import { createMessageStore, type MessageStore } from './messages';
+import * as schema from './schema';
+
+export type DrizzleDb = BetterSQLite3Database<typeof schema>;
+
+export interface Db {
+  conversations: ConversationStore;
+  messages: MessageStore;
+  close(): void;
+}
+
+export interface CreateDbOptions {
+  /** Folder of generated SQL migrations. Supplied by the caller: a path computed here would break once bundled. */
+  migrationsFolder: string;
+  now?: () => number;
+  newId?: () => string;
+}
+
+export function createDb(dbPath: string, options: CreateDbOptions): Db {
+  const now = options.now ?? Date.now;
+  const newId = options.newId ?? randomUUID;
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const sqlite = new Database(dbPath);
+  sqlite.pragma('journal_mode = WAL');
+  sqlite.pragma('foreign_keys = ON');
+  const db = drizzle(sqlite, { schema });
+  migrate(db, { migrationsFolder: options.migrationsFolder });
+  return {
+    conversations: createConversationStore(db, now, newId),
+    messages: createMessageStore(db, now, newId),
+    close: () => {
+      sqlite.close();
+    },
+  };
+}
