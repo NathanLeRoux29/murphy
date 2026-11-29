@@ -607,6 +607,41 @@ describe('fake behaviour details', () => {
   });
 });
 
+describe('whenEmpty', () => {
+  it('answers from the given functions, with the request body, once a queue is empty', async () => {
+    const scripted = await startFakeLlm({
+      whenEmpty: {
+        stream: (body) => ({
+          kind: 'stream',
+          chunks: [`flux ${String(JSON.stringify(body).length)}`],
+        }),
+        json: () => ({ kind: 'json', content: 'titre' }),
+      },
+    });
+    try {
+      const send = (body: unknown) =>
+        fetch(`${scripted.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      scripted.enqueueStream({ kind: 'stream', chunks: ['en file'] });
+      const queued = parseSse(await (await send(streamBody)).text());
+      expect((queued[0] as Chunk).choices[0]?.delta.content).toBe('en file');
+      const scriptedEvents = parseSse(await (await send(streamBody)).text());
+      expect((scriptedEvents[0] as Chunk).choices[0]?.delta.content).toBe(
+        `flux ${String(JSON.stringify(streamBody).length)}`,
+      );
+      const json = (await (await send(jsonBody)).json()) as {
+        choices: { message: { content: string } }[];
+      };
+      expect(json.choices[0]?.message.content).toBe('titre');
+    } finally {
+      await scripted.close();
+    }
+  });
+});
+
 describe('closedPortUrl', () => {
   it('returns a url whose port refuses connections', async () => {
     const url = await closedPortUrl();
