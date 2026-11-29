@@ -16,7 +16,7 @@
     "knip": "knip",
     "smoke": "pnpm --dir apps/server smoke",
     "secretlint": "git ls-files -z | xargs -0 secretlint --no-gitignore --no-glob",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm knip && pnpm secretlint"
+    "check": "pnpm peers check && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm knip && pnpm secretlint"
   },
   "packageManager": "pnpm@12.23.0+sha512.02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975",
   "devDependencies": {

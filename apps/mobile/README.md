@@ -18,6 +18,8 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 
 Les dépendances Expo et React Native s'installent avec `npx expo install <paquet>`, qui choisit la version attendue par le SDK et par Expo Go. Elles ne changent qu'au passage à un nouveau SDK, avec `npx expo install --fix` ; Dependabot les ignore. `npx expo install --check` vérifie qu'elles sont à jour.
 
+`npx expo install --check` ne regarde que les dépendances directes. Les dépendances indirectes natives (par exemple celles du menu de côté d'Expo Router : `react-native-reanimated`, `react-native-gesture-handler`, `react-native-worklets`) sont donc fixées en dépendances directes, comme `react-dom`, même si rien ne les importe encore : sans cela, pnpm prendrait des versions que le SDK n'attend pas, et Worklets plante dans Expo Go dès qu'un écart de version existe. `pnpm peers check`, lancé par `pnpm check` et par le CI, détecte ce genre d'écart.
+
 ## HTTP en clair : décision
 
 Le serveur Murphy répond en HTTP, pas en HTTPS. Android refuse le HTTP en clair dans les APK de production (le mode débogage et Expo Go l'autorisent déjà). L'appli l'autorise donc avec le greffon `expo-build-properties` (`android.usesCleartextTraffic: true` dans `app.json`). Un test vérifie que ce réglage est présent.
