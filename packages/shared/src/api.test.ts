@@ -111,6 +111,11 @@ describe.each([
   it('rejects one character above the maximum length', () => {
     expect(() => schema.parse({ [field]: 'a'.repeat(max + 1) })).toThrow(ZodError);
   });
+
+  it('counts Unicode code points, not UTF-16 code units', () => {
+    expect(() => schema.parse({ [field]: '😀'.repeat(max) })).not.toThrow();
+    expect(() => schema.parse({ [field]: '😀'.repeat(max + 1) })).toThrow(ZodError);
+  });
 });
 
 describe('apiErrorSchema', () => {
