@@ -69,8 +69,9 @@ interface ConversationsState {
   applyTitle(id: string, title: string): void;
   /**
    * Answers a failure of any call to the server, made here or elsewhere: `offline` marks the
-   * server unreachable; `unauthorized` asks for Réglages; `not_found` (about `conversationId`)
-   * asks for the opening screen and reads the list.
+   * server unreachable, and any other failure but `invalid-response` reachable again;
+   * `unauthorized` asks for Réglages; `not_found` (about `conversationId`) asks for the opening
+   * screen and reads the list.
    */
   reportFailure(failure: ApiFailure, conversationId: string | null): void;
   /** A call to the server succeeded, here or elsewhere: the server is reachable. */
@@ -230,7 +231,12 @@ export function createConversationStore(deps: ConversationStoreDeps): Conversati
       reportFailure(failure, conversationId) {
         if (failure.kind === 'offline') {
           set({ connectivity: 'offline' });
-        } else if (failure.kind === 'unauthorized') {
+          return;
+        }
+        // The server answered. An unreadable answer may come from something else (a Wi-Fi login
+        // page): it proves nothing.
+        if (failure.kind !== 'invalid-response') get().reportSuccess();
+        if (failure.kind === 'unauthorized') {
           set({ redirect: { kind: 'unauthorized' } });
         } else if (failure.kind === 'not_found' && conversationId !== null) {
           set({ redirect: { kind: 'not_found', conversationId } });

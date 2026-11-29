@@ -51,7 +51,7 @@ Pour ce premier essai, l'appli tourne dans **Expo Go**, sans rien installer d'au
 
 Expo Go ne sert qu'à ces essais. À la sortie du SDK 59, Expo Go ne prendra plus en charge le SDK 58 : l'APK de la tâche 15 deviendra l'appli de tous les jours.
 
-**À vérifier à la main sur le téléphone** (Jest ne mesure ni le clavier ni le défilement) : le clavier ne cache pas la barre de saisie, et ne laisse pas non plus d'espace vide entre elle et lui (la marge de la barre de gestes est retirée tant que le clavier est ouvert) ; la liste reste en bas pendant une réponse, sauf si l'on est remonté ; l'écran ne s'éteint pas pendant une longue réponse ; un lien s'ouvre dans le navigateur ; l'appui long copie et affiche « Copié ».
+**À vérifier à la main sur le téléphone** (Jest ne mesure ni le clavier ni le défilement) : le clavier ne cache pas la barre de saisie, et ne laisse pas non plus d'espace vide entre elle et lui (la marge de la barre de gestes est retirée tant que le clavier est ouvert) ; la liste reste en bas pendant une réponse, sauf si l'on est remonté ; l'écran ne s'éteint pas pendant une longue réponse ; un lien s'ouvre dans le navigateur ; l'appui long copie et affiche « Copié » ; serveur coupé, le bandeau « Murphy fait dodo » s'affiche sous la barre d'état, et ni l'en-tête de la discussion ni celui des Réglages ne laissent une deuxième fois la hauteur de la barre d'état sous lui (sous Android, l'en-tête natif des Réglages la prend aux marges de la fenêtre : `disableTopInsetApplication` la lui retire tant que le bandeau est là) ; TalkBack et VoiceOver annoncent le bandeau une seule fois.
 
 ## Discussion
 

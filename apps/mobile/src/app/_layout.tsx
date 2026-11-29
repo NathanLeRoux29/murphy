@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import type { Settings } from '../api/client';
+import { offlineBannerLayout } from '../components/OfflineBanner';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
 import { listenForeground, useConversationStore } from '../state/conversations';
@@ -75,6 +76,7 @@ export default function RootLayout() {
   const settingsMissing = settings === null;
   const segments = useSegments();
   const loadSettings = useSettingsStore((state) => state.load);
+  const offline = useConversationStore((state) => state.connectivity === 'offline');
   // Si la police ne se charge pas, l'appli s'affiche quand même avec la police du système.
   const ready = (fontsLoaded || fontError !== null) && settingsLoaded;
 
@@ -101,11 +103,19 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={navigationTheme}>
       <StatusBar style="light" />
-      <Stack screenOptions={headerScreenOptions}>
+      <Stack screenOptions={headerScreenOptions} layout={offlineBannerLayout}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         {/* The chat screen draws its own header, with the safe-area margin. */}
         <Stack.Screen name="c/[id]" options={{ headerShown: false }} />
-        <Stack.Screen name="settings" options={{ title: 'Réglages' }} />
+        <Stack.Screen
+          name="settings"
+          options={{
+            title: 'Réglages',
+            // Android: the native header takes the status bar's height from the window, not from
+            // the safe-area context. Under the offline banner, which already takes it, it must not.
+            unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+          }}
+        />
       </Stack>
     </ThemeProvider>
   );

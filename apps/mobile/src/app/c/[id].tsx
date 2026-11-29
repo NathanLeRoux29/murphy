@@ -80,7 +80,11 @@ export default function ChatScreen() {
   );
   const replying = useMessageStore((state) => state.replying);
   const loaded = useMessageStore((state) => state.loaded);
-  const error = useMessageStore((state) => state.error);
+  const storedError = useMessageStore((state) => state.error);
+  const errorKind = useMessageStore((state) => state.errorKind);
+  const offline = useConversationStore((state) => state.connectivity === 'offline');
+  // Unreachable server: the offline banner says it, and reads the conversation again.
+  const error = offline && errorKind === 'offline' ? null : storedError;
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
