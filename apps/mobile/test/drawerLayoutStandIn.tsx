@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import path from 'node:path';
 import type { ReactNode } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 /**
  * Jest setup file. The side menu of Expo Router (`expo-router/drawer`) draws its panel with
@@ -12,21 +12,48 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
  * router, `openDrawer`/`closeDrawer`, `useDrawerStatus`, `backBehavior`, the screens declared by
  * the layout). Like the native panel, the stand-in always renders the menu content, and hides it
  * while the menu is closed: queries only find it once open. It applies `drawerStyle` to the panel,
- * as the native one does. Gestures and animations are checked on the phone and with Maestro.
+ * as the native one does, and, like it, covers the screen with a button that closes the menu,
+ * labelled `overlayAccessibilityLabel`. The gesture options it does not use (`swipeEdgeWidth`) are
+ * left on the panel, for the tests to read. Gestures and animations are checked on the phone and
+ * with Maestro.
  */
 
 interface PanelProps {
   open: boolean;
+  onClose: () => void;
   renderDrawerContent: () => ReactNode;
   drawerStyle?: StyleProp<ViewStyle>;
+  overlayAccessibilityLabel?: string;
+  swipeEdgeWidth?: number;
   children: ReactNode;
 }
 
-function StandInPanel({ open, renderDrawerContent, drawerStyle, children }: PanelProps) {
+function StandInPanel({
+  open,
+  onClose,
+  renderDrawerContent,
+  drawerStyle,
+  overlayAccessibilityLabel,
+  swipeEdgeWidth,
+  children,
+}: PanelProps) {
   return (
     <View style={styles.fill}>
       <View style={styles.fill}>{children}</View>
-      <View testID="drawer-panel" style={[drawerStyle, !open && styles.hidden]}>
+      {open && (
+        <Pressable
+          testID="drawer-overlay"
+          accessibilityRole="button"
+          accessibilityLabel={overlayAccessibilityLabel}
+          onPress={onClose}
+        />
+      )}
+      <View
+        testID="drawer-panel"
+        // Not a prop of a view: only kept for the tests to read.
+        {...{ swipeEdgeWidth }}
+        style={[drawerStyle, !open && styles.hidden]}
+      >
         {renderDrawerContent()}
       </View>
     </View>

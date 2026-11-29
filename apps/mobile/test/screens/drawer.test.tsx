@@ -94,6 +94,25 @@ async function pressBack(): Promise<boolean> {
   return handled;
 }
 
+/** A host node of the rendered tree, as `toJSON` gives it. */
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children: (HostNode | string)[] | null;
+}
+
+/** Every host node of a rendered tree, depth first. */
+function hostNodes(tree: unknown): HostNode[] {
+  const found: HostNode[] = [];
+  const visit = (node: HostNode | string): void => {
+    if (typeof node === 'string') return;
+    found.push(node);
+    node.children?.forEach(visit);
+  };
+  [(tree as HostNode | HostNode[] | null) ?? []].flat().forEach(visit);
+  return found;
+}
+
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
@@ -168,6 +187,70 @@ describe('menu de côté', () => {
     });
   });
 
+  it('s’ouvre en glissant depuis une bande large du bord, pour la navigation par gestes d’Android', async () => {
+    startServer();
+    await openChat();
+
+    expect(screen.getByTestId('drawer-panel', { includeHiddenElements: true })).toHaveProp(
+      'swipeEdgeWidth',
+      64,
+    );
+  });
+
+  it('se ferme en touchant à côté, avec un libellé pour les lecteurs d’écran', async () => {
+    startServer();
+    await openChat();
+    await openMenu();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Fermer le menu' }));
+
+    expect(screen.queryByTestId('drawer-content')).toBeNull();
+    expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+  });
+
+  it('la discussion n’a qu’un en-tête et un seul ☰ : ni le menu ni la pile n’en ajoutent', async () => {
+    startServer();
+    await openChat();
+
+    expect(screen.getAllByRole('header')).toHaveLength(1);
+    expect(screen.getByRole('header', { name: 'Recettes' })).toBeOnTheScreen();
+    expect(screen.getAllByRole('button', { name: 'Ouvrir le menu' })).toHaveLength(1);
+    // The menu's own header would add its toggle button, labelled in English.
+    expect(screen.queryByRole('button', { name: /navigation menu/i })).toBeNull();
+    // The native header of the root stack is hidden over the menu.
+    const nativeHeaders = hostNodes(screen.toJSON()).filter(
+      (node) => node.type === 'RNSScreenStackHeaderConfig',
+    );
+    expect(nativeHeaders.length).toBeGreaterThan(0);
+    for (const header of nativeHeaders) expect(header.props['hidden']).toBe(true);
+  });
+
+  it('recompte les groupes une fois la liste relue, si le jour a changé entre-temps', async () => {
+    let hang = false;
+    let answer: (response: Response) => void = () => undefined;
+    startServer((request) =>
+      hang && request.method === 'GET' && request.path === '/conversations'
+        ? new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+        : undefined,
+    );
+    jest.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+    await openChat();
+    hang = true;
+    await openMenu();
+    expect(within(menu()).getByRole('header', { name: "Aujourd'hui" })).toBeOnTheScreen();
+
+    // Minuit passe pendant la lecture de la liste.
+    jest.setSystemTime(new Date('2026-11-30T12:00:00Z'));
+    await act(async () => {
+      answer(json({ conversations: LIST }));
+      await Promise.resolve();
+    });
+
+    expect(await within(menu()).findByRole('header', { name: 'Hier' })).toBeOnTheScreen();
+  });
+
   it('relit la liste et la conversation ouverte à chaque ouverture', async () => {
     const requests = startServer();
     await openChat();
@@ -217,6 +300,36 @@ describe('menu de côté', () => {
     expect(within(menu()).queryByRole('header', { name: "Aujourd'hui" })).toBeNull();
   });
 
+  it('recompte les groupes dès l’ouverture, sans attendre la liste relue', async () => {
+    let hang = false;
+    let answer: (response: Response) => void = () => undefined;
+    startServer((request) =>
+      hang && request.method === 'GET' && request.path === '/conversations'
+        ? new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+        : undefined,
+    );
+    jest.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+    await openChat();
+    hang = true;
+
+    try {
+      // Le lendemain : la liste relue n'arrive pas encore.
+      jest.setSystemTime(new Date('2026-11-30T12:00:00Z'));
+      await openMenu();
+
+      expect(within(menu()).getByRole('header', { name: 'Hier' })).toBeOnTheScreen();
+      expect(within(menu()).queryByRole('header', { name: "Aujourd'hui" })).toBeNull();
+    } finally {
+      // The read is shared by the next ones (`refreshList`): it must end with the test.
+      await act(async () => {
+        answer(json({ conversations: LIST }));
+        await Promise.resolve();
+      });
+    }
+  });
+
   it('met en évidence la conversation ouverte', async () => {
     startServer();
     await openChat();
@@ -246,6 +359,18 @@ describe('menu de côté', () => {
     await openMenu();
     expect(menuButton('Vacances')).toBeSelected();
     expect(menuButton('Recettes')).not.toBeSelected();
+  });
+
+  it('le brouillon ne passe pas d’une conversation à l’autre', async () => {
+    startServer();
+    await openChat();
+    await fireEvent.changeText(screen.getByLabelText('Message pour Murphy'), 'Un brouillon');
+    await openMenu();
+
+    await fireEvent.press(menuButton('Vacances'));
+
+    expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+    expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue('');
   });
 
   it('choisir la conversation déjà ouverte ferme seulement le menu', async () => {
@@ -350,7 +475,7 @@ describe('menu de côté', () => {
     expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
   });
 
-  it('le retour d’Android suit l’historique : sans écran visité avant, il quitte l’appli', async () => {
+  it('le retour d’Android sur une discussion ouverte par un lien quitte l’appli, sans passer par l’accueil', async () => {
     const requests = startServer();
     await openChat();
     const lists = countRequests(requests, 'GET', '/conversations');
@@ -361,6 +486,21 @@ describe('menu de côté', () => {
     expect(screen.queryByTestId('home-screen')).toBeNull();
     expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
     expect(countRequests(requests, 'GET', '/conversations')).toBe(lists);
+  });
+
+  it('le retour d’Android ne revient pas à la conversation précédente : il n’y a qu’un écran de discussion', async () => {
+    startServer();
+    await openChat();
+    await openMenu();
+    await fireEvent.press(menuButton('Vacances'));
+    expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+
+    // Changing conversation changes the parameters of the same screen, not the screen: there is
+    // no « Recettes » screen to go back to, and Android closes the app.
+    expect(await pressBack()).toBe(false);
+
+    expect(screen).toHavePathname(`/c/${OTHER_CONVERSATION_ID}`);
+    expect(screen.queryByTestId('home-screen')).toBeNull();
   });
 
   it('le retour d’Android revient à l’écran visité juste avant, même au-delà de l’accueil', async () => {

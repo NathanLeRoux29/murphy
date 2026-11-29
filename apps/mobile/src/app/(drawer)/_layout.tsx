@@ -25,12 +25,19 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
   const conversations = useConversationStore((store) => store.conversations);
   const open = useDrawerStatus() === 'open';
   const [now, setNow] = useState(() => new Date());
+  // The groups are counted from the moment the menu opens: at once, while the list is read again.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setNow(new Date());
+  }
   // One creation at a time: a second press while the first one is under way does nothing.
   const creating = useRef(false);
   const activeId = openConversationId(state);
 
   useEffect(() => {
     if (!open) return;
+    // Counted again once the list is read.
     void refresh().finally(() => {
       setNow(new Date());
     });
@@ -73,9 +80,10 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
 }
 
 /**
- * The side menu, over the opening screen and the conversations. The Android back button follows
- * the history of the screens visited (`backBehavior="history"`), and first closes the open menu.
- * The screens draw their own header.
+ * The side menu, over the opening screen and the conversations. The Android back button first
+ * closes the open menu, then goes back to the screen visited before (history). There is a single
+ * chat screen: changing conversation changes its parameters, so back does not return to the
+ * previous conversation. The screens draw their own header.
  */
 export default function DrawerLayout() {
   return (
@@ -85,6 +93,10 @@ export default function DrawerLayout() {
       screenOptions={{
         ...headerScreenOptions,
         headerShown: false,
+        // Wide enough to start from the edge with Android's gesture navigation, whose back gesture
+        // also starts there.
+        swipeEdgeWidth: 64,
+        overlayAccessibilityLabel: 'Fermer le menu',
         // The navigation theme paints its cards black: the panel takes the surface colour.
         drawerStyle: {
           backgroundColor: colors.surface,

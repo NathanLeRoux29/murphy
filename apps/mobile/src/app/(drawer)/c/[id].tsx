@@ -171,7 +171,8 @@ export default function ChatScreen() {
         // covers the gesture bar: its margin would leave a gap above the keyboard.
         style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[2] }}
       >
-        <Composer replying={replying} onSend={send} onStop={stop} />
+        {/* One input bar per conversation: a draft does not carry over to the next one. */}
+        <Composer key={id} replying={replying} onSend={send} onStop={stop} />
       </View>
     </KeyboardAvoidingView>
   );
