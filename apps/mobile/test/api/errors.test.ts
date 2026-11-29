@@ -1,0 +1,126 @@
+import { ApiError, failureFromErrorResponse, type ApiFailure } from '../../src/api/errors';
+
+const SECRET = 'code-secret-de-test-0123456789';
+
+function envelope(code: string, message: string): unknown {
+  return { error: { code, message } };
+}
+
+describe('ApiError', () => {
+  it('est une Error nommée ApiError qui porte son échec', () => {
+    const failure: ApiFailure = { kind: 'offline' };
+
+    const error = new ApiError(failure);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.name).toBe('ApiError');
+    expect(error.failure).toBe(failure);
+  });
+
+  it.each<[ApiFailure, string]>([
+    [{ kind: 'offline' }, 'Murphy fait dodo : impossible de joindre le serveur.'],
+    [{ kind: 'unauthorized' }, "Code d'accès incorrect."],
+    [{ kind: 'not_found' }, 'Conversation introuvable.'],
+    [{ kind: 'invalid-response' }, 'Réponse illisible du serveur.'],
+    [
+      { kind: 'server', status: 409, code: 'conflict', message: 'Une réponse est déjà en cours.' },
+      'Une réponse est déjà en cours.',
+    ],
+  ])('donne un message en français pour %j', (failure, message) => {
+    const error = new ApiError(failure);
+
+    expect(error.message).toBe(message);
+    expect(String(error)).toBe(`ApiError: ${message}`);
+  });
+});
+
+describe('failureFromErrorResponse', () => {
+  const options = { conversationRoute: false, secret: SECRET };
+
+  it('donne unauthorized pour une 401, avec ou sans enveloppe', () => {
+    expect(
+      failureFromErrorResponse(401, envelope('unauthorized', "Code d'accès incorrect."), options),
+    ).toEqual({ kind: 'unauthorized' });
+    expect(failureFromErrorResponse(401, undefined, options)).toEqual({ kind: 'unauthorized' });
+  });
+
+  it('donne not_found pour une 404 avec enveloppe sur une route de conversation', () => {
+    expect(
+      failureFromErrorResponse(404, envelope('not_found', 'Conversation introuvable.'), {
+        ...options,
+        conversationRoute: true,
+      }),
+    ).toEqual({ kind: 'not_found' });
+  });
+
+  it('donne server pour une 404 avec enveloppe hors route de conversation', () => {
+    expect(
+      failureFromErrorResponse(404, envelope('not_found', 'Route introuvable.'), options),
+    ).toEqual({ kind: 'server', status: 404, code: 'not_found', message: 'Route introuvable.' });
+  });
+
+  it.each([
+    [400, 'invalid_request', 'Le titre doit contenir entre 1 et 120 caractères.'],
+    [409, 'conflict', 'Rien à réessayer.'],
+    [429, 'rate_limited', 'Trop de requêtes. Réessaie dans un instant.'],
+    [500, 'internal', 'Erreur interne du serveur.'],
+  ])('donne server pour une %i avec enveloppe', (status, code, message) => {
+    expect(failureFromErrorResponse(status, envelope(code, message), options)).toEqual({
+      kind: 'server',
+      status,
+      code,
+      message,
+    });
+  });
+
+  it('donne offline pour une 5xx sans enveloppe (503 de Fastify pendant l’arrêt, proxy)', () => {
+    const fastify503 = {
+      error: 'Service Unavailable',
+      message: 'Service Unavailable',
+      statusCode: 503,
+    };
+
+    expect(failureFromErrorResponse(503, fastify503, options)).toEqual({ kind: 'offline' });
+    expect(failureFromErrorResponse(502, undefined, options)).toEqual({ kind: 'offline' });
+  });
+
+  it('donne invalid-response pour une autre erreur sans enveloppe', () => {
+    expect(failureFromErrorResponse(404, undefined, options)).toEqual({
+      kind: 'invalid-response',
+    });
+    expect(failureFromErrorResponse(400, { error: 'Bad Request' }, options)).toEqual({
+      kind: 'invalid-response',
+    });
+  });
+
+  it('donne invalid-response pour une enveloppe au code inconnu', () => {
+    expect(
+      failureFromErrorResponse(418, envelope('teapot', 'Je suis une théière.'), options),
+    ).toEqual({ kind: 'invalid-response' });
+  });
+
+  it('masque le code d’accès si le serveur le renvoie dans son message', () => {
+    const failure = failureFromErrorResponse(
+      400,
+      envelope('invalid_request', `Code ${SECRET} refusé, ${SECRET}.`),
+      options,
+    );
+
+    expect(failure).toEqual({
+      kind: 'server',
+      status: 400,
+      code: 'invalid_request',
+      message: 'Code •••• refusé, ••••.',
+    });
+  });
+
+  it('ne touche pas au message quand le code est vide', () => {
+    expect(
+      failureFromErrorResponse(409, envelope('conflict', 'Rien à réessayer.'), {
+        ...options,
+        secret: '',
+      }),
+    ).toEqual({ kind: 'server', status: 409, code: 'conflict', message: 'Rien à réessayer.' });
+  });
+});
