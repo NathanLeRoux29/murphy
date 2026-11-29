@@ -47,6 +47,8 @@ export class ActiveReplies {
   readonly #controllers = new Map<string, AbortController>();
   /** Settle with the replies, never reject: what a shutdown waits for. */
   readonly #running = new Set<Promise<void>>();
+  /** Set on shutdown: no reply starts any more. */
+  #closed = false;
 
   /** Keeps `reply` until it settles, for `abortAll` to wait for it; returns it unchanged. */
   track(reply: Promise<void>): Promise<void> {
@@ -62,9 +64,14 @@ export class ActiveReplies {
     return this.#running.size;
   }
 
-  /** Takes the lock; `undefined` when a reply is already in progress. */
+  /** Whether the server is shutting down: `start` then refuses every reply. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  /** Takes the lock; `undefined` when a reply is already in progress or once shut down. */
   start(conversationId: string): AbortController | undefined {
-    if (this.#controllers.has(conversationId)) return undefined;
+    if (this.#closed || this.#controllers.has(conversationId)) return undefined;
     const controller = new AbortController();
     this.#controllers.set(conversationId, controller);
     return controller;
@@ -87,10 +94,12 @@ export class ActiveReplies {
   }
 
   /**
-   * The server is shutting down: aborts every reply, then resolves once every
-   * tracked reply has settled. It never rejects; it waits without limit.
+   * The server is shutting down: no reply starts any more, every reply is
+   * aborted, then this resolves once every tracked reply has settled. It never
+   * rejects; it waits without limit.
    */
   async abortAll(): Promise<void> {
+    this.#closed = true;
     for (const controller of this.#controllers.values()) stopReply(controller, 'shutdown');
     await Promise.all(this.#running);
   }
@@ -137,11 +146,6 @@ export class TitleGenerations {
     })();
     generation.settled = result.then(ignore, ignore);
     return result;
-  }
-
-  /** How many generations have not settled yet. */
-  get inFlight(): number {
-    return this.#running.size;
   }
 
   /** The conversation is being deleted: its title would have nowhere to go. */

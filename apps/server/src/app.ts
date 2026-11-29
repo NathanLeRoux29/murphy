@@ -37,6 +37,8 @@ export interface AppDeps {
   loggerStream?: LogStream;
   /** The timers of the replies and of the shutdown deadline; the global ones by default. */
   timers?: Timers;
+  /** Called on close when the shutdown deadline is reached before every reply has ended. */
+  onShutdownDeadline?: () => void;
 }
 
 /**
@@ -104,6 +106,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       // A reply still generating its title counts in both.
       const pending = activeReplies.inFlight;
       app.log.warn({ pending }, 'shutdown deadline reached');
+      deps.onShutdownDeadline?.();
     }
   });
   await app.register(conversationRoutes, { db: deps.db, activeReplies, titles });

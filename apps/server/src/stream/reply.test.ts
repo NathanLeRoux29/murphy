@@ -1,5 +1,5 @@
 import type { StreamErrorCode, StreamEvent } from '@murphy/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type ChatMessage, type LlmChunk, type LlmClient } from '../llm/client.js';
@@ -101,6 +101,16 @@ describe('ActiveReplies', () => {
 
   it('resolves at once on shutdown when nothing runs', async () => {
     await expect(new ActiveReplies().abortAll()).resolves.toBeUndefined();
+  });
+
+  it('starts no reply once shut down', async () => {
+    const replies = new ActiveReplies();
+    expect(replies.closed).toBe(false);
+    const stopping = replies.abortAll();
+    expect(replies.closed).toBe(true);
+    expect(replies.start('a')).toBeUndefined();
+    await stopping;
+    expect(replies.start('b')).toBeUndefined();
   });
 
   it('waits on shutdown for every tracked reply, even one whose lock is already free', async () => {
@@ -278,14 +288,14 @@ describe('TitleGenerations', () => {
     await expect(b).resolves.toBe('titre b');
   });
 
-  it('counts the generations until they settle', async () => {
+  it('frees the conversation once its generation has settled', async () => {
     const titles = new TitleGenerations();
     const answer = deferred<string>();
     const named = titles.run('a', () => answer.promise);
-    expect(titles.inFlight).toBe(1);
+    expect(titles.run('a', () => Promise.resolve('autre'))).toBeUndefined();
     answer.resolve('titre');
     await named;
-    expect(titles.inFlight).toBe(0);
+    await expect(titles.run('a', () => Promise.resolve('suivant'))).resolves.toBe('suivant');
   });
 });
 
@@ -486,7 +496,12 @@ async function setup(
     assistantMessageId: assistant.id,
   };
   const reply = () => db.messages.list(conversation.id)[1];
+  const finish = vi.spyOn(activeReplies, 'finish');
   const lockIsFree = () => {
+    // Once shut down, no lock can be taken to probe: the reply must have released its own.
+    if (activeReplies.closed) {
+      return finish.mock.calls.some(([id, own]) => id === conversation.id && own === controller);
+    }
     const probe = activeReplies.start(conversation.id);
     if (probe === undefined) return false;
     activeReplies.finish(conversation.id, probe);
@@ -572,6 +587,28 @@ describe('streamAssistantReply', () => {
     const logged = JSON.stringify(t.log.info.mock.calls);
     expect(logged).not.toContain('midi');
     expect(logged).not.toContain('heure');
+  });
+
+  it('measures the first token delay at the first piece of text, not the last', async () => {
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    onTestFinished(() => {
+      now.mockRestore();
+    });
+    const llm: LlmClient = {
+      async *streamChat() {
+        await Promise.resolve();
+        clock = 10;
+        yield text('Il est ');
+        clock = 1_000;
+        yield text('midi.');
+        clock = 1_010;
+      },
+      complete: () => Promise.resolve(''),
+    };
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+    expect(t.ended()).toMatchObject({ firstTokenMs: 10, durationMs: 1_010 });
   });
 
   it('counts the characters of the reply, not its UTF-16 units', async () => {

@@ -134,9 +134,9 @@ describe('the built server, run as a process', () => {
     return { ...launched, origin: `http://127.0.0.1:${String(port)}` };
   }
 
-  it(
-    'answers /health with the migrations applied, and exits with 0 on SIGTERM',
-    async () => {
+  it.each(['SIGTERM', 'SIGINT'] as const)(
+    'answers /health with the migrations applied, and exits with 0 on %s',
+    async (signal) => {
       const server = await start();
       const health = await fetch(`${server.origin}/health`, { headers: AUTH });
       expect(health.status).toBe(200);
@@ -146,7 +146,7 @@ describe('the built server, run as a process', () => {
       });
       expect(created.status).toBe(201);
 
-      server.child.kill('SIGTERM');
+      server.child.kill(signal);
       expect(await server.exited).toBe(0);
       const raw = new Database(dbPath, { readonly: true });
       try {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { conversationSchema, messageSchema } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDb } from './client';
+import { createDb, MigrationsError } from './client';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
@@ -118,6 +118,7 @@ describe('createDb', () => {
     expect(() => createDb(file, { migrationsFolder: wrong })).toThrow(
       `Migrations introuvables ou invalides dans ${wrong}`,
     );
+    expect(() => createDb(file, { migrationsFolder: wrong })).toThrow(MigrationsError);
     // the handle is closed: an exclusive-locking connection can be opened and the file is usable
     const raw = new Database(file);
     expect(() => raw.pragma('locking_mode = exclusive')).not.toThrow();

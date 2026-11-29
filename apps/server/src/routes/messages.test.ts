@@ -17,9 +17,13 @@ import {
 } from '../../test/helpers.js';
 import type { FakeLlm } from '../../test/fakeLlm.js';
 import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
+import Fastify from 'fastify';
+import { registerCore } from '../core.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
 import { fallbackTitle } from '../llm/title.js';
+import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
+import { messageRoutes } from './messages.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
@@ -1452,6 +1456,46 @@ describe('naming the conversation', () => {
 });
 
 describe('shutting down', () => {
+  it('refuses a reply that would start once the replies are shut down', async () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    const app = Fastify();
+    onTestFinished(() => app.close());
+    await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+    const activeReplies = new ActiveReplies();
+    await activeReplies.abortAll();
+    const streamChat = vi.fn<LlmClient['streamChat']>();
+    await app.register(messageRoutes, {
+      db,
+      llm: { streamChat, complete: () => Promise.resolve('') },
+      activeReplies,
+      titles: new TitleGenerations(),
+      replySettings: {
+        idleTimeoutMs: 1_000,
+        pingIntervalMs: 1_000,
+        titleTimeoutMs: 1_000,
+        timers: manualTimers(),
+      },
+    });
+    const { id } = db.conversations.create();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/conversations/${id}/messages`,
+      headers: { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'application/json' },
+      payload: { content: QUESTION },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(apiErrorSchema.parse(response.json()).error).toEqual({
+      code: 'conflict',
+      message: "Le serveur s'arrête. Réessaie dans un instant.",
+    });
+    expect(streamChat).not.toHaveBeenCalled();
+    expect(db.messages.list(id)).toEqual([]);
+  });
+
   /** A database file in a temporary folder, removed after the test. */
   function tempDbFile(): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-shutdown-'));
@@ -1522,8 +1566,9 @@ describe('shutting down', () => {
     expect(db.messages.list(id)[1]).toMatchObject({ content: 'Midi.', status: 'complete' });
   });
 
-  it('stops waiting at the deadline for a reply that ignores its abort', async () => {
+  it('stops waiting after 5 s by default, on the injected timers, for replies that ignore their abort', async () => {
     const logs = captureLogs();
+    const timers = manualTimers();
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => {
       release = resolve;
@@ -1536,28 +1581,49 @@ describe('shutting down', () => {
       },
       complete: () => Promise.resolve(''),
     };
-    const test = await buildTestApp({ ...logs.overrides, llm, options: { shutdownTimeoutMs: 50 } });
+    const test = await buildTestApp({ ...logs.overrides, llm, timers });
     await test.app.listen({ port: 0, host: '127.0.0.1' });
     const { port } = test.app.server.address() as AddressInfo;
-    const { id } = test.db.conversations.create();
-    test.db.conversations.rename(id, 'Titre');
-    const response = await fetch(`http://127.0.0.1:${String(port)}/conversations/${id}/messages`, {
-      method: 'POST',
-      headers: { ...test.authHeaders, 'content-type': 'application/json' },
-      body: JSON.stringify({ content: QUESTION }),
+    for (let reply = 0; reply < 2; reply += 1) {
+      const { id } = test.db.conversations.create();
+      test.db.conversations.rename(id, 'Titre');
+      const response = await fetch(
+        `http://127.0.0.1:${String(port)}/conversations/${id}/messages`,
+        {
+          method: 'POST',
+          headers: { ...test.authHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({ content: QUESTION }),
+        },
+      );
+      await until(sseEvents(response), 'delta');
+    }
+    // Each reply's idle timeout and ping.
+    const replyTimers = timers.pending();
+    expect(replyTimers).toBe(4);
+
+    let closed = false;
+    const closing = test.app.close().then(() => {
+      closed = true;
     });
-    await until(sseEvents(response), 'delta');
+    // The deadline is armed on the injected timers.
+    await vi.waitFor(() => {
+      expect(timers.pending()).toBe(replyTimers + 1);
+    });
+    const warnings = () => logs.entries().filter((entry) => entry.level === 40);
+    timers.advance(4_999);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    expect(warnings()).toEqual([]);
 
-    await test.app.close();
+    timers.advance(1);
+    await closing;
     expect(logs.streamEnds()).toEqual([]);
-    expect(logs.entries().filter((entry) => entry.level === 40)).toMatchObject([
-      { pending: 1, msg: 'shutdown deadline reached' },
-    ]);
+    expect(warnings()).toMatchObject([{ pending: 2, msg: 'shutdown deadline reached' }]);
 
-    // Released before the database closes, so that it ends cleanly.
+    // Released before the database closes, so that they end cleanly.
     release();
     await vi.waitFor(() => {
-      expect(logs.streamEnds()).toHaveLength(1);
+      expect(logs.streamEnds()).toHaveLength(2);
     });
   });
 });
