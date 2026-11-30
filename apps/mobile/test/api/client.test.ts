@@ -342,6 +342,19 @@ describe('réponses du serveur', () => {
     });
   });
 
+  it('donne server pour une personnalité hors limite', async () => {
+    const { client } = setup(() =>
+      envelope(400, 'invalid_request', 'La personnalité doit contenir entre 1 et 4000 caractères.'),
+    );
+
+    await expectFailure(client.putPersonality('a'.repeat(4001)), {
+      kind: 'server',
+      status: 400,
+      code: 'invalid_request',
+      message: 'La personnalité doit contenir entre 1 et 4000 caractères.',
+    });
+  });
+
   it('donne server pour une 500 avec l’enveloppe', async () => {
     const { client } = setup(() => envelope(500, 'internal', 'Erreur interne du serveur.'));
 
