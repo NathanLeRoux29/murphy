@@ -3,9 +3,11 @@ import {
   conversationSchema,
   healthResponseSchema,
   messageListResponseSchema,
+  personalityResponseSchema,
   type Conversation,
   type HealthResponse,
   type Message,
+  type PersonalityResponse,
 } from '@murphy/shared';
 
 import { ApiError, failureFromResponse, parseJsonBody } from './errors';
@@ -28,6 +30,8 @@ export interface ApiClient {
   renameConversation(id: string, title: string): Promise<Conversation>;
   deleteConversation(id: string): Promise<void>;
   listMessages(id: string): Promise<Message[]>;
+  getPersonality(): Promise<PersonalityResponse>;
+  putPersonality(text: string): Promise<PersonalityResponse>;
 }
 
 export interface ApiClientDeps {
@@ -49,7 +53,7 @@ interface Endpoint extends Route {
 
 /** What a request to the server needs, for the API client and the stream client alike. */
 export interface Route {
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   /** Appended to the server address as is: `new URL(path, base)` would drop the base's path. */
   path: string;
   /** Sent as JSON when present. */
@@ -195,6 +199,25 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         conversationRoute: true,
       });
       return validate(messageListResponseSchema, data).messages;
+    },
+    async getPersonality() {
+      const data = await request({
+        method: 'GET',
+        path: '/personality',
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(personalityResponseSchema, data);
+    },
+    async putPersonality(text) {
+      const data = await request({
+        method: 'PUT',
+        path: '/personality',
+        body: { text },
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(personalityResponseSchema, data);
     },
   };
 }

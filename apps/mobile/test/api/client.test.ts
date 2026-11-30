@@ -194,6 +194,27 @@ const methods: MethodCase[] = [
     expected: [message],
     nonConforming: () => json({ messages: [{ ...message, role: 'system' }] }),
   },
+  {
+    name: 'getPersonality',
+    call: (client) => client.getPersonality(),
+    method: 'GET',
+    path: '/personality',
+    conversationRoute: false,
+    success: () => json({ text: 'Tu es direct et efficace.' }),
+    expected: { text: 'Tu es direct et efficace.' },
+    nonConforming: () => json({ text: '' }),
+  },
+  {
+    name: 'putPersonality',
+    call: (client) => client.putPersonality('Tu es direct et efficace.'),
+    method: 'PUT',
+    path: '/personality',
+    body: { text: 'Tu es direct et efficace.' },
+    conversationRoute: false,
+    success: () => json({ text: 'Tu es direct et efficace.' }),
+    expected: { text: 'Tu es direct et efficace.' },
+    nonConforming: () => json({ text: '' }),
+  },
 ];
 
 describe.each(methods)('$name', (m) => {
@@ -318,6 +339,19 @@ describe('réponses du serveur', () => {
       status: 400,
       code: 'invalid_request',
       message: 'Le titre doit contenir entre 1 et 120 caractères.',
+    });
+  });
+
+  it('donne server pour une personnalité hors limite', async () => {
+    const { client } = setup(() =>
+      envelope(400, 'invalid_request', 'La personnalité doit contenir entre 1 et 4000 caractères.'),
+    );
+
+    await expectFailure(client.putPersonality('a'.repeat(4001)), {
+      kind: 'server',
+      status: 400,
+      code: 'invalid_request',
+      message: 'La personnalité doit contenir entre 1 et 4000 caractères.',
     });
   });
 
