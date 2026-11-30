@@ -71,6 +71,7 @@ export async function probeStreaming(
   let chars = 0;
   try {
     for await (const chunk of createLlmClient(config).streamChat({
+      // A probe must not depend on the database: the default personality only.
       instructions: DEFAULT_PERSONALITY,
       messages: [{ role: 'user', content: STREAMING_PROMPT }],
       signal,
