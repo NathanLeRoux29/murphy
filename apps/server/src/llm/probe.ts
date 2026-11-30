@@ -1,3 +1,4 @@
+import { DEFAULT_PERSONALITY } from '@murphy/shared';
 import { generateText, tool } from 'ai';
 import { z } from 'zod';
 import type { Config } from '../config.js';
@@ -70,6 +71,7 @@ export async function probeStreaming(
   let chars = 0;
   try {
     for await (const chunk of createLlmClient(config).streamChat({
+      instructions: DEFAULT_PERSONALITY,
       messages: [{ role: 'user', content: STREAMING_PROMPT }],
       signal,
     })) {
@@ -130,6 +132,7 @@ export async function probeConsecutiveUserMessages(
     // `streamChat` itself fails with `empty` when no text comes back.
     const chunks = createLlmClient(config)
       .streamChat({
+        instructions: DEFAULT_PERSONALITY,
         messages: [
           { role: 'user', content: 'Bonjour' },
           { role: 'user', content: STREAMING_PROMPT },

@@ -1,3 +1,8 @@
-/** Murphy's fixed identity, sent as the system instructions of every chat request. */
-export const SYSTEM_PROMPT =
-  'Tu es Murphy, un assistant personnel. Tu réponds en français, de façon claire et concise, en Markdown quand cela aide la lecture. Si tu ne sais pas, tu le dis.';
+import { DEFAULT_PERSONALITY } from '@murphy/shared';
+import type { Db } from '../db/client.js';
+import { PERSONALITY_KEY } from '../db/settings.js';
+
+/** The system instructions of a chat request: the stored personality, or the default one. */
+export function chatInstructions(db: Db): string {
+  return db.settings.get(PERSONALITY_KEY) ?? DEFAULT_PERSONALITY;
+}

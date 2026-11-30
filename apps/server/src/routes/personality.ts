@@ -6,9 +6,8 @@ import {
 } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
+import { PERSONALITY_KEY } from '../db/settings.js';
 import { invalidRequest } from '../errors.js';
-
-const PERSONALITY_KEY = 'personality';
 
 interface PersonalityRoutesOptions {
   db: Db;

@@ -1,4 +1,4 @@
-import type { StreamErrorCode, StreamEvent } from '@murphy/shared';
+import { DEFAULT_PERSONALITY, type StreamErrorCode, type StreamEvent } from '@murphy/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
@@ -343,7 +343,7 @@ function fakeStream(): FakeStream {
 type CompleteInput = Parameters<LlmClient['complete']>[0];
 
 interface ScriptedLlm extends LlmClient {
-  calls: { messages: ChatMessage[]; signal: AbortSignal }[];
+  calls: { instructions: string; messages: ChatMessage[]; signal: AbortSignal }[];
   /** The title requests. */
   titleCalls: CompleteInput[];
 }
@@ -558,6 +558,23 @@ describe('streamAssistantReply', () => {
       status: 'complete',
     });
     t.expectAllReleased();
+  });
+
+  it('sends the stored personality as the instructions of the chat call', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm);
+    t.db.settings.put('personality', 'Tu es direct et efficace.');
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe('Tu es direct et efficace.');
+  });
+
+  it('sends the default personality when nothing is stored', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(DEFAULT_PERSONALITY);
   });
 
   it('logs one line at the end, without any text', async () => {

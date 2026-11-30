@@ -5,6 +5,7 @@ import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
 import { selectHistory } from '../llm/history.js';
 import { generateTitle } from '../llm/title.js';
+import { chatInstructions } from '../llm/systemPrompt.js';
 import type { Timers } from '../timers.js';
 import type { SseStream } from './sse.js';
 
@@ -375,7 +376,12 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       const history = db.messages.list(conversationId);
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const messages = selectHistory(history, undefined, assistantMessageId);
-      for await (const chunk of llm.streamChat({ messages, signal: controller.signal })) {
+      for await (const chunk of llm.streamChat({
+        // Read at reply time: a personality change applies from the next reply on.
+        instructions: chatInstructions(db),
+        messages,
+        signal: controller.signal,
+      })) {
         armIdleTimer();
         if (chunk.type === 'text') {
           firstTokenAt ??= performance.now();

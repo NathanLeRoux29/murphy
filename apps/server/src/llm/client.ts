@@ -1,7 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { APICallError, generateText, InvalidResponseDataError, streamText } from 'ai';
 import type { Config } from '../config.js';
-import { SYSTEM_PROMPT } from './systemPrompt.js';
 
 export type LlmErrorKind = 'http' | 'network' | 'aborted' | 'empty';
 
@@ -28,8 +27,15 @@ export interface ChatMessage {
 export type LlmChunk = { type: 'text'; text: string } | { type: 'activity' };
 
 export interface LlmClient {
-  /** Iterates the chunks. `activity` means the model is working (reasoning) without producing text. */
-  streamChat(input: { messages: ChatMessage[]; signal: AbortSignal }): AsyncIterable<LlmChunk>;
+  /**
+   * Iterates the chunks. `activity` means the model is working (reasoning) without producing text.
+   * The instructions are the system message of this call: the personality at the time of the reply.
+   */
+  streamChat(input: {
+    instructions: string;
+    messages: ChatMessage[];
+    signal: AbortSignal;
+  }): AsyncIterable<LlmChunk>;
   /** Complete, non-streamed response, for the title. */
   complete(input: { instructions: string; prompt: string; signal: AbortSignal }): Promise<string>;
 }
@@ -76,7 +82,7 @@ export function createLlmClient(config: Config['llm']): LlmClient {
   const model = createChatModel(config);
 
   return {
-    async *streamChat({ messages, signal }) {
+    async *streamChat({ instructions, messages, signal }) {
       // A consumer that stops iterating (break, throw) does not make the SDK cancel
       // the request: this controller does, whatever way the iteration ends.
       const upstream = new AbortController();
@@ -85,7 +91,7 @@ export function createLlmClient(config: Config['llm']): LlmClient {
         const result = streamText({
           ...QUIET,
           model,
-          instructions: SYSTEM_PROMPT,
+          instructions,
           messages,
           abortSignal: AbortSignal.any([signal, upstream.signal]),
           onError: ignore,

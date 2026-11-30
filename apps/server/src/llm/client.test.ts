@@ -11,10 +11,10 @@ import {
   type LlmClient,
   type LlmErrorKind,
 } from './client.js';
-import { SYSTEM_PROMPT } from './systemPrompt.js';
 
 const API_KEY = 'cle-de-test-murphy';
 const MODEL = 'modele-de-test';
+const INSTRUCTIONS = 'Tu es un assistant de test.';
 const PRIVATE_TEXT = 'tarte-au-citron-de-mamie';
 const HISTORY: ChatMessage[] = [
   { role: 'user', content: 'Bonjour' },
@@ -70,8 +70,9 @@ async function consume(
 
 function streamHistory(
   target: LlmClient = client,
+  instructions = INSTRUCTIONS,
 ): Promise<{ chunks: LlmChunk[]; error: unknown }> {
-  return consume(target.streamChat({ messages: HISTORY, signal: signal() }));
+  return consume(target.streamChat({ instructions, messages: HISTORY, signal: signal() }));
 }
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
@@ -172,7 +173,18 @@ describe('streamChat', () => {
     expect(request?.body).toEqual({
       model: MODEL,
       stream: true,
-      messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...HISTORY],
+      messages: [{ role: 'system', content: INSTRUCTIONS }, ...HISTORY],
+    });
+  });
+
+  it('sends the instructions given for this call, not a fixed prompt', async () => {
+    await streamHistory(client, 'Tu es direct et efficace.');
+
+    const request = fake.requests[0];
+    expect(request?.body).toEqual({
+      model: MODEL,
+      stream: true,
+      messages: [{ role: 'system', content: 'Tu es direct et efficace.' }, ...HISTORY],
     });
   });
 
@@ -298,7 +310,13 @@ describe('streamChat', () => {
     fake.enqueueStream({ kind: 'hang' });
     const controller = new AbortController();
 
-    const pending = consume(client.streamChat({ messages: HISTORY, signal: controller.signal }));
+    const pending = consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: controller.signal,
+      }),
+    );
     await waitForRequest();
     controller.abort();
     const { chunks, error } = await pending;
@@ -313,7 +331,7 @@ describe('streamChat', () => {
     const controller = new AbortController();
 
     const iterator = client
-      .streamChat({ messages: HISTORY, signal: controller.signal })
+      .streamChat({ instructions: INSTRUCTIONS, messages: HISTORY, signal: controller.signal })
       [Symbol.asyncIterator]();
     expect(await iterator.next()).toEqual({ done: false, value: { type: 'text', text: 'Bon' } });
     expect(await iterator.next()).toEqual({ done: false, value: { type: 'text', text: 'jour' } });
@@ -327,7 +345,13 @@ describe('streamChat', () => {
     fake.enqueueStream({ kind: 'hang' });
     const controller = new AbortController();
 
-    const pending = consume(client.streamChat({ messages: HISTORY, signal: controller.signal }));
+    const pending = consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: controller.signal,
+      }),
+    );
     await waitForRequest();
     controller.abort(new Error(PRIVATE_TEXT));
     const { error } = await pending;
@@ -339,7 +363,11 @@ describe('streamChat', () => {
 
   it('fails with aborted without calling the model when the signal is already aborted', async () => {
     const { chunks, error } = await consume(
-      client.streamChat({ messages: HISTORY, signal: AbortSignal.abort() }),
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: AbortSignal.abort(),
+      }),
     );
 
     expect(chunks).toEqual([]);
@@ -351,7 +379,11 @@ describe('streamChat', () => {
     fake.enqueueStream({ kind: 'stall', chunks: ['Bon', 'jour'] });
     const received: LlmChunk[] = [];
 
-    for await (const chunk of client.streamChat({ messages: HISTORY, signal: signal() })) {
+    for await (const chunk of client.streamChat({
+      instructions: INSTRUCTIONS,
+      messages: HISTORY,
+      signal: signal(),
+    })) {
       received.push(chunk);
       break;
     }
@@ -366,7 +398,11 @@ describe('streamChat', () => {
 
     const thrown = await rejection(
       (async () => {
-        for await (const chunk of client.streamChat({ messages: HISTORY, signal: signal() })) {
+        for await (const chunk of client.streamChat({
+          instructions: INSTRUCTIONS,
+          messages: HISTORY,
+          signal: signal(),
+        })) {
           expect(chunk).toEqual({ type: 'text', text: 'Bon' });
           throw failure;
         }
