@@ -6,7 +6,7 @@
 
 ## 1. Contexte
 
-L'étape 1 est terminée : Murphy discute en direct depuis l'appli Android, avec historique, titres automatiques et un serveur branché sur le vrai modèle (`glm-5`, joint par une API compatible OpenAI). Le propriétaire installe l'APK lui-même (build sur le PC, copie par câble — voir `apps/mobile/README.md`).
+L'étape 1 est fusionnée ; il reste la tâche 14 (performances du plan 3) chez un autre agent. Murphy discute en direct depuis l'appli Android, avec historique, titres automatiques et un serveur branché sur le vrai modèle (`glm-5`, joint par une API compatible OpenAI). Le propriétaire installe l'APK lui-même (build sur le PC, copie par câble — voir `apps/mobile/README.md`).
 
 L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il **fait des choses** (appeler des outils), **retient** ce qui compte (mémoire), et **voit** ce qu'on lui montre (photos, documents). Elle remplace l'étape 2 du plan initial (« Gmail + Agenda ») : l'agenda devient un outil parmi d'autres, branché une fois le socle en place.
 
@@ -18,7 +18,7 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 2. **Socle d'outils (function calling)** : le serveur déclare des outils au modèle, exécute les appels, renvoie les résultats au modèle, et annonce les étapes à l'appli pendant le flux.
 3. **Confirmation avant action** : tout outil qui modifie quelque chose hors de la conversation (agenda, fichiers…) montre d'abord ce qu'il va faire et attend l'accord du propriétaire.
 4. **Mémoire personnelle** : des faits sur le propriétaire (prénom, goûts, habitudes), notés par Murphy, gardés d'une conversation à l'autre, injectés dans ses réponses. Murphy **pose des questions** quand il lui manque une information utile (jamais en rafale : au plus une question par réponse), et le propriétaire peut **voir, corriger et effacer** sa mémoire depuis l'appli.
-5. **Premiers outils** : météo (la ville est donnée dans la conversation, sans géolocalisation), date et heure, mémoire (lire/écrire un fait).
+5. **Premiers outils** : météo (la ville est donnée dans la conversation, sans géolocalisation) et date et heure. L'outil de mémoire vient avec le plan C, sur le socle du plan B.
 6. **Photos** : envoyer une photo depuis l'appli ; le modèle la voit (vérifié le 2026-11-30 avec une image de test). La photo est réduite avant l'envoi et n'est pas conservée plus longtemps que le message.
 7. **Documents** : joindre un PDF ou un texte ; le serveur en extrait le texte pour le modèle.
 8. **Recherche web** : un outil qui va chercher sur Internet ce que Murphy ne sait pas.
@@ -38,7 +38,7 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 - Un seul texte de personnalité (pas de réglages à cases) : titre, contenu, enregistré par le serveur.
 - Édition dans l'appli (écran « Personnalité » accessible des Réglages) ; la valeur part au serveur, qui la garde en base et la place en tête de chaque requête au modèle.
 - Une personnalité par défaut est fournie (murphy tel qu'on le connaît : direct, chaleureux, un peu taquin), modifiable et remettable à zéro.
-- Le texte est plafonné en taille (par exemple 4 000 caractères) pour ne pas noyer les conversations.
+- Le texte est plafonné à 4 000 caractères pour ne pas noyer les conversations.
 
 ### 3.2 La mémoire
 
@@ -61,7 +61,7 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 ### 3.4 Photos et documents
 
 - L'appli propose appareil photo, galerie et fichiers ; la photo est **compressée** avant envoi (côté téléphone, maximum ~1 200 px, JPEG) pour limiter la charge.
-- Le serveur garde la pièce jointe le temps du message (fichier sous `data/`, chemin en base) ; supprimer le message supprime le fichier.
+- Le serveur garde la pièce jointe le temps du message (fichier sous `data/`, chemin en base) ; supprimer le message supprime le fichier, et supprimer une conversation purge les pièces jointes qui restent.
 - Documents : PDF converti en texte côté serveur, plafonné (les premières pages), le reste est signalé.
 - Les images vont au modèle en base64 dans la requête (l'API du modèle les accepte déjà).
 
@@ -77,7 +77,7 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
   - registre d'outils (nom, schéma, exécution, famille lecture/écriture) ;
   - boucle d'agent : requête → appel d'outil → exécution → nouvelle requête (limitée, par exemple 8 tours) → réponse ;
   - tables : `memories` (fait, source, date, conversation d'origine), `attachments` (chemin, type, message), `settings` (personnalité) ;
-  - nouvelle route `GET /memory`, `PATCH /memory/:id`, `DELETE /memory/:id` et `PUT /personality` ;
+  - nouvelle route `GET /personality` et `PUT /personality`, puis `GET /memory`, `PATCH /memory/:id`, `DELETE /memory/:id` ;
   - les messages acceptent des pièces jointes (multipart) ; le flux SSE reste le même canal, avec les nouveaux événements.
 - **Appli** :
   - écrans « Personnalité » et « Mémoire » ;
@@ -99,7 +99,6 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 3. **Agenda Google** : créer le projet Google Cloud quand la brique sera prise ( OAuth consentement « test » suffit pour un usage personnel).
 4. **Actions sans confirmation** : le propriétaire pense que certaines écritures bénignes pourraient passer sans demander (la lecture, déjà, ne demande jamais). À arbitrer plus tard, outil par outil ; en attendant, toute écriture demande l'accord.
 5. **Limite des pièces jointes** : taille maximale à fixer (proposition : 5 Mo par fichier, 3 fichiers par message).
-6. **Les faits de mémoire et les photos** : que faire si le propriétaire demande « oublie tout » — un bouton « tout effacer » dans l'appli (oui, prévu) et une purge des fichiers joints à la suppression de la conversation (oui, prévu).
 
 ## 7. Tests (TDD, comme l'étape 1)
 
@@ -115,7 +114,7 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 ## 8. Découpage prévu (feuille de route à écrire après relecture)
 
 1. **Plan A — Personnalité** (petit, indépendant : livrable seul).
-2. **Plan B — Socle d'outils + premiers outils** (météo, heure, mémoire de base).
+2. **Plan B — Socle d'outils + premiers outils** (météo, heure).
 3. **Plan C — Mémoire complète** (questions de Murphy, écran de gestion).
 4. **Plan D — Photos et documents**.
 5. **Plan E — Recherche web** (après décision sur le service).
