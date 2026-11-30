@@ -229,6 +229,7 @@ describe('message de Murphy', () => {
   ])(
     'reconstruit la vue native à la fin de l’attente : %s, sans garder l’étiquette native',
     async (_case, before, after) => {
+      // La même clé extérieure aux deux rendus : le remontage vient bien du `key` de la cellule.
       await render(before);
       const cell = screen.getByTestId('assistant-message');
 

@@ -65,8 +65,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   return (
     <>
       <Pressable
-        // Android ne retire jamais la description d'accessibilité d'une vue déjà posée : à la fin
-        // de l'attente, la cellule est démontée et reposée, sans son étiquette.
+        // Android never drops the accessibility description of an already mounted view: when the
+        // wait ends, the cell is unmounted and remounted without its label.
         key={waiting ? 'attente' : 'reponse'}
         testID="assistant-message"
         style={styles.message}
@@ -83,7 +83,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           <Text style={styles.name}>Murphy</Text>
         </View>
         {content !== '' && elements}
-        {isWaiting(content, status) && (
+        {waiting && (
           // The cell already says that Murphy thinks: the dots are for the eye only.
           <Text
             accessibilityElementsHidden
