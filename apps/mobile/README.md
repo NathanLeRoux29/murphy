@@ -115,17 +115,20 @@ Pour installer Murphy sans Expo Go ni build EAS : compiler l'APK sur le PC, le c
 Il faut le SDK Android (`ANDROID_HOME`) et un JDK complet, avec `javac`. Celui fourni avec Android Studio (le dossier `jbr` de son installation) convient ; le Java du système peut n'être qu'un JRE, sans compilateur, et Gradle le refuse alors.
 
 ```sh
+pnpm install    # à la racine du dépôt, si ce n'est déjà fait
 cd apps/mobile
 pnpm exec expo prebuild --platform android --no-install
 cd android
 JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
+Le dossier `android/` est généré par `prebuild` et ignoré par Git ; `prebuild` réécrit aussi le script `android` de `package.json` (`expo run:android`) : ne pas committer ce changement.
+
 L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'option `-PreactNativeArchitectures=arm64-v8a` limite la compilation aux processeurs réels des téléphones : avec `x86_64`, l'architecture des émulateurs, Android refuse l'installation (« application incompatible »). Sans cette option, l'APK emporte les quatre architectures et pèse plus lourd.
 
 **Copier par câble.** Sur le téléphone, choisir le mode USB « Transfert de fichiers » : le téléphone apparaît alors comme un stockage dans le gestionnaire de fichiers du PC. Copier l'APK dans son dossier `Download`, puis, sur le téléphone, l'ouvrir depuis « Mes fichiers » : Android demande une fois d'autoriser l'installation depuis cette appli, puis installe. Ce chemin marche sans débogage USB, avec le simple mode de transfert de fichiers.
 
-**Signature.** Ce build est signé avec la clé de debug du modèle d'Expo (voir plus bas) : la clé de debug ne permet pas de distribuer l'appli, mais elle suffit pour l'installer sur son propre téléphone, ce qui est son usage ici. Un APK signé par EAS, avec une autre clé, ne se met pas à jour par-dessus : désinstaller puis réinstaller.
+**Signature.** Le build est signé avec la clé de debug du modèle d'Expo, comme le build des tests plus bas : elle ne permet pas de distribuer l'appli, mais suffit pour l'installer sur son propre téléphone. Un APK signé par EAS, avec une autre clé, ne se met pas à jour par-dessus : désinstaller puis réinstaller.
 
 ## Tests de bout en bout (Maestro)
 

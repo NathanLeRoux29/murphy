@@ -46,8 +46,9 @@ describe('app.json', () => {
   });
 
   it('porte l’identifiant du projet EAS, écrit par eas init', () => {
-    // L'identifiant n'est pas secret et est nécessaire aux builds EAS. L'absence de `owner`, le
-    // nom du compte Expo, est vérifiée par le premier test de ce fichier.
+    // L'identifiant n'est pas secret et est nécessaire aux builds EAS. Le nom du compte Expo
+    // (`owner`) ne doit jamais être committé : eas init peut l'écrire à côté de l'identifiant.
     expect(expo.extra.eas.projectId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(expo.extra.eas).not.toHaveProperty('owner');
   });
 });
