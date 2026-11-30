@@ -2,7 +2,7 @@ import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH } from '@murphy/shared';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createDb } from '../db/client.js';
-import { chatInstructions } from './systemPrompt.js';
+import { chatInstructions } from './chatInstructions.js';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 

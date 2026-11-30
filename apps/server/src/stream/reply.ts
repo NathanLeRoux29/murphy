@@ -5,7 +5,7 @@ import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
 import { selectHistory } from '../llm/history.js';
 import { generateTitle } from '../llm/title.js';
-import { chatInstructions } from '../llm/systemPrompt.js';
+import { chatInstructions } from '../llm/chatInstructions.js';
 import type { Timers } from '../timers.js';
 import type { SseStream } from './sse.js';
 
