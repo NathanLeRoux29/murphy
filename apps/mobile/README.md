@@ -107,3 +107,33 @@ Les dépendances Expo et React Native s'installent avec `npx expo install <paque
 Le serveur Murphy répond en HTTP, pas en HTTPS. Android refuse le HTTP en clair dans les APK de production (le mode débogage et Expo Go l'autorisent déjà). L'appli l'autorise donc avec le greffon `expo-build-properties` (`android.usesCleartextTraffic: true` dans `app.json`). Un test vérifie que ce réglage est présent.
 
 Le serveur est joint de préférence par [Tailscale](https://tailscale.com), y compris à la maison : la liaison est alors chiffrée par WireGuard. Sur le Wi-Fi local sans Tailscale, le code d'accès circule en clair sur le réseau.
+
+## Tests de bout en bout (Maestro)
+
+Les parcours de `e2e/` pilotent l'appli construite sur un émulateur Android, avec [Maestro](https://maestro.dev), contre le vrai serveur branché sur un faux modèle : le vrai modèle n'est jamais appelé.
+
+| Parcours            | Ce qu'il vérifie                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `reglages.yaml`     | Premier lancement : Réglages, « Tester la connexion » (« Murphy est en ligne »), puis « Enregistrer ». |
+| `message.yaml`      | Un message envoyé depuis « Nouvelle discussion », la réponse du faux modèle et le titre automatique.   |
+| `conversation.yaml` | Création d'une conversation, puis renommage et suppression par l'appui long dans le menu de côté.      |
+| `hors-ligne.yaml`   | Adresse vers un port où rien n'écoute : le bandeau « Murphy fait dodo » s'affiche.                     |
+
+Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.yaml`, qui porte aussi le code d'accès de test) : ils sont indépendants. Le serveur, lui, garde les conversations des parcours précédents tant qu'il tourne.
+
+**Le serveur de test.** `pnpm --filter @murphy/server e2e:serve` lance le serveur sur le port 3000 de `127.0.0.1`, avec une base SQLite temporaire (effacée à l'arrêt), le code d'accès de test `code-de-test-bout-en-bout` et un faux modèle qui répond « Bonjour, ici Murphy. Ceci est une réponse de test. » et titre chaque conversation « Sujet : » suivi des trois premiers mots du message. Il ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement, jamais les réglages du modèle. Depuis l'émulateur, la boucle locale du PC est jointe à l'adresse `http://10.0.2.2:3000`. Pour un téléphone sur le réseau local, `HOST=0.0.0.0` ouvre le serveur à toutes les interfaces.
+
+**En local**, avec un émulateur démarré, le SDK Android (`ANDROID_HOME`), un JDK et la CLI Maestro installés :
+
+```sh
+pnpm --filter @murphy/server e2e:serve   # dans un premier terminal
+cd apps/mobile
+pnpm exec expo prebuild --platform android --no-install
+(cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64)
+adb install -r android/app/build/outputs/apk/release/app-release.apk
+maestro test e2e
+```
+
+Le build release est signé avec la clé de debug du modèle d'Expo : il ne sert qu'aux tests. `expo prebuild` réécrit le script `android` de `package.json` (`expo run:android`) : ne pas committer ce changement.
+
+**Dans le CI**, le workflow `.github/workflows/mobile-e2e.yml` fait la même chose sur un émulateur API 35 (`google_apis`, x86_64), pour les PR qui touchent `apps/mobile`, `apps/server` ou `packages/shared`. Il n'est pas obligatoire pour fusionner. Il mesure aussi le démarrage à froid (`adb shell am start -W`, trois essais après un arrêt forcé), à titre d'information, dans le résumé du job. En cas d'échec, les captures et les journaux de Maestro, et le journal du serveur, sont joints au job (artefact `maestro`).

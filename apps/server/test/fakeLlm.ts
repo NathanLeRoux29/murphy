@@ -55,6 +55,14 @@ export interface FakeLlmTimers {
 
 export interface FakeLlmOptions {
   timers?: FakeLlmTimers;
+  /**
+   * The answer to a request whose queue is empty, built from its parsed body; « ok » by default.
+   * Lets a long-running fake (the end-to-end server) answer any number of requests.
+   */
+  whenEmpty?: {
+    stream?: (body: unknown) => StreamScenario;
+    json?: (body: unknown) => JsonScenario;
+  };
 }
 
 const globalTimers: FakeLlmTimers = {
@@ -230,6 +238,10 @@ function playJson(res: ServerResponse, scenario: JsonScenario): void {
 
 export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLlm> {
   const timers = options.timers ?? globalTimers;
+  const whenEmptyStream =
+    options.whenEmpty?.stream ?? ((): StreamScenario => ({ kind: 'stream', chunks: ['ok'] }));
+  const whenEmptyJson =
+    options.whenEmpty?.json ?? ((): JsonScenario => ({ kind: 'json', content: 'ok' }));
   const streamQueue: StreamScenario[] = [];
   const jsonQueue: JsonScenario[] = [];
   const requests: RecordedRequest[] = [];
@@ -270,9 +282,10 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
       }
 
       if (stream) {
-        await playStream(res, streamQueue.shift() ?? { kind: 'stream', chunks: ['ok'] }, timers);
+        const scenario = streamQueue.shift() ?? whenEmptyStream(body);
+        await playStream(res, scenario, timers);
       } else {
-        playJson(res, jsonQueue.shift() ?? { kind: 'json', content: 'ok' });
+        playJson(res, jsonQueue.shift() ?? whenEmptyJson(body));
       }
     })();
   });

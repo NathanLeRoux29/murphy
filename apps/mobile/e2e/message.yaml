@@ -1,0 +1,27 @@
+# Envoi d'un message depuis « Nouvelle discussion » et réponse du faux modèle, en flux.
+appId: dev.murphy.app
+name: Envoi d'un message
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- assertVisible: Salut, moi c.est Murphy\.
+- tapOn: Message pour Murphy
+- inputText: Bonjour Murphy, ceci est un envoi
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: chat-screen
+    timeout: 15000
+- assertVisible: Bonjour Murphy, ceci est un envoi
+- extendedWaitUntil:
+    visible: .*Ceci est une réponse de test.*
+    timeout: 20000
+# Le titre automatique arrive après la réponse.
+- extendedWaitUntil:
+    visible: 'Sujet : Bonjour Murphy, ceci'
+    timeout: 20000
+- takeScreenshot: message

@@ -1,0 +1,21 @@
+# Sous-parcours : ouvre l'appli neuve sur les Réglages et y saisit l'adresse du serveur et le code
+# d'accès. N'enregistre pas : chaque parcours décide de la suite.
+# SERVER_URL vient du parcours appelant (le serveur de bout en bout,
+# `pnpm --filter @murphy/server e2e:serve`, vu depuis l'émulateur, ou un port où rien n'écoute).
+# ACCESS_CODE est le code de test de ce serveur : E2E_ACCESS_TOKEN, dans apps/server/test/e2eServer.ts.
+appId: dev.murphy.app
+env:
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- clearState
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 30000
+- tapOn: Adresse du serveur
+- inputText: ${SERVER_URL}
+- tapOn: Code d'accès
+- inputText: ${ACCESS_CODE}
+# Le clavier ouvert cacherait les boutons du bas de l'écran.
+- hideKeyboard
