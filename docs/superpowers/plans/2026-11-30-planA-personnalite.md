@@ -50,7 +50,7 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
 
 ### 7. Vérification sur le téléphone (point de test propriétaire)
 
-- Le propriétaire installe l'APK reconstruit, écrit une personnalité (« Tu es tatagues mais efficace… » ou ce qu'il veut), puis envoie « Qui es-tu ? » : la réponse doit suivre le texte écrit.
+- Le propriétaire installe l'APK reconstruit, écrit une personnalité (« Tu es direct et efficace… » ou ce qu'il veut), puis envoie « Qui es-tu ? » : la réponse doit suivre le texte écrit.
 - Remettre une personnalité neutre, vérifier que la réponse redevient celle d'avant.
 - Les constatations vont dans les notes de revue du plan (fichier `2026-11-30-planA-notes-de-revue.md`, créé si besoin).
 

@@ -6,7 +6,7 @@
 
 ## 1. Contexte
 
-L'étape 1 est terminée : Murphy discute en direct depuis l'appli Android, avec historique, titres automatiques et un serveur branché sur le vrai modèle (`glm53-flash`, joint par l'API compatible OpenAI de la passerelle d'entreprise). Le propriétaire installe l'APK lui-même (build sur le PC, copie par câble — voir `apps/mobile/README.md`).
+L'étape 1 est terminée : Murphy discute en direct depuis l'appli Android, avec historique, titres automatiques et un serveur branché sur le vrai modèle (`glm-5`, joint par une API compatible OpenAI). Le propriétaire installe l'APK lui-même (build sur le PC, copie par câble — voir `apps/mobile/README.md`).
 
 L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il **fait des choses** (appeler des outils), **retient** ce qui compte (mémoire), et **voit** ce qu'on lui montre (photos, documents). Elle remplace l'étape 2 du plan initial (« Gmail + Agenda ») : l'agenda devient un outil parmi d'autres, branché une fois le socle en place.
 
@@ -19,14 +19,14 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 3. **Confirmation avant action** : tout outil qui modifie quelque chose hors de la conversation (agenda, fichiers…) montre d'abord ce qu'il va faire et attend l'accord du propriétaire.
 4. **Mémoire personnelle** : des faits sur le propriétaire (prénom, goûts, habitudes), notés par Murphy, gardés d'une conversation à l'autre, injectés dans ses réponses. Murphy **pose des questions** quand il lui manque une information utile (jamais en rafale : au plus une question par réponse), et le propriétaire peut **voir, corriger et effacer** sa mémoire depuis l'appli.
 5. **Premiers outils** : météo (la ville est donnée dans la conversation, sans géolocalisation), date et heure, mémoire (lire/écrire un fait).
-6. **Photos** : envoyer une photo depuis l'appli ; le modèle la voit (`glm53-flash` a répondu correctement à une image de test le 2026-11-30). La photo est réduite avant l'envoi et n'est pas conservée plus longtemps que le message.
+6. **Photos** : envoyer une photo depuis l'appli ; le modèle la voit (vérifié le 2026-11-30 avec une image de test). La photo est réduite avant l'envoi et n'est pas conservée plus longtemps que le message.
 7. **Documents** : joindre un PDF ou un texte ; le serveur en extrait le texte pour le modèle.
 8. **Recherche web** : un outil qui va chercher sur Internet ce que Murphy ne sait pas.
 
 ### 2.2 Exclus (plus tard, ou en attente)
 
 - **Agenda Google et Gmail** : outil à brancher après le socle ; demande un projet Google Cloud et un consentement OAuth (administratif, pas pressé — décision du propriétaire).
-- **Images et GIF générés** : la passerelle n'expose aucun modèle d'image (vérifié le 2026-11-30 : cinq modèles, aucun visuel). À reprendre quand l'entreprise en exposera un, ou avec une autre voie.
+- **Images et GIF générés** : la passerelle du modèle n'expose aucun modèle d'image (vérifié le 2026-11-30). À reprendre quand l'entreprise en exposera un, ou avec une autre voie.
 - **Voix (TTS/STT)** : pas une priorité ; quand ce sera le moment, commencer par la voix du téléphone (gratuite, hors ligne) avant toute voix serveur.
 - **Notifications** (rappels qui sortent de l'appli) : plus tard.
 - **Géolocalisation** : Murphy demande la ville dans la conversation, il ne suit pas la position du téléphone.
@@ -42,10 +42,10 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 
 ### 3.2 La mémoire
 
-- **Ce qui est retenu** : des faits courts et datés (« prénom : Nathan », « préfère les réponses courtes »), chacun avec sa source (déclaré par le propriétaire, déduit par Murphy) et sa date.
+- **Ce qui est retenu** : des faits courts et datés (« prénom : Camille », « préfère les réponses courtes »), chacun avec sa source (déclaré par le propriétaire, déduit par Murphy) et sa date.
 - **Qui décide** : Murphy propose un fait quand il l'apprend ; le fait est écrit direct (pas de file d'attente à valider), mais l'appli l'affiche (« Murphy a retenu : … ») et tout est corrigeable après coup.
 - **Comment il interroge** : au plus une question par réponse, et seulement si l'information manque au moment d'en avoir besoin ; jamais deux jours de suite la même.
-- **Où c'est gardé** : table SQLite côté serveur, une ligne par fait, jamais envoyée au-delà du modèle qui en a besoin (le résumé des faits pertinents entre dans la requête).
+- **Où c'est gardé** : table SQLite côté serveur, une ligne par fait, jamais envoyée au-delà du modèle qui en a besoin (le résumé des faits pertinents entre dans la requête). Le sort des faits liés à une conversation supprimée est à trancher dans le plan C (les garder est le principe d'une mémoire, mais ce sera documenté et effaçable).
 - **L'appli** : écran « Mémoire » (liste, corriger, supprimer, tout effacer), et un mot visible quand un fait vient d'être noté.
 
 ### 3.3 Le socle d'outils
@@ -55,7 +55,7 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
   - **lecture** (météo, heure, recherche web, lecture de la mémoire) : exécutés puis renvoyés au modèle sans arrêter la réponse ;
   - **écriture** (agenda plus tard, mémo important…) : la réponse se met en pause, l'appli montre l'action proposée et deux boutons (Faire / Annuler) ; le flux reprend avec le résultat ;
   - **échec** : un outil qui échoue renvoie l'erreur au modèle, qui s'adapte ou s'excuse — jamais de crash de la discussion.
-- Chaque appel d'outil est **visible dans la discussion** (bulle discrète « Murphy regarde la météo à Brest… »), pour que l'attente s'explique.
+- Chaque appel d'outil est **visible dans la discussion** (bulle discrète « Murphy regarde la météo à \[la ville\]… »), pour que l'attente s'explique.
 - Le faux modèle des tests appelle des outils scénarisés : le CI continue de ne jamais joindre le vrai modèle.
 
 ### 3.4 Photos et documents
@@ -95,7 +95,7 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 ## 6. Questions ouvertes (à trancher pendant l'étape)
 
 1. **Service de recherche web** : SearXNG auto-hébergé (préférable pour la vie privée, mais à installer et maintenir) ou API distante (Brave, exa…) avec clé ? À décider avant le plan de la recherche.
-2. **Modèle d'image sur la passerelle** : le propriétaire croit qu'il en existe ; `/v1/models` n'en liste aucun. À demander à l'entreprise (un modèle d'image exposé en API ouverte suffirait à brancher l'outil).
+2. **Modèle d'image sur la passerelle** : le propriétaire croit qu'il en existe ; la liste des modèles annoncés par l'API n'en montre aucun. À demander à l'entreprise (un modèle d'image exposé en API ouverte suffirait à brancher l'outil).
 3. **Agenda Google** : créer le projet Google Cloud quand la brique sera prise ( OAuth consentement « test » suffit pour un usage personnel).
 4. **Actions sans confirmation** : le propriétaire pense que certaines écritures bénignes pourraient passer sans demander (la lecture, déjà, ne demande jamais). À arbitrer plus tard, outil par outil ; en attendant, toute écriture demande l'accord.
 5. **Limite des pièces jointes** : taille maximale à fixer (proposition : 5 Mo par fichier, 3 fichiers par message).
