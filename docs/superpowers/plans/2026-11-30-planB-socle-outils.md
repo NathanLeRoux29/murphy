@@ -44,45 +44,51 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
 - Le registre expose `toolDefinitions()` et convertit chaque outil au format `tool()` du SDK `ai` (schéma JSON généré depuis zod, exécution déléguée). Les arguments renvoyés par le modèle sont validés par le schéma zod avant toute exécution : refus → résultat d'erreur au modèle, jamais d'exécution.
 - Tests : conversion au format SDK (nom, description, schéma), validation des arguments (refus d'un type inattendu), résultats `ok`/`ok: false` transmis tels quels.
 
-### 3. Boucle d'agent (`apps/server`)
+### 3. Faux modèle : appels d'outils en flux (`apps/server/test`)
+
+- `fakeLlm.ts` gère les `tool_calls` en mode flux (deltas d'appel d'outil, comme le vrai protocole), en plus du mode `json` existant : scénarios `stream` enrichis (un ou plusieurs appels, avec ou sans texte avant).
+- Cette tâche ne dépend que du format du faux modèle : elle se teste par ses propres scénarios rejoués, avant que le serveur ne sache appeler des outils.
+
+### 4. Boucle d'agent (`apps/server`)
 
 - `LlmClient.streamChat` accepte `tools` (facultatif) et devient une boucle : requête → appel d'outil → exécution → nouvelle requête avec le résultat → … limitée à **8 tours** d'outils. Le client émet de nouveaux `LlmChunk` : `{ type: 'tool-start', toolCallId, label }` et `{ type: 'tool-result', toolCallId, label, ok }`.
 - Un outil en échec (`ok: false`) ne casse rien : son message d'erreur part au modèle comme résultat d'outil, qui reformule ou s'excuse (test).
 - À la limite des tours, la requête suivante ne déclare plus d'outils (le modèle doit répondre sans) — pas d'erreur brutale (test).
 - Les erreurs LLM existantes (`LlmError`) et le comportement d'interruption restent inchangés ; un appel d'outil en cours respecte le `AbortSignal` (l'exécution reçoit le signal).
-- Tests avec le faux modèle : un outil appelé puis réponse, deux outils de suite, outil en échec puis réponse honnête, boucle qui atteint la limite et répond quand même, interruption pendant un appel d'outil.
+- En deux étapes de TDD : d'abord la mécanique de la boucle et les nouveaux chunks, testées contre un `LlmClient` de test en mémoire (les scénarios en série sans HTTP) ; puis les mêmes cas rejoués avec le faux modèle de la tâche 3, en flux.
 
-### 4. Faux modèle : appels d'outils en flux (`apps/server/test`)
+### 5. La boucle sur le faux modèle, de bout en bout (`apps/server`)
 
-- `fakeLlm.ts` gère les `tool_calls` en mode flux (deltas d'appel d'outil, comme le vrai protocole), en plus du mode `json` existant : scénarios `stream` enrichis (un ou plusieurs appels, avec ou sans texte avant).
-- Les scénarios s'enchaînent : le faux modèle répond un appel d'outil à la première requête, puis (nouvelle requête du serveur) du texte — ce qui teste la boucle complète sans vrai modèle.
-- Tests : le client du serveur rejoue ces scénarios de bout en bout.
+- Tests d'intégration de la tâche 4 avec les scénarios en flux de la tâche 3 : un outil appelé puis réponse, deux outils de suite, outil en échec puis réponse honnête, boucle qui atteint la limite et répond quand même, interruption pendant un appel d'outil.
+- Ces tests vivent avec ceux du client (`client.test.ts`) : ils consomment le faux modèle HTTP et rien d'autre ne change.
 
-### 5. Outils date et heure, météo (`apps/server`)
+### 6. Outils date et heure, météo, câblage (`apps/server`)
 
 - `date.ts` : deux outils de lecture (`date`, `time` ou un seul — au plus simple), sans paramètre, fuseau du serveur. Pas de réseau.
-- `weather.ts` : outil de lecture `weather`, paramètre `city` (chaîne de 1 à 100 caractères). Le service météo est **injectable** : une interface `WeatherService` (`fetchWeather(city)`) ; l'implémentation par défaut interroge un service public sans clé ni compte (Open-Meteo, URL de base dans `config.ts` avec valeur par défaut — arbitrage à confirmer par le propriétaire, voir « Points d'arbitrage »). Erreur réseau ou ville inconnue → `{ ok: false }` avec un message court, repris par le modèle.
+- `weather.ts` : outil de lecture `weather`, paramètre `city` (chaîne de 1 à 100 caractères). Le service météo est **injectable** : une interface `WeatherService` (`fetchWeather(city)`) ; l'implémentation par défaut interroge un service public sans clé ni compte (Open-Meteo, URL de base dans `config.ts` avec valeur par défaut — arbitrage à confirmer par le propriétaire, voir « Points d'arbitrage »). L'ajout passe par le schéma de `config.ts` (variable optionnelle avec `.default()`), la mise à jour de `CONFIG_VARIABLES`/`OPTIONAL_VARIABLES` et de `config.test.ts`. Erreur réseau ou ville inconnue → `{ ok: false }` avec un message court, repris par le modèle.
+- **Câblage** : le registre est construit dans la composition (`app.ts`/`start.ts`) avec ces outils réels enregistrés, et les définitions passent dans `ReplySettings` jusqu'à `streamChat` — cette tâche ferme le circuit de bout en bout côté serveur (sans encore d'affichage dans l'appli, la tâche 6 reste verte avec l'appli qui ignore les nouveaux événements).
 - Aucune ville réelle ni exemple réaliste dans les tests suivis par Git (dépôt public) : les tests utilisent un faux service ou des valeurs factices.
-- Tests : réponse des deux outils, échec du service météo transmis comme erreur d'outil, aucune requête réseau dans les tests du registre.
+- Tests : réponse des deux outils, échec du service météo transmis comme erreur d'outil, aucune requête réseau dans les tests du registre, et une discussion de bout en bout (faux modèle) qui appelle l'outil météo injecté.
 
-### 6. Relais et persistance des outils (`apps/server`)
+### 7. Relais et persistance des outils (`apps/server`)
 
 - `stream/reply.ts` transmet les événements `tool-start`, `tool-result`, `action-proposed`, `action-decided` au flux SSE, dans l'ordre, entre les `delta` du même message.
 - Persistance : migration Drizzle qui ajoute à `messages` une colonne `activity` (texte JSON, absent pour les messages sans outil). Elle stocke la liste `{ label, state: 'running' | 'done' | 'cancelled' }` dans l'ordre. À la relecture de la discussion, l'appli retrouve les bulles (une conversation fermée puis rouverte montre ce que Murphy a fait).
+- Le type `Message` de `packages/shared` gagne le champ `activity` correspondant (facultatif), pour que le `GET` des messages le transporte jusqu'à l'appli.
 - Le contenu du message reste le texte final ; la colonne est remplie au fil de la réponse et finalisée à `done`.
 - Tests : flux avec outil → événements SSE dans l'ordre + colonne remplie ; relecture (`GET` des messages) rend l'activité ; message sans outil → colonne absente.
 
-### 7. Confirmation avant écriture (`apps/server`)
+### 8. Confirmation avant écriture (`apps/server`)
 
 - Un outil d'écriture voit son exécution bloquée : le serveur émet `action-proposed`, attend la décision, puis émet `action-decided` et exécute — ou non.
-- La décision arrive par une nouvelle route `POST /conversations/:conversationId/actions/:actionId` avec `{ approved: boolean }` (même authentification, même limite de débit que les autres routes). Elle résout la promesse que la réponse en cours attend ; si la réponse n'existe plus (abandon, arrêt du serveur), la route répond 409 en français.
+- La décision arrive par une nouvelle route `POST /conversations/:id/actions/:actionId` avec `{ approved: boolean }` (même authentification, même limite de débit que les autres routes ; `params.ts` ne sait parser qu'un paramètre : il gagne le second). Elle résout la promesse que la réponse en cours attend ; si la réponse n'existe plus (abandon, arrêt du serveur), la route répond 409 en français.
 - Refus → l'outil n'est jamais exécuté (test central) ; le modèle reçoit un résultat « refusé par l'utilisateur » et poursuit.
 - Interruption pendant l'attente (client parti, conversation supprimée, arrêt) → l'outil est annulé proprement, `action-decided { approved: false }` est émis si quelqu'un écoute encore, la ligne est finalisée comme les autres interruptions.
 - Une décision pour une action inconnue ou déjà décidée → 409, sans effet de bord.
 - Tests : écriture sans accord n'exécute rien, accord exécute, refus puis réponse du modèle, décision doublon rejetée, interruption pendant l'attente.
 - Pour tester le socle sans vrai outil d'écriture (la mémoire vient au plan C, l'agenda au plan F), un outil d'écriture de **test** est défini dans les tests du serveur uniquement — jamais enregistré dans le registre de production.
 
-### 8. Bulles d'outils dans l'appli (`apps/mobile`)
+### 9. Bulles d'outils dans l'appli (`apps/mobile`)
 
 - `src/api/stream.ts` : les quatre nouveaux événements atteignent les gestionnaires (`onToolStart`, `onToolResult`, `onActionProposed`, `onActionDecided`).
 - `src/state/messages.ts` : l'activité d'un message assistant est un état (liste de bulles + carte éventuelle), alimenté par les événements et par la relecture (colonne `activity` du `GET`).
@@ -90,14 +96,14 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
 - La mascotte gagne un état « travaille » pendant un appel d'outil (loupe), comme l'état « réfléchit » existant.
 - Tests : bulle affichée pendant l'outil, remplacée au résultat, relecture d'une conversation avec activité, mascotte.
 
-### 9. Carte de confirmation dans l'appli (`apps/mobile`)
+### 10. Carte de confirmation dans l'appli (`apps/mobile`)
 
 - Pendant une proposition, une carte dans le fil montre `title`, `detail` et deux boutons : « Faire » (bouton principal) et « Annuler ». Un seul appel d'outil en attente à la fois (le serveur ne propose jamais deux actions simultanément).
 - Appui → `POST` de la décision (client API typé, erreurs dans le style existant) ; la carte se résout à l'arrivée de `action-decided` (approuvée → la suite normale ; refusée → libellé « Annulé »). Le bouton pressé est désactivé en attendant.
 - Hors ligne ou erreur d'envoi : la carte reste, message d'erreur, nouvelle tentative possible ; si la réponse a été interrompue entre-temps (409), la carte se ferme sans erreur bloquante.
 - Tests : carte affichée, Faire envoie la décision et résout, Annuler aussi, erreur réseau réessayable, 409 ferme la carte, relecture d'une action déjà décidée (état figé).
 
-### 10. Parcours e2e Maestro (`apps/mobile/e2e`)
+### 11. Parcours e2e Maestro (`apps/mobile/e2e`)
 
 - Un parcours outil : message qui déclenche l'outil météo scénarisé côté serveur de test, bulle visible, réponse finale.
 - Un parcours confirmation : carte affichée, « Faire », résultat dans la discussion (et la variante « Annuler » si le coût de mise en place est faible).
