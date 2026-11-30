@@ -18,14 +18,15 @@ reste du plan (B et suivants) avance sans attendre.
   pattern du dépôt.
 - **Tâche 3** : le corps du `PUT /personality` est un objet `{ text }` et non
   une chaîne nue, pour suivre le style des autres requêtes du dépôt
-  (`{ content }`, `{ title }`). Le même schéma sert de corps et de réponse.
+  (`{ content }`, `{ title }`).
 - **Tâche 4** : `systemPrompt.ts` n'a pas été supprimé comme le plan le
   prévoyait (fichier devenu non référencé) : il est devenu le résolveur
   `chatInstructions(db)` (personnalité enregistrée, sinon
   `DEFAULT_PERSONALITY`), puis a été renommé `chatInstructions.ts` avec
   l'accord du propriétaire. Une seule source de vérité pour le texte par
   défaut. Garde-fous défensifs ajoutés à la lecture : valeur vide → défaut,
-  valeur trop longue → tronquée en points de code.
+  valeur trop longue → tronquée en points de code (au moment de la lecture,
+  côté serveur, pas à l'enregistrement ni dans le schéma zod).
 - **Tâche 4** : les instructions sont lues **au moment de chaque réponse** :
   un changement de personnalité s'applique à la réponse suivante sans
   redémarrage, et une réponse en cours n'est pas interrompue (testé de bout
@@ -45,6 +46,9 @@ reste du plan (B et suivants) avance sans attendre.
   possible, cohérent avec la référence partagée.
 
 ## Points à retenir pour les plans suivants
+
+À lire avant de rédiger les plans B et suivants : ces points conditionnent
+des choix à venir.
 
 - La revue sécurité de la tâche 2 a relevé un point **hors périmètre** :
   les fichiers annexes SQLite (`-wal`, `-shm`) sortent en 0644 pendant
