@@ -3,7 +3,13 @@ import { ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { apiErrorSchema, encodeStreamEvent, type Message, type StreamEvent } from '@murphy/shared';
+import {
+  apiErrorSchema,
+  DEFAULT_PERSONALITY,
+  encodeStreamEvent,
+  type Message,
+  type StreamEvent,
+} from '@murphy/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   buildTestApp,
@@ -146,6 +152,15 @@ async function startRecordedServer(overrides: Parameters<typeof startTestServer>
 function expectNoTimerLeft(timers: RecordingTimers): void {
   expect(timers.created()).toBeGreaterThanOrEqual(2);
   expect(timers.uncleared()).toBe(0);
+}
+
+/** Writes the personality through the API, as the app does. */
+async function putPersonality(server: TestServer, text: string): Promise<Response> {
+  return fetch(`${server.url}/personality`, {
+    method: 'PUT',
+    headers: { ...server.authHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
 }
 
 describe('POST /conversations/:id/messages', () => {
@@ -742,6 +757,58 @@ describe('POST /conversations/:id/messages', () => {
     expect(output).not.toContain('heure');
     expect(output).not.toContain('midi');
     expect(output).not.toContain(TEST_TOKEN);
+  });
+  it('sends the personality stored through the API as the system message', async () => {
+    const server = await startTestServer();
+    expect((await putPersonality(server, 'Tu es direct et efficace.')).status).toBe(200);
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.at(-2)).toMatchObject({ type: 'done' });
+
+    const [request] = server.fake.requests;
+    const body = request?.body as { messages: { role: string; content: string }[] };
+    expect(body.messages[0]).toEqual({ role: 'system', content: 'Tu es direct et efficace.' });
+  });
+
+  it('sends the default personality when nothing is stored', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const { id } = server.db.conversations.create();
+
+    await readSse(await send(server, id, QUESTION));
+
+    const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
+    expect(body.messages[0]).toEqual({ role: 'system', content: DEFAULT_PERSONALITY });
+  });
+
+  it('lets a reply in progress finish with its own personality, then applies the change', async () => {
+    const { server, ended } = await startRecordedServer({
+      env: { LLM_IDLE_TIMEOUT_MS: String(IDLE_TIMEOUT_MS) },
+    });
+    server.fake.enqueueStream({ kind: 'hang' });
+    const { id } = server.db.conversations.create();
+
+    const inFlight = send(server, id, QUESTION);
+    await vi.waitFor(() => {
+      expect(server.fake.requests).toHaveLength(1);
+    });
+    const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
+    expect(body.messages[0]).toEqual({ role: 'system', content: DEFAULT_PERSONALITY });
+
+    // The change during the reply is accepted and does not abort it: the reply
+    // still ends on its own idle timeout, not interrupted.
+    expect((await putPersonality(server, 'Tu es direct et efficace.')).status).toBe(200);
+    await readSse(await inFlight);
+    expect(await ended()).toMatchObject({ outcome: 'error:llm_timeout' });
+
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const events = await readSse(await send(server, id, QUESTION));
+    expect(events.map((event) => event.type)).toContain('done');
+
+    const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
+    expect(next.messages[0]).toEqual({ role: 'system', content: 'Tu es direct et efficace.' });
   });
 });
 

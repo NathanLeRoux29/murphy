@@ -9,6 +9,9 @@ export interface SettingStore {
   put(key: string, value: string): void;
 }
 
+/** The only key written today: the owner's personality text. */
+export const PERSONALITY_KEY = 'personality';
+
 export function createSettingStore(db: DrizzleDb): SettingStore {
   return {
     get(key) {
