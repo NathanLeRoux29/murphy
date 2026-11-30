@@ -822,4 +822,19 @@ describe('« Tester la connexion »', () => {
       accessibilityLiveRegion: 'polite',
     });
   });
+
+  it('ouvre l’écran Personnalité depuis une ligne des réglages', async () => {
+    seedSettings();
+    fetchMock.mockImplementation((input, init) => {
+      if ((init?.method ?? 'GET') === 'PUT') {
+        return Promise.resolve(json({ text: JSON.parse(init?.body as string) as unknown }));
+      }
+      return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
+    });
+    await openSettings();
+
+    await press('Personnalité');
+
+    await screen.findByLabelText('Texte de la personnalité');
+  });
 });

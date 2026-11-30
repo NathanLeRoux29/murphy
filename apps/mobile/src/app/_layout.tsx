@@ -115,6 +115,15 @@ export default function RootLayout() {
             unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
           }}
         />
+        <Stack.Screen
+          name="personality"
+          options={{
+            title: 'Personnalité',
+            // Same reason as the settings screen: under the offline banner, the native header
+            // would take the status bar's height a second time.
+            unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+          }}
+        />
       </Stack>
     </ThemeProvider>
   );
