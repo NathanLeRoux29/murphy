@@ -32,7 +32,8 @@ export const personalityRoutes: FastifyPluginCallback<PersonalityRoutesOptions> 
       );
     }
     db.settings.put(PERSONALITY_KEY, body.data.text);
-    return body.data;
+    // Returned from the store, not from the request body, like the renamed conversation row.
+    return { text: db.settings.get(PERSONALITY_KEY) ?? DEFAULT_PERSONALITY };
   });
 
   done();
