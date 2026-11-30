@@ -60,10 +60,14 @@ export const AssistantMessage = memo(function AssistantMessage({
   });
   const note = noteOf(content, status);
   const mood = moodOf(content, status);
+  const waiting = isWaiting(content, status);
 
   return (
     <>
       <Pressable
+        // Android ne retire jamais la description d'accessibilité d'une vue déjà posée : à la fin
+        // de l'attente, la cellule est démontée et reposée, sans son étiquette.
+        key={waiting ? 'attente' : 'reponse'}
         testID="assistant-message"
         style={styles.message}
         // « Murphy » is already said: the mood is said only while Murphy thinks, when there is no
