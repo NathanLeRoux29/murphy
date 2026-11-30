@@ -31,3 +31,8 @@ export const messages = sqliteTable(
     check('messages_status_check', sql`${table.status} IN ('complete', 'interrupted', 'error')`),
   ],
 );
+
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
