@@ -14,3 +14,5 @@ appId: dev.murphy.app
 - inputText: ${SERVER_URL}
 - tapOn: Code d'accès
 - inputText: ${ACCESS_CODE}
+# Le clavier ouvert cacherait les boutons du bas de l'écran.
+- hideKeyboard
