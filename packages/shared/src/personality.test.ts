@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH, personalitySchema } from './personality.js';
+import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH, personalitySchema } from './personality';
 
 describe('personalitySchema', () => {
   it('accepts a normal text and trims its ends', () => {
@@ -22,8 +22,16 @@ describe('personalitySchema', () => {
   });
 
   it('counts limits in Unicode code points, not UTF-16 code units', () => {
-    // Un pictogramme vaut 2 unités UTF-16 mais 1 point de code : il doit compter pour un caractère.
+    // A pictogram counts as 2 UTF-16 units but 1 code point: it must count as one character.
     expect(personalitySchema.safeParse('🙂'.repeat(PERSONALITY_MAX_LENGTH)).success).toBe(true);
+    expect(personalitySchema.safeParse('🙂'.repeat(PERSONALITY_MAX_LENGTH + 1)).success).toBe(
+      false,
+    );
+  });
+
+  it('checks the length after trimming the ends', () => {
+    const padded = `  ${'a'.repeat(PERSONALITY_MAX_LENGTH)}\n`;
+    expect(personalitySchema.safeParse(padded).success).toBe(true);
   });
 
   it('rejects values that are not strings', () => {
