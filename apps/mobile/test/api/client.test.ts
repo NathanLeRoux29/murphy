@@ -194,6 +194,27 @@ const methods: MethodCase[] = [
     expected: [message],
     nonConforming: () => json({ messages: [{ ...message, role: 'system' }] }),
   },
+  {
+    name: 'getPersonality',
+    call: (client) => client.getPersonality(),
+    method: 'GET',
+    path: '/personality',
+    conversationRoute: false,
+    success: () => json({ text: 'Tu es direct et efficace.' }),
+    expected: { text: 'Tu es direct et efficace.' },
+    nonConforming: () => json({ text: '' }),
+  },
+  {
+    name: 'putPersonality',
+    call: (client) => client.putPersonality('Tu es direct et efficace.'),
+    method: 'PUT',
+    path: '/personality',
+    body: { text: 'Tu es direct et efficace.' },
+    conversationRoute: false,
+    success: () => json({ text: 'Tu es direct et efficace.' }),
+    expected: { text: 'Tu es direct et efficace.' },
+    nonConforming: () => json({ text: '' }),
+  },
 ];
 
 describe.each(methods)('$name', (m) => {
