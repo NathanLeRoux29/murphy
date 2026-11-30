@@ -7,12 +7,14 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createConversationStore, type ConversationStore } from './conversations';
 import { createMessageStore, type MessageStore } from './messages';
 import * as schema from './schema';
+import { createSettingStore, type SettingStore } from './settings';
 
 export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 
 export interface Db {
   conversations: ConversationStore;
   messages: MessageStore;
+  settings: SettingStore;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
    * if it throws (the error is rethrown). `fn` must be synchronous.
@@ -59,6 +61,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   return {
     conversations: createConversationStore(db, now, newId),
     messages: createMessageStore(db, now, newId),
+    settings: createSettingStore(db),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),
     close: () => {

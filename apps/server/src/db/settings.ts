@@ -1,0 +1,25 @@
+import { eq } from 'drizzle-orm';
+import type { DrizzleDb } from './client';
+import { settings } from './schema';
+
+export interface SettingStore {
+  /** Returns the stored value, or `undefined` when the key has never been written. */
+  get(key: string): string | undefined;
+  /** Inserts or replaces the value of the key. */
+  put(key: string, value: string): void;
+}
+
+export function createSettingStore(db: DrizzleDb): SettingStore {
+  return {
+    get(key) {
+      const row = db.select().from(settings).where(eq(settings.key, key)).get();
+      return row?.value;
+    },
+    put(key, value) {
+      db.insert(settings)
+        .values({ key, value })
+        .onConflictDoUpdate({ target: settings.key, set: { value } })
+        .run();
+    },
+  };
+}
