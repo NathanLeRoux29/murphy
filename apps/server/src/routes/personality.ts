@@ -1,5 +1,6 @@
 import {
   DEFAULT_PERSONALITY,
+  PERSONALITY_MAX_LENGTH,
   personalityResponseSchema,
   type PersonalityResponse,
 } from '@murphy/shared';
@@ -26,7 +27,9 @@ export const personalityRoutes: FastifyPluginCallback<PersonalityRoutesOptions> 
   app.put('/personality', (request): PersonalityResponse => {
     const body = personalityResponseSchema.safeParse(request.body);
     if (!body.success) {
-      throw invalidRequest('La personnalité doit contenir entre 1 et 4000 caractères.');
+      throw invalidRequest(
+        `La personnalité doit contenir entre 1 et ${String(PERSONALITY_MAX_LENGTH)} caractères.`,
+      );
     }
     db.settings.put(PERSONALITY_KEY, body.data.text);
     return body.data;

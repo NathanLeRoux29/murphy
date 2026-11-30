@@ -57,7 +57,7 @@ describe('personality routes', () => {
     expectError(
       response.json(),
       'invalid_request',
-      'La personnalité doit contenir entre 1 et 4000 caractères.',
+      `La personnalité doit contenir entre 1 et ${String(PERSONALITY_MAX_LENGTH)} caractères.`,
     );
   });
 
@@ -74,7 +74,7 @@ describe('personality routes', () => {
       expectError(
         response.json(),
         'invalid_request',
-        'La personnalité doit contenir entre 1 et 4000 caractères.',
+        `La personnalité doit contenir entre 1 et ${String(PERSONALITY_MAX_LENGTH)} caractères.`,
       );
     }
   });
