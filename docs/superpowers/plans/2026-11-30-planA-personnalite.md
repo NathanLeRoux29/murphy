@@ -1,4 +1,6 @@
-# Plan A — Personnalité
+# Plan A — Personnalité : plan d'implémentation
+
+> **Pour les agents :** sous-skill OBLIGATOIRE : utiliser superpowers:subagent-driven-development pour exécuter ce plan tâche par tâche. Chaque tâche correspond à une issue GitHub `[Plan A.N]` et à une PR.
 
 Design de référence : [`docs/superpowers/specs/2026-11-30-etape2-agent-design.md`](../specs/2026-11-30-etape2-agent-design.md), §3.1. Feuille de route : [`2026-11-30-etape2-feuille-de-route.md`](2026-11-30-etape2-feuille-de-route.md).
 
@@ -10,9 +12,9 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
 
 ### 1. Schéma partagé de la personnalité (`packages/shared`)
 
-- Schéma zod `personalitySchema` : `text` (chaîne de 0 à 4 000 caractères, espaces de bout en bout retirés). Exporter aussi `PERSONALITY_MAX_LENGTH = 4000` et la personnalité par défaut du serveur (`DEFAULT_PERSONALITY`, le texte actuel de `SYSTEM_PROMPT`, reformulé si besoin).
+- Schéma zod `personalitySchema` : `text` (chaîne de 1 à 4 000 caractères — la chaîne vide est refusée, c'est la remise à zéro qui rétablit la valeur par défaut ; espaces de bout en bout retirés). Exporter aussi `PERSONALITY_MAX_LENGTH = 4000` et la personnalité par défaut du serveur (`DEFAULT_PERSONALITY`, le texte actuel de `SYSTEM_PROMPT`, reformulé si besoin).
 - Le schéma est le même pour valider la requête `PUT` et la réponse `GET`.
-- Tests : accepte une chaîne normale, refuse au-delà de 4 000 caractères, refuse les types non chaîne.
+- Tests : accepte une chaîne normale, refuse au-delà de 4 000 caractères, refuse la chaîne vide, refuse les types non chaîne.
 
 ### 2. Table et accès en base (`apps/server`)
 
@@ -30,7 +32,7 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
 
 ### 4. Le serveur envoie la personnalité enregistrée (`apps/server`)
 
-- Le flux de discussion (`llm/client.ts`) envoie comme instructions système : la personnalité enregistrée si elle existe, sinon `DEFAULT_PERSONALITY`. `systemPrompt.ts` disparaît ou ne garde que la valeur par défaut, au choix de l'implémentation, tant que le test le vérifie.
+- Le flux de discussion (`llm/client.ts`) envoie comme instructions système : la personnalité enregistrée si elle existe, sinon `DEFAULT_PERSONALITY`. `systemPrompt.ts` n'est alors plus référencé : sa suppression éventuelle se fera avec l'accord du propriétaire (règle du dépôt).
 - Le titre automatique n'est pas touché : il a ses propres instructions (`title.ts`), la personnalité ne doit pas les modifier.
 - La personnalité est lue au moment de la requête (changer le texte s'applique à la réponse suivante, sans redémarrage).
 - Tests avec le faux modèle : sans personnalité enregistrée, la requête porte la valeur par défaut ; après enregistrement, la requête porte la nouvelle valeur ; un message en cours au moment du changement n'est pas interrompu.

@@ -2,7 +2,7 @@
 
 Design de référence : [`docs/superpowers/specs/2026-11-30-etape2-agent-design.md`](../specs/2026-11-30-etape2-agent-design.md)
 
-L'étape 2 est découpée en **six plans**. Chacun aboutit à un logiciel qui fonctionne et qui est testé. On ne commence un plan que quand le précédent est terminé, fusionné et vert dans le CI. Chaque ligne ci-dessous devient **une issue GitHub** dans le jalon « Étape 2 ».
+L'étape 2 est découpée en **six plans**. Chacun aboutit à un logiciel qui fonctionne et qui est testé. On ne commence un plan que quand le précédent est terminé, fusionné et vert dans le CI. Chaque tâche des plans devient **une issue GitHub** dans le jalon « Étape 2 ».
 
 Seul le plan A est entièrement détaillé. Les plans suivants seront détaillés juste avant leur démarrage, au même niveau de précision, en partant de l'état réel du dépôt.
 
@@ -11,6 +11,14 @@ Seul le plan A est entièrement détaillé. Les plans suivants seront détaillé
 Fichier : [`2026-11-30-planA-personnalite.md`](2026-11-30-planA-personnalite.md)
 
 Le plus petit livrable de l'étape, et il est indépendant : à la fin, le propriétaire écrit qui est Murphy depuis son téléphone, et Murphy répond en conséquence.
+
+1. Schéma partagé de la personnalité (`packages/shared`)
+2. Table `settings` et accès en base (`apps/server`)
+3. Routes `GET`/`PUT /personality` (`apps/server`)
+4. Le serveur envoie la personnalité enregistrée
+5. Client API de l'appli
+6. Écran « Personnalité »
+7. Vérification sur le téléphone (point de test propriétaire)
 
 ## Plan B — Socle d'outils + premiers outils
 
