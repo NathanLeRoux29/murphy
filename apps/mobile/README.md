@@ -125,7 +125,7 @@ L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'
 
 **Copier par câble.** Sur le téléphone, choisir le mode USB « Transfert de fichiers » : le téléphone apparaît alors comme un stockage dans le gestionnaire de fichiers du PC. Copier l'APK dans son dossier `Download`, puis, sur le téléphone, l'ouvrir depuis « Mes fichiers » : Android demande une fois d'autoriser l'installation depuis cette appli, puis installe. Ce chemin marche sans débogage USB, avec le simple mode de transfert de fichiers.
 
-**Signature.** Ce build est signé avec la clé de debug du modèle d'Expo (voir plus bas) : il ne sert qu'aux essais. Un APK signé par EAS, avec une autre clé, ne se met pas à jour par-dessus : désinstaller puis réinstaller.
+**Signature.** Ce build est signé avec la clé de debug du modèle d'Expo (voir plus bas) : la clé de debug ne permet pas de distribuer l'appli, mais elle suffit pour l'installer sur son propre téléphone, ce qui est son usage ici. Un APK signé par EAS, avec une autre clé, ne se met pas à jour par-dessus : désinstaller puis réinstaller.
 
 ## Tests de bout en bout (Maestro)
 
