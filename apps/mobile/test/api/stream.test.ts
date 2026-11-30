@@ -419,6 +419,26 @@ describe('découpage du flux', () => {
     ]);
   });
 
+  it('ignore les événements d’outil quand le consommateur ne connaît pas ces gestionnaires', async () => {
+    const toolStart: StreamEvent = {
+      type: 'tool-start',
+      toolCallId: ID,
+      label: 'Murphy regarde la météo à Lyon…',
+    };
+    const decided: StreamEvent = { type: 'action-decided', actionId: ID, approved: false };
+    const text = sse(start, toolStart, delta('Salut.'), decided, done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    // Aucun gestionnaire d'outil fourni : la discussion d'avant la tâche 9 doit continuer sans erreur.
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Salut.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
   it('transmet les événements d’outil au gestionnaire fourni', async () => {
     const toolStart: StreamEvent = {
       type: 'tool-start',
@@ -436,7 +456,6 @@ describe('découpage du flux', () => {
     const text = sse(start, toolStart, toolResult, proposed, decided, delta('Voilà.'), done);
     const harness = setup((call) => sseText(text, call));
     const rec = recorder();
-    // handlers d'outils absents au départ : la discussion d'avant la tâche 9 ignore ces événements.
     rec.handlers.onToolStart = (event) => {
       rec.events.push(['tool-start', event]);
     };

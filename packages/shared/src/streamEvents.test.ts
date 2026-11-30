@@ -10,6 +10,7 @@ import {
 const MESSAGE_ID = '0b7e4c1e-6f1a-4c55-9a43-2f0f2d7f8a10';
 const USER_MESSAGE_ID = '00000000-0000-4000-8000-000000000001';
 const TOOL_CALL_ID = '11111111-2222-4333-8444-555555555555';
+const ACTION_ID = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 
 describe('encodeStreamEvent', () => {
   it('encodes a delta event as an SSE block', () => {
@@ -41,6 +42,15 @@ describe('decodeStreamEvent', () => {
     { type: 'title', title: 'Idées de repas' },
     { type: 'done', messageId: MESSAGE_ID },
     { type: 'error', code: 'llm_timeout', message: 'Murphy ne répond pas.' },
+    { type: 'tool-start', toolCallId: TOOL_CALL_ID, label: 'Murphy regarde la météo à Lyon…' },
+    { type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a regardé la météo à Lyon' },
+    {
+      type: 'action-proposed',
+      actionId: ACTION_ID,
+      title: 'Ajouter un rendez-vous',
+      detail: 'Mardi 10 h 00.',
+    },
+    { type: 'action-decided', actionId: ACTION_ID, approved: false },
   ];
 
   it.each(events)('round-trips %o', (event) => {
@@ -125,39 +135,6 @@ describe('decodeStreamEvent', () => {
     expect(() => decodeStreamEvent('data: {"type":"done","messageId":"42"}\n\n')).toThrow(ZodError);
   });
 
-  it('round-trips a tool-start event', () => {
-    const event: StreamEvent = {
-      type: 'tool-start',
-      toolCallId: TOOL_CALL_ID,
-      label: 'Murphy regarde la météo à Lyon…',
-    };
-    expect(decodeStreamEvent(encodeStreamEvent(event))).toEqual(event);
-  });
-
-  it('round-trips a tool-result event', () => {
-    const event: StreamEvent = {
-      type: 'tool-result',
-      toolCallId: TOOL_CALL_ID,
-      label: 'a regardé la météo à Lyon',
-    };
-    expect(decodeStreamEvent(encodeStreamEvent(event))).toEqual(event);
-  });
-
-  it('round-trips an action-proposed event', () => {
-    const event: StreamEvent = {
-      type: 'action-proposed',
-      actionId: TOOL_CALL_ID,
-      title: 'Ajouter un rendez-vous',
-      detail: 'Mardi 10 h 00, « Courses ».',
-    };
-    expect(decodeStreamEvent(encodeStreamEvent(event))).toEqual(event);
-  });
-
-  it('round-trips an action-decided event', () => {
-    const event: StreamEvent = { type: 'action-decided', actionId: TOOL_CALL_ID, approved: false };
-    expect(decodeStreamEvent(encodeStreamEvent(event))).toEqual(event);
-  });
-
   it.each([
     ['tool-start', '{"type":"tool-start","toolCallId":"x","label":"a"}'],
     ['tool-result', '{"type":"tool-result","toolCallId":"x","label":"a"}'],
@@ -185,10 +162,10 @@ describe('decodeStreamEvent', () => {
   });
 
   it.each([
-    ['tool-start', '"toolCallId":"' + TOOL_CALL_ID + '","label":""'],
-    ['tool-result', '"toolCallId":"' + TOOL_CALL_ID + '","label":""'],
-    ['action-proposed', '"actionId":"' + TOOL_CALL_ID + '","title":" ","detail":"b"'],
-    ['action-proposed', '"actionId":"' + TOOL_CALL_ID + '","title":"a","detail":" "'],
+    ['tool-start', `"toolCallId":"${TOOL_CALL_ID}","label":""`],
+    ['tool-result', `"toolCallId":"${TOOL_CALL_ID}","label":""`],
+    ['action-proposed', `"actionId":"${ACTION_ID}","title":" ","detail":"b"`],
+    ['action-proposed', `"actionId":"${ACTION_ID}","title":"a","detail":" "`],
   ])('rejects a %s event with a blank text field (%s)', (type, fields) => {
     expect(() => decodeStreamEvent(`data: {"type":"${type}",${fields}}\n\n`)).toThrow(ZodError);
   });
@@ -200,6 +177,14 @@ describe('decodeStreamEvent', () => {
         `data: {"type":"tool-start","toolCallId":"${TOOL_CALL_ID}","label":"${label}"}\n\n`,
       ),
     ).toThrow(ZodError);
+  });
+
+  it('accepts a tool event whose label is exactly 200 characters', () => {
+    const label = 'a'.repeat(200);
+    const event = decodeStreamEvent(
+      `data: {"type":"tool-start","toolCallId":"${TOOL_CALL_ID}","label":"${label}"}\n\n`,
+    );
+    expect(event).toEqual({ type: 'tool-start', toolCallId: TOOL_CALL_ID, label });
   });
 
   it('accepts a tool event label with surrounding spaces and trims it', () => {
