@@ -44,7 +44,9 @@ export default function PersonalityScreen() {
       });
   }, []);
 
-  const valid = text.trim().length >= 1 && text.trim().length <= PERSONALITY_MAX_LENGTH;
+  // Counted in code points, like the server's schema, not in UTF-16 units (an emoji is one).
+  const length = Array.from(text).length;
+  const valid = text.trim().length >= 1 && length <= PERSONALITY_MAX_LENGTH;
   const unchanged = load.stage === 'ready' && text === load.stored;
 
   async function save(value: string): Promise<boolean> {
@@ -112,7 +114,9 @@ export default function PersonalityScreen() {
             textAlignVertical="top"
           />
           <Text style={styles.counter}>
-            {PERSONALITY_MAX_LENGTH - text.length} caractères restants
+            {length <= PERSONALITY_MAX_LENGTH
+              ? `${String(PERSONALITY_MAX_LENGTH - length)} caractères restants`
+              : 'Texte trop long'}
           </Text>
 
           <Pressable

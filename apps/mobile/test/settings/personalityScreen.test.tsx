@@ -98,8 +98,14 @@ describe('écran Personnalité', () => {
     const input = screen.getByLabelText('Texte de la personnalité');
     expect(input).toHaveDisplayValue(STORED);
     expect(input.props).toMatchObject({ multiline: true });
-    const remaining = String(PERSONALITY_MAX_LENGTH - STORED.length);
+    const remaining = String(PERSONALITY_MAX_LENGTH - Array.from(STORED).length);
     expect(screen.getByText(`${remaining} caractères restants`)).toBeTruthy();
+
+    // Un émoji compte pour un caractère, comme le schéma du serveur.
+    await type('😀');
+    expect(
+      screen.getByText(`${String(PERSONALITY_MAX_LENGTH - 1)} caractères restants`),
+    ).toBeTruthy();
   });
 
   it('envoie le texte modifié et confirme l’enregistrement', async () => {
@@ -134,6 +140,7 @@ describe('écran Personnalité', () => {
 
     await type('a'.repeat(PERSONALITY_MAX_LENGTH + 1));
     expect(button('Enregistrer')).toBeDisabled();
+    expect(screen.getByText('Texte trop long')).toBeTruthy();
   });
 
   it('remet le texte par défaut après confirmation et l’enregistre', async () => {

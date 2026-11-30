@@ -827,7 +827,8 @@ describe('« Tester la connexion »', () => {
     seedSettings();
     fetchMock.mockImplementation((input, init) => {
       if ((init?.method ?? 'GET') === 'PUT') {
-        return Promise.resolve(json({ text: JSON.parse(init?.body as string) as unknown }));
+        const body = JSON.parse(init?.body as string) as { text: string };
+        return Promise.resolve(json({ text: body.text }));
       }
       return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
     });
