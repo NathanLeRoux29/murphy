@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LogStream } from '../src/app.js';
 import { startServer, type RunningServer } from '../src/start.js';
-import { startFakeLlm } from './fakeLlm.js';
+import { startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
 
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
@@ -27,28 +27,24 @@ function lastUserText(body: unknown): string {
       message !== null &&
       (message as { role?: unknown }).role === 'user',
   );
+  // The server sends the title prompt as plain text.
   const { content } = (last ?? {}) as { content?: unknown };
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((part: unknown) =>
-      typeof part === 'object' && part !== null && 'text' in part && typeof part.text === 'string'
-        ? part.text
-        : '',
-    )
-    .join('');
+  return typeof content === 'string' ? content : '';
 }
 
 /** « Sujet : » and the first words of the message: a title each flow can find in the menu. */
-function titleFor(body: unknown): string {
+export function e2eTitle(body: unknown): string {
   const words = lastUserText(body).trim().split(/\s+/).slice(0, TITLE_WORDS);
   return `Sujet : ${words.join(' ')}`;
 }
 
 export interface E2eServerOptions {
   port?: number;
+  /** `127.0.0.1` by default: the emulator reaches the host loopback at 10.0.2.2. */
   host?: string;
   loggerStream?: LogStream;
+  /** Test seam: starts the fake model. */
+  startFake?: (options: FakeLlmOptions) => Promise<FakeLlm>;
 }
 
 export interface E2eServer extends RunningServer {
@@ -60,23 +56,27 @@ export interface E2eServer extends RunningServer {
  * The real server, wired to an in-process fake model that answers every message with
  * `E2E_REPLY` and titles each conversation. Its environment is built here, never read from
  * `process.env`: no real model address or key can reach it. The database lives in a temporary
- * folder, removed on `stop`.
+ * folder, removed on `stop`, or at once if the server cannot start.
  */
 export async function startE2eServer({
   port = 3000,
-  host = '0.0.0.0',
+  host = '127.0.0.1',
   loggerStream,
+  startFake = startFakeLlm,
 }: E2eServerOptions = {}): Promise<E2eServer> {
-  const fake = await startFakeLlm({
+  const fake = await startFake({
     whenEmpty: {
       stream: () => ({ kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }),
-      json: (body) => ({ kind: 'json', content: titleFor(body) }),
+      json: (body) => ({ kind: 'json', content: e2eTitle(body) }),
     },
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
   const cleanUp = async (): Promise<void> => {
-    await fake.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    try {
+      await fake.close();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   };
   let running: RunningServer;
   try {

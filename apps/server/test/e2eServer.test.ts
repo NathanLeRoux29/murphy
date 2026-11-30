@@ -1,8 +1,10 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { connect } from 'node:net';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
-import { E2E_ACCESS_TOKEN, E2E_REPLY, startE2eServer } from './e2eServer.js';
-import { closedPortUrl } from './fakeLlm.js';
+import { E2E_ACCESS_TOKEN, E2E_REPLY, e2eTitle, startE2eServer } from './e2eServer.js';
+import { closedPortUrl, startFakeLlm, type FakeLlm } from './fakeLlm.js';
 import { readSse } from './helpers.js';
 
 const silent = { write: () => undefined };
@@ -15,9 +17,35 @@ afterEach(async () => {
   server = undefined;
 });
 
-async function start() {
-  server = await startE2eServer({ port: 0, host: '127.0.0.1', loggerStream: silent });
+async function start(host?: string) {
+  server = await startE2eServer({
+    port: 0,
+    loggerStream: silent,
+    ...(host === undefined ? {} : { host }),
+  });
   return { server, url: `http://127.0.0.1:${String(server.port)}` };
+}
+
+function e2eTempFolders(): string[] {
+  return readdirSync(tmpdir()).filter((name) => name.startsWith('murphy-e2e-'));
+}
+
+/** An IPv4 address of this machine other than the loopback, if it has one. */
+const externalAddress = Object.values(networkInterfaces())
+  .flat()
+  .find((info) => info?.family === 'IPv4' && !info.internal)?.address;
+
+function connectionOutcome(host: string, port: number): Promise<string> {
+  return new Promise((resolve) => {
+    const socket = connect(port, host);
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve('connected');
+    });
+    socket.once('error', (error: NodeJS.ErrnoException) => {
+      resolve(error.code ?? 'error');
+    });
+  });
 }
 
 function call(url: string, init: { method?: string; body?: unknown } = {}) {
@@ -30,6 +58,25 @@ function call(url: string, init: { method?: string; body?: unknown } = {}) {
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   });
 }
+
+describe('e2eTitle', () => {
+  it('takes the first three words of the last user message, spaces trimmed', () => {
+    const body = {
+      messages: [
+        { role: 'system', content: 'Donne un titre.' },
+        { role: 'user', content: 'premier message' },
+        { role: 'assistant', content: 'réponse' },
+        { role: 'user', content: '  un   deux trois quatre ' },
+      ],
+    };
+    expect(e2eTitle(body)).toBe('Sujet : un deux trois');
+  });
+
+  it('gives a bare « Sujet : » without a user message', () => {
+    expect(e2eTitle({ messages: [{ role: 'system', content: 'x' }] })).toBe('Sujet : ');
+    expect(e2eTitle('pas un objet')).toBe('Sujet : ');
+  });
+});
 
 describe('startE2eServer', () => {
   it('boots the real server with an obviously fake access code, and answers /health', async () => {
@@ -57,6 +104,37 @@ describe('startE2eServer', () => {
     const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
     expect(text).toBe(E2E_REPLY);
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
+  });
+
+  it.skipIf(externalAddress === undefined)(
+    'listens on the loopback only by default: the emulator reaches it at 10.0.2.2',
+    async () => {
+      const { server: running } = await start();
+      expect(await connectionOutcome('127.0.0.1', running.port)).toBe('connected');
+      expect(await connectionOutcome(externalAddress ?? '', running.port)).toBe('ECONNREFUSED');
+    },
+  );
+
+  it('a failed start rejects, closes the fake model and leaves no temporary folder', async () => {
+    const { server: running } = await start('127.0.0.1');
+    const folders = e2eTempFolders();
+    const fakes: FakeLlm[] = [];
+    await expect(
+      startE2eServer({
+        port: running.port,
+        host: '127.0.0.1',
+        loggerStream: silent,
+        startFake: async (options) => {
+          const fake = await startFakeLlm(options);
+          fakes.push(fake);
+          return fake;
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    expect(e2eTempFolders()).toEqual(folders);
+    expect(fakes).toHaveLength(1);
+    const fakePort = Number(new URL(fakes[0]?.baseUrl ?? '').port);
+    expect(await connectionOutcome('127.0.0.1', fakePort)).toBe('ECONNREFUSED');
   });
 
   it('stops cleanly: the port is closed and the temporary database is gone', async () => {
