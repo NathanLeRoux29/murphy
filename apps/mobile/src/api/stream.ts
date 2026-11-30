@@ -30,6 +30,14 @@ export interface StreamHandlers {
   onDone(messageId: string): void;
   onTitle(title: string): void;
   onError(error: { code: StreamErrorCode; message: string }): void;
+  /**
+   * Tool events, optional until the chat screen renders them (plan B, task 9): a consumer that
+   * does not know them keeps working, the events are just dropped.
+   */
+  onToolStart?(event: { toolCallId: string; label: string }): void;
+  onToolResult?(event: { toolCallId: string; label: string }): void;
+  onActionProposed?(event: { actionId: string; title: string; detail: string }): void;
+  onActionDecided?(event: { actionId: string; approved: boolean }): void;
   onFailure(failure: ApiFailure): void;
   onEnd(reason: StreamEndReason): void;
 }
@@ -212,6 +220,22 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
         finish('error', () => {
           handlers.onError({ code: event.code, message: event.message });
         });
+        break;
+      case 'tool-start':
+        handlers.onToolStart?.({ toolCallId: event.toolCallId, label: event.label });
+        break;
+      case 'tool-result':
+        handlers.onToolResult?.({ toolCallId: event.toolCallId, label: event.label });
+        break;
+      case 'action-proposed':
+        handlers.onActionProposed?.({
+          actionId: event.actionId,
+          title: event.title,
+          detail: event.detail,
+        });
+        break;
+      case 'action-decided':
+        handlers.onActionDecided?.({ actionId: event.actionId, approved: event.approved });
         break;
     }
   }
