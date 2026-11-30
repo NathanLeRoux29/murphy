@@ -215,6 +215,32 @@ describe('message de Murphy', () => {
     expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
   });
 
+  it.each([
+    [
+      'du premier texte pendant la réponse',
+      <AssistantMessage key="a" content="" status="streaming" onCopy={jest.fn()} />,
+      <AssistantMessage key="a" content="Bon" status="streaming" onCopy={jest.fn()} />,
+    ],
+    [
+      'du premier texte pendant la reprise',
+      <AssistantMessage key="a" content="Il faut du lait" status="retrying" onCopy={jest.fn()} />,
+      <AssistantMessage key="a" content="Bon" status="streaming" onCopy={jest.fn()} />,
+    ],
+  ])(
+    'reconstruit la vue native à la fin de l’attente : %s, sans garder l’étiquette native',
+    async (_case, before, after) => {
+      // La même clé extérieure aux deux rendus : le remontage vient bien du `key` de la cellule.
+      await render(before);
+      const cell = screen.getByTestId('assistant-message');
+
+      await screen.rerender(after);
+
+      // React Native ne retire pas la description d'accessibilité d'une vue déjà posée : la cellule
+      // est démontée et reposée, pour que la nouvelle n'annonce plus « Murphy réfléchit ».
+      expect(screen.getByTestId('assistant-message')).not.toBe(cell);
+    },
+  );
+
   it.each(['complete', 'interrupted'] as const)(
     'ne réfléchit plus une fois la réponse %s, même vide',
     async (status) => {

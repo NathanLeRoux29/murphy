@@ -20,6 +20,8 @@ env:
 - extendedWaitUntil:
     visible: .*Ceci est une réponse de test.*
     timeout: 20000
+# La vue native de la réponse ne doit plus porter l'étiquette d'attente, que TalkBack lirait sinon.
+- assertNotVisible: Murphy réfléchit
 # Le titre automatique arrive après la réponse.
 - extendedWaitUntil:
     visible: 'Sujet : Bonjour Murphy, ceci'
