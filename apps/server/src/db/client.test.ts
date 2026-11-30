@@ -61,10 +61,12 @@ describe('createDb', () => {
       content: 'persisted',
       status: 'complete',
     });
+    first.settings.put('personality', 'persisted');
     first.close();
     const second = createDb(file, { migrationsFolder, now: () => 1_000, newId: makeIds() });
     expect(second.conversations.get(conversation.id)).toEqual(conversation);
     expect(second.messages.list(conversation.id).map((m) => m.content)).toEqual(['persisted']);
+    expect(second.settings.get('personality')).toBe('persisted');
     second.close();
   });
 

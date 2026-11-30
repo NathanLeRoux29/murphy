@@ -1,10 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core';
 
-export const settings = sqliteTable('settings', {
-  key: text('key').primaryKey(),
-  value: text('value').notNull(),
-});
 export const conversations = sqliteTable(
   'conversations',
   {
@@ -35,3 +31,8 @@ export const messages = sqliteTable(
     check('messages_status_check', sql`${table.status} IN ('complete', 'interrupted', 'error')`),
   ],
 );
+
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
