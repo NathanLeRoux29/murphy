@@ -2,6 +2,7 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH } from '@murphy/shared';
+import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { resetSecureStore, seedSettings } from '../secureStore';
@@ -15,10 +16,6 @@ jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
 const fetchMock = jest.mocked(appFetch);
 const STORED = 'Tu es direct et efficace.';
 const SAVED = 'Personnalité enregistrée.';
-
-const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
-  jest.spyOn(console, method),
-);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -38,8 +35,8 @@ interface Call {
 }
 
 /**
- * The server: `GET /personality` answers `stored`, `PUT /personality` echoes the sent text and
- * records it. `onPut` answers first; `undefined` falls back to the echo.
+ * Le serveur : `GET /personality` répond `stored`, `PUT /personality` renvoie le texte envoyé et
+ * l'enregistre. `onPut` répond d'abord ; sans lui, l'écho s'applique.
  */
 function personalityServer(stored: string, onPut?: (body: unknown) => Response): Call[] {
   const calls: Call[] = [];
@@ -60,7 +57,7 @@ async function openScreen(): Promise<void> {
   await renderRouter('./src/app', { initialUrl: '/personality' });
 }
 
-/** The GET answer has arrived: the editor replaces the loading hint. */
+/** La réponse du GET est arrivée : l'éditeur remplace l'indication de chargement. */
 async function awaitEditor(): Promise<void> {
   await screen.findByLabelText('Texte de la personnalité');
 }
@@ -79,14 +76,21 @@ function button(label: string) {
 
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
+let listRead: jest.SpyInstance;
+
 beforeEach(() => {
   resetSecureStore();
   seedSettings();
   fetchMock.mockReset();
-  jest
+  // Comme au lancement de l'appli : les réglages ne sont pas encore relus.
+  useSettingsStore.setState({ settings: undefined });
+  listRead = jest
     .spyOn(useConversationStore.getState(), 'refreshList')
     .mockResolvedValue({ ok: true, value: [] });
-  for (const spy of consoleSpies) spy.mockClear();
+});
+
+afterEach(() => {
+  listRead.mockRestore();
 });
 
 describe('écran Personnalité', () => {
@@ -99,13 +103,17 @@ describe('écran Personnalité', () => {
     expect(input).toHaveDisplayValue(STORED);
     expect(input.props).toMatchObject({ multiline: true });
     const remaining = String(PERSONALITY_MAX_LENGTH - Array.from(STORED).length);
-    expect(screen.getByText(`${remaining} caractères restants`)).toBeTruthy();
+    expect(screen.getByText(`${remaining} caractères restants`)).toBeOnTheScreen();
 
     // Un émoji compte pour un caractère, comme le schéma du serveur.
     await type('😀');
     expect(
       screen.getByText(`${String(PERSONALITY_MAX_LENGTH - 1)} caractères restants`),
-    ).toBeTruthy();
+    ).toBeOnTheScreen();
+
+    // Et le pluriel disparaît au dernier caractère.
+    await type('a'.repeat(PERSONALITY_MAX_LENGTH - 1));
+    expect(screen.getByText('1 caractère restant')).toBeOnTheScreen();
   });
 
   it('envoie le texte modifié et confirme l’enregistrement', async () => {
@@ -140,7 +148,7 @@ describe('écran Personnalité', () => {
 
     await type('a'.repeat(PERSONALITY_MAX_LENGTH + 1));
     expect(button('Enregistrer')).toBeDisabled();
-    expect(screen.getByText('Texte trop long')).toBeTruthy();
+    expect(screen.getByText('Texte trop long')).toBeOnTheScreen();
   });
 
   it('remet le texte par défaut après confirmation et l’enregistre', async () => {
@@ -186,7 +194,7 @@ describe('écran Personnalité', () => {
 
   it('met l’enregistrement en attente pendant l’envoi', async () => {
     let release: (response: Response) => void = () => {
-      // Never called before the test resolves the pending PUT itself.
+      // Jamais appelé : le test résout lui-même le PUT en attente.
     };
     const pending = new Promise<Response>((resolve) => {
       release = resolve;
@@ -200,8 +208,10 @@ describe('écran Personnalité', () => {
     await type('Tu es joueur.');
 
     await press('Enregistrer');
-    expect(button('Enregistrer')).toBeDisabled();
-    expect(screen.getByText('Enregistrement…')).toBeTruthy();
+    const save = screen.getByRole('button', { name: 'Enregistrer' });
+    expect(save).toBeDisabled();
+    expect(save).toBeBusy();
+    expect(screen.getByText('Enregistrement…')).toBeOnTheScreen();
 
     await act(() => {
       release(json({ text: 'Tu es joueur.' }));

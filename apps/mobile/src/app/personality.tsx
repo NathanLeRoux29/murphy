@@ -1,4 +1,4 @@
-import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH } from '@murphy/shared';
+import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH, personalitySchema } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
 
@@ -46,10 +46,12 @@ export default function PersonalityScreen() {
 
   // Counted in code points, like the server's schema, not in UTF-16 units (an emoji is one).
   const length = Array.from(text).length;
-  const valid = text.trim().length >= 1 && length <= PERSONALITY_MAX_LENGTH;
+  // The shared schema is the only rule: same trim, same bounds as the server accepts.
+  const valid = personalitySchema.safeParse(text).success;
   const unchanged = load.stage === 'ready' && text === load.stored;
 
   async function save(value: string): Promise<boolean> {
+    setConfirmingReset(false);
     setSaving(true);
     try {
       const saved = await api.putPersonality(value);
@@ -111,11 +113,14 @@ export default function PersonalityScreen() {
               setConfirmingReset(false);
             }}
             multiline
+            editable={!saving}
             textAlignVertical="top"
           />
           <Text style={styles.counter}>
             {length <= PERSONALITY_MAX_LENGTH
-              ? `${String(PERSONALITY_MAX_LENGTH - length)} caractères restants`
+              ? length === PERSONALITY_MAX_LENGTH - 1
+                ? '1 caractère restant'
+                : `${String(PERSONALITY_MAX_LENGTH - length)} caractères restants`
               : 'Texte trop long'}
           </Text>
 
