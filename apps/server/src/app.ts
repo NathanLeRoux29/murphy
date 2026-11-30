@@ -9,6 +9,7 @@ import type { LlmClient } from './llm/client.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
 import { messageRoutes } from './routes/messages.js';
+import { personalityRoutes } from './routes/personality.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
 
@@ -122,5 +123,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       timers,
     },
   });
+  await app.register(personalityRoutes, { db: deps.db });
   return app;
 }
