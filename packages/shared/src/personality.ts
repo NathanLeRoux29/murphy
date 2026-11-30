@@ -5,6 +5,7 @@ import { z } from 'zod';
 export const PERSONALITY_MAX_LENGTH = 4_000;
 
 export const personalitySchema = z.string().trim().min(1).max(PERSONALITY_MAX_LENGTH);
+export type Personality = z.infer<typeof personalitySchema>;
 
 /** Murphy's default personality, used when the owner has not recorded one. */
 export const DEFAULT_PERSONALITY =
