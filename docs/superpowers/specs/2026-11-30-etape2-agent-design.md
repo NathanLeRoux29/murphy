@@ -97,8 +97,9 @@ L'étape 2 fait de Murphy un **agent** : il ne se contente plus de répondre, il
 1. **Service de recherche web** : SearXNG auto-hébergé (préférable pour la vie privée, mais à installer et maintenir) ou API distante (Brave, exa…) avec clé ? À décider avant le plan de la recherche.
 2. **Modèle d'image sur la passerelle** : le propriétaire croit qu'il en existe ; `/v1/models` n'en liste aucun. À demander à l'entreprise (un modèle d'image exposé en API ouverte suffirait à brancher l'outil).
 3. **Agenda Google** : créer le projet Google Cloud quand la brique sera prise ( OAuth consentement « test » suffit pour un usage personnel).
-4. **Limite des pièces jointes** : taille maximale à fixer (proposition : 5 Mo par fichier, 3 fichiers par message).
-5. **Les faits de mémoire et les photos** : que faire si le propriétaire demande « oublie tout » — un bouton « tout effacer » dans l'appli (oui, prévu) et une purge des fichiers joints à la suppression de la conversation (oui, prévu).
+4. **Actions sans confirmation** : le propriétaire pense que certaines écritures bénignes pourraient passer sans demander (la lecture, déjà, ne demande jamais). À arbitrer plus tard, outil par outil ; en attendant, toute écriture demande l'accord.
+5. **Limite des pièces jointes** : taille maximale à fixer (proposition : 5 Mo par fichier, 3 fichiers par message).
+6. **Les faits de mémoire et les photos** : que faire si le propriétaire demande « oublie tout » — un bouton « tout effacer » dans l'appli (oui, prévu) et une purge des fichiers joints à la suppression de la conversation (oui, prévu).
 
 ## 7. Tests (TDD, comme l'étape 1)
 
