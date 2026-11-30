@@ -15,7 +15,7 @@ describe('eas.json', () => {
     });
   });
 
-  it('réserve production aux mises à jour dans les magasins d’applications', () => {
+  it('production produit un app-bundle, format demandé par les magasins d’applications', () => {
     expect(build.production).toMatchObject({ android: { buildType: 'app-bundle' } });
   });
 
