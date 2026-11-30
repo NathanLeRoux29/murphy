@@ -44,4 +44,11 @@ describe('app.json', () => {
   it('ne garde pas la prise en charge du web', () => {
     expect(expo).not.toHaveProperty('web');
   });
+
+  it('porte l’identifiant du projet EAS, écrit par eas init, et pas de nom de compte', () => {
+    // L'identifiant n'est pas secret et est nécessaire aux builds EAS ; le nom de compte
+    // (`owner`), lui, ne doit jamais être committé.
+    expect(expo.extra.eas.projectId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(expo).not.toHaveProperty('owner');
+  });
 });

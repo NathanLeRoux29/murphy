@@ -108,6 +108,25 @@ Le serveur Murphy répond en HTTP, pas en HTTPS. Android refuse le HTTP en clair
 
 Le serveur est joint de préférence par [Tailscale](https://tailscale.com), y compris à la maison : la liaison est alors chiffrée par WireGuard. Sur le Wi-Fi local sans Tailscale, le code d'accès circule en clair sur le réseau.
 
+## Installer l'APK sur le téléphone, compilé sur le PC
+
+Pour installer Murphy sans Expo Go ni build EAS : compiler l'APK sur le PC, le copier sur le téléphone par câble USB et l'installer à la main. C'est le chemin suivi pour l'appli de tous les jours.
+
+Il faut le SDK Android (`ANDROID_HOME`) et un JDK complet, avec `javac`. Celui fourni avec Android Studio (le dossier `jbr` de son installation) convient ; le Java du système peut n'être qu'un JRE, sans compilateur, et Gradle le refuse alors.
+
+```sh
+cd apps/mobile
+pnpm exec expo prebuild --platform android --no-install
+cd android
+JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'option `-PreactNativeArchitectures=arm64-v8a` limite la compilation aux processeurs réels des téléphones : avec `x86_64`, l'architecture des émulateurs, Android refuse l'installation (« application incompatible »). Sans cette option, l'APK emporte les quatre architectures et pèse plus lourd.
+
+**Copier par câble.** Sur le téléphone, choisir le mode USB « Transfert de fichiers » : le téléphone apparaît alors comme un stockage dans le gestionnaire de fichiers du PC. Copier l'APK dans son dossier `Download`, puis, sur le téléphone, l'ouvrir depuis « Mes fichiers » : Android demande une fois d'autoriser l'installation depuis cette appli, puis installe. Ce chemin marche sans débogage USB, avec le simple mode de transfert de fichiers.
+
+**Signature.** Ce build est signé avec la clé de debug du modèle d'Expo (voir plus bas) : il ne sert qu'aux essais. Un APK signé par EAS, avec une autre clé, ne se met pas à jour par-dessus : désinstaller puis réinstaller.
+
 ## Tests de bout en bout (Maestro)
 
 Les parcours de `e2e/` pilotent l'appli construite sur un émulateur Android, avec [Maestro](https://maestro.dev), contre le vrai serveur branché sur un faux modèle : le vrai modèle n'est jamais appelé.
