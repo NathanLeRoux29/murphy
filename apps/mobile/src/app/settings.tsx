@@ -213,6 +213,17 @@ export default function SettingsScreen() {
         </Text>
       )}
 
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Personnalité"
+        style={styles.linkButton}
+        onPress={() => {
+          router.push('/personality');
+        }}
+      >
+        <Text style={styles.linkButtonText}>Personnalité</Text>
+      </Pressable>
+
       <Text style={styles.version}>Version {version}</Text>
     </ScrollView>
   );

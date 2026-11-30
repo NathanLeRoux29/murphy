@@ -137,6 +137,22 @@ describe('navigation des réglages', () => {
     expect(screen.queryByText('Salut, moi c’est Murphy.')).toBeNull();
   });
 
+  it('ouvre l’écran Personnalité depuis une ligne des réglages', async () => {
+    seedSettings();
+    fetchMock.mockImplementation((input, init) => {
+      if ((init?.method ?? 'GET') === 'PUT') {
+        const body = JSON.parse(init?.body as string) as { text: string };
+        return Promise.resolve(json({ text: body.text }));
+      }
+      return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
+    });
+    await openSettings();
+
+    await press('Personnalité');
+
+    await screen.findByLabelText('Texte de la personnalité');
+  });
+
   it('ouvre les Réglages au premier lancement depuis un lien vers une autre route', async () => {
     await renderWithTestRoute('/essai');
 
