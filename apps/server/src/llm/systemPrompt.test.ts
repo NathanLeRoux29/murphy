@@ -1,4 +1,4 @@
-import { DEFAULT_PERSONALITY } from '@murphy/shared';
+import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH } from '@murphy/shared';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createDb } from '../db/client.js';
@@ -22,5 +22,23 @@ describe('chatInstructions', () => {
     });
     db.settings.put('personality', 'Tu es direct et efficace.');
     expect(chatInstructions(db)).toBe('Tu es direct et efficace.');
+  });
+
+  it('falls back to the default on an empty value written outside the API', () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    db.settings.put('personality', '   ');
+    expect(chatInstructions(db)).toBe(DEFAULT_PERSONALITY);
+  });
+
+  it('truncates an oversized value written outside the API', () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    db.settings.put('personality', 'a'.repeat(PERSONALITY_MAX_LENGTH + 1));
+    expect(chatInstructions(db)).toBe('a'.repeat(PERSONALITY_MAX_LENGTH));
   });
 });
