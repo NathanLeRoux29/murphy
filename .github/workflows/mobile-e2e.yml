@@ -101,6 +101,9 @@ jobs:
           cat "$RUNNER_TEMP/e2e-server.log"
 
       # Chaque ligne de `script` est lancée à part, avec sh.
+      # Démarrage à froid : trois lancements après un arrêt forcé, chacun noté (tee) dans
+      # cold-start.txt, avec 5 s pour que l'appli finisse de s'afficher. Ces durées, sur un émulateur
+      # sans accélération graphique, sont données à titre d'information : elles ne font rien échouer.
       - name: Émulateur, démarrage à froid et parcours Maestro
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -113,6 +116,7 @@ jobs:
           disable-animations: true
           disable-spellchecker: true
           script: |
+            adb wait-for-device
             adb install -r "$APK"
             for run in 1 2 3; do adb shell am force-stop dev.murphy.app; adb shell am start -W -n dev.murphy.app/.MainActivity | tee -a "$RUNNER_TEMP/cold-start.txt"; sleep 5; done
             adb shell am force-stop dev.murphy.app

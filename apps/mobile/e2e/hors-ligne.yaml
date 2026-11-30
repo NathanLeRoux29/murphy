@@ -4,7 +4,6 @@ appId: dev.murphy.app
 name: Serveur injoignable
 env:
   SERVER_URL: http://10.0.2.2:2
-  ACCESS_CODE: code-de-test-bout-en-bout
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Enregistrer

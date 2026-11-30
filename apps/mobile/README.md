@@ -119,16 +119,16 @@ Les parcours de `e2e/` pilotent l'appli construite sur un émulateur Android, av
 | `conversation.yaml` | Création d'une conversation, puis renommage et suppression par l'appui long dans le menu de côté.      |
 | `hors-ligne.yaml`   | Adresse vers un port où rien n'écoute : le bandeau « Murphy fait dodo » s'affiche.                     |
 
-Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.yaml`) : ils sont indépendants. Le serveur, lui, garde les conversations des parcours précédents tant qu'il tourne.
+Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.yaml`, qui porte aussi le code d'accès de test) : ils sont indépendants. Le serveur, lui, garde les conversations des parcours précédents tant qu'il tourne.
 
-**Le serveur de test.** `pnpm --filter @murphy/server e2e:serve` lance le serveur sur le port 3000 de toutes les interfaces, avec une base SQLite temporaire (effacée à l'arrêt), le code d'accès de test `code-de-test-bout-en-bout` et un faux modèle qui répond « Bonjour, ici Murphy. Ceci est une réponse de test. » et titre chaque conversation « Sujet : » suivi des trois premiers mots du message. Il n'a besoin d'aucun `.env`. Depuis l'émulateur, le PC est joint à l'adresse `http://10.0.2.2:3000`.
+**Le serveur de test.** `pnpm --filter @murphy/server e2e:serve` lance le serveur sur le port 3000 de `127.0.0.1`, avec une base SQLite temporaire (effacée à l'arrêt), le code d'accès de test `code-de-test-bout-en-bout` et un faux modèle qui répond « Bonjour, ici Murphy. Ceci est une réponse de test. » et titre chaque conversation « Sujet : » suivi des trois premiers mots du message. Il ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement, jamais les réglages du modèle. Depuis l'émulateur, la boucle locale du PC est jointe à l'adresse `http://10.0.2.2:3000`. Pour un téléphone sur le réseau local, `HOST=0.0.0.0` ouvre le serveur à toutes les interfaces.
 
 **En local**, avec un émulateur démarré, le SDK Android (`ANDROID_HOME`), un JDK et la CLI Maestro installés :
 
 ```sh
 pnpm --filter @murphy/server e2e:serve   # dans un premier terminal
 cd apps/mobile
-npx expo prebuild --platform android --no-install
+pnpm exec expo prebuild --platform android --no-install
 (cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64)
 adb install -r android/app/build/outputs/apk/release/app-release.apk
 maestro test e2e
