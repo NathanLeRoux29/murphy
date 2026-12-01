@@ -1,9 +1,10 @@
-import { MAX_MESSAGE_LENGTH, type Message } from '@murphy/shared';
+import { MAX_MESSAGE_LENGTH, type Message, type StreamEvent } from '@murphy/shared';
 import { waitFor } from '@testing-library/react-native';
 
 import { createApiClient, type Settings } from '../../src/api/client';
 import type { StreamDeps } from '../../src/api/stream';
 import {
+  activityFromServer,
   createMessageStore,
   DELTA_FLUSH_MS,
   type MessageStore,
@@ -2233,5 +2234,375 @@ describe('remise à zéro (conversation supprimée)', () => {
     expect(harness.store.getState().send('Encore là ?')).toBe(false);
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
     expect(harness.store.getState().send('Bonjour')).toBe(true);
+  });
+});
+
+const CALL_A = '5d0f2c3a-1b4e-4f6a-8c7d-9e0f1a2b3c4d';
+const CALL_B = '6e1a3d4b-2c5f-4a7b-9d8e-0f1a2b3c4d5e';
+const ACTION_ID = '7f2b4e5c-3d6a-4b8c-8e9f-1a2b3c4d5e6f';
+
+function toolStart(toolCallId: string, label: string): StreamEvent {
+  return { type: 'tool-start', toolCallId, label };
+}
+
+function toolResult(toolCallId: string, label: string): StreamEvent {
+  return { type: 'tool-result', toolCallId, label };
+}
+
+/** The activity of the last message shown: `[label, state]` for each tool bubble, in order. */
+function bubbles(store: MessageStore): [string, string][] {
+  const { keys, messages } = store.getState();
+  const last = messages[keys.at(-1) ?? ''];
+  return (last?.activity ?? []).flatMap((item) =>
+    item.kind === 'tool' ? [[item.label, item.state] as [string, string]] : [],
+  );
+}
+
+describe('bulles des outils pendant la réponse', () => {
+  it('montre la bulle de l’outil en cours, puis la remplace par son libellé au passé', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    expect(bubbles(harness.store)).toEqual([]);
+
+    stream.push(start, toolStart(CALL_A, 'regarde la météo à Villebidon'));
+    await waitFor(() => {
+      expect(bubbles(harness.store)).toEqual([['regarde la météo à Villebidon', 'running']]);
+    });
+
+    stream.push(toolResult(CALL_A, 'a regardé la météo à Villebidon'));
+    await waitFor(() => {
+      expect(bubbles(harness.store)).toEqual([['a regardé la météo à Villebidon', 'done']]);
+    });
+
+    stream.push(delta('Il fait beau.'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Il fait beau.', 'complete']);
+    expect(bubbles(harness.store)).toEqual([['a regardé la météo à Villebidon', 'done']]);
+  });
+
+  it.each([
+    [
+      'les deux départs, puis les deux résultats',
+      [
+        toolStart(CALL_A, 'regarde la date et l’heure'),
+        toolStart(CALL_B, 'regarde la météo à Villebidon'),
+        toolResult(CALL_B, 'a regardé la météo à Villebidon'),
+        toolResult(CALL_A, 'a regardé la date et l’heure'),
+      ],
+    ],
+    [
+      'chaque départ suivi de son résultat',
+      [
+        toolStart(CALL_A, 'regarde la date et l’heure'),
+        toolResult(CALL_A, 'a regardé la date et l’heure'),
+        toolStart(CALL_B, 'regarde la météo à Villebidon'),
+        toolResult(CALL_B, 'a regardé la météo à Villebidon'),
+      ],
+    ],
+  ])('deux outils, %s : chaque résultat remplace sa propre bulle', async (_case, events) => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(start, ...events);
+
+    await waitFor(() => {
+      expect(bubbles(harness.store)).toEqual([
+        ['a regardé la date et l’heure', 'done'],
+        ['a regardé la météo à Villebidon', 'done'],
+      ]);
+    });
+  });
+
+  it('un résultat sans départ connu ajoute sa bulle, terminée', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(start, toolResult(CALL_A, 'a regardé la date et l’heure'));
+
+    await waitFor(() => {
+      expect(bubbles(harness.store)).toEqual([['a regardé la date et l’heure', 'done']]);
+    });
+  });
+
+  it('une réponse sans outil n’a pas d’activité', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(start, delta('Bonjour.'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+
+    const { keys, messages } = harness.store.getState();
+    expect(messages[keys.at(-1) ?? '']?.activity).toBeUndefined();
+  });
+
+  it.each([
+    [
+      '« done »',
+      (stream: FakeStream) => {
+        stream.push(done);
+      },
+    ],
+    [
+      'une erreur',
+      (stream: FakeStream) => {
+        stream.push(llmError);
+      },
+    ],
+    [
+      'un stop',
+      (_stream: FakeStream, store: MessageStore) => {
+        store.getState().stop();
+      },
+    ],
+  ])(
+    'une bulle encore en cours à la fin du flux (%s) devient annulée',
+    async (_case, end: (stream: FakeStream, store: MessageStore) => void) => {
+      const harness = setup();
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+      stream.push(
+        start,
+        toolStart(CALL_A, 'regarde la date et l’heure'),
+        toolResult(CALL_A, 'a regardé la date et l’heure'),
+        toolStart(CALL_B, 'regarde la météo à Villebidon'),
+      );
+      await waitFor(() => {
+        expect(bubbles(harness.store)).toHaveLength(2);
+      });
+
+      end(stream, harness.store);
+
+      await waitFor(() => {
+        expect(harness.store.getState().replying).toBe(false);
+      });
+      expect(bubbles(harness.store)).toEqual([
+        ['a regardé la date et l’heure', 'done'],
+        ['regarde la météo à Villebidon', 'cancelled'],
+      ]);
+    },
+  );
+
+  it('une coupure annule la bulle en cours, jusqu’à la relecture des messages', async () => {
+    const reads = laterReads();
+    const harness = setup(reads.handler);
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, toolStart(CALL_A, 'regarde la météo à Villebidon'));
+    await waitFor(() => {
+      expect(bubbles(harness.store)).toHaveLength(1);
+    });
+
+    stream.close();
+
+    await waitFor(() => {
+      expect(reads.reads()).toBe(2);
+    });
+    expect(bubbles(harness.store)).toEqual([['regarde la météo à Villebidon', 'cancelled']]);
+  });
+});
+
+describe('action proposée pendant la réponse', () => {
+  /** The action of the last message shown, if any. */
+  function action(store: MessageStore) {
+    const { keys, messages } = store.getState();
+    return messages[keys.at(-1) ?? '']?.activity?.find((item) => item.kind === 'action');
+  }
+
+  const proposed: StreamEvent = {
+    type: 'action-proposed',
+    actionId: ACTION_ID,
+    title: 'Ajouter un rendez-vous',
+    detail: 'Mardi à 10 h, chez le dentiste de Villebidon.',
+  };
+
+  it.each([
+    [true, 'approved'],
+    [false, 'refused'],
+  ] as const)(
+    'garde l’action proposée, en attente, puis sa décision (accord : %s)',
+    async (approved, decision) => {
+      const harness = setup();
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+
+      stream.push(start, toolStart(CALL_A, 'regarde la date et l’heure'), proposed);
+      await waitFor(() => {
+        expect(action(harness.store)).toEqual({
+          kind: 'action',
+          key: ACTION_ID,
+          title: 'Ajouter un rendez-vous',
+          detail: 'Mardi à 10 h, chez le dentiste de Villebidon.',
+          decision: 'pending',
+        });
+      });
+      // L'action prend sa place dans l'ordre de l'activité, après la bulle de l'outil.
+      const { keys, messages } = harness.store.getState();
+      expect(messages[keys.at(-1) ?? '']?.activity?.map((item) => item.kind)).toEqual([
+        'tool',
+        'action',
+      ]);
+
+      stream.push({ type: 'action-decided', actionId: ACTION_ID, approved });
+      await waitFor(() => {
+        expect(action(harness.store)).toMatchObject({ key: ACTION_ID, decision });
+      });
+    },
+  );
+
+  it('une action encore en attente à la fin du flux devient annulée', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, proposed);
+    await waitFor(() => {
+      expect(action(harness.store)).toMatchObject({ decision: 'pending' });
+    });
+
+    harness.store.getState().stop();
+
+    expect(action(harness.store)).toMatchObject({ decision: 'cancelled' });
+  });
+
+  it('une décision pour une action inconnue ne change rien', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, proposed, {
+      type: 'action-decided',
+      actionId: CALL_A,
+      approved: true,
+    });
+    stream.push(delta('Je propose.'));
+    await waitFor(() => {
+      expect(harness.timers.pending()).toBe(2);
+    });
+
+    expect(action(harness.store)).toMatchObject({ decision: 'pending' });
+  });
+});
+
+describe('bulles des outils à la relecture', () => {
+  it('relit les bulles enregistrées de chaque réponse, dans l’ordre', async () => {
+    const withTools: Message = {
+      ...message('assistant', 'Il fait beau à Villebidon.'),
+      activity: [
+        { label: 'a regardé la date et l’heure', state: 'done' },
+        { label: 'regarde la météo à Villebidon', state: 'cancelled' },
+        { label: 'regarde la météo à Villebidon', state: 'running' },
+      ],
+    };
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'Quel temps ?'), withTools] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    expect(bubbles(harness.store)).toEqual([
+      ['a regardé la date et l’heure', 'done'],
+      ['regarde la météo à Villebidon', 'cancelled'],
+      ['regarde la météo à Villebidon', 'running'],
+    ]);
+    const keys = harness.store.getState().messages[withTools.id]?.activity?.map((item) => item.key);
+    expect(new Set(keys).size).toBe(3);
+    expect(harness.store.getState().messages[history[0]?.id ?? '']).toBeUndefined();
+  });
+
+  it('un message sans activité n’en a pas', async () => {
+    const harness = setup();
+
+    await openConversation(harness);
+
+    for (const item of Object.values(harness.store.getState().messages)) {
+      expect(item.activity).toBeUndefined();
+    }
+  });
+});
+
+describe('activityFromServer', () => {
+  it('ne garde que les bulles d’outils, et ignore une entrée d’un autre genre', () => {
+    const activity = [
+      { label: 'a regardé la date et l’heure', state: 'done' },
+      { kind: 'action', actionId: ACTION_ID, title: 'Ajouter', detail: 'Mardi', state: 'done' },
+      { kind: 'inconnu' },
+      null,
+      { label: 'regarde la météo à Villebidon', state: 'cancelled' },
+    ] as unknown as NonNullable<Message['activity']>;
+
+    expect(activityFromServer(activity)).toEqual([
+      { kind: 'tool', key: 'tool-0', label: 'a regardé la date et l’heure', state: 'done' },
+      { kind: 'tool', key: 'tool-4', label: 'regarde la météo à Villebidon', state: 'cancelled' },
+    ]);
+  });
+
+  it('rend « undefined » sans activité, ou quand aucune entrée n’est une bulle d’outil', () => {
+    expect(activityFromServer(undefined)).toBeUndefined();
+    expect(
+      activityFromServer([{ kind: 'action' }] as unknown as NonNullable<Message['activity']>),
+    ).toBeUndefined();
+  });
+});
+
+describe('bulles des outils pendant une reprise', () => {
+  const toolHistory: Message[] = [
+    message('user', 'Quel temps ?'),
+    {
+      ...message('assistant', 'Ancien texte', 'interrupted'),
+      activity: [{ label: 'a regardé la date et l’heure', state: 'done' }],
+    },
+  ];
+
+  it('garde les anciennes bulles jusqu’au premier outil de la nouvelle réponse', async () => {
+    const harness = setupRetry(laterReads(toolHistory));
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+    stream.push(start);
+    expect(bubbles(harness.store)).toEqual([['a regardé la date et l’heure', 'done']]);
+
+    stream.push(toolStart(CALL_A, 'regarde la météo à Villebidon'));
+
+    await waitFor(() => {
+      expect(bubbles(harness.store)).toEqual([['regarde la météo à Villebidon', 'running']]);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'retrying']);
+  });
+
+  it('sans outil, le premier texte visible efface les anciennes bulles', async () => {
+    const harness = setupRetry(laterReads(toolHistory));
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+
+    stream.push(start, delta('Nouveau'));
+    await waitFor(() => {
+      expect(harness.timers.pending()).toBe(2);
+    });
+    harness.timers.advance(DELTA_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Nouveau', 'streaming']);
+    expect(bubbles(harness.store)).toEqual([]);
+  });
+
+  it('arrêtée avant tout texte visible, la reprise rend les anciennes bulles', async () => {
+    const harness = setupRetry(laterReads(toolHistory));
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+    stream.push(start, toolStart(CALL_A, 'regarde la météo à Villebidon'));
+    await waitFor(() => {
+      expect(bubbles(harness.store)).toEqual([['regarde la météo à Villebidon', 'running']]);
+    });
+
+    harness.store.getState().stop();
+
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'interrupted']);
+    expect(bubbles(harness.store)).toEqual([['a regardé la date et l’heure', 'done']]);
   });
 });

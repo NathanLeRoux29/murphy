@@ -31,8 +31,9 @@ export interface StreamHandlers {
   onTitle(title: string): void;
   onError(error: { code: StreamErrorCode; message: string }): void;
   /**
-   * Tool events, optional until the chat screen renders them (plan B, task 9): a consumer that
-   * does not know them keeps working, the events are just dropped.
+   * Tool and action events, in the order of the reply. Optional: a consumer that does not know
+   * them keeps working, the events are just dropped. The message store keeps them as the
+   * activity of the reply (`state/messages.ts`).
    */
   onToolStart?(event: { toolCallId: string; label: string }): void;
   onToolResult?(event: { toolCallId: string; label: string }): void;

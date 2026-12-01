@@ -1,5 +1,7 @@
 import {
   createMessageRequestSchema,
+  type ActivityEntry,
+  type ActivityState,
   type Message,
   type MessageRole,
   type MessageStatus,
@@ -27,6 +29,38 @@ import { useConversationStore } from './conversations';
  */
 export type ChatMessageStatus = MessageStatus | 'streaming' | 'retrying' | 'unsent';
 
+/**
+ * A tool bubble: `running` until its result, then `done` with the label in the past tense, or
+ * `cancelled` when the reply ended before the result. The label is the server's French text,
+ * without « Murphy » (« regarde la météo à Villebidon »).
+ */
+export interface ToolActivity {
+  kind: 'tool';
+  /** Unique in its message: the tool call id during a reply, its position once read again. */
+  key: string;
+  label: string;
+  state: ActivityState;
+}
+
+/**
+ * What became of an action proposed during the reply: `pending` until `action-decided`, then
+ * `approved` or `refused`; `cancelled` when the reply ended before the decision.
+ */
+export type ActionDecision = 'pending' | 'approved' | 'refused' | 'cancelled';
+
+/** An action Murphy asks to confirm (the confirmation card, plan B, task 10). */
+export interface ActionActivity {
+  kind: 'action';
+  /** The action id, which the decision is sent for. */
+  key: string;
+  title: string;
+  detail: string;
+  decision: ActionDecision;
+}
+
+/** One step of what Murphy did during a reply, in order. */
+export type ActivityItem = ToolActivity | ActionActivity;
+
 export interface ChatMessage {
   /** Stable list key: the server id for loaded messages, a local key for the ones sent here. */
   key: string;
@@ -35,6 +69,8 @@ export interface ChatMessage {
   role: MessageRole;
   content: string;
   status: ChatMessageStatus;
+  /** What Murphy did during this reply, in order. Absent when he did nothing but write. */
+  activity?: readonly ActivityItem[] | undefined;
 }
 
 interface MessagesState {
@@ -131,6 +167,26 @@ export const DELTA_FLUSH_MS = 50;
 /** Like the server, a reply counts as written from its first visible character on. */
 const VISIBLE = /\S/;
 
+/** Whether an entry of the saved activity is a tool bubble: the other kinds carry a `kind`. */
+function isToolEntry(entry: unknown): entry is ActivityEntry {
+  return typeof entry === 'object' && entry !== null && !('kind' in entry);
+}
+
+/**
+ * The tool bubbles of a saved message, in order. Entries of another kind (an action, or a kind
+ * this version does not know) are left out. `undefined` when no bubble is left.
+ */
+export function activityFromServer(
+  activity: Message['activity'],
+): readonly ActivityItem[] | undefined {
+  const items = (activity ?? []).flatMap((entry: unknown, index): ToolActivity[] =>
+    isToolEntry(entry)
+      ? [{ kind: 'tool', key: `tool-${String(index)}`, label: entry.label, state: entry.state }]
+      : [],
+  );
+  return items.length === 0 ? undefined : items;
+}
+
 function fromServer(message: Message): ChatMessage {
   return {
     key: message.id,
@@ -138,7 +194,15 @@ function fromServer(message: Message): ChatMessage {
     role: message.role,
     content: message.content,
     status: message.status,
+    activity: activityFromServer(message.activity),
   };
+}
+
+/** At the end of a reply, a tool without result and an action without decision are cancelled. */
+function settle(item: ActivityItem): ActivityItem {
+  if (item.kind === 'tool')
+    return item.state === 'running' ? { ...item, state: 'cancelled' } : item;
+  return item.decision === 'pending' ? { ...item, decision: 'cancelled' } : item;
 }
 
 /** A message sent here whose request failed `offline`: the server may hold it or not. */
@@ -351,8 +415,38 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       /** Every delta so far: it replaces the text of the bubble once it holds a visible one. */
       let received = '';
       let flushTimer: unknown = null;
+      /** What Murphy did during this reply, in order. */
+      let activity: ActivityItem[] = [];
+      /** The activity of the reply a retry generates again: it comes back if the retry ends early. */
+      const previousActivity = get().messages[replyKey]?.activity;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
+
+      /**
+       * Shows the activity of this reply. A retry keeps the old one until the new reply does
+       * something: a tool, an action, or its first visible text.
+       */
+      function showActivity(): void {
+        if (previousStatus !== null && !visible() && activity.length === 0) return;
+        patch(replyKey, { activity: activity.length === 0 ? undefined : activity });
+      }
+
+      /**
+       * The reply is over: no event closes a tool or an action it did not finish, and the server
+       * saves them cancelled.
+       */
+      function settleActivity(): void {
+        if (activity.length === 0) return;
+        activity = activity.map(settle);
+        showActivity();
+      }
+
+      /** Adds `item`, or replaces the item with the same key, in place. */
+      function record(item: ActivityItem): void {
+        const index = activity.findIndex((other) => other.key === item.key);
+        activity = index === -1 ? [...activity, item] : activity.with(index, item);
+        showActivity();
+      }
 
       function flush(): void {
         deps.timers.clearTimeout(flushTimer);
@@ -360,9 +454,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         if (!visible()) return;
         const reply = get().messages[replyKey];
         // A retry: its first visible text replaces the old one, and the reply is streaming.
-        if (reply?.status === 'retrying')
+        if (reply?.status === 'retrying') {
           patch(replyKey, { content: received, status: 'streaming' });
-        else if (reply?.content !== received) patch(replyKey, { content: received });
+          showActivity();
+        } else if (reply?.content !== received) patch(replyKey, { content: received });
       }
 
       /** The reply is over for the user: the send button comes back. */
@@ -388,6 +483,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         },
         onDone() {
           flush();
+          settleActivity();
           patch(replyKey, { status: 'complete' });
           release();
           if (staleRead) {
@@ -397,6 +493,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         },
         onTitle(title) {
           deps.onTitle?.(conversationId, title);
+        },
+        onToolStart({ toolCallId, label }) {
+          record({ kind: 'tool', key: toolCallId, label, state: 'running' });
+        },
+        onToolResult({ toolCallId, label }) {
+          record({ kind: 'tool', key: toolCallId, label, state: 'done' });
+        },
+        onActionProposed({ actionId, title, detail }) {
+          record({ kind: 'action', key: actionId, title, detail, decision: 'pending' });
+        },
+        onActionDecided({ actionId, approved }) {
+          const proposed = activity.find((item) => item.kind === 'action' && item.key === actionId);
+          if (proposed?.kind !== 'action') return;
+          record({ ...proposed, decision: approved ? 'approved' : 'refused' });
         },
         onError({ code, message }) {
           errorCode = code;
@@ -413,10 +523,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           }
           flush();
           release();
+          settleActivity();
           if (reason === 'done' || failed) return;
           if (previousStatus !== null && !visible()) {
             // A retry with no visible text yet: the server kept the reply as it was.
-            patch(replyKey, { status: previousStatus });
+            patch(replyKey, { status: previousStatus, activity: previousActivity });
           } else if (reason === 'stopped' && !started) {
             remove(replyKey);
           } else {
