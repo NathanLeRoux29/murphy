@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import {
   MAX_MESSAGE_LENGTH,
+  actionStateSchema,
   activityStateSchema,
+  decideActionRequestSchema,
   messageActivitySchema,
   MAX_TITLE_LENGTH,
   apiErrorCodeSchema,
@@ -129,6 +131,66 @@ describe('message activity', () => {
     expect(() => messageSchema.parse({ ...message, activity: [{ label: 'a' }] })).toThrow(ZodError);
     expect(() => messageSchema.parse({ ...message, activity: null })).toThrow(ZodError);
   });
+
+  describe('a proposed action', () => {
+    const action = {
+      kind: 'action',
+      actionId: ID,
+      title: 'Noter un rendez-vous',
+      detail: 'Mardi à 10 h, à Villefictive',
+      state: 'pending',
+    } as const;
+
+    it('sits among the tool bubbles, in order', () => {
+      const mixed = [activity[0], action, activity[1]];
+      expect(messageSchema.parse({ ...message, activity: mixed })).toEqual({
+        ...message,
+        activity: mixed,
+      });
+    });
+
+    it('pins the states of an action card', () => {
+      expect(actionStateSchema.options).toEqual(['pending', 'approved', 'refused', 'cancelled']);
+      for (const state of actionStateSchema.options) {
+        expect(messageActivitySchema.parse([{ ...action, state }])).toEqual([{ ...action, state }]);
+      }
+      expect(() => messageActivitySchema.parse([{ ...action, state: 'done' }])).toThrow(ZodError);
+    });
+
+    it('bounds the title and the detail like the action events, and needs a UUID', () => {
+      expect(messageActivitySchema.parse([{ ...action, title: '  Noter  ' }])).toEqual([
+        { ...action, title: 'Noter' },
+      ]);
+      for (const field of ['title', 'detail'] as const) {
+        expect(() => messageActivitySchema.parse([{ ...action, [field]: ' ' }])).toThrow(ZodError);
+        expect(() =>
+          messageActivitySchema.parse([{ ...action, [field]: 'a'.repeat(201) }]),
+        ).toThrow(ZodError);
+      }
+      expect(() => messageActivitySchema.parse([{ ...action, actionId: 'nope' }])).toThrow(
+        ZodError,
+      );
+    });
+
+    it('needs its kind: without it, it is no valid entry', () => {
+      const withoutKind: Partial<typeof action> = { ...action };
+      delete withoutKind.kind;
+      expect(() => messageActivitySchema.parse([withoutKind])).toThrow(ZodError);
+    });
+  });
+});
+
+describe('decideActionRequestSchema', () => {
+  it.each([true, false])('accepts approved: %s', (approved) => {
+    expect(decideActionRequestSchema.parse({ approved })).toEqual({ approved });
+  });
+
+  it.each([{}, { approved: 'true' }, { approved: 1 }, { approved: null }, null, 'oui'])(
+    'refuses %j',
+    (body) => {
+      expect(() => decideActionRequestSchema.parse(body)).toThrow(ZodError);
+    },
+  );
 });
 
 describe.each([
