@@ -1,3 +1,5 @@
+import { getEventListeners } from 'node:events';
+import { asSchema, zodSchema } from 'ai';
 import { object, string } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -55,21 +57,24 @@ describe('toSdkTools', () => {
     );
   });
 
-  it('converts each definition to an SDK tool with its name and description', () => {
+  it('converts each definition to an SDK tool with its name, description and JSON schema', async () => {
     const weather = weatherTool(vi.fn());
     const tools = toSdkTools([weather], CONTEXT);
     expect(Object.keys(tools)).toEqual(['weather']);
     expect(tools['weather']?.description).toBe(weather.description);
-    // The schema is passed as is: the SDK converts it for the model.
-    expect(tools['weather']?.inputSchema).toBe(weather.parameters);
+    // The model gets the SDK's conversion of the zod schema, but the SDK does not validate with
+    // it: the wrapper validates what the model sent, once.
+    const schema = asSchema(tools['weather']?.inputSchema);
+    expect(await schema.jsonSchema).toEqual(await zodSchema(weather.parameters).jsonSchema);
+    expect(schema.validate).toBeUndefined();
   });
 
   it('runs the definition through the parsed arguments', async () => {
     const execute = vi.fn().mockResolvedValue({ ok: true, value: { summary: 'Soleil' } });
     const tools = toSdkTools([weatherTool(execute)], CONTEXT);
-    const result: unknown = await tools['weather']?.execute?.({ city: 'Lyon' }, NO_OPTIONS);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
     expect(result).toEqual({ ok: true, value: { summary: 'Soleil' } });
-    expect(execute).toHaveBeenCalledWith({ city: 'Lyon' }, CONTEXT);
+    expect(execute).toHaveBeenCalledWith({ city: 'Villebidon' }, CONTEXT);
   });
 
   it('refuses to run a tool with arguments the schema rejects, and reports it as a tool error', async () => {
@@ -91,7 +96,69 @@ describe('toSdkTools', () => {
   it('passes a failed tool result through unchanged', async () => {
     const execute = vi.fn().mockResolvedValue({ ok: false, error: 'Service indisponible.' });
     const tools = toSdkTools([weatherTool(execute)], CONTEXT);
-    const result: unknown = await tools['weather']?.execute?.({ city: 'Lyon' }, NO_OPTIONS);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
     expect(result).toEqual({ ok: false, error: 'Service indisponible.' });
+  });
+
+  it('never runs a write tool, which waits for the confirmation, and reports it to the model', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: 'done' });
+    const wipe = {
+      ...weatherTool(execute),
+      kind: 'write' as const,
+      proposal: () => ({ title: 'Effacer', detail: 'Tout effacer' }),
+    };
+    const tools = toSdkTools([wipe], CONTEXT);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Confirmation required' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('reports a tool that throws as a failure, without its message', async () => {
+    const execute = vi.fn().mockRejectedValue(new Error('secret du propriétaire'));
+    const tools = toSdkTools([weatherTool(execute)], CONTEXT);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Tool failed' });
+  });
+
+  it('does not run a tool once the reply is aborted', async () => {
+    const execute = vi.fn();
+    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: AbortSignal.abort() });
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Interrupted' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('stops waiting for a tool that ignores the abort of the reply', async () => {
+    const controller = new AbortController();
+    const execute = vi.fn(() => new Promise<never>(() => undefined));
+    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal });
+    const pending: unknown = tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    await vi.waitFor(() => {
+      expect(execute).toHaveBeenCalled();
+    });
+    controller.abort();
+    await expect(pending).resolves.toEqual({ ok: false, error: 'Interrupted' });
+  });
+
+  it('reports a schema that throws while validating as a failure, without its message', async () => {
+    const execute = vi.fn();
+    const fragile = {
+      ...weatherTool(execute),
+      parameters: object({ city: string() }).refine(() => {
+        throw new Error('secret du propriétaire');
+      }),
+    };
+    const tools = toSdkTools([fragile], CONTEXT);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Tool failed' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('leaves no listener on the signal of the reply once the tool is done', async () => {
+    const controller = new AbortController();
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: 'Soleil' });
+    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal });
+    await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
   });
 });
