@@ -8,7 +8,8 @@ import { createOpenMeteoService, MAX_RESPONSE_BYTES, WEATHER_TIMEOUT_MS } from '
 
 /**
  * An answer of the fake service: a JSON body, a raw body, a body in chunks without a declared
- * length, a declared length whose body never ends, a redirect, or nothing at all.
+ * length, a declared length whose body never ends, a redirect, another answer once a promise
+ * settles, or nothing at all.
  */
 type Answer =
   | { status?: number; json: unknown }
@@ -16,6 +17,7 @@ type Answer =
   | { chunks: string[]; endless?: true }
   | { declaredLength: number; start: string }
   | { redirect: string }
+  | { after: Promise<void>; then: Answer }
   | 'hang';
 
 interface FakeWeather {
@@ -41,33 +43,14 @@ async function startFakeWeather(): Promise<FakeWeather> {
     res.on('close', () => {
       request.closed = !res.writableFinished;
     });
-    const answer =
+    respond(
+      res,
       url.pathname === '/geo/search'
         ? fake.answers.geocoding
         : url.pathname === '/meteo/forecast'
           ? fake.answers.forecast
-          : { status: 404, raw: 'not found' };
-    if (answer === 'hang') return;
-    if ('redirect' in answer) {
-      res.writeHead(302, { location: answer.redirect }).end();
-    } else if ('chunks' in answer) {
-      // Written before the head is sent: no content-length, the body goes chunked.
-      res.writeHead(200, { 'content-type': 'application/json' });
-      for (const chunk of answer.chunks) res.write(chunk);
-      if (answer.endless !== true) res.end();
-    } else if ('declaredLength' in answer) {
-      res.writeHead(200, {
-        'content-type': 'application/json',
-        'content-length': String(answer.declaredLength),
-      });
-      res.write(answer.start);
-    } else if ('json' in answer) {
-      res
-        .writeHead(answer.status ?? 200, { 'content-type': 'application/json' })
-        .end(JSON.stringify(answer.json));
-    } else {
-      res.writeHead(answer.status ?? 200, { 'content-type': 'application/json' }).end(answer.raw);
-    }
+          : { status: 404, raw: 'not found' },
+    );
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   fake.url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
@@ -79,6 +62,36 @@ async function startFakeWeather(): Promise<FakeWeather> {
       });
     });
   return fake;
+}
+
+function respond(res: ServerResponse, answer: Answer): void {
+  if (answer === 'hang') return;
+  if ('after' in answer) {
+    void answer.after.then(() => {
+      respond(res, answer.then);
+    });
+    return;
+  }
+  if ('redirect' in answer) {
+    res.writeHead(302, { location: answer.redirect }).end();
+  } else if ('chunks' in answer) {
+    // Written before the head is sent: no content-length, the body goes chunked.
+    res.writeHead(200, { 'content-type': 'application/json' });
+    for (const chunk of answer.chunks) res.write(chunk);
+    if (answer.endless !== true) res.end();
+  } else if ('declaredLength' in answer) {
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      'content-length': String(answer.declaredLength),
+    });
+    res.write(answer.start);
+  } else if ('json' in answer) {
+    res
+      .writeHead(answer.status ?? 200, { 'content-type': 'application/json' })
+      .end(JSON.stringify(answer.json));
+  } else {
+    res.writeHead(answer.status ?? 200, { 'content-type': 'application/json' }).end(answer.raw);
+  }
 }
 
 const PLACE = {
@@ -333,6 +346,31 @@ describe('createOpenMeteoService', () => {
       ACCESS_TOKEN: 'a'.repeat(16),
     }).llm;
     expect(WEATHER_TIMEOUT_MS * 2).toBeLessThanOrEqual(idleTimeoutMs);
+  });
+
+  it('keeps one budget for both requests, not a fresh one per request', async () => {
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.answers.geocoding = { after: released, then: { json: { results: [PLACE] } } };
+    fake.answers.forecast = 'hang';
+    const timers = manualTimers();
+    const pending = service({ timers }).fetchWeather('Villefictive', SIGNAL);
+    await vi.waitFor(() => {
+      expect(fake.requests).toHaveLength(1);
+    });
+    // The geocoding takes nearly the whole budget, the forecast gets what is left: 1 ms.
+    timers.advance(WEATHER_TIMEOUT_MS - 1);
+    release();
+    await vi.waitFor(() => {
+      expect(fake.requests).toHaveLength(2);
+    });
+    timers.advance(1);
+    await expect(pending).rejects.toThrow();
+    await vi.waitFor(() => {
+      expect(fake.requests[1]?.closed).toBe(true);
+    });
   });
 
   it('clears its timer, whatever the outcome', async () => {
