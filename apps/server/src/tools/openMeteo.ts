@@ -7,6 +7,9 @@ import type { WeatherReport, WeatherService } from './weather.js';
 /** How long a lookup may take, both requests together. */
 export const WEATHER_TIMEOUT_MS = 10_000;
 
+/** The largest response read from the service: its answers fit in a few hundred bytes. */
+export const MAX_RESPONSE_BYTES = 64 * 1024;
+
 const CURRENT_FIELDS = [
   'temperature_2m',
   'apparent_temperature',
@@ -85,7 +88,31 @@ async function getJson<T>(url: URL, schema: ZodType<T>, signal: AbortSignal): Pr
     await response.body?.cancel();
     throw new Error(`Weather service answered ${String(response.status)}`);
   }
-  return schema.parse(await response.json());
+  return schema.parse(await readJson(response));
+}
+
+/** The body as JSON, refused past `MAX_RESPONSE_BYTES`: declared or not, it is never all read. */
+async function readJson(response: Response): Promise<unknown> {
+  if (Number(response.headers.get('content-length')) > MAX_RESPONSE_BYTES) {
+    await response.body?.cancel();
+    throw new Error('Weather response too large');
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (response.body !== null) {
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        await reader.cancel();
+        throw new Error('Weather response too large');
+      }
+      chunks.push(value);
+    }
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 function withQuery(base: string, path: string, query: Record<string, string>): URL {

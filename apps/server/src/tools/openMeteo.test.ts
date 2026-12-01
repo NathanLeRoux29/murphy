@@ -4,12 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { manualTimers } from '../../test/timers.js';
 import { loadConfig } from '../config.js';
-import { createOpenMeteoService, WEATHER_TIMEOUT_MS } from './openMeteo.js';
+import { createOpenMeteoService, MAX_RESPONSE_BYTES, WEATHER_TIMEOUT_MS } from './openMeteo.js';
 
-/** An answer of the fake service: a JSON body, a raw body, a redirect, or nothing at all. */
+/**
+ * An answer of the fake service: a JSON body, a raw body, a body in chunks without a declared
+ * length, a declared length whose body never ends, a redirect, or nothing at all.
+ */
 type Answer =
   | { status?: number; json: unknown }
   | { status?: number; raw: string }
+  | { chunks: string[]; endless?: true }
+  | { declaredLength: number; start: string }
   | { redirect: string }
   | 'hang';
 
@@ -45,6 +50,17 @@ async function startFakeWeather(): Promise<FakeWeather> {
     if (answer === 'hang') return;
     if ('redirect' in answer) {
       res.writeHead(302, { location: answer.redirect }).end();
+    } else if ('chunks' in answer) {
+      // Written before the head is sent: no content-length, the body goes chunked.
+      res.writeHead(200, { 'content-type': 'application/json' });
+      for (const chunk of answer.chunks) res.write(chunk);
+      if (answer.endless !== true) res.end();
+    } else if ('declaredLength' in answer) {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'content-length': String(answer.declaredLength),
+      });
+      res.write(answer.start);
     } else if ('json' in answer) {
       res
         .writeHead(answer.status ?? 200, { 'content-type': 'application/json' })
@@ -177,6 +193,7 @@ describe('createOpenMeteoService', () => {
     ['a geocoding HTTP 500', 'geocoding', { status: 500, json: { results: [PLACE] } }],
     ['a forecast HTTP 503', 'forecast', { status: 503, json: FORECAST }],
     ['a geocoding body that is not JSON', 'geocoding', { raw: '<html>' }],
+    ['a geocoding answer without body', 'geocoding', { status: 204, raw: '' }],
     ['a forecast body that is not JSON', 'forecast', { raw: '{"current":' }],
     ['a place without coordinates', 'geocoding', { json: { results: [{ name: 'Villefictive' }] } }],
     ['a latitude above 90', 'geocoding', { json: { results: [{ ...PLACE, latitude: 91 }] } }],
@@ -235,6 +252,40 @@ describe('createOpenMeteoService', () => {
     });
     expect(fake.requests[3]?.url.searchParams.get('latitude')).toBe('90');
     expect(fake.requests[3]?.url.searchParams.get('longitude')).toBe('-180');
+  });
+
+  /** A valid geocoding body of exactly `bytes` bytes, padded with spaces before the end. */
+  function geocodingOfSize(bytes: number): string {
+    const json = JSON.stringify({ results: [PLACE] });
+    return `${json.slice(0, -1)}${' '.repeat(bytes - Buffer.byteLength(json))}}`;
+  }
+
+  it('reads a response of exactly the size limit', async () => {
+    const body = geocodingOfSize(MAX_RESPONSE_BYTES);
+    expect(Buffer.byteLength(body)).toBe(MAX_RESPONSE_BYTES);
+    fake.answers.geocoding = { chunks: [body.slice(0, 1000), body.slice(1000)] };
+    expect(await service().fetchWeather('Villefictive', SIGNAL)).toMatchObject({
+      place: 'Villefictive',
+    });
+  });
+
+  it('rejects a response that grows past the size limit, without a declared length', async () => {
+    const body = geocodingOfSize(MAX_RESPONSE_BYTES + 1);
+    // The body never ends: only the client giving up closes the request.
+    fake.answers.geocoding = { chunks: [body.slice(0, 1000), body.slice(1000)], endless: true };
+    await expect(service().fetchWeather('Villefictive', SIGNAL)).rejects.toThrow();
+    expect(fake.requests).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(fake.requests[0]?.closed).toBe(true);
+    });
+  });
+
+  it('rejects at once a response declared larger than the limit, without reading it', async () => {
+    fake.answers.geocoding = { declaredLength: MAX_RESPONSE_BYTES + 1, start: '{' };
+    await expect(service().fetchWeather('Villefictive', SIGNAL)).rejects.toThrow();
+    await vi.waitFor(() => {
+      expect(fake.requests[0]?.closed).toBe(true);
+    });
   });
 
   it('never follows a redirect', async () => {
