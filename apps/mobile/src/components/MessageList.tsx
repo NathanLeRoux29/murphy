@@ -48,6 +48,7 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
     <AssistantMessage
       content={message.content}
       status={message.status}
+      activity={message.activity}
       onCopy={onCopy}
       onRetry={retryable ? retry : undefined}
     />

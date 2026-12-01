@@ -1126,6 +1126,67 @@ describe('humeurs et réponses interrompues', () => {
   });
 });
 
+describe('bulles des outils', () => {
+  const CALL_ID = '5d0f2c3a-1b4e-4f6a-8c7d-9e0f1a2b3c4d';
+
+  it('pendant l’outil, une bulle dit ce que fait Murphy, qui travaille ; au résultat, elle passe au passé', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+    const stream = await send(server, 'Quel temps fait-il ?');
+
+    stream.push(start, {
+      type: 'tool-start',
+      toolCallId: CALL_ID,
+      label: 'regarde la météo à Villebidon',
+    });
+
+    expect(await screen.findByText('Murphy regarde la météo à Villebidon…')).toBeOnTheScreen();
+    expect(screen.getByTestId('murphy-travaille', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+
+    stream.push({
+      type: 'tool-result',
+      toolCallId: CALL_ID,
+      label: 'a regardé la météo à Villebidon',
+    });
+
+    expect(await screen.findByText('Murphy a regardé la météo à Villebidon')).toBeOnTheScreen();
+    expect(screen.queryByText('Murphy regarde la météo à Villebidon…')).toBeNull();
+    expect(screen.queryByTestId('murphy-travaille', { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+
+    stream.push(delta('Il fait beau.'), done);
+    expect(await screen.findByText('Il fait beau.')).toBeOnTheScreen();
+    expect(screen.getByText('Murphy a regardé la météo à Villebidon')).toBeOnTheScreen();
+  });
+
+  it('relit les bulles d’une conversation rouverte', async () => {
+    const withTools = [
+      message('user', 'Quel temps fait-il ?'),
+      {
+        ...message('assistant', 'Il fait beau à Villebidon.'),
+        activity: [
+          { label: 'a regardé la météo à Villebidon', state: 'done' as const },
+          { label: 'regarde la date et l’heure', state: 'cancelled' as const },
+        ],
+      },
+    ];
+    startServer((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: withTools })
+        : undefined,
+    );
+
+    await openChat();
+
+    expect(await screen.findByText('Il fait beau à Villebidon.')).toBeOnTheScreen();
+    expect(screen.getByText('Murphy a regardé la météo à Villebidon')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy regarde la date et l’heure, annulé')).toBeOnTheScreen();
+    expect(screen.queryByTestId('murphy-travaille', { includeHiddenElements: true })).toBeNull();
+  });
+});
+
 describe('bouton « tout en bas »', () => {
   it('ne passe pas d’une conversation à l’autre sur le même écran', async () => {
     startServer();

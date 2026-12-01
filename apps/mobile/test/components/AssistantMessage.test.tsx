@@ -2,7 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react-native
 import { Linking, StyleSheet, type TextStyle } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
-import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
+import type { ActivityItem, ToolActivity } from '../../src/state/messages';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii } from '../../src/theme';
 
 const openURL = jest.spyOn(Linking, 'openURL');
 
@@ -15,7 +16,7 @@ function renderedTree(): string {
   return JSON.stringify(screen.toJSON());
 }
 
-type Mood = 'content' | 'reflechit' | 'oups';
+type Mood = 'content' | 'reflechit' | 'oups' | 'travaille';
 
 /** The mascot in this mood. It is hidden from screen readers: the cell speaks for it. */
 function mascot(mood: Mood) {
@@ -34,7 +35,7 @@ function expectSilentMascot(): void {
   expect(screen.queryByRole('image', { includeHiddenElements: true })).toBeNull();
   const cell = screen.getByTestId('assistant-message');
   const moodLabels = screen.queryAllByLabelText(
-    /^Murphy (est content|réfléchit|a eu un souci|fait dodo)$/,
+    /^Murphy (est content|réfléchit|a eu un souci|fait dodo|travaille)$/,
     { includeHiddenElements: true },
   );
   expect(moodLabels.filter((element) => element !== cell)).toEqual([]);
@@ -423,5 +424,163 @@ describe('« Réessayer » sous une réponse', () => {
 
     expect(screen.queryByRole('button', { name: 'Réessayer la réponse' })).toBeNull();
     expect(screen.queryByText('Réessayer')).toBeNull();
+  });
+});
+
+function tool(key: string, label: string, state: ToolActivity['state']): ToolActivity {
+  return { kind: 'tool', key, label, state };
+}
+
+const WEATHER_RUNNING = tool('a', 'regarde la météo à Villebidon', 'running');
+const WEATHER_DONE = tool('a', 'a regardé la météo à Villebidon', 'done');
+const WEATHER_CANCELLED = tool('a', 'regarde la météo à Villebidon', 'cancelled');
+
+async function renderWithActivity(
+  content: string,
+  status: Parameters<typeof AssistantMessage>[0]['status'],
+  activity: readonly ActivityItem[],
+) {
+  await render(
+    <AssistantMessage content={content} status={status} activity={activity} onCopy={jest.fn()} />,
+  );
+}
+
+describe('bulles des outils dans une réponse', () => {
+  it('pendant l’outil, dit ce que fait Murphy, dans la réponse, et Murphy travaille', async () => {
+    await renderWithActivity('', 'streaming', [WEATHER_RUNNING]);
+
+    const cell = screen.getByTestId('assistant-message');
+    const bubble = within(cell).getByTestId('tool-bubble');
+    expect(within(bubble).getByText('Murphy regarde la météo à Villebidon…')).toBeOnTheScreen();
+    expect(bubble.props).toMatchObject({
+      accessibilityLabel: 'Murphy regarde la météo à Villebidon, en cours',
+    });
+    // Un indicateur discret montre que l'outil tourne, pour l'œil seulement.
+    expect(
+      within(bubble).getByTestId('tool-running', { includeHiddenElements: true }),
+    ).toBeTruthy();
+    expect(mascot('travaille')).toBeOnTheScreen();
+    expect(queryMascot('reflechit')).toBeNull();
+    expectSilentMascot();
+    // La bulle dit déjà l'attente : ni « Murphy réfléchit » sur la cellule, ni points.
+    expect(cell.props['accessibilityLabel']).toBeUndefined();
+    expect(screen.queryByText('…', { includeHiddenElements: true })).toBeNull();
+  });
+
+  it('au résultat, la bulle prend le libellé au passé, sans indicateur', async () => {
+    await renderWithActivity('', 'streaming', [WEATHER_DONE]);
+
+    const bubble = screen.getByTestId('tool-bubble');
+    expect(within(bubble).getByText('Murphy a regardé la météo à Villebidon')).toBeOnTheScreen();
+    expect(bubble.props).toMatchObject({
+      accessibilityLabel: 'Murphy a regardé la météo à Villebidon',
+    });
+    expect(screen.queryByTestId('tool-running', { includeHiddenElements: true })).toBeNull();
+    // Plus aucun outil ne tourne : Murphy réfléchit de nouveau, en attendant son texte.
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy réfléchit')).toBe(screen.getByTestId('assistant-message'));
+  });
+
+  it('une bulle annulée le dit, discrètement', async () => {
+    await renderWithActivity('Il fait', 'interrupted', [WEATHER_CANCELLED]);
+
+    const bubble = screen.getByTestId('tool-bubble');
+    expect(within(bubble).getByText('Murphy regarde la météo à Villebidon')).toBeOnTheScreen();
+    expect(within(bubble).getByText('annulé')).toBeOnTheScreen();
+    expect(bubble.props).toMatchObject({
+      accessibilityLabel: 'Murphy regarde la météo à Villebidon, annulé',
+    });
+    expect(screen.queryByText(/…$/)).toBeNull();
+    expect(mascot('content')).toBeOnTheScreen();
+  });
+
+  it('montre chaque bulle dans l’ordre, avant le texte de la réponse', async () => {
+    await renderWithActivity('Il fait beau.', 'complete', [
+      tool('a', 'a regardé la date et l’heure', 'done'),
+      tool('b', 'a regardé la météo à Villebidon', 'done'),
+    ]);
+
+    const texts = screen
+      .getAllByTestId('tool-bubble')
+      .map((bubble) => bubble.props['accessibilityLabel'] as string);
+    expect(texts).toEqual([
+      'Murphy a regardé la date et l’heure',
+      'Murphy a regardé la météo à Villebidon',
+    ]);
+    const tree = renderedTree();
+    expect(tree.indexOf('Murphy a regardé la météo à Villebidon')).toBeLessThan(
+      tree.indexOf('Il fait beau.'),
+    );
+    expect(mascot('content')).toBeOnTheScreen();
+  });
+
+  it('pendant un outil, Murphy travaille même après du texte, sauf en erreur', async () => {
+    await renderWithActivity('Je regarde.', 'streaming', [WEATHER_RUNNING]);
+    expect(mascot('travaille')).toBeOnTheScreen();
+
+    await screen.rerender(
+      <AssistantMessage
+        content="Je regarde."
+        status="error"
+        activity={[WEATHER_CANCELLED]}
+        onCopy={jest.fn()}
+      />,
+    );
+    expect(mascot('oups')).toBeOnTheScreen();
+  });
+
+  it('pendant une reprise, un outil en cours fait travailler Murphy, sans « réfléchit »', async () => {
+    await renderWithActivity('Ancien texte', 'retrying', [WEATHER_RUNNING]);
+
+    expect(mascot('travaille')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+    expect(screen.queryByText('…', { includeHiddenElements: true })).toBeNull();
+  });
+
+  it('n’affiche pas les actions proposées : c’est la carte de confirmation', async () => {
+    await renderWithActivity('', 'streaming', [
+      {
+        kind: 'action',
+        key: 'b',
+        title: 'Ajouter un rendez-vous',
+        detail: 'Mardi à 10 h',
+        decision: 'pending',
+      },
+    ]);
+
+    expect(screen.queryByTestId('tool-bubble')).toBeNull();
+    expect(screen.queryByText('Ajouter un rendez-vous')).toBeNull();
+    expect(mascot('reflechit')).toBeOnTheScreen();
+  });
+
+  it('reconstruit la vue native quand l’attente devient un outil, sans garder « Murphy réfléchit »', async () => {
+    await render(<AssistantMessage key="a" content="" status="streaming" onCopy={jest.fn()} />);
+    const cell = screen.getByTestId('assistant-message');
+
+    await screen.rerender(
+      <AssistantMessage
+        key="a"
+        content=""
+        status="streaming"
+        activity={[WEATHER_RUNNING]}
+        onCopy={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('assistant-message')).not.toBe(cell);
+  });
+
+  it('dessine la bulle avec les jetons du thème, en petit', async () => {
+    await renderWithActivity('', 'streaming', [WEATHER_DONE]);
+
+    expect(screen.getByTestId('tool-bubble')).toHaveStyle({
+      borderRadius: radii.bubble,
+      alignSelf: 'flex-start',
+    });
+    expect(textStyle('Murphy a regardé la météo à Villebidon')).toMatchObject({
+      color: colors.textSecondary,
+      fontFamily: fontFamily.regular,
+      fontSize: fontSize.caption,
+    });
   });
 });

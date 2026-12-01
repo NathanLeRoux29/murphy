@@ -107,6 +107,39 @@ describe('liste des messages', () => {
   });
 });
 
+describe('bulles des outils dans la liste', () => {
+  it('montre la bulle d’un outil en cours, puis son libellé au passé quand le store change', async () => {
+    showMessages(chat('u1', 'user', 'Quel temps ?'), {
+      ...chat('a1', 'assistant', '', 'streaming'),
+      activity: [
+        { kind: 'tool', key: 't1', label: 'regarde la météo à Villebidon', state: 'running' },
+      ],
+    });
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Murphy regarde la météo à Villebidon…')).toBeOnTheScreen();
+    expect(screen.getByTestId('murphy-travaille', { includeHiddenElements: true })).toBeTruthy();
+
+    await act(() => {
+      useMessageStore.setState((state) => ({
+        messages: {
+          ...state.messages,
+          a1: {
+            ...chat('a1', 'assistant', 'Il fait beau.', 'streaming'),
+            activity: [
+              { kind: 'tool', key: 't1', label: 'a regardé la météo à Villebidon', state: 'done' },
+            ],
+          },
+        },
+      }));
+    });
+
+    expect(await screen.findByText('Murphy a regardé la météo à Villebidon')).toBeOnTheScreen();
+    expect(screen.queryByText('Murphy regarde la météo à Villebidon…')).toBeNull();
+    expect(screen.getByTestId('murphy-content', { includeHiddenElements: true })).toBeTruthy();
+  });
+});
+
 describe('« Réessayer » sous la dernière réponse', () => {
   it.each(['error', 'interrupted'] as const)(
     'la dernière réponse %s propose « Réessayer », qui appelle la reprise, pas un envoi',

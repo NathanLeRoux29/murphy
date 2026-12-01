@@ -2,14 +2,17 @@ import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
-import type { ChatMessageStatus } from '../state/messages';
+import type { ActivityItem, ChatMessageStatus, ToolActivity } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
+import { ToolBubble } from './ToolBubble';
 
 export interface AssistantMessageProps {
   content: string;
   status: ChatMessageStatus;
+  /** What Murphy did during the reply: its tool calls show as bubbles above the text. */
+  activity?: readonly ActivityItem[] | undefined;
   /** Called with the raw text on a long press. */
   onCopy: (content: string) => void;
   /** Given for the reply the server can generate again: « Réessayer » shows under it. */
@@ -32,13 +35,21 @@ function isWaiting(content: string, status: ChatMessageStatus): boolean {
 }
 
 /**
- * Murphy thinks until the first text of the reply, then is happy; a reply in error (the model
- * failed or timed out) makes him `oups`.
+ * Murphy works while a tool runs, thinks until the first text of the reply, then is happy; a
+ * reply in error (the model failed or timed out) makes him `oups`.
  */
-function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
+function moodOf(content: string, status: ChatMessageStatus, working: boolean): MurphyMood {
   if (status === 'error') return 'oups';
+  if (working) return 'travaille';
   return isWaiting(content, status) ? 'reflechit' : 'content';
 }
+
+function isTool(item: ActivityItem): item is ToolActivity {
+  return item.kind === 'tool';
+}
+
+/** No bubble: the same empty list for every reply without tools. */
+const NO_TOOLS: readonly ToolActivity[] = [];
 
 /**
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
@@ -47,9 +58,12 @@ function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
 export const AssistantMessage = memo(function AssistantMessage({
   content,
   status,
+  activity,
   onCopy,
   onRetry,
 }: AssistantMessageProps) {
+  // The actions belong to the confirmation card, not to these bubbles.
+  const tools = useMemo(() => activity?.filter(isTool) ?? NO_TOOLS, [activity]);
   // One renderer per text: see `replyMarkdown`.
   const markdown = useMemo(() => replyMarkdown(content), [content]);
   const elements = useMarkdown(markdown.text, {
@@ -59,20 +73,25 @@ export const AssistantMessage = memo(function AssistantMessage({
     colorScheme: 'dark',
   });
   const note = noteOf(content, status);
-  const mood = moodOf(content, status);
-  const waiting = isWaiting(content, status);
+  const mood = moodOf(
+    content,
+    status,
+    tools.some((tool) => tool.state === 'running'),
+  );
+  // While a tool runs, its bubble says what Murphy does: he does not just think.
+  const thinking = mood === 'reflechit';
 
   return (
     <>
       <Pressable
         // Android never drops the accessibility description of an already mounted view: when the
         // wait ends, the cell is unmounted and remounted without its label.
-        key={waiting ? 'attente' : 'reponse'}
+        key={thinking ? 'attente' : 'reponse'}
         testID="assistant-message"
         style={styles.message}
         // « Murphy » is already said: the mood is said only while Murphy thinks, when there is no
         // text yet to read.
-        {...(mood === 'reflechit' && { accessibilityLabel: MURPHY_LABELS.reflechit })}
+        {...(thinking && { accessibilityLabel: MURPHY_LABELS.reflechit })}
         accessibilityHint="Appui long pour copier le message"
         onLongPress={() => {
           if (content !== '') onCopy(content);
@@ -82,8 +101,11 @@ export const AssistantMessage = memo(function AssistantMessage({
           <Murphy mood={mood} size={AVATAR_SIZE} accessible={false} />
           <Text style={styles.name}>Murphy</Text>
         </View>
+        {tools.map((tool) => (
+          <ToolBubble key={tool.key} tool={tool} />
+        ))}
         {content !== '' && elements}
-        {waiting && (
+        {thinking && (
           // The cell already says that Murphy thinks: the dots are for the eye only.
           <Text
             accessibilityElementsHidden
