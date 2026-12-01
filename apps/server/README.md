@@ -294,7 +294,7 @@ Règles :
 - **Une carte à la fois** : les outils s'exécutent l'un après l'autre, donc le serveur n'attend jamais deux décisions en même temps dans une réponse.
 - **Inactivité** : le délai `LLM_IDLE_TIMEOUT_MS` est suspendu tant que la carte attend : le propriétaire peut prendre son temps. Au bout de **10 minutes** sans décision, l'action est considérée comme refusée : `action-decided` part avec `approved: false`, la carte est enregistrée `refused` et la réponse continue. Une décision qui arrive ensuite reçoit `409`.
 - **Réponse arrêtée pendant l'attente** (stop, suppression de la conversation, erreur, arrêt du serveur) : l'outil ne s'exécute pas, `action-decided` part avec `approved: false` si le client écoute encore (suppression, erreur ; pas après un stop, ni à l'arrêt du serveur qui coupe la connexion), et la carte est enregistrée `cancelled`. Une décision envoyée ensuite reçoit `409`.
-- **Enregistrement** : comme les bulles, la carte est écrite dans `activity` avant l'envoi de chaque événement (`pending`, puis `approved` ou `refused`). Un `GET` des messages pendant l'attente voit la carte `pending` avec son `actionId`.
+- **Enregistrement** : comme les bulles, la carte est écrite dans `activity` avant l'envoi de chaque événement (`pending`, puis `approved` ou `refused`). Un `GET` des messages pendant l'attente voit la carte `pending` avec son `actionId`. Si le serveur est arrêté brutalement pendant l'attente (processus tué, coupure de courant), la carte restée `pending` devient `cancelled` au démarrage suivant.
 
 ### Le titre automatique
 

@@ -166,6 +166,35 @@ describe('createDb', () => {
     second.close();
   });
 
+  it('cancels at startup the action cards a crash left pending, and keeps those decided', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    const first = createDb(file, { migrationsFolder, newId: makeIds() });
+    const conversation = first.conversations.create();
+    const reply = first.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: 'Je le note. ',
+      status: 'interrupted',
+    });
+    const card = (actionId: string, detail: string, state: 'pending' | 'approved') =>
+      ({ kind: 'action', actionId, title: 'Noter', detail, state }) as const;
+    // A detail may hold the very text searched for: it is escaped in the JSON, never a state.
+    const tricky = 'Noter "state":"pending"';
+    first.messages.setActivity(reply.id, [
+      card('00000000-0000-4000-8000-00000000000a', tricky, 'approved'),
+      card('00000000-0000-4000-8000-00000000000b', tricky, 'pending'),
+    ]);
+    // The server is killed while the owner decides.
+    first.close();
+
+    const second = createDb(file, { migrationsFolder, newId: makeIds() });
+    expect(second.messages.list(conversation.id)[0]?.activity).toEqual([
+      card('00000000-0000-4000-8000-00000000000a', tricky, 'approved'),
+      { ...card('00000000-0000-4000-8000-00000000000b', tricky, 'pending'), state: 'cancelled' },
+    ]);
+    second.close();
+  });
+
   it('applies migrations twice in a row without error', () => {
     const file = path.join(dir, 'murphy.sqlite');
     createDb(file, { migrationsFolder }).close();

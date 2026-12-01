@@ -59,7 +59,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     throw new MigrationsError(options.migrationsFolder);
   }
   const messages = createMessageStore(db, now, newId);
-  // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server.
+  // No reply runs yet: a tool bubble still running, or an action card still pending, was cut
+  // short by a hard stop of the server.
   messages.cancelRunningActivity();
   return {
     conversations: createConversationStore(db, now, newId),

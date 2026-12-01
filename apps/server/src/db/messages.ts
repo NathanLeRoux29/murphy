@@ -28,8 +28,9 @@ export interface MessageStore {
    */
   setActivity(id: string, activity: readonly MessageActivityEntry[]): void;
   /**
-   * Turns every `running` bubble into `cancelled`. Only at startup, when no reply can be running:
-   * a bubble still running then was left by a server stopped hard during a tool.
+   * Turns every `running` bubble and `pending` action card into `cancelled`. Only at startup, when
+   * no reply can be running: one still running or pending then was left by a server stopped hard
+   * during a tool or while the owner decided.
    */
   cancelRunningActivity(): void;
   list(conversationId: string): Message[];
@@ -68,6 +69,7 @@ function readActivity(value: string | null): MessageActivity | undefined {
 }
 
 const RUNNING = '"state":"running"';
+const PENDING = '"state":"pending"';
 const CANCELLED = '"state":"cancelled"';
 
 /** What the column holds: null for a message without any tool call. */
@@ -135,8 +137,12 @@ export function createMessageStore(
       // The column is JSON.stringify output: a quote inside a label is escaped, so this exact text
       // only ever matches a state. Entries with any other state are left as they are.
       db.update(messages)
-        .set({ activity: sql`replace(${messages.activity}, ${RUNNING}, ${CANCELLED})` })
-        .where(sql`instr(${messages.activity}, ${RUNNING}) > 0`)
+        .set({
+          activity: sql`replace(replace(${messages.activity}, ${RUNNING}, ${CANCELLED}), ${PENDING}, ${CANCELLED})`,
+        })
+        .where(
+          sql`instr(${messages.activity}, ${RUNNING}) > 0 OR instr(${messages.activity}, ${PENDING}) > 0`,
+        )
         .run();
     },
     list(conversationId) {
