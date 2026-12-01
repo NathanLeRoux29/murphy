@@ -39,7 +39,9 @@
       "indexes": {
         "conversations_updated_at_idx": {
           "name": "conversations_updated_at_idx",
-          "columns": ["updated_at"],
+          "columns": [
+            "updated_at"
+          ],
           "isUnique": false
         }
       },
@@ -104,7 +106,10 @@
       "indexes": {
         "messages_conversation_id_seq_unique": {
           "name": "messages_conversation_id_seq_unique",
-          "columns": ["conversation_id", "seq"],
+          "columns": [
+            "conversation_id",
+            "seq"
+          ],
           "isUnique": true
         }
       },
@@ -113,8 +118,12 @@
           "name": "messages_conversation_id_conversations_id_fk",
           "tableFrom": "messages",
           "tableTo": "conversations",
-          "columnsFrom": ["conversation_id"],
-          "columnsTo": ["id"],
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
