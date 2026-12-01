@@ -297,6 +297,57 @@ describe('MessageStore (file database)', () => {
   });
 
   it.each([
+    [
+      'setActivity',
+      (db: Db, id: string) => {
+        db.messages.setActivity(id, []);
+      },
+    ],
+    [
+      'update',
+      (db: Db, id: string) => {
+        db.messages.update(id, { content: 'Midi.', status: 'complete', activity: [] });
+      },
+    ],
+  ])('stores no activity, never an empty list, when %s is given none', (_name, clear) => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: '',
+      status: 'interrupted',
+    });
+    db.messages.setActivity(message.id, [{ label: 'regarde', state: 'running' }]);
+    clear(db, message.id);
+    db.close();
+    const raw = new Database(file);
+    const row = raw.prepare('SELECT activity FROM messages WHERE id = ?').get(message.id);
+    raw.close();
+    expect(row).toEqual({ activity: null });
+  });
+
+  it('reads a saved activity through its schema: labels come back trimmed', () => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: 'Il fait doux.',
+      status: 'complete',
+    });
+    const raw = new Database(file);
+    raw
+      .prepare('UPDATE messages SET activity = ? WHERE id = ?')
+      .run('[{"label":"  a  ","state":"done"}]', message.id);
+    raw.close();
+    expect(db.messages.list(id)).toEqual([
+      { ...message, activity: [{ label: 'a', state: 'done' }] },
+    ]);
+    db.close();
+  });
+
+  it.each([
     ['not JSON', '[{'],
     ['not a list', '{"label":"regarde","state":"done"}'],
     ['an unknown state', '[{"label":"regarde","state":"failed"}]'],
