@@ -57,6 +57,15 @@ describe('ReplyActivity', () => {
     expect(activity.running).toBe(0);
   });
 
+  it('never starts again a call that is already done', () => {
+    const activity = new ReplyActivity();
+    activity.start(A, 'regarde');
+    activity.finish(A, 'a regardé');
+    expect(activity.start(A, 'regarde encore')).toBeUndefined();
+    expect(activity.running).toBe(0);
+    expect(activity.entries()).toEqual([{ label: 'a regardé', state: 'done' }]);
+  });
+
   it('cancels the calls still running, and keeps those done', () => {
     const activity = new ReplyActivity();
     activity.start(A, 'regarde la météo à Villefictive');

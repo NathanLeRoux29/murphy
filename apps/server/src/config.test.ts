@@ -120,7 +120,7 @@ describe('loadConfig', () => {
       LLM_BASE_URL: 'valeur-url-secret',
       LLM_API_KEY: 'valeur cle secret',
       LLM_MODEL: '',
-      ACCESS_TOKEN: 'jeton-secret',
+      ACCESS_TOKEN: 'jeton', // too short, and no longer long enough to carry the marker
       PORT: 'valeur-port-secret',
       HOST: 'ok',
       DB_PATH: 'ok',
@@ -226,13 +226,11 @@ describe('loadConfig', () => {
       );
     });
 
-    it('rejects a 15-character ACCESS_TOKEN and accepts a 16-character one', () => {
-      expect(messageOf({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(15) })).toBe(
-        'Configuration invalide : ACCESS_TOKEN (doit faire au moins 16 caractères)',
+    it('rejects a 5-character ACCESS_TOKEN and accepts a 6-character one', () => {
+      expect(messageOf({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(5) })).toBe(
+        'Configuration invalide : ACCESS_TOKEN (doit faire au moins 6 caractères)',
       );
-      expect(loadConfig({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(16) }).accessToken).toHaveLength(
-        16,
-      );
+      expect(loadConfig({ ...validEnv, ACCESS_TOKEN: 'a'.repeat(6) }).accessToken).toHaveLength(6);
     });
 
     it('rejects a long ACCESS_TOKEN that starts with the example placeholder', () => {
