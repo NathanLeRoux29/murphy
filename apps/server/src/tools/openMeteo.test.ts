@@ -1,0 +1,235 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { manualTimers } from '../../test/timers.js';
+import { createOpenMeteoService, WEATHER_TIMEOUT_MS } from './openMeteo.js';
+
+/** An answer of the fake service: a JSON body, a raw body, a redirect, or nothing at all. */
+type Answer =
+  | { status?: number; json: unknown }
+  | { status?: number; raw: string }
+  | { redirect: string }
+  | 'hang';
+
+interface FakeWeather {
+  url: string;
+  answers: { geocoding: Answer; forecast: Answer };
+  /** Every request, in order: its URL, and whether the client gave up on it. */
+  requests: { url: URL; closed: boolean }[];
+  close(): Promise<void>;
+}
+
+/** The two Open-Meteo APIs on one local server: geocoding under /geo, forecast under /meteo. */
+async function startFakeWeather(): Promise<FakeWeather> {
+  const fake: FakeWeather = {
+    url: '',
+    answers: { geocoding: { json: { results: [PLACE] } }, forecast: { json: FORECAST } },
+    requests: [],
+    close: () => Promise.resolve(),
+  };
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const request = { url, closed: false };
+    fake.requests.push(request);
+    res.on('close', () => {
+      request.closed = !res.writableFinished;
+    });
+    const answer =
+      url.pathname === '/geo/search'
+        ? fake.answers.geocoding
+        : url.pathname === '/meteo/forecast'
+          ? fake.answers.forecast
+          : { status: 404, raw: 'not found' };
+    if (answer === 'hang') return;
+    if ('redirect' in answer) {
+      res.writeHead(302, { location: answer.redirect }).end();
+    } else if ('json' in answer) {
+      res
+        .writeHead(answer.status ?? 200, { 'content-type': 'application/json' })
+        .end(JSON.stringify(answer.json));
+    } else {
+      res.writeHead(answer.status ?? 200, { 'content-type': 'application/json' }).end(answer.raw);
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  fake.url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  fake.close = () =>
+    new Promise((resolve) => {
+      server.closeAllConnections();
+      server.close(() => {
+        resolve();
+      });
+    });
+  return fake;
+}
+
+const PLACE = {
+  name: 'Villefictive',
+  latitude: 12.5,
+  longitude: -3.25,
+  country: 'Paysfictif',
+  admin1: 'Régionfictive',
+};
+
+const FORECAST = {
+  latitude: 12.5,
+  longitude: -3.25,
+  current_units: { temperature_2m: '°C', wind_speed_10m: 'km/h' },
+  current: {
+    time: '2026-03-04T05:00',
+    interval: 900,
+    temperature_2m: 12.5,
+    apparent_temperature: 10.1,
+    relative_humidity_2m: 80,
+    weather_code: 61,
+    wind_speed_10m: 15.2,
+  },
+};
+
+const SIGNAL = new AbortController().signal;
+
+let fake: FakeWeather;
+
+beforeEach(async () => {
+  fake = await startFakeWeather();
+});
+
+afterEach(async () => {
+  await fake.close();
+});
+
+function service(options?: Parameters<typeof createOpenMeteoService>[1]) {
+  return createOpenMeteoService(
+    { geocodingUrl: `${fake.url}/geo`, forecastUrl: `${fake.url}/meteo` },
+    options,
+  );
+}
+
+describe('createOpenMeteoService', () => {
+  it('finds the city, then reads its current weather', async () => {
+    expect(await service().fetchWeather('Villefictive', SIGNAL)).toEqual({
+      place: 'Villefictive',
+      region: 'Régionfictive',
+      country: 'Paysfictif',
+      temperatureC: 12.5,
+      feelsLikeC: 10.1,
+      humidityPercent: 80,
+      windKmh: 15.2,
+      weatherCode: 61,
+      conditions: 'slight rain',
+    });
+    const [geocoding, forecast] = fake.requests;
+    expect(fake.requests).toHaveLength(2);
+    expect(geocoding?.url.pathname).toBe('/geo/search');
+    expect(Object.fromEntries(geocoding?.url.searchParams ?? [])).toEqual({
+      name: 'Villefictive',
+      count: '1',
+      language: 'fr',
+      format: 'json',
+    });
+    expect(forecast?.url.pathname).toBe('/meteo/forecast');
+    expect(Object.fromEntries(forecast?.url.searchParams ?? [])).toEqual({
+      latitude: '12.5',
+      longitude: '-3.25',
+      current:
+        'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m',
+    });
+  });
+
+  it('sends the city as a single encoded parameter', async () => {
+    await service().fetchWeather('Ville & fictive?x=1#é', SIGNAL);
+    const geocoding = fake.requests[0]?.url.searchParams;
+    expect(geocoding?.getAll('name')).toEqual(['Ville & fictive?x=1#é']);
+    expect(geocoding?.has('x')).toBe(false);
+  });
+
+  it('leaves out the region, the country and the conditions it does not know', async () => {
+    fake.answers.geocoding = {
+      json: { results: [{ name: 'Villefictive', latitude: 0, longitude: 0 }] },
+    };
+    fake.answers.forecast = {
+      json: { current: { ...FORECAST.current, weather_code: 42 } },
+    };
+    expect(await service().fetchWeather('Villefictive', SIGNAL)).toEqual({
+      place: 'Villefictive',
+      temperatureC: 12.5,
+      feelsLikeC: 10.1,
+      humidityPercent: 80,
+      windKmh: 15.2,
+      weatherCode: 42,
+    });
+  });
+
+  it.each([
+    ['without results', {}],
+    ['with no result', { results: [] }],
+  ])('answers null for an unknown city (%s), without asking the forecast', async (_case, json) => {
+    fake.answers.geocoding = { json };
+    expect(await service().fetchWeather('Villeinconnue', SIGNAL)).toBeNull();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it.each([
+    ['a geocoding HTTP error', 'geocoding', { status: 500, json: { error: true } }],
+    ['a forecast HTTP error', 'forecast', { status: 400, json: { error: true, reason: 'x' } }],
+    ['a geocoding body that is not JSON', 'geocoding', { raw: '<html>' }],
+    ['a forecast body that is not JSON', 'forecast', { raw: '{"current":' }],
+    ['a place without coordinates', 'geocoding', { json: { results: [{ name: 'Villefictive' }] } }],
+    ['a latitude out of range', 'geocoding', { json: { results: [{ ...PLACE, latitude: 91 }] } }],
+    ['a forecast without current weather', 'forecast', { json: { latitude: 0 } }],
+    [
+      'a temperature that is not a number',
+      'forecast',
+      { json: { current: { ...FORECAST.current, temperature_2m: 'chaud' } } },
+    ],
+  ] as const)('rejects %s', async (_case, api, answer) => {
+    fake.answers[api] = answer;
+    await expect(service().fetchWeather('Villefictive', SIGNAL)).rejects.toThrow();
+  });
+
+  it('never follows a redirect', async () => {
+    fake.answers.geocoding = { redirect: `${fake.url}/meteo/forecast` };
+    await expect(service().fetchWeather('Villefictive', SIGNAL)).rejects.toThrow();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it("cancels the request when the reply's signal aborts", async () => {
+    fake.answers.forecast = 'hang';
+    const controller = new AbortController();
+    const pending = service().fetchWeather('Villefictive', controller.signal);
+    await vi.waitFor(() => {
+      expect(fake.requests).toHaveLength(2);
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    await vi.waitFor(() => {
+      expect(fake.requests[1]?.closed).toBe(true);
+    });
+  });
+
+  it('gives up after its timeout, which covers both requests', async () => {
+    fake.answers.forecast = 'hang';
+    const timers = manualTimers();
+    const pending = service({ timers }).fetchWeather('Villefictive', SIGNAL);
+    await vi.waitFor(() => {
+      expect(fake.requests).toHaveLength(2);
+    });
+    timers.advance(WEATHER_TIMEOUT_MS - 1);
+    expect(fake.requests[1]?.closed).toBe(false);
+    timers.advance(1);
+    await expect(pending).rejects.toThrow();
+    await vi.waitFor(() => {
+      expect(fake.requests[1]?.closed).toBe(true);
+    });
+  });
+
+  it('clears its timer, whatever the outcome', async () => {
+    const timers = manualTimers();
+    await service({ timers }).fetchWeather('Villefictive', SIGNAL);
+    expect(timers.pending()).toBe(0);
+    fake.answers.geocoding = { status: 500, json: {} };
+    await expect(service({ timers }).fetchWeather('Villefictive', SIGNAL)).rejects.toThrow();
+    expect(timers.pending()).toBe(0);
+  });
+});
