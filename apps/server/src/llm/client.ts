@@ -1,6 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { APICallError, generateText, InvalidResponseDataError, streamText } from 'ai';
+import {
+  APICallError,
+  generateText,
+  InvalidResponseDataError,
+  isStepCount,
+  streamText,
+  type TextStreamPart,
+  type ToolSet,
+} from 'ai';
 import type { Config } from '../config.js';
+import type { Db } from '../db/client.js';
+import { toSdkTools, type ToolDefinition } from '../tools/registry.js';
 
 export type LlmErrorKind = 'http' | 'network' | 'aborted' | 'empty';
 
@@ -19,22 +30,56 @@ export class LlmError extends Error {
   }
 }
 
+/**
+ * A label builder of a tool threw: a bug of the server, to be logged as such, never an LLM error.
+ * Its own error is dropped (no `cause`): it may carry the arguments, the owner's data.
+ */
+export class ToolLabelError extends Error {
+  constructor(builder: 'label' | 'resultLabel', toolName: string) {
+    super(`Tool ${builder} failed: ${toolName}`);
+    this.name = 'ToolLabelError';
+  }
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
-export type LlmChunk = { type: 'text'; text: string } | { type: 'activity' };
+/**
+ * `tool-start` and `tool-result` frame one tool run, under an id of the server (a UUID, never the
+ * model's): their labels are the French bubble texts the tool's definition builds.
+ */
+export type LlmChunk =
+  | { type: 'text'; text: string }
+  | { type: 'activity' }
+  | { type: 'tool-start'; toolCallId: string; label: string }
+  | { type: 'tool-result'; toolCallId: string; label: string; ok: boolean };
+
+/** The tools the model may call during one reply, and what they run against. */
+interface ChatTools {
+  definitions: readonly ToolDefinition[];
+  db: Db;
+}
+
+/**
+ * How many rounds of tool calls one reply may make. The request after the last round declares no
+ * tool, so the model has to answer with what it has.
+ */
+export const MAX_TOOL_ROUNDS = 8;
 
 export interface LlmClient {
   /**
    * Iterates the chunks. `activity` means the model is working (reasoning) without producing text.
    * The instructions are the system message of this call: the personality at the time of the reply.
+   * With `tools`, the model may call them: each call is run, and its result sent back to the model
+   * in a new request, for at most `MAX_TOOL_ROUNDS` rounds.
    */
   streamChat(input: {
     instructions: string;
     messages: ChatMessage[];
     signal: AbortSignal;
+    tools?: ChatTools;
   }): AsyncIterable<LlmChunk>;
   /** Complete, non-streamed response, for the title. */
   complete(input: { instructions: string; prompt: string; signal: AbortSignal }): Promise<string>;
@@ -82,10 +127,14 @@ export function createLlmClient(config: Config['llm']): LlmClient {
   const model = createChatModel(config);
 
   return {
-    async *streamChat({ instructions, messages, signal }) {
+    async *streamChat({ instructions, messages, signal, tools }) {
       // A consumer that stops iterating (break, throw) does not make the SDK cancel
       // the request: this controller does, whatever way the iteration ends.
       const upstream = new AbortController();
+      const abortSignal = AbortSignal.any([signal, upstream.signal]);
+      const bubbles = toolBubbles(tools?.definitions ?? []);
+      // Built before the call: a malformed tool list is a bug of the server, not an LLM error.
+      const loop = tools === undefined ? {} : toolLoop(tools, abortSignal);
       let hasText = false;
       try {
         const result = streamText({
@@ -93,12 +142,20 @@ export function createLlmClient(config: Config['llm']): LlmClient {
           model,
           instructions,
           messages,
-          abortSignal: AbortSignal.any([signal, upstream.signal]),
+          abortSignal,
           onError: ignore,
+          ...loop,
         });
         // The text-only stream ends normally on every failure: only the full stream reports them.
         for await (const part of result.stream) {
-          if (part.type === 'text-delta') {
+          if (part.type === 'tool-call') {
+            const chunk = bubbles.start(part);
+            if (chunk !== undefined) yield chunk;
+          } else if (part.type === 'tool-result' || part.type === 'tool-error') {
+            // Either one ends the call: `end` closes its bubble, if it had one.
+            const chunk = bubbles.end(part);
+            if (chunk !== undefined) yield chunk;
+          } else if (part.type === 'text-delta') {
             // This provider drops empty deltas, but the SDK core forwards one that
             // carries only provider metadata: it must not reach the consumer.
             if (part.text !== '') {
@@ -119,6 +176,7 @@ export function createLlmClient(config: Config['llm']): LlmClient {
           // Re-verify that it is still the only source when upgrading the SDK.
         }
       } catch (error) {
+        if (error instanceof ToolLabelError) throw error;
         // The caller's signal only: the internal abort is never reported as `aborted`.
         throw toLlmError(error, signal);
       } finally {
@@ -141,5 +199,94 @@ export function createLlmClient(config: Config['llm']): LlmClient {
         throw toLlmError(error, signal);
       }
     },
+  };
+}
+
+type StreamPart<T extends TextStreamPart<ToolSet>['type']> = Extract<
+  TextStreamPart<ToolSet>,
+  { type: T }
+>;
+
+interface ToolRun {
+  /** The server's id of the call, a UUID: the model's own id never leaves this client. */
+  toolCallId: string;
+  definition: ToolDefinition;
+  /** Validated against the definition's schema: the label builders only ever get these. */
+  args: unknown;
+}
+
+/**
+ * The bubbles of one reply: a `tool-start` when a call is accepted, a `tool-result` once it ran.
+ * The start comes when the model's response announces the call, not when it runs: the SDK runs
+ * the calls once that response ends, one at a time, so two calls of one round give start, start,
+ * result, result. An abort can leave starts without a result: whoever shows the bubbles closes
+ * them as cancelled (task 7).
+ *
+ * Only a call that runs gets them: never one the model got wrong (an unknown tool, arguments the
+ * schema rejects), nor a write tool, which never runs before the owner's confirmation
+ * (`toSdkTools` refuses it to the model).
+ */
+function toolBubbles(definitions: readonly ToolDefinition[]) {
+  const byName = new Map(definitions.map((definition) => [definition.name, definition]));
+  // The model's call id → the run.
+  const runs = new Map<string, ToolRun>();
+  return {
+    start(part: StreamPart<'tool-call'>): LlmChunk | undefined {
+      const definition = byName.get(part.toolName);
+      if (part.invalid === true || definition?.kind !== 'read') return undefined;
+      const parsed = validate(definition, part.input);
+      if (parsed === undefined) return undefined;
+      const run: ToolRun = { toolCallId: randomUUID(), definition, args: parsed.args };
+      runs.set(part.toolCallId, run);
+      return { type: 'tool-start', toolCallId: run.toolCallId, label: buildLabel(run, 'label') };
+    },
+    end(part: StreamPart<'tool-result' | 'tool-error'>): LlmChunk | undefined {
+      const run = runs.get(part.toolCallId);
+      if (run === undefined) return undefined;
+      // Defensive: `toSdkTools` turns every failure, a throwing schema included, into a result,
+      // so an error part for a call that ran would be a failure of the SDK itself.
+      const ok = part.type === 'tool-result' && (part.output as { ok: boolean }).ok;
+      return {
+        type: 'tool-result',
+        toolCallId: run.toolCallId,
+        label: buildLabel(run, 'resultLabel'),
+        ok,
+      };
+    },
+  };
+}
+
+function buildLabel(run: ToolRun, builder: 'label' | 'resultLabel'): string {
+  try {
+    return run.definition[builder](run.args);
+  } catch {
+    throw new ToolLabelError(builder, run.definition.name);
+  }
+}
+
+/**
+ * The arguments, parsed from what the model sent, as `toSdkTools` does before running the tool;
+ * `undefined` when the tool will not run on them (rejected, or a schema that throws).
+ */
+function validate(definition: ToolDefinition, input: unknown): { args: unknown } | undefined {
+  try {
+    const parsed = definition.parameters.safeParse(input);
+    return parsed.success ? { args: parsed.data } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The options that turn one model call into a loop over the tools. */
+function toolLoop(tools: ChatTools, signal: AbortSignal) {
+  const sdkTools: ToolSet = toSdkTools(tools.definitions, { db: tools.db, signal });
+  return {
+    tools: sdkTools,
+    // One call at a time, in the order the model made them.
+    toolCallConcurrency: 1,
+    stopWhen: isStepCount(MAX_TOOL_ROUNDS + 1),
+    // The last request declares no tool: the model answers with the results it has.
+    prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+      stepNumber >= MAX_TOOL_ROUNDS ? { activeTools: [] } : undefined,
   };
 }

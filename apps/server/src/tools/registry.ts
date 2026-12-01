@@ -1,4 +1,4 @@
-import { tool, type JSONValue, type ToolSet } from 'ai';
+import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
@@ -23,13 +23,13 @@ type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };
 export interface ToolDefinition {
   name: string;
   description: string;
-  /** Zod schema of the arguments; the SDK converts it for the model. */
+  /** Zod schema of the arguments, parsed once from what the model sent; the model gets it as JSON Schema. */
   parameters: ZodType;
   /** A `write` tool runs only after the owner approved the proposed action. */
   kind: 'read' | 'write';
-  /** French bubble text while the tool runs, e.g. « regarde la météo à Lyon ». */
+  /** French bubble text while the tool runs, e.g. « regarde la météo à Villebidon ». */
   label(args: unknown): string;
-  /** French bubble text once done, e.g. « a regardé la météo à Lyon ». */
+  /** French bubble text once done, e.g. « a regardé la météo à Villebidon ». */
   resultLabel(args: unknown): string;
   /**
    * The confirmation card, for a `write` tool. Required for one, checked at registration.
@@ -67,9 +67,10 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
 }
 
 /**
- * The SDK tools for one model call: the definitions, bound to this reply's context. The SDK
- * validates the model's arguments against `parameters` too; the wrapper validates again before
- * `execute`, so a definition never runs on unvalidated input whatever the caller.
+ * The SDK tools for one model call: the definitions, bound to this reply's context. The SDK only
+ * gets the JSON schema, for the model: it does not validate, so the wrapper parses what the model
+ * sent exactly once before `execute` (a schema that transforms is never parsed twice), and a
+ * definition never runs on unvalidated input whatever the caller.
  */
 export function toSdkTools(definitions: readonly ToolDefinition[], context: ToolContext): ToolSet {
   const tools: ToolSet = {};
@@ -77,25 +78,61 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
     if (definition.name in tools) throw new Error(`Duplicate tool name: ${definition.name}`);
     tools[definition.name] = tool({
       description: definition.description,
-      inputSchema: definition.parameters,
+      inputSchema: jsonSchema(() => zodSchema(definition.parameters).jsonSchema),
       execute: (input) => runDefinition(definition, input, context),
     });
   }
   return tools;
 }
 
+const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' });
+/** The message may carry the owner's data: the model only learns that the tool failed. */
+const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed' });
+
+/** Validation, then the run: whatever throws in either becomes a failure without its message. */
 async function runDefinition(
   definition: ToolDefinition,
   input: unknown,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const parsed = definition.parameters.safeParse(input);
-  if (!parsed.success) {
-    // Short and French-free: the model reads this, not the user. The issue path is enough to
-    // adapt; a rejected root has no path at all, so `input` stands in for it.
-    const issue = parsed.error.issues[0];
-    const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
-    return { ok: false, error: `Invalid arguments: ${path}` };
+  try {
+    const parsed = definition.parameters.safeParse(input);
+    if (!parsed.success) {
+      // Short and French-free: the model reads this, not the user. The issue path is enough to
+      // adapt; a rejected root has no path at all, so `input` stands in for it.
+      const issue = parsed.error.issues[0];
+      const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
+      return { ok: false, error: `Invalid arguments: ${path}` };
+    }
+    // The owner's confirmation is not wired yet: until it is, a write tool never runs.
+    if (definition.kind === 'write') return { ok: false, error: 'Confirmation required' };
+    return await runUntilAborted(definition, parsed.data, context);
+  } catch {
+    return FAILED;
   }
-  return definition.execute(parsed.data, context);
+}
+
+/** A tool that ignores the abort must not keep the reply waiting: the abort settles the call. */
+async function runUntilAborted(
+  definition: ToolDefinition,
+  args: unknown,
+  context: ToolContext,
+): Promise<ToolResult> {
+  if (context.signal.aborted) return INTERRUPTED;
+  // Aborted once the call settles: it removes the listener from the reply's signal.
+  const settled = new AbortController();
+  const aborted = new Promise<ToolResult>((resolve) => {
+    context.signal.addEventListener(
+      'abort',
+      () => {
+        resolve(INTERRUPTED);
+      },
+      { once: true, signal: settled.signal },
+    );
+  });
+  try {
+    return await Promise.race([definition.execute(args, context), aborted]);
+  } finally {
+    settled.abort();
+  }
 }

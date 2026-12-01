@@ -423,7 +423,7 @@ describe('découpage du flux', () => {
     const toolStart: StreamEvent = {
       type: 'tool-start',
       toolCallId: ID,
-      label: 'Murphy regarde la météo à Lyon…',
+      label: 'Murphy regarde la météo à Villebidon…',
     };
     const decided: StreamEvent = { type: 'action-decided', actionId: ID, approved: false };
     const text = sse(start, toolStart, delta('Salut.'), decided, done);
@@ -443,7 +443,7 @@ describe('découpage du flux', () => {
     const toolStart: StreamEvent = {
       type: 'tool-start',
       toolCallId: ID,
-      label: 'Murphy regarde la météo à Lyon…',
+      label: 'Murphy regarde la météo à Villebidon…',
     };
     const toolResult: StreamEvent = { type: 'tool-result', toolCallId: ID, label: 'a regardé' };
     const proposed: StreamEvent = {
@@ -471,7 +471,7 @@ describe('découpage du flux', () => {
     send(harness, rec);
     await expectEnd(rec, harness, [
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
-      ['tool-start', { toolCallId: ID, label: 'Murphy regarde la météo à Lyon…' }],
+      ['tool-start', { toolCallId: ID, label: 'Murphy regarde la météo à Villebidon…' }],
       ['tool-result', { toolCallId: ID, label: 'a regardé' }],
       [
         'action-proposed',
