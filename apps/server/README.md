@@ -599,7 +599,7 @@ Ce que fixe l'image :
 - le port **3000** est exposé ; `-p 3000:3000` le rend joignable sur la machine hôte ;
 - la base vit dans le **volume `/data`** : avec `-v murphy-data:/data`, un volume nommé garde les conversations quand le conteneur est recréé ou mis à jour ;
 - le serveur tourne sous l'utilisateur non root **uid 1000** (`node`).
-- le fuseau horaire est **UTC** : l'outil date et heure de Murphy donne l'heure de ce fuseau. Pour un autre fuseau, ajoute `-e TZ=…` avec un nom de fuseau IANA, de la forme `Continent/Ville`. Node embarque ses propres données de fuseaux : rien d'autre à installer dans l'image.
+- le fuseau horaire est **UTC** : l'outil date et heure de Murphy donne l'heure de ce fuseau. Pour un autre fuseau, ajoute `-e TZ=…` avec un nom de fuseau IANA, de la forme `Continent/Ville`. Node embarque ses propres données de fuseaux : rien d'autre à installer dans l'image. Un `TZ` vide ou inconnu ne bloque pas le démarrage : l'outil retombe sur UTC.
 
 ### Droits sur le volume
 

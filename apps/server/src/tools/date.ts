@@ -12,12 +12,28 @@ interface DateTimeOptions {
 const LABEL = "la date et l'heure";
 
 /**
+ * The process's time zone, when Intl accepts it; UTC otherwise. An empty `TZ` resolves to
+ * `Etc/Unknown`, which Intl then refuses, and an unknown one to no zone at all: neither must keep
+ * the server from starting, nor reach the model.
+ */
+function serverTimeZone(): string {
+  const resolved: unknown = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (typeof resolved !== 'string') return 'UTC';
+  try {
+    new Intl.DateTimeFormat('fr-FR', { timeZone: resolved });
+    return resolved;
+  } catch {
+    return 'UTC';
+  }
+}
+
+/**
  * One tool answers both « quel jour » and « quelle heure »: the instant, read in the server's
  * time zone. No network, no argument.
  */
 export function createDateTimeTool(options: DateTimeOptions = {}): ToolDefinition {
   const now = options.now ?? (() => new Date());
-  const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = options.timeZone ?? serverTimeZone();
   const format = new Intl.DateTimeFormat('fr-FR', {
     dateStyle: 'full',
     timeStyle: 'short',

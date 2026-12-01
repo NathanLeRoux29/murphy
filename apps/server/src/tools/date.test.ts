@@ -81,6 +81,31 @@ describe('createDateTimeTool', () => {
     expect(value.local).toMatch(/^\p{L}+ \d{1,2} \p{L}+ \d{4} à \d{2}:\d{2}$/u);
   });
 
+  describe("the server's time zone", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    async function zoneUnderTz(tz: string): Promise<unknown> {
+      // Node applies a new TZ at once, to Intl as to Date.
+      vi.stubEnv('TZ', tz);
+      const result = await createDateTimeTool({ now: () => NOW }).execute({}, CONTEXT);
+      if (!result.ok) throw new Error('the tool should succeed');
+      return (result.value as { timeZone?: unknown }).timeZone;
+    }
+
+    it('is the one of the process, even far from UTC', async () => {
+      expect(await zoneUnderTz('Etc/GMT+10')).toBe('Etc/GMT+10');
+    });
+
+    it.each([
+      ['an empty TZ, resolved as Etc/Unknown, which Intl refuses', ''],
+      ['an unknown TZ, resolved as no zone at all', 'Zone/Inconnue'],
+    ])('falls back to UTC with %s', async (_case, tz) => {
+      expect(await zoneUnderTz(tz)).toBe('UTC');
+    });
+  });
+
   it('runs through the SDK tools with the empty arguments a model sends', async () => {
     const tools = toSdkTools([createDateTimeTool({ now: () => NOW, timeZone: 'UTC' })], CONTEXT);
     const result: unknown = await tools['datetime']?.execute?.({}, NO_OPTIONS);
