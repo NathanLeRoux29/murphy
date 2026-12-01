@@ -1,5 +1,5 @@
 import { streamEventSchema } from '@murphy/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client.js';
 import { createToolRegistry, toSdkTools } from './registry.js';
@@ -8,6 +8,19 @@ import { createWeatherTool, type WeatherReport, type WeatherService } from './we
 const CONTEXT = { db: {} as Db, signal: new AbortController().signal };
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
+
+/** No network in the tools' tests: any fetch would hit this stub, and the test would fail. */
+const fetchStub = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchStub);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  expect(fetchStub).not.toHaveBeenCalled();
+  fetchStub.mockClear();
+});
 
 const REPORT: WeatherReport = {
   place: 'Villefictive',

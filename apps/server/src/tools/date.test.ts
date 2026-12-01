@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client.js';
 import { createDateTimeTool } from './date.js';
@@ -7,6 +7,19 @@ import { createToolRegistry, toSdkTools } from './registry.js';
 const CONTEXT = { db: {} as Db, signal: new AbortController().signal };
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
+
+/** No network in the tools' tests: any fetch would hit this stub, and the test would fail. */
+const fetchStub = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchStub);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  expect(fetchStub).not.toHaveBeenCalled();
+  fetchStub.mockClear();
+});
 // A Wednesday, early in the morning in UTC.
 const NOW = new Date('2026-03-04T05:06:07.000Z');
 
