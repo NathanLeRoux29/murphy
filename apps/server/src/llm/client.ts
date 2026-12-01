@@ -30,6 +30,17 @@ export class LlmError extends Error {
   }
 }
 
+/**
+ * A label builder of a tool threw: a bug of the server, to be logged as such, never an LLM error.
+ * Its own error is dropped (no `cause`): it may carry the arguments, the owner's data.
+ */
+export class ToolLabelError extends Error {
+  constructor(builder: 'label' | 'resultLabel', toolName: string) {
+    super(`Tool ${builder} failed: ${toolName}`);
+    this.name = 'ToolLabelError';
+  }
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -141,6 +152,7 @@ export function createLlmClient(config: Config['llm']): LlmClient {
             const chunk = bubbles.start(part);
             if (chunk !== undefined) yield chunk;
           } else if (part.type === 'tool-result' || part.type === 'tool-error') {
+            // Either one ends the call: `end` closes its bubble, if it had one.
             const chunk = bubbles.end(part);
             if (chunk !== undefined) yield chunk;
           } else if (part.type === 'text-delta') {
@@ -164,6 +176,7 @@ export function createLlmClient(config: Config['llm']): LlmClient {
           // Re-verify that it is still the only source when upgrading the SDK.
         }
       } catch (error) {
+        if (error instanceof ToolLabelError) throw error;
         // The caller's signal only: the internal abort is never reported as `aborted`.
         throw toLlmError(error, signal);
       } finally {
@@ -203,9 +216,14 @@ interface ToolRun {
 }
 
 /**
- * The bubbles of one reply: a `tool-start` when a call is about to run, a `tool-result` once it
- * did. Only a call that runs gets them: never one the model got wrong (an unknown tool, arguments
- * the schema rejects), nor a write tool, which never runs before the owner's confirmation
+ * The bubbles of one reply: a `tool-start` when a call is accepted, a `tool-result` once it ran.
+ * The start comes when the model's response announces the call, not when it runs: the SDK runs
+ * the calls once that response ends, one at a time, so two calls of one round give start, start,
+ * result, result. An abort can leave starts without a result: whoever shows the bubbles closes
+ * them as cancelled (task 7).
+ *
+ * Only a call that runs gets them: never one the model got wrong (an unknown tool, arguments the
+ * schema rejects), nor a write tool, which never runs before the owner's confirmation
  * (`toSdkTools` refuses it to the model).
  */
 function toolBubbles(definitions: readonly ToolDefinition[]) {
@@ -220,21 +238,30 @@ function toolBubbles(definitions: readonly ToolDefinition[]) {
       if (parsed === undefined) return undefined;
       const run: ToolRun = { toolCallId: randomUUID(), definition, args: parsed.args };
       runs.set(part.toolCallId, run);
-      return { type: 'tool-start', toolCallId: run.toolCallId, label: definition.label(run.args) };
+      return { type: 'tool-start', toolCallId: run.toolCallId, label: buildLabel(run, 'label') };
     },
     end(part: StreamPart<'tool-result' | 'tool-error'>): LlmChunk | undefined {
       const run = runs.get(part.toolCallId);
       if (run === undefined) return undefined;
-      // `toSdkTools` turns every failure into a result: an error part is a failure of the SDK.
+      // Defensive: `toSdkTools` turns every failure, a throwing schema included, into a result,
+      // so an error part for a call that ran would be a failure of the SDK itself.
       const ok = part.type === 'tool-result' && (part.output as { ok: boolean }).ok;
       return {
         type: 'tool-result',
         toolCallId: run.toolCallId,
-        label: run.definition.resultLabel(run.args),
+        label: buildLabel(run, 'resultLabel'),
         ok,
       };
     },
   };
+}
+
+function buildLabel(run: ToolRun, builder: 'label' | 'resultLabel'): string {
+  try {
+    return run.definition[builder](run.args);
+  } catch {
+    throw new ToolLabelError(builder, run.definition.name);
+  }
 }
 
 /**

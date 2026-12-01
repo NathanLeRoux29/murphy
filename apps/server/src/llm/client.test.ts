@@ -14,6 +14,7 @@ import {
   type LlmClient,
   type LlmErrorKind,
   MAX_TOOL_ROUNDS,
+  ToolLabelError,
 } from './client.js';
 
 const API_KEY = 'cle-de-test-murphy';
@@ -659,6 +660,34 @@ describe('streamChat with tools: rounds and failures', () => {
       content: JSON.stringify({ ok: false, error: 'Tool failed' }),
     });
   });
+
+  it.each([
+    { builder: 'label', before: [] },
+    { builder: 'resultLabel', before: ['tool-start'] },
+  ] as const)(
+    'fails with a programming error, not an LLM error, when $builder throws',
+    async ({ builder, before }) => {
+      const broken = lookupTool(found('vert'), {
+        [builder]: () => {
+          throw new Error(PRIVATE_TEXT);
+        },
+      });
+      fake.enqueueStream(
+        { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+        { kind: 'stream', chunks: ['Vert.'] },
+      );
+
+      const { chunks, error } = await streamWithTools([broken]);
+
+      expect(chunks.map((chunk) => chunk.type)).toEqual(before);
+      expect(error).not.toBeInstanceOf(LlmError);
+      expect(error).toBeInstanceOf(ToolLabelError);
+      expect(String(error)).toBe(`ToolLabelError: Tool ${builder} failed: lookup`);
+      // A server bug, logged as such: the label's own error, maybe built on the owner's data, stays out.
+      expect(inspect(error, { depth: 10, showHidden: true })).not.toContain(PRIVATE_TEXT);
+      expect(fake.requests).toHaveLength(1);
+    },
+  );
 
   it('runs two calls of one round one after the other, in order, each under its own id', async () => {
     const order: string[] = [];
