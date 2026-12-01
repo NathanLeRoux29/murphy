@@ -120,7 +120,7 @@ describe('loadConfig', () => {
       LLM_BASE_URL: 'valeur-url-secret',
       LLM_API_KEY: 'valeur cle secret',
       LLM_MODEL: '',
-      ACCESS_TOKEN: 'jeton-secret',
+      ACCESS_TOKEN: 'jeton', // too short, and no longer long enough to carry the marker
       PORT: 'valeur-port-secret',
       HOST: 'ok',
       DB_PATH: 'ok',
