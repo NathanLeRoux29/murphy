@@ -1,8 +1,16 @@
-import { MAX_DISPLAY_TEXT_LENGTH, type ActivityEntry } from '@murphy/shared';
+import {
+  MAX_DISPLAY_TEXT_LENGTH,
+  type ActionEntry,
+  type ActivityEntry,
+  type MessageActivityEntry,
+} from '@murphy/shared';
 
 /** The bubble texts when a tool's builder gives nothing to show. */
 const FALLBACK_LABEL = 'utilise un outil';
 const FALLBACK_RESULT_LABEL = 'a utilisé un outil';
+/** The card's texts when a write tool's proposal gives nothing to show. */
+const FALLBACK_TITLE = 'Action proposée';
+const FALLBACK_DETAIL = 'Murphy propose une action.';
 const ELLIPSIS = '…';
 
 /**
@@ -24,19 +32,59 @@ function displayLabel(label: string, fallback: string): string {
 }
 
 /**
- * The tool bubbles of one reply, in the order the calls started: what the stream relays and the
- * reply row keeps. A call is keyed by the server's id of the call (`toolCallId`).
+ * The tool bubbles and action cards of one reply, in the order they came: what the stream relays
+ * and the reply row keeps. A call is keyed by the server's id of the call (`toolCallId`), an action
+ * by its `actionId`.
  */
 export class ReplyActivity {
-  readonly #entries: ActivityEntry[] = [];
+  readonly #entries: MessageActivityEntry[] = [];
   /** The calls still running → their entry. */
   readonly #running = new Map<string, ActivityEntry>();
-  /** Every call ever started: a second start of one is ignored. */
+  /** The actions waiting for the owner's decision → their entry. */
+  readonly #pending = new Map<string, ActionEntry>();
+  /** Every call ever started and action ever proposed: a second one is ignored. */
   readonly #started = new Set<string>();
 
-  /** How many calls are running: started, without a result yet. */
+  /** How many calls are running or actions waiting for the owner: the reply waits for them. */
   get running(): number {
-    return this.#running.size;
+    return this.#running.size + this.#pending.size;
+  }
+
+  /** The ids of the actions still waiting for a decision, in the order they were proposed. */
+  pendingActions(): string[] {
+    return [...this.#pending.keys()];
+  }
+
+  /**
+   * Adds an action waiting for the owner's decision; returns its card as shown, or `undefined` for
+   * an action already proposed.
+   */
+  propose(
+    actionId: string,
+    title: string,
+    detail: string,
+  ): { title: string; detail: string } | undefined {
+    if (this.#started.has(actionId)) return undefined;
+    this.#started.add(actionId);
+    const entry: ActionEntry = {
+      kind: 'action',
+      actionId,
+      title: displayLabel(title, FALLBACK_TITLE),
+      detail: displayLabel(detail, FALLBACK_DETAIL),
+      state: 'pending',
+    };
+    this.#entries.push(entry);
+    this.#pending.set(actionId, entry);
+    return { title: entry.title, detail: entry.detail };
+  }
+
+  /** The owner decided; returns whether the action was waiting for it. */
+  decide(actionId: string, approved: boolean): boolean {
+    const entry = this.#pending.get(actionId);
+    if (entry === undefined) return false;
+    this.#pending.delete(actionId);
+    entry.state = approved ? 'approved' : 'refused';
+    return true;
   }
 
   /** Adds a running call; returns its label as shown, or `undefined` for a call already started. */
@@ -62,14 +110,16 @@ export class ReplyActivity {
     return entry.label;
   }
 
-  /** The reply ends: every call still running is cancelled. */
+  /** The reply ends: every call still running, and every action still pending, is cancelled. */
   cancelRunning(): void {
     for (const entry of this.#running.values()) entry.state = 'cancelled';
     this.#running.clear();
+    for (const entry of this.#pending.values()) entry.state = 'cancelled';
+    this.#pending.clear();
   }
 
-  /** A copy of the bubbles, in order. */
-  entries(): ActivityEntry[] {
+  /** A copy of the bubbles and cards, in order. */
+  entries(): MessageActivityEntry[] {
     return this.#entries.map((entry) => ({ ...entry }));
   }
 }

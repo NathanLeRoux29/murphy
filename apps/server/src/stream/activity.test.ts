@@ -121,4 +121,90 @@ describe('ReplyActivity', () => {
       expect(displayTextSchema.parse(label)).toBe(label);
     });
   });
+
+  describe('actions', () => {
+    const CARD = { title: 'Noter', detail: 'Noter le rendez-vous' };
+
+    function action(state: string, id = A) {
+      return { kind: 'action', actionId: id, ...CARD, state };
+    }
+
+    it('shows a proposed action as pending, among the bubbles, then as decided', () => {
+      const activity = new ReplyActivity();
+      activity.start(B, 'regarde');
+      activity.finish(B, 'a regardé');
+      expect(activity.propose(A, CARD.title, CARD.detail)).toEqual(CARD);
+      expect(activity.entries()).toEqual([
+        { label: 'a regardé', state: 'done' },
+        action('pending'),
+      ]);
+      expect(activity.pendingActions()).toEqual([A]);
+
+      expect(activity.decide(A, true)).toBe(true);
+      expect(activity.entries()[1]).toEqual(action('approved'));
+      expect(activity.pendingActions()).toEqual([]);
+    });
+
+    it('marks a refused action as refused', () => {
+      const activity = new ReplyActivity();
+      activity.propose(A, CARD.title, CARD.detail);
+      expect(activity.decide(A, false)).toBe(true);
+      expect(activity.entries()).toEqual([action('refused')]);
+    });
+
+    it('counts a pending action as running: the reply waits for the owner', () => {
+      const activity = new ReplyActivity();
+      activity.propose(A, CARD.title, CARD.detail);
+      expect(activity.running).toBe(1);
+      activity.decide(A, true);
+      expect(activity.running).toBe(0);
+    });
+
+    it('ignores a second proposal of an action, and a decision without a pending action', () => {
+      const activity = new ReplyActivity();
+      expect(activity.decide(UNKNOWN, true)).toBe(false);
+      activity.propose(A, CARD.title, CARD.detail);
+      expect(activity.propose(A, 'Autre', 'Autre chose')).toBeUndefined();
+      activity.decide(A, false);
+      expect(activity.decide(A, true)).toBe(false);
+      expect(activity.entries()).toEqual([action('refused')]);
+    });
+
+    it('cancels the actions still pending with the calls still running, and keeps those decided', () => {
+      const activity = new ReplyActivity();
+      activity.propose(A, CARD.title, CARD.detail);
+      activity.decide(A, true);
+      activity.start(UNKNOWN, 'note');
+      activity.propose(B, CARD.title, CARD.detail);
+      activity.cancelRunning();
+      expect(activity.entries()).toEqual([
+        action('approved'),
+        { label: 'note', state: 'cancelled' },
+        action('cancelled', B),
+      ]);
+      expect(activity.running).toBe(0);
+      expect(activity.pendingActions()).toEqual([]);
+      expect(activity.decide(B, true)).toBe(false);
+    });
+
+    it('trims the title and the detail, and replaces a blank one', () => {
+      const activity = new ReplyActivity();
+      expect(activity.propose(A, ' Noter ', '\t ')).toEqual({
+        title: 'Noter',
+        detail: 'Murphy propose une action.',
+      });
+      expect(activity.propose(B, '', 'Noter le rendez-vous')).toEqual({
+        title: 'Action proposée',
+        detail: 'Noter le rendez-vous',
+      });
+    });
+
+    it('shortens a title or a detail over the limit', () => {
+      const activity = new ReplyActivity();
+      const long = 'a'.repeat(MAX_DISPLAY_TEXT_LENGTH + 1);
+      const shown = activity.propose(A, long, long);
+      expect(displayTextSchema.parse(shown?.title)).toBe(shown?.title);
+      expect(displayTextSchema.parse(shown?.detail)).toBe(shown?.detail);
+    });
+  });
 });
