@@ -59,6 +59,14 @@ Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
+### Service météo et confidentialité
+
+Murphy peut regarder la météo d'une ville. Quand tu lui demandes le temps qu'il fait quelque part, le serveur envoie **le nom de la ville** à Open-Meteo, un service public sans clé ni compte : d'abord à l'API de recherche des villes (`WEATHER_GEOCODING_URL`), puis les coordonnées trouvées à l'API de prévisions (`WEATHER_FORECAST_URL`). Rien d'autre ne part : ni la conversation, ni la clé du modèle, ni le code d'accès. Les redirections ne sont jamais suivies.
+
+Pour utiliser une autre instance compatible avec Open-Meteo (par exemple hébergée chez toi), remplace ces deux adresses dans `.env`. Le serveur y ajoute `/search` et `/forecast`.
+
+Une recherche météo abandonne au bout de 10 s. Pendant ce temps, le modèle n'envoie rien : garde `LLM_IDLE_TIMEOUT_MS` nettement au-dessus (60 s par défaut), sinon la réponse serait abandonnée avant la météo.
+
 ### Choisir un code d'accès
 
 Le code d'accès protège le serveur : sans lui, personne ne peut lire ni envoyer de messages. Il doit faire **au moins 16 caractères ASCII imprimables, sans espace** (lettres sans accent, chiffres et signes comme `-`, `_`, `!`). La valeur d'exemple `remplace-moi` est refusée exprès.
@@ -297,6 +305,8 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 ### Ce que reçoit le modèle
 
 À chaque réponse, le modèle reçoit des instructions fixes (Murphy, assistant personnel, en français, clair et concis) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
+
+Il peut aussi appeler deux outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur) et `weather` (la météo actuelle d'une ville, voir [Service météo et confidentialité](#service-météo-et-confidentialité)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE ne signale pas encore ces appels : seule la réponse finale arrive, en `delta`.
 
 ## Une discussion complète avec `curl`
 

@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { manualTimers } from '../../test/timers.js';
+import { loadConfig } from '../config.js';
 import { createOpenMeteoService, WEATHER_TIMEOUT_MS } from './openMeteo.js';
 
 /** An answer of the fake service: a JSON body, a raw body, a redirect, or nothing at all. */
@@ -270,6 +271,17 @@ describe('createOpenMeteoService', () => {
     await vi.waitFor(() => {
       expect(fake.requests[1]?.closed).toBe(true);
     });
+  });
+
+  it('gives up well before a reply is abandoned as silent, with the default settings', () => {
+    // No chunk comes while a tool runs: the reply's idle timer must not fire before the weather.
+    const { idleTimeoutMs } = loadConfig({
+      LLM_BASE_URL: 'https://exemple.test/v1',
+      LLM_API_KEY: 'cle-factice',
+      LLM_MODEL: 'modele-factice',
+      ACCESS_TOKEN: 'a'.repeat(16),
+    }).llm;
+    expect(WEATHER_TIMEOUT_MS * 2).toBeLessThanOrEqual(idleTimeoutMs);
   });
 
   it('clears its timer, whatever the outcome', async () => {
