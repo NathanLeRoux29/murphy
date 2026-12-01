@@ -303,13 +303,11 @@ describe('écran Réglages', () => {
   it('affiche le message de validation et n’enregistre rien si le code est invalide', async () => {
     await openSettings();
     await typeAddress(URL);
-    await typeCode('trop-court');
+    await typeCode('court');
 
     await press('Enregistrer');
 
-    expect(
-      screen.getByText("Le code d'accès doit faire au moins 16 caractères."),
-    ).toBeOnTheScreen();
+    expect(screen.getByText("Le code d'accès doit faire au moins 6 caractères.")).toBeOnTheScreen();
     expect(secureStoreData.size).toBe(0);
   });
 
