@@ -39,6 +39,9 @@ describe('startServer', () => {
       LLM_BASE_URL: 'http://127.0.0.1:9/v1',
       LLM_API_KEY: 'test-api-key',
       LLM_MODEL: 'test-model',
+      // A closed port, like the model's: no test can reach Open-Meteo, even by mistake.
+      WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
+      WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
       ACCESS_TOKEN: TEST_TOKEN,
       HOST: '127.0.0.1',
       PORT: '0',
@@ -466,6 +469,8 @@ describe('runServer', () => {
               LLM_BASE_URL: 'http://127.0.0.1:9/v1',
               LLM_API_KEY: 'test-api-key',
               LLM_MODEL: 'test-model',
+              WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
+              WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
               ACCESS_TOKEN: TEST_TOKEN,
               HOST: '127.0.0.1',
               PORT: '0',

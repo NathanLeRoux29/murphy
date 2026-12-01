@@ -86,6 +86,9 @@ export async function startE2eServer({
         LLM_BASE_URL: fake.baseUrl,
         LLM_API_KEY: 'faux-modele-sans-cle',
         LLM_MODEL: 'faux-modele',
+        // Unused (the weather service is a fake), and closed all the same.
+        WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
+        WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
         ACCESS_TOKEN: E2E_ACCESS_TOKEN,
         PORT: String(port),
         HOST: host,
