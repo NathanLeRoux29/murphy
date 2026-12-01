@@ -71,7 +71,7 @@ Une recherche météo abandonne au bout de 10 s. Pendant ce temps, le modèle n'
 
 Le code d'accès protège le serveur : sans lui, personne ne peut lire ni envoyer de messages. Il doit faire **au moins 6 caractères ASCII imprimables, sans espace** (lettres sans accent, chiffres et signes comme `-`, `_`, `!`). La valeur d'exemple `remplace-moi` est refusée exprès.
 
-Un code court (6 caractères au minimum) reste acceptable à condition d'être tiré au hasard : des lettres et des chiffres au hasard, pas un mot ni une date. La limite de débit du serveur (300 requêtes par minute) rend alors toute devinette impossible en pratique. Le plus sûr reste de le faire tirer au hasard par Node, avec un code long :
+Un code court (6 caractères au minimum) reste acceptable à condition d'être tiré au hasard : des lettres et des chiffres au hasard, pas un mot ni une date. La limite de débit du serveur (300 requêtes par minute et par adresse) rend alors la devinette impraticable : il faudrait des siècles d'essais depuis une même adresse. Le plus sûr reste de le faire tirer au hasard par Node, avec un code long :
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
