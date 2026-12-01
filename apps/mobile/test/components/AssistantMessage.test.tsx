@@ -455,10 +455,16 @@ describe('bulles des outils dans une réponse', () => {
     expect(bubble.props).toMatchObject({
       accessibilityLabel: 'Murphy regarde la météo à Villebidon, en cours',
     });
-    // Un indicateur discret montre que l'outil tourne, pour l'œil seulement.
-    expect(
-      within(bubble).getByTestId('tool-running', { includeHiddenElements: true }),
-    ).toBeTruthy();
+    // Un indicateur discret, violet, montre que l'outil tourne, pour l'œil seulement : le lecteur
+    // d'écran ne le trouve pas.
+    const spinner = within(bubble).getByTestId('tool-running', { includeHiddenElements: true });
+    expect(spinner.props).toMatchObject({ color: colors.accent });
+    expect(screen.queryByTestId('tool-running')).toBeNull();
+    // Le texte d'un outil en cours est plus clair que celui d'un outil terminé.
+    expect(textStyle('Murphy regarde la météo à Villebidon…')).toMatchObject({
+      color: colors.text,
+      fontSize: fontSize.caption,
+    });
     expect(mascot('travaille')).toBeOnTheScreen();
     expect(queryMascot('reflechit')).toBeNull();
     expectSilentMascot();
@@ -487,6 +493,11 @@ describe('bulles des outils dans une réponse', () => {
     const bubble = screen.getByTestId('tool-bubble');
     expect(within(bubble).getByText('Murphy regarde la météo à Villebidon')).toBeOnTheScreen();
     expect(within(bubble).getByText('annulé')).toBeOnTheScreen();
+    expect(textStyle('annulé')).toMatchObject({
+      color: colors.textSecondary,
+      fontFamily: fontFamily.semiBold,
+      fontSize: fontSize.caption,
+    });
     expect(bubble.props).toMatchObject({
       accessibilityLabel: 'Murphy regarde la météo à Villebidon, annulé',
     });
@@ -518,15 +529,17 @@ describe('bulles des outils dans une réponse', () => {
     await renderWithActivity('Je regarde.', 'streaming', [WEATHER_RUNNING]);
     expect(mascot('travaille')).toBeOnTheScreen();
 
+    // Même avec un outil encore en cours, une réponse en erreur montre « oups ».
     await screen.rerender(
       <AssistantMessage
         content="Je regarde."
         status="error"
-        activity={[WEATHER_CANCELLED]}
+        activity={[WEATHER_RUNNING]}
         onCopy={jest.fn()}
       />,
     );
     expect(mascot('oups')).toBeOnTheScreen();
+    expect(queryMascot('travaille')).toBeNull();
   });
 
   it('pendant une reprise, un outil en cours fait travailler Murphy, sans « réfléchit »', async () => {
@@ -575,6 +588,8 @@ describe('bulles des outils dans une réponse', () => {
 
     expect(screen.getByTestId('tool-bubble')).toHaveStyle({
       borderRadius: radii.bubble,
+      borderColor: colors.borderStrong,
+      backgroundColor: colors.surface,
       alignSelf: 'flex-start',
     });
     expect(textStyle('Murphy a regardé la météo à Villebidon')).toMatchObject({

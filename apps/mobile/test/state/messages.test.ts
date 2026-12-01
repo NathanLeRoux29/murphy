@@ -2492,7 +2492,16 @@ describe('action proposée pendant la réponse', () => {
       expect(harness.timers.pending()).toBe(2);
     });
 
-    expect(action(harness.store)).toMatchObject({ decision: 'pending' });
+    const { keys, messages } = harness.store.getState();
+    expect(messages[keys.at(-1) ?? '']?.activity).toEqual([
+      {
+        kind: 'action',
+        key: ACTION_ID,
+        title: 'Ajouter un rendez-vous',
+        detail: 'Mardi à 10 h, chez le dentiste de Villebidon.',
+        decision: 'pending',
+      },
+    ]);
   });
 });
 
@@ -2596,6 +2605,9 @@ describe('bulles des outils pendant une reprise', () => {
 
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Nouveau', 'streaming']);
     expect(bubbles(harness.store)).toEqual([]);
+    // Absente, pas une liste vide : comme un message relu sans outil.
+    const { keys, messages } = harness.store.getState();
+    expect(messages[keys.at(-1) ?? '']?.activity).toBeUndefined();
   });
 
   it('arrêtée avant tout texte visible, la reprise rend les anciennes bulles', async () => {
