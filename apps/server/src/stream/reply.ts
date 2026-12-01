@@ -350,12 +350,14 @@ function closeCards(stream: SseStream, actionIds: readonly string[]): void {
 /**
  * Generates the reply to the conversation and streams it: `start`, one `delta`
  * per piece of text, with `tool-start` and `tool-result` around each tool call,
- * in the order they come, then `done`, or an `error` event. Shared by a new
- * message and a retry. After the first complete reply of a conversation without
- * a title, a `title` event follows `done`.
+ * and `action-proposed` and `action-decided` around a write tool's wait for the
+ * owner's decision, in the order they come, then `done`, or an `error` event.
+ * Shared by a new message and a retry. After the first complete reply of a
+ * conversation without a title, a `title` event follows `done`.
  *
- * The tool bubbles are saved in the reply row as they change; a bubble still
- * running when the reply ends is saved as cancelled.
+ * The tool bubbles and action cards are saved in the reply row as they change; a
+ * bubble still running or a card still pending when the reply ends is saved as
+ * cancelled, and the card closed as refused for a client still listening.
  *
  * The reply ends at `done`: the lock is released at once, so the next message
  * can be sent while the title is generated, and from then on nothing changes
