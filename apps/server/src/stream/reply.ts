@@ -341,9 +341,11 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
  * Generates the reply to the conversation and streams it: `start`, one `delta`
  * per piece of text, with `tool-start` and `tool-result` around each tool call,
  * in the order they come, then `done`, or an `error` event. Shared by a new
- * message and a retry. The tool bubbles are saved in the reply row as they
- * change; a bubble still running when the reply ends is saved as cancelled. After the first complete reply of a conversation without a
- * title, a `title` event follows `done`.
+ * message and a retry. After the first complete reply of a conversation without
+ * a title, a `title` event follows `done`.
+ *
+ * The tool bubbles are saved in the reply row as they change; a bubble still
+ * running when the reply ends is saved as cancelled.
  *
  * The reply ends at `done`: the lock is released at once, so the next message
  * can be sent while the title is generated, and from then on nothing changes
@@ -407,7 +409,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         } else if (chunk.type === 'tool-start') {
           const label = activity.start(chunk.toolCallId, chunk.label);
           if (label !== undefined) {
-            // Saved before it is sent, as the text: a reading during the reply sees the bubble.
+            // Saved before it is sent: a reading during the reply already sees the bubble.
             activitySaved = true;
             db.messages.setActivity(assistantMessageId, activity.entries());
             stream.send({ type: 'tool-start', toolCallId: chunk.toolCallId, label });
