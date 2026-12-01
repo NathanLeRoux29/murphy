@@ -23,13 +23,17 @@ export interface WeatherService {
   fetchWeather(city: string, signal: AbortSignal): Promise<WeatherReport | null>;
 }
 
-// One line of printable text: the city ends up in the bubble labels as is.
+/** Control and format characters (bidi overrides, zero-width…), line and paragraph separators. */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+// One line of visible text: the city ends up in the bubble labels as is. A refinement, not a
+// regex: a regex would reach the model's JSON Schema as a `pattern` some providers reject.
 const parameters = object({
   city: string()
     .trim()
     .min(1)
     .max(100)
-    .regex(/^[^\p{Cc}]*$/u),
+    .refine((city) => !INVISIBLE.test(city)),
 });
 
 function cityOf(args: unknown): string {

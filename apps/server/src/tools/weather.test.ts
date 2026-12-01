@@ -1,4 +1,5 @@
 import { streamEventSchema } from '@murphy/shared';
+import { asSchema } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client.js';
@@ -82,6 +83,10 @@ describe('createWeatherTool', () => {
     ['a blank city', '   '],
     ['a city longer than 100 characters', 'V'.repeat(101)],
     ['a city with a line break', 'Ville\nfictive'],
+    ['a city with a line separator (U+2028)', 'Ville\u2028fictive'],
+    ['a city with a paragraph separator (U+2029)', 'Ville\u2029fictive'],
+    ['a city with a bidi override (U+202E)', 'Ville\u202Efictive'],
+    ['a city with a zero-width space (U+200B)', 'Ville\u200Bfictive'],
   ])('refuses %s without asking the service', async (_case, city) => {
     const { service, fetchWeather } = fakeService(() => Promise.resolve(REPORT));
     expect(await runTool(service, { city })).toEqual({
@@ -89,6 +94,25 @@ describe('createWeatherTool', () => {
       error: 'Invalid arguments: city',
     });
     expect(fetchWeather).not.toHaveBeenCalled();
+  });
+
+  it('gives the model a JSON Schema without pattern, which some providers reject', async () => {
+    const { service } = fakeService(() => Promise.resolve(REPORT));
+    const tools = toSdkTools([createWeatherTool(service)], CONTEXT);
+    const inputSchema = tools['weather']?.inputSchema;
+    if (inputSchema === undefined) throw new Error('the weather tool should have a schema');
+    const jsonSchema = await asSchema(inputSchema).jsonSchema;
+    expect(jsonSchema).toMatchObject({
+      properties: { city: { type: 'string', minLength: 1, maxLength: 100 } },
+    });
+    expect(JSON.stringify(jsonSchema)).not.toContain('pattern');
+  });
+
+  it('parses its own output to the same value, as the agent loop parses it again', () => {
+    const { parameters } = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
+    const once: unknown = parameters.parse({ city: '  Villefictive ' });
+    expect(once).toEqual({ city: 'Villefictive' });
+    expect(parameters.parse(once)).toEqual(once);
   });
 
   it('accepts a city of exactly 100 characters', async () => {
