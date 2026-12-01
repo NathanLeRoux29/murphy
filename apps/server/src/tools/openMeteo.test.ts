@@ -171,12 +171,38 @@ describe('createOpenMeteoService', () => {
   });
 
   it.each([
-    ['a geocoding HTTP error', 'geocoding', { status: 500, json: { error: true } }],
-    ['a forecast HTTP error', 'forecast', { status: 400, json: { error: true, reason: 'x' } }],
+    // HTTP errors carry bodies the schemas accept: the status alone must make them fail.
+    ['a geocoding HTTP 404 with an empty body', 'geocoding', { status: 404, json: {} }],
+    ['a geocoding HTTP 500', 'geocoding', { status: 500, json: { results: [PLACE] } }],
+    ['a forecast HTTP 503', 'forecast', { status: 503, json: FORECAST }],
     ['a geocoding body that is not JSON', 'geocoding', { raw: '<html>' }],
     ['a forecast body that is not JSON', 'forecast', { raw: '{"current":' }],
     ['a place without coordinates', 'geocoding', { json: { results: [{ name: 'Villefictive' }] } }],
-    ['a latitude out of range', 'geocoding', { json: { results: [{ ...PLACE, latitude: 91 }] } }],
+    ['a latitude above 90', 'geocoding', { json: { results: [{ ...PLACE, latitude: 91 }] } }],
+    ['a latitude below -90', 'geocoding', { json: { results: [{ ...PLACE, latitude: -91 }] } }],
+    ['a longitude above 180', 'geocoding', { json: { results: [{ ...PLACE, longitude: 181 }] } }],
+    ['a longitude below -180', 'geocoding', { json: { results: [{ ...PLACE, longitude: -181 }] } }],
+    [
+      'a name of 201 characters',
+      'geocoding',
+      { json: { results: [{ ...PLACE, name: 'V'.repeat(201) }] } },
+    ],
+    [
+      'a country of 201 characters',
+      'geocoding',
+      { json: { results: [{ ...PLACE, country: 'P'.repeat(201) }] } },
+    ],
+    [
+      'a region of 201 characters',
+      'geocoding',
+      { json: { results: [{ ...PLACE, admin1: 'R'.repeat(201) }] } },
+    ],
+    ['an empty name', 'geocoding', { json: { results: [{ ...PLACE, name: '' }] } }],
+    [
+      'a weather code that is not an integer',
+      'forecast',
+      { json: { current: { ...FORECAST.current, weather_code: 61.5 } } },
+    ],
     ['a forecast without current weather', 'forecast', { json: { latitude: 0 } }],
     [
       'a temperature that is not a number',
@@ -186,6 +212,28 @@ describe('createOpenMeteoService', () => {
   ] as const)('rejects %s', async (_case, api, answer) => {
     fake.answers[api] = answer;
     await expect(service().fetchWeather('Villefictive', SIGNAL)).rejects.toThrow();
+  });
+
+  it('accepts the bounds of the coordinates and of the names', async () => {
+    fake.answers.geocoding = {
+      json: {
+        results: [
+          { name: 'V'.repeat(200), latitude: -90, longitude: 180, country: 'P'.repeat(200) },
+        ],
+      },
+    };
+    expect(await service().fetchWeather('Villefictive', SIGNAL)).toMatchObject({
+      place: 'V'.repeat(200),
+      country: 'P'.repeat(200),
+    });
+    fake.answers.geocoding = {
+      json: { results: [{ ...PLACE, latitude: 90, longitude: -180, admin1: 'R'.repeat(200) }] },
+    };
+    expect(await service().fetchWeather('Villefictive', SIGNAL)).toMatchObject({
+      region: 'R'.repeat(200),
+    });
+    expect(fake.requests[3]?.url.searchParams.get('latitude')).toBe('90');
+    expect(fake.requests[3]?.url.searchParams.get('longitude')).toBe('-180');
   });
 
   it('never follows a redirect', async () => {
