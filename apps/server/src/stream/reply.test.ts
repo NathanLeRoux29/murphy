@@ -1069,7 +1069,8 @@ describe('streamAssistantReply', () => {
       const t = await setup(llm);
       t.db.messages.update(t.assistant.id, previous);
       const update = vi.spyOn(t.db.messages, 'update');
-      return { ...t, context: { ...t.context, previous }, update };
+      const setActivity = vi.spyOn(t.db.messages, 'setActivity');
+      return { ...t, context: { ...t.context, previous }, update, setActivity };
     }
 
     /** Waits for the reply to wait on the model, after `count` events. */
@@ -1167,6 +1168,8 @@ describe('streamAssistantReply', () => {
         expect(t.reply()).toMatchObject({ id: t.assistant.id, ...PREVIOUS });
         // Not even rewritten as it was: that would move the conversation in the list.
         expect(t.update).not.toHaveBeenCalled();
+        // No tool was called: its bubbles are not even written back.
+        expect(t.setActivity).not.toHaveBeenCalled();
         expect(t.ended()).toMatchObject({ outcome });
         t.expectAllReleased();
       },
