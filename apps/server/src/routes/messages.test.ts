@@ -30,6 +30,7 @@ import { registerCore } from '../core.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
 import { fallbackTitle } from '../llm/title.js';
+import { PendingDecisions } from '../stream/decisions.js';
 import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { messageRoutes } from './messages.js';
 
@@ -1652,6 +1653,7 @@ describe('shutting down', () => {
       llm: { streamChat, complete: () => Promise.resolve('') },
       activeReplies,
       titles: new TitleGenerations(),
+      decisions: new PendingDecisions(manualTimers(), 1_000),
       replySettings: {
         idleTimeoutMs: 1_000,
         pingIntervalMs: 1_000,

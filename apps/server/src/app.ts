@@ -8,8 +8,10 @@ import { buildLoggerOptions } from './logger.js';
 import type { LlmClient } from './llm/client.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
+import { actionRoutes } from './routes/actions.js';
 import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
+import { PendingDecisions } from './stream/decisions.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
 import type { ToolRegistry } from './tools/registry.js';
@@ -25,6 +27,8 @@ export interface AppOptions {
   titleTimeoutMs: number;
   /** On close, how long to wait for the replies and the titles to end once aborted. */
   shutdownTimeoutMs: number;
+  /** How long a write tool's action waits for the owner's decision before it counts as refused. */
+  decisionTimeoutMs: number;
 }
 
 export interface AppDeps {
@@ -69,6 +73,7 @@ const DEFAULT_OPTIONS: AppOptions = {
   pingIntervalMs: 15_000,
   titleTimeoutMs: 15_000,
   shutdownTimeoutMs: 5_000,
+  decisionTimeoutMs: 600_000,
 };
 
 function resolveOptions(overrides: Partial<AppOptions> = {}): AppOptions {
@@ -105,6 +110,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const activeReplies = new ActiveReplies();
   // A reply frees its lock at `done`, before its title is generated: the titles have their own registry.
   const titles = new TitleGenerations();
+  // The actions waiting for the owner: each reply waits here, the decision route answers.
+  const decisions = new PendingDecisions(timers, options.decisionTimeoutMs);
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
@@ -122,6 +129,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     llm: deps.llm,
     activeReplies,
     titles,
+    decisions,
     replySettings: {
       idleTimeoutMs: deps.config.llm.idleTimeoutMs,
       pingIntervalMs: options.pingIntervalMs,
@@ -130,6 +138,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       tools: deps.tools.all(),
     },
   });
+  await app.register(actionRoutes, { db: deps.db, decisions });
   await app.register(personalityRoutes, { db: deps.db });
   return app;
 }

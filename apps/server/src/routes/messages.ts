@@ -10,6 +10,7 @@ import {
   type ReplySettings,
   type TitleGenerations,
 } from '../stream/reply.js';
+import type { PendingDecisions } from '../stream/decisions.js';
 import { openSseStream, type SseStream } from '../stream/sse.js';
 import { parseId, requireConversation } from './params.js';
 
@@ -18,6 +19,7 @@ interface MessageRoutesOptions {
   llm: LlmClient;
   activeReplies: ActiveReplies;
   titles: TitleGenerations;
+  decisions: PendingDecisions;
   replySettings: ReplySettings;
 }
 
@@ -75,7 +77,7 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
 
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app,
-  { db, llm, activeReplies, titles, replySettings },
+  { db, llm, activeReplies, titles, decisions, replySettings },
   done,
 ) => {
   /**
@@ -121,6 +123,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         llm,
         activeReplies,
         titles,
+        decisions,
         controller,
         stream,
         log: request.log,

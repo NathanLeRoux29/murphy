@@ -36,6 +36,14 @@ describe('createProductionTools', () => {
     expect(names).toEqual(['datetime', 'weather']);
   });
 
+  it('registers no write tool: the confirmation is only tested with a tool of the tests', () => {
+    const service: WeatherService = { fetchWeather: () => Promise.resolve(REPORT) };
+    const kinds = createProductionTools(service)
+      .all()
+      .map((tool) => tool.kind);
+    expect(kinds).toEqual(['read', 'read']);
+  });
+
   it('gives the weather tool the injected service', async () => {
     const fetchWeather = vi.fn<WeatherService['fetchWeather']>(() => Promise.resolve(REPORT));
     const weather = createProductionTools({ fetchWeather })

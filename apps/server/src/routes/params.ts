@@ -12,6 +12,13 @@ export function parseId(params: unknown): string {
   return id.data;
 }
 
+/** The `:actionId` route parameter, or a French 400. */
+export function parseActionId(params: unknown): string {
+  const id = idSchema.safeParse((params as { actionId?: unknown }).actionId);
+  if (!id.success) throw invalidRequest("Identifiant d'action invalide.");
+  return id.data;
+}
+
 /** The conversation, or a French 404. */
 export function requireConversation(db: Db, id: string): Conversation {
   const conversation = db.conversations.get(id);
