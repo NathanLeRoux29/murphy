@@ -13,8 +13,8 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
 ### 1. Événements de flux des outils (`packages/shared`)
 
 - Quatre nouveaux membres du `streamEventSchema` (union discriminée) :
-  - `tool-start` : `{ type, toolCallId: uuid, label: string }` — `label` est le texte français de la bulle, construit par le serveur (« Murphy regarde la météo à Lyon… »), pour que l'appli n'ait pas à connaître les outils ;
-  - `tool-result` : `{ type, toolCallId: uuid, label: string }` — même logique au passé (« a regardé la météo à Lyon ») ;
+  - `tool-start` : `{ type, toolCallId: uuid, label: string }` — `label` est le texte français de la bulle, construit par le serveur (« Murphy regarde la météo à Villebidon… »), pour que l'appli n'ait pas à connaître les outils ;
+  - `tool-result` : `{ type, toolCallId: uuid, label: string }` — même logique au passé (« a regardé la météo à Villebidon ») ;
   - `action-proposed` : `{ type, actionId: uuid, title: string, detail: string }` — la carte de confirmation (« Titre » + détail de ce qui va être fait) ;
   - `action-decided` : `{ type, actionId: uuid, approved: boolean }` — la résolution de la carte, envoyée quelle que soit la décision (accord, refus, ou annulation par interruption).
 - `label`, `title` et `detail` : chaînes bornées (1 à 200 caractères après retrait des espaces), pas de plafond à 4 000.
@@ -32,9 +32,9 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
     /** Zod schema of the arguments; also given to the model as JSON Schema. */
     parameters: ZodType;
     kind: 'read' | 'write';
-    /** French bubble text while the tool runs, e.g. « regarde la météo à Lyon ». */
+    /** French bubble text while the tool runs, e.g. « regarde la météo à Villebidon ». */
     label(args: unknown): string;
-    /** French bubble text once done, e.g. « a regardé la météo à Lyon ». */
+    /** French bubble text once done, e.g. « a regardé la météo à Villebidon ». */
     resultLabel(args: unknown): string;
     /** The confirmation card, for a write tool only. */
     proposal?(args: unknown): { title: string; detail: string };
@@ -92,7 +92,7 @@ Chaque tâche suit le cycle habituel : issue GitHub → branche `<type>/<numéro
 
 - `src/api/stream.ts` : les quatre nouveaux événements atteignent les gestionnaires (`onToolStart`, `onToolResult`, `onActionProposed`, `onActionDecided`).
 - `src/state/messages.ts` : l'activité d'un message assistant est un état (liste de bulles + carte éventuelle), alimenté par les événements et par la relecture (colonne `activity` du `GET`).
-- `MessageList`/`MessageBubble` : bulle discrète sous la réponse en cours (« Murphy regarde la météo à Lyon… », puis le libellé au passé) ; style thème, textes français.
+- `MessageList`/`MessageBubble` : bulle discrète sous la réponse en cours (« Murphy regarde la météo à Villebidon… », puis le libellé au passé) ; style thème, textes français.
 - La mascotte gagne un état « travaille » pendant un appel d'outil (loupe), comme l'état « réfléchit » existant.
 - Tests : bulle affichée pendant l'outil, remplacée au résultat, relecture d'une conversation avec activité, mascotte.
 
