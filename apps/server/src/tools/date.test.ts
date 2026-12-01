@@ -1,0 +1,114 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { Db } from '../db/client.js';
+import { createDateTimeTool } from './date.js';
+import { createToolRegistry, toSdkTools } from './registry.js';
+
+const CONTEXT = { db: {} as Db, signal: new AbortController().signal };
+/** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
+const NO_OPTIONS = {} as never;
+
+/** No network in the tools' tests: any fetch would hit this stub, and the test would fail. */
+const fetchStub = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchStub);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  expect(fetchStub).not.toHaveBeenCalled();
+  fetchStub.mockClear();
+});
+// A Wednesday, early in the morning in UTC.
+const NOW = new Date('2026-03-04T05:06:07.000Z');
+
+describe('createDateTimeTool', () => {
+  it('is a read tool the registry accepts', () => {
+    const tool = createDateTimeTool();
+    expect(tool.name).toBe('datetime');
+    expect(tool.kind).toBe('read');
+    expect(createToolRegistry([tool]).all()).toEqual([tool]);
+  });
+
+  it("tells the model the time zone is the server's, named in the result", () => {
+    expect(createDateTimeTool().description).toContain(
+      "in the server's time zone (see `timeZone`)",
+    );
+  });
+
+  it('labels the bubble in French, without arguments', () => {
+    const tool = createDateTimeTool();
+    expect(tool.label({})).toBe("regarde la date et l'heure");
+    expect(tool.resultLabel({})).toBe("a regardé la date et l'heure");
+  });
+
+  it('gives the instant, its readable French form and the time zone', async () => {
+    const tool = createDateTimeTool({ now: () => NOW, timeZone: 'UTC' });
+    expect(await tool.execute({}, CONTEXT)).toEqual({
+      ok: true,
+      value: {
+        iso: '2026-03-04T05:06:07.000Z',
+        local: 'mercredi 4 mars 2026 à 05:06',
+        timeZone: 'UTC',
+      },
+    });
+  });
+
+  it('reads the local form in the given time zone, which can change the day', async () => {
+    // Etc/GMT+10 is UTC-10 (the sign is inverted in these names): still Tuesday evening there.
+    const tool = createDateTimeTool({ now: () => NOW, timeZone: 'Etc/GMT+10' });
+    expect(await tool.execute({}, CONTEXT)).toEqual({
+      ok: true,
+      value: {
+        iso: '2026-03-04T05:06:07.000Z',
+        local: 'mardi 3 mars 2026 à 19:06',
+        timeZone: 'Etc/GMT+10',
+      },
+    });
+  });
+
+  it("uses the server's clock and time zone by default", async () => {
+    const before = Date.now();
+    const result = await createDateTimeTool().execute({}, CONTEXT);
+    const after = Date.now();
+    if (!result.ok) throw new Error('the tool should succeed');
+    const value = result.value as { iso: string; local: string; timeZone: string };
+    expect(value.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const instant = Date.parse(value.iso);
+    expect(instant).toBeGreaterThanOrEqual(before);
+    expect(instant).toBeLessThanOrEqual(after);
+    expect(value.local).toMatch(/^\p{L}+ \d{1,2} \p{L}+ \d{4} à \d{2}:\d{2}$/u);
+  });
+
+  describe("the server's time zone", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    async function zoneUnderTz(tz: string): Promise<unknown> {
+      // Node applies a new TZ at once, to Intl as to Date.
+      vi.stubEnv('TZ', tz);
+      const result = await createDateTimeTool({ now: () => NOW }).execute({}, CONTEXT);
+      if (!result.ok) throw new Error('the tool should succeed');
+      return (result.value as { timeZone?: unknown }).timeZone;
+    }
+
+    it('is the one of the process, even far from UTC', async () => {
+      expect(await zoneUnderTz('Etc/GMT+10')).toBe('Etc/GMT+10');
+    });
+
+    it.each([
+      ['an empty TZ, resolved as Etc/Unknown, which Intl refuses', ''],
+      ['an unknown TZ, resolved as no zone at all', 'Zone/Inconnue'],
+    ])('falls back to UTC with %s', async (_case, tz) => {
+      expect(await zoneUnderTz(tz)).toBe('UTC');
+    });
+  });
+
+  it('runs through the SDK tools with the empty arguments a model sends', async () => {
+    const tools = toSdkTools([createDateTimeTool({ now: () => NOW, timeZone: 'UTC' })], CONTEXT);
+    const result: unknown = await tools['datetime']?.execute?.({}, NO_OPTIONS);
+    expect(result).toMatchObject({ ok: true, value: { iso: '2026-03-04T05:06:07.000Z' } });
+  });
+});

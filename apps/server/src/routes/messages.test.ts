@@ -22,6 +22,7 @@ import {
   type TestServer,
 } from '../../test/helpers.js';
 import type { FakeLlm } from '../../test/fakeLlm.js';
+import { FAKE_WEATHER_REPORT, fakeWeather } from '../../test/fakeWeather.js';
 import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
 import Fastify from 'fastify';
 import { registerCore } from '../core.js';
@@ -812,6 +813,48 @@ describe('POST /conversations/:id/messages', () => {
   });
 });
 
+describe("Murphy's tools", () => {
+  /** The body of the n-th streamed request to the model. */
+  function streamedBody(server: TestServer, n: number) {
+    const request = server.fake.requests.filter((candidate) => candidate.stream)[n];
+    return request?.body as {
+      tools?: { function: { name: string } }[];
+      messages: { role: string; content: unknown }[];
+    };
+  }
+
+  it('lets the model call the weather tool, sends it the result, and completes the reply', async () => {
+    const weather = fakeWeather();
+    const server = await startTestServer({ weather: weather.service });
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
+      { kind: 'stream', chunks: ['Il fait ', 'doux.'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+
+    // The tool events are not relayed yet (task 7): the reply reads as before.
+    expect(events.filter((event) => event.type !== 'title').map((event) => event.type)).toEqual([
+      'start',
+      'delta',
+      'delta',
+      'done',
+    ]);
+    expect(server.db.messages.list(id)[1]).toMatchObject({
+      content: 'Il fait doux.',
+      status: 'complete',
+    });
+    expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
+      'datetime',
+      'weather',
+    ]);
+    expect(weather.cities).toEqual(['Villefictive']);
+    const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
+    expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
+  });
+});
+
 describe('POST /conversations/:id/messages/retry', () => {
   const NOTHING_TO_RETRY = 'Rien à réessayer.';
   const BUSY = 'Une réponse est déjà en cours.';
@@ -1544,6 +1587,7 @@ describe('shutting down', () => {
         pingIntervalMs: 1_000,
         titleTimeoutMs: 1_000,
         timers: manualTimers(),
+        tools: [],
       },
     });
     const { id } = db.conversations.create();

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
 import { E2E_ACCESS_TOKEN, E2E_REPLY, e2eTitle, startE2eServer } from './e2eServer.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm } from './fakeLlm.js';
+import { FAKE_WEATHER_REPORT } from './fakeWeather.js';
 import { readSse } from './helpers.js';
 
 const silent = { write: () => undefined };
@@ -104,6 +105,41 @@ describe('startE2eServer', () => {
     const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
     expect(text).toBe(E2E_REPLY);
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
+  });
+
+  it('answers the weather from a fake service, never from Open-Meteo', async () => {
+    const fakes: FakeLlm[] = [];
+    server = await startE2eServer({
+      port: 0,
+      loggerStream: silent,
+      startFake: async (options) => {
+        const fake = await startFakeLlm(options);
+        fakes.push(fake);
+        return fake;
+      },
+    });
+    const [fake] = fakes;
+    if (fake === undefined) throw new Error('the fake model should have started');
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }],
+    });
+    const url = `http://127.0.0.1:${String(server.port)}`;
+    const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
+    const { id } = (await created.json()) as { id: string };
+
+    const reply = await call(`${url}/conversations/${id}/messages`, {
+      method: 'POST',
+      body: { content: 'Quel temps fait-il ?' },
+    });
+    const events = await readSse(reply);
+    const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+    expect(text).toBe(E2E_REPLY);
+    const followUp = fake.requests.filter((request) => request.stream)[1]?.body as {
+      messages: { role: string; content: unknown }[];
+    };
+    const result = followUp.messages.find((message) => message.role === 'tool');
+    expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
   });
 
   it.skipIf(externalAddress === undefined)(

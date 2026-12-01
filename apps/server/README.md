@@ -43,19 +43,29 @@ cp .env.example .env
 
 Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est jamais committé** : il est ignoré par Git, car il contient la clé du modèle et le code d'accès.
 
-| Variable              | Rôle                                                                                | Règle                                                                                                                                                                                                | Par défaut             |
-| --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `LLM_BASE_URL`        | Adresse de l'API du modèle, compatible OpenAI                                       | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe. | aucune                 |
-| `LLM_API_KEY`         | Clé d'API du modèle                                                                 | Obligatoire, non vide, sans espace                                                                                                                                                                   | aucune                 |
-| `LLM_MODEL`           | Nom du modèle (par exemple `glm-5`)                                                 | Obligatoire, non vide                                                                                                                                                                                | aucune                 |
-| `ACCESS_TOKEN`        | Code d'accès que l'appli (ou `curl`) doit présenter                                 | Obligatoire. Au moins 16 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                              | aucune                 |
-| `PORT`                | Port d'écoute                                                                       | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                    | `3000`                 |
-| `HOST`                | Adresse d'écoute                                                                    | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                           | `0.0.0.0`              |
-| `DB_PATH`             | Chemin du fichier SQLite                                                            | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                       | `./data/murphy.sqlite` |
-| `LLM_IDLE_TIMEOUT_MS` | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée | Entier de 1 à 2147483647                                                                                                                                                                             | `60000` (60 s)         |
-| `LOG_LEVEL`           | Niveau des journaux                                                                 | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                       | `info`                 |
+| Variable                | Rôle                                                                                               | Règle                                                                                                                                                                                                | Par défaut                                |
+| ----------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `LLM_BASE_URL`          | Adresse de l'API du modèle, compatible OpenAI                                                      | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe. | aucune                                    |
+| `LLM_API_KEY`           | Clé d'API du modèle                                                                                | Obligatoire, non vide, sans espace                                                                                                                                                                   | aucune                                    |
+| `LLM_MODEL`             | Nom du modèle (par exemple `glm-5`)                                                                | Obligatoire, non vide                                                                                                                                                                                | aucune                                    |
+| `ACCESS_TOKEN`          | Code d'accès que l'appli (ou `curl`) doit présenter                                                | Obligatoire. Au moins 16 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                              | aucune                                    |
+| `PORT`                  | Port d'écoute                                                                                      | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                    | `3000`                                    |
+| `HOST`                  | Adresse d'écoute                                                                                   | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                           | `0.0.0.0`                                 |
+| `DB_PATH`               | Chemin du fichier SQLite                                                                           | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                       | `./data/murphy.sqlite`                    |
+| `LLM_IDLE_TIMEOUT_MS`   | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée                | Entier de 1 à 2147483647                                                                                                                                                                             | `60000` (60 s)                            |
+| `LOG_LEVEL`             | Niveau des journaux                                                                                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                       | `info`                                    |
+| `WEATHER_GEOCODING_URL` | Adresse de l'API de recherche des villes du service météo (Open-Meteo, public, sans clé ni compte) | URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres                                                                                                                            | `https://geocoding-api.open-meteo.com/v1` |
+| `WEATHER_FORECAST_URL`  | Adresse de l'API de prévisions du service météo (Open-Meteo)                                       | Mêmes règles que `WEATHER_GEOCODING_URL`                                                                                                                                                             | `https://api.open-meteo.com/v1`           |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
+
+### Service météo et confidentialité
+
+Murphy peut regarder la météo d'une ville. Quand tu lui demandes le temps qu'il fait quelque part, le serveur envoie **le nom de la ville** à Open-Meteo, un service public sans clé ni compte : d'abord à l'API de recherche des villes (`WEATHER_GEOCODING_URL`), puis les coordonnées trouvées à l'API de prévisions (`WEATHER_FORECAST_URL`). Rien d'autre ne part : ni la conversation, ni la clé du modèle, ni le code d'accès. Les redirections ne sont jamais suivies.
+
+Pour utiliser une autre instance compatible avec Open-Meteo (par exemple hébergée chez toi), remplace ces deux adresses dans `.env`. Le serveur y ajoute `/search` et `/forecast`.
+
+Une recherche météo abandonne au bout de 10 s. Pendant ce temps, le modèle n'envoie rien : garde `LLM_IDLE_TIMEOUT_MS` nettement au-dessus (60 s par défaut), sinon la réponse serait abandonnée avant la météo.
 
 ### Choisir un code d'accès
 
@@ -295,6 +305,8 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 ### Ce que reçoit le modèle
 
 À chaque réponse, le modèle reçoit des instructions fixes (Murphy, assistant personnel, en français, clair et concis) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
+
+Il peut aussi appeler deux outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur) et `weather` (la météo actuelle d'une ville, voir [Service météo et confidentialité](#service-météo-et-confidentialité)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE ne signale pas encore ces appels : seule la réponse finale arrive, en `delta`.
 
 ## Une discussion complète avec `curl`
 
@@ -587,6 +599,7 @@ Ce que fixe l'image :
 - le port **3000** est exposé ; `-p 3000:3000` le rend joignable sur la machine hôte ;
 - la base vit dans le **volume `/data`** : avec `-v murphy-data:/data`, un volume nommé garde les conversations quand le conteneur est recréé ou mis à jour ;
 - le serveur tourne sous l'utilisateur non root **uid 1000** (`node`).
+- le fuseau horaire est **UTC** : l'outil date et heure de Murphy donne l'heure de ce fuseau. Pour un autre fuseau, ajoute `-e TZ=…` avec un nom de fuseau IANA, de la forme `Continent/Ville`. Node embarque ses propres données de fuseaux : rien d'autre à installer dans l'image. Un `TZ` vide ou inconnu ne bloque pas le démarrage : l'outil retombe sur UTC.
 
 ### Droits sur le volume
 
@@ -778,20 +791,20 @@ Quand le serveur ne peut pas démarrer, il affiche **une ligne en français** su
 
 Raisons possibles dans `Configuration invalide` :
 
-| Raison                                                  | Variable                      | Que faire                                                                                                  |
-| ------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `manquante`                                             | toute variable obligatoire    | Ajoute la variable.                                                                                        |
-| `ne doit pas être vide`                                 | toute variable obligatoire    | Donne-lui une valeur. (Une variable facultative vide prend sa valeur par défaut.)                          |
-| `doit être une URL http ou https`                       | `LLM_BASE_URL`                | Écris une adresse complète, qui commence par `http://` ou `https://`.                                      |
-| `doit avoir un nom d'hôte`                              | `LLM_BASE_URL`                | Vérifie qu'il n'y a pas de `/` en trop après `https://`.                                                   |
-| `ne doit pas contenir d'identifiants`                   | `LLM_BASE_URL`                | Retire `utilisateur:motdepasse@` de l'adresse ; la clé va dans `LLM_API_KEY`.                              |
-| `ne doit pas contenir de paramètres`                    | `LLM_BASE_URL`                | Retire la partie `?…` ou `#…`.                                                                             |
-| `ne doit pas contenir d'espace`                         | `LLM_API_KEY`                 | Retire les espaces, souvent copiés par erreur au début ou à la fin.                                        |
-| `ne doit contenir que des caractères ASCII sans espace` | `ACCESS_TOKEN`                | Retire espaces et accents, ou génère un code avec la commande de [Configuration](#choisir-un-code-daccès). |
-| `doit être remplacé par un vrai code`                   | `ACCESS_TOKEN`                | Remplace la valeur d'exemple `remplace-moi`.                                                               |
-| `doit faire au moins 16 caractères`                     | `ACCESS_TOKEN`                | Choisis un code plus long.                                                                                 |
-| `doit être un entier entre … et …`                      | `PORT`, `LLM_IDLE_TIMEOUT_MS` | Écris un nombre entier dans l'intervalle indiqué, sans unité.                                              |
-| `doit valoir l'une de ces valeurs : …`                  | `LOG_LEVEL`                   | Choisis l'une des valeurs listées.                                                                         |
+| Raison                                                  | Variable                                                        | Que faire                                                                                                  |
+| ------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `manquante`                                             | toute variable obligatoire                                      | Ajoute la variable.                                                                                        |
+| `ne doit pas être vide`                                 | toute variable obligatoire                                      | Donne-lui une valeur. (Une variable facultative vide prend sa valeur par défaut.)                          |
+| `doit être une URL http ou https`                       | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Écris une adresse complète, qui commence par `http://` ou `https://`.                                      |
+| `doit avoir un nom d'hôte`                              | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Vérifie qu'il n'y a pas de `/` en trop après `https://`.                                                   |
+| `ne doit pas contenir d'identifiants`                   | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Retire `utilisateur:motdepasse@` de l'adresse. Pour `LLM_BASE_URL`, la clé va dans `LLM_API_KEY`.          |
+| `ne doit pas contenir de paramètres`                    | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Retire la partie `?…` ou `#…`.                                                                             |
+| `ne doit pas contenir d'espace`                         | `LLM_API_KEY`                                                   | Retire les espaces, souvent copiés par erreur au début ou à la fin.                                        |
+| `ne doit contenir que des caractères ASCII sans espace` | `ACCESS_TOKEN`                                                  | Retire espaces et accents, ou génère un code avec la commande de [Configuration](#choisir-un-code-daccès). |
+| `doit être remplacé par un vrai code`                   | `ACCESS_TOKEN`                                                  | Remplace la valeur d'exemple `remplace-moi`.                                                               |
+| `doit faire au moins 16 caractères`                     | `ACCESS_TOKEN`                                                  | Choisis un code plus long.                                                                                 |
+| `doit être un entier entre … et …`                      | `PORT`, `LLM_IDLE_TIMEOUT_MS`                                   | Écris un nombre entier dans l'intervalle indiqué, sans unité.                                              |
+| `doit valoir l'une de ces valeurs : …`                  | `LOG_LEVEL`                                                     | Choisis l'une des valeurs listées.                                                                         |
 
 Autres situations :
 

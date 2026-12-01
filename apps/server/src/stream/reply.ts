@@ -7,6 +7,7 @@ import { selectHistory } from '../llm/history.js';
 import { generateTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import type { Timers } from '../timers.js';
+import type { ToolDefinition } from '../tools/registry.js';
 import type { SseStream } from './sse.js';
 
 /** Why a reply was aborted before its end. */
@@ -175,6 +176,11 @@ export interface ReplySettings {
   /** The title request is abandoned after this long, for the fallback title. */
   titleTimeoutMs: number;
   timers: Timers;
+  /**
+   * The tools the model may call. A tool may run for a while without any chunk: each must give up
+   * well within `idleTimeoutMs`, or the reply is abandoned as silent.
+   */
+  tools: readonly ToolDefinition[];
 }
 
 export interface ReplyContext extends ReplySettings {
@@ -381,6 +387,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         instructions: chatInstructions(db),
         messages,
         signal: controller.signal,
+        tools: { definitions: context.tools, db },
       })) {
         armIdleTimer();
         if (chunk.type === 'text') {

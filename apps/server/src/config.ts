@@ -24,6 +24,11 @@ export interface Config {
   readonly host: string;
   readonly dbPath: string;
   readonly logLevel: LogLevel;
+  /** Base URLs of the public weather service: the geocoding API, then the forecast API. */
+  readonly weather: {
+    readonly geocodingUrl: string;
+    readonly forecastUrl: string;
+  };
 }
 
 /**
@@ -76,14 +81,17 @@ const text = requiredString.min(1, 'ne doit pas être vide');
 
 const secret = text.regex(/^[^\s\p{Cc}]+$/u, "ne doit pas contenir d'espace");
 
-const baseUrl = text.transform((raw, ctx) => {
-  const parsed = parseBaseUrl(raw);
-  if (typeof parsed === 'string') {
-    ctx.issues.push({ code: 'custom', message: parsed, input: raw });
-    return z.NEVER;
-  }
-  return parsed.origin + normalizePath(parsed.pathname);
-});
+/** An http(s) base URL, written back as origin + path without trailing slash. */
+function baseUrl(normalize: (pathname: string) => string) {
+  return text.transform((raw, ctx) => {
+    const parsed = parseBaseUrl(raw);
+    if (typeof parsed === 'string') {
+      ctx.issues.push({ code: 'custom', message: parsed, input: raw });
+      return z.NEVER;
+    }
+    return parsed.origin + normalize(parsed.pathname);
+  });
+}
 
 // The rule is shared with the app (`@murphy/shared`); only the wording is the server's.
 const ACCESS_TOKEN_MESSAGES: Record<AccessTokenProblem, string> = {
@@ -110,7 +118,7 @@ function integer(min: number, max: number) {
 }
 
 const schema = z.object({
-  LLM_BASE_URL: baseUrl,
+  LLM_BASE_URL: baseUrl(normalizePath),
   LLM_API_KEY: secret,
   LLM_MODEL: requiredString.trim().min(1, 'ne doit pas être vide'),
   ACCESS_TOKEN: accessToken,
@@ -123,9 +131,22 @@ const schema = z.object({
       error: `doit valoir l'une de ces valeurs : ${LOG_LEVELS.join(', ')}`,
     })
     .default('info'),
+  // Open-Meteo: public, without key or account. The defaults are the transformed values.
+  WEATHER_GEOCODING_URL: baseUrl(trimTrailingSlashes).default(
+    'https://geocoding-api.open-meteo.com/v1',
+  ),
+  WEATHER_FORECAST_URL: baseUrl(trimTrailingSlashes).default('https://api.open-meteo.com/v1'),
 });
 
-const OPTIONAL_VARIABLES = ['PORT', 'HOST', 'DB_PATH', 'LLM_IDLE_TIMEOUT_MS', 'LOG_LEVEL'];
+const OPTIONAL_VARIABLES = [
+  'PORT',
+  'HOST',
+  'DB_PATH',
+  'LLM_IDLE_TIMEOUT_MS',
+  'LOG_LEVEL',
+  'WEATHER_GEOCODING_URL',
+  'WEATHER_FORECAST_URL',
+];
 
 /** Names of every environment variable `loadConfig` reads. */
 export const CONFIG_VARIABLES: readonly string[] = Object.keys(schema.shape);
@@ -160,5 +181,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     host: values.HOST,
     dbPath: values.DB_PATH,
     logLevel: values.LOG_LEVEL,
+    weather: Object.freeze({
+      geocodingUrl: values.WEATHER_GEOCODING_URL,
+      forecastUrl: values.WEATHER_FORECAST_URL,
+    }),
   });
 }

@@ -4,12 +4,14 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sseEvents, TEST_TOKEN } from '../test/helpers.js';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { fakeWeather } from '../test/fakeWeather.js';
+import { readSse, sseEvents, TEST_TOKEN } from '../test/helpers.js';
 import type { AppOptions } from './app.js';
 import { ConfigError } from './config.js';
 import { MigrationsError } from './db/client.js';
 import type { LlmClient } from './llm/client.js';
+import type { WeatherService } from './tools/weather.js';
 import { ActiveReplies } from './stream/reply.js';
 import { runServer, startServer, startupFailureMessage, type RunningServer } from './start.js';
 
@@ -37,6 +39,9 @@ describe('startServer', () => {
       LLM_BASE_URL: 'http://127.0.0.1:9/v1',
       LLM_API_KEY: 'test-api-key',
       LLM_MODEL: 'test-model',
+      // A closed port, like the model's: no test can reach Open-Meteo, even by mistake.
+      WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
+      WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
       ACCESS_TOKEN: TEST_TOKEN,
       HOST: '127.0.0.1',
       PORT: '0',
@@ -48,7 +53,7 @@ describe('startServer', () => {
 
   async function start(
     overrides: Record<string, string | undefined> = {},
-    seams: { llm?: LlmClient; options?: Partial<AppOptions> } = {},
+    seams: { llm?: LlmClient; options?: Partial<AppOptions>; weather?: WeatherService } = {},
   ) {
     const server = await startServer(env(overrides), {
       loggerStream: { write: (line: string) => void lines.push(line) },
@@ -130,6 +135,94 @@ describe('startServer', () => {
     const stopping = server.stop();
     await expect(stopping).resolves.toEqual({ deadlineReached: true });
     release.resolve();
+  });
+
+  describe("Murphy's tools", () => {
+    type StreamChatInput = Parameters<LlmClient['streamChat']>[0];
+
+    /** A model that records the tools of each reply and answers « Midi. ». */
+    function recordingLlm() {
+      const inputs: StreamChatInput[] = [];
+      const llm: LlmClient = {
+        // eslint-disable-next-line @typescript-eslint/require-await
+        async *streamChat(input) {
+          inputs.push(input);
+          yield { type: 'text', text: 'Midi.' };
+        },
+        complete: () => Promise.resolve(''),
+      };
+      return { llm, inputs };
+    }
+
+    /** Sends one message through the running server and reads the reply to its end. */
+    async function chat(server: RunningServer): Promise<void> {
+      const origin = `http://127.0.0.1:${String(server.port)}`;
+      const authorization = `Bearer ${TEST_TOKEN}`;
+      const created = await fetch(`${origin}/conversations`, {
+        method: 'POST',
+        headers: { authorization },
+      });
+      const { id } = (await created.json()) as { id: string };
+      const response = await fetch(`${origin}/conversations/${id}/messages`, {
+        method: 'POST',
+        headers: { authorization, 'content-type': 'application/json' },
+        body: JSON.stringify({ content: 'Bonjour' }),
+      });
+      expect((await readSse(response)).map((event) => event.type)).toContain('done');
+    }
+
+    function weatherToolOf(input: StreamChatInput | undefined) {
+      const tool = input?.tools?.definitions.find((definition) => definition.name === 'weather');
+      if (tool === undefined || input?.tools === undefined) throw new Error('no weather tool');
+      return { tool, context: { db: input.tools.db, signal: new AbortController().signal } };
+    }
+
+    it('offers the model exactly the date and time tool and the weather tool', async () => {
+      const { llm, inputs } = recordingLlm();
+      const weather = fakeWeather();
+      await chat(await start({}, { llm, weather: weather.service }));
+
+      expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
+        'datetime',
+        'weather',
+      ]);
+      const { tool, context } = weatherToolOf(inputs[0]);
+      await tool.execute({ city: 'Villefictive' }, context);
+      expect(weather.cities).toEqual(['Villefictive']);
+    });
+
+    it('asks the weather of the configured addresses by default', async () => {
+      const paths: string[] = [];
+      const local: Server = createServer((req, res) => {
+        paths.push(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
+        // An unknown city: the forecast is never asked.
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+      });
+      await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
+      onTestFinished(
+        () =>
+          new Promise<void>((resolve) => {
+            local.close(() => {
+              resolve();
+            });
+          }),
+      );
+      const base = `http://127.0.0.1:${String((local.address() as AddressInfo).port)}`;
+      const { llm, inputs } = recordingLlm();
+      await chat(
+        await start(
+          { WEATHER_GEOCODING_URL: `${base}/geo`, WEATHER_FORECAST_URL: `${base}/meteo` },
+          { llm },
+        ),
+      );
+
+      const { tool, context } = weatherToolOf(inputs[0]);
+      expect(await tool.execute({ city: 'Villefictive' }, context)).toEqual({
+        ok: false,
+        error: 'City not found.',
+      });
+      expect(paths).toEqual(['/geo/search']);
+    });
   });
 
   it('fails with a ConfigError before touching the database when the config is invalid', async () => {
@@ -376,6 +469,8 @@ describe('runServer', () => {
               LLM_BASE_URL: 'http://127.0.0.1:9/v1',
               LLM_API_KEY: 'test-api-key',
               LLM_MODEL: 'test-model',
+              WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
+              WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
               ACCESS_TOKEN: TEST_TOKEN,
               HOST: '127.0.0.1',
               PORT: '0',

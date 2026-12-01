@@ -12,6 +12,7 @@ import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
+import type { ToolRegistry } from './tools/registry.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {
@@ -34,6 +35,11 @@ export interface AppDeps {
    */
   db: Db;
   llm: LlmClient;
+  /**
+   * The tools the model may call in every reply. No default: the caller decides where the
+   * weather comes from (Open-Meteo in production, a fake in the tests).
+   */
+  tools: ToolRegistry;
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
   /** The timers of the replies and of the shutdown deadline; the global ones by default. */
@@ -121,6 +127,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       pingIntervalMs: options.pingIntervalMs,
       titleTimeoutMs: options.titleTimeoutMs,
       timers,
+      tools: deps.tools.all(),
     },
   });
   await app.register(personalityRoutes, { db: deps.db });
