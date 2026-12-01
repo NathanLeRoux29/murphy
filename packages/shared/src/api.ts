@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { displayTextSchema } from './streamEvents';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -11,6 +12,18 @@ export const conversationSchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 
+/**
+ * A tool bubble: `running` until its result, then `done` (whether the tool succeeded or not: the
+ * reply's text says so), or `cancelled` when the reply ended before the result.
+ */
+export const activityStateSchema = z.enum(['running', 'done', 'cancelled']);
+export const activityEntrySchema = z.object({
+  label: displayTextSchema,
+  state: activityStateSchema,
+});
+/** What Murphy did during a reply, in order: one entry per tool call. */
+export const messageActivitySchema = z.array(activityEntrySchema);
+
 export const messageSchema = z.object({
   id: z.uuid(),
   conversationId: z.uuid(),
@@ -18,6 +31,8 @@ export const messageSchema = z.object({
   content: z.string(),
   status: messageStatusSchema,
   createdAt: z.iso.datetime(),
+  /** Absent for a message without any tool call. */
+  activity: messageActivitySchema.optional(),
 });
 
 // Length limits are counted in Unicode code points (zod 4), not UTF-16 code units, after trimming.
@@ -56,6 +71,9 @@ export type Conversation = z.infer<typeof conversationSchema>;
 export type Message = z.infer<typeof messageSchema>;
 export type MessageRole = z.infer<typeof messageRoleSchema>;
 export type MessageStatus = z.infer<typeof messageStatusSchema>;
+export type ActivityState = z.infer<typeof activityStateSchema>;
+export type ActivityEntry = z.infer<typeof activityEntrySchema>;
+export type MessageActivity = z.infer<typeof messageActivitySchema>;
 export type CreateMessageRequest = z.infer<typeof createMessageRequestSchema>;
 export type RenameConversationRequest = z.infer<typeof renameConversationRequestSchema>;
 export type ConversationListResponse = z.infer<typeof conversationListResponseSchema>;

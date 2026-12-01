@@ -37,8 +37,11 @@ const errorEventSchema = z.object({
   message: z.string().min(1),
 });
 
-/** French text built by the server for the app to display as is. */
-const displayTextSchema = z.string().trim().min(1).max(200);
+/** The longest French text the server builds for the app to display as is, in code points. */
+export const MAX_DISPLAY_TEXT_LENGTH = 200;
+
+/** French text built by the server for the app to display as is: a tool bubble, a card. */
+export const displayTextSchema = z.string().trim().min(1).max(MAX_DISPLAY_TEXT_LENGTH);
 
 const toolStartEventSchema = z.object({
   type: z.literal('tool-start'),
