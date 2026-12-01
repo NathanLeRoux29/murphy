@@ -42,8 +42,12 @@ describe('decodeStreamEvent', () => {
     { type: 'title', title: 'Idées de repas' },
     { type: 'done', messageId: MESSAGE_ID },
     { type: 'error', code: 'llm_timeout', message: 'Murphy ne répond pas.' },
-    { type: 'tool-start', toolCallId: TOOL_CALL_ID, label: 'Murphy regarde la météo à Lyon…' },
-    { type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a regardé la météo à Lyon' },
+    {
+      type: 'tool-start',
+      toolCallId: TOOL_CALL_ID,
+      label: 'Murphy regarde la météo à Villebidon…',
+    },
+    { type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a regardé la météo à Villebidon' },
     {
       type: 'action-proposed',
       actionId: ACTION_ID,
