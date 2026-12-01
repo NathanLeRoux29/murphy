@@ -325,6 +325,17 @@ describe('toSdkTools with hooks', () => {
     expect(steps).toEqual(['started call_a']);
   });
 
+  it('tells the hooks a tool that throws ended, as a failure without its message', async () => {
+    const { steps, hooks } = recordingHooks();
+    const execute = vi.fn().mockRejectedValue(new Error('secret du propriétaire'));
+    const tools = toSdkTools([weatherTool(execute)], CONTEXT, hooks);
+
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+
+    expect(result).toEqual({ ok: false, error: 'Tool failed' });
+    expect(steps).toEqual(['started call_a', 'ended call_a {"ok":false,"error":"Tool failed"}']);
+  });
+
   it('runs nothing when a hook throws, and reports a failure without its message', async () => {
     const execute = vi.fn();
     const tools = toSdkTools([weatherTool(execute), noteTool(execute)], CONTEXT, {

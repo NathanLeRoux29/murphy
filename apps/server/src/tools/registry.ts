@@ -152,10 +152,26 @@ async function runDefinition(
     }
     if (isAborted(context.signal)) return INTERRUPTED;
     await hooks.started?.(call);
-    const result = await untilAborted(() => definition.execute(call.args, context), context.signal);
+    const result = await untilAborted(
+      () => runTool(definition, call.args, context),
+      context.signal,
+    );
     if (result === undefined) return INTERRUPTED;
     hooks.ended?.(call, result);
     return result;
+  } catch {
+    return FAILED;
+  }
+}
+
+/** The tool's run: one that throws ended all the same, as a failure without its message. */
+async function runTool(
+  definition: ToolDefinition,
+  args: unknown,
+  context: ToolContext,
+): Promise<ToolResult> {
+  try {
+    return await definition.execute(args, context);
   } catch {
     return FAILED;
   }

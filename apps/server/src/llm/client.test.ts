@@ -14,6 +14,7 @@ import {
   type LlmClient,
   type LlmErrorKind,
   MAX_TOOL_ROUNDS,
+  type ProposedAction,
   ToolLabelError,
 } from './client.js';
 
@@ -689,7 +690,7 @@ describe('streamChat with tools: rounds and failures', () => {
     },
   );
 
-  it('runs two calls of one round one after the other, in order, each under its own id', async () => {
+  it('runs two calls of one round one after the other, in order, each under its own id, each bubble while it runs', async () => {
     const order: string[] = [];
     const execute = vi.fn<Execute>(async (args) => {
       const { key } = args as { key: string };
@@ -711,10 +712,11 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(first).toMatch(UUID);
     expect(second).toMatch(UUID);
     expect(first).not.toBe(second);
+    // A bubble starts when its tool starts running, not when the model announces the call.
     expect(chunks).toEqual([
       { type: 'tool-start', toolCallId: first, label: 'cherche un' },
-      { type: 'tool-start', toolCallId: second, label: 'cherche deux' },
       { type: 'tool-result', toolCallId: first, label: 'a cherché un', ok: true },
+      { type: 'tool-start', toolCallId: second, label: 'cherche deux' },
       { type: 'tool-result', toolCallId: second, label: 'a cherché deux', ok: true },
       ...text('Fini.'),
     ]);
@@ -1026,6 +1028,35 @@ describe('streamChat with tools: interruption', () => {
     expect(fake.requests).toHaveLength(1);
   });
 
+  it('shows no bubble for a call of the round that never runs: the abort came during the one before', async () => {
+    const { execute } = waitingTool();
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [
+        { name: 'lookup', arguments: '{"key":"un"}' },
+        { name: 'lookup', arguments: '{"key":"deux"}' },
+      ],
+    });
+    const controller = new AbortController();
+
+    const pending = streamWithTools([lookupTool(execute)], controller.signal);
+    await vi.waitFor(() => {
+      expect(execute).toHaveBeenCalled();
+    });
+    controller.abort();
+    const { chunks, error } = await pending;
+
+    expect(chunks).toEqual([
+      {
+        type: 'tool-start',
+        toolCallId: expect.stringMatching(UUID) as unknown,
+        label: 'cherche un',
+      },
+    ]);
+    expectLlmError(error, 'aborted');
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
   it('aborts the running tool when the consumer stops iterating', async () => {
     const { execute, seen } = waitingTool();
     fake.enqueueStream({
@@ -1048,6 +1079,274 @@ describe('streamChat with tools: interruption', () => {
 
     expect(seen[0]?.aborted).toBe(true);
     expect(fake.requests).toHaveLength(1);
+  });
+});
+
+describe('streamChat with tools: confirmation of a write tool', () => {
+  function idsOf(chunks: LlmChunk[]): string[] {
+    return chunks.flatMap((chunk) => ('toolCallId' in chunk ? [chunk.toolCallId] : []));
+  }
+
+  const NOTE_CALL = { id: 'call_a', name: 'note', arguments: '{"key":"rendez-vous"}' };
+
+  /** A write tool of the tests: it notes a key, once the owner agreed. */
+  function noteTool(execute: Execute, overrides: Partial<ToolDefinition> = {}): ToolDefinition {
+    return lookupTool(execute, {
+      name: 'note',
+      kind: 'write',
+      label: (args) => `note ${(args as { key: string }).key}`,
+      resultLabel: (args) => `a noté ${(args as { key: string }).key}`,
+      proposal: (args) => ({
+        title: 'Noter',
+        detail: `Noter ${(args as { key: string }).key}`,
+      }),
+      ...overrides,
+    });
+  }
+
+  type Confirm = (action: ProposedAction, signal: AbortSignal) => Promise<boolean>;
+
+  function streamConfirming(
+    definitions: readonly ToolDefinition[],
+    confirm: Confirm,
+    callSignal: AbortSignal = signal(),
+  ): Promise<{ chunks: LlmChunk[]; error: unknown }> {
+    return consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: callSignal,
+        tools: { definitions, db: DB, confirm },
+      }),
+    );
+  }
+
+  /** A decision the test gives when it wants; it records what it was asked. */
+  function pendingDecision() {
+    let decide: (approved: boolean) => void = () => undefined;
+    const asked: { action: ProposedAction; signal: AbortSignal }[] = [];
+    const confirm = vi.fn<Confirm>(
+      (action, actionSignal) =>
+        new Promise<boolean>((resolve) => {
+          asked.push({ action, signal: actionSignal });
+          decide = resolve;
+        }),
+    );
+    return {
+      confirm,
+      asked,
+      decide: (approved: boolean) => {
+        decide(approved);
+      },
+    };
+  }
+
+  it('proposes the action, waits for the decision, then runs the tool once approved', async () => {
+    const execute = found('noté');
+    const decision = pendingDecision();
+    fake.enqueueStream(
+      { kind: 'toolCalls', chunks: ['Je le note. '], calls: [NOTE_CALL] },
+      { kind: 'stream', chunks: ['C’est noté.'] },
+    );
+
+    const pending = streamConfirming([noteTool(execute)], decision.confirm);
+    await vi.waitFor(() => {
+      expect(decision.asked).toHaveLength(1);
+    });
+    // Nothing runs while the owner decides.
+    expect(execute).not.toHaveBeenCalled();
+    expect(fake.requests).toHaveLength(1);
+    decision.decide(true);
+    const { chunks, error } = await pending;
+
+    expect(error).toBeUndefined();
+    const { actionId } = decision.asked[0]?.action ?? { actionId: '' };
+    expect(actionId).toMatch(UUID);
+    expect(decision.asked[0]?.action).toEqual({
+      actionId,
+      title: 'Noter',
+      detail: 'Noter rendez-vous',
+    });
+    const [toolCallId] = idsOf(chunks);
+    expect(toolCallId).toMatch(UUID);
+    expect(toolCallId).not.toBe(actionId);
+    expect(chunks).toEqual([
+      ...text('Je le note. '),
+      { type: 'action-proposed', actionId, title: 'Noter', detail: 'Noter rendez-vous' },
+      { type: 'action-decided', actionId, approved: true },
+      { type: 'tool-start', toolCallId, label: 'note rendez-vous' },
+      { type: 'tool-result', toolCallId, label: 'a noté rendez-vous', ok: true },
+      ...text('C’est noté.'),
+    ]);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledWith(
+      { key: 'rendez-vous' },
+      expect.objectContaining({ db: DB }),
+    );
+    expect(toolTurnOf(1)[1]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_a',
+      content: JSON.stringify({ ok: true, value: { found: 'noté' } }),
+    });
+  });
+
+  it('never runs a refused tool: the model gets the refusal and goes on', async () => {
+    const execute = found('noté');
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [NOTE_CALL] },
+      { kind: 'stream', chunks: ['D’accord, je ne note rien.'] },
+    );
+
+    const { chunks, error } = await streamConfirming([noteTool(execute)], () =>
+      Promise.resolve(false),
+    );
+
+    expect(error).toBeUndefined();
+    const actionId = (chunks[0] as { actionId: string }).actionId;
+    expect(chunks).toEqual([
+      { type: 'action-proposed', actionId, title: 'Noter', detail: 'Noter rendez-vous' },
+      { type: 'action-decided', actionId, approved: false },
+      ...text('D’accord, je ne note rien.'),
+    ]);
+    expect(execute).not.toHaveBeenCalled();
+    expect(toolTurnOf(1)[1]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_a',
+      content: JSON.stringify({ ok: false, error: 'Refused by the user' }),
+    });
+  });
+
+  it('builds the proposal from the validated arguments only', async () => {
+    const proposal = vi.fn((args: unknown) => ({
+      title: 'Noter',
+      detail: `${String((args as { key: number }).key)} lettres`,
+    }));
+    const note = noteTool(found('noté'), {
+      parameters: object({ key: string().transform((key) => key.length) }),
+      proposal,
+    });
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [NOTE_CALL] },
+      { kind: 'stream', chunks: ['Noté.'] },
+    );
+
+    const { chunks } = await streamConfirming([note], () => Promise.resolve(true));
+
+    expect(proposal).toHaveBeenCalledWith({ key: 11 });
+    expect(chunks[0]).toMatchObject({ type: 'action-proposed', detail: '11 lettres' });
+  });
+
+  it.each([
+    { case: 'arguments the schema rejects', arguments: '{"key":42}' },
+    { case: 'arguments that are not JSON', arguments: '{"key":' },
+  ])('proposes nothing for $case', async ({ arguments: args }) => {
+    const confirm = vi.fn<Confirm>(() => Promise.resolve(true));
+    const proposal = vi.fn(() => ({ title: 'Noter', detail: 'Noter' }));
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ ...NOTE_CALL, arguments: args }] },
+      { kind: 'stream', chunks: ['Je reformule.'] },
+    );
+
+    const { chunks } = await streamConfirming([noteTool(found('noté'), { proposal })], confirm);
+
+    expect(chunks).toEqual(text('Je reformule.'));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(proposal).not.toHaveBeenCalled();
+  });
+
+  it('fails with a programming error, not an LLM error, when the proposal throws', async () => {
+    const confirm = vi.fn<Confirm>(() => Promise.resolve(true));
+    const execute = found('noté');
+    const broken = noteTool(execute, {
+      proposal: () => {
+        throw new Error(PRIVATE_TEXT);
+      },
+    });
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [NOTE_CALL] },
+      { kind: 'stream', chunks: ['Noté.'] },
+    );
+
+    const { chunks, error } = await streamConfirming([broken], confirm);
+
+    expect(chunks).toEqual([]);
+    expect(error).toBeInstanceOf(ToolLabelError);
+    expect(String(error)).toBe('ToolLabelError: Tool proposal failed: note');
+    expect(inspect(error, { depth: 10, showHidden: true })).not.toContain(PRIVATE_TEXT);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('fails with a programming error for a write tool without a proposal, which the registry refuses', async () => {
+    const execute = found('noté');
+    const bare = noteTool(execute);
+    delete bare.proposal;
+    fake.enqueueStream({ kind: 'toolCalls', calls: [NOTE_CALL] });
+
+    const { error } = await streamConfirming([bare], () => Promise.resolve(true));
+
+    expect(String(error)).toBe('ToolLabelError: Tool proposal failed: note');
+    expect(execute).not.toHaveBeenCalled();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('never runs the tool when the reply is aborted while the owner decides', async () => {
+    const execute = found('noté');
+    const decision = pendingDecision();
+    fake.enqueueStream({ kind: 'toolCalls', calls: [NOTE_CALL] });
+    const controller = new AbortController();
+
+    const pending = streamConfirming([noteTool(execute)], decision.confirm, controller.signal);
+    await vi.waitFor(() => {
+      expect(decision.asked).toHaveLength(1);
+    });
+    controller.abort();
+    const { chunks, error } = await pending;
+    // Too late: the reply is over.
+    decision.decide(true);
+    await Promise.resolve();
+
+    expectLlmError(error, 'aborted');
+    // Who shows the card closes it: the end of the reply decides for it.
+    expect(chunks.map((chunk) => chunk.type)).toEqual(['action-proposed']);
+    expect(decision.asked[0]?.signal.aborted).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('never waits for a decision that ignores the abort of the reply', async () => {
+    const confirm = vi.fn<Confirm>(() => new Promise<never>(() => undefined));
+    fake.enqueueStream({ kind: 'toolCalls', calls: [NOTE_CALL] });
+    const controller = new AbortController();
+
+    const pending = streamConfirming([noteTool(found('noté'))], confirm, controller.signal);
+    await vi.waitFor(() => {
+      expect(confirm).toHaveBeenCalled();
+    });
+    controller.abort();
+
+    expectLlmError((await pending).error, 'aborted');
+  });
+
+  it('aborts the wait for the decision when the consumer stops iterating', async () => {
+    const decision = pendingDecision();
+    fake.enqueueStream({ kind: 'toolCalls', calls: [NOTE_CALL] });
+
+    for await (const chunk of client.streamChat({
+      instructions: INSTRUCTIONS,
+      messages: HISTORY,
+      signal: signal(),
+      tools: { definitions: [noteTool(found('noté'))], db: DB, confirm: decision.confirm },
+    })) {
+      expect(chunk.type).toBe('action-proposed');
+      await vi.waitFor(() => {
+        expect(decision.asked).toHaveLength(1);
+      });
+      break;
+    }
+
+    expect(decision.asked[0]?.signal.aborted).toBe(true);
   });
 });
 
