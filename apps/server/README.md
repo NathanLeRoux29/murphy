@@ -48,7 +48,7 @@ Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est
 | `LLM_BASE_URL`          | Adresse de l'API du modèle, compatible OpenAI                                                      | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe. | aucune                                    |
 | `LLM_API_KEY`           | Clé d'API du modèle                                                                                | Obligatoire, non vide, sans espace                                                                                                                                                                   | aucune                                    |
 | `LLM_MODEL`             | Nom du modèle (par exemple `glm-5`)                                                                | Obligatoire, non vide                                                                                                                                                                                | aucune                                    |
-| `ACCESS_TOKEN`          | Code d'accès que l'appli (ou `curl`) doit présenter                                                | Obligatoire. Au moins 16 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                              | aucune                                    |
+| `ACCESS_TOKEN`          | Code d'accès que l'appli (ou `curl`) doit présenter                                                | Obligatoire. Au moins 6 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                               | aucune                                    |
 | `PORT`                  | Port d'écoute                                                                                      | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                    | `3000`                                    |
 | `HOST`                  | Adresse d'écoute                                                                                   | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                           | `0.0.0.0`                                 |
 | `DB_PATH`               | Chemin du fichier SQLite                                                                           | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                       | `./data/murphy.sqlite`                    |
@@ -69,9 +69,9 @@ Une recherche météo abandonne au bout de 10 s. Pendant ce temps, le modèle n'
 
 ### Choisir un code d'accès
 
-Le code d'accès protège le serveur : sans lui, personne ne peut lire ni envoyer de messages. Il doit faire **au moins 16 caractères ASCII imprimables, sans espace** (lettres sans accent, chiffres et signes comme `-`, `_`, `!`). La valeur d'exemple `remplace-moi` est refusée exprès.
+Le code d'accès protège le serveur : sans lui, personne ne peut lire ni envoyer de messages. Il doit faire **au moins 6 caractères ASCII imprimables, sans espace** (lettres sans accent, chiffres et signes comme `-`, `_`, `!`). La valeur d'exemple `remplace-moi` est refusée exprès.
 
-Le plus sûr est de le faire tirer au hasard par Node :
+Un code court (6 caractères au minimum) reste acceptable à condition d'être tiré au hasard : des lettres et des chiffres au hasard, pas un mot ni une date. La limite de débit du serveur (300 requêtes par minute) rend alors toute devinette impossible en pratique. Le plus sûr reste de le faire tirer au hasard par Node, avec un code long :
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
@@ -802,7 +802,7 @@ Raisons possibles dans `Configuration invalide` :
 | `ne doit pas contenir d'espace`                         | `LLM_API_KEY`                                                   | Retire les espaces, souvent copiés par erreur au début ou à la fin.                                        |
 | `ne doit contenir que des caractères ASCII sans espace` | `ACCESS_TOKEN`                                                  | Retire espaces et accents, ou génère un code avec la commande de [Configuration](#choisir-un-code-daccès). |
 | `doit être remplacé par un vrai code`                   | `ACCESS_TOKEN`                                                  | Remplace la valeur d'exemple `remplace-moi`.                                                               |
-| `doit faire au moins 16 caractères`                     | `ACCESS_TOKEN`                                                  | Choisis un code plus long.                                                                                 |
+| `doit faire au moins 6 caractères`                      | `ACCESS_TOKEN`                                                  | Choisis un code d'au moins 6 caractères.                                                                   |
 | `doit être un entier entre … et …`                      | `PORT`, `LLM_IDLE_TIMEOUT_MS`                                   | Écris un nombre entier dans l'intervalle indiqué, sans unité.                                              |
 | `doit valoir l'une de ces valeurs : …`                  | `LOG_LEVEL`                                                     | Choisis l'une des valeurs listées.                                                                         |
 
