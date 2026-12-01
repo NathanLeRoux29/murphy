@@ -6,8 +6,8 @@ import {
 } from './accessToken';
 
 describe('accessTokenProblem', () => {
-  it('exposes the server rules: 16 characters minimum and the example placeholder', () => {
-    expect(ACCESS_TOKEN_MIN_LENGTH).toBe(16);
+  it('exposes the server rules: 6 characters minimum and the example placeholder', () => {
+    expect(ACCESS_TOKEN_MIN_LENGTH).toBe(6);
     expect(ACCESS_TOKEN_PLACEHOLDER).toBe('remplace-moi');
   });
 
@@ -48,9 +48,9 @@ describe('accessTokenProblem', () => {
     expect(accessTokenProblem('x-remplace-moi-plus-long')).toBeNull();
   });
 
-  it('reports a 15-character code as too short and accepts a 16-character one', () => {
-    expect(accessTokenProblem('a'.repeat(15))).toBe('too_short');
-    expect(accessTokenProblem('a'.repeat(16))).toBeNull();
+  it('reports a 5-character code as too short and accepts a 6-character one', () => {
+    expect(accessTokenProblem('a'.repeat(5))).toBe('too_short');
+    expect(accessTokenProblem('a'.repeat(6))).toBeNull();
   });
 
   it('checks the characters before the placeholder, and the placeholder before the length', () => {
