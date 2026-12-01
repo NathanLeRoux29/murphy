@@ -57,13 +57,16 @@ describe('ReplyActivity', () => {
     expect(activity.running).toBe(0);
   });
 
-  it('cancels the calls still running, keeps those done, and says whether anything changed', () => {
+  it('cancels the calls still running, and keeps those done', () => {
     const activity = new ReplyActivity();
     activity.start(A, 'regarde la météo à Villefictive');
     activity.finish(A, 'a regardé la météo à Villefictive');
-    expect(activity.cancelRunning()).toBe(false);
+    activity.cancelRunning();
+    expect(activity.entries()).toEqual([
+      { label: 'a regardé la météo à Villefictive', state: 'done' },
+    ]);
     activity.start(B, "regarde la date et l'heure");
-    expect(activity.cancelRunning()).toBe(true);
+    activity.cancelRunning();
     expect(activity.entries()).toEqual([
       { label: 'a regardé la météo à Villefictive', state: 'done' },
       { label: "regarde la date et l'heure", state: 'cancelled' },

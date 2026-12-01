@@ -62,12 +62,10 @@ export class ReplyActivity {
     return entry.label;
   }
 
-  /** The reply ends: every call still running is cancelled. Returns whether there was any. */
-  cancelRunning(): boolean {
-    const any = this.#running.size > 0;
+  /** The reply ends: every call still running is cancelled. */
+  cancelRunning(): void {
     for (const entry of this.#running.values()) entry.state = 'cancelled';
     this.#running.clear();
-    return any;
   }
 
   /** A copy of the bubbles, in order. */
