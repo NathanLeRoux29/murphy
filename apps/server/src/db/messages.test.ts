@@ -143,6 +143,90 @@ describe('MessageStore (in memory)', () => {
     bystander.expectUntouched();
   });
 
+  describe('tool activity', () => {
+    const RUNNING = [{ label: 'regarde la météo à Villefictive', state: 'running' }] as const;
+    const DONE = [
+      { label: 'a regardé la météo à Villefictive', state: 'done' },
+      { label: "regarde la date et l'heure", state: 'cancelled' },
+    ] as const;
+
+    function reply() {
+      const { id } = db.conversations.create();
+      const message = db.messages.append({
+        conversationId: id,
+        role: 'assistant',
+        content: '',
+        status: 'interrupted',
+      });
+      return { conversationId: id, message };
+    }
+
+    it('is absent from a message without any tool call', () => {
+      const { conversationId, message } = reply();
+      expect(message).not.toHaveProperty('activity');
+      expect(db.messages.list(conversationId)[0]).not.toHaveProperty('activity');
+    });
+
+    it('setActivity saves the activity, read back in order, without moving the conversation', () => {
+      const bystander = seedBystander();
+      const { conversationId, message } = reply();
+      const before = db.conversations.get(conversationId);
+      clock = 5_000;
+      db.messages.setActivity(message.id, DONE);
+      const [listed] = db.messages.list(conversationId);
+      expect(messageSchema.parse(listed)).toEqual({ ...message, activity: DONE });
+      expect(db.messages.last(conversationId)).toEqual(listed);
+      expect(db.conversations.get(conversationId)).toEqual(before);
+      bystander.expectUntouched();
+    });
+
+    it('setActivity with an empty list removes the activity', () => {
+      const { conversationId, message } = reply();
+      db.messages.setActivity(message.id, RUNNING);
+      db.messages.setActivity(message.id, []);
+      expect(db.messages.list(conversationId)[0]).toEqual(message);
+    });
+
+    it('setActivity changes nothing for an unknown or removed message', () => {
+      const bystander = seedBystander();
+      const { conversationId, message } = reply();
+      db.messages.setActivity(UNKNOWN_ID, RUNNING);
+      db.conversations.remove(conversationId);
+      expect(() => {
+        db.messages.setActivity(message.id, RUNNING);
+      }).not.toThrow();
+      bystander.expectUntouched();
+    });
+
+    it('update saves the activity given with the content, and keeps it when none is given', () => {
+      const { conversationId, message } = reply();
+      db.messages.setActivity(message.id, RUNNING);
+      expect(db.messages.update(message.id, { content: 'Il ', status: 'interrupted' })).toEqual({
+        ...message,
+        content: 'Il ',
+        activity: RUNNING,
+      });
+      const updated = db.messages.update(message.id, {
+        content: 'Il fait doux.',
+        status: 'complete',
+        activity: DONE,
+      });
+      expect(updated).toEqual({
+        ...message,
+        content: 'Il fait doux.',
+        status: 'complete',
+        activity: DONE,
+      });
+      expect(db.messages.list(conversationId)[0]).toEqual(updated);
+      const cleared = db.messages.update(message.id, {
+        content: 'Il fait doux.',
+        status: 'complete',
+        activity: [],
+      });
+      expect(cleared).not.toHaveProperty('activity');
+    });
+  });
+
   it('last returns the latest message, or undefined on an empty conversation', () => {
     const bystander = seedBystander();
     const { id } = db.conversations.create();
@@ -184,6 +268,55 @@ describe('MessageStore (file database)', () => {
       { c: a.id, seq: 2 },
       { c: b.id, seq: 1 },
     ]);
+  });
+
+  it('stores no activity for a message without tool call, and the list as JSON otherwise', () => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const plain = db.messages.append({
+      conversationId: id,
+      role: 'user',
+      content: 'x',
+      status: 'complete',
+    });
+    const withTools = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: '',
+      status: 'interrupted',
+    });
+    db.messages.setActivity(withTools.id, [{ label: 'regarde', state: 'running' }]);
+    db.close();
+    const raw = new Database(file);
+    const rows = raw.prepare('SELECT id, activity FROM messages ORDER BY seq').all();
+    raw.close();
+    expect(rows).toEqual([
+      { id: plain.id, activity: null },
+      { id: withTools.id, activity: '[{"label":"regarde","state":"running"}]' },
+    ]);
+  });
+
+  it.each([
+    ['not JSON', '[{'],
+    ['not a list', '{"label":"regarde","state":"done"}'],
+    ['an unknown state', '[{"label":"regarde","state":"failed"}]'],
+    ['an empty label', '[{"label":"  ","state":"done"}]'],
+    ['an empty list', '[]'],
+  ])('reads a malformed activity (%s) as no activity, without failing', (_name, value) => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: 'Il fait doux.',
+      status: 'complete',
+    });
+    const raw = new Database(file);
+    raw.prepare('UPDATE messages SET activity = ? WHERE id = ?').run(value, message.id);
+    raw.close();
+    expect(db.messages.list(id)).toEqual([message]);
+    expect(db.messages.last(id)).toEqual(message);
+    db.close();
   });
 
   it('append is atomic: a failing conversation update leaves no message row', () => {
