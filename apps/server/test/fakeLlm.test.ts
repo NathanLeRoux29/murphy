@@ -1,5 +1,8 @@
 import { connect } from 'node:net';
+import { streamText, tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createChatModel } from '../src/llm/client.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 
 /**
@@ -74,6 +77,13 @@ function post(
 const streamBody = { model: 'm', stream: true, messages: [{ role: 'user', content: 'salut' }] };
 const jsonBody = { model: 'm', messages: [{ role: 'user', content: 'salut' }] };
 
+interface ToolCallDelta {
+  index: number;
+  id?: string;
+  type?: string;
+  function?: { name?: string; arguments?: string };
+}
+
 interface Chunk {
   id: string;
   object: string;
@@ -81,7 +91,12 @@ interface Chunk {
   model: string;
   choices: {
     index: number;
-    delta: { role?: string; content?: string; reasoning_content?: string };
+    delta: {
+      role?: string;
+      content?: string;
+      reasoning_content?: string;
+      tool_calls?: ToolCallDelta[];
+    };
     finish_reason: string | null;
   }[];
 }
@@ -604,6 +619,183 @@ describe('fake behaviour details', () => {
     const res = await post({ ...jsonBody, stream: 'true' });
     expect(res.headers.get('content-type')).toContain('application/json');
     expect(fake.requests[0]?.stream).toBe(false);
+  });
+});
+
+describe('toolCalls stream scenario', () => {
+  /** The chunks of a stream body, without the final `[DONE]` (checked to be there). */
+  async function streamChunks(res: Response): Promise<Chunk[]> {
+    const events = parseSse(await res.text());
+    expect(events.at(-1)).toBe('[DONE]');
+    return events.slice(0, -1) as Chunk[];
+  }
+
+  function toolCallDeltas(chunks: Chunk[]): ToolCallDelta[] {
+    return chunks.flatMap((chunk) => chunk.choices[0]?.delta.tool_calls ?? []);
+  }
+
+  /** Rebuilds the calls the way a client does: by index, concatenating argument fragments. */
+  function assemble(chunks: Chunk[]): { id?: string; name?: string; arguments: string }[] {
+    const calls: { id?: string; name?: string; arguments: string }[] = [];
+    for (const delta of toolCallDeltas(chunks)) {
+      const call = (calls[delta.index] ??= { arguments: '' });
+      if (delta.id !== undefined) call.id = delta.id;
+      if (delta.function?.name !== undefined) call.name = delta.function.name;
+      call.arguments += delta.function?.arguments ?? '';
+    }
+    return calls;
+  }
+
+  it('streams a tool call as OpenAI deltas and ends with finish_reason tool_calls', async () => {
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [{ name: 'lookup', arguments: '{"q":"une valeur"}' }],
+    });
+    const res = await post(streamBody);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const chunks = await streamChunks(res);
+
+    expect(chunks[0]?.choices[0]?.delta.role).toBe('assistant');
+    expect(chunks.every((c) => c.choices[0]?.delta.content === undefined)).toBe(true);
+    for (const chunk of chunks) {
+      expect(chunk.object).toBe('chat.completion.chunk');
+      expect(chunk.id).toBe(chunks[0]?.id);
+    }
+
+    // The first delta of a call carries its id, type and name; the arguments follow in pieces.
+    const deltas = toolCallDeltas(chunks);
+    expect(deltas[0]).toEqual({
+      index: 0,
+      id: expect.stringMatching(/^call_/) as unknown,
+      type: 'function',
+      function: { name: 'lookup', arguments: '' },
+    });
+    const fragments = deltas.slice(1);
+    expect(fragments.length).toBeGreaterThan(1);
+    for (const fragment of fragments) {
+      expect(fragment).toEqual({
+        index: 0,
+        function: { arguments: expect.any(String) as unknown },
+      });
+    }
+    expect(fragments.map((f) => f.function?.arguments).join('')).toBe('{"q":"une valeur"}');
+
+    const last = chunks.at(-1);
+    expect(last?.choices[0]?.delta).toEqual({});
+    expect(last?.choices[0]?.finish_reason).toBe('tool_calls');
+    expect(chunks.slice(0, -1).every((c) => c.choices[0]?.finish_reason === null)).toBe(true);
+  });
+
+  it('sends the text chunks before the calls', async () => {
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      chunks: ['Je ', 'regarde.'],
+      calls: [{ name: 'lookup', arguments: '{}' }],
+    });
+    const chunks = await streamChunks(await post(streamBody));
+    expect(chunks[0]?.choices[0]?.delta).toEqual({ role: 'assistant', content: 'Je ' });
+    expect(chunks[1]?.choices[0]?.delta).toEqual({ content: 'regarde.' });
+    expect(chunks.slice(2, -1).every((c) => c.choices[0]?.delta.tool_calls !== undefined)).toBe(
+      true,
+    );
+    expect(assemble(chunks)).toMatchObject([{ name: 'lookup', arguments: '{}' }]);
+  });
+
+  it('streams several calls one after the other, each with its own index and id', async () => {
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [
+        { name: 'first', arguments: '{"a":1}' },
+        { name: 'second', arguments: '{"b":2}' },
+      ],
+    });
+    const chunks = await streamChunks(await post(streamBody));
+    const indexes = toolCallDeltas(chunks).map((d) => d.index);
+    // All the deltas of the first call come before those of the second.
+    expect(indexes).toEqual([...indexes].sort((x, y) => x - y));
+    expect(new Set(indexes)).toEqual(new Set([0, 1]));
+    const calls = assemble(chunks);
+    expect(calls).toMatchObject([
+      { name: 'first', arguments: '{"a":1}' },
+      { name: 'second', arguments: '{"b":2}' },
+    ]);
+    expect(calls[0]?.id).not.toBe(calls[1]?.id);
+  });
+
+  it('uses the given call id, and a fresh one otherwise', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_given', name: 'lookup', arguments: '{}' }] },
+      { kind: 'toolCalls', calls: [{ name: 'lookup', arguments: '{}' }] },
+      { kind: 'toolCalls', calls: [{ name: 'lookup', arguments: '{}' }] },
+    );
+    const ids: (string | undefined)[] = [];
+    for (let i = 0; i < 3; i++)
+      ids.push(assemble(await streamChunks(await post(streamBody)))[0]?.id);
+    expect(ids[0]).toBe('call_given');
+    expect(ids[1]).toMatch(/^call_/);
+    expect(ids[2]).toMatch(/^call_/);
+    expect(ids[1]).not.toBe(ids[2]);
+  });
+
+  it('plays in series: a tool call, then text for the request that carries the result', async () => {
+    fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [{ id: 'call_1', name: 'lookup', arguments: '{"q":"x"}' }],
+      },
+      { kind: 'stream', chunks: ['Voilà.'] },
+    );
+    const first = assemble(await streamChunks(await post(streamBody)));
+    expect(first).toMatchObject([{ id: 'call_1', name: 'lookup' }]);
+
+    const followUp = {
+      ...streamBody,
+      messages: [
+        ...streamBody.messages,
+        { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function' }] },
+        { role: 'tool', tool_call_id: 'call_1', content: '{"ok":true}' },
+      ],
+    };
+    const second = await streamChunks(await post(followUp));
+    expect(second[0]?.choices[0]?.delta.content).toBe('Voilà.');
+    expect(second.at(-1)?.choices[0]?.finish_reason).toBe('stop');
+    expect(fake.requests[1]?.body).toEqual(followUp);
+  });
+
+  it('is understood by the SDK as a tool call with its arguments', async () => {
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      chunks: ['Un instant.'],
+      calls: [
+        { id: 'call_a', name: 'lookup', arguments: '{"q":"x"}' },
+        { id: 'call_b', name: 'lookup', arguments: '{"q":"y"}' },
+      ],
+    });
+    const result = streamText({
+      model: createChatModel({
+        baseUrl: fake.baseUrl,
+        apiKey: 'test-key',
+        model: 'm',
+        idleTimeoutMs: 5000,
+      }),
+      prompt: 'salut',
+      // No `execute`: the SDK reports the calls and stops, without a second request.
+      tools: { lookup: tool({ inputSchema: z.object({ q: z.string() }) }) },
+    });
+    expect(await result.text).toBe('Un instant.');
+    expect(await result.finishReason).toBe('tool-calls');
+    expect(
+      (await result.toolCalls).map((call) => ({
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        input: call.input,
+      })),
+    ).toEqual([
+      { toolCallId: 'call_a', toolName: 'lookup', input: { q: 'x' } },
+      { toolCallId: 'call_b', toolName: 'lookup', input: { q: 'y' } },
+    ]);
+    expect(fake.requests).toHaveLength(1);
   });
 });
 
