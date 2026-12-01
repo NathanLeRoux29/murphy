@@ -8,9 +8,18 @@ import {
 } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 
+/** A tool call the fake model makes; `arguments` is the raw JSON text, as the model writes it. */
+interface ToolCallScenario {
+  /** `call_<uuid>` when absent; given, it lets a test find the call in the next request. */
+  id?: string;
+  name: string;
+  arguments: string;
+}
+
 type StreamScenario =
   | { kind: 'stream'; chunks: string[]; chunkDelayMs?: number; firstChunkDelayMs?: number }
   | { kind: 'reasoning'; reasoning: string[]; chunks: string[]; chunkDelayMs?: number }
+  | { kind: 'toolCalls'; chunks?: string[]; calls: [ToolCallScenario, ...ToolCallScenario[]] }
   | { kind: 'stall'; chunks: string[] }
   | { kind: 'cut'; chunks: string[] }
   | { kind: 'truncated'; chunks: string[] }
@@ -106,10 +115,56 @@ function parseJson(raw: string): unknown {
   }
 }
 
+interface ToolCallDelta {
+  index: number;
+  id?: string;
+  type?: 'function';
+  function: { name?: string; arguments: string };
+}
+
 interface ChunkDelta {
   role?: 'assistant';
   content?: string;
   reasoning_content?: string;
+  tool_calls?: ToolCallDelta[];
+}
+
+/**
+ * The SDK silently renames a call whose id repeats one of the same stream, which would mislead
+ * a test about that call's result: such a scenario is refused when it is queued.
+ */
+function checkDistinctIds(calls: readonly ToolCallScenario[]): void {
+  const ids = new Set<string>();
+  for (const { id } of calls) {
+    if (id === undefined) continue;
+    if (ids.has(id)) throw new Error(`Duplicate tool call id: ${id}`);
+    ids.add(id);
+  }
+}
+
+/**
+ * The deltas of the calls, as the real protocol streams them: per call, a first delta with its
+ * id, type and name, then the arguments in two fragments that the client must concatenate.
+ */
+function toolCallDeltas(calls: readonly ToolCallScenario[]): ChunkDelta[] {
+  const deltas: ChunkDelta[] = [];
+  for (const [index, call] of calls.entries()) {
+    deltas.push({
+      tool_calls: [
+        {
+          index,
+          id: call.id ?? `call_${randomUUID()}`,
+          type: 'function',
+          function: { name: call.name, arguments: '' },
+        },
+      ],
+    });
+    const middle = Math.ceil(call.arguments.length / 2);
+    for (const part of [call.arguments.slice(0, middle), call.arguments.slice(middle)]) {
+      if (part !== '') deltas.push({ tool_calls: [{ index, function: { arguments: part } }] });
+    }
+  }
+  return deltas;
 }
 
 function chunkLine(id: string, delta: ChunkDelta, finishReason: string | null): string {
@@ -172,7 +227,8 @@ async function playStream(
   if (scenario.kind === 'reasoning') {
     for (const reasoning of scenario.reasoning) deltas.push({ reasoning_content: reasoning });
   }
-  for (const content of scenario.chunks) deltas.push({ content });
+  for (const content of scenario.chunks ?? []) deltas.push({ content });
+  if (scenario.kind === 'toolCalls') deltas.push(...toolCallDeltas(scenario.calls));
 
   const chunkDelayMs =
     scenario.kind === 'stream' || scenario.kind === 'reasoning' ? (scenario.chunkDelayMs ?? 0) : 0;
@@ -200,6 +256,10 @@ async function playStream(
     case 'stream':
     case 'reasoning':
       res.write(chunkLine(id, {}, 'stop'));
+      res.end('data: [DONE]\n\n');
+      return;
+    case 'toolCalls':
+      res.write(chunkLine(id, {}, 'tool_calls'));
       res.end('data: [DONE]\n\n');
       return;
   }
@@ -298,6 +358,9 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
   return {
     baseUrl: `http://127.0.0.1:${String(port)}/v1`,
     enqueueStream: (...scenarios) => {
+      for (const scenario of scenarios) {
+        if (scenario.kind === 'toolCalls') checkDistinctIds(scenario.calls);
+      }
       streamQueue.push(...scenarios);
     },
     enqueueJson: (...scenarios) => {
