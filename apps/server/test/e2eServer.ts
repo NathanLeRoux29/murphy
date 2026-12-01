@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { LogStream } from '../src/app.js';
 import { startServer, type RunningServer } from '../src/start.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
+import { fakeWeather } from './fakeWeather.js';
 
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
@@ -54,9 +55,9 @@ export interface E2eServer extends RunningServer {
 
 /**
  * The real server, wired to an in-process fake model that answers every message with
- * `E2E_REPLY` and titles each conversation. Its environment is built here, never read from
- * `process.env`: no real model address or key can reach it. The database lives in a temporary
- * folder, removed on `stop`, or at once if the server cannot start.
+ * `E2E_REPLY` and titles each conversation, and to a fake weather service. Its environment is
+ * built here, never read from `process.env`: no real model address or key can reach it. The
+ * database lives in a temporary folder, removed on `stop`, or at once if the server cannot start.
  */
 export async function startE2eServer({
   port = 3000,
@@ -91,7 +92,8 @@ export async function startE2eServer({
         DB_PATH: join(dataDir, 'murphy.sqlite'),
         LOG_LEVEL: 'warn',
       },
-      loggerStream === undefined ? {} : { loggerStream },
+      // The weather comes from a fake service too: the flows never reach Open-Meteo.
+      { weather: fakeWeather().service, ...(loggerStream === undefined ? {} : { loggerStream }) },
     );
   } catch (error) {
     await cleanUp();

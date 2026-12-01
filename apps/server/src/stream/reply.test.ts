@@ -2,7 +2,8 @@ import { DEFAULT_PERSONALITY, type StreamErrorCode, type StreamEvent } from '@mu
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
-import { LlmError, type ChatMessage, type LlmChunk, type LlmClient } from '../llm/client.js';
+import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
+import { createDateTimeTool } from '../tools/date.js';
 import { fallbackTitle } from '../llm/title.js';
 import {
   ActiveReplies,
@@ -343,7 +344,7 @@ function fakeStream(): FakeStream {
 type CompleteInput = Parameters<LlmClient['complete']>[0];
 
 interface ScriptedLlm extends LlmClient {
-  calls: { instructions: string; messages: ChatMessage[]; signal: AbortSignal }[];
+  calls: Parameters<LlmClient['streamChat']>[0][];
   /** The title requests. */
   titleCalls: CompleteInput[];
 }
@@ -445,11 +446,13 @@ interface SetupOptions {
    * names it. By default it already has one: the reply then asks for no title.
    */
   untitled?: boolean;
+  /** The tools of the reply settings; none by default. */
+  tools?: ReplyContext['tools'];
 }
 
 async function setup(
   llm: LlmClient,
-  { timers = manualTimers(), untitled = false }: SetupOptions = {},
+  { timers = manualTimers(), untitled = false, tools = [] }: SetupOptions = {},
 ) {
   const { db } = await buildTestApp();
   const created = db.conversations.create();
@@ -486,6 +489,7 @@ async function setup(
     pingIntervalMs: PING_INTERVAL_MS,
     titleTimeoutMs: TITLE_TIMEOUT_MS,
     timers,
+    tools,
     conversationId: conversation.id,
     userMessageId: user.id,
     assistantMessageId: assistant.id,
@@ -677,17 +681,19 @@ describe('streamAssistantReply', () => {
     expect(t.reply()?.content).toBe('Midi.');
   });
 
-  it('offers the model no tool yet, and relays no tool chunk yet', async () => {
+  it('offers the model the tools of the settings, and relays no tool chunk yet', async () => {
     const toolCallId = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
     const llm = scriptedLlm([
       { type: 'tool-start', toolCallId, label: 'cherche' },
       { type: 'tool-result', toolCallId, label: 'a cherché', ok: true },
       text('Midi.'),
     ]);
-    const t = await setup(llm);
+    const tools = [createDateTimeTool()];
+    const t = await setup(llm, { tools });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]).not.toHaveProperty('tools');
+    // The tools run against the reply's database; relaying their chunks is task 7.
+    expect(llm.calls[0]?.tools).toEqual({ definitions: tools, db: t.db });
     expect(t.events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
     expect(t.reply()?.content).toBe('Midi.');
   });
