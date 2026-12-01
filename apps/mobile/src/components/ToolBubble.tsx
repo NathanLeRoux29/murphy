@@ -4,6 +4,9 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { ToolActivity } from '../state/messages';
 import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
 
+/** A label the server cut at its length limit may already end with « … »: one is enough. */
+const TRAILING_ELLIPSIS = /…$/;
+
 /** What a screen reader says of a bubble: the sentence, and how far the tool got. */
 function accessibilityLabelOf({ label, state }: ToolActivity): string {
   const sentence = `Murphy ${label}`;
@@ -36,7 +39,7 @@ export const ToolBubble = memo(function ToolBubble({ tool }: { tool: ToolActivit
         />
       )}
       <Text style={[styles.label, running && styles.running]}>
-        {running ? `Murphy ${tool.label}…` : `Murphy ${tool.label}`}
+        {running ? `Murphy ${tool.label.replace(TRAILING_ELLIPSIS, '')}…` : `Murphy ${tool.label}`}
       </Text>
       {tool.state === 'cancelled' && <Text style={styles.cancelled}>annulé</Text>}
     </View>

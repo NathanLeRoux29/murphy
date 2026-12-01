@@ -583,6 +583,15 @@ describe('bulles des outils dans une réponse', () => {
     expect(screen.getByTestId('assistant-message')).not.toBe(cell);
   });
 
+  it('un libellé déjà coupé par « … » n’en reçoit pas un second pendant l’outil', async () => {
+    await renderWithActivity('', 'streaming', [
+      tool('a', 'regarde la météo à Villebidon-sur-Mer…', 'running'),
+    ]);
+
+    expect(screen.getByText('Murphy regarde la météo à Villebidon-sur-Mer…')).toBeOnTheScreen();
+    expect(screen.queryByText(/……$/)).toBeNull();
+  });
+
   it('dessine la bulle avec les jetons du thème, en petit', async () => {
     await renderWithActivity('', 'streaming', [WEATHER_DONE]);
 
