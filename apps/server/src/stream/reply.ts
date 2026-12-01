@@ -9,6 +9,7 @@ import { chatInstructions } from '../llm/chatInstructions.js';
 import type { Timers } from '../timers.js';
 import type { ToolDefinition } from '../tools/registry.js';
 import { ReplyActivity } from './activity.js';
+import type { PendingDecisions } from './decisions.js';
 import type { SseStream } from './sse.js';
 
 /** Why a reply was aborted before its end. */
@@ -179,8 +180,9 @@ export interface ReplySettings {
   timers: Timers;
   /**
    * The tools the model may call. The idle timeout is paused from a call's `tool-start` to its
-   * `tool-result`: each tool gives up on its own deadline. A call starts when the model announces
-   * it, so a model going silent between that and the end of its response is not caught by it.
+   * `tool-result`, a tool running (each tool gives up on its own deadline), and from an
+   * `action-proposed` to its `action-decided`, the owner deciding (the pending decisions give up
+   * on their own deadline).
    */
   tools: readonly ToolDefinition[];
 }
@@ -190,6 +192,8 @@ export interface ReplyContext extends ReplySettings {
   llm: LlmClient;
   activeReplies: ActiveReplies;
   titles: TitleGenerations;
+  /** Where a write tool's call waits for the owner's decision, which the decision route gives. */
+  decisions: PendingDecisions;
   /** The lock taken with `activeReplies.start(conversationId)`. */
   controller: AbortController;
   /** Already open: from here on, only this function answers the client. */
@@ -337,6 +341,12 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
   return named;
 }
 
+/** The cards the end of the reply cancelled: refused, as the owner's screen shows them. */
+function closeCards(stream: SseStream, actionIds: readonly string[]): void {
+  for (const actionId of actionIds)
+    stream.send({ type: 'action-decided', actionId, approved: false });
+}
+
 /**
  * Generates the reply to the conversation and streams it: `start`, one `delta`
  * per piece of text, with `tool-start` and `tool-result` around each tool call,
@@ -400,7 +410,12 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         instructions: chatInstructions(db),
         messages,
         signal: controller.signal,
-        tools: { definitions: context.tools, db },
+        tools: {
+          definitions: context.tools,
+          db,
+          confirm: (action, signal) =>
+            context.decisions.wait(conversationId, action.actionId, signal),
+        },
       })) {
         if (chunk.type === 'text') {
           firstTokenAt ??= performance.now();
@@ -421,17 +436,34 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             db.messages.setActivity(assistantMessageId, activity.entries());
             stream.send({ type: 'tool-result', toolCallId: chunk.toolCallId, label });
           }
+        } else if (chunk.type === 'action-proposed') {
+          const card = activity.propose(chunk.actionId, chunk.title, chunk.detail);
+          if (card !== undefined) {
+            activitySaved = true;
+            db.messages.setActivity(assistantMessageId, activity.entries());
+            stream.send({ type: 'action-proposed', actionId: chunk.actionId, ...card });
+          }
+        } else if (chunk.type === 'action-decided') {
+          if (activity.decide(chunk.actionId, chunk.approved)) {
+            activitySaved = true;
+            db.messages.setActivity(assistantMessageId, activity.entries());
+            stream.send(chunk);
+          }
         }
-        // After the chunk: a tool that started pauses the timeout, the last result restarts it.
+        // After the chunk: a tool that started or an action proposed pauses the timeout, the last
+        // result or decision restarts it.
         armIdleTimer();
       }
-      // A call announced but never run (the model's response ended otherwise) is cancelled.
+      // Defensive: the client never ends while a tool runs or an action waits; if it did, they
+      // would be cancelled.
+      const undecided = activity.pendingActions();
       activity.cancelRunning();
       db.messages.update(assistantMessageId, {
         content: text,
         status: 'complete',
         activity: activity.entries(),
       });
+      closeCards(stream, undecided);
       stream.send({ type: 'done', messageId: assistantMessageId });
       outcome = 'complete';
     } catch (error) {
@@ -445,7 +477,9 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         context.previous,
       );
       outcome = failure.outcome;
-      // No event closes them: the end of the reply does, and the saved row says how they ended.
+      // No event closes the bubbles: the end of the reply does, and the saved row says how they
+      // ended. A card still waiting for the owner is closed below, for whoever still listens.
+      const undecided = activity.pendingActions();
       activity.cancelRunning();
       // Saved first: sending the event may fail too, and must not lose the text.
       try {
@@ -463,16 +497,18 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           outcome = 'error:internal';
         }
       }
-      if (failure.code !== undefined) {
-        try {
+      try {
+        // A no-op once the client has left.
+        closeCards(stream, undecided);
+        if (failure.code !== undefined) {
           stream.send({
             type: 'error',
             code: failure.code,
             message: FAILURE_MESSAGES[failure.code],
           });
-        } catch (sendError) {
-          unexpected ??= { error: sendError };
         }
+      } catch (sendError) {
+        unexpected ??= { error: sendError };
       }
     }
 

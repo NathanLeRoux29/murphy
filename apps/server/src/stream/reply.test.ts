@@ -11,6 +11,7 @@ import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
 import { createDateTimeTool } from '../tools/date.js';
 import { fallbackTitle } from '../llm/title.js';
+import { PendingDecisions } from './decisions.js';
 import {
   ActiveReplies,
   streamAssistantReply,
@@ -432,6 +433,9 @@ function text(value: string): LlmChunk {
 
 const ACTIVITY: LlmChunk = { type: 'activity' };
 const IDLE_TIMEOUT_MS = 100;
+const DECISION_TIMEOUT_MS = 10_000;
+const ACTION_A = '7c1e4f2a-9b3d-4e8f-a6c2-1d5b9e0f3a47';
+const OTHER_CONVERSATION = '00000000-0000-4000-8000-0000000000ff';
 const PING_INTERVAL_MS = 20;
 // Long: a title timeout left to the real timers would make the test time out.
 const TITLE_TIMEOUT_MS = 60_000;
@@ -479,6 +483,7 @@ async function setup(
   });
   const activeReplies = new ActiveReplies();
   const titles = new TitleGenerations();
+  const decisions = new PendingDecisions(timers, DECISION_TIMEOUT_MS);
   const controller = activeReplies.start(conversation.id);
   if (controller === undefined) throw new Error('the lock must be free');
   const fake = fakeStream();
@@ -487,6 +492,7 @@ async function setup(
     db,
     llm,
     activeReplies,
+    decisions,
     controller,
     stream: fake.stream,
     log,
@@ -538,6 +544,7 @@ async function setup(
     assistant,
     activeReplies,
     titles,
+    decisions,
     controller,
     lockIsFree,
     timers,
@@ -693,8 +700,31 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools });
     await streamAssistantReply(t.context);
 
-    // The tools run against the reply's database.
-    expect(llm.calls[0]?.tools).toEqual({ definitions: tools, db: t.db });
+    // The tools run against the reply's database; a write tool asks the owner through `confirm`.
+    expect(llm.calls[0]?.tools).toEqual({
+      definitions: tools,
+      db: t.db,
+      confirm: expect.any(Function) as unknown,
+    });
+  });
+
+  it('asks the owner through the pending decisions: a decision for this conversation answers', async () => {
+    const llm = scriptedLlm([text('Midi.')]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+    const confirm = llm.calls[0]?.tools?.confirm;
+    if (confirm === undefined) throw new Error('confirm must be given');
+    const action = { actionId: ACTION_A, title: 'Noter', detail: 'Noter le rendez-vous' };
+    const signal = new AbortController().signal;
+
+    const approved = confirm(action, signal);
+    expect(t.decisions.decide(OTHER_CONVERSATION, ACTION_A, true)).toBe(false);
+    expect(t.decisions.decide(t.conversation.id, ACTION_A, true)).toBe(true);
+    expect(await approved).toBe(true);
+
+    const refused = confirm(action, signal);
+    expect(t.decisions.decide(t.conversation.id, ACTION_A, false)).toBe(true);
+    expect(await refused).toBe(false);
   });
 
   it('gives the model the history without the reply being generated', async () => {
@@ -1266,6 +1296,48 @@ describe('streamAssistantReply', () => {
   });
 });
 
+/**
+ * Yields what the test pushes, when it pushes it, until `end`; once aborted, fails like the real
+ * client.
+ */
+function pushedLlm() {
+  const queue: (LlmChunk | Error | 'end')[] = [];
+  let wake: (() => void) | undefined;
+  const push = (...steps: (LlmChunk | Error | 'end')[]): void => {
+    queue.push(...steps);
+    wake?.();
+  };
+  const llm: LlmClient = {
+    async *streamChat({ signal }) {
+      signal.addEventListener('abort', () => wake?.(), { once: true });
+      for (;;) {
+        if (signal.aborted) throw new LlmError('aborted');
+        const step = queue.shift();
+        if (step === undefined) {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          wake = undefined;
+        } else if (step === 'end') {
+          return;
+        } else if (step instanceof Error) {
+          throw step;
+        } else {
+          yield step;
+        }
+      }
+    },
+    complete: () => Promise.resolve(''),
+  };
+  return { llm, push };
+}
+
+async function sent(t: Setup, count: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(t.events).toHaveLength(count);
+  });
+}
+
 describe('streamAssistantReply, relaying the tools', () => {
   const CALL_A = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
   const CALL_B = '5d0e3b8a-6c1f-4f2e-8a7d-9b4c2e1f0a36';
@@ -1280,48 +1352,6 @@ describe('streamAssistantReply, relaying the tools', () => {
 
   function toolResult(toolCallId: string, label: string, ok = true): LlmChunk {
     return { type: 'tool-result', toolCallId, label, ok };
-  }
-
-  /**
-   * Yields what the test pushes, when it pushes it, until `end`; once aborted, fails like the real
-   * client.
-   */
-  function pushedLlm() {
-    const queue: (LlmChunk | Error | 'end')[] = [];
-    let wake: (() => void) | undefined;
-    const push = (...steps: (LlmChunk | Error | 'end')[]): void => {
-      queue.push(...steps);
-      wake?.();
-    };
-    const llm: LlmClient = {
-      async *streamChat({ signal }) {
-        signal.addEventListener('abort', () => wake?.(), { once: true });
-        for (;;) {
-          if (signal.aborted) throw new LlmError('aborted');
-          const step = queue.shift();
-          if (step === undefined) {
-            await new Promise<void>((resolve) => {
-              wake = resolve;
-            });
-            wake = undefined;
-          } else if (step === 'end') {
-            return;
-          } else if (step instanceof Error) {
-            throw step;
-          } else {
-            yield step;
-          }
-        }
-      },
-      complete: () => Promise.resolve(''),
-    };
-    return { llm, push };
-  }
-
-  async function sent(t: Setup, count: number): Promise<void> {
-    await vi.waitFor(() => {
-      expect(t.events).toHaveLength(count);
-    });
   }
 
   it('relays the tool events in order between the deltas, and saves the bubbles with the reply', async () => {
@@ -1381,12 +1411,12 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
   });
 
-  it('relays two calls of one round as start, start, result, result, and keeps their order', async () => {
+  it('relays two calls of one round, one after the other, and keeps their order', async () => {
     const t = await setup(
       scriptedLlm([
         toolStart(CALL_A, WEATHER),
-        toolStart(CALL_B, CLOCK),
         toolResult(CALL_A, WEATHER_DONE),
+        toolStart(CALL_B, CLOCK),
         toolResult(CALL_B, CLOCK_DONE),
         text('Il fait doux, et il est midi.'),
       ]),
@@ -1395,8 +1425,8 @@ describe('streamAssistantReply, relaying the tools', () => {
 
     expect(t.events.slice(1, 5)).toEqual([
       { type: 'tool-start', toolCallId: CALL_A, label: WEATHER },
-      { type: 'tool-start', toolCallId: CALL_B, label: CLOCK },
       { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE },
+      { type: 'tool-start', toolCallId: CALL_B, label: CLOCK },
       { type: 'tool-result', toolCallId: CALL_B, label: CLOCK_DONE },
     ]);
     expect(t.reply()?.activity).toEqual([
@@ -1718,6 +1748,220 @@ describe('streamAssistantReply, relaying the tools', () => {
         expect(t.db.conversations.get(t.conversation.id)).toEqual(before);
       },
     );
+  });
+});
+
+describe('streamAssistantReply, relaying the actions', () => {
+  const CALL_A = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
+  const ACTION_B = '2e8d4c1b-5a6f-4b3e-9c7d-8f0a1b2c3d4e';
+  const TITLE = 'Noter un rendez-vous';
+  const DETAIL = 'Mardi à 10 h, à Villefictive';
+  const NOTE = 'note le rendez-vous';
+  const NOTE_DONE = 'a noté le rendez-vous';
+
+  function proposed(actionId = ACTION_A, title = TITLE, detail = DETAIL): LlmChunk {
+    return { type: 'action-proposed', actionId, title, detail };
+  }
+
+  function decided(approved: boolean, actionId = ACTION_A): LlmChunk {
+    return { type: 'action-decided', actionId, approved };
+  }
+
+  function card(state: string, actionId = ACTION_A) {
+    return { kind: 'action', actionId, title: TITLE, detail: DETAIL, state };
+  }
+
+  it('relays the proposal, then the decision and the run, and saves the card with the reply', async () => {
+    const t = await setup(
+      scriptedLlm([
+        text('Je le note. '),
+        proposed(),
+        decided(true),
+        { type: 'tool-start', toolCallId: CALL_A, label: NOTE },
+        { type: 'tool-result', toolCallId: CALL_A, label: NOTE_DONE, ok: true },
+        text('C’est noté.'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.events).toEqual([
+      t.start,
+      { type: 'delta', text: 'Je le note. ' },
+      { type: 'action-proposed', actionId: ACTION_A, title: TITLE, detail: DETAIL },
+      { type: 'action-decided', actionId: ACTION_A, approved: true },
+      { type: 'tool-start', toolCallId: CALL_A, label: NOTE },
+      { type: 'tool-result', toolCallId: CALL_A, label: NOTE_DONE },
+      { type: 'delta', text: 'C’est noté.' },
+      { type: 'done', messageId: t.assistant.id },
+    ]);
+    expect(t.reply()).toEqual({
+      ...t.assistant,
+      content: 'Je le note. C’est noté.',
+      status: 'complete',
+      activity: [card('approved'), { label: NOTE_DONE, state: 'done' }],
+    });
+    expect(t.ended()).toMatchObject({ outcome: 'complete' });
+    t.expectAllReleased();
+  });
+
+  it('saves a refused card as refused, and the reply goes on', async () => {
+    const t = await setup(scriptedLlm([proposed(), decided(false), text('Je ne note rien.')]));
+    await streamAssistantReply(t.context);
+
+    expect(t.events.slice(1, 3)).toEqual([
+      { type: 'action-proposed', actionId: ACTION_A, title: TITLE, detail: DETAIL },
+      { type: 'action-decided', actionId: ACTION_A, approved: false },
+    ]);
+    expect(t.reply()).toMatchObject({
+      content: 'Je ne note rien.',
+      status: 'complete',
+      activity: [card('refused')],
+    });
+  });
+
+  it('saves the card before relaying it: a reading during the reply sees it pending', async () => {
+    const { llm, push } = pushedLlm();
+    const t = await setup(llm);
+    const saved: (MessageActivity | undefined)[] = [];
+    const send = t.stream.send.bind(t.stream);
+    vi.spyOn(t.stream, 'send').mockImplementation((event) => {
+      if (event.type.startsWith('action-')) saved.push(t.reply()?.activity);
+      send(event);
+    });
+    const finished = streamAssistantReply(t.context);
+
+    push(proposed());
+    await sent(t, 2);
+    expect(t.reply()).toEqual({ ...t.assistant, activity: [card('pending')] });
+
+    push(decided(true), text('Noté.'), 'end');
+    await finished;
+    expect(saved).toEqual([[card('pending')], [card('approved')]]);
+  });
+
+  it('pauses the idle timeout while the owner decides, however long', async () => {
+    const { llm, push } = pushedLlm();
+    const t = await setup(llm);
+    const finished = streamAssistantReply(t.context);
+    push(proposed());
+    await sent(t, 2);
+
+    t.timers.advance(IDLE_TIMEOUT_MS * 50);
+    expect(t.controller.signal.aborted).toBe(false);
+
+    push(decided(false));
+    await sent(t, 3);
+    t.timers.advance(IDLE_TIMEOUT_MS - 1);
+    expect(t.controller.signal.aborted).toBe(false);
+    t.timers.advance(1);
+    expect(t.controller.signal.reason).toEqual({ kind: 'idle' });
+    await finished;
+    expect(t.events.at(-1)).toEqual(LLM_TIMEOUT);
+    expect(t.reply()?.activity).toEqual([card('refused')]);
+  });
+
+  it.each([
+    {
+      name: 'the client leaves',
+      stop: (t: Setup) => {
+        t.clientLeaves();
+      },
+      // Nobody listens any more: no event.
+      after: [],
+      outcome: 'stopped',
+    },
+    {
+      name: 'its conversation is being deleted',
+      stop: (t: Setup) => {
+        t.activeReplies.abort(t.conversation.id);
+      },
+      after: [{ type: 'action-decided', actionId: ACTION_A, approved: false }],
+      outcome: 'interrupted',
+    },
+    {
+      name: 'the server shuts down',
+      stop: (t: Setup) => {
+        void t.activeReplies.abortAll();
+      },
+      after: [{ type: 'action-decided', actionId: ACTION_A, approved: false }],
+      outcome: 'interrupted',
+    },
+    {
+      name: 'the model fails',
+      stop: (_t: Setup, push: (step: Error) => void) => {
+        push(new LlmError('network'));
+      },
+      after: [{ type: 'action-decided', actionId: ACTION_A, approved: false }, LLM_ERROR],
+      outcome: 'error:llm_error',
+    },
+  ])(
+    'cancels the card still pending when $name, closes it for whoever still listens, and frees the decision',
+    async ({ stop, after, outcome }) => {
+      const { llm, push } = pushedLlm();
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      push(proposed(ACTION_B), decided(true, ACTION_B), proposed());
+      await sent(t, 4);
+      stop(t, push);
+      await finished;
+
+      expect(t.events.slice(4)).toEqual(after);
+      expect(t.reply()?.activity).toEqual([card('approved', ACTION_B), card('cancelled')]);
+      expect(t.ended()).toMatchObject({ outcome });
+      t.expectAllReleased();
+    },
+  );
+
+  it('cancels a card still pending when the reply completes without its decision', async () => {
+    const t = await setup(scriptedLlm([proposed(), text('Midi.')]));
+    await streamAssistantReply(t.context);
+
+    expect(t.events.map((event) => event.type)).toEqual([
+      'start',
+      'action-proposed',
+      'delta',
+      'action-decided',
+      'done',
+    ]);
+    expect(t.events[3]).toEqual({ type: 'action-decided', actionId: ACTION_A, approved: false });
+    expect(t.reply()).toMatchObject({ status: 'complete', activity: [card('cancelled')] });
+  });
+
+  it('relays nothing for a decision without a proposal, nor for a second proposal of an action', async () => {
+    const t = await setup(
+      scriptedLlm([
+        decided(true),
+        proposed(),
+        proposed(),
+        decided(true),
+        decided(false),
+        text('Ok.'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.events.map((event) => event.type)).toEqual([
+      'start',
+      'action-proposed',
+      'action-decided',
+      'delta',
+      'done',
+    ]);
+    expect(t.reply()?.activity).toEqual([card('approved')]);
+  });
+
+  it('shortens or replaces a card text out of bounds, and never fails the reply for it', async () => {
+    const t = await setup(scriptedLlm([proposed(ACTION_A, 'x'.repeat(300), ' '), text('Ok.')]));
+    await streamAssistantReply(t.context);
+
+    expect(t.events[1]).toEqual({
+      type: 'action-proposed',
+      actionId: ACTION_A,
+      title: `${'x'.repeat(199)}…`,
+      detail: 'Murphy propose une action.',
+    });
+    for (const event of t.events) expect(() => encodeStreamEvent(event)).not.toThrow();
+    expect(t.reply()).toMatchObject({ status: 'complete' });
   });
 });
 
