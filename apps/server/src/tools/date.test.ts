@@ -31,6 +31,12 @@ describe('createDateTimeTool', () => {
     expect(createToolRegistry([tool]).all()).toEqual([tool]);
   });
 
+  it("tells the model the time zone is the server's, named in the result", () => {
+    expect(createDateTimeTool().description).toContain(
+      "in the server's time zone (see `timeZone`)",
+    );
+  });
+
   it('labels the bubble in French, without arguments', () => {
     const tool = createDateTimeTool();
     expect(tool.label({})).toBe("regarde la date et l'heure");

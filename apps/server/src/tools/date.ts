@@ -26,8 +26,8 @@ export function createDateTimeTool(options: DateTimeOptions = {}): ToolDefinitio
   return {
     name: 'datetime',
     description:
-      "Get the current date and time, in the owner's time zone. Use it for any question about " +
-      'today, the day of the week or the time.',
+      "Get the current date and time, in the server's time zone (see `timeZone`). Use it for " +
+      'any question about today, the day of the week or the time.',
     parameters: object({}),
     kind: 'read',
     label: () => `regarde ${LABEL}`,
