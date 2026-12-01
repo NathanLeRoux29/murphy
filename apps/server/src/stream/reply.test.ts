@@ -1558,6 +1558,27 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.reply()).not.toHaveProperty('activity');
   });
 
+  it('relays a call once, even when it is started twice', async () => {
+    const t = await setup(
+      scriptedLlm([
+        toolStart(CALL_A, WEATHER),
+        toolStart(CALL_A, WEATHER),
+        toolResult(CALL_A, WEATHER_DONE),
+        text('Midi.'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.events.map((event) => event.type)).toEqual([
+      'start',
+      'tool-start',
+      'tool-result',
+      'delta',
+      'done',
+    ]);
+    expect(t.reply()?.activity).toEqual([{ label: WEATHER_DONE, state: 'done' }]);
+  });
+
   describe('the idle timeout', () => {
     it('is paused while a tool runs, even longer than the timeout', async () => {
       const { llm, push } = pushedLlm();
