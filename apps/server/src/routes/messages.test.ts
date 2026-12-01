@@ -7,6 +7,7 @@ import {
   apiErrorSchema,
   DEFAULT_PERSONALITY,
   encodeStreamEvent,
+  messageListResponseSchema,
   type Message,
   type StreamEvent,
 } from '@murphy/shared';
@@ -84,6 +85,15 @@ function expectCompleted(events: StreamEvent[]): void {
   const types = events.map((event) => event.type);
   expect(types).toContain('done');
   expect(types).not.toContain('error');
+}
+
+/** The messages of a conversation, as the app reads them back. */
+async function getMessages(server: TestServer, conversationId: string): Promise<Message[]> {
+  const response = await fetch(`${server.url}/conversations/${conversationId}/messages`, {
+    headers: server.authHeaders,
+  });
+  expect(response.status).toBe(200);
+  return messageListResponseSchema.parse(await response.json()).messages;
 }
 
 function deltaText(events: StreamEvent[]): string {
@@ -834,17 +844,28 @@ describe("Murphy's tools", () => {
 
     const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
 
-    // The tool events are not relayed yet (task 7): the reply reads as before.
-    expect(events.filter((event) => event.type !== 'title').map((event) => event.type)).toEqual([
-      'start',
-      'delta',
-      'delta',
-      'done',
-    ]);
-    expect(server.db.messages.list(id)[1]).toMatchObject({
+    const types = events.filter((event) => event.type !== 'title').map((event) => event.type);
+    expect(types).toEqual(['start', 'tool-start', 'tool-result', 'delta', 'delta', 'done']);
+    const [toolStart, toolResult] = events.filter((event) => event.type.startsWith('tool-'));
+    expect(toolStart).toEqual({
+      type: 'tool-start',
+      toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+      label: 'regarde la météo à Villefictive',
+    });
+    expect(toolResult).toEqual({
+      type: 'tool-result',
+      toolCallId: (toolStart as { toolCallId: string }).toolCallId,
+      label: 'a regardé la météo à Villefictive',
+    });
+    const [question, answer] = server.db.messages.list(id);
+    expect(answer).toMatchObject({
       content: 'Il fait doux.',
       status: 'complete',
+      activity: [{ label: 'a regardé la météo à Villefictive', state: 'done' }],
     });
+    // Read back, the conversation shows what Murphy did: the bubbles come with the reply only.
+    expect(await getMessages(server, id)).toEqual([question, answer]);
+    expect(question).not.toHaveProperty('activity');
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
       'weather',
@@ -852,6 +873,40 @@ describe("Murphy's tools", () => {
     expect(weather.cities).toEqual(['Villefictive']);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
+  });
+
+  it('reads back a reply without any tool call without activity', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const { id } = server.db.conversations.create();
+    expectCompleted(await readSse(await send(server, id, QUESTION)));
+
+    const messages = await getMessages(server, id);
+    expect(messages.map((message) => message.content)).toEqual([QUESTION, 'Midi.']);
+    for (const message of messages) expect(message).not.toHaveProperty('activity');
+  });
+
+  it('reads back the bubbles of a reply that failed after its tool, the tool done', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
+      { kind: 'error', status: 500 },
+    );
+    const { id } = server.db.conversations.create();
+    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+    expect(events.map((event) => event.type)).toEqual([
+      'start',
+      'tool-start',
+      'tool-result',
+      'error',
+    ]);
+
+    const [, answer] = await getMessages(server, id);
+    expect(answer).toMatchObject({
+      content: '',
+      status: 'error',
+      activity: [{ label: 'a regardé la météo à Villefictive', state: 'done' }],
+    });
   });
 });
 
@@ -936,6 +991,21 @@ describe('POST /conversations/:id/messages/retry', () => {
       { role: 'user', content: QUESTION },
       { id: interrupted.id, content: 'Il est midi.', status: 'complete' },
     ]);
+  });
+
+  it('keeps the bubbles of the reply it regenerates when the new one ends without text', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
+      { kind: 'error', status: 500 },
+    );
+    const id = conversationWith(server, [user(), PARTIAL]);
+    const [, partial] = server.db.messages.list(id) as [Message, Message];
+    const bubbles = [{ label: "a regardé la date et l'heure", state: 'done' }] as const;
+    server.db.messages.setActivity(partial.id, bubbles);
+
+    expect((await readSse(await retry(server, id))).at(-1)).toEqual(LLM_ERROR);
+    expect((await getMessages(server, id))[1]).toEqual({ ...partial, activity: bubbles });
   });
 
   it.each([
