@@ -27,9 +27,9 @@ export interface ToolDefinition {
   parameters: ZodType;
   /** A `write` tool runs only after the owner approved the proposed action. */
   kind: 'read' | 'write';
-  /** French bubble text while the tool runs, e.g. « regarde la météo à Lyon ». */
+  /** French bubble text while the tool runs, e.g. « regarde la météo à Villebidon ». */
   label(args: unknown): string;
-  /** French bubble text once done, e.g. « a regardé la météo à Lyon ». */
+  /** French bubble text once done, e.g. « a regardé la météo à Villebidon ». */
   resultLabel(args: unknown): string;
   /**
    * The confirmation card, for a `write` tool. Required for one, checked at registration.
