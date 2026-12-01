@@ -216,9 +216,9 @@ function toolBubbles(definitions: readonly ToolDefinition[]) {
     start(part: StreamPart<'tool-call'>): LlmChunk | undefined {
       const definition = byName.get(part.toolName);
       if (part.invalid === true || definition?.kind !== 'read') return undefined;
-      const parsed = definition.parameters.safeParse(part.input);
-      if (!parsed.success) return undefined;
-      const run: ToolRun = { toolCallId: randomUUID(), definition, args: parsed.data };
+      const parsed = validate(definition, part.input);
+      if (parsed === undefined) return undefined;
+      const run: ToolRun = { toolCallId: randomUUID(), definition, args: parsed.args };
       runs.set(part.toolCallId, run);
       return { type: 'tool-start', toolCallId: run.toolCallId, label: definition.label(run.args) };
     },
@@ -235,6 +235,19 @@ function toolBubbles(definitions: readonly ToolDefinition[]) {
       };
     },
   };
+}
+
+/**
+ * The arguments, parsed from what the model sent, as `toSdkTools` does before running the tool;
+ * `undefined` when the tool will not run on them (rejected, or a schema that throws).
+ */
+function validate(definition: ToolDefinition, input: unknown): { args: unknown } | undefined {
+  try {
+    const parsed = definition.parameters.safeParse(input);
+    return parsed.success ? { args: parsed.data } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The options that turn one model call into a loop over the tools. */

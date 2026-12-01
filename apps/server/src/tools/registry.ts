@@ -1,4 +1,4 @@
-import { tool, type JSONValue, type ToolSet } from 'ai';
+import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
@@ -23,7 +23,7 @@ type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };
 export interface ToolDefinition {
   name: string;
   description: string;
-  /** Zod schema of the arguments; the SDK converts it for the model. */
+  /** Zod schema of the arguments, parsed once from what the model sent; the model gets it as JSON Schema. */
   parameters: ZodType;
   /** A `write` tool runs only after the owner approved the proposed action. */
   kind: 'read' | 'write';
@@ -67,9 +67,10 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
 }
 
 /**
- * The SDK tools for one model call: the definitions, bound to this reply's context. The SDK
- * validates the model's arguments against `parameters` too; the wrapper validates again before
- * `execute`, so a definition never runs on unvalidated input whatever the caller.
+ * The SDK tools for one model call: the definitions, bound to this reply's context. The SDK only
+ * gets the JSON schema, for the model: it does not validate, so the wrapper parses what the model
+ * sent exactly once before `execute` (a schema that transforms is never parsed twice), and a
+ * definition never runs on unvalidated input whatever the caller.
  */
 export function toSdkTools(definitions: readonly ToolDefinition[], context: ToolContext): ToolSet {
   const tools: ToolSet = {};
@@ -77,7 +78,7 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
     if (definition.name in tools) throw new Error(`Duplicate tool name: ${definition.name}`);
     tools[definition.name] = tool({
       description: definition.description,
-      inputSchema: definition.parameters,
+      inputSchema: jsonSchema(() => zodSchema(definition.parameters).jsonSchema),
       execute: (input) => runDefinition(definition, input, context),
     });
   }

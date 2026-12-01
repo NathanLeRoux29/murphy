@@ -1,4 +1,5 @@
 import { getEventListeners } from 'node:events';
+import { asSchema, zodSchema } from 'ai';
 import { object, string } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -56,13 +57,16 @@ describe('toSdkTools', () => {
     );
   });
 
-  it('converts each definition to an SDK tool with its name and description', () => {
+  it('converts each definition to an SDK tool with its name, description and JSON schema', async () => {
     const weather = weatherTool(vi.fn());
     const tools = toSdkTools([weather], CONTEXT);
     expect(Object.keys(tools)).toEqual(['weather']);
     expect(tools['weather']?.description).toBe(weather.description);
-    // The schema is passed as is: the SDK converts it for the model.
-    expect(tools['weather']?.inputSchema).toBe(weather.parameters);
+    // The model gets the SDK's conversion of the zod schema, but the SDK does not validate with
+    // it: the wrapper validates what the model sent, once.
+    const schema = asSchema(tools['weather']?.inputSchema);
+    expect(await schema.jsonSchema).toEqual(await zodSchema(weather.parameters).jsonSchema);
+    expect(schema.validate).toBeUndefined();
   });
 
   it('runs the definition through the parsed arguments', async () => {

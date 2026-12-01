@@ -615,6 +615,51 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(fake.requests).toHaveLength(0);
   });
 
+  it('validates the arguments once, from what the model sent: a transforming schema works', async () => {
+    const execute = found('trois');
+    const label = vi.fn((args: unknown) => `cherche ${String((args as { key: number }).key)}`);
+    const measure = lookupTool(execute, {
+      parameters: object({ key: string().transform((key) => key.length) }),
+      label,
+    });
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'abc')] },
+      { kind: 'stream', chunks: ['Trois.'] },
+    );
+
+    const { chunks, error } = await streamWithTools([measure]);
+
+    expect(error).toBeUndefined();
+    expect(execute).toHaveBeenCalledWith({ key: 3 }, expect.objectContaining({ db: DB }));
+    expect(label).toHaveBeenCalledWith({ key: 3 });
+    expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'cherche 3' });
+    expect(chunks.at(1)).toMatchObject({ type: 'tool-result', ok: true });
+  });
+
+  it('shows nothing for a call whose schema throws, and tells the model the tool failed', async () => {
+    const execute = found('vert');
+    const fragile = lookupTool(execute, {
+      parameters: object({ key: string() }).refine(() => {
+        throw new Error(PRIVATE_TEXT);
+      }),
+    });
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'stream', chunks: ['Désolé.'] },
+    );
+
+    const { chunks, error } = await streamWithTools([fragile]);
+
+    expect(error).toBeUndefined();
+    expect(chunks).toEqual(text('Désolé.'));
+    expect(execute).not.toHaveBeenCalled();
+    expect(toolTurnOf(1)[1]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_a',
+      content: JSON.stringify({ ok: false, error: 'Tool failed' }),
+    });
+  });
+
   it('runs two calls of one round one after the other, in order, each under its own id', async () => {
     const order: string[] = [];
     const execute = vi.fn<Execute>(async (args) => {
