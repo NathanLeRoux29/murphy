@@ -173,16 +173,17 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 
 ### Routes
 
-| Méthode  | Chemin                              | Rôle                                                                                                | Succès                          |
-| -------- | ----------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                               | `200`                           |
-| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`       | `200`                           |
-| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                         | `201`, la conversation          |
-| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                  | `200`, la conversation          |
-| `DELETE` | `/conversations/:id`                | Supprime la conversation et ses messages ; une réponse en cours est abandonnée                      | `204`, sans corps               |
-| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                        | `200`                           |
-| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…" }`. La réponse arrive en flux SSE.                      | `200`, flux `text/event-stream` |
-| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE. | `200`, flux `text/event-stream` |
+| Méthode  | Chemin                                 | Rôle                                                                                                                                              | Succès                          |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `GET`    | `/health`                              | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                                                                             | `200`                           |
+| `GET`    | `/conversations`                       | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`                                                     | `200`                           |
+| `POST`   | `/conversations`                       | Crée une conversation vide, sans titre (corps vide ou `{}`)                                                                                       | `201`, la conversation          |
+| `PATCH`  | `/conversations/:id`                   | Renomme : corps `{ "title": "…" }`                                                                                                                | `200`, la conversation          |
+| `DELETE` | `/conversations/:id`                   | Supprime la conversation et ses messages ; une réponse en cours est abandonnée                                                                    | `204`, sans corps               |
+| `GET`    | `/conversations/:id/messages`          | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                                                                      | `200`                           |
+| `POST`   | `/conversations/:id/messages`          | Envoie un message : corps `{ "content": "…" }`. La réponse arrive en flux SSE.                                                                    | `200`, flux `text/event-stream` |
+| `POST`   | `/conversations/:id/messages/retry`    | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE.                                               | `200`, flux `text/event-stream` |
+| `POST`   | `/conversations/:id/actions/:actionId` | Décide d'une action proposée (voir [Les actions à confirmer](#les-actions-à-confirmer)) : corps `{ "approved": true }` ou `{ "approved": false }` | `204`, sans corps               |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -190,7 +191,9 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 
 - `role` : `user` (l'utilisateur) ou `assistant` (Murphy) ;
 - `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec) ;
-- `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
+- `activity` (facultatif) : les bulles d'outils et les cartes d'action de la réponse, dans l'ordre où elles sont arrivées. **Absent** pour un message sans appel d'outil (jamais de liste vide). `content` reste le texte de la réponse seul. Deux formes d'entrées, qu'on distingue par `kind` :
+  - une **bulle d'outil** `{ "label", "state" }`, sans `kind` : `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé) ou `cancelled` (la réponse s'est arrêtée avant le résultat) ;
+  - une **carte d'action** `{ "kind": "action", "actionId", "title", "detail", "state" }` : l'action qu'un outil d'écriture a proposée (voir [Les actions à confirmer](#les-actions-à-confirmer)). `title` et `detail` sont les textes de l'événement `action-proposed` ; `state` vaut `pending` (en attente de la décision, visible seulement pendant la réponse), `approved` (acceptée), `refused` (refusée, ou restée sans réponse trop longtemps) ou `cancelled` (la réponse s'est arrêtée avant la décision). Une application qui ne connaît pas encore les cartes peut les ignorer.
 
 ```json
 {
@@ -218,22 +221,25 @@ Toutes les erreurs JSON ont la même forme :
 { "error": { "code": "not_found", "message": "Conversation introuvable." } }
 ```
 
-| Statut | `code`            | Message                                                 | Quand                                                                                                                                         |
-| ------ | ----------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                 | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                              |
-| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.` | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                 |
-| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`     | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                              |
-| `400`  | `invalid_request` | `Requête invalide.`                                     | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                    |
-| `413`  | `invalid_request` | `Requête invalide.`                                     | Corps de plus de 1 Mio                                                                                                                        |
-| `415`  | `invalid_request` | `Requête invalide.`                                     | Type de contenu non pris en charge (utiliser `Content-Type: application/json`)                                                                |
-| `401`  | `unauthorized`    | `Code d'accès incorrect.`                               | Code d'accès absent ou incorrect                                                                                                              |
-| `404`  | `not_found`       | `Conversation introuvable.`                             | Aucune conversation avec cet identifiant                                                                                                      |
-| `404`  | `not_found`       | `Route introuvable.`                                    | Chemin inconnu                                                                                                                                |
-| `409`  | `conflict`        | `Une réponse est déjà en cours.`                        | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes. |
-| `409`  | `conflict`        | `Rien à réessayer.`                                     | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                           |
-| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`        | Envoi ou reprise pendant l'arrêt du serveur                                                                                                   |
-| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`           | Plus de 300 requêtes dans la minute depuis la même adresse IP                                                                                 |
-| `500`  | `internal`        | `Erreur interne du serveur.`                            | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
+| Statut | `code`            | Message                                                 | Quand                                                                                                                                                               |
+| ------ | ----------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                 | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                                                    |
+| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.` | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                                       |
+| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`     | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                                                    |
+| `400`  | `invalid_request` | `Identifiant d'action invalide.`                        | `:actionId` n'est pas un UUID. Vérifié avant le corps.                                                                                                              |
+| `400`  | `invalid_request` | `La décision doit être approved : true ou false.`       | Corps de décision absent, ou sans `approved` booléen                                                                                                                |
+| `400`  | `invalid_request` | `Requête invalide.`                                     | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                                          |
+| `413`  | `invalid_request` | `Requête invalide.`                                     | Corps de plus de 1 Mio                                                                                                                                              |
+| `415`  | `invalid_request` | `Requête invalide.`                                     | Type de contenu non pris en charge (utiliser `Content-Type: application/json`)                                                                                      |
+| `401`  | `unauthorized`    | `Code d'accès incorrect.`                               | Code d'accès absent ou incorrect                                                                                                                                    |
+| `404`  | `not_found`       | `Conversation introuvable.`                             | Aucune conversation avec cet identifiant                                                                                                                            |
+| `404`  | `not_found`       | `Route introuvable.`                                    | Chemin inconnu                                                                                                                                                      |
+| `409`  | `conflict`        | `Une réponse est déjà en cours.`                        | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes.                       |
+| `409`  | `conflict`        | `Rien à réessayer.`                                     | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                                                 |
+| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`        | Envoi ou reprise pendant l'arrêt du serveur                                                                                                                         |
+| `409`  | `conflict`        | `Aucune action n'attend cette décision.`                | Décision pour une action inconnue, d'une autre conversation, déjà décidée, ou dont la réponse est finie (stop, arrêt du serveur, délai dépassé). Rien n'est changé. |
+| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`           | Plus de 300 requêtes dans la minute depuis la même adresse IP                                                                                                       |
+| `500`  | `internal`        | `Erreur interne du serveur.`                            | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                                                |
 
 Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
 
@@ -256,6 +262,8 @@ data: {"type":"delta","text":"Bonjour ! "}
 2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout. Entre les `delta`, quand Murphy utilise un outil (voir [Les bulles d'outils](#les-bulles-doutils)) :
    - `tool-start` : `{ "type": "tool-start", "toolCallId", "label" }`, un outil démarre (« regarde la météo à Villefictive ») ;
    - `tool-result` : `{ "type": "tool-result", "toolCallId", "label" }`, cet outil a fini (« a regardé la météo à Villefictive »).
+   - `action-proposed` : `{ "type": "action-proposed", "actionId", "title", "detail" }`, un outil d'écriture propose une action et attend la décision (voir [Les actions à confirmer](#les-actions-à-confirmer)) ;
+   - `action-decided` : `{ "type": "action-decided", "actionId", "approved" }`, la carte est résolue : acceptée (`true`, l'outil s'exécute ensuite avec ses bulles) ou non (`false`).
 3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
 4. `title` : `{ "type": "title", "title" }`, **seulement pour la réponse au premier message de l'utilisateur**, si la conversation n'a pas encore de titre (voir [Le titre automatique](#le-titre-automatique)).
 5. Le serveur ferme le flux.
@@ -264,13 +272,29 @@ Dès `done`, la réponse est finie : on peut envoyer le message suivant sans att
 
 ### Les bulles d'outils
 
-Chaque appel d'outil a un `toolCallId` (un UUID du serveur, propre à la réponse) : son `tool-result` porte le même. Le `label` est un texte français prêt à afficher (1 à 200 caractères) : l'appli n'a pas besoin de connaître les outils. Plusieurs appels d'un même tour arrivent sous la forme `tool-start`, `tool-start`, `tool-result`, `tool-result` : les outils s'exécutent l'un après l'autre, dans l'ordre de leurs `tool-start`.
+Chaque appel d'outil a un `toolCallId` (un UUID du serveur, propre à la réponse) : son `tool-result` porte le même. Le `label` est un texte français prêt à afficher (1 à 200 caractères) : l'appli n'a pas besoin de connaître les outils. `tool-start` part quand l'outil **commence à s'exécuter**, pas quand le modèle annonce l'appel : les outils s'exécutent l'un après l'autre, donc plusieurs appels d'un même tour arrivent sous la forme `tool-start`, `tool-result`, `tool-start`, `tool-result`. Un appel qui ne s'exécute jamais (arguments refusés, action refusée, réponse arrêtée avant son tour) n'a pas de bulle.
 
 - **Outil en échec** (service météo injoignable, ville inconnue) : `tool-result` arrive quand même, avec le même texte au passé. Le texte de la réponse dit ce qui n'a pas marché.
 - **Réponse arrêtée pendant un outil** (stop, erreur, inactivité, suppression, arrêt du serveur) : aucun événement ne ferme la bulle. Le client considère comme annulée toute bulle sans `tool-result` à la fin du flux (`done`, `error` ou fermeture), et la relecture des messages la montre `cancelled`.
 - **Enregistrement** : la colonne `activity` du message est écrite à chaque `tool-start` et `tool-result`, avant l'envoi de l'événement. Un `GET` des messages pendant la réponse voit donc les bulles en cours (`running`) ; à la fin, les bulles encore en cours deviennent `cancelled`. Ces écritures ne font pas remonter la conversation dans la liste.
 - **Reprise** : les bulles de la nouvelle réponse remplacent les anciennes. Si la reprise s'arrête avant tout nouveau texte visible, la ligne reprend son contenu, son statut **et ses bulles** d'avant.
 - **Inactivité** : le délai `LLM_IDLE_TIMEOUT_MS` est suspendu entre le `tool-start` et le `tool-result` d'un outil (chaque outil a sa propre limite, 10 s pour la météo), et repart quand tous les outils en cours ont leur résultat.
+
+### Les actions à confirmer
+
+Un outil **d'écriture** (qui change quelque chose hors de la conversation) ne s'exécute jamais sans l'accord du propriétaire. Aucun n'est encore proposé au modèle en production : le mécanisme est en place pour la mémoire et l'agenda des étapes suivantes. Quand le modèle en appelle un :
+
+1. le serveur envoie `action-proposed` avec un `actionId` (un UUID du serveur, différent du `toolCallId` de la bulle) et la carte à afficher : `title` (« Noter ») et `detail` (ce qui va être fait), deux textes français de 1 à 200 caractères. La réponse se met en pause ;
+2. l'appli envoie la décision : `POST /conversations/:id/actions/:actionId` avec `{ "approved": true }` (« Faire ») ou `{ "approved": false }` (« Annuler »). Le serveur répond `204` tout de suite ; la suite arrive dans le flux ;
+3. le serveur envoie `action-decided` avec la décision. Acceptée, l'outil s'exécute, avec ses `tool-start` et `tool-result`. Refusée, il ne s'exécute **jamais** : le modèle apprend que le propriétaire a refusé, et la réponse continue (« D'accord, je ne fais rien. »).
+
+Règles :
+
+- **Une seule décision compte** : la première. Une deuxième décision, ou une décision pour une action inconnue, d'une autre conversation ou dont la réponse est finie, reçoit `409` « Aucune action n'attend cette décision. », sans rien changer. Une conversation supprimée répond `404`.
+- **Une carte à la fois** : les outils s'exécutent l'un après l'autre, donc le serveur n'attend jamais deux décisions en même temps dans une réponse.
+- **Inactivité** : le délai `LLM_IDLE_TIMEOUT_MS` est suspendu tant que la carte attend : le propriétaire peut prendre son temps. Au bout de **10 minutes** sans décision, l'action est considérée comme refusée : `action-decided` part avec `approved: false`, la carte est enregistrée `refused` et la réponse continue. Une décision qui arrive ensuite reçoit `409`.
+- **Réponse arrêtée pendant l'attente** (stop, suppression de la conversation, erreur, arrêt du serveur) : l'outil ne s'exécute pas, `action-decided` part avec `approved: false` si le client écoute encore (suppression, erreur ; pas après un stop, ni à l'arrêt du serveur qui coupe la connexion), et la carte est enregistrée `cancelled`. Une décision envoyée ensuite reçoit `409`.
+- **Enregistrement** : comme les bulles, la carte est écrite dans `activity` avant l'envoi de chaque événement (`pending`, puis `approved` ou `refused`). Un `GET` des messages pendant l'attente voit la carte `pending` avec son `actionId`.
 
 ### Le titre automatique
 
@@ -304,7 +328,7 @@ Le délai d'inactivité repart à chaque morceau reçu du modèle, texte ou rais
 ### Cas où le flux se ferme sans `done` ni `error`
 
 - **Stop par le client** : si le client coupe la connexion (bouton stop de l'appli, `Ctrl+C` sur `curl`), le serveur abandonne l'appel au modèle et enregistre le texte reçu jusque-là avec le statut `interrupted`, même s'il est vide. Aucun événement n'est envoyé : plus personne n'écoute. Un départ du client **après** `done` ne change rien : le message reste `complete` et le titre est quand même enregistré.
-- **Suppression de la conversation** pendant la réponse : la réponse est abandonnée et le flux se ferme, sans `done` ni `error`. La conversation et ses messages n'existent plus.
+- **Suppression de la conversation** pendant la réponse : la réponse est abandonnée et le flux se ferme, sans `done` ni `error` (seulement un `action-decided` refusé si une carte attendait). La conversation et ses messages n'existent plus.
 - **Arrêt du serveur** pendant la réponse : le texte reçu est enregistré avec le statut `interrupted`, puis la connexion est coupée, sans `done` ni `error`. Un client qui attendait encore le `title` voit aussi sa connexion coupée après `done`.
 
 Dans ces cas, le client traite la fin du flux comme une interruption et relit les messages avec `GET /conversations/:id/messages`.
@@ -328,7 +352,7 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 À chaque réponse, le modèle reçoit des instructions fixes (Murphy, assistant personnel, en français, clair et concis) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
 
-Il peut aussi appeler deux outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur) et `weather` (la météo actuelle d'une ville, voir [Service météo et confidentialité](#service-météo-et-confidentialité)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
+Il peut aussi appeler deux outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur) et `weather` (la météo actuelle d'une ville, voir [Service météo et confidentialité](#service-météo-et-confidentialité)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`. Un outil d'écriture attend d'abord l'accord du propriétaire (voir [Les actions à confirmer](#les-actions-à-confirmer)) ; refusé, le modèle reçoit comme résultat `{ "ok": false, "error": "Refused by the user" }`.
 
 ## Une discussion complète avec `curl`
 
