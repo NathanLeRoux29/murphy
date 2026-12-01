@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { object, string } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -133,5 +134,27 @@ describe('toSdkTools', () => {
     });
     controller.abort();
     await expect(pending).resolves.toEqual({ ok: false, error: 'Interrupted' });
+  });
+
+  it('reports a schema that throws while validating as a failure, without its message', async () => {
+    const execute = vi.fn();
+    const fragile = {
+      ...weatherTool(execute),
+      parameters: object({ city: string() }).refine(() => {
+        throw new Error('secret du propriétaire');
+      }),
+    };
+    const tools = toSdkTools([fragile], CONTEXT);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Tool failed' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('leaves no listener on the signal of the reply once the tool is done', async () => {
+    const controller = new AbortController();
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: 'Soleil' });
+    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal });
+    await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
   });
 });

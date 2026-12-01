@@ -85,37 +85,53 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
 }
 
 const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' });
+/** The message may carry the owner's data: the model only learns that the tool failed. */
+const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed' });
 
+/** Validation, then the run: whatever throws in either becomes a failure without its message. */
 async function runDefinition(
   definition: ToolDefinition,
   input: unknown,
   context: ToolContext,
 ): Promise<ToolResult> {
-  const parsed = definition.parameters.safeParse(input);
-  if (!parsed.success) {
-    // Short and French-free: the model reads this, not the user. The issue path is enough to
-    // adapt; a rejected root has no path at all, so `input` stands in for it.
-    const issue = parsed.error.issues[0];
-    const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
-    return { ok: false, error: `Invalid arguments: ${path}` };
-  }
-  // The owner's confirmation is not wired yet: until it is, a write tool never runs.
-  if (definition.kind === 'write') return { ok: false, error: 'Confirmation required' };
-  if (context.signal.aborted) return INTERRUPTED;
-  // A tool that ignores the abort must not keep the reply waiting: the abort settles the call.
-  let onAbort = (): void => undefined;
-  const aborted = new Promise<ToolResult>((resolve) => {
-    onAbort = () => {
-      resolve(INTERRUPTED);
-    };
-  });
-  context.signal.addEventListener('abort', onAbort, { once: true });
   try {
-    return await Promise.race([definition.execute(parsed.data, context), aborted]);
+    const parsed = definition.parameters.safeParse(input);
+    if (!parsed.success) {
+      // Short and French-free: the model reads this, not the user. The issue path is enough to
+      // adapt; a rejected root has no path at all, so `input` stands in for it.
+      const issue = parsed.error.issues[0];
+      const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
+      return { ok: false, error: `Invalid arguments: ${path}` };
+    }
+    // The owner's confirmation is not wired yet: until it is, a write tool never runs.
+    if (definition.kind === 'write') return { ok: false, error: 'Confirmation required' };
+    return await runUntilAborted(definition, parsed.data, context);
   } catch {
-    // The message may carry the owner's data: the model only learns that the tool failed.
-    return { ok: false, error: 'Tool failed' };
+    return FAILED;
+  }
+}
+
+/** A tool that ignores the abort must not keep the reply waiting: the abort settles the call. */
+async function runUntilAborted(
+  definition: ToolDefinition,
+  args: unknown,
+  context: ToolContext,
+): Promise<ToolResult> {
+  if (context.signal.aborted) return INTERRUPTED;
+  // Aborted once the call settles: it removes the listener from the reply's signal.
+  const settled = new AbortController();
+  const aborted = new Promise<ToolResult>((resolve) => {
+    context.signal.addEventListener(
+      'abort',
+      () => {
+        resolve(INTERRUPTED);
+      },
+      { once: true, signal: settled.signal },
+    );
+  });
+  try {
+    return await Promise.race([definition.execute(args, context), aborted]);
   } finally {
-    context.signal.removeEventListener('abort', onAbort);
+    settled.abort();
   }
 }
