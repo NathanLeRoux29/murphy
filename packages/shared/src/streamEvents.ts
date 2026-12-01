@@ -37,12 +37,44 @@ const errorEventSchema = z.object({
   message: z.string().min(1),
 });
 
+/** French text built by the server for the app to display as is. */
+const displayTextSchema = z.string().trim().min(1).max(200);
+
+const toolStartEventSchema = z.object({
+  type: z.literal('tool-start'),
+  toolCallId: z.uuid(),
+  label: displayTextSchema,
+});
+
+const toolResultEventSchema = z.object({
+  type: z.literal('tool-result'),
+  toolCallId: z.uuid(),
+  label: displayTextSchema,
+});
+
+const actionProposedEventSchema = z.object({
+  type: z.literal('action-proposed'),
+  actionId: z.uuid(),
+  title: displayTextSchema,
+  detail: displayTextSchema,
+});
+
+const actionDecidedEventSchema = z.object({
+  type: z.literal('action-decided'),
+  actionId: z.uuid(),
+  approved: z.boolean(),
+});
+
 export const streamEventSchema = z.discriminatedUnion('type', [
   startEventSchema,
   deltaEventSchema,
   titleEventSchema,
   doneEventSchema,
   errorEventSchema,
+  toolStartEventSchema,
+  toolResultEventSchema,
+  actionProposedEventSchema,
+  actionDecidedEventSchema,
 ]);
 
 export type StreamErrorCode = z.infer<typeof streamErrorCodeSchema>;

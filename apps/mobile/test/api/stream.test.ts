@@ -49,6 +49,10 @@ type Recorded =
   | ['done', string]
   | ['title', string]
   | ['error', { code: string; message: string }]
+  | ['tool-start', { toolCallId: string; label: string }]
+  | ['tool-result', { toolCallId: string; label: string }]
+  | ['action-proposed', { actionId: string; title: string; detail: string }]
+  | ['action-decided', { actionId: string; approved: boolean }]
   | ['failure', ApiFailure]
   | ['end', StreamEndReason];
 
@@ -410,6 +414,71 @@ describe('découpage du flux', () => {
     await expectEnd(rec, harness, [
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['delta', 'Salut'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('ignore les événements d’outil quand le consommateur ne connaît pas ces gestionnaires', async () => {
+    const toolStart: StreamEvent = {
+      type: 'tool-start',
+      toolCallId: ID,
+      label: 'Murphy regarde la météo à Lyon…',
+    };
+    const decided: StreamEvent = { type: 'action-decided', actionId: ID, approved: false };
+    const text = sse(start, toolStart, delta('Salut.'), decided, done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    // Aucun gestionnaire d'outil fourni : la discussion d'avant la tâche 9 doit continuer sans erreur.
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Salut.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet les événements d’outil au gestionnaire fourni', async () => {
+    const toolStart: StreamEvent = {
+      type: 'tool-start',
+      toolCallId: ID,
+      label: 'Murphy regarde la météo à Lyon…',
+    };
+    const toolResult: StreamEvent = { type: 'tool-result', toolCallId: ID, label: 'a regardé' };
+    const proposed: StreamEvent = {
+      type: 'action-proposed',
+      actionId: ID,
+      title: 'Ajouter un rendez-vous',
+      detail: 'Mardi 10 h 00.',
+    };
+    const decided: StreamEvent = { type: 'action-decided', actionId: ID, approved: true };
+    const text = sse(start, toolStart, toolResult, proposed, decided, delta('Voilà.'), done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onToolStart = (event) => {
+      rec.events.push(['tool-start', event]);
+    };
+    rec.handlers.onToolResult = (event) => {
+      rec.events.push(['tool-result', event]);
+    };
+    rec.handlers.onActionProposed = (event) => {
+      rec.events.push(['action-proposed', event]);
+    };
+    rec.handlers.onActionDecided = (event) => {
+      rec.events.push(['action-decided', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['tool-start', { toolCallId: ID, label: 'Murphy regarde la météo à Lyon…' }],
+      ['tool-result', { toolCallId: ID, label: 'a regardé' }],
+      [
+        'action-proposed',
+        { actionId: ID, title: 'Ajouter un rendez-vous', detail: 'Mardi 10 h 00.' },
+      ],
+      ['action-decided', { actionId: ID, approved: true }],
+      ['delta', 'Voilà.'],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);
