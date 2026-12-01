@@ -4,8 +4,8 @@ import Svg, { Circle, G, Path } from 'react-native-svg';
 
 import { mascotColors } from '../theme';
 
-/** The moods of the mascot (spec §3.1). */
-export type MurphyMood = 'content' | 'reflechit' | 'oups' | 'dodo';
+/** The moods of the mascot (spec §3.1), and `travaille` while a tool runs (plan B). */
+export type MurphyMood = 'content' | 'reflechit' | 'oups' | 'dodo' | 'travaille';
 
 export interface MurphyProps {
   mood: MurphyMood;
@@ -24,6 +24,7 @@ export const MURPHY_LABELS: Readonly<Record<MurphyMood, string>> = Object.freeze
   reflechit: 'Murphy réfléchit',
   oups: 'Murphy a eu un souci',
   dodo: 'Murphy fait dodo',
+  travaille: 'Murphy travaille',
 });
 
 // Drawn on a 100 × 100 grid: a rounded bubble with a tail at the bottom left, centred, its face
@@ -77,6 +78,19 @@ const FACES: Record<MurphyMood, ReactElement> = {
     <G>
       {eyes(38, 40, 6)}
       <Path d="M41 57 Q50 48 59 57" {...STROKE} />
+    </G>
+  ),
+  // A magnifying glass held over the right eye, which looks bigger through it; mouth flat.
+  travaille: (
+    <G>
+      <Circle cx={38} cy={36} r={6} fill={mascotColors.face} />
+      <Circle cx={62} cy={36} r={8} fill={mascotColors.face} />
+      <Circle cx={62} cy={36} r={13} {...STROKE} strokeWidth={5} />
+      <Path d="M62 49 L62 63" {...STROKE} strokeWidth={7} />
+      <Path d="M34 54 L46 54" {...STROKE} />
+      {/* The cheeks move aside, clear of the glass. */}
+      <Circle cx={24} cy={52} r={6} fill={mascotColors.cheek} />
+      <Circle cx={80} cy={54} r={6} fill={mascotColors.cheek} />
     </G>
   ),
   // Closed eyes, and a « z » above the bubble.

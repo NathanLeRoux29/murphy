@@ -8,6 +8,7 @@ const LABELS: Record<MurphyMood, string> = {
   reflechit: 'Murphy réfléchit',
   oups: 'Murphy a eu un souci',
   dodo: 'Murphy fait dodo',
+  travaille: 'Murphy travaille',
 };
 const MOODS = Object.keys(LABELS) as MurphyMood[];
 
@@ -141,6 +142,17 @@ describe('mascotte Murphy', () => {
       await render(<Murphy mood={mood} size={48} />);
 
       expect(stroked(mascotColors.sleep).length > 0).toBe(sleeping);
+    },
+  );
+
+  it.each(MOODS.map((mood) => [mood, mood === 'travaille'] as const))(
+    'en %s, tient une loupe : %s',
+    async (mood, magnifier) => {
+      await render(<Murphy mood={mood} size={48} />);
+
+      // La loupe : un cercle vide tracé de la couleur du visage, et son manche.
+      const lens = stroked(mascotColors.face).filter((node) => node.type === 'RNSVGCircle');
+      expect(lens).toHaveLength(magnifier ? 1 : 0);
     },
   );
 
