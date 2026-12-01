@@ -173,8 +173,7 @@ describe('message activity', () => {
     });
 
     it('needs its kind: without it, it is no valid entry', () => {
-      const withoutKind: Partial<typeof action> = { ...action };
-      delete withoutKind.kind;
+      const withoutKind = { ...action, kind: undefined };
       expect(() => messageActivitySchema.parse([withoutKind])).toThrow(ZodError);
     });
   });
