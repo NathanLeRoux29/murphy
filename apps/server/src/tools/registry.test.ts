@@ -94,4 +94,44 @@ describe('toSdkTools', () => {
     const result: unknown = await tools['weather']?.execute?.({ city: 'Lyon' }, NO_OPTIONS);
     expect(result).toEqual({ ok: false, error: 'Service indisponible.' });
   });
+
+  it('never runs a write tool, which waits for the confirmation, and reports it to the model', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: 'done' });
+    const wipe = {
+      ...weatherTool(execute),
+      kind: 'write' as const,
+      proposal: () => ({ title: 'Effacer', detail: 'Tout effacer' }),
+    };
+    const tools = toSdkTools([wipe], CONTEXT);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Lyon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Confirmation required' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('reports a tool that throws as a failure, without its message', async () => {
+    const execute = vi.fn().mockRejectedValue(new Error('secret du propriétaire'));
+    const tools = toSdkTools([weatherTool(execute)], CONTEXT);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Lyon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Tool failed' });
+  });
+
+  it('does not run a tool once the reply is aborted', async () => {
+    const execute = vi.fn();
+    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: AbortSignal.abort() });
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Lyon' }, NO_OPTIONS);
+    expect(result).toEqual({ ok: false, error: 'Interrupted' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('stops waiting for a tool that ignores the abort of the reply', async () => {
+    const controller = new AbortController();
+    const execute = vi.fn(() => new Promise<never>(() => undefined));
+    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal });
+    const pending: unknown = tools['weather']?.execute?.({ city: 'Lyon' }, NO_OPTIONS);
+    await vi.waitFor(() => {
+      expect(execute).toHaveBeenCalled();
+    });
+    controller.abort();
+    await expect(pending).resolves.toEqual({ ok: false, error: 'Interrupted' });
+  });
 });
