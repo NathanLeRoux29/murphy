@@ -435,15 +435,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
        * saves them cancelled.
        */
       function settleActivity(): void {
-        if (activity.length === 0) return;
-        activity = activity.map(settle);
+        const settled = activity.map(settle);
+        // Nothing left open (or `onDone` settled it already): the cell does not render again.
+        if (settled.every((item, index) => item === activity[index])) return;
+        activity = settled;
         showActivity();
       }
 
       /** Adds `item`, or replaces the item with the same key, in place. */
       function record(item: ActivityItem): void {
         const index = activity.findIndex((other) => other.key === item.key);
-        activity = index === -1 ? [...activity, item] : activity.with(index, item);
+        activity =
+          index === -1
+            ? [...activity, item]
+            : activity.map((other, position) => (position === index ? item : other));
         showActivity();
       }
 
