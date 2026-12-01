@@ -305,6 +305,24 @@ describe('POST /conversations/:id/actions/:actionId', () => {
     );
   });
 
+  it.each([
+    { waitedMs: 10 * 60_000 - 1, status: 204, notes: ['rendez-vous mardi'] },
+    { waitedMs: 10 * 60_000, status: 409, notes: [] },
+  ])(
+    'waits 10 minutes for the owner by default: after $waitedMs ms, the decision gets $status',
+    async ({ waitedMs, status, notes }) => {
+      const timers = manualTimers();
+      const { server, note, id, stream, actionId } = await proposeNote({ timers });
+
+      timers.advance(waitedMs);
+      const response = await decide(server, id, actionId, { approved: true });
+      await stream.rest();
+
+      expect(response.status).toBe(status);
+      expect(note.notes).toEqual(notes);
+    },
+  );
+
   describe('refusals', () => {
     it('answers 400 to an invalid conversation id', async () => {
       const server = await startTestServer();
