@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import { streamText, tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createChatModel } from '../src/llm/client.js';
+import { createChatModel, QUIET } from '../src/llm/client.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 
 /**
@@ -721,6 +721,34 @@ describe('toolCalls stream scenario', () => {
       { name: 'second', arguments: '{"b":2}' },
     ]);
     expect(calls[0]?.id).not.toBe(calls[1]?.id);
+    // One call per chunk, as the real protocol streams them.
+    expect(chunks.every((c) => (c.choices[0]?.delta.tool_calls?.length ?? 0) <= 1)).toBe(true);
+  });
+
+  it('sends only the first delta of a call whose arguments are empty', async () => {
+    fake.enqueueStream({ kind: 'toolCalls', calls: [{ name: 'now', arguments: '' }] });
+    const deltas = toolCallDeltas(await streamChunks(await post(streamBody)));
+    expect(deltas).toEqual([
+      {
+        index: 0,
+        id: expect.stringMatching(/^call_/) as unknown,
+        type: 'function',
+        function: { name: 'now', arguments: '' },
+      },
+    ]);
+  });
+
+  it('refuses two calls with the same given id in one scenario', () => {
+    // The SDK would silently rename the second call, misleading any test about its result.
+    expect(() => {
+      fake.enqueueStream({
+        kind: 'toolCalls',
+        calls: [
+          { id: 'call_same', name: 'lookup', arguments: '{}' },
+          { id: 'call_same', name: 'lookup', arguments: '{}' },
+        ],
+      });
+    }).toThrow('Duplicate tool call id: call_same');
   });
 
   it('uses the given call id, and a fresh one otherwise', async () => {
@@ -753,7 +781,17 @@ describe('toolCalls stream scenario', () => {
       ...streamBody,
       messages: [
         ...streamBody.messages,
-        { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function' }] },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'lookup', arguments: '{"q":"x"}' },
+            },
+          ],
+        },
         { role: 'tool', tool_call_id: 'call_1', content: '{"ok":true}' },
       ],
     };
@@ -773,6 +811,7 @@ describe('toolCalls stream scenario', () => {
       ],
     });
     const result = streamText({
+      ...QUIET,
       model: createChatModel({
         baseUrl: fake.baseUrl,
         apiKey: 'test-key',

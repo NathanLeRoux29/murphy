@@ -130,6 +130,19 @@ interface ChunkDelta {
 }
 
 /**
+ * The SDK silently renames a call whose id repeats one of the same stream, which would mislead
+ * a test about that call's result: such a scenario is refused when it is queued.
+ */
+function checkDistinctIds(calls: readonly ToolCallScenario[]): void {
+  const ids = new Set<string>();
+  for (const { id } of calls) {
+    if (id === undefined) continue;
+    if (ids.has(id)) throw new Error(`Duplicate tool call id: ${id}`);
+    ids.add(id);
+  }
+}
+
+/**
  * The deltas of the calls, as the real protocol streams them: per call, a first delta with its
  * id, type and name, then the arguments in two fragments that the client must concatenate.
  */
@@ -345,6 +358,9 @@ export async function startFakeLlm(options: FakeLlmOptions = {}): Promise<FakeLl
   return {
     baseUrl: `http://127.0.0.1:${String(port)}/v1`,
     enqueueStream: (...scenarios) => {
+      for (const scenario of scenarios) {
+        if (scenario.kind === 'toolCalls') checkDistinctIds(scenario.calls);
+      }
       streamQueue.push(...scenarios);
     },
     enqueueJson: (...scenarios) => {
