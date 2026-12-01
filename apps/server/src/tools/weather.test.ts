@@ -54,6 +54,12 @@ describe('createWeatherTool', () => {
     expect(createToolRegistry([tool]).all()).toEqual([tool]);
   });
 
+  it('tells the model to give the city name alone', () => {
+    const { description } = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
+    expect(description).toContain('Pass only the city name');
+    expect(description).toContain('without region, country or postal code');
+  });
+
   it('labels the bubble in French with the city', () => {
     const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
     expect(tool.label({ city: 'Villefictive' })).toBe('regarde la météo à Villefictive');
@@ -87,6 +93,8 @@ describe('createWeatherTool', () => {
     ['a city with a paragraph separator (U+2029)', 'Ville\u2029fictive'],
     ['a city with a bidi override (U+202E)', 'Ville\u202Efictive'],
     ['a city with a zero-width space (U+200B)', 'Ville\u200Bfictive'],
+    ['a city with a lone surrogate', 'Ville\uD800fictive'],
+    ['a city with a private-use character', 'Ville\uE000fictive'],
   ])('refuses %s without asking the service', async (_case, city) => {
     const { service, fetchWeather } = fakeService(() => Promise.resolve(REPORT));
     expect(await runTool(service, { city })).toEqual({

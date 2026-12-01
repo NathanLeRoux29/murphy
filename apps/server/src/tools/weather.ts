@@ -23,8 +23,11 @@ export interface WeatherService {
   fetchWeather(city: string, signal: AbortSignal): Promise<WeatherReport | null>;
 }
 
-/** Control and format characters (bidi overrides, zero-width…), line and paragraph separators. */
-const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/**
+ * Every "other" character (control, format such as bidi overrides or zero-width, lone surrogate,
+ * private use, unassigned), and the line and paragraph separators.
+ */
+const INVISIBLE = /[\p{C}\p{Zl}\p{Zp}]/u;
 
 // One line of visible text: the city ends up in the bubble labels as is. A refinement, not a
 // regex: a regex would reach the model's JSON Schema as a `pattern` some providers reject.
@@ -45,7 +48,8 @@ export function createWeatherTool(service: WeatherService): ToolDefinition {
     name: 'weather',
     description:
       'Get the current weather of a city: temperature, feels-like temperature, humidity, ' +
-      'wind and conditions. The city name alone is enough.',
+      'wind and conditions. Pass only the city name, without region, country or postal code: ' +
+      'the search does not understand them.',
     parameters,
     kind: 'read',
     label: (args) => `regarde la météo à ${cityOf(args)}`,
