@@ -1,4 +1,4 @@
-import type { Message, MessageStatus, StreamErrorCode } from '@murphy/shared';
+import type { ActivityEntry, Message, MessageStatus, StreamErrorCode } from '@murphy/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
@@ -8,6 +8,7 @@ import { generateTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import type { Timers } from '../timers.js';
 import type { ToolDefinition } from '../tools/registry.js';
+import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
 
 /** Why a reply was aborted before its end. */
@@ -177,8 +178,9 @@ export interface ReplySettings {
   titleTimeoutMs: number;
   timers: Timers;
   /**
-   * The tools the model may call. A tool may run for a while without any chunk: each must give up
-   * well within `idleTimeoutMs`, or the reply is abandoned as silent.
+   * The tools the model may call. The idle timeout is paused from a call's `tool-start` to its
+   * `tool-result`: each tool gives up on its own deadline. A call starts when the model announces
+   * it, so a model going silent between that and the end of its response is not caught by it.
    */
   tools: readonly ToolDefinition[];
 }
@@ -204,10 +206,12 @@ export interface ReplyContext extends ReplySettings {
   previous?: PreviousReply;
 }
 
-/** The content and status of a reply row before it is regenerated: only one that did not complete is. */
+/** What a reply row held before it is regenerated: only one that did not complete is. */
 export interface PreviousReply {
   content: string;
   status: Exclude<MessageStatus, 'complete'>;
+  /** Its tool bubbles; absent when it had none. */
+  activity?: readonly ActivityEntry[];
 }
 
 type FailureCode = Extract<
@@ -335,9 +339,13 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
 
 /**
  * Generates the reply to the conversation and streams it: `start`, one `delta`
- * per piece of text, then `done`, or an `error` event. Shared by a new message
- * and a retry. After the first complete reply of a conversation without a
- * title, a `title` event follows `done`.
+ * per piece of text, with `tool-start` and `tool-result` around each tool call,
+ * in the order they come, then `done`, or an `error` event. Shared by a new
+ * message and a retry. After the first complete reply of a conversation without
+ * a title, a `title` event follows `done`.
+ *
+ * The tool bubbles are saved in the reply row as they change; a bubble still
+ * running when the reply ends is saved as cancelled.
  *
  * The reply ends at `done`: the lock is released at once, so the next message
  * can be sent while the title is generated, and from then on nothing changes
@@ -359,12 +367,17 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   let pingTimer: unknown;
   let idleTimer: unknown;
   let firstQuestion: string | undefined;
+  const activity = new ReplyActivity();
+  // Whether this reply wrote its bubbles to the row: a row left as it was gets its own back.
+  let activitySaved = false;
   // Set at the end of the reply: a client leaving afterwards no longer stops anything.
   // It documents intent: `controller.abort()` right after it already makes that callback a no-op.
   let replyOver = false;
-  // Restarted on every chunk: only a model silent for the whole delay is abandoned.
+  // Restarted on every chunk: only a model silent for the whole delay is abandoned. Paused while a
+  // tool runs: no chunk comes until its result, and the tool has its own deadline.
   const armIdleTimer = (): void => {
     timers.clearTimeout(idleTimer);
+    if (activity.running > 0) return;
     idleTimer = timers.setTimeout(() => {
       stopReply(controller, 'idle');
     }, context.idleTimeoutMs);
@@ -389,14 +402,36 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         signal: controller.signal,
         tools: { definitions: context.tools, db },
       })) {
-        armIdleTimer();
         if (chunk.type === 'text') {
           firstTokenAt ??= performance.now();
           text += chunk.text;
           stream.send({ type: 'delta', text: chunk.text });
+        } else if (chunk.type === 'tool-start') {
+          const label = activity.start(chunk.toolCallId, chunk.label);
+          if (label !== undefined) {
+            // Saved before it is sent: a reading during the reply already sees the bubble.
+            activitySaved = true;
+            db.messages.setActivity(assistantMessageId, activity.entries());
+            stream.send({ type: 'tool-start', toolCallId: chunk.toolCallId, label });
+          }
+        } else if (chunk.type === 'tool-result') {
+          const label = activity.finish(chunk.toolCallId, chunk.label);
+          if (label !== undefined) {
+            activitySaved = true;
+            db.messages.setActivity(assistantMessageId, activity.entries());
+            stream.send({ type: 'tool-result', toolCallId: chunk.toolCallId, label });
+          }
         }
+        // After the chunk: a tool that started pauses the timeout, the last result restarts it.
+        armIdleTimer();
       }
-      db.messages.update(assistantMessageId, { content: text, status: 'complete' });
+      // A call announced but never run (the model's response ended otherwise) is cancelled.
+      activity.cancelRunning();
+      db.messages.update(assistantMessageId, {
+        content: text,
+        status: 'complete',
+        activity: activity.entries(),
+      });
       stream.send({ type: 'done', messageId: assistantMessageId });
       outcome = 'complete';
     } catch (error) {
@@ -410,10 +445,17 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         context.previous,
       );
       outcome = failure.outcome;
+      // No event closes them: the end of the reply does, and the saved row says how they ended.
+      activity.cancelRunning();
       // Saved first: sending the event may fail too, and must not lose the text.
       try {
         // Without a row (conversation deleted meanwhile), this changes nothing.
-        if (failure.row !== undefined) db.messages.update(assistantMessageId, failure.row);
+        if (failure.row !== undefined) {
+          db.messages.update(assistantMessageId, { ...failure.row, activity: activity.entries() });
+        } else if (activitySaved) {
+          // The row stays as it was: its own bubbles go back with its text.
+          db.messages.setActivity(assistantMessageId, context.previous?.activity ?? []);
+        }
       } catch (saveError) {
         unexpected ??= { error: saveError };
         if (failure.code !== undefined) {

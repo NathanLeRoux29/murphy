@@ -15,6 +15,13 @@
       "when": 1796067068201,
       "tag": "0001_curvy_ares",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796154993885,
+      "tag": "0002_messages_activity",
+      "breakpoints": true
     }
   ]
 }

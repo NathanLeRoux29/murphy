@@ -1,4 +1,10 @@
-import { DEFAULT_PERSONALITY, type StreamErrorCode, type StreamEvent } from '@murphy/shared';
+import {
+  DEFAULT_PERSONALITY,
+  encodeStreamEvent,
+  type MessageActivity,
+  type StreamErrorCode,
+  type StreamEvent,
+} from '@murphy/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
@@ -681,21 +687,14 @@ describe('streamAssistantReply', () => {
     expect(t.reply()?.content).toBe('Midi.');
   });
 
-  it('offers the model the tools of the settings, and relays no tool chunk yet', async () => {
-    const toolCallId = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
-    const llm = scriptedLlm([
-      { type: 'tool-start', toolCallId, label: 'cherche' },
-      { type: 'tool-result', toolCallId, label: 'a cherché', ok: true },
-      text('Midi.'),
-    ]);
+  it('offers the model the tools of the settings', async () => {
+    const llm = scriptedLlm([text('Midi.')]);
     const tools = [createDateTimeTool()];
     const t = await setup(llm, { tools });
     await streamAssistantReply(t.context);
 
-    // The tools run against the reply's database; relaying their chunks is task 7.
+    // The tools run against the reply's database.
     expect(llm.calls[0]?.tools).toEqual({ definitions: tools, db: t.db });
-    expect(t.events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
-    expect(t.reply()?.content).toBe('Midi.');
   });
 
   it('gives the model the history without the reply being generated', async () => {
@@ -1070,7 +1069,8 @@ describe('streamAssistantReply', () => {
       const t = await setup(llm);
       t.db.messages.update(t.assistant.id, previous);
       const update = vi.spyOn(t.db.messages, 'update');
-      return { ...t, context: { ...t.context, previous }, update };
+      const setActivity = vi.spyOn(t.db.messages, 'setActivity');
+      return { ...t, context: { ...t.context, previous }, update, setActivity };
     }
 
     /** Waits for the reply to wait on the model, after `count` events. */
@@ -1168,6 +1168,8 @@ describe('streamAssistantReply', () => {
         expect(t.reply()).toMatchObject({ id: t.assistant.id, ...PREVIOUS });
         // Not even rewritten as it was: that would move the conversation in the list.
         expect(t.update).not.toHaveBeenCalled();
+        // No tool was called: its bubbles are not even written back.
+        expect(t.setActivity).not.toHaveBeenCalled();
         expect(t.ended()).toMatchObject({ outcome });
         t.expectAllReleased();
       },
@@ -1261,6 +1263,461 @@ describe('streamAssistantReply', () => {
       expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
       expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'error' });
     });
+  });
+});
+
+describe('streamAssistantReply, relaying the tools', () => {
+  const CALL_A = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
+  const CALL_B = '5d0e3b8a-6c1f-4f2e-8a7d-9b4c2e1f0a36';
+  const WEATHER = 'regarde la météo à Villefictive';
+  const WEATHER_DONE = 'a regardé la météo à Villefictive';
+  const CLOCK = "regarde la date et l'heure";
+  const CLOCK_DONE = "a regardé la date et l'heure";
+
+  function toolStart(toolCallId: string, label: string): LlmChunk {
+    return { type: 'tool-start', toolCallId, label };
+  }
+
+  function toolResult(toolCallId: string, label: string, ok = true): LlmChunk {
+    return { type: 'tool-result', toolCallId, label, ok };
+  }
+
+  /**
+   * Yields what the test pushes, when it pushes it, until `end`; once aborted, fails like the real
+   * client.
+   */
+  function pushedLlm() {
+    const queue: (LlmChunk | Error | 'end')[] = [];
+    let wake: (() => void) | undefined;
+    const push = (...steps: (LlmChunk | Error | 'end')[]): void => {
+      queue.push(...steps);
+      wake?.();
+    };
+    const llm: LlmClient = {
+      async *streamChat({ signal }) {
+        signal.addEventListener('abort', () => wake?.(), { once: true });
+        for (;;) {
+          if (signal.aborted) throw new LlmError('aborted');
+          const step = queue.shift();
+          if (step === undefined) {
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+            });
+            wake = undefined;
+          } else if (step === 'end') {
+            return;
+          } else if (step instanceof Error) {
+            throw step;
+          } else {
+            yield step;
+          }
+        }
+      },
+      complete: () => Promise.resolve(''),
+    };
+    return { llm, push };
+  }
+
+  async function sent(t: Setup, count: number): Promise<void> {
+    await vi.waitFor(() => {
+      expect(t.events).toHaveLength(count);
+    });
+  }
+
+  it('relays the tool events in order between the deltas, and saves the bubbles with the reply', async () => {
+    const t = await setup(
+      scriptedLlm([
+        text('Je regarde. '),
+        toolStart(CALL_A, WEATHER),
+        toolResult(CALL_A, WEATHER_DONE),
+        text('Il fait doux.'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.events).toEqual([
+      t.start,
+      { type: 'delta', text: 'Je regarde. ' },
+      { type: 'tool-start', toolCallId: CALL_A, label: WEATHER },
+      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE },
+      { type: 'delta', text: 'Il fait doux.' },
+      { type: 'done', messageId: t.assistant.id },
+    ]);
+    expect(t.reply()).toEqual({
+      ...t.assistant,
+      content: 'Je regarde. Il fait doux.',
+      status: 'complete',
+      activity: [{ label: WEATHER_DONE, state: 'done' }],
+    });
+    expect(t.ended()).toMatchObject({ outcome: 'complete' });
+    t.expectAllReleased();
+  });
+
+  it('saves each bubble before relaying it: a reading during the reply sees the tool running', async () => {
+    const { llm, push } = pushedLlm();
+    const t = await setup(llm);
+    const saved: (MessageActivity | undefined)[] = [];
+    const send = t.stream.send.bind(t.stream);
+    vi.spyOn(t.stream, 'send').mockImplementation((event) => {
+      if (event.type.startsWith('tool-')) saved.push(t.reply()?.activity);
+      send(event);
+    });
+    const finished = streamAssistantReply(t.context);
+
+    push(toolStart(CALL_A, WEATHER));
+    await sent(t, 2);
+    expect(t.reply()).toEqual({ ...t.assistant, activity: [{ label: WEATHER, state: 'running' }] });
+
+    push(toolResult(CALL_A, WEATHER_DONE));
+    await sent(t, 3);
+    expect(t.reply()?.activity).toEqual([{ label: WEATHER_DONE, state: 'done' }]);
+
+    push(text('Il fait doux.'), 'end');
+    await finished;
+    expect(saved).toEqual([
+      [{ label: WEATHER, state: 'running' }],
+      [{ label: WEATHER_DONE, state: 'done' }],
+    ]);
+    expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
+  });
+
+  it('relays two calls of one round as start, start, result, result, and keeps their order', async () => {
+    const t = await setup(
+      scriptedLlm([
+        toolStart(CALL_A, WEATHER),
+        toolStart(CALL_B, CLOCK),
+        toolResult(CALL_A, WEATHER_DONE),
+        toolResult(CALL_B, CLOCK_DONE),
+        text('Il fait doux, et il est midi.'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.events.slice(1, 5)).toEqual([
+      { type: 'tool-start', toolCallId: CALL_A, label: WEATHER },
+      { type: 'tool-start', toolCallId: CALL_B, label: CLOCK },
+      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE },
+      { type: 'tool-result', toolCallId: CALL_B, label: CLOCK_DONE },
+    ]);
+    expect(t.reply()?.activity).toEqual([
+      { label: WEATHER_DONE, state: 'done' },
+      { label: CLOCK_DONE, state: 'done' },
+    ]);
+  });
+
+  it('shows a failed tool as done, under its result label: the reply says what went wrong', async () => {
+    const t = await setup(
+      scriptedLlm([
+        toolStart(CALL_A, WEATHER),
+        toolResult(CALL_A, WEATHER_DONE, false),
+        text('Le service météo ne répond pas.'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.events[2]).toEqual({ type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE });
+    expect(t.reply()?.activity).toEqual([{ label: WEATHER_DONE, state: 'done' }]);
+  });
+
+  it('leaves no activity on a reply without any tool call', async () => {
+    const t = await setup(scriptedLlm([text('Midi.')]));
+    await streamAssistantReply(t.context);
+
+    expect(t.reply()).toEqual({ ...t.assistant, content: 'Midi.', status: 'complete' });
+  });
+
+  it('cancels a bubble still running when the reply completes without its result', async () => {
+    const t = await setup(scriptedLlm([toolStart(CALL_A, WEATHER), text('Midi.')]));
+    await streamAssistantReply(t.context);
+
+    expect(t.events.map((event) => event.type)).toEqual(['start', 'tool-start', 'delta', 'done']);
+    expect(t.reply()).toMatchObject({
+      status: 'complete',
+      activity: [{ label: WEATHER, state: 'cancelled' }],
+    });
+  });
+
+  it.each([
+    {
+      name: 'the client leaves',
+      stop: (t: Setup) => {
+        t.clientLeaves();
+      },
+      row: { status: 'interrupted' },
+      outcome: 'stopped',
+    },
+    {
+      name: 'its conversation is being deleted',
+      stop: (t: Setup) => {
+        t.activeReplies.abort(t.conversation.id);
+      },
+      row: { status: 'interrupted' },
+      outcome: 'interrupted',
+    },
+    {
+      name: 'the server shuts down',
+      stop: (t: Setup) => {
+        void t.activeReplies.abortAll();
+      },
+      row: { status: 'interrupted' },
+      outcome: 'interrupted',
+    },
+    {
+      name: 'the model fails',
+      stop: (_t: Setup, push: (step: Error) => void) => {
+        push(new LlmError('network'));
+      },
+      row: { status: 'error' },
+      event: LLM_ERROR,
+      outcome: 'error:llm_error',
+    },
+  ])(
+    'cancels the bubbles still running when $name, keeps those done, and relays nothing more',
+    async ({ stop, row, event, outcome }) => {
+      const { llm, push } = pushedLlm();
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      push(toolStart(CALL_A, WEATHER), toolStart(CALL_B, CLOCK), toolResult(CALL_A, WEATHER_DONE));
+      await sent(t, 4);
+      stop(t, push);
+      await finished;
+
+      expect(t.events.slice(4)).toEqual(event === undefined ? [] : [event]);
+      expect(t.reply()).toMatchObject({
+        content: '',
+        ...row,
+        activity: [
+          { label: WEATHER_DONE, state: 'done' },
+          { label: CLOCK, state: 'cancelled' },
+        ],
+      });
+      expect(t.ended()).toMatchObject({ outcome });
+      t.expectAllReleased();
+    },
+  );
+
+  it('cancels the bubbles still running after an unexpected error', async () => {
+    const { llm, push } = pushedLlm();
+    const t = await setup(llm);
+    const finished = streamAssistantReply(t.context);
+    push(toolStart(CALL_A, WEATHER));
+    await sent(t, 2);
+    push(new Error('bug'));
+    await finished;
+
+    expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
+    expect(t.reply()).toMatchObject({
+      status: 'error',
+      activity: [{ label: WEATHER, state: 'cancelled' }],
+    });
+    t.expectAllReleased();
+  });
+
+  it('reports a failure to save a bubble as an internal error, and still saves the reply', async () => {
+    const t = await setup(scriptedLlm([text('Je regarde. '), toolStart(CALL_A, WEATHER)]));
+    const failure = new Error('disk full');
+    vi.spyOn(t.db.messages, 'setActivity').mockImplementationOnce(() => {
+      throw failure;
+    });
+    await streamAssistantReply(t.context);
+
+    expect(t.events).toEqual([t.start, { type: 'delta', text: 'Je regarde. ' }, INTERNAL_ERROR]);
+    expect(t.reply()).toMatchObject({
+      content: 'Je regarde. ',
+      status: 'error',
+      activity: [{ label: WEATHER, state: 'cancelled' }],
+    });
+    expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
+      err: failure,
+      outcome: 'error:internal',
+    });
+    t.expectAllReleased();
+  });
+
+  it('shortens or replaces a label out of bounds, and never fails the reply for it', async () => {
+    const t = await setup(
+      scriptedLlm([toolStart(CALL_A, 'x'.repeat(300)), toolResult(CALL_A, '  \n '), text('Midi.')]),
+    );
+    await streamAssistantReply(t.context);
+
+    const shortened = `${'x'.repeat(199)}…`;
+    expect(t.events.slice(1, 3)).toEqual([
+      { type: 'tool-start', toolCallId: CALL_A, label: shortened },
+      { type: 'tool-result', toolCallId: CALL_A, label: 'a utilisé un outil' },
+    ]);
+    // What the real stream sends: every event must pass its schema.
+    for (const event of t.events) expect(() => encodeStreamEvent(event)).not.toThrow();
+    expect(t.reply()).toMatchObject({
+      status: 'complete',
+      activity: [{ label: 'a utilisé un outil', state: 'done' }],
+    });
+  });
+
+  it('relays nothing for a result without a start', async () => {
+    const t = await setup(scriptedLlm([toolResult(CALL_A, WEATHER_DONE), text('Midi.')]));
+    await streamAssistantReply(t.context);
+
+    expect(t.events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
+    expect(t.reply()).not.toHaveProperty('activity');
+  });
+
+  it('relays a call once, even when it is started twice', async () => {
+    const t = await setup(
+      scriptedLlm([
+        toolStart(CALL_A, WEATHER),
+        toolStart(CALL_A, WEATHER),
+        toolResult(CALL_A, WEATHER_DONE),
+        text('Midi.'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.events.map((event) => event.type)).toEqual([
+      'start',
+      'tool-start',
+      'tool-result',
+      'delta',
+      'done',
+    ]);
+    expect(t.reply()?.activity).toEqual([{ label: WEATHER_DONE, state: 'done' }]);
+  });
+
+  describe('the idle timeout', () => {
+    it('is paused while a tool runs, even longer than the timeout', async () => {
+      const { llm, push } = pushedLlm();
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      push(toolStart(CALL_A, WEATHER));
+      await sent(t, 2);
+
+      t.timers.advance(IDLE_TIMEOUT_MS * 10);
+      expect(t.controller.signal.aborted).toBe(false);
+
+      push(toolResult(CALL_A, WEATHER_DONE));
+      await sent(t, 3);
+      t.timers.advance(IDLE_TIMEOUT_MS - 1);
+      expect(t.controller.signal.aborted).toBe(false);
+      push(text('Il fait doux.'), 'end');
+      await finished;
+
+      expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
+      t.expectAllReleased();
+    });
+
+    it('restarts once every running tool has its result, and then gives up on a silent model', async () => {
+      const { llm, push } = pushedLlm();
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      push(toolStart(CALL_A, WEATHER), toolStart(CALL_B, CLOCK), toolResult(CALL_A, WEATHER_DONE));
+      await sent(t, 4);
+      // One tool still runs.
+      t.timers.advance(IDLE_TIMEOUT_MS * 5);
+      expect(t.controller.signal.aborted).toBe(false);
+
+      push(toolResult(CALL_B, CLOCK_DONE));
+      await sent(t, 5);
+      t.timers.advance(IDLE_TIMEOUT_MS - 1);
+      expect(t.controller.signal.aborted).toBe(false);
+      t.timers.advance(1);
+      expect(t.controller.signal.reason).toEqual({ kind: 'idle' });
+      await finished;
+
+      expect(t.events.at(-1)).toEqual(LLM_TIMEOUT);
+      expect(t.reply()).toMatchObject({
+        content: '',
+        status: 'error',
+        activity: [
+          { label: WEATHER_DONE, state: 'done' },
+          { label: CLOCK_DONE, state: 'done' },
+        ],
+      });
+      expect(t.ended()).toMatchObject({ outcome: 'error:llm_timeout' });
+      t.expectAllReleased();
+    });
+
+    it('still applies before any tool', async () => {
+      const { llm, push } = pushedLlm();
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      push(text('Je regarde. '));
+      await sent(t, 2);
+      t.timers.advance(IDLE_TIMEOUT_MS);
+      expect(t.controller.signal.reason).toEqual({ kind: 'idle' });
+      await finished;
+      expect(t.events.at(-1)).toEqual(INTERRUPTED);
+    });
+  });
+
+  describe('when it regenerates a previous reply', () => {
+    const PREVIOUS_ACTIVITY: MessageActivity = [{ label: CLOCK_DONE, state: 'done' }];
+
+    async function setupRetry(llm: LlmClient, previous: PreviousReply) {
+      const t = await setup(llm);
+      t.db.messages.update(t.assistant.id, previous);
+      const update = vi.spyOn(t.db.messages, 'update');
+      return { ...t, context: { ...t.context, previous }, update };
+    }
+
+    it('replaces the previous bubbles with those of the new reply', async () => {
+      const previous = {
+        content: 'Il était ',
+        status: 'interrupted',
+        activity: PREVIOUS_ACTIVITY,
+      } as const;
+      const t = await setupRetry(
+        scriptedLlm([toolStart(CALL_A, WEATHER), toolResult(CALL_A, WEATHER_DONE), text('Doux.')]),
+        previous,
+      );
+      await streamAssistantReply(t.context);
+
+      expect(t.reply()).toMatchObject({
+        content: 'Doux.',
+        status: 'complete',
+        activity: [{ label: WEATHER_DONE, state: 'done' }],
+      });
+    });
+
+    it('removes the previous bubbles when the new reply calls no tool', async () => {
+      const previous = {
+        content: 'Il était ',
+        status: 'interrupted',
+        activity: PREVIOUS_ACTIVITY,
+      } as const;
+      const t = await setupRetry(scriptedLlm([text('Midi.')]), previous);
+      await streamAssistantReply(t.context);
+
+      expect(t.reply()).toEqual({ ...t.assistant, content: 'Midi.', status: 'complete' });
+    });
+
+    it.each([
+      { name: 'its bubbles', activity: PREVIOUS_ACTIVITY },
+      { name: 'no bubble', activity: undefined },
+    ])(
+      'puts back the previous text, status and $name when the new reply ends without text after a tool',
+      async ({ activity }) => {
+        const previous: PreviousReply = {
+          content: 'Il était ',
+          status: 'interrupted',
+          ...(activity === undefined ? {} : { activity }),
+        };
+        const t = await setupRetry(
+          scriptedLlm([
+            toolStart(CALL_A, WEATHER),
+            toolResult(CALL_A, WEATHER_DONE),
+            new LlmError('http', 500),
+          ]),
+          previous,
+        );
+        const before = t.db.conversations.get(t.conversation.id);
+        await streamAssistantReply(t.context);
+
+        expect(t.events.at(-1)).toEqual(LLM_ERROR);
+        expect(t.reply()).toEqual({ ...t.assistant, ...previous });
+        // The bubbles were progress: the row is not rewritten, the conversation does not move.
+        expect(t.update).not.toHaveBeenCalled();
+        expect(t.db.conversations.get(t.conversation.id)).toEqual(before);
+      },
+    );
   });
 });
 

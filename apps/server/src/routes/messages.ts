@@ -65,7 +65,11 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
   return {
     userMessageId: question.id,
     assistantMessageId: last.id,
-    previous: { content: last.content, status: last.status },
+    previous: {
+      content: last.content,
+      status: last.status,
+      ...(last.activity === undefined ? {} : { activity: last.activity }),
+    },
   };
 }
 

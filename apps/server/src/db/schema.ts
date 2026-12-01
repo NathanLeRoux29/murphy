@@ -24,6 +24,8 @@ export const messages = sqliteTable(
     status: text('status', { enum: ['complete', 'interrupted', 'error'] }).notNull(),
     createdAt: integer('created_at').notNull(),
     seq: integer('seq').notNull(),
+    /** JSON list of the tool bubbles of a reply, in order; null for a message without any tool call. */
+    activity: text('activity'),
   },
   (table) => [
     unique('messages_conversation_id_seq_unique').on(table.conversationId, table.seq),

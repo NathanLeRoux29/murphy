@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { conversationSchema, messageSchema } from '@murphy/shared';
 import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, MigrationsError } from './client';
 
@@ -67,6 +69,100 @@ describe('createDb', () => {
     expect(second.conversations.get(conversation.id)).toEqual(conversation);
     expect(second.messages.list(conversation.id).map((m) => m.content)).toEqual(['persisted']);
     expect(second.settings.get('personality')).toBe('persisted');
+    second.close();
+  });
+
+  it('upgrades a database of the previous version: its messages stay, without activity', () => {
+    // The migrations as they were before the activity column: the first two only.
+    const previous = path.join(dir, 'previous-drizzle');
+    fs.mkdirSync(path.join(previous, 'meta'), { recursive: true });
+    const journal = JSON.parse(
+      fs.readFileSync(path.join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+    ) as { entries: { tag: string }[] };
+    journal.entries = journal.entries.slice(0, 2);
+    fs.writeFileSync(path.join(previous, 'meta', '_journal.json'), JSON.stringify(journal));
+    for (const { tag } of journal.entries) {
+      fs.copyFileSync(path.join(migrationsFolder, `${tag}.sql`), path.join(previous, `${tag}.sql`));
+    }
+    const file = path.join(dir, 'murphy.sqlite');
+    // Migrated and written as the previous version did: today's stores know a column it lacks.
+    const raw = new Database(file);
+    migrate(drizzle(raw), { migrationsFolder: previous });
+    const conversationId = '00000000-0000-4000-8000-000000000001';
+    const messageId = '00000000-0000-4000-8000-000000000002';
+    raw
+      .prepare(
+        'INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, NULL, 0, 0)',
+      )
+      .run(conversationId);
+    raw
+      .prepare(
+        "INSERT INTO messages (id, conversation_id, role, content, status, created_at, seq) VALUES (?, ?, 'assistant', 'Midi.', 'complete', 0, 1)",
+      )
+      .run(messageId, conversationId);
+    raw.close();
+
+    const after = createDb(file, { migrationsFolder });
+    expect(after.messages.list(conversationId)).toEqual([
+      {
+        id: messageId,
+        conversationId,
+        role: 'assistant',
+        content: 'Midi.',
+        status: 'complete',
+        createdAt: new Date(0).toISOString(),
+      },
+    ]);
+    after.messages.setActivity(messageId, [{ label: 'a regardé', state: 'done' }]);
+    expect(after.messages.list(conversationId)[0]?.activity).toEqual([
+      { label: 'a regardé', state: 'done' },
+    ]);
+    after.close();
+  });
+
+  it('cancels at startup the tool bubbles a crash left running, and touches nothing else', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    let clock = 1_000;
+    const first = createDb(file, { migrationsFolder, now: () => clock, newId: makeIds() });
+    const conversation = first.conversations.create();
+    const append = (content: string) =>
+      first.messages.append({
+        conversationId: conversation.id,
+        role: 'assistant',
+        content,
+        status: 'interrupted',
+      });
+    const crashed = append('Je regarde. ');
+    const finished = append('Il fait doux.');
+    const plain = append('Midi.');
+    // A label may hold the very text searched for: it is escaped in the JSON, never a state.
+    const tricky = 'regarde "state":"running"';
+    first.messages.setActivity(crashed.id, [
+      { label: 'a regardé la météo à Villefictive', state: 'done' },
+      { label: tricky, state: 'running' },
+      { label: "regarde la date et l'heure", state: 'running' },
+    ]);
+    first.messages.setActivity(finished.id, [{ label: tricky, state: 'done' }]);
+    const before = first.conversations.get(conversation.id);
+    // The server is killed during the tools: the reply never got to finalize its row.
+    first.close();
+
+    clock = 9_000;
+    const second = createDb(file, { migrationsFolder, now: () => clock, newId: makeIds() });
+    expect(second.messages.list(conversation.id)).toEqual([
+      {
+        ...crashed,
+        activity: [
+          { label: 'a regardé la météo à Villefictive', state: 'done' },
+          { label: tricky, state: 'cancelled' },
+          { label: "regarde la date et l'heure", state: 'cancelled' },
+        ],
+      },
+      { ...finished, activity: [{ label: tricky, state: 'done' }] },
+      plain,
+    ]);
+    // A repair, not a change: the conversation does not move in the list.
+    expect(second.conversations.get(conversation.id)).toEqual(before);
     second.close();
   });
 

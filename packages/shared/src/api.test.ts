@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import {
   MAX_MESSAGE_LENGTH,
+  activityStateSchema,
+  messageActivitySchema,
   MAX_TITLE_LENGTH,
   apiErrorCodeSchema,
   apiErrorSchema,
@@ -15,6 +17,7 @@ import {
   messageStatusSchema,
   renameConversationRequestSchema,
 } from './api';
+import { MAX_DISPLAY_TEXT_LENGTH } from './streamEvents';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
@@ -79,6 +82,52 @@ describe('messageSchema', () => {
   it('rejects an unknown status', () => {
     expect(() => messageStatusSchema.parse('pending')).toThrow(ZodError);
     expect(() => messageSchema.parse({ ...message, status: 'pending' })).toThrow(ZodError);
+  });
+});
+
+describe('message activity', () => {
+  const message = {
+    id: ID,
+    conversationId: OTHER_ID,
+    role: 'assistant',
+    content: 'Il fait doux.',
+    status: 'complete',
+    createdAt: DATE,
+  };
+  const activity = [
+    { label: 'a regardé la météo à Villefictive', state: 'done' },
+    { label: "regarde la date et l'heure", state: 'running' },
+    { label: 'regarde la météo à Villebidon', state: 'cancelled' },
+  ];
+
+  it('accepts a message without activity, as before', () => {
+    expect(messageSchema.parse(message)).not.toHaveProperty('activity');
+  });
+
+  it('accepts the tool activity of a message, in order', () => {
+    expect(messageSchema.parse({ ...message, activity })).toEqual({ ...message, activity });
+  });
+
+  it('pins the states of a tool bubble', () => {
+    expect(activityStateSchema.options).toEqual(['running', 'done', 'cancelled']);
+  });
+
+  it('rejects an unknown state', () => {
+    expect(() => messageActivitySchema.parse([{ label: 'a', state: 'failed' }])).toThrow(ZodError);
+  });
+
+  it('bounds a label like the tool events: 1 to 200 characters once trimmed', () => {
+    const entry = (label: string) => [{ label, state: 'done' }];
+    expect(MAX_DISPLAY_TEXT_LENGTH).toBe(200);
+    expect(messageActivitySchema.parse(entry('  a  '))).toEqual(entry('a'));
+    expect(() => messageActivitySchema.parse(entry(' \n '))).toThrow(ZodError);
+    expect(messageActivitySchema.parse(entry('😀'.repeat(200)))).toEqual(entry('😀'.repeat(200)));
+    expect(() => messageActivitySchema.parse(entry('a'.repeat(201)))).toThrow(ZodError);
+  });
+
+  it('rejects a message whose activity is malformed', () => {
+    expect(() => messageSchema.parse({ ...message, activity: [{ label: 'a' }] })).toThrow(ZodError);
+    expect(() => messageSchema.parse({ ...message, activity: null })).toThrow(ZodError);
   });
 });
 

@@ -378,6 +378,16 @@ describe('réponses du serveur', () => {
     await expectFailure(client.health(), { kind: 'offline' });
   });
 
+  it('lit un message avec les bulles d’outils du serveur', async () => {
+    const withActivity = {
+      ...message,
+      activity: [{ label: 'a regardé la météo à Villefictive', state: 'done' }],
+    };
+    const { client } = setup(() => json({ messages: [withActivity, message] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withActivity, message]);
+  });
+
   it('donne invalid-response pour une 404 sans l’enveloppe', async () => {
     const { client } = setup(
       () => new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } }),

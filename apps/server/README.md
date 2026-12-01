@@ -186,10 +186,20 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
-Un **message** a la forme `{ "id", "conversationId", "role", "content", "status", "createdAt" }` :
+Un **message** a la forme `{ "id", "conversationId", "role", "content", "status", "createdAt" }`, plus `activity` quand Murphy a utilisé des outils :
 
 - `role` : `user` (l'utilisateur) ou `assistant` (Murphy) ;
-- `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec).
+- `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec) ;
+- `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
+
+```json
+{
+  "role": "assistant",
+  "content": "Il fait doux à Villefictive.",
+  "status": "complete",
+  "activity": [{ "label": "a regardé la météo à Villefictive", "state": "done" }]
+}
+```
 
 `updatedAt` avance quand un message est ajouté ou mis à jour, et quand la conversation est renommée. Ce n'est pas le cas quand le titre automatique est enregistré.
 
@@ -243,12 +253,24 @@ data: {"type":"delta","text":"Bonjour ! "}
 ### Ordre des événements
 
 1. `start` : `{ "type": "start", "userMessageId", "assistantMessageId" }`, envoyé dès l'ouverture du flux. L'appli connaît ainsi les deux identifiants, même si la suite échoue.
-2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout.
+2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout. Entre les `delta`, quand Murphy utilise un outil (voir [Les bulles d'outils](#les-bulles-doutils)) :
+   - `tool-start` : `{ "type": "tool-start", "toolCallId", "label" }`, un outil démarre (« regarde la météo à Villefictive ») ;
+   - `tool-result` : `{ "type": "tool-result", "toolCallId", "label" }`, cet outil a fini (« a regardé la météo à Villefictive »).
 3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
 4. `title` : `{ "type": "title", "title" }`, **seulement pour la réponse au premier message de l'utilisateur**, si la conversation n'a pas encore de titre (voir [Le titre automatique](#le-titre-automatique)).
 5. Le serveur ferme le flux.
 
 Dès `done`, la réponse est finie : on peut envoyer le message suivant sans attendre `title` ni la fermeture du flux. Le flux peut rester ouvert jusqu'à 15 s après `done`, le temps de générer le titre.
+
+### Les bulles d'outils
+
+Chaque appel d'outil a un `toolCallId` (un UUID du serveur, propre à la réponse) : son `tool-result` porte le même. Le `label` est un texte français prêt à afficher (1 à 200 caractères) : l'appli n'a pas besoin de connaître les outils. Plusieurs appels d'un même tour arrivent sous la forme `tool-start`, `tool-start`, `tool-result`, `tool-result` : les outils s'exécutent l'un après l'autre, dans l'ordre de leurs `tool-start`.
+
+- **Outil en échec** (service météo injoignable, ville inconnue) : `tool-result` arrive quand même, avec le même texte au passé. Le texte de la réponse dit ce qui n'a pas marché.
+- **Réponse arrêtée pendant un outil** (stop, erreur, inactivité, suppression, arrêt du serveur) : aucun événement ne ferme la bulle. Le client considère comme annulée toute bulle sans `tool-result` à la fin du flux (`done`, `error` ou fermeture), et la relecture des messages la montre `cancelled`.
+- **Enregistrement** : la colonne `activity` du message est écrite à chaque `tool-start` et `tool-result`, avant l'envoi de l'événement. Un `GET` des messages pendant la réponse voit donc les bulles en cours (`running`) ; à la fin, les bulles encore en cours deviennent `cancelled`. Ces écritures ne font pas remonter la conversation dans la liste. Si le serveur est arrêté brutalement pendant un outil (processus tué, coupure de courant), les bulles restées `running` deviennent `cancelled` au démarrage suivant.
+- **Reprise** : les bulles de la nouvelle réponse remplacent les anciennes. Si la reprise s'arrête avant tout nouveau texte visible, la ligne reprend son contenu, son statut **et ses bulles** d'avant. Pendant la reprise, un `GET` peut donc montrer un court instant l'ancien texte avec les bulles de la nouvelle tentative.
+- **Inactivité** : le délai `LLM_IDLE_TIMEOUT_MS` est suspendu entre le `tool-start` et le `tool-result` d'un outil (chaque outil a sa propre limite, 10 s pour la météo), et repart quand tous les outils en cours ont leur résultat.
 
 ### Le titre automatique
 
@@ -277,7 +299,7 @@ En cas d'échec, un seul événement `{ "type": "error", "code", "message" }` re
 | `interrupted` | `La réponse a été interrompue.`             | Erreur, coupure ou inactivité du modèle **après** du texte visible                                                                                                                  | `interrupted`, texte partiel |
 | `internal`    | `Erreur interne du serveur.`                | Erreur inattendue du serveur                                                                                                                                                        | `error`, texte partiel       |
 
-Le délai d'inactivité repart à chaque morceau reçu du modèle, texte ou raisonnement : un modèle qui réfléchit longtemps mais envoie régulièrement quelque chose n'est pas coupé.
+Le délai d'inactivité repart à chaque morceau reçu du modèle, texte ou raisonnement : un modèle qui réfléchit longtemps mais envoie régulièrement quelque chose n'est pas coupé. Il est suspendu pendant qu'un outil s'exécute (voir [Les bulles d'outils](#les-bulles-doutils)).
 
 ### Cas où le flux se ferme sans `done` ni `error`
 
@@ -306,7 +328,7 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 À chaque réponse, le modèle reçoit des instructions fixes (Murphy, assistant personnel, en français, clair et concis) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
 
-Il peut aussi appeler deux outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur) et `weather` (la météo actuelle d'une ville, voir [Service météo et confidentialité](#service-météo-et-confidentialité)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE ne signale pas encore ces appels : seule la réponse finale arrive, en `delta`.
+Il peut aussi appeler deux outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur) et `weather` (la météo actuelle d'une ville, voir [Service météo et confidentialité](#service-météo-et-confidentialité)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
 
 ## Une discussion complète avec `curl`
 
@@ -670,6 +692,8 @@ Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
 Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mode WAL (_write-ahead log_) : à côté du fichier, SQLite tient deux fichiers compagnons, `murphy.sqlite-wal` et `murphy.sqlite-shm`. Les dernières écritures peuvent se trouver dans le `-wal` : **copier seulement `murphy.sqlite` pendant que le serveur tourne peut donner une sauvegarde incomplète ou abîmée.**
 
 Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits.
+
+À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`).
 
 ### Sauvegarder pendant que le serveur tourne
 
