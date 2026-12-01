@@ -1,7 +1,10 @@
-import { tool, type ToolSet } from 'ai';
+import { tool, type JSONValue, type ToolSet } from 'ai';
 import type { ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
+
+/** Provider tools are addressed by name: letters, digits, dash and underscore, kept short. */
+const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /** What a tool gets to run: the database and the reply's abort signal. */
 export interface ToolContext {
@@ -9,7 +12,7 @@ export interface ToolContext {
   signal: AbortSignal;
 }
 
-type ToolResult = { ok: true; value: unknown } | { ok: false; error: string };
+type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };
 
 /**
  * One tool of the agent. `description` is for the model (English, never shown to the user); the
@@ -28,9 +31,18 @@ export interface ToolDefinition {
   label(args: unknown): string;
   /** French bubble text once done, e.g. « a regardé la météo à Lyon ». */
   resultLabel(args: unknown): string;
-  /** The confirmation card, for a `write` tool. */
+  /**
+   * The confirmation card, for a `write` tool. Required for one, checked at registration.
+   *
+   * All three builders only ever run on validated arguments (`execute`'s contract): they go
+   * to the owner's screen as is, so a future tool must keep them free of raw model output.
+   */
   proposal?(args: unknown): { title: string; detail: string };
-  /** A failure returns `{ ok: false }` with a short message: the model gets it and adapts. */
+  /**
+   * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
+   * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
+   * stay free of the owner's data: it goes back to the model, never to a log.
+   */
   execute(args: unknown, context: ToolContext): Promise<ToolResult>;
 }
 
@@ -38,12 +50,18 @@ export interface ToolRegistry {
   all(): readonly ToolDefinition[];
 }
 
-/** The tools of production, in one place; names are unique. */
+/** The tools of production, in one place; names are unique, and a `write` tool proposes its action. */
 export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
   const names = new Set<string>();
-  for (const tool of tools) {
-    if (names.has(tool.name)) throw new Error(`Duplicate tool name: ${tool.name}`);
-    names.add(tool.name);
+  for (const definition of tools) {
+    if (!NAME_PATTERN.test(definition.name)) {
+      throw new Error(`Malformed tool name: ${definition.name}`);
+    }
+    if (names.has(definition.name)) throw new Error(`Duplicate tool name: ${definition.name}`);
+    names.add(definition.name);
+    if (definition.kind === 'write' && definition.proposal === undefined) {
+      throw new Error(`Write tool without a proposal: ${definition.name}`);
+    }
   }
   return { all: () => tools };
 }
@@ -56,6 +74,7 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
 export function toSdkTools(definitions: readonly ToolDefinition[], context: ToolContext): ToolSet {
   const tools: ToolSet = {};
   for (const definition of definitions) {
+    if (definition.name in tools) throw new Error(`Duplicate tool name: ${definition.name}`);
     tools[definition.name] = tool({
       description: definition.description,
       inputSchema: definition.parameters,
@@ -72,9 +91,11 @@ async function runDefinition(
 ): Promise<ToolResult> {
   const parsed = definition.parameters.safeParse(input);
   if (!parsed.success) {
-    // Short and French-free: the model reads this, not the user. The issue is enough to adapt.
+    // Short and French-free: the model reads this, not the user. The issue path is enough to
+    // adapt; a rejected root has no path at all, so `input` stands in for it.
     const issue = parsed.error.issues[0];
-    return { ok: false, error: `Invalid arguments: ${issue?.path.join('.') ?? 'input'}` };
+    const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
+    return { ok: false, error: `Invalid arguments: ${path}` };
   }
   return definition.execute(parsed.data, context);
 }
