@@ -8,7 +8,8 @@ allowBuilds:
   lefthook: false
 strictDepBuilds: true
 # Temporaire : le lockfile contient des paquets publiés il y a moins de 7 jours (fin nov. 2026).
-# Passer à 10080 (7 jours, aligné sur le cooldown Dependabot) à partir du 2026-12-04 — voir l'issue #1.
+# Passer à 10080 (7 jours, aligné sur le cooldown Dependabot) à partir du 2026-12-06 — voir l'issue #1
+# (cross-spawn 7.1.2, correctif de sécurité, publié le 2026-11-29).
 # nosemgrep: package_managers.pnpm.pnpm-missing-minimum-release-age.pnpm-minimum-release-age
 minimumReleaseAge: 1440
 blockExoticSubdeps: true
