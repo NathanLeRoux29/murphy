@@ -46,10 +46,10 @@ export interface ToolActivity {
  * What became of an action proposed during the reply: `pending` until `action-decided`, then
  * `approved` or `refused`; `cancelled` when the reply ended before the decision.
  */
-export type ActionDecision = 'pending' | 'approved' | 'refused' | 'cancelled';
+type ActionDecision = 'pending' | 'approved' | 'refused' | 'cancelled';
 
 /** An action Murphy asks to confirm (the confirmation card, plan B, task 10). */
-export interface ActionActivity {
+interface ActionActivity {
   kind: 'action';
   /** The action id, which the decision is sent for. */
   key: string;
@@ -423,11 +423,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const visible = () => VISIBLE.test(received);
 
       /**
-       * Shows the activity of this reply. A retry keeps the old one until the new reply does
-       * something: a tool, an action, or its first visible text.
+       * Shows the activity of this reply. Called only once the reply did something (a tool, an
+       * action, or its first visible text): until then, a retry keeps the old activity.
        */
       function showActivity(): void {
-        if (previousStatus !== null && !visible() && activity.length === 0) return;
         patch(replyKey, { activity: activity.length === 0 ? undefined : activity });
       }
 

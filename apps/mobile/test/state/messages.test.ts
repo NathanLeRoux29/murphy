@@ -2454,6 +2454,13 @@ describe('action proposée pendant la réponse', () => {
       await waitFor(() => {
         expect(action(harness.store)).toMatchObject({ key: ACTION_ID, decision });
       });
+
+      // Une action décidée garde sa décision à la fin de la réponse.
+      stream.push(done);
+      await waitFor(() => {
+        expect(harness.store.getState().replying).toBe(false);
+      });
+      expect(action(harness.store)).toMatchObject({ key: ACTION_ID, decision });
     },
   );
 
