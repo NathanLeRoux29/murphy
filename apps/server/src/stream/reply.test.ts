@@ -677,6 +677,21 @@ describe('streamAssistantReply', () => {
     expect(t.reply()?.content).toBe('Midi.');
   });
 
+  it('offers the model no tool yet, and relays no tool chunk yet', async () => {
+    const toolCallId = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
+    const llm = scriptedLlm([
+      { type: 'tool-start', toolCallId, label: 'cherche' },
+      { type: 'tool-result', toolCallId, label: 'a cherché', ok: true },
+      text('Midi.'),
+    ]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]).not.toHaveProperty('tools');
+    expect(t.events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
+    expect(t.reply()?.content).toBe('Midi.');
+  });
+
   it('gives the model the history without the reply being generated', async () => {
     const llm = scriptedLlm([text('Midi.')]);
     const t = await setup(llm);
