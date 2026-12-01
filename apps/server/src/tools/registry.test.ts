@@ -4,7 +4,13 @@ import { object, string } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client.js';
-import { createToolRegistry, toSdkTools, type ToolDefinition } from './registry.js';
+import {
+  createToolRegistry,
+  toSdkTools,
+  type ToolDefinition,
+  type ToolHooks,
+  type ValidCall,
+} from './registry.js';
 
 const CITY = object({ city: string().min(1).max(100) });
 
@@ -160,5 +166,178 @@ describe('toSdkTools', () => {
     const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal });
     await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
     expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
+  });
+});
+
+describe('toSdkTools with hooks', () => {
+  /** What the SDK gives `execute`: the model's id of the call, among others. */
+  const CALL_OPTIONS = { toolCallId: 'call_a' } as never;
+  const SUNNY = { ok: true, value: { summary: 'Soleil' } } as const;
+
+  /** The hooks, recording each step in `steps` as it happens. */
+  function recordingHooks(approved?: Promise<boolean>) {
+    const steps: string[] = [];
+    const hooks: ToolHooks = {
+      started: vi.fn((call: ValidCall) => {
+        steps.push(`started ${call.modelCallId}`);
+      }),
+      ended: vi.fn((call: ValidCall, result: unknown) => {
+        steps.push(`ended ${call.modelCallId} ${JSON.stringify(result)}`);
+      }),
+      ...(approved === undefined
+        ? {}
+        : {
+            confirm: vi.fn((call: ValidCall) => {
+              steps.push(`confirm ${call.modelCallId}`);
+              return approved;
+            }),
+          }),
+    };
+    return { steps, hooks };
+  }
+
+  /** A write tool of the tests: it notes a city, once the owner agreed. */
+  function noteTool(execute: ToolDefinition['execute']): ToolDefinition {
+    return {
+      ...weatherTool(execute),
+      name: 'note',
+      kind: 'write',
+      proposal: (args) => ({ title: 'Noter', detail: (args as { city: string }).city }),
+    };
+  }
+
+  it('tells the hooks when a read tool starts and ends, with the parsed arguments and the result', async () => {
+    const { steps, hooks } = recordingHooks();
+    const execute = vi.fn(() => {
+      steps.push('execute');
+      return Promise.resolve(SUNNY);
+    });
+    const tools = toSdkTools([weatherTool(execute)], CONTEXT, hooks);
+
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+
+    expect(result).toEqual(SUNNY);
+    expect(steps).toEqual(['started call_a', 'execute', `ended call_a ${JSON.stringify(SUNNY)}`]);
+    expect(hooks.started).toHaveBeenCalledWith(
+      expect.objectContaining({ modelCallId: 'call_a', args: { city: 'Villebidon' } }),
+    );
+  });
+
+  it('tells the hooks nothing of a call the schema rejects', async () => {
+    const { steps, hooks } = recordingHooks(Promise.resolve(true));
+    const tools = toSdkTools([weatherTool(vi.fn()), noteTool(vi.fn())], CONTEXT, hooks);
+
+    await tools['weather']?.execute?.({ city: 42 }, CALL_OPTIONS);
+    await tools['note']?.execute?.({ city: 42 }, CALL_OPTIONS);
+
+    expect(steps).toEqual([]);
+  });
+
+  it('never asks to confirm a read tool', async () => {
+    const { steps, hooks } = recordingHooks(Promise.resolve(false));
+    const tools = toSdkTools([weatherTool(vi.fn().mockResolvedValue(SUNNY))], CONTEXT, hooks);
+
+    expect(await tools['weather']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS)).toEqual(SUNNY);
+    expect(steps[0]).toBe('started call_a');
+  });
+
+  it('runs a write tool once the owner approved it, and only then', async () => {
+    const { steps, hooks } = recordingHooks(Promise.resolve(true));
+    const execute = vi.fn(() => {
+      steps.push('execute');
+      return Promise.resolve({ ok: true as const, value: 'noté' });
+    });
+    const tools = toSdkTools([noteTool(execute)], CONTEXT, hooks);
+
+    const result: unknown = await tools['note']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+
+    expect(result).toEqual({ ok: true, value: 'noté' });
+    expect(steps).toEqual([
+      'confirm call_a',
+      'started call_a',
+      'execute',
+      'ended call_a {"ok":true,"value":"noté"}',
+    ]);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(hooks.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ modelCallId: 'call_a', args: { city: 'Villebidon' } }),
+    );
+  });
+
+  it('never runs a write tool the owner refused, and tells the model', async () => {
+    const { steps, hooks } = recordingHooks(Promise.resolve(false));
+    const execute = vi.fn();
+    const tools = toSdkTools([noteTool(execute)], CONTEXT, hooks);
+
+    const result: unknown = await tools['note']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+
+    expect(result).toEqual({ ok: false, error: 'Refused by the user' });
+    expect(execute).not.toHaveBeenCalled();
+    expect(steps).toEqual(['confirm call_a']);
+  });
+
+  it('never runs a write tool when the reply is aborted while the owner decides, even if the decision never comes', async () => {
+    const controller = new AbortController();
+    const { steps, hooks } = recordingHooks(new Promise<never>(() => undefined));
+    const execute = vi.fn();
+    const tools = toSdkTools([noteTool(execute)], { db: DB, signal: controller.signal }, hooks);
+
+    const pending: unknown = tools['note']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+    await vi.waitFor(() => {
+      expect(hooks.confirm).toHaveBeenCalled();
+    });
+    controller.abort();
+
+    await expect(pending).resolves.toEqual({ ok: false, error: 'Interrupted' });
+    expect(execute).not.toHaveBeenCalled();
+    expect(steps).toEqual(['confirm call_a']);
+    expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
+  });
+
+  it('never runs a write tool approved after the abort of the reply', async () => {
+    const controller = new AbortController();
+    const hooks: ToolHooks = {
+      confirm: vi.fn(() => {
+        controller.abort();
+        return Promise.resolve(true);
+      }),
+    };
+    const execute = vi.fn();
+    const tools = toSdkTools([noteTool(execute)], { db: DB, signal: controller.signal }, hooks);
+
+    const result: unknown = await tools['note']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+
+    expect(result).toEqual({ ok: false, error: 'Interrupted' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('does not tell the hooks a tool ended once the reply is aborted', async () => {
+    const controller = new AbortController();
+    const { steps, hooks } = recordingHooks();
+    const execute = vi.fn(() => {
+      controller.abort();
+      return Promise.resolve(SUNNY);
+    });
+    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal }, hooks);
+
+    await tools['weather']?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+
+    expect(steps).toEqual(['started call_a']);
+  });
+
+  it('runs nothing when a hook throws, and reports a failure without its message', async () => {
+    const execute = vi.fn();
+    const tools = toSdkTools([weatherTool(execute), noteTool(execute)], CONTEXT, {
+      started: () => {
+        throw new Error('secret du propriétaire');
+      },
+      confirm: () => Promise.reject(new Error('secret du propriétaire')),
+    });
+
+    for (const name of ['weather', 'note']) {
+      const result: unknown = await tools[name]?.execute?.({ city: 'Villebidon' }, CALL_OPTIONS);
+      expect(result).toEqual({ ok: false, error: 'Tool failed' });
+    }
+    expect(execute).not.toHaveBeenCalled();
   });
 });

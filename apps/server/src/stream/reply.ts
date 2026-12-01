@@ -1,4 +1,4 @@
-import type { ActivityEntry, Message, MessageStatus, StreamErrorCode } from '@murphy/shared';
+import type { Message, MessageActivityEntry, MessageStatus, StreamErrorCode } from '@murphy/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
@@ -211,7 +211,7 @@ export interface PreviousReply {
   content: string;
   status: Exclude<MessageStatus, 'complete'>;
   /** Its tool bubbles; absent when it had none. */
-  activity?: readonly ActivityEntry[];
+  activity?: readonly MessageActivityEntry[];
 }
 
 type FailureCode = Extract<

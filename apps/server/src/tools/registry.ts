@@ -12,7 +12,7 @@ export interface ToolContext {
   signal: AbortSignal;
 }
 
-type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };
+export type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };
 
 /**
  * One tool of the agent. `description` is for the model (English, never shown to the user); the
@@ -66,20 +66,50 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
   return { all: () => tools };
 }
 
+/** A call the model made, once its arguments passed the schema: what the hooks get. */
+export interface ValidCall {
+  /** The model's id of the call, as the SDK gives it: never shown to the owner, never stored. */
+  modelCallId: string;
+  definition: ToolDefinition;
+  /** Parsed by the definition's schema. */
+  args: unknown;
+}
+
+/**
+ * What the caller follows of the calls, and how a write tool gets the owner's decision. A hook that
+ * throws makes the call fail without running the tool.
+ */
+export interface ToolHooks {
+  /**
+   * Asks the owner about a write tool's call: `true` runs it. Without it, no write tool ever runs.
+   * The reply's abort settles the call at once, whatever this does.
+   */
+  confirm?: (call: ValidCall) => Promise<boolean>;
+  /** The tool is about to run: awaited before it does. */
+  started?: (call: ValidCall) => void | Promise<void>;
+  /** The tool ran, whatever its result; never once the reply is aborted. */
+  ended?: (call: ValidCall, result: ToolResult) => void;
+}
+
 /**
  * The SDK tools for one model call: the definitions, bound to this reply's context. The SDK only
  * gets the JSON schema, for the model: it does not validate, so the wrapper parses what the model
  * sent exactly once before `execute` (a schema that transforms is never parsed twice), and a
  * definition never runs on unvalidated input whatever the caller.
  */
-export function toSdkTools(definitions: readonly ToolDefinition[], context: ToolContext): ToolSet {
+export function toSdkTools(
+  definitions: readonly ToolDefinition[],
+  context: ToolContext,
+  hooks: ToolHooks = {},
+): ToolSet {
   const tools: ToolSet = {};
   for (const definition of definitions) {
     if (definition.name in tools) throw new Error(`Duplicate tool name: ${definition.name}`);
     tools[definition.name] = tool({
       description: definition.description,
       inputSchema: jsonSchema(() => zodSchema(definition.parameters).jsonSchema),
-      execute: (input) => runDefinition(definition, input, context),
+      execute: (input, options) =>
+        runDefinition(definition, input, context, hooks, options.toolCallId),
     });
   }
   return tools;
@@ -88,12 +118,19 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
 const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' });
 /** The message may carry the owner's data: the model only learns that the tool failed. */
 const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed' });
+const UNCONFIRMED: ToolResult = Object.freeze({ ok: false, error: 'Confirmation required' });
+const REFUSED: ToolResult = Object.freeze({ ok: false, error: 'Refused by the user' });
 
-/** Validation, then the run: whatever throws in either becomes a failure without its message. */
+/**
+ * Validation, the owner's decision for a write tool, then the run: whatever throws in any of them
+ * becomes a failure without its message.
+ */
 async function runDefinition(
   definition: ToolDefinition,
   input: unknown,
   context: ToolContext,
+  hooks: ToolHooks,
+  modelCallId: string,
 ): Promise<ToolResult> {
   try {
     const parsed = definition.parameters.safeParse(input);
@@ -104,34 +141,55 @@ async function runDefinition(
       const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
       return { ok: false, error: `Invalid arguments: ${path}` };
     }
-    // The owner's confirmation is not wired yet: until it is, a write tool never runs.
-    if (definition.kind === 'write') return { ok: false, error: 'Confirmation required' };
-    return await runUntilAborted(definition, parsed.data, context);
+    const call: ValidCall = { modelCallId, definition, args: parsed.data };
+    if (definition.kind === 'write') {
+      // Without a way to ask the owner (the probe, for one), a write tool never runs.
+      const { confirm } = hooks;
+      if (confirm === undefined) return UNCONFIRMED;
+      const approved = await untilAborted(() => confirm(call), context.signal);
+      if (approved === undefined) return INTERRUPTED;
+      if (!approved) return REFUSED;
+    }
+    if (isAborted(context.signal)) return INTERRUPTED;
+    await hooks.started?.(call);
+    const result = await untilAborted(() => definition.execute(call.args, context), context.signal);
+    if (result === undefined) return INTERRUPTED;
+    hooks.ended?.(call, result);
+    return result;
   } catch {
     return FAILED;
   }
 }
 
-/** A tool that ignores the abort must not keep the reply waiting: the abort settles the call. */
-async function runUntilAborted(
-  definition: ToolDefinition,
-  args: unknown,
-  context: ToolContext,
-): Promise<ToolResult> {
-  if (context.signal.aborted) return INTERRUPTED;
-  // Aborted once the call settles: it removes the listener from the reply's signal.
+/** Read through a call: the signal may abort while awaiting, which type narrowing ignores. */
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+/**
+ * What `work` resolves with, or `undefined` once the reply is aborted, before or during it: a tool
+ * or a decision that ignores the abort must not keep the reply waiting.
+ */
+async function untilAborted<T>(
+  work: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<T | undefined> {
+  if (isAborted(signal)) return undefined;
+  // Aborted once the work settles: it removes the listener from the reply's signal.
   const settled = new AbortController();
-  const aborted = new Promise<ToolResult>((resolve) => {
-    context.signal.addEventListener(
+  const aborted = new Promise<undefined>((resolve) => {
+    signal.addEventListener(
       'abort',
       () => {
-        resolve(INTERRUPTED);
+        resolve(undefined);
       },
       { once: true, signal: settled.signal },
     );
   });
   try {
-    return await Promise.race([definition.execute(args, context), aborted]);
+    const result = await Promise.race([work(), aborted]);
+    // Settled by the work in the same turn as the abort, it may win the race: the abort still wins.
+    return isAborted(signal) ? undefined : result;
   } finally {
     settled.abort();
   }

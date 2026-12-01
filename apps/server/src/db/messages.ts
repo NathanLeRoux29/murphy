@@ -1,8 +1,8 @@
 import {
   messageActivitySchema,
-  type ActivityEntry,
   type Message,
   type MessageActivity,
+  type MessageActivityEntry,
   type MessageRole,
   type MessageStatus,
 } from '@murphy/shared';
@@ -20,13 +20,13 @@ export interface MessageStore {
   /** With `activity`, saves it too (an empty list removes it); without, keeps the saved one. */
   update(
     id: string,
-    patch: { content: string; status: MessageStatus; activity?: readonly ActivityEntry[] },
+    patch: { content: string; status: MessageStatus; activity?: readonly MessageActivityEntry[] },
   ): Message | undefined;
   /**
    * Saves the tool activity of a reply while it is generated, an empty list removing it. Progress
    * only: the conversation does not move in the list. Changes nothing for an unknown message.
    */
-  setActivity(id: string, activity: readonly ActivityEntry[]): void;
+  setActivity(id: string, activity: readonly MessageActivityEntry[]): void;
   list(conversationId: string): Message[];
   last(conversationId: string): Message | undefined;
 }
@@ -63,7 +63,7 @@ function readActivity(value: string | null): MessageActivity | undefined {
 }
 
 /** What the column holds: null for a message without any tool call. */
-function writeActivity(activity: readonly ActivityEntry[]): string | null {
+function writeActivity(activity: readonly MessageActivityEntry[]): string | null {
   return activity.length === 0 ? null : JSON.stringify(activity);
 }
 
