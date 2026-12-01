@@ -149,6 +149,16 @@ describe('message activity', () => {
       });
     });
 
+    it('parses a message list whose replies hold both kinds of entries', () => {
+      const list = {
+        messages: [
+          { ...message, activity: [activity[0]] },
+          { ...message, id: OTHER_ID, activity: [action, { label: 'a noté', state: 'done' }] },
+        ],
+      };
+      expect(messageListResponseSchema.parse(list)).toEqual(list);
+    });
+
     it('pins the states of an action card', () => {
       expect(actionStateSchema.options).toEqual(['pending', 'approved', 'refused', 'cancelled']);
       for (const state of actionStateSchema.options) {
