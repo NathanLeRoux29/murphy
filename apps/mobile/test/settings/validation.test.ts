@@ -112,15 +112,19 @@ describe('validateAccessToken', () => {
     });
   });
 
-  it('refuse un code de moins de 16 caractères', () => {
-    expect(validateAccessToken('a'.repeat(15))).toEqual({
+  it('refuse un code de moins de 6 caractères', () => {
+    expect(validateAccessToken('a'.repeat(5))).toEqual({
       ok: false,
-      message: "Le code d'accès doit faire au moins 16 caractères.",
+      message: "Le code d'accès doit faire au moins 6 caractères.",
     });
   });
 
+  it('accepte un code d’exactement 6 caractères', () => {
+    expect(validateAccessToken('a'.repeat(6))).toEqual({ ok: true, value: 'a'.repeat(6) });
+  });
+
   it('ne recopie jamais le code dans le message', () => {
-    for (const raw of [`${TOKEN} x`, 'remplace-moi-123456789', 'court-123']) {
+    for (const raw of [`${TOKEN} x`, 'remplace-moi-123456789', 'court']) {
       const result = validateAccessToken(raw);
       expect(result.ok).toBe(false);
       expect(JSON.stringify(result)).not.toContain(raw.trim());
@@ -147,7 +151,7 @@ describe('validateSettings', () => {
 
   it('signale le problème du code quand l’adresse est valide', () => {
     expect(
-      validateSettings({ serverUrl: 'http://192.168.1.10:3000', accessToken: 'trop-court' }),
-    ).toEqual({ ok: false, message: "Le code d'accès doit faire au moins 16 caractères." });
+      validateSettings({ serverUrl: 'http://192.168.1.10:3000', accessToken: 'court' }),
+    ).toEqual({ ok: false, message: "Le code d'accès doit faire au moins 6 caractères." });
   });
 });

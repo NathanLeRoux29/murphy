@@ -80,7 +80,7 @@ describe('stockage des réglages', () => {
 
   it.each([
     ['une adresse invalide', SERVER_URL_KEY, 'ftp://192.168.1.10'],
-    ['un code invalide', ACCESS_TOKEN_KEY, 'trop-court'],
+    ['un code invalide', ACCESS_TOKEN_KEY, 'court'],
   ])('ignore des réglages enregistrés avec %s', (_label, key, value) => {
     secureStoreData.set(SERVER_URL_KEY, URL);
     secureStoreData.set(ACCESS_TOKEN_KEY, TOKEN);

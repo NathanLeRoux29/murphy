@@ -58,9 +58,12 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     // No `cause`: driver errors can embed SQL. The folder belongs to the deployment.
     throw new MigrationsError(options.migrationsFolder);
   }
+  const messages = createMessageStore(db, now, newId);
+  // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server.
+  messages.cancelRunningActivity();
   return {
     conversations: createConversationStore(db, now, newId),
-    messages: createMessageStore(db, now, newId),
+    messages,
     settings: createSettingStore(db),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),

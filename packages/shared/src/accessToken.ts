@@ -1,5 +1,5 @@
 /** Minimum length of the access code shared by the server and the app. */
-export const ACCESS_TOKEN_MIN_LENGTH = 16;
+export const ACCESS_TOKEN_MIN_LENGTH = 6;
 /** The example value of `.env.example`: a code that starts with it is refused. */
 export const ACCESS_TOKEN_PLACEHOLDER = 'remplace-moi';
 

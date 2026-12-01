@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { conversationSchema, messageSchema } from '@murphy/shared';
 import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, MigrationsError } from './client';
 
@@ -83,9 +85,9 @@ describe('createDb', () => {
       fs.copyFileSync(path.join(migrationsFolder, `${tag}.sql`), path.join(previous, `${tag}.sql`));
     }
     const file = path.join(dir, 'murphy.sqlite');
-    createDb(file, { migrationsFolder: previous }).close();
-    // Written as the previous version did: today's store knows a column that table lacks.
+    // Migrated and written as the previous version did: today's stores know a column it lacks.
     const raw = new Database(file);
+    migrate(drizzle(raw), { migrationsFolder: previous });
     const conversationId = '00000000-0000-4000-8000-000000000001';
     const messageId = '00000000-0000-4000-8000-000000000002';
     raw
@@ -116,6 +118,52 @@ describe('createDb', () => {
       { label: 'a regardé', state: 'done' },
     ]);
     after.close();
+  });
+
+  it('cancels at startup the tool bubbles a crash left running, and touches nothing else', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    let clock = 1_000;
+    const first = createDb(file, { migrationsFolder, now: () => clock, newId: makeIds() });
+    const conversation = first.conversations.create();
+    const append = (content: string) =>
+      first.messages.append({
+        conversationId: conversation.id,
+        role: 'assistant',
+        content,
+        status: 'interrupted',
+      });
+    const crashed = append('Je regarde. ');
+    const finished = append('Il fait doux.');
+    const plain = append('Midi.');
+    // A label may hold the very text searched for: it is escaped in the JSON, never a state.
+    const tricky = 'regarde "state":"running"';
+    first.messages.setActivity(crashed.id, [
+      { label: 'a regardé la météo à Villefictive', state: 'done' },
+      { label: tricky, state: 'running' },
+      { label: "regarde la date et l'heure", state: 'running' },
+    ]);
+    first.messages.setActivity(finished.id, [{ label: tricky, state: 'done' }]);
+    const before = first.conversations.get(conversation.id);
+    // The server is killed during the tools: the reply never got to finalize its row.
+    first.close();
+
+    clock = 9_000;
+    const second = createDb(file, { migrationsFolder, now: () => clock, newId: makeIds() });
+    expect(second.messages.list(conversation.id)).toEqual([
+      {
+        ...crashed,
+        activity: [
+          { label: 'a regardé la météo à Villefictive', state: 'done' },
+          { label: tricky, state: 'cancelled' },
+          { label: "regarde la date et l'heure", state: 'cancelled' },
+        ],
+      },
+      { ...finished, activity: [{ label: tricky, state: 'done' }] },
+      plain,
+    ]);
+    // A repair, not a change: the conversation does not move in the list.
+    expect(second.conversations.get(conversation.id)).toEqual(before);
+    second.close();
   });
 
   it('applies migrations twice in a row without error', () => {
