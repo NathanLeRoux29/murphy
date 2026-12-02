@@ -690,7 +690,7 @@ Murphy cherche sur Internet avec [SearXNG](https://docs.searxng.org), un métamo
 
 Les outils de recherche de Murphy arrivent avec les prochaines évolutions de l'étape 3 : tant qu'ils ne sont pas là, régler `SEARXNG_URL` ne change encore rien.
 
-Il faut **Docker 28 ou plus** (`docker version`) : les versions plus anciennes laissaient une machine du réseau local joindre un conteneur même sans port publié.
+Il faut **Docker 28 ou plus** (`docker version`, ligne `Version` sous `Server`) : les versions plus anciennes laissaient une machine du réseau local joindre un conteneur même sans port publié.
 
 Confidentialité : les moteurs reçoivent la recherche (quelques mots écrits par Murphy à partir de la conversation), depuis la connexion du PC. La conversation elle-même, le code d'accès et la clé du modèle ne leur sont jamais envoyés.
 
@@ -715,7 +715,7 @@ On utilise une version précise de l'image officielle, avec son empreinte (l'ide
 searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
 ```
 
-Pour changer de version, choisis une étiquette récente sur [Docker Hub](https://hub.docker.com/r/searxng/searxng/tags), remplace l'étiquette et l'empreinte dans ce guide, puis refais la [vérification](#vérifier-searxng) avant de garder la nouvelle version.
+Pour changer de version, choisis une étiquette récente sur [Docker Hub](https://hub.docker.com/r/searxng/searxng/tags), remplace l'étiquette et l'empreinte dans ce guide, puis refais la [vérification](#vérifier-searxng) avant de garder la nouvelle version. Avant de relancer, supprime l'ancien conteneur avec ses volumes anonymes : `docker stop searxng && docker rm -v searxng` ; avec compose, `docker compose up -d --renew-anon-volumes searxng` suffit.
 
 ### Préparer la clé secrète
 
@@ -829,8 +829,6 @@ Exemple de réponse (un résultat trouvé par les deux moteurs compte pour chacu
 Si un moteur apparaît dans `bloques` (captcha, accès refusé), la recherche marche encore avec l'autre. Si les deux y sont, la recherche est indisponible : il faudra changer de moteur dans `settings.yml`.
 
 Dans `docker logs searxng`, l'avertissement `missing config file: /etc/searxng/limiter.toml` et, à chaque recherche, `X-Forwarded-For nor X-Real-IP header is set!` sont normaux : le limiteur est coupé.
-
-Pour changer de version de l'image, supprime l'ancien conteneur avec ses volumes anonymes (`docker stop searxng && docker rm -v searxng`), puis relance la commande avec la nouvelle image.
 
 ## Données et sauvegarde
 
