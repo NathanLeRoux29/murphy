@@ -70,7 +70,9 @@ function SourceRow({ source, selected, reduceMotion }: SourceRowProps) {
     const fade = Animated.timing(opacity, {
       toValue: target,
       duration: HIGHLIGHT_FADE_MS,
-      // The JS driver: one small view for a quarter of a second, and its tests see each step.
+      // The JS driver: the fade runs once, on a touch, while the list stands still, so the JS
+      // thread is free; a quarter of a second on one small view costs nothing there. The opacity
+      // then stays in step in JS, where the jump of reduced motion (`setValue`) starts from it.
       useNativeDriver: false,
     });
     fade.start();
@@ -120,11 +122,12 @@ function SourceRow({ source, selected, reduceMotion }: SourceRowProps) {
 function SourceList({
   sources,
   highlighted,
+  reduceMotion,
 }: {
   sources: readonly Source[];
   highlighted: number | undefined;
+  reduceMotion: boolean;
 }) {
-  const reduceMotion = useReducedMotion();
   return (
     <View testID="sources-list" style={styles.list}>
       {sources.map((item) => (
@@ -150,6 +153,8 @@ export const CitedSources = memo(function CitedSources({
   onToggle,
   highlighted,
 }: CitedSourcesProps) {
+  // Read while the list is folded: the first highlight after a number unfolds it knows already.
+  const reduceMotion = useReducedMotion();
   if (sources.length === 0) return null;
   const label = countLabel(sources.length);
   return (
@@ -197,7 +202,9 @@ export const CitedSources = memo(function CitedSources({
           {'\u2304'}
         </Text>
       </Pressable>
-      {expanded && <SourceList sources={sources} highlighted={highlighted} />}
+      {expanded && (
+        <SourceList sources={sources} highlighted={highlighted} reduceMotion={reduceMotion} />
+      )}
     </View>
   );
 });

@@ -49,28 +49,30 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
   // no source of another message stays highlighted.
   const [sourcesExpanded, setSourcesExpanded] = useRecyclingState(false, [messageKey]);
   // The source whose number was touched last, highlighted for a moment. A new object at each
-  // touch: touching a number again restarts the moment.
+  // touch: touching a number again restarts the moment. Its background lies behind its row and
+  // never changes the size of the cell: setting it skips the layout of the list.
   const [highlight, setHighlight] = useRecyclingState<{ number: number } | undefined>(undefined, [
     messageKey,
   ]);
   useEffect(() => {
     if (highlight === undefined) return undefined;
     const timer = setTimeout(() => {
-      setHighlight(undefined);
+      setHighlight(undefined, true);
     }, SOURCE_HIGHLIGHT_MS);
     return () => {
       clearTimeout(timer);
     };
   }, [highlight, setHighlight]);
+  // Folding the list ends the highlight.
   const toggleSources = useCallback(() => {
-    setSourcesExpanded((expanded) => !expanded);
-    setHighlight(undefined);
-  }, [setSourcesExpanded, setHighlight]);
+    if (sourcesExpanded) setHighlight(undefined, true);
+    setSourcesExpanded(!sourcesExpanded);
+  }, [sourcesExpanded, setSourcesExpanded, setHighlight]);
   // A number in the text shows its source in the list, without leaving the app.
   const showSource = useCallback(
     (number: number) => {
       setSourcesExpanded(true);
-      setHighlight({ number });
+      setHighlight({ number }, true);
     },
     [setSourcesExpanded, setHighlight],
   );

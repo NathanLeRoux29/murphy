@@ -2,8 +2,7 @@
 # sous la réponse ; la pastille et le numéro déplient la liste. « cherche sur internet » fait
 # chercher le faux modèle (E2E_SEARCH_TRIGGER, dans apps/server/test/e2eServer.ts) : la recherche
 # passe par le faux SearXNG et le faux lecteur de pages du serveur de bout en bout, jamais par
-# Internet. Aucune source n'est ouverte : elle
-# quitterait l'appli pour le navigateur.
+# Internet. Aucune source n'est ouverte : elle quitterait l'appli pour le navigateur.
 appId: dev.murphy.app
 name: Sources d'une réponse
 env:

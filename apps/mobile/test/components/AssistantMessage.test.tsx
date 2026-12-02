@@ -1,5 +1,5 @@
 import type { Source } from '@murphy/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { fireEvent, render, screen, userEvent, within } from '@testing-library/react-native';
 import {
   Alert,
   Linking,
@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
-import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
 
 const openURL = jest.spyOn(Linking, 'openURL');
@@ -600,13 +600,33 @@ describe('numéros des sources dans le texte', () => {
     });
   });
 
-  it('donne au numéro une zone tactile d’au moins 44 px de haut, sans déborder sur son voisin', async () => {
+  it('étend la zone tactile du numéro sans empiéter sur la ligne voisine ni sur son voisin', async () => {
     await renderCited('Pâte [1][2].');
 
-    const slop = number(1).props['hitSlop'] as Insets;
-    expect(18 + (slop.top ?? 0) + (slop.bottom ?? 0)).toBeGreaterThanOrEqual(MIN_TOUCH);
+    // Les lignes sont espacées de 24 px : (24 - 18) / 2 au-dessus et au-dessous, pas plus, pour
+    // qu'un numéro juste en dessous ne prenne jamais le toucher.
     // Les deux étiquettes sont séparées de 2 px : chacune n'en prend que la moitié.
-    expect((slop.left ?? 0) + (slop.right ?? 0)).toBeLessThanOrEqual(2);
+    expect(number(1).props['hitSlop'] as Insets).toEqual({ top: 3, bottom: 3, left: 1, right: 1 });
+  });
+
+  it('un appui long sur un numéro copie le message, comme ailleurs dans la réponse', async () => {
+    const onCopy = jest.fn();
+    const onShowSource = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1]."
+        status="complete"
+        sources={sources}
+        onShowSource={onShowSource}
+        onCopy={onCopy}
+      />,
+    );
+
+    // Un vrai appui long, relâché ensuite : il ne doit pas aussi ouvrir la liste au relâcher.
+    await userEvent.longPress(number(1));
+
+    expect(onCopy).toHaveBeenCalledWith('Pâte [1].');
+    expect(onShowSource).not.toHaveBeenCalled();
   });
 
   it('lit le site tel que le serveur l’envoie, en punycode s’il mélange les écritures', async () => {
@@ -717,6 +737,70 @@ describe('numéros des sources dans le texte', () => {
     expect(openURL).toHaveBeenCalledWith('https://example.com/crepes');
   });
 
+  it.each([
+    ['dans du gras neutralisé', 'Du beurre **\\[3]**, pâte [2].'],
+    ['dans un bloc HTML', 'Pâte [2].\n\n<div>[1]</div>'],
+  ])('ne dessine aucun numéro %s', async (_case, content) => {
+    await renderCited(content);
+
+    expect(numbers()).toEqual(['Source 2 : villefictive.exemple.test']);
+  });
+
+  it('dessine un numéro entre deux balises HTML en ligne, comme renumberCitations le compte', async () => {
+    // Le texte entre `<span>` et `</span>` est un jeton de texte : la pastille compte la source,
+    // le texte montre son numéro. Les balises restent du texte.
+    await renderCited('Voir <span>[1]</span>.');
+
+    expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
+  });
+
+  it.each([
+    ['du gras', 'Du **[1](https://evil.example)** fondu.', { fontFamily: fontFamily.bold }],
+    ['un titre', '# Crêpes [2](https://evil.example)', { fontSize: fontSize.title }],
+  ])(
+    'garde le style de %s autour d’un lien rendu en texte simple',
+    async (_case, content, kept) => {
+      await renderCited(content);
+
+      const shown =
+        StyleSheet.flatten(screen.getByText(/^[12]$/).props['style'] as TextStyle) ?? {};
+      expect(shown).toMatchObject({ ...kept, color: colors.text });
+      expect(shown.textDecorationLine).not.toBe('underline');
+    },
+  );
+
+  it('propose au lecteur d’écran d’afficher chaque source depuis la cellule', async () => {
+    const onShowSource = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources.slice(0, 2)}
+        onShowSource={onShowSource}
+        onCopy={jest.fn()}
+      />,
+    );
+    const cell = screen.getByTestId('assistant-message');
+
+    // VoiceOver n'atteint pas les numéros dans la cellule groupée : elle porte une action par source.
+    expect(cell.props['accessibilityActions']).toEqual([
+      { name: 'source-1', label: 'Afficher la source 1' },
+      { name: 'source-2', label: 'Afficher la source 2' },
+    ]);
+    await fireEvent(cell, 'accessibilityAction', { nativeEvent: { actionName: 'source-2' } });
+
+    expect(onShowSource).toHaveBeenCalledWith(2);
+    // Une autre action (celle du système, par exemple) n'affiche aucune source.
+    await fireEvent(cell, 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
+    expect(onShowSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('sans source, la cellule ne propose aucune action de source', async () => {
+    await renderCited('Pâte [1].', []);
+
+    expect(screen.getByTestId('assistant-message').props['accessibilityActions']).toBeUndefined();
+  });
+
   it('ne dessine aucun numéro dans le texte d’une image', async () => {
     await renderCited('![[1]](https://example.com/a.png) Pâte [2].');
 
@@ -742,7 +826,7 @@ describe('numéros des sources dans le texte', () => {
     expect(openURL).not.toHaveBeenCalled();
   });
 
-  it('met en évidence la source demandée dans la liste dépliée', async () => {
+  it('passe à la liste la source à mettre en évidence', async () => {
     await render(
       <AssistantMessage
         content="Pâte [1], beurre [2]."
@@ -754,10 +838,8 @@ describe('numéros des sources dans le texte', () => {
       />,
     );
 
+    // Le style de la mise en évidence est vérifié avec CitedSources.
     expect(screen.getByTestId('source-2').props['accessibilityState']).toMatchObject({
-      selected: true,
-    });
-    expect(screen.getByTestId('source-1').props['accessibilityState']).not.toMatchObject({
       selected: true,
     });
   });

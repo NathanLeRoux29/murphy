@@ -4,7 +4,7 @@ import { Pressable, Text, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer, type MarkedStyles } from 'react-native-marked';
 
 import { openableUrl, openLink } from '../format/links';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
 
 const LINE_HEIGHT = 24;
 
@@ -105,12 +105,13 @@ const badgeTextStyle: TextStyle = {
 };
 
 /**
- * The badge stays small in the line; its touch area reaches 44 px in height, and only half the
- * gap on each side, so that two badges side by side never take each other's touches.
+ * The badge stays small in the line; its touch area grows up to the lines above and below, never
+ * into them (a badge right under it would take its touches), and by half the gap on each side,
+ * so that two badges side by side never take each other's touches either.
  */
 const BADGE_HIT_SLOP = {
-  top: (MIN_TOUCH - BADGE_HEIGHT) / 2,
-  bottom: (MIN_TOUCH - BADGE_HEIGHT) / 2,
+  top: (LINE_HEIGHT - BADGE_HEIGHT) / 2,
+  bottom: (LINE_HEIGHT - BADGE_HEIGHT) / 2,
   left: BADGE_GAP / 2,
   right: BADGE_GAP / 2,
 };
@@ -119,13 +120,15 @@ interface CitationNumberProps {
   number: number;
   source: Source;
   onPress: (number: number) => void;
+  /** A long press does what it does on the rest of the reply: release then opens nothing. */
+  onLongPress: () => void;
 }
 
 /**
  * A citation `[n]` of the text, drawn as a purple badge with its number only: touching it shows
  * source n in the list of the reply.
  */
-function CitationNumber({ number, source, onPress }: CitationNumberProps) {
+function CitationNumber({ number, source, onPress, onLongPress }: CitationNumberProps) {
   return (
     <Pressable
       testID={`citation-${String(number)}`}
@@ -136,6 +139,7 @@ function CitationNumber({ number, source, onPress }: CitationNumberProps) {
       onPress={() => {
         onPress(number);
       }}
+      onLongPress={onLongPress}
       style={badgeStyle}
     >
       <Text selectable={false} style={badgeTextStyle}>
@@ -165,6 +169,16 @@ interface ReplyCitations {
   sources: readonly Source[];
   /** Called with the number of the source whose number is touched. */
   onCite: (number: number) => void;
+  /** Called on a long press on a number, as on the rest of the reply. */
+  onLongPress: () => void;
+}
+
+/**
+ * A link that does not open, as plain text: the style around it (bold, heading) without the
+ * colour and the underline of a link.
+ */
+function plainLinkStyle(linkStyle: TextStyle | undefined): TextStyle {
+  return { ...textStyle, ...linkStyle, color: colors.text, textDecorationLine: 'none' };
 }
 
 /**
@@ -214,9 +228,9 @@ class ReplyRenderer extends Renderer {
 
   override link(children: string | ReactNode[], href: string, linkStyle?: TextStyle): ReactNode {
     const shown = typeof children === 'string' ? children : shownText(children);
-    if (looksLikeCitation(shown)) return super.text(shown, textStyle);
+    if (looksLikeCitation(shown)) return super.text(shown, plainLinkStyle(linkStyle));
     const url = openableUrl(href);
-    if (url === null) return super.text(children, textStyle);
+    if (url === null) return super.text(children, plainLinkStyle(linkStyle));
     return (
       <Text
         key={this.getKey()}
@@ -248,7 +262,7 @@ class ReplyRenderer extends Renderer {
    */
   private cited(content: string | ReactNode[]): string | ReactNode[] {
     if (typeof content !== 'string') return content;
-    const { sources, onCite } = this.citations;
+    const { sources, onCite, onLongPress } = this.citations;
     const nodes: ReactNode[] = [];
     let shownUpTo = 0;
     for (const mark of findCitations(content)) {
@@ -262,6 +276,7 @@ class ReplyRenderer extends Renderer {
             number={item.number}
             source={item}
             onPress={onCite}
+            onLongPress={onLongPress}
           />,
         );
       }
@@ -292,12 +307,14 @@ export { styles as markdownStyles };
  *
  * Both are made in this one call, which takes the text: memoised on the text, the React
  * Compiler cannot keep the renderer across texts (it would, for a renderer made apart). The
- * sources and `onCite` are memoised with it: the renderer draws the numbers with them.
+ * sources, `onCite` and `onLongPress` are memoised with it: the renderer draws the numbers with
+ * them.
  */
 export function replyMarkdown(
   text: string,
   sources: readonly Source[],
   onCite: (number: number) => void,
+  onLongPress: () => void,
 ): { text: string; renderer: Renderer } {
-  return { text, renderer: new ReplyRenderer({ sources, onCite }) };
+  return { text, renderer: new ReplyRenderer({ sources, onCite, onLongPress }) };
 }

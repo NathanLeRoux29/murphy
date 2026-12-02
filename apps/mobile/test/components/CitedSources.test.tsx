@@ -4,6 +4,7 @@ import { useState } from 'react';
 import {
   AccessibilityInfo,
   Alert,
+  Animated,
   Linking,
   StyleSheet,
   type TextStyle,
@@ -164,11 +165,17 @@ describe('pastille des sources', () => {
       reduceMotion.mockResolvedValue(false);
     });
 
-    function Sources({ highlighted }: { highlighted?: number }) {
+    function Sources({
+      highlighted,
+      expanded = true,
+    }: {
+      highlighted?: number;
+      expanded?: boolean;
+    }) {
       return (
         <CitedSources
           sources={[recettes, ville]}
-          expanded
+          expanded={expanded}
           highlighted={highlighted}
           onToggle={jest.fn()}
         />
@@ -206,6 +213,24 @@ describe('pastille des sources', () => {
 
       await screen.rerender(<Sources />);
       expect(highlightStyle(2).opacity).toBe(0);
+    });
+
+    it('le sait déjà quand un numéro déplie la liste', async () => {
+      reduceMotion.mockResolvedValue(true);
+      // La liste repliée : la pastille seule, comme avant le toucher d'un numéro.
+      await render(<Sources expanded={false} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const timing = jest.spyOn(Animated, 'timing');
+
+      await screen.rerender(<Sources highlighted={2} />);
+
+      // Aucun fondu commencé en attendant le réglage : le fond est là d'un coup.
+      expect(timing).not.toHaveBeenCalled();
+      expect(highlightStyle(2).opacity).toBe(1);
+      timing.mockRestore();
     });
   });
 

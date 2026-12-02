@@ -1,6 +1,13 @@
 import type { Source } from '@murphy/shared';
-import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useMemo } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
+} from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import type { ChatMessageStatus } from '../state/messages';
@@ -65,6 +72,17 @@ function ignore(): void {
   // No list to show or hide: the pill and the numbers do nothing.
 }
 
+/** The accessibility action that shows source n: the name it goes by, and what it says. */
+function sourceAction({ number }: Source): AccessibilityActionInfo {
+  return { name: `source-${String(number)}`, label: `Afficher la source ${String(number)}` };
+}
+
+/** The number of the source an action shows, if it is one of them. */
+function actionSource(actionName: string): number | undefined {
+  const match = /^source-(\d+)$/.exec(actionName);
+  return match === null ? undefined : Number(match[1]);
+}
+
 /**
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
  * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number.
@@ -82,10 +100,26 @@ export const AssistantMessage = memo(function AssistantMessage({
   onCopy,
   onRetry,
 }: AssistantMessageProps) {
+  const copy = useCallback(() => {
+    if (content !== '') onCopy(content);
+  }, [content, onCopy]);
   // One renderer per text: see `replyMarkdown`.
   const markdown = useMemo(
-    () => replyMarkdown(content, sources, onShowSource),
-    [content, sources, onShowSource],
+    () => replyMarkdown(content, sources, onShowSource, copy),
+    [content, sources, onShowSource, copy],
+  );
+  // The cell is one element for screen readers, which do not reach the numbers in it: it shows
+  // each source through an action of its own.
+  const sourceActions = useMemo(
+    () => (sources.length > 0 ? sources.map(sourceAction) : undefined),
+    [sources],
+  );
+  const onAccessibilityAction = useCallback(
+    ({ nativeEvent }: AccessibilityActionEvent) => {
+      const number = actionSource(nativeEvent.actionName);
+      if (number !== undefined) onShowSource(number);
+    },
+    [onShowSource],
   );
   const elements = useMarkdown(markdown.text, {
     renderer: markdown.renderer,
@@ -109,9 +143,9 @@ export const AssistantMessage = memo(function AssistantMessage({
         // text yet to read.
         {...(mood === 'reflechit' && { accessibilityLabel: MURPHY_LABELS.reflechit })}
         accessibilityHint="Appui long pour copier le message"
-        onLongPress={() => {
-          if (content !== '') onCopy(content);
-        }}
+        accessibilityActions={sourceActions}
+        onAccessibilityAction={onAccessibilityAction}
+        onLongPress={copy}
       >
         <View style={styles.header}>
           <Murphy mood={mood} size={AVATAR_SIZE} accessible={false} />

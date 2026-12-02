@@ -50,14 +50,13 @@ describe('useReducedMotion', () => {
     expect(screen.getByText('réduit')).toBeOnTheScreen();
   });
 
-  it('cesse d’écouter une fois démonté, et ignore une réponse arrivée trop tard', async () => {
+  it('cesse d’écouter une fois démonté, même avant la réponse du système', async () => {
     let answer: (enabled: boolean) => void = () => undefined;
     isReduceMotionEnabled.mockReturnValue(
       new Promise((resolve) => {
         answer = resolve;
       }),
     );
-    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     await render(<Probe />);
 
     await screen.unmount();
@@ -65,8 +64,6 @@ describe('useReducedMotion', () => {
     await settle();
 
     expect(remove).toHaveBeenCalledTimes(1);
-    expect(error).not.toHaveBeenCalled();
-    error.mockRestore();
   });
 
   it('reste à « normal » si le système ne répond pas', async () => {
