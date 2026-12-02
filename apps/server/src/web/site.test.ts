@@ -12,9 +12,18 @@ describe('sameSite', () => {
 
   it('accepts a subdomain of the host, and the host of a subdomain: language, mobile, AMP', () => {
     expect(sameSite('https://exemple.test/page', 'fr.exemple.test')).toBe(true);
-    expect(sameSite('https://www.exemple.test/page', 'm.exemple.test')).toBe(true);
+    expect(sameSite('https://exemple.test/page', 'm.exemple.test')).toBe(true);
     expect(sameSite('https://amp.exemple.test/page', 'exemple.test')).toBe(true);
-    expect(sameSite('https://m.exemple.test/page', 'www.exemple.test')).toBe(true);
+  });
+
+  it('takes www. as the same site only, never as the parent of other subdomains', () => {
+    // Without its www., the host would be a public suffix: its subdomains are other sites.
+    expect(sameSite('https://www.github.io/', 'evil.github.io')).toBe(false);
+    expect(sameSite('https://www.co.uk/', 'bbc.co.uk')).toBe(false);
+    expect(sameSite('https://evil.github.io/', 'www.github.io')).toBe(false);
+    expect(sameSite('https://www.exemple.test/page', 'm.exemple.test')).toBe(false);
+    expect(sameSite('https://m.exemple.test/page', 'www.exemple.test')).toBe(false);
+    expect(sameSite('https://www.exemple.test/page', 'fr.www.exemple.test')).toBe(true);
   });
 
   it('refuses another site, a sibling subdomain, or a name that only ends the same', () => {

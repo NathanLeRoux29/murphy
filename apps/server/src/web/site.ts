@@ -9,24 +9,30 @@ function isSubdomain(name: string, parent: string): boolean {
   return parent.includes('.') && name.endsWith(`.${parent}`);
 }
 
+/** Whether a host name, as the URL parser writes them (IPv6 in brackets), is an IP address. */
+function isIpHost(host: string): boolean {
+  return isIP(host.replace(/^\[|\]$/g, '')) !== 0;
+}
+
 /**
  * Whether a page read at `host` (the reader's `Page.site`, as the URL parser writes host names)
  * belongs to the site of `url`, the address asked for: the same host, a leading `www.` aside, or a
  * subdomain of it, or the host it is a subdomain of (`exemple.fr` and `fr.exemple.fr`, `m.` or
- * `amp.`). Two sibling subdomains are two sites: on a hosting service, `alice.` and `bob.` are two
- * authors. The site of `url` vouches for where it redirects within its own domain, nothing more.
- * IP addresses are compared exactly.
+ * `amp.`). Subdomains are compared on the hosts as they are: without its `www.`, a host may be a
+ * public suffix (`www.github.io`), whose subdomains are other sites. Two sibling subdomains are two
+ * sites too: on a hosting service, `alice.` and `bob.` are two authors. The site of `url` vouches
+ * for where it redirects within its own domain, nothing more. IP addresses are compared exactly.
  */
 export function sameSite(url: string, host: string): boolean {
   const asked = URL.parse(url)?.hostname ?? '';
   if (asked === '' || host === '') return false;
   if (asked === host) return true;
-  if (isIP(asked.replace(/^\[|\]$/g, '')) !== 0 || isIP(host.replace(/^\[|\]$/g, '')) !== 0) {
-    return false;
-  }
-  const a = asked.replace(WWW, '');
-  const b = host.replace(WWW, '');
-  return a === b || isSubdomain(a, b) || isSubdomain(b, a);
+  if (isIpHost(asked) || isIpHost(host)) return false;
+  return (
+    asked.replace(WWW, '') === host.replace(WWW, '') ||
+    isSubdomain(host, asked) ||
+    isSubdomain(asked, host)
+  );
 }
 
 /**

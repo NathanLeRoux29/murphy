@@ -1,17 +1,17 @@
+import type { JSONValue } from 'ai';
 import { object, string } from 'zod';
 
 import type { Db } from '../db/client.js';
-import type { PageReader, PageResult } from '../web/pageReader.js';
+import type { PageReader } from '../web/pageReader.js';
 import { readableSite, sameSite } from '../web/site.js';
-import { addressesIn, isWebAddress } from './addressesInText.js';
+import { addressesIn } from './addressesInText.js';
 import type { ToolContext, ToolDefinition } from './registry.js';
+import { MAX_URL_LENGTH, webAddress } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, MAX_SOURCES, sourceKey } from './sources.js';
-import { UNTRUSTED } from './webSearch.js';
+import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
 
+/** The tool's name, as the model calls it: the system instructions name it. */
 export const READ_PAGE_TOOL_NAME = 'read_page';
-
-/** The longest address the model may give. */
-const MAX_URL_LENGTH = 2048;
 
 /** How much of the site the bubbles show: a host name may be far longer than a label. */
 const LABEL_SITE_LENGTH = 60;
@@ -31,12 +31,27 @@ interface ReadPageServices {
 
 const noStoredSources: StoredSourceUrls = () => [];
 
+// An http or https address without credentials. Its length is checked by `execute`, which tells
+// the model why it refuses one too long.
 const parameters = object({
-  url: string().trim().min(1).max(MAX_URL_LENGTH).refine(isWebAddress),
+  url: string()
+    .trim()
+    .min(1)
+    .refine((url) => webAddress(url) !== null),
 });
 
 function urlOf(args: unknown): string {
   return parameters.parse(args).url;
+}
+
+/**
+ * The address as the URL parser writes it, without its anchor: what the tool reads, and what the
+ * source keeps. An anchor the model chose could carry words of the conversation to the page.
+ */
+function canonicalUrl(url: string): string {
+  const parsed = new URL(url);
+  parsed.hash = '';
+  return parsed.href;
 }
 
 /** The site as the bubbles show it: its first characters (code points), with an ellipsis if cut. */
@@ -50,7 +65,8 @@ function shownSite(args: unknown): string {
 }
 
 // For the model only, in English.
-const ANSWER_WITH_WHAT_WAS_FOUND = 'Answer with what was already found.';
+const TOO_LONG = `Address too long: ${String(MAX_URL_LENGTH)} characters at most.`;
+const BEING_READ = 'This page is already being read in this reply: its text comes with that read.';
 const NOT_ALLOWED =
   'Address not allowed: read_page only opens a url web_search gave in this reply, a source of an ' +
   'earlier reply of this conversation, or an address the owner wrote in this conversation. ' +
@@ -84,13 +100,8 @@ function isAllowed(
   const matches = (candidate: string): boolean => sourceKey(candidate) === key;
   if (storedSourceUrls(db, conversationId).some(matches)) return true;
   return db.messages
-    .list(conversationId)
-    .some((message) => message.role === 'user' && addressesIn(message.content).some(matches));
-}
-
-/** The page, or its failure: a reader that rejects against its contract only fails the read. */
-function readPage(reader: PageReader, url: string, signal: AbortSignal): Promise<PageResult> {
-  return reader.readPage(url, signal).catch(() => ({ ok: false, failure: 'unreachable' }));
+    .userContents(conversationId)
+    .some((content) => addressesIn(content).some(matches));
 }
 
 export function createReadPageTool(services: ReadPageServices): ToolDefinition {
@@ -109,41 +120,55 @@ export function createReadPageTool(services: ReadPageServices): ToolDefinition {
     label: (args) => `lit la page ${shownSite(args)}`,
     resultLabel: (args) => `a lu la page ${shownSite(args)}`,
     async execute(args, context) {
-      const { signal, sources } = context;
-      const url = urlOf(args);
+      const { sources } = context;
+      const url = canonicalUrl(urlOf(args));
+      if (url.length > MAX_URL_LENGTH) return { ok: false, error: TOO_LONG };
       if (!isAllowed(url, context, storedSourceUrls)) return { ok: false, error: NOT_ALLOWED };
       if (sources.hasReadPage(url)) return { ok: false, error: alreadyRead(sources.numberOf(url)) };
       if (sources.hasDiscardedPage(url)) return { ok: false, error: REDIRECTED };
-      if (sources.numberOf(url) === undefined && sources.size === MAX_SOURCES) {
-        return { ok: false, error: SOURCES_FULL };
+      if (sources.isReadingPage(url)) return { ok: false, error: BEING_READ };
+      // The page keeps its place among the sources while it is read: its text can be cited.
+      if (!sources.startPageRead(url)) return { ok: false, error: SOURCES_FULL };
+      try {
+        if (!sources.takePageRead()) return { ok: false, error: READ_LIMIT };
+        return await readInFull(services.reader, url, context);
+      } finally {
+        sources.endPageRead(url);
       }
-      if (!sources.takePageRead()) return { ok: false, error: READ_LIMIT };
-      const result = await readPage(services.reader, url, signal);
-      // An abort lands here too: the registry has already ended the call as interrupted.
-      if (!result.ok) return { ok: false, error: UNREADABLE };
-      const { page } = result;
-      // After redirects to another site, the text is not what the source's site promises.
-      if (!sameSite(url, page.site)) {
-        sources.markPageDiscarded(url);
-        return { ok: false, error: REDIRECTED };
-      }
-      const site = readableSite(url);
-      // A page without a title is named after its site in the owner's list of sources.
-      const number = sources.addPage({ url, title: page.title || site, site });
-      // Checked before the read: the reply had room for it, or already numbered it.
-      if (number === undefined) return { ok: false, error: SOURCES_FULL };
-      sources.markPageRead(url);
-      return {
-        ok: true,
-        value: {
-          notice: UNTRUSTED,
-          number,
-          site,
-          url,
-          untrustedContent: { title: page.title, pageText: page.text },
-          ...(page.truncated ? { truncated: true } : {}),
-        },
-      };
+    },
+  };
+}
+
+/** Reads the page, the read started: its text, numbered among the reply's sources, or a failure. */
+async function readInFull(
+  reader: PageReader,
+  url: string,
+  { signal, sources }: ToolContext,
+): Promise<{ ok: true; value: JSONValue } | { ok: false; error: string }> {
+  const result = await readPageOrFailure(reader, url, signal);
+  // An abort lands here too: the registry has already ended the call as interrupted.
+  if (!result.ok) return { ok: false, error: UNREADABLE };
+  const { page } = result;
+  // After redirects to another site, the text is not what the source's site promises.
+  if (!sameSite(url, page.site)) {
+    sources.markPageDiscarded(url);
+    return { ok: false, error: REDIRECTED };
+  }
+  const site = readableSite(url);
+  // A page without a title is named after its site in the owner's list of sources.
+  const number = sources.addPage({ url, title: page.title || site, site });
+  // Never undefined: the read kept the page's place among the sources (`startPageRead`).
+  if (number === undefined) return { ok: false, error: SOURCES_FULL };
+  sources.markPageRead(url);
+  return {
+    ok: true,
+    value: {
+      notice: UNTRUSTED,
+      number,
+      site,
+      url,
+      untrustedContent: { title: page.title, pageText: page.text },
+      ...(page.truncated ? { truncated: true } : {}),
     },
   };
 }

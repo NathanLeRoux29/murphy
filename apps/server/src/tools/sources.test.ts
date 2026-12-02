@@ -131,6 +131,40 @@ describe('ReplySources', () => {
     expect(sources.size).toBe(0);
   });
 
+  it('remembers the pages being read until their read ends, whatever the anchor', () => {
+    const sources = new ReplySources();
+    expect(sources.isReadingPage('https://exemple.test/a')).toBe(false);
+    expect(sources.startPageRead('https://Exemple.test/a#haut')).toBe(true);
+    expect(sources.isReadingPage('https://exemple.test/a')).toBe(true);
+    expect(sources.isReadingPage('https://exemple.test/b')).toBe(false);
+    sources.endPageRead('https://exemple.test/a');
+    expect(sources.isReadingPage('https://exemple.test/a')).toBe(false);
+    expect(sources.startPageRead('pas une adresse')).toBe(false);
+    expect(sources.isReadingPage('pas une adresse')).toBe(false);
+  });
+
+  it('keeps a place among the sources for a page being read without a number', () => {
+    const sources = new ReplySources();
+    for (let index = 1; index < MAX_SOURCES; index += 1) sources.addPage(page(String(index)));
+    expect(sources.startPageRead('https://exemple.test/lue')).toBe(true);
+    // The last place is kept: no other new page gets it, and no other read may keep it.
+    expect(sources.addSearchResult(page('autre'))).toBeUndefined();
+    expect(sources.startPageRead('https://exemple.test/autre')).toBe(false);
+    // A page already numbered needs no place.
+    expect(sources.startPageRead('https://exemple.test/1')).toBe(true);
+    expect(sources.addPage(page('lue'))).toBe(MAX_SOURCES);
+    sources.endPageRead('https://exemple.test/lue');
+    expect(sources.size).toBe(MAX_SOURCES);
+  });
+
+  it('frees the place of a read that ends without a source', () => {
+    const sources = new ReplySources();
+    for (let index = 1; index < MAX_SOURCES; index += 1) sources.addPage(page(String(index)));
+    sources.startPageRead('https://exemple.test/ratee');
+    sources.endPageRead('https://exemple.test/ratee');
+    expect(sources.addPage(page('suivante'))).toBe(MAX_SOURCES);
+  });
+
   it('gives the number of an address already numbered, whatever the anchor', () => {
     const sources = new ReplySources();
     sources.addSearchResult(page('a'));

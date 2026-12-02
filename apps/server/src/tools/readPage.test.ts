@@ -151,11 +151,24 @@ describe('createReadPageTool: the tool', () => {
       'exemple.test/page',
       'ftp://exemple.test/',
       'file:///etc/passwd',
-      `https://exemple.test/${'a'.repeat(2048)}`,
+      // Built in two parts: written whole, the scanner of secrets would take it for a real one.
+      ['https://moi', 'secret@exemple.test/'].join(':'),
+      'https://moi@exemple.test/',
       42,
     ]) {
       expect(await run(tool, { url }, ctx)).toEqual({ ok: false, error: 'Invalid arguments: url' });
     }
+    expect(pages.urls).toEqual([]);
+  });
+
+  it('refuses an address longer than 2048 characters, and says why', async () => {
+    const { tool, ctx, pages } = setup();
+    const url = `https://exemple.test/${'a'.repeat(2048)}`;
+    ctx.sources.addSearchResult({ ...RESULT, url });
+    expect(await run(tool, { url }, ctx)).toEqual({
+      ok: false,
+      error: 'Address too long: 2048 characters at most.',
+    });
     expect(pages.urls).toEqual([]);
   });
 });
@@ -187,8 +200,20 @@ describe('createReadPageTool: the addresses it opens', () => {
     const { tool, ctx, pages } = setup();
     ctx.sources.addSearchResult(RESULT);
     const url = 'HTTPS://WWW.Recettes.Exemple.test:443/crepes#etapes';
-    expect(await valueOf(run(tool, { url }, ctx))).toMatchObject({ number: 1, url });
-    expect(pages.urls).toEqual([url]);
+    expect(await valueOf(run(tool, { url }, ctx))).toMatchObject({ number: 1, url: RESULT.url });
+    expect(pages.urls).toEqual([RESULT.url]);
+  });
+
+  it('reads and numbers a new page under its canonical address, without the anchor', async () => {
+    // An anchor the model chose could carry words of the conversation to the page's scripts.
+    const { tool, ctx, pages } = setup({ ownerSays: ['Lis https://blog.exemple.test/billet'] });
+    const url = 'HTTPS://Blog.Exemple.test:443/billet#mot-de-la-conversation';
+    const canonical = 'https://blog.exemple.test/billet';
+    expect(await valueOf(run(tool, { url }, ctx))).toMatchObject({ number: 1, url: canonical });
+    expect(ctx.sources.list()).toEqual([
+      { number: 1, url: canonical, title: 'Page fictive', site: 'blog.exemple.test' },
+    ]);
+    expect(pages.urls).toEqual([canonical]);
   });
 
   it('refuses an address that differs from a result in anything else', async () => {
@@ -325,8 +350,9 @@ describe('createReadPageTool: the page', () => {
     const { tool, ctx } = setup({
       answer: (url) => ({ ok: true, page: { ...fakePage(url), site: 'm.recettes.exemple.test' } }),
     });
-    ctx.sources.addSearchResult(RESULT);
-    expect(await valueOf(run(tool, { url: RESULT.url }, ctx))).toMatchObject({
+    const url = 'https://recettes.exemple.test/crepes';
+    ctx.sources.addSearchResult({ ...RESULT, url });
+    expect(await valueOf(run(tool, { url }, ctx))).toMatchObject({
       untrustedContent: { pageText: expect.any(String) as unknown },
     });
   });
@@ -438,6 +464,59 @@ describe('createReadPageTool: the reply', () => {
     expect(await valueOf(run(tool, { url: RESULT.url }, ctx))).toMatchObject({ number: 1 });
     expect(pages.urls).toEqual([RESULT.url]);
     expect(readsLeft(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
+  });
+
+  it('does not read a page the reply is already reading, nor spend a read on it', async () => {
+    const BEING_READ = {
+      ok: false,
+      error: 'This page is already being read in this reply: its text comes with that read.',
+    };
+    const { tool, ctx, pages } = setup();
+    ctx.sources.addSearchResult(RESULT);
+    ctx.sources.addSearchResult({ ...RESULT, url: 'https://lue-ailleurs.exemple.test/' });
+    pages.hold();
+    const first = run(tool, { url: RESULT.url }, ctx);
+    await vi.waitFor(() => {
+      expect(pages.urls).toHaveLength(1);
+    });
+    expect(ctx.sources.isReadingPage(RESULT.url)).toBe(true);
+    expect(await run(tool, { url: `${RESULT.url}#suite` }, ctx)).toEqual(BEING_READ);
+    // Read by a web search the same way.
+    ctx.sources.startPageRead('https://lue-ailleurs.exemple.test/');
+    expect(await run(tool, { url: 'https://lue-ailleurs.exemple.test/' }, ctx)).toEqual(BEING_READ);
+    pages.release();
+    expect(await first).toMatchObject({ ok: true });
+    expect(ctx.sources.isReadingPage(RESULT.url)).toBe(false);
+    expect(pages.urls).toEqual([RESULT.url]);
+    expect(readsLeft(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
+  });
+
+  it('ends its read whatever the outcome: the page may be read again after a failure', async () => {
+    const { tool, ctx } = setup({ answer: () => ({ ok: false, failure: 'timeout' }) });
+    ctx.sources.addSearchResult(RESULT);
+    await run(tool, { url: RESULT.url }, ctx);
+    expect(ctx.sources.isReadingPage(RESULT.url)).toBe(false);
+  });
+
+  it('keeps a place among the sources for the page it reads: a search meanwhile cannot take it', async () => {
+    const { tool, ctx, pages } = setup({ ownerSays: ['https://nouvelle.exemple.test/'] });
+    for (let index = 1; index < MAX_SOURCES; index += 1) {
+      ctx.sources.addPage({
+        url: `https://deja.exemple.test/${String(index)}`,
+        title: 't',
+        site: 's',
+      });
+    }
+    pages.hold();
+    const pending = run(tool, { url: 'https://nouvelle.exemple.test/' }, ctx);
+    await vi.waitFor(() => {
+      expect(pages.urls).toHaveLength(1);
+    });
+    expect(
+      ctx.sources.addSearchResult({ url: 'https://autre.exemple.test/', title: 't', site: 's' }),
+    ).toBeUndefined();
+    pages.release();
+    expect(await valueOf(pending)).toMatchObject({ number: MAX_SOURCES });
   });
 
   it('gives the page read the reply signal: it stops with it', async () => {

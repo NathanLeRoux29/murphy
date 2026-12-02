@@ -66,6 +66,33 @@ describe('addressesIn', () => {
     ]);
   });
 
+  it('keeps an apostrophe inside an address, and leaves out one that follows it', () => {
+    expect(addressesIn("Lis https://wiki.exemple.test/Côte_d'Ivoire stp")).toEqual([
+      "https://wiki.exemple.test/Côte_d'Ivoire",
+    ]);
+    expect(addressesIn("'https://x.exemple.test/a' et https://x.exemple.test/b\u2019.")).toEqual([
+      'https://x.exemple.test/a',
+      'https://x.exemple.test/b',
+    ]);
+  });
+
+  it('finds no address with credentials: it would show one site and lead to another', () => {
+    // Built in two parts: written whole, the scanner of secrets would take it for a real one.
+    const withPassword = ['https://moi', 'secret@x.exemple.test/'].join(':');
+    expect(addressesIn(`${withPassword} et https://moi@x.exemple.test/`)).toEqual([]);
+  });
+
+  it('trims the punctuation in a time that grows with the text, not with its square', () => {
+    const closers = ')'.repeat(200_000);
+    const started = performance.now();
+    expect(addressesIn(`https://x.exemple.test/${closers}`)).toEqual(['https://x.exemple.test/']);
+    expect(addressesIn(`https://x.exemple.test/${'.'.repeat(200_000)}`)).toEqual([
+      'https://x.exemple.test/',
+    ]);
+    // Quadratic, it took seconds for a tenth of this.
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('finds no address without its scheme, nor one without a host', () => {
     expect(addressesIn('exemple.test/page, www.exemple.test, ftp://exemple.test/')).toEqual([]);
     expect(addressesIn('https:// et http://.')).toEqual([]);

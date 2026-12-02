@@ -80,6 +80,13 @@ async function valueOf(pending: Promise<unknown>): Promise<SearchValue> {
   return result.value;
 }
 
+/** How many page reads the reply has left: it spends them all to count them. */
+function readsLeftOf(ctx: ToolContext): number {
+  let left = 0;
+  while (ctx.sources.takePageRead()) left += 1;
+  return left;
+}
+
 /** Runs the tool as the agent loop does: its arguments validated first. */
 function run(
   tool: ReturnType<typeof createWebSearchTool>,
@@ -285,11 +292,19 @@ describe('createWebSearchTool: the results', () => {
   });
 
   it('keeps the text of a page redirected within its domain: language or mobile subdomain', async () => {
-    const { tool } = setup(RESULTS, (url) => ({
+    const results = [
+      { title: 'Page', url: 'https://recettes.exemple.test/crepes', snippet: 'Extrait.' },
+      {
+        title: 'Version AMP',
+        url: 'https://amp.recettes.exemple.test/crepes',
+        snippet: 'Extrait.',
+      },
+    ];
+    const { tool } = setup(results, (url) => ({
       ok: true,
       page: {
         ...fakePage(url),
-        site: url === RESULTS[0]?.url ? 'm.recettes.exemple.test' : 'exemple.test',
+        site: url === results[0]?.url ? 'm.recettes.exemple.test' : 'recettes.exemple.test',
       },
     }));
     const value = await valueOf(run(tool, { query: 'crêpes' }));
@@ -393,6 +408,33 @@ describe('createWebSearchTool: one reply', () => {
       expect(ctx.sources.takePageRead()).toBe(true);
     }
     expect(ctx.sources.takePageRead()).toBe(false);
+  });
+
+  it('does not read a page another tool of the reply is reading, nor spend a read on it', async () => {
+    const ctx = toolContext();
+    ctx.sources.startPageRead(RESULTS[0]?.url ?? '');
+    const { tool, pages } = setup();
+    const value = await valueOf(run(tool, { query: 'crêpes' }, ctx));
+    expect(pages.urls).toEqual([RESULTS[1]?.url]);
+    expect(value.sources[0]).toMatchObject({ untrustedContent: { snippet: RESULTS[0]?.snippet } });
+    expect(value.sources[0]).not.toHaveProperty('readEarlier');
+    expect(readsLeftOf(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
+  });
+
+  it('shows its pages as being read while it reads them, and no longer once done', async () => {
+    const ctx = toolContext();
+    const { tool, pages } = setup();
+    pages.hold();
+    const pending = run(tool, { query: 'crêpes' }, ctx);
+    await vi.waitFor(() => {
+      expect(pages.urls).toHaveLength(2);
+    });
+    expect(ctx.sources.isReadingPage(RESULTS[0]?.url ?? '')).toBe(true);
+    expect(ctx.sources.isReadingPage(RESULTS[1]?.url ?? '')).toBe(true);
+    pages.release();
+    await pending;
+    expect(ctx.sources.isReadingPage(RESULTS[0]?.url ?? '')).toBe(false);
+    expect(ctx.sources.isReadingPage(RESULTS[1]?.url ?? '')).toBe(false);
   });
 
   it('reads again a page whose earlier read failed', async () => {
