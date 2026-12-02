@@ -3,6 +3,7 @@ import { type AddressInfo, isIP } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 
+import { articlePage, nestedPage, PARAGRAPH } from '../../test/pages.js';
 import { manualTimers } from '../../test/timers.js';
 import { withCredentials } from '../../test/urls.js';
 import type { ResolvedAddress } from './address.js';
@@ -17,6 +18,7 @@ import {
   type PageReader,
   type PageResult,
 } from './pageReader.js';
+import { MAX_ELEMENTS } from './extraction.js';
 import { MAX_TEXT_LENGTH } from './pageText.js';
 
 const PUBLIC: ResolvedAddress = { address: '93.184.215.14', family: 4 };
@@ -32,15 +34,12 @@ const HOSTS: Readonly<Record<string, readonly ResolvedAddress[]>> = {
   'private.test': [PRIVATE],
 };
 
-const PARAGRAPH = 'Une phrase assez longue pour que Readability la garde dans l’article. ';
 const ARTICLE = `<!doctype html><html><head><title>Le titre</title></head><body>
 <nav><a href="/">Accueil</a></nav><article><h1>Le titre</h1><p>${PARAGRAPH.repeat(8)}</p>
 <p>Fin de l’article.</p></article></body></html>`;
 
-/** A page Readability needs seconds, or minutes, to go through. */
-function nestedPage(depth: number): string {
-  return `<html><body>${'<div>'.repeat(depth)}<p>${PARAGRAPH.repeat(8)}</p>${'</div>'.repeat(depth)}</body></html>`;
-}
+/** The server's log: the reader reports there an extraction process that failed. */
+const LOG = { warn: vi.fn() };
 
 type Route = (req: IncomingMessage, res: ServerResponse) => void;
 
@@ -150,7 +149,7 @@ beforeEach(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   network = localNetwork((server.address() as AddressInfo).port);
-  reader = createPageReader({ network });
+  reader = createPageReader({ log: LOG, network });
 });
 
 afterEach(async () => {
@@ -399,7 +398,7 @@ describe('readPage: addresses', () => {
   });
 
   it('refuses local addresses with the production network too', async () => {
-    const production = createPageReader();
+    const production = createPageReader({ log: LOG });
     for (const url of ['http://localhost./', 'http://127.0.0.1/', 'http://[::1]/', 'http://0/']) {
       expect(failure(await production.readPage(url, SIGNAL))).toBe('refused');
     }
@@ -531,7 +530,10 @@ describe('readPage: time', () => {
     route('http://page.test/', () => {
       // Never answers.
     });
-    const pending = createPageReader({ network, timers }).readPage('http://page.test/', SIGNAL);
+    const pending = createPageReader({ log: LOG, network, timers }).readPage(
+      'http://page.test/',
+      SIGNAL,
+    );
     await requestsReceived(1);
     let settled = false;
     void pending.then(() => {
@@ -551,7 +553,10 @@ describe('readPage: time', () => {
   it('gives up on a body that stops coming', async () => {
     const timers = manualTimers();
     route('http://page.test/', stalled);
-    const pending = createPageReader({ network, timers }).readPage('http://page.test/', SIGNAL);
+    const pending = createPageReader({ log: LOG, network, timers }).readPage(
+      'http://page.test/',
+      SIGNAL,
+    );
     await requestsReceived(1);
     timers.advance(PAGE_TIMEOUT_MS);
     expect(failure(await pending)).toBe('timeout');
@@ -563,7 +568,7 @@ describe('readPage: time', () => {
   it('leaves no timer behind', async () => {
     const timers = manualTimers();
     route('http://page.test/', serve(ARTICLE));
-    await createPageReader({ network, timers }).readPage('http://page.test/', SIGNAL);
+    await createPageReader({ log: LOG, network, timers }).readPage('http://page.test/', SIGNAL);
     expect(timers.pending()).toBe(0);
   });
 
@@ -600,34 +605,40 @@ describe('readPage: time', () => {
 });
 
 describe('readPage: pages that take long to go through', () => {
-  it.each([2000, 10_000])(
-    'ends a page of %i nested blocks by the deadline, the server running meanwhile',
-    async (depth) => {
-      const timers = manualTimers();
-      route('http://page.test/', serve(nestedPage(depth)));
-      const pending = createPageReader({ network, timers }).readPage('http://page.test/', SIGNAL);
+  it('ends a page that takes long to go through by the deadline, the server running meanwhile', async () => {
+    const timers = manualTimers();
+    // Readability needs more than 15 s to go through it.
+    route('http://page.test/', serve(nestedPage(2000)));
+    const pending = createPageReader({ log: LOG, network, timers }).readPage(
+      'http://page.test/',
+      SIGNAL,
+    );
+    await vi.waitFor(() => {
+      expect(requests[0]?.served).toBe(true);
+    });
+    // A real timer of the server keeps firing while the page is gone through: 20 ticks of
+    // 5 ms within the second `waitFor` allows, where a blocked event loop gives none.
+    let ticks = 0;
+    const interval = setInterval(() => {
+      ticks += 1;
+    }, 5);
+    try {
       await vi.waitFor(() => {
-        expect(requests[0]?.served).toBe(true);
+        expect(ticks).toBeGreaterThanOrEqual(20);
       });
-      // A real timer of the server keeps firing while the page is gone through: 20 ticks of
-      // 5 ms within the second `waitFor` allows, where a blocked event loop gives none.
-      let ticks = 0;
-      const interval = setInterval(() => {
-        ticks += 1;
-      }, 5);
-      try {
-        await vi.waitFor(() => {
-          expect(ticks).toBeGreaterThanOrEqual(20);
-        });
-      } finally {
-        clearInterval(interval);
-      }
-      const deadline = Date.now();
-      timers.advance(PAGE_TIMEOUT_MS);
-      expect(['timeout', 'unreadable']).toContain(failure(await pending));
-      expect(Date.now() - deadline).toBeLessThan(1000);
-    },
-  );
+    } finally {
+      clearInterval(interval);
+    }
+    const deadline = Date.now();
+    timers.advance(PAGE_TIMEOUT_MS);
+    expect(failure(await pending)).toBe('timeout');
+    expect(Date.now() - deadline).toBeLessThan(1000);
+  });
+
+  it(`does not go through a page of more than ${String(MAX_ELEMENTS)} elements`, async () => {
+    route('http://page.test/', serve(articlePage('<span></span>'.repeat(MAX_ELEMENTS))));
+    expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('unreadable');
+  });
 
   it('stops going through a page when the caller aborts', async () => {
     route('http://page.test/', serve(nestedPage(2000)));

@@ -1,23 +1,13 @@
-import { type ChildProcess, fork } from 'node:child_process';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
   cleanText,
   cleanTitle,
   decodeBody,
-  EXTRACTOR_MEMORY_MB,
-  extractArticle,
   MAX_TEXT_LENGTH,
   MAX_TITLE_LENGTH,
   mediaType,
 } from './pageText.js';
-
-// The real `fork`, watched: the options of the extraction process are part of its contract.
-vi.mock(import('node:child_process'), async (importOriginal) => {
-  const original = await importOriginal();
-  // A cast: `vi.fn` keeps only one of the overloads of `fork`.
-  return { ...original, fork: vi.fn(original.fork) as unknown as typeof original.fork };
-});
 
 const latin1 = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -28,21 +18,6 @@ const utf16 = (text: string, littleEndian: boolean) => {
   for (let i = 0; i < text.length; i += 1) view.setUint16(i * 2, text.charCodeAt(i), littleEndian);
   return bytes;
 };
-
-const SIGNAL = new AbortController().signal;
-const PARAGRAPH = 'Une phrase assez longue pour que Readability la garde dans l’article. ';
-
-/** A page whose article Readability finds: two long paragraphs among a menu and a footer. */
-function articlePage(extra = ''): string {
-  return `<!doctype html><html><head><title>Le titre</title></head>
-<body><nav><a href="/">Accueil</a></nav><article><h1>Le titre</h1><p>${PARAGRAPH.repeat(6)}</p>
-<p>Deuxième <b>paragraphe</b>. ${PARAGRAPH.repeat(6)}</p>${extra}</article></body></html>`;
-}
-
-/** A page Readability needs seconds to go through: an article deep in nested blocks. */
-function nestedPage(depth: number): string {
-  return `<html><body>${'<div>'.repeat(depth)}<p>${PARAGRAPH.repeat(8)}</p>${'</div>'.repeat(depth)}</body></html>`;
-}
 
 describe('mediaType', () => {
   it.each([
@@ -120,93 +95,6 @@ describe('decodeBody', () => {
     expect(decodeBody(latin1('café'), 'text/html; charset=martian')).toBe('café');
     expect(decodeBody(utf8('<meta charset="martian">café'), 'text/html')).toContain('café');
   });
-});
-
-describe('extractArticle', () => {
-  it('gives the cleaned title and text of the article', async () => {
-    const page = articlePage().replace(
-      '<title>Le titre</title>',
-      '<title>Le\u202e titre\u0007</title>',
-    );
-    const article = await extractArticle(page, SIGNAL);
-    expect(article?.title).toBe('Le titre');
-    expect(article?.text).toContain(`${PARAGRAPH.repeat(6).trim()}\n\nDeuxième paragraphe.`);
-    expect(article?.truncated).toBe(false);
-  });
-
-  it('says when the text was cut', async () => {
-    const article = await extractArticle(
-      articlePage(`<p>${'mot '.repeat(MAX_TEXT_LENGTH)}</p>`),
-      SIGNAL,
-    );
-    expect(article?.text).toHaveLength(MAX_TEXT_LENGTH);
-    expect(article?.truncated).toBe(true);
-  });
-
-  it('finds nothing in a page without text', async () => {
-    expect(await extractArticle('<html><body><img src="x"></body></html>', SIGNAL)).toBeNull();
-  });
-
-  it('runs in a process of its own, with bounded memory and none of the server environment', async () => {
-    expect(EXTRACTOR_MEMORY_MB).toBe(256);
-    vi.mocked(fork).mockClear();
-    await extractArticle(articlePage(), SIGNAL);
-    const options = vi.mocked(fork).mock.calls[0]?.[2];
-    // The server's secrets (access code, model key) never reach the code that reads pages.
-    expect(options?.env).toEqual({});
-    expect(options?.execArgv).toEqual([`--max-old-space-size=${String(EXTRACTOR_MEMORY_MB)}`]);
-  });
-
-  it('keeps the server running while a page takes long to go through', async () => {
-    const controller = new AbortController();
-    const pending = extractArticle(nestedPage(2000), controller.signal);
-    // The server stays free: its timers fire while the extraction process works.
-    let ticks = 0;
-    const interval = setInterval(() => {
-      ticks += 1;
-    }, 5);
-    try {
-      await vi.waitFor(
-        () => {
-          expect(ticks).toBeGreaterThanOrEqual(20);
-        },
-        { timeout: 2000 },
-      );
-    } finally {
-      clearInterval(interval);
-    }
-    controller.abort(new Error('stop'));
-    await expect(pending).rejects.toThrow('stop');
-  });
-
-  it('kills the extraction as soon as the page is abandoned', async () => {
-    vi.mocked(fork).mockClear();
-    const controller = new AbortController();
-    const pending = extractArticle(nestedPage(10_000), controller.signal);
-    const started = Date.now();
-    setTimeout(() => {
-      controller.abort(new Error('stop'));
-    }, 50);
-    await expect(pending).rejects.toThrow('stop');
-    expect(Date.now() - started).toBeLessThan(2000);
-    const child = vi.mocked(fork).mock.results[0]?.value as ChildProcess;
-    await vi.waitFor(() => {
-      expect(child.signalCode).toBe('SIGKILL');
-    });
-  });
-
-  it('does not start once the page is abandoned', async () => {
-    await expect(
-      extractArticle(articlePage(), AbortSignal.abort(new Error('gone'))),
-    ).rejects.toThrow('gone');
-  });
-
-  it('finds nothing, and the server lives on, when the extraction runs out of memory', async () => {
-    // Far more than the extraction may hold, all of it parsed before the element limit applies.
-    // In a worker thread, V8 sometimes aborts the whole process on this page: hence a process.
-    const huge = `<p>${'<b>x</b>'.repeat(2_000_000)}</p>`;
-    expect(await extractArticle(huge, SIGNAL)).toBeNull();
-  }, 30_000);
 });
 
 describe('cleanTitle', () => {

@@ -1,12 +1,9 @@
-// The process that goes through a page: forked by `extractArticle` (pageText.ts), so that a
+// The process that goes through a page: forked by `extractArticle` (extraction.ts), so that a
 // page built to be slow or huge never blocks, nor crashes, the server. It imports packages only:
 // Node runs it from sources too (tests, tsx), where a relative `.js` import would not resolve.
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
 import { parse, serialize } from 'parse5';
-
-/** Past this many elements, the page is not gone through. */
-export const MAX_ELEMENTS = 20_000;
 
 /** The elements that end a line of text; `br` and table cells are handled on their own. */
 const BLOCKS = [
@@ -51,15 +48,16 @@ interface TextNode {
   textContent: string | null;
 }
 
-/** What the worker sends back: the raw title and text, cleaned by the main thread. */
+/** What the process answers: the raw title and text, cleaned by the server. */
 export interface RawArticle {
   title: string;
   text: string;
 }
 
-/** What `extractArticle` sends to the worker. */
+/** What `extractArticle` sends to the process: the page, and how many elements it may hold. */
 export interface ExtractJob {
   html: string;
+  maxElements: number;
 }
 
 /**
@@ -67,12 +65,12 @@ export interface ExtractJob {
  * the tree as a browser does (implied `<html>`, `<body>`…), linkedom gives Readability its DOM:
  * neither runs a script nor loads a resource. Only text comes out, never HTML.
  */
-export function extractRaw(html: string): RawArticle | null {
+export function extractRaw(html: string, maxElements: number): RawArticle | null {
   try {
     const { document } = parseHTML(serialize(parse(html)));
     // Counted here: Readability's own `maxElemsToParse` counts `getElementsByTagName('*')`,
     // which linkedom answers with no element, so it would never apply.
-    if (document.querySelectorAll('*').length > MAX_ELEMENTS) return null;
+    if (document.querySelectorAll('*').length > maxElements) return null;
     const article = new Readability(document, { serializer: textOf }).parse();
     const text = article?.content ?? '';
     return text.trim() === '' ? null : { title: article?.title ?? '', text };
@@ -97,14 +95,15 @@ function textOf(node: unknown): string {
 }
 
 function isJob(data: unknown): data is ExtractJob {
-  return typeof (data as Partial<ExtractJob> | null)?.html === 'string';
+  const job = data as Partial<ExtractJob> | null;
+  return typeof job?.html === 'string' && typeof job.maxElements === 'number';
 }
 
 // Only when run as the entry of the forked process: a test that imports this module starts
 // nothing. One page, one answer, then the process ends.
 if (import.meta.main) {
   process.once('message', (job: unknown) => {
-    const article = isJob(job) ? extractRaw(job.html) : null;
+    const article = isJob(job) ? extractRaw(job.html, job.maxElements) : null;
     process.send?.(article, () => {
       process.disconnect();
     });

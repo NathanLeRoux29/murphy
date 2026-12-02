@@ -1,25 +1,8 @@
-import { fork } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-
-// Types only: the extraction's code, and its packages, are never loaded by the server itself.
-import type { ExtractJob, RawArticle } from './extractor.js';
-
 /** The longest title kept, in UTF-16 code units. */
 export const MAX_TITLE_LENGTH = 200;
 
 /** The longest text kept, in UTF-16 code units: a few pages of an article. */
 export const MAX_TEXT_LENGTH = 8_000;
-
-/** The memory of the process that goes through a page (old generation of its heap). */
-export const EXTRACTOR_MEMORY_MB = 256;
-
-/**
- * The extraction's file: next to this module in the sources (tests, tsx), where Node runs the
- * TypeScript as is; next to `server.js` once built, tsdown emitting it as its own entry.
- */
-const EXTRACTOR = fileURLToPath(
-  new URL(import.meta.url.endsWith('.ts') ? './extractor.ts' : './extractor.js', import.meta.url),
-);
 
 /** How far an HTML page may declare its charset in a meta tag (the HTML prescan). */
 const META_PRESCAN_BYTES = 1024;
@@ -33,13 +16,6 @@ const BYTE_ORDER_MARKS: readonly (readonly [readonly number[], string])[] = [
   [[0xff, 0xfe], 'utf-16le'],
   [[0xfe, 0xff], 'utf-16be'],
 ];
-
-/** The text of an article: cleaned, cut, and whether it was. */
-interface Article {
-  title: string;
-  text: string;
-  truncated: boolean;
-}
 
 /** The media type of a `Content-Type` header, lowercased, without its parameters. */
 export function mediaType(contentType: string): string {
@@ -84,59 +60,6 @@ function metaEncoding(bytes: Uint8Array): string | undefined {
   const encoding = encodingOf(META_CHARSET.exec(head)?.[1]);
   // A page that could read its own meta tag in ASCII is not UTF-16.
   return encoding?.startsWith('utf-16') === true ? 'utf-8' : encoding;
-}
-
-/**
- * The main text of an HTML page, or `null` when it has none. The work happens in a process of
- * its own, so that a page built to be slow or huge never blocks the server. Not a worker
- * thread: V8 sometimes aborts the whole process when a worker reaches its heap limit, and a
- * page could then kill the server. The process gets bounded memory and an empty environment
- * (no secret of the server); it is killed as soon as the signal aborts (the page's deadline, or
- * the caller), the promise then rejecting with the signal's reason. A process that fails, out
- * of memory or otherwise, finds nothing.
- */
-export function extractArticle(html: string, signal: AbortSignal): Promise<Article | null> {
-  if (signal.aborted) return Promise.reject(signal.reason as Error);
-  return new Promise((resolve, reject) => {
-    const child = fork(EXTRACTOR, [], {
-      env: {},
-      execArgv: [`--max-old-space-size=${String(EXTRACTOR_MEMORY_MB)}`],
-      // Its output, a crash report included, never reaches the server's log.
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    });
-    let settled = false;
-    const settle = (finish: () => void): void => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', onAbort);
-      child.kill('SIGKILL');
-      finish();
-    };
-    const onAbort = (): void => {
-      settle(() => {
-        reject(signal.reason as Error);
-      });
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    child.once('message', (raw: RawArticle | null) => {
-      settle(() => {
-        resolve(raw === null ? null : cleanArticle(raw));
-      });
-    });
-    // Out of memory, killed, or any other end without an answer.
-    child.once('exit', () => {
-      settle(() => {
-        resolve(null);
-      });
-    });
-    const job: ExtractJob = { html };
-    child.send(job);
-  });
-}
-
-function cleanArticle(raw: RawArticle): Article | null {
-  const { text, truncated } = cleanText(raw.text);
-  return text === '' ? null : { title: cleanTitle(raw.title), text, truncated };
 }
 
 /** Cut at `max` code units, without leaving half of a surrogate pair. */

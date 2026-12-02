@@ -1,29 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import { extractRaw, MAX_ELEMENTS } from './extractor.js';
+import { articlePage, PARAGRAPH } from '../../test/pages.js';
+import { extractRaw } from './extractor.js';
 import { cleanText } from './pageText.js';
 
-const PARAGRAPH = 'Une phrase assez longue pour que Readability la garde dans l’article. ';
 const LONG = PARAGRAPH.repeat(8).trim();
-
-/** A page whose article Readability finds: two long paragraphs among a menu and a footer. */
-function articlePage(extra = ''): string {
-  return `<!doctype html><html><head><title>Le titre</title>
-<style>p { color: red }</style><script>var hidden = "script text";</script></head>
-<body><nav><a href="/">Accueil</a><a href="/menu">Menu</a></nav>
-<article><h1>Le titre</h1><p>${PARAGRAPH.repeat(6)}</p><p>Deuxième <b>paragraphe</b>. ${PARAGRAPH.repeat(6)}</p>${extra}</article>
-<footer>Mentions légales</footer></body></html>`;
-}
+/** The limit the server gives the extraction. */
+const LIMIT = 20_000;
 
 /** The text of the article, as the reader gives it after cleaning. */
 function textOf(html: string): string | undefined {
-  const raw = extractRaw(html);
+  const raw = extractRaw(html, LIMIT);
   return raw === null ? undefined : cleanText(raw.text).text;
 }
 
 describe('extractRaw', () => {
   it('keeps the text of the article, one paragraph per block, without markup', () => {
-    expect(extractRaw(articlePage())?.title).toBe('Le titre');
+    expect(extractRaw(articlePage(), LIMIT)?.title).toBe('Le titre');
     const text = textOf(articlePage()) ?? '';
     expect(text).toContain(`${PARAGRAPH.repeat(6).trim()}\n\nDeuxième paragraphe.`);
     expect(text).not.toMatch(/[<>]/);
@@ -56,15 +49,15 @@ describe('extractRaw', () => {
     ['without <body>', `<html><head><title>Le titre</title></head><p>${LONG}</p></html>`],
     ['made of a paragraph only', `<title>Le titre</title><p>${LONG}</p>`],
   ])('reads a page %s, as a browser would', (_case, html) => {
-    expect(extractRaw(html)?.title).toBe('Le titre');
+    expect(extractRaw(html, LIMIT)?.title).toBe('Le titre');
     expect(textOf(html)).toBe(LONG);
   });
 
-  it(`gives up on a page of more than ${String(MAX_ELEMENTS)} elements`, () => {
-    expect(MAX_ELEMENTS).toBe(20_000);
-    const atLimit = `<p>${LONG}</p>${'<i>x</i>'.repeat(MAX_ELEMENTS - 10)}`;
-    expect(extractRaw(atLimit)).not.toBeNull();
-    expect(extractRaw(`<p>${LONG}</p>${'<i>x</i>'.repeat(MAX_ELEMENTS)}`)).toBeNull();
+  it('gives up on a page of more elements than the limit, counted as a browser builds them', () => {
+    // html, head, title, body and p: five elements, three of them implied.
+    const page = `<title>Le titre</title><p>${LONG}</p>`;
+    expect(extractRaw(page, 5)).not.toBeNull();
+    expect(extractRaw(page, 4)).toBeNull();
   });
 
   it('never runs a script nor an event handler of the page', () => {
@@ -73,6 +66,7 @@ describe('extractRaw', () => {
       articlePage(
         '<script>globalThis.pageReaderRan = true</script><img src="x" onerror="globalThis.pageReaderRan = true">',
       ),
+      LIMIT,
     );
     expect(Object.hasOwn(globalThis, 'pageReaderRan')).toBe(false);
     expect(Object.keys(globalThis)).toHaveLength(before);
@@ -85,6 +79,6 @@ describe('extractRaw', () => {
       '<html><head><title>Vide</title></head><body><img src="x"></body></html>',
     ],
   ])('finds nothing in %s', (_case, html) => {
-    expect(extractRaw(html)).toBeNull();
+    expect(extractRaw(html, LIMIT)).toBeNull();
   });
 });
