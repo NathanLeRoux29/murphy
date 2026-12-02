@@ -1,15 +1,27 @@
+import type { Source } from '@murphy/shared';
 import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import type { ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { CitedSources } from './CitedSources';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 
 export interface AssistantMessageProps {
+  /** The text, its citations numbered as `sources` numbers them. */
   content: string;
   status: ChatMessageStatus;
+  /** The sources the text cites, numbered 1, 2, 3…: the pill under the reply shows them. */
+  sources?: readonly Source[] | undefined;
+  /**
+   * Whether the list of the sources shows. Held by the list's cell (`useRecyclingState`), so that
+   * a recycled cell does not keep the list of another message open.
+   */
+  sourcesExpanded?: boolean | undefined;
+  /** Called when the pill is touched: shows or hides the list of the sources. */
+  onToggleSources?: (() => void) | undefined;
   /** Called with the raw text on a long press. */
   onCopy: (content: string) => void;
   /** Given for the reply the server can generate again: « Réessayer » shows under it. */
@@ -40,13 +52,23 @@ function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
   return isWaiting(content, status) ? 'reflechit' : 'content';
 }
 
+const NO_SOURCES: readonly Source[] = [];
+
+function ignore(): void {
+  // No list to show or hide: the pill does nothing.
+}
+
 /**
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
- * Markdown, rendered in the cell itself (`useMarkdown`).
+ * Markdown, rendered in the cell itself (`useMarkdown`). Under it, the pill of the sources it
+ * cites, which shows or hides their list.
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
   status,
+  sources = NO_SOURCES,
+  sourcesExpanded = false,
+  onToggleSources = ignore,
   onCopy,
   onRetry,
 }: AssistantMessageProps) {
@@ -95,6 +117,8 @@ export const AssistantMessage = memo(function AssistantMessage({
         )}
         {note !== null && <Text style={styles.secondary}>{note}</Text>}
       </Pressable>
+      {/* Outside the cell, like « Réessayer »: a screen reader reaches the pill and each source. */}
+      <CitedSources sources={sources} expanded={sourcesExpanded} onToggle={onToggleSources} />
       {onRetry !== undefined && (
         // Outside the cell: a screen reader reaches it on its own.
         <Pressable

@@ -1,0 +1,45 @@
+# Une réponse qui cite une source : la pastille « 1 source » s'affiche sous la réponse et déplie
+# la liste. « cherche sur internet » fait chercher le faux modèle (E2E_SEARCH_TRIGGER, dans
+# apps/server/test/e2eServer.ts) : la recherche passe par le faux SearXNG et le faux lecteur de
+# pages du serveur de bout en bout, jamais par Internet. Aucune source n'est ouverte : elle
+# quitterait l'appli pour le navigateur.
+appId: dev.murphy.app
+name: Sources d'une réponse
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Cherche sur internet une recette de crepes
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: '.*la pâte repose une heure.*'
+    timeout: 20000
+# Le faux modèle cite la première des deux sources trouvées : la pastille n'en compte qu'une.
+- extendedWaitUntil:
+    visible:
+      id: sources-pill
+    timeout: 15000
+- assertVisible: 1 source
+- assertNotVisible: Recette fictive des crêpes
+- tapOn:
+    id: sources-pill
+- extendedWaitUntil:
+    visible:
+      id: source-1
+    timeout: 15000
+- assertVisible: '.*Recette fictive des crêpes.*'
+- assertVisible: '.*recettes\.exemple\.test.*'
+# La source non citée n'est pas dans la liste.
+- assertNotVisible:
+    id: source-2
+- assertNotVisible: '.*Les crêpes de Villefictive.*'
+- takeScreenshot: sources
+# La pastille replie la liste.
+- tapOn:
+    id: sources-pill
+- assertNotVisible:
+    id: source-1

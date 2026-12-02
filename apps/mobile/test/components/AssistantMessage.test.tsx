@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { Linking, StyleSheet, type TextStyle } from 'react-native';
+import { Alert, Linking, StyleSheet, type TextStyle } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
+import { source } from '../fakeServer';
 
 const openURL = jest.spyOn(Linking, 'openURL');
 
@@ -115,6 +116,21 @@ describe('message de Murphy', () => {
     expect(openURL).toHaveBeenCalledWith('mailto:quelquun@example.com');
   });
 
+  it('prévient avant d’ouvrir un lien vers le réseau local, comme pour une source', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderReply('Voir [la box](http://192.168.1.1/admin).');
+
+    await fireEvent.press(screen.getByText('la box'));
+
+    expect(openURL).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith(
+      'Adresse locale',
+      expect.stringContaining('http://192.168.1.1/admin'),
+      expect.any(Array),
+    );
+    alert.mockRestore();
+  });
+
   it('annonce le lien en français', async () => {
     await renderReply('[la recette](https://example.com/crepes)');
 
@@ -165,7 +181,16 @@ describe('message de Murphy', () => {
 
     expect(renderedTree()).not.toMatch(/l\.png|RCTImage/);
     await fireEvent.press(screen.getByText('[image : logo]'));
-    expect(openURL).toHaveBeenCalledWith('https://example.com');
+    expect(openURL).toHaveBeenCalledWith('https://example.com/');
+  });
+
+  it('ouvre un lien Markdown tel qu’il a été vérifié', async () => {
+    // « \\ » en Markdown donne une barre oblique inverse dans l'adresse du lien.
+    await renderReply('[Crêpes](https://exemple.fr\\\\@127.0.0.1/)');
+
+    await fireEvent.press(screen.getByText('Crêpes'));
+
+    expect(openURL).toHaveBeenCalledWith('https://exemple.fr/@127.0.0.1/');
   });
 
   it('une image dans un lien interdit ne l’ouvre pas', async () => {
@@ -423,5 +448,80 @@ describe('« Réessayer » sous une réponse', () => {
 
     expect(screen.queryByRole('button', { name: 'Réessayer la réponse' })).toBeNull();
     expect(screen.queryByText('Réessayer')).toBeNull();
+  });
+});
+
+describe('sources de la réponse', () => {
+  const sources = [
+    source(1, 'recettes.exemple.test', 'Recette fictive des crêpes'),
+    source(2, 'villefictive.exemple.test', 'Les crêpes de Villefictive'),
+  ];
+
+  function pill() {
+    return screen.getByRole('button', { name: '2 sources' });
+  }
+
+  it('une pastille sous le texte, hors de la cellule, pour que le lecteur d’écran l’atteigne seule', async () => {
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources}
+        onCopy={jest.fn()}
+      />,
+    );
+
+    expect(pill()).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId('assistant-message')).queryByTestId('sources-pill'),
+    ).toBeNull();
+  });
+
+  it('visible dès que le texte en cours cite une source, et avant « Réessayer »', async () => {
+    await render(
+      <AssistantMessage
+        content="Pâte [1]"
+        status="interrupted"
+        sources={sources}
+        onCopy={jest.fn()}
+        onRetry={jest.fn()}
+      />,
+    );
+
+    const tree = renderedTree();
+    expect(tree.indexOf('sources-pill')).toBeGreaterThan(-1);
+    expect(tree.indexOf('sources-pill')).toBeLessThan(tree.indexOf('Réessayer la réponse'));
+  });
+
+  it('la pastille demande à déplier la liste ; la liste suit l’état donné, même quand le texte grandit', async () => {
+    const onCopy = jest.fn();
+    const onToggleSources = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1]"
+        status="streaming"
+        sources={sources}
+        onCopy={onCopy}
+        onToggleSources={onToggleSources}
+      />,
+    );
+    expect(screen.queryByText('Les crêpes de Villefictive')).toBeNull();
+
+    await fireEvent.press(pill());
+    expect(onToggleSources).toHaveBeenCalledTimes(1);
+    await screen.rerender(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="streaming"
+        sources={sources}
+        sourcesExpanded
+        onCopy={onCopy}
+        onToggleSources={onToggleSources}
+      />,
+    );
+
+    expect(screen.getByText('Les crêpes de Villefictive')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('source-2'));
+    expect(openURL).toHaveBeenCalledWith('https://villefictive.exemple.test/page');
   });
 });

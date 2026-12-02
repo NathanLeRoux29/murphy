@@ -75,4 +75,59 @@ describe('readableSite', () => {
   it('gives an empty text for something that is not an address', () => {
     expect(readableSite('pas une adresse')).toBe('');
   });
+
+  describe('a name that mixes scripts (homograph) stays in punycode, as Chrome shows it', () => {
+    it.each([
+      // A Cyrillic a in front of Latin letters.
+      ['https://\u0430pple.com/', 'xn--pple-43d.com'],
+      // Cyrillic letters that look Latin, and a Latin l.
+      ['https://\u0430\u0440\u0440l\u0435.com/', 'xn--l-7sbq6ba.com'],
+      // A Greek alpha.
+      ['https://\u03b1pple.com/', 'xn--pple-zld.com'],
+      // Latin, then a Cyrillic top-level domain that looks Latin: the whole name is read.
+      ['https://apple.\u0441\u043em/', 'apple.xn--m-0tbi'],
+      // Cyrillic and Latin in two labels.
+      ['https://\u043f\u0440\u0438\u043c\u0435\u0440.com/', 'xn--e1afmkfd.com'],
+      // Hangul and katakana do not go together.
+      ['https://\ud55c\u30c6.kr/', 'xn--ddk6960c.kr'],
+      // A fraction slash that imitates a slash: neither a letter nor a digit.
+      ['https://exemple.com\u2044faux.fr/', 'exemple.xn--comfaux-3d7c.fr'],
+      // A script the server does not know (Cherokee, some of whose letters look Latin).
+      ['https://\u13a0\u13c2\u13b3.example/', 'xn--58d2b3b.example'],
+      // Latin letters that are not an ASCII letter with accents: script g, alpha, dotless i,
+      // dental click, beta. They look like ASCII letters while staying in Latin.
+      ['https://\u0261oogle.com/', 'xn--oogle-qmc.com'],
+      ['https://\u0251pple.com/', 'xn--pple-p5b.com'],
+      ['https://\u0131.com/', 'xn--cfa.com'],
+      ['https://\u01c0.com/', 'xn--fja.com'],
+      ['https://\ua7b5.com/', 'xn--968a.com'],
+    ])('%s gives %s', (url, site) => {
+      expect(readableSite(url)).toBe(site);
+    });
+
+    it('drops the leading www. of a name in punycode too', () => {
+      expect(readableSite('https://www.\u0430pple.com/')).toBe('xn--pple-43d.com');
+    });
+
+    it.each([
+      ['https://caf\u00e9.fr/', 'caf\u00e9.fr'],
+      // An ASCII letter with accents, or a letter of a European language: sharp s, o with a stroke, l with a stroke.
+      ['https://stra\u00dfe.de/', 'stra\u00dfe.de'],
+      ['https://sm\u00f8rrebr\u00f8d.dk/', 'sm\u00f8rrebr\u00f8d.dk'],
+      ['https://\u0142\u00f3d\u017a.pl/', '\u0142\u00f3d\u017a.pl'],
+      // Fully Cyrillic, top-level domain included.
+      [
+        'https://\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444/',
+        '\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444',
+      ],
+      // Japanese: kanji, hiragana, katakana and Latin go together.
+      ['https://\u4f8b\u3048.jp/', '\u4f8b\u3048.jp'],
+      ['https://\u30c6\u30b9\u30c8\u30fc.example/', '\u30c6\u30b9\u30c8\u30fc.example'],
+      // Korean (hangul and Latin) and Chinese (Han and Latin).
+      ['https://\ud55c\uad6d\uc5b4.kr/', '\ud55c\uad6d\uc5b4.kr'],
+      ['https://\u4e2d\u6587.com/', '\u4e2d\u6587.com'],
+    ])('%s stays in Unicode: one script, or a mix allowed', (url, site) => {
+      expect(readableSite(url)).toBe(site);
+    });
+  });
 });

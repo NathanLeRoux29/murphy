@@ -1,4 +1,4 @@
-import { MAX_MESSAGE_LENGTH, type Message } from '@murphy/shared';
+import { MAX_MESSAGE_LENGTH, type Message, type StreamEvent } from '@murphy/shared';
 import { waitFor } from '@testing-library/react-native';
 
 import { createApiClient, type Settings } from '../../src/api/client';
@@ -6,6 +6,7 @@ import type { StreamDeps } from '../../src/api/stream';
 import {
   createMessageStore,
   DELTA_FLUSH_MS,
+  SOURCES_FLUSH_MS,
   type MessageStore,
   type MessageStoreDeps,
 } from '../../src/state/messages';
@@ -23,6 +24,8 @@ import {
   json,
   message,
   serve,
+  source,
+  sourcesEvent,
   start,
   type FakeStream,
   type Handler,
@@ -2233,5 +2236,291 @@ describe('remise à zéro (conversation supprimée)', () => {
     expect(harness.store.getState().send('Encore là ?')).toBe(false);
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
     expect(harness.store.getState().send('Bonjour')).toBe(true);
+  });
+});
+
+describe('sources citées', () => {
+  const recettes = source(1, 'recettes.exemple.test', 'Recette des crêpes');
+  const blog = source(2, 'blog.exemple.test', 'Un blog de cuisine');
+  const ville = source(3, 'villefictive.exemple.test', 'Les crêpes de Villefictive');
+
+  /** The sources the last message shows, `undefined` when it has none. */
+  function lastSources(harness: Harness) {
+    return harness.store.getState().messages[keyOfLast(harness.store)]?.sources;
+  }
+
+  function lastHasNoSources(harness: Harness): void {
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+      'sources',
+    );
+  }
+
+  async function push(stream: FakeStream, ...events: StreamEvent[]): Promise<void> {
+    stream.push(...events);
+    await tick();
+  }
+
+  it('relit une conversation : le texte et les sources enregistrés, tels quels', async () => {
+    // Enregistrés déjà renumérotés par le serveur : l'appli ne les renumérote pas.
+    const saved = { ...message('assistant', 'Pâte [1], beurre salé [2].'), sources: [ville, blog] };
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'Des crêpes ?'), saved] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    expect(harness.store.getState().messages[saved.id]).toMatchObject({
+      content: 'Pâte [1], beurre salé [2].',
+      sources: [ville, blog],
+    });
+  });
+
+  it('une réponse enregistrée sans source n’en porte aucune', async () => {
+    const harness = setup();
+
+    await openConversation(harness);
+
+    lastHasNoSources(harness);
+  });
+
+  it('pendant la réponse : ne garde que les sources citées, renumérotées dans l’ordre du texte', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(
+      stream,
+      start,
+      sourcesEvent(recettes, blog, ville),
+      delta('À Villefictive [3], '),
+      delta('la pâte repose [1].'),
+    );
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)).toEqual([
+      'assistant',
+      'À Villefictive [1], la pâte repose [2].',
+      'streaming',
+    ]);
+    expect(lastSources(harness)).toEqual([
+      { ...ville, number: 1 },
+      { ...recettes, number: 2 },
+    ]);
+  });
+
+  it('sans événement « sources » : le texte arrive tel quel, sans source', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, delta('Un tableau [1] sans source.'));
+    harness.timers.advance(DELTA_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)?.[1]).toBe('Un tableau [1] sans source.');
+    lastHasNoSources(harness);
+  });
+
+  it('des sources reçues mais aucune citée : pas de source affichée', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, sourcesEvent(recettes), delta('Rien de cité.'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)?.[1]).toBe('Rien de cité.');
+    lastHasNoSources(harness);
+  });
+
+  it('une liste qui grandit après le texte : la citation trouve sa source', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, sourcesEvent(recettes), delta('Voir [2].'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+    // Le `[2]` sans source est neutralisé : il reste du texte.
+    expect(shown(harness.store).at(-1)?.[1]).toBe('Voir \\[2].');
+    lastHasNoSources(harness);
+
+    await push(stream, sourcesEvent(recettes, blog));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)?.[1]).toBe('Voir [1].');
+    expect(lastSources(harness)).toEqual([{ ...blog, number: 1 }]);
+  });
+
+  it('renumérote au plus une fois par intervalle, pas à chaque regroupement des deltas', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, sourcesEvent(recettes));
+    const lastText = () => shown(harness.store).at(-1)?.[1] ?? '';
+    const changes: number[] = [];
+    let previous = lastText();
+
+    // Pendant une seconde, un delta toutes les 20 ms ; l'horloge avance de 10 ms en 10 ms.
+    for (let time = 0; time < 1000; time += 10) {
+      if (time % 20 === 0) await push(stream, delta(`[1] ${String(time)}; `));
+      harness.timers.advance(10);
+      const text = lastText();
+      if (text !== previous) changes.push(time + 10);
+      previous = text;
+    }
+
+    // Quelques fois par seconde au plus.
+    expect(SOURCES_FLUSH_MS).toBeGreaterThanOrEqual(200);
+    expect(changes.length).toBeGreaterThan(1);
+    expect(changes.length).toBeLessThanOrEqual(Math.ceil(1000 / SOURCES_FLUSH_MS));
+    const gaps = changes.slice(1).map((time, index) => time - (changes[index] ?? 0));
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(SOURCES_FLUSH_MS);
+  });
+
+  it('à « done » : le texte complet est renuméroté tout de suite, sans attendre l’intervalle', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, sourcesEvent(recettes, blog), delta('Voir [2]'));
+    await push(stream, delta(' et [1].'), done);
+
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Voir [1] et [2].', 'complete']);
+    expect(lastSources(harness)).toEqual([
+      { ...blog, number: 1 },
+      { ...recettes, number: 2 },
+    ]);
+  });
+
+  it('ne recrée pas le message quand ni le texte ni les sources ne changent', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, sourcesEvent(recettes), delta('Voir [1].'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+    const before = harness.store.getState().messages[keyOfLast(harness.store)];
+
+    // La liste grandit, mais le texte ne cite toujours que la première source.
+    await push(stream, sourcesEvent(recettes, blog));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).toBe(before);
+  });
+
+  it('garde le même tableau de sources quand seul le texte change : la pastille ne se rend pas à nouveau', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, sourcesEvent(recettes), delta('Voir [1]'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+    const before = lastSources(harness);
+
+    await push(stream, delta(', encore.'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)?.[1]).toBe('Voir [1], encore.');
+    expect(lastSources(harness)).toBe(before);
+  });
+
+  it.each([
+    [
+      'une erreur du flux',
+      (stream: FakeStream) => {
+        stream.push({
+          type: 'error',
+          code: 'llm_error',
+          message: 'Murphy a rencontré un problème. Réessaie.',
+        });
+      },
+    ],
+    [
+      'un arrêt',
+      (_stream: FakeStream, harness: Harness) => {
+        harness.store.getState().stop();
+      },
+    ],
+  ] as const)(
+    '%s pendant l’intervalle : le texte final est renuméroté, avec ses sources',
+    async (_name, end) => {
+      const harness = setup();
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+      await push(stream, start, sourcesEvent(recettes, blog), delta('Voir [2]'));
+      // Un regroupement de 250 ms est en cours : rien n'est encore affiché.
+      expect(shown(harness.store).at(-1)?.[1]).toBe('');
+
+      end(stream, harness);
+      await tick();
+
+      expect(harness.store.getState().replying).toBe(false);
+      expect(shown(harness.store).at(-1)?.[1]).toBe('Voir [1]');
+      expect(lastSources(harness)).toEqual([{ ...blog, number: 1 }]);
+    },
+  );
+
+  it('une reprise garde les anciennes sources jusqu’au premier texte, puis prend les nouvelles', async () => {
+    const old = {
+      ...message('assistant', 'Ancien [1].', 'interrupted'),
+      sources: [{ ...ville, number: 1 }],
+    };
+    const harness = setupRetry(laterReads([message('user', 'Des crêpes ?'), old]));
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+
+    await push(stream, start, sourcesEvent(recettes));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien [1].', 'retrying']);
+    expect(lastSources(harness)).toEqual([{ ...ville, number: 1 }]);
+
+    await push(stream, delta('Nouveau [1].'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Nouveau [1].', 'streaming']);
+    expect(lastSources(harness)).toEqual([recettes]);
+  });
+
+  it('une reprise sans source efface les anciennes', async () => {
+    const old = {
+      ...message('assistant', 'Ancien [1].', 'interrupted'),
+      sources: [{ ...ville, number: 1 }],
+    };
+    const harness = setupRetry(laterReads([message('user', 'Des crêpes ?'), old]));
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+
+    await push(stream, start, delta('Nouveau, sans source.'));
+    harness.timers.advance(DELTA_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)).toEqual([
+      'assistant',
+      'Nouveau, sans source.',
+      'streaming',
+    ]);
+    lastHasNoSources(harness);
+  });
+
+  it('la relecture après une coupure montre les sources enregistrées par le serveur', async () => {
+    const reads = laterReads();
+    const harness = setup(reads.handler);
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, sourcesEvent(recettes, blog), delta('Voir [2]'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    stream.close();
+    await waitFor(() => {
+      expect(reads.reads()).toBe(2);
+    });
+    const saved = {
+      ...message('assistant', 'Voir [1]', 'interrupted'),
+      sources: [{ ...blog, number: 1 }],
+    };
+    reads.answer(json({ messages: [...history, message('user', 'Et des gaufres ?'), saved] }));
+    await tick();
+
+    expect(harness.store.getState().messages[saved.id]).toMatchObject({
+      content: 'Voir [1]',
+      sources: [{ ...blog, number: 1 }],
+    });
   });
 });

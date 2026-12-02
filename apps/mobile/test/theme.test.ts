@@ -9,6 +9,7 @@ import {
   MIN_TOUCH,
   navigationTheme,
   radii,
+  sourceColors,
   spacing,
 } from '../src/theme';
 
@@ -54,6 +55,7 @@ describe('couleurs du thème (spec §3.2)', () => {
       textStrong: '#FFFFFF',
       textSecondary: '#A1A1A1',
       accent: '#A78BFA',
+      accentDim: '#2A2140',
       danger: '#F87171',
       success: '#86EFAC',
       successBackground: '#052E16',
@@ -79,6 +81,12 @@ describe('couleurs du thème (spec §3.2)', () => {
 
   it('le texte du bouton principal atteint 4.5:1 sur le bouton', () => {
     expect(contrastRatio(colors.onPrimaryButton, colors.primaryButton)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('l’accent, le texte et le texte secondaire atteignent 4.5:1 sur le fond violet sombre', () => {
+    for (const text of [colors.accent, colors.text, colors.textSecondary]) {
+      expect(contrastRatio(text, colors.accentDim)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('l’accent atteint 3:1 sur le fond et sur la surface', () => {
@@ -108,6 +116,20 @@ describe('couleurs de la mascotte (spec §3.1)', () => {
   it('le « z » du dodo se voit sur le fond et sur la surface (3:1)', () => {
     expect(contrastRatio(mascotColors.sleep, colors.background)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(mascotColors.sleep, colors.surface)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('couleurs des sources (maquette C de l’étape 3)', () => {
+  it('donne aux initiales des sites un disque violet, vert ou jaune, et une lettre noire', () => {
+    expect(sourceColors).toEqual({
+      discs: ['#A78BFA', '#86EFAC', '#FCD34D'],
+      letter: '#000000',
+    });
+    expect(sourceColors.discs[0]).toBe(colors.accent);
+  });
+
+  it.each(['#A78BFA', '#86EFAC', '#FCD34D'])('la lettre atteint 4.5:1 sur le disque %s', (disc) => {
+    expect(contrastRatio(sourceColors.letter, disc)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -186,6 +208,8 @@ describe('jetons figés', () => {
   it.each([
     ['colors', colors],
     ['mascotColors', mascotColors],
+    ['sourceColors', sourceColors],
+    ['sourceColors.discs', sourceColors.discs],
     ['radii', radii],
     ['spacing', spacing],
     ['fontFamily', fontFamily],

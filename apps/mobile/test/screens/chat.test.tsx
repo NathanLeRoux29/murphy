@@ -26,6 +26,8 @@ import {
   json,
   message,
   serve,
+  source,
+  sourcesEvent,
   start,
   type FakeStream,
   type Request,
@@ -437,6 +439,31 @@ describe('envoi', () => {
         ?.title,
     ).toBe('Gaufres');
     expect(countRequests(server, 'GET', '/conversations')).toBe(lists);
+  });
+
+  it('une réponse qui cite une source : la pastille ne montre que la source citée, renumérotée', async () => {
+    const server = startServer();
+    await openChat(OTHER_CONVERSATION_ID);
+    await waitFor(() => {
+      expect(within(header()).getByText('Nouvelle discussion')).toBeOnTheScreen();
+    });
+
+    const stream = await send(server, 'Cherche une recette de crêpes');
+    stream.push(
+      start,
+      sourcesEvent(
+        source(1, 'recettes.exemple.test', 'Recette fictive des crêpes'),
+        source(2, 'villefictive.exemple.test', 'Les crêpes de Villefictive'),
+      ),
+      delta('À Villefictive, on la mange au beurre salé [2].'),
+      done,
+    );
+    stream.close();
+
+    expect(await screen.findByText(/au beurre salé \[1\]/)).toBeOnTheScreen();
+    await fireEvent.press(await screen.findByRole('button', { name: '1 source' }));
+    expect(screen.getByText('Les crêpes de Villefictive')).toBeOnTheScreen();
+    expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();
   });
 
   it('Murphy réfléchit de l’envoi au premier delta, puis il est content', async () => {

@@ -3,8 +3,16 @@ import { connect } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
-import { E2E_ACCESS_TOKEN, E2E_REPLY, e2eTitle, startE2eServer } from './e2eServer.js';
-import { closedPortUrl, startFakeLlm, type FakeLlm } from './fakeLlm.js';
+import {
+  E2E_ACCESS_TOKEN,
+  E2E_REPLY,
+  E2E_SEARCH_REPLY,
+  E2E_SEARCH_TRIGGER,
+  e2eTitle,
+  startE2eServer,
+} from './e2eServer.js';
+import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
+import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
 import { FAKE_WEATHER_REPORT } from './fakeWeather.js';
 import { readSse } from './helpers.js';
 
@@ -60,6 +68,43 @@ function call(url: string, init: { method?: string; body?: unknown } = {}) {
   });
 }
 
+/** A `startFake` that starts the fake model as the e2e server does, and keeps it in `fakes`. */
+function capturing(fakes: FakeLlm[]) {
+  return async (options: FakeLlmOptions): Promise<FakeLlm> => {
+    const fake = await startFakeLlm(options);
+    fakes.push(fake);
+    return fake;
+  };
+}
+
+/** Starts the e2e server and keeps its fake model, to queue answers and read its requests. */
+async function startWithFake(): Promise<{ fake: FakeLlm; url: string }> {
+  const fakes: FakeLlm[] = [];
+  server = await startE2eServer({ port: 0, loggerStream: silent, startFake: capturing(fakes) });
+  const [fake] = fakes;
+  if (fake === undefined) throw new Error('the fake model should have started');
+  return { fake, url: `http://127.0.0.1:${String(server.port)}` };
+}
+
+/** Creates a conversation, sends `content` in it and reads the whole reply. */
+async function sendInNewConversation(url: string, content: string) {
+  const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
+  const { id } = (await created.json()) as { id: string };
+  const events = await readSse(
+    await call(`${url}/conversations/${id}/messages`, { method: 'POST', body: { content } }),
+  );
+  const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+  return { id, events, text };
+}
+
+/** What the fake model got back from the tool it called, in its request after the call. */
+function toolResult(fake: FakeLlm): unknown {
+  const followUp = fake.requests.filter((request) => request.stream)[1]?.body as {
+    messages: { role: string; content: unknown }[];
+  };
+  return followUp.messages.find((message) => message.role === 'tool')?.content;
+}
+
 describe('e2eTitle', () => {
   it('takes the first three words of the last user message, spaces trimmed', () => {
     const body = {
@@ -108,66 +153,83 @@ describe('startE2eServer', () => {
   });
 
   it('answers the weather from a fake service, never from Open-Meteo', async () => {
-    const fakes: FakeLlm[] = [];
-    server = await startE2eServer({
-      port: 0,
-      loggerStream: silent,
-      startFake: async (options) => {
-        const fake = await startFakeLlm(options);
-        fakes.push(fake);
-        return fake;
-      },
-    });
-    const [fake] = fakes;
-    if (fake === undefined) throw new Error('the fake model should have started');
+    const { fake, url } = await startWithFake();
     fake.enqueueStream({
       kind: 'toolCalls',
       calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }],
     });
-    const url = `http://127.0.0.1:${String(server.port)}`;
-    const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
-    const { id } = (await created.json()) as { id: string };
 
-    const reply = await call(`${url}/conversations/${id}/messages`, {
-      method: 'POST',
-      body: { content: 'Quel temps fait-il ?' },
-    });
-    const events = await readSse(reply);
-    const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+    const { text } = await sendInNewConversation(url, 'Quel temps fait-il ?');
+
     expect(text).toBe(E2E_REPLY);
-    const followUp = fake.requests.filter((request) => request.stream)[1]?.body as {
-      messages: { role: string; content: unknown }[];
-    };
-    const result = followUp.messages.find((message) => message.role === 'tool');
-    expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
+    expect(toolResult(fake)).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
   });
 
-  it('offers no web search: no service is injected, and SEARXNG_URL is never read from the environment', async () => {
-    vi.stubEnv('SEARXNG_URL', 'http://127.0.0.1:9');
-    const fakes: FakeLlm[] = [];
-    server = await startE2eServer({
-      port: 0,
-      loggerStream: silent,
-      startFake: async (options) => {
-        const fake = await startFakeLlm(options);
-        fakes.push(fake);
-        return fake;
-      },
-    });
-    const url = `http://127.0.0.1:${String(server.port)}`;
-    const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
-    const { id } = (await created.json()) as { id: string };
-    await readSse(
-      await call(`${url}/conversations/${id}/messages`, {
-        method: 'POST',
-        body: { content: 'Cherche des crêpes' },
-      }),
-    );
+  it('offers the model the web search and the page reading tools', async () => {
+    const { fake, url } = await startWithFake();
 
-    const first = fakes[0]?.requests.find((request) => request.stream)?.body as {
+    await sendInNewConversation(url, 'Cherche des crêpes');
+
+    const first = fake.requests.find((request) => request.stream)?.body as {
       tools: { function: { name: string } }[];
     };
-    expect(first.tools.map((tool) => tool.function.name)).toEqual(['datetime', 'weather']);
+    expect(first.tools.map((tool) => tool.function.name)).toEqual([
+      'datetime',
+      'weather',
+      'web_search',
+      'read_page',
+    ]);
+  });
+
+  it('a message asking for a web search: the fake model searches, then cites the first result', async () => {
+    // Even with a SearXNG configured in the environment, the fake one answers.
+    vi.stubEnv('SEARXNG_URL', 'http://127.0.0.1:9');
+    const { fake, url } = await startWithFake();
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_SEARCH_TRIGGER.toUpperCase()} une recette de crêpes`,
+    );
+
+    // The search ran on the fake SearXNG: its two results are the sources, in its order.
+    const [first, second] = FAKE_SEARCH_RESULTS;
+    expect(events).toContainEqual({
+      type: 'sources',
+      sources: [
+        { number: 1, url: first?.url, title: first?.title, site: 'recettes.exemple.test' },
+        { number: 2, url: second?.url, title: second?.title, site: 'villefictive.exemple.test' },
+      ],
+    });
+    expect(text).toBe(E2E_SEARCH_REPLY);
+    expect(text).toContain('[1]');
+    expect(text).not.toContain('[2]');
+    // The model got the search results, the first page read in full by the fake reader.
+    expect(JSON.stringify(toolResult(fake))).toContain(
+      `Texte fictif de la page ${first?.url ?? ''}.`,
+    );
+
+    // Saved with the cited source only.
+    const messages = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+      messages: { role: string; content: string; sources?: unknown }[];
+    };
+    const saved = messages.messages.at(-1);
+    expect(saved).toMatchObject({ role: 'assistant', content: E2E_SEARCH_REPLY });
+    expect(saved?.sources).toEqual([
+      { number: 1, url: first?.url, title: first?.title, site: 'recettes.exemple.test' },
+    ]);
+  });
+
+  it("after another tool's result, the fake model gives the usual reply", async () => {
+    const { fake, url } = await startWithFake();
+    fake.enqueueStream({ kind: 'toolCalls', calls: [{ name: 'datetime', arguments: '{}' }] });
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Quelle heure ? ${E2E_SEARCH_TRIGGER}`,
+    );
+
+    expect(text).toBe(E2E_REPLY);
+    expect(events.some((event) => event.type === 'sources')).toBe(false);
   });
 
   it.skipIf(externalAddress === undefined)(
@@ -188,11 +250,7 @@ describe('startE2eServer', () => {
         port: running.port,
         host: '127.0.0.1',
         loggerStream: silent,
-        startFake: async (options) => {
-          const fake = await startFakeLlm(options);
-          fakes.push(fake);
-          return fake;
-        },
+        startFake: capturing(fakes),
       }),
     ).rejects.toMatchObject({ code: 'EADDRINUSE' });
     expect(e2eTempFolders()).toEqual(folders);
