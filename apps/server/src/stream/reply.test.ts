@@ -6,11 +6,15 @@ import {
   type StreamEvent,
 } from '@murphy/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { fakePageReader } from '../../test/fakePageReader.js';
+import { fakeSearxng } from '../../test/fakeSearxng.js';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
+import { WEB_SEARCH_INSTRUCTIONS } from '../llm/chatInstructions.js';
 import { createDateTimeTool } from '../tools/date.js';
 import { ReplySources } from '../tools/sources.js';
+import { createWebSearchTool } from '../tools/webSearch.js';
 import { fallbackTitle } from '../llm/title.js';
 import {
   ActiveReplies,
@@ -583,6 +587,26 @@ describe('streamAssistantReply', () => {
   it('sends the default personality when nothing is stored', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(DEFAULT_PERSONALITY);
+  });
+
+  it('adds the web search rules after the personality when web_search is offered', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const web = { search: fakeSearxng().service, reader: fakePageReader().reader };
+    const t = await setup(llm, { tools: [createDateTimeTool(), createWebSearchTool(web)] });
+    t.db.settings.put('personality', 'Tu es direct et efficace.');
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(
+      `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+    );
+  });
+
+  it('leaves the web search rules out when web_search is not offered', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm, { tools: [createDateTimeTool()] });
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(DEFAULT_PERSONALITY);

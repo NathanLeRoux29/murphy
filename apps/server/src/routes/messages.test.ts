@@ -33,6 +33,7 @@ import Fastify from 'fastify';
 import { registerCore } from '../core.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
+import { WEB_SEARCH_INSTRUCTIONS } from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
 import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { messageRoutes } from './messages.js';
@@ -964,6 +965,44 @@ describe("Murphy's tools", () => {
     );
     const [, answer] = server.db.messages.list(id);
     expect(answer).toMatchObject({ content: 'Il faut du lait [1].', status: 'complete' });
+  });
+
+  it('sends the web search rules after the personality, once in every round, when web is on', async () => {
+    const server = await startTestServer({
+      web: { search: fakeSearxng().service, reader: fakePageReader().reader },
+    });
+    expect((await putPersonality(server, 'Tu es direct et efficace.')).status).toBe(200);
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'web_search', arguments: '{"query":"crêpes"}' }] },
+      { kind: 'stream', chunks: ['Il faut du lait [1].'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    expectCompleted(await readSse(await send(server, id, 'Comment faire des crêpes ?')));
+
+    const expected = {
+      role: 'system',
+      content: `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+    };
+    for (const n of [0, 1]) {
+      const { messages } = streamedBody(server, n);
+      expect(messages[0]).toEqual(expected);
+      expect(messages.filter((message) => message.role === 'system')).toHaveLength(1);
+    }
+  });
+
+  it('sends the personality alone when web search is off', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const { id } = server.db.conversations.create();
+
+    expectCompleted(await readSse(await send(server, id, QUESTION)));
+
+    const { messages, tools } = streamedBody(server, 0);
+    expect(tools?.map((tool) => tool.function.name)).not.toContain('web_search');
+    expect(messages.filter((message) => message.role === 'system')).toEqual([
+      { role: 'system', content: DEFAULT_PERSONALITY },
+    ]);
   });
 
   it('numbers the sources for the whole reply, and from 1 again in the next reply', async () => {
