@@ -1,5 +1,7 @@
 version: 2
 updates:
+  # Les PR Dependabot visent la branche par défaut (dev), comme les autres PR (voir CONTRIBUTING.md).
+  # Pas de target-branch : avec cette clé, les mises à jour de sécurité ignoreraient ignore, groups, labels…
   - package-ecosystem: npm
     directory: /
     schedule:

@@ -3,7 +3,7 @@ name: Security
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
   schedule:
     - cron: '0 6 * * 1'
@@ -52,6 +52,22 @@ jobs:
           persist-credentials: false
       # Si une CVE bloque toutes les PR sans correctif disponible : ajouter un fichier
       # osv-scanner.toml à la racine avec un bloc [[IgnoredVulns]] (id, effectiveUntil, reason).
+      - uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --recursive
+            ./
+
+  # Le schedule ne tourne que sur la branche par défaut (dev). main (image Docker publiée,
+  # appli du téléphone) peut garder une dépendance déjà corrigée sur dev : on la rescanne aussi.
+  osv-scanner-main:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
       - uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-

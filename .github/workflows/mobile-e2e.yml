@@ -3,7 +3,7 @@ name: Mobile E2E
 # Parcours Maestro de l'appli (apps/mobile/e2e) sur un émulateur Android, contre le vrai serveur
 # branché sur le faux modèle (`pnpm --filter @murphy/server e2e:serve`). Le vrai modèle n'est
 # jamais appelé : aucun secret n'est utilisé.
-# Ce workflow ne fait pas partie des contrôles obligatoires de main.
+# Ce workflow ne fait pas partie des contrôles obligatoires de dev et main.
 
 on:
   pull_request:

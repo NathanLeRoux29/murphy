@@ -1,0 +1,27 @@
+name: PR vers main
+
+# main ne reçoit que des PR dev → main (voir CONTRIBUTING.md). Le job `source-branch` est un
+# contrôle obligatoire de main seulement. `edited` relance le contrôle quand la branche cible
+# d'une PR déjà ouverte est changée vers main.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  source-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: La PR part de la branche dev de ce dépôt
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != "dev" ] || [ "$HEAD_REPO" != "$THIS_REPO" ]; then
+            echo "::error::Une PR vers main doit partir de la branche dev de ce dépôt."
+            exit 1
+          fi
