@@ -6,6 +6,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
+import { defaultServerUrl } from '../settings/defaultServerUrl';
 import { useSettingsStore } from '../settings/store';
 import { validateSettings } from '../settings/validation';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -28,7 +29,8 @@ export default function SettingsScreen() {
   const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
   const save = useSettingsStore((state) => state.save);
-  const [serverUrl, setServerUrl] = useState(saved?.serverUrl ?? '');
+  // Until complete settings are saved, the address written into the app at build time is offered.
+  const [serverUrl, setServerUrl] = useState(() => saved?.serverUrl ?? defaultServerUrl());
   const [editingCode, setEditingCode] = useState(false);
   const [code, setCode] = useState('');
   const [testResult, setTestResult] = useState<Result>(() => initialResult(error));

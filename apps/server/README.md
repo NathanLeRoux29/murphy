@@ -14,6 +14,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Événements du flux (SSE)](#événements-du-flux-sse)
 - [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl)
 - [Docker](#docker)
+- [Recherche web avec SearXNG](#recherche-web-avec-searxng)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -24,7 +25,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 
 - **Node.js 24**, installé avec [nvm](https://github.com/nvm-sh/nvm). À la racine du dépôt, `nvm use` lit la version dans `.nvmrc`.
 - **pnpm**, fourni par corepack, qui est livré avec Node : `corepack enable` une fois, puis `pnpm install` à la racine du dépôt.
-- **Docker** est facultatif. Il ne sert que pour lancer le serveur dans un conteneur (voir [Docker](#docker)).
+- **Docker** est facultatif. Il sert à lancer le serveur dans un conteneur et à héberger SearXNG pour la recherche web (voir [Docker](#docker) et [Recherche web avec SearXNG](#recherche-web-avec-searxng)).
 
 ```bash
 nvm use
@@ -56,6 +57,7 @@ Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est
 | `LOG_LEVEL`             | Niveau des journaux                                                                                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                       | `info`                                    |
 | `WEATHER_GEOCODING_URL` | Adresse de l'API de recherche des villes du service météo (Open-Meteo, public, sans clé ni compte) | URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres                                                                                                                            | `https://geocoding-api.open-meteo.com/v1` |
 | `WEATHER_FORECAST_URL`  | Adresse de l'API de prévisions du service météo (Open-Meteo)                                       | Mêmes règles que `WEATHER_GEOCODING_URL`                                                                                                                                                             | `https://api.open-meteo.com/v1`           |
+| `SEARXNG_URL`           | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                       | Facultative. Adresse de base, sans `/search`. Mêmes règles que `WEATHER_GEOCODING_URL`. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)).          | aucune                                    |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
@@ -682,6 +684,152 @@ Compose nomme le conteneur `<dossier>-murphy-1` et le volume `<dossier>_murphy-d
 
 Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les conversations restent dans le volume.
 
+## Recherche web avec SearXNG
+
+Murphy cherche sur Internet avec [SearXNG](https://docs.searxng.org), un métamoteur libre qui tourne sur le PC dans Docker. SearXNG interroge **Yahoo et Yandex** et fusionne leurs résultats ; Google n'est pas utilisé (captchas). Le serveur Murphy le joint à l'adresse `SEARXNG_URL`. Sans cette variable, Murphy ne cherche pas sur Internet.
+
+Les outils de recherche de Murphy arrivent avec les prochaines évolutions de l'étape 3 : tant qu'ils ne sont pas là, régler `SEARXNG_URL` ne change encore rien.
+
+Il faut **Docker 28 ou plus** (`docker version`, ligne `Version` sous `Server`) : les versions plus anciennes laissaient une machine du réseau local joindre un conteneur même sans port publié.
+
+Confidentialité : les moteurs reçoivent la recherche (quelques mots écrits par Murphy à partir de la conversation), depuis la connexion du PC. La conversation elle-même, le code d'accès et la clé du modèle ne leur sont jamais envoyés.
+
+### Les réglages : `searxng/settings.yml`
+
+Le fichier [`searxng/settings.yml`](searxng/settings.yml) est suivi par Git. Il :
+
+- ne garde que Yahoo et Yandex, et les active (SearXNG les livre désactivés) ;
+- ajoute la sortie `json` (sans elle, `format=json` répond `403`) ;
+- coupe le limiteur anti-robots et le proxy d'images : l'usage est privé, et rien d'autre n'est à installer (pas de Valkey) ;
+- règle la langue sur le français et coupe le filtre « recherche sûre ».
+
+Il ne contient **aucune clé secrète** : SearXNG la lit dans la variable `SEARXNG_SECRET`. Quand `settings.yml` est monté, l'image n'en génère pas : la variable est obligatoire.
+
+Le fichier est monté **en lecture seule** dans le conteneur, et doit être lisible par l'utilisateur du conteneur : laisse-le lisible par tous (`chmod 644`, le cas normal après un `git clone`). Il est monté avec `--mount` plutôt que `-v` : si le fichier manque (commande lancée depuis un autre dossier, autre branche), Docker refuse de démarrer au lieu de créer un dossier vide à sa place. Après une modification, relance le conteneur (`docker restart searxng`).
+
+### Image épinglée
+
+On utilise une version précise de l'image officielle, avec son empreinte (l'identifiant exact de l'image) : un `docker pull` ne change jamais l'image en douce.
+
+```text
+searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
+```
+
+Pour changer de version, choisis une étiquette récente sur [Docker Hub](https://hub.docker.com/r/searxng/searxng/tags), remplace l'étiquette et l'empreinte dans ce guide, puis refais la [vérification](#vérifier-searxng) avant de garder la nouvelle version. Avant de relancer, supprime l'ancien conteneur avec ses volumes anonymes : `docker stop searxng && docker rm -v searxng` ; avec compose, `docker compose up -d --renew-anon-volumes searxng` suffit.
+
+### Préparer la clé secrète
+
+Écris la clé dans un fichier dédié, **hors du dépôt**, lisible par toi seul. `umask 077` donne directement les droits `600` au fichier créé :
+
+```bash
+mkdir -p ~/murphy
+(umask 077 && s=$(openssl rand -hex 32) && [ -n "$s" ] && echo "SEARXNG_SECRET=$s" > ~/murphy/searxng.env)
+```
+
+### Cas 1 : serveur Murphy lancé directement sur le PC
+
+SearXNG est publié sur `127.0.0.1` **seulement** : le serveur Murphy, qui tourne sur la même machine, le joint, mais ni le Wi-Fi ni Internet. Lance la commande depuis la **racine du dépôt**. `--cap-drop ALL` et `no-new-privileges` retirent au conteneur les droits dont SearXNG n'a pas besoin :
+
+```bash
+docker run -d --name searxng \
+  --restart unless-stopped \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  --env-file ~/murphy/searxng.env \
+  -p 127.0.0.1:8080:8080 \
+  --mount type=bind,source="$PWD/apps/server/searxng/settings.yml",target=/etc/searxng/settings.yml,readonly \
+  searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
+```
+
+Puis, dans `apps/server/.env` :
+
+```text
+SEARXNG_URL=http://127.0.0.1:8080
+```
+
+### Cas 2 : serveur Murphy dans Docker
+
+Les deux conteneurs partagent un réseau Docker, et SearXNG n'a **aucun port publié** : seul un conteneur du même réseau peut le joindre, par son nom `searxng`. Depuis la **racine du dépôt** :
+
+```bash
+docker network create murphy
+docker run -d --name searxng \
+  --restart unless-stopped \
+  --network murphy \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  --env-file ~/murphy/searxng.env \
+  --mount type=bind,source="$PWD/apps/server/searxng/settings.yml",target=/etc/searxng/settings.yml,readonly \
+  searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
+```
+
+Ajoute `SEARXNG_URL=http://searxng:8080` à `~/murphy/murphy.env`, puis lance le conteneur Murphy comme dans [Lancer le conteneur](#lancer-le-conteneur), avec en plus `--network murphy`. S'il tourne déjà, il faut le recréer pour qu'il relise `murphy.env` : `docker stop murphy && docker rm murphy` (les conversations restent dans le volume), puis la commande de lancement avec `--network murphy`.
+
+Avec `docker compose`, ajoute le service au `compose.yaml` de [l'exemple](#exemple-avec-docker-compose), et place `searxng.env` à côté de lui. Les services d'un même fichier partagent un réseau, et chacun joint les autres par le nom de leur service. Remplace `<dépôt>` par le chemin **complet** du dépôt sur le PC (par exemple `~/projets/murphy`), puisque `compose.yaml` est hors du dépôt :
+
+```yaml
+services:
+  murphy:
+    # … comme dans l'exemple, avec SEARXNG_URL=http://searxng:8080 dans murphy.env
+  searxng:
+    image: searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
+    restart: unless-stopped
+    env_file: ./searxng.env
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - type: bind
+        source: <dépôt>/apps/server/searxng/settings.yml
+        target: /etc/searxng/settings.yml
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+Le service `searxng` n'a pas de `ports:` : c'est voulu. Avec compose, les commandes de ce guide qui visent le conteneur `searxng` deviennent `docker compose restart searxng`, `docker compose exec searxng …` et `docker compose logs searxng`, lancées depuis le dossier de `compose.yaml`.
+
+### Ce qui protège SearXNG
+
+Dans son conteneur, SearXNG écoute sur **toutes** ses interfaces, port 8080. La protection vient **uniquement de la publication du port** : `127.0.0.1:8080:8080` (cas 1) ou aucun port (cas 2). `settings.yml` n'y change rien. N'écris **jamais** `-p 8080:8080` : SearXNG, sans limiteur, serait joignable depuis le Wi-Fi, et Docker contourne souvent le pare-feu de la machine (`ufw`).
+
+### Vérifier SearXNG
+
+Cas 1, depuis le PC :
+
+```bash
+curl -s http://127.0.0.1:8080/healthz
+curl -s 'http://127.0.0.1:8080/search?q=recette+far+breton&format=json&language=fr' | head -c 300
+```
+
+Cas 2, sans port publié, depuis le conteneur lui-même (l'image contient `wget`) :
+
+```bash
+docker exec searxng wget -qO- http://127.0.0.1:8080/healthz
+docker exec searxng wget -qO- 'http://127.0.0.1:8080/search?q=recette+far+breton&format=json&language=fr' | head -c 300
+```
+
+`/healthz` répond `OK`. La recherche répond un JSON dont la liste `results` n'est pas vide. Si `jq` est installé, il montre combien de résultats donne chaque moteur, et ceux qui ont échoué. Cas 1 :
+
+```bash
+curl -s 'http://127.0.0.1:8080/search?q=recette+far+breton&format=json&language=fr' \
+  | jq -c '{moteurs: ([.results[].engines[]] | group_by(.) | map({(.[0]): length}) | add), bloques: .unresponsive_engines}'
+```
+
+Cas 2 :
+
+```bash
+docker exec searxng wget -qO- 'http://127.0.0.1:8080/search?q=recette+far+breton&format=json&language=fr' \
+  | jq -c '{moteurs: ([.results[].engines[]] | group_by(.) | map({(.[0]): length}) | add), bloques: .unresponsive_engines}'
+```
+
+Exemple de réponse (un résultat trouvé par les deux moteurs compte pour chacun) :
+
+```text
+{"moteurs":{"yahoo":7,"yandex":10},"bloques":[]}
+```
+
+Si un moteur apparaît dans `bloques` (captcha, accès refusé), la recherche marche encore avec l'autre. Si les deux y sont, la recherche est indisponible : il faudra changer de moteur dans `settings.yml`.
+
+Dans `docker logs searxng`, l'avertissement `missing config file: /etc/searxng/limiter.toml` et, à chaque recherche, `X-Forwarded-For nor X-Real-IP header is set!` sont normaux : le limiteur est coupé.
+
 ## Données et sauvegarde
 
 Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
@@ -815,20 +963,20 @@ Quand le serveur ne peut pas démarrer, il affiche **une ligne en français** su
 
 Raisons possibles dans `Configuration invalide` :
 
-| Raison                                                  | Variable                                                        | Que faire                                                                                                  |
-| ------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `manquante`                                             | toute variable obligatoire                                      | Ajoute la variable.                                                                                        |
-| `ne doit pas être vide`                                 | toute variable obligatoire                                      | Donne-lui une valeur. (Une variable facultative vide prend sa valeur par défaut.)                          |
-| `doit être une URL http ou https`                       | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Écris une adresse complète, qui commence par `http://` ou `https://`.                                      |
-| `doit avoir un nom d'hôte`                              | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Vérifie qu'il n'y a pas de `/` en trop après `https://`.                                                   |
-| `ne doit pas contenir d'identifiants`                   | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Retire `utilisateur:motdepasse@` de l'adresse. Pour `LLM_BASE_URL`, la clé va dans `LLM_API_KEY`.          |
-| `ne doit pas contenir de paramètres`                    | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL` | Retire la partie `?…` ou `#…`.                                                                             |
-| `ne doit pas contenir d'espace`                         | `LLM_API_KEY`                                                   | Retire les espaces, souvent copiés par erreur au début ou à la fin.                                        |
-| `ne doit contenir que des caractères ASCII sans espace` | `ACCESS_TOKEN`                                                  | Retire espaces et accents, ou génère un code avec la commande de [Configuration](#choisir-un-code-daccès). |
-| `doit être remplacé par un vrai code`                   | `ACCESS_TOKEN`                                                  | Remplace la valeur d'exemple `remplace-moi`.                                                               |
-| `doit faire au moins 6 caractères`                      | `ACCESS_TOKEN`                                                  | Choisis un code d'au moins 6 caractères.                                                                   |
-| `doit être un entier entre … et …`                      | `PORT`, `LLM_IDLE_TIMEOUT_MS`                                   | Écris un nombre entier dans l'intervalle indiqué, sans unité.                                              |
-| `doit valoir l'une de ces valeurs : …`                  | `LOG_LEVEL`                                                     | Choisis l'une des valeurs listées.                                                                         |
+| Raison                                                  | Variable                                                                       | Que faire                                                                                                  |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `manquante`                                             | toute variable obligatoire                                                     | Ajoute la variable.                                                                                        |
+| `ne doit pas être vide`                                 | toute variable obligatoire                                                     | Donne-lui une valeur. (Une variable facultative vide prend sa valeur par défaut.)                          |
+| `doit être une URL http ou https`                       | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL`, `SEARXNG_URL` | Écris une adresse complète, qui commence par `http://` ou `https://`.                                      |
+| `doit avoir un nom d'hôte`                              | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL`, `SEARXNG_URL` | Vérifie qu'il n'y a pas de `/` en trop après `https://`.                                                   |
+| `ne doit pas contenir d'identifiants`                   | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL`, `SEARXNG_URL` | Retire `utilisateur:motdepasse@` de l'adresse. Pour `LLM_BASE_URL`, la clé va dans `LLM_API_KEY`.          |
+| `ne doit pas contenir de paramètres`                    | `LLM_BASE_URL`, `WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL`, `SEARXNG_URL` | Retire la partie `?…` ou `#…`.                                                                             |
+| `ne doit pas contenir d'espace`                         | `LLM_API_KEY`                                                                  | Retire les espaces, souvent copiés par erreur au début ou à la fin.                                        |
+| `ne doit contenir que des caractères ASCII sans espace` | `ACCESS_TOKEN`                                                                 | Retire espaces et accents, ou génère un code avec la commande de [Configuration](#choisir-un-code-daccès). |
+| `doit être remplacé par un vrai code`                   | `ACCESS_TOKEN`                                                                 | Remplace la valeur d'exemple `remplace-moi`.                                                               |
+| `doit faire au moins 6 caractères`                      | `ACCESS_TOKEN`                                                                 | Choisis un code d'au moins 6 caractères.                                                                   |
+| `doit être un entier entre … et …`                      | `PORT`, `LLM_IDLE_TIMEOUT_MS`                                                  | Écris un nombre entier dans l'intervalle indiqué, sans unité.                                              |
+| `doit valoir l'une de ces valeurs : …`                  | `LOG_LEVEL`                                                                    | Choisis l'une des valeurs listées.                                                                         |
 
 Autres situations :
 
