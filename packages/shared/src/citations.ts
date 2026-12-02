@@ -68,6 +68,9 @@ const BLOCK_MARKS = ' \t>*+-.)0123456789';
 /** A line break and the containers' marks after it. */
 const LINE_MARKS = /\n[ \t>]*/g;
 
+/** The containers' marks at the start of a line. */
+const LEADING_MARKS = /^[ \t>]*/;
+
 /** One of the containers' marks. */
 const CONTAINER_MARK = /^[ \t>]$/;
 
@@ -95,14 +98,16 @@ interface MarkedText {
 type Reading =
   /** A citation in rendered text. */
   | { kind: 'citation'; citation: MarkedCitation }
-  /** A link whose text holds citations: replaced by them, its address dropped. */
-  | {
-      kind: 'link';
-      raw: string;
-      first: MarkedCitation;
-      last: MarkedCitation;
-      citations: MarkedCitation[];
-    }
+  /**
+   * A link whose text holds citations: replaced by them, its address dropped; by what it shows
+   * if none has a source.
+   */
+  | { kind: 'link'; raw: string; first: MarkedCitation; citations: MarkedCitation[]; shown: string }
+  /**
+   * A link without citations that looks like one (`looksLikeCitation`), in the block starting
+   * on line `line`: replaced by what it shows, its address dropped.
+   */
+  | { kind: 'shown link'; raw: string; shown: string; line: number }
   /** A citation in the text of an image, which can never show as one: dropped. */
   | { kind: 'alt'; citation: MarkedCitation }
   /** A reference definition, starting on line `line` of the text: dropped. */
@@ -230,17 +235,23 @@ function* readBlocks(tokens: Token[], line: number, marked: MarkedText): Generat
     } else if (token.type === 'list') {
       yield* readBlocks(token.items, at, marked);
     } else {
-      yield* readInline([token], marked);
+      yield* readInline([token], marked, at);
     }
     at += lineBreaks(token.raw);
   }
 }
 
 /**
- * The citations, links and images of the tokens, in their order. Only text the renderer shows
- * counts: code, raw HTML, autolinks and addresses are left alone.
+ * The citations, links and images of the tokens of a block starting on line `line`, in their
+ * order. Only text the renderer shows counts: code, raw HTML, autolinks and addresses are left
+ * alone.
  */
-function* readInline(tokens: Token[], marked: MarkedText, inLink = false): Generator<Reading> {
+function* readInline(
+  tokens: Token[],
+  marked: MarkedText,
+  line: number,
+  inLink = false,
+): Generator<Reading> {
   for (const generic of tokens) {
     const token = generic as MarkedToken;
     if (UNREAD.has(token.type)) continue;
@@ -251,14 +262,17 @@ function* readInline(tokens: Token[], marked: MarkedText, inLink = false): Gener
     } else if (token.type === 'link') {
       // An autolink or a bare address starts otherwise: its text is its address.
       if (!token.raw.startsWith('[')) continue;
-      const readings = [...readInline(token.tokens, marked, true)];
+      const readings = [...readInline(token.tokens, marked, line, true)];
       const citations = readings.flatMap((reading) =>
         reading.kind === 'citation' ? [reading.citation] : [],
       );
+      // What it shows, its numbers as written.
+      const shown = unmarked(shownText(token.tokens), marked);
       const [first] = citations;
-      const last = citations.at(-1);
-      if (first !== undefined && last !== undefined) {
-        yield { kind: 'link', raw: token.raw, first, last, citations };
+      if (first !== undefined) {
+        yield { kind: 'link', raw: token.raw, first, citations, shown };
+      } else if (looksLikeCitation(shown)) {
+        yield { kind: 'shown link', raw: token.raw, shown, line };
       }
       // The images of the link.
       yield* readings.filter((reading) => reading.kind === 'alt');
@@ -267,40 +281,76 @@ function* readInline(tokens: Token[], marked: MarkedText, inLink = false): Gener
         yield { kind: 'citation', citation };
       }
     } else {
-      yield* readInline(childrenOf(token), marked, inLink);
+      yield* readInline(childrenOf(token), marked, line, inLink);
     }
   }
 }
 
 /**
- * Where a link holding citations stands, `undefined` if it cannot be told for sure. Its first
- * and last citations pin it; the lines between them may have lost their containers' marks, and
- * the lexer may have rewritten their indentation.
+ * Where a token starting at `start` ends, `undefined` if it does not stand there for sure: its
+ * lines but the first may have lost their containers' marks, and the lexer may have rewritten
+ * their indentation.
+ */
+function endOf(text: string, start: number, raw: string): number | undefined {
+  const breaks = lineBreaks(raw);
+  let end = start;
+  for (let line = breaks; line > 0; line -= 1) end = text.indexOf('\n', end) + 1;
+  if (breaks > 0) {
+    while (CONTAINER_MARK.test(text.charAt(end))) end += 1;
+    // Only the containers' marks: another space (a no-break one) stays in the text.
+    end += raw.slice(raw.lastIndexOf('\n') + 1).replace(LEADING_MARKS, '').length;
+  } else {
+    end += raw.length;
+  }
+  const found = text.slice(start, end);
+  return found.replace(LINE_MARKS, '\n') === raw.replace(LINE_MARKS, '\n') ? end : undefined;
+}
+
+/**
+ * Where a link holding citations stands, `undefined` if it cannot be told for sure: its first
+ * citation pins it.
  */
 function linkEdit(
   text: string,
-  { raw, first, last }: Extract<Reading, { kind: 'link' }>,
+  { raw, first }: Extract<Reading, { kind: 'link' }>,
   replacement: Omit<Edit, 'start' | 'end'>,
 ): Edit | undefined {
   const before = raw.slice(0, raw.indexOf(first.form));
-  const after = raw.slice(raw.indexOf(last.form) + last.form.length);
   let start = first.markedStart;
-  for (let line = lineBreaks(before); line > 0; line -= 1)
+  for (let line = lineBreaks(before); line > 0; line -= 1) {
     start = text.lastIndexOf('\n', start - 1);
+  }
   // Its first line, the one with `[`, is as written.
   start -= before.split('\n', 1).join('').length;
-  let end = last.markedEnd;
-  const linesAfter = lineBreaks(after);
-  for (let line = linesAfter; line > 0; line -= 1) end = text.indexOf('\n', end) + 1;
-  if (linesAfter > 0) {
-    while (CONTAINER_MARK.test(text.charAt(end))) end += 1;
-    end += after.slice(after.lastIndexOf('\n') + 1).trimStart().length;
-  } else {
-    end += after.length;
+  const end = endOf(text, start, raw);
+  return end === undefined ? undefined : { start, end, ...replacement };
+}
+
+/** How many places starting like a link without citations are tried, at most. */
+const SHOWN_LINK_TRIES = 32;
+
+/**
+ * Where a link without citations stands, from `from` on, `undefined` if it cannot be told for
+ * sure: the first place, past the edits before it, where the whole link stands as written.
+ */
+function shownLinkEdit(
+  text: string,
+  from: number,
+  { raw, shown }: Extract<Reading, { kind: 'shown link' }>,
+): Edit | undefined {
+  const firstLine = raw.split('\n', 1).join('');
+  let start = text.indexOf(firstLine, from);
+  for (let tries = 0; start !== -1 && tries < SHOWN_LINK_TRIES; tries += 1) {
+    const end = endOf(text, start, raw);
+    if (end !== undefined) return { start, end, text: shownAsText(shown), cites: [] };
+    start = text.indexOf(firstLine, start + 1);
   }
-  const found = text.slice(start, end);
-  if (found.replace(LINE_MARKS, '\n') !== raw.replace(LINE_MARKS, '\n')) return undefined;
-  return { start, end, ...replacement };
+  return undefined;
+}
+
+/** What a link shows, as plain text: its brackets, backslashes and backticks escaped. */
+function shownAsText(shown: string): string {
+  return shown.replace(/[\\[\]`]/g, '\\$&');
 }
 
 function onlyOf(value: string, allowed: string): boolean {
@@ -373,7 +423,8 @@ function rewrite(text: string, sources: readonly Source[]): Rewritten | undefine
     return { text: shown.join(''), cites };
   };
 
-  // Definitions come in the order of their lines: where each line starts is found once.
+  // Definitions and links without citations come in the order of their lines: where each line
+  // starts is found once.
   let knownLine = 0;
   let knownStart = 0;
   const startOfLine = (line: number): number => {
@@ -382,6 +433,9 @@ function rewrite(text: string, sources: readonly Source[]): Rewritten | undefine
   };
 
   const edits: Edit[] = [];
+  // The readings come in the order of the text: a link without citations stands past the edits
+  // before it.
+  let edited = 0;
   for (const reading of readings) {
     let edit: Edit | undefined;
     if (reading.kind === 'citation') {
@@ -392,16 +446,22 @@ function rewrite(text: string, sources: readonly Source[]): Rewritten | undefine
       edit = { start: markedStart, end: markedEnd, text: '', cites: [] };
     } else if (reading.kind === 'link') {
       const parts = reading.citations.map(rewriteCitation);
-      const replacement = {
-        text: parts.map((part) => part.text).join(''),
-        cites: parts.flatMap((part) => part.cites),
-      };
+      const cites = parts.flatMap((part) => part.cites);
+      // None has a source: the link was no citation, `[2023](https://…)` shows a year.
+      const replacement =
+        cites.length > 0
+          ? { text: parts.map((part) => part.text).join(''), cites }
+          : { text: shownAsText(reading.shown), cites };
       edit = linkEdit(marked.text, reading, replacement);
+    } else if (reading.kind === 'shown link') {
+      const from = Math.max(edited, startOfLine(reading.line));
+      edit = shownLinkEdit(marked.text, from, reading);
     } else {
       edit = definitionEdit(marked.text, startOfLine(reading.line), reading.raw);
     }
     if (edit === undefined) return undefined;
     edits.push(edit);
+    edited = Math.max(edited, edit.end);
   }
 
   let rewritten = '';
@@ -418,12 +478,14 @@ function rewrite(text: string, sources: readonly Source[]): Rewritten | undefine
   return { text: unmarked(rewritten, marked), sources: cited, written };
 }
 
-/** What a link or an image shows: emphasis, code and escapes flattened, HTML tags left out. */
+/**
+ * What a link or an image shows: emphasis, code and escapes flattened, entities decoded, raw
+ * HTML as written (the app's renderer shows it as text).
+ */
 function shownText(tokens: Token[]): string {
   return tokens
     .map((generic) => {
       const token = generic as MarkedToken;
-      if (token.type === 'html') return '';
       const children = childrenOf(token);
       if (children.length > 0) return shownText(children);
       return 'text' in token ? token.text : '';
@@ -432,16 +494,25 @@ function shownText(tokens: Token[]): string {
 }
 
 /** In what a link or an image shows, a bracket before a digit: what a citation looks like. */
-const BRACKETED_NUMBER = /\[\s*\p{Nd}/u;
+const BRACKETED_DIGIT = /\[\s*\p{N}/u;
 
-/** What a link shows, a lone number (or a few): it looks like a citation too. */
-const LONE_NUMBER = /^[\s,]*\p{Nd}[\s,\p{Nd}]*$/u;
+/** Combining marks and format characters: they change nothing to what a number looks like. */
+const MARKS = /[\p{M}\p{Cf}]/gu;
 
-/** What a link or an image shows, as the owner reads it: compatibility forms folded, no format characters. */
-function shownPlain(tokens: Token[]): string {
-  return shownText(tokens)
-    .normalize('NFKC')
-    .replace(/\p{Cf}/gu, '');
+/** Text as the owner reads it: compatibility forms folded (full width…), marks left out. */
+function plainText(text: string): string {
+  return text.normalize('NFKC').replace(MARKS, '');
+}
+
+/**
+ * Whether the text a link shows looks like a citation: no letter but a digit (`1`, `(1)`,
+ * `2 102 650`, a keycap), or a bracket before a digit (`voir [1]`). Raw HTML counts, as the app
+ * shows it. Such a link never keeps its address: `renumberCitations` turns it into its text, and
+ * the app shows it as text.
+ */
+export function looksLikeCitation(linkText: string): boolean {
+  const plain = plainText(linkText);
+  return BRACKETED_DIGIT.test(plain) || (/\p{N}/u.test(plain) && !/\p{L}/u.test(plain));
 }
 
 /**
@@ -459,11 +530,12 @@ function rendersSafely(text: string, written: readonly number[]): boolean {
       // An autolink or a bare address shows its address.
       if (token.type === 'link' && !token.raw.startsWith('[')) return true;
       if (token.type === 'link') {
-        const shown = shownPlain(token.tokens);
-        return !BRACKETED_NUMBER.test(shown) && !LONE_NUMBER.test(shown) && safe(token.tokens);
+        return !looksLikeCitation(shownText(token.tokens)) && safe(token.tokens);
       }
       // The app shows the text of an image in brackets: a lone number is no citation there.
-      if (token.type === 'image') return !BRACKETED_NUMBER.test(shownPlain(token.tokens));
+      if (token.type === 'image') {
+        return !BRACKETED_DIGIT.test(plainText(shownText(token.tokens)));
+      }
       if (token.type === 'text' && token.tokens === undefined) {
         for (const { numbers } of findCitations(token.text)) found.push(...numbers);
         return true;

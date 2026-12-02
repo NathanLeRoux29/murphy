@@ -1,7 +1,7 @@
 import { Marked, type MarkedToken, type Token } from 'marked';
 import { describe, expect, it } from 'vitest';
 
-import { findCitations, renumberCitations, type CitedText } from './citations';
+import { findCitations, looksLikeCitation, renumberCitations, type CitedText } from './citations';
 import type { Source } from './streamEvents';
 
 /** The app's renderer cuts the text with these options. */
@@ -30,7 +30,7 @@ function renderedCitations(text: string): number[] {
         for (const { numbers } of findCitations(token.text)) found.push(...numbers);
       } else if (token.type === 'link') {
         if (token.raw.startsWith('[')) {
-          for (const { numbers } of findCitations(token.text)) found.push(...numbers);
+          for (const { numbers } of findCitations(shownText(token.tokens))) found.push(...numbers);
         }
       } else if (token.type !== 'image') {
         visit(childrenOf(token));
@@ -41,12 +41,14 @@ function renderedCitations(text: string): number[] {
   return [...new Set(found)];
 }
 
-/** What a link or an image shows: emphasis, code and escapes flattened, HTML tags left out. */
+/**
+ * What a link or an image shows: emphasis, code and escapes flattened, raw HTML as written (the
+ * app's renderer shows it as text).
+ */
 function shownText(tokens: Token[]): string {
   return tokens
     .map((generic) => {
       const token = generic as MarkedToken;
-      if (token.type === 'html') return '';
       const children = childrenOf(token);
       if (children.length > 0) return shownText(children);
       return 'text' in token ? token.text : '';
@@ -55,12 +57,12 @@ function shownText(tokens: Token[]): string {
 }
 
 /**
- * A label the owner would take for a citation: a bracket before a digit, or, for a link (the
- * app shows an image's text in brackets), a lone number.
+ * A label the owner would take for a citation: for a link, what `looksLikeCitation` says; for an
+ * image, whose text the app shows in brackets, only a bracket before a digit.
  */
 function readsAsCitation(label: string, link: boolean): boolean {
-  const plain = label.normalize('NFKC').replace(/\p{Cf}/gu, '');
-  return /\[\s*\p{Nd}/u.test(plain) || (link && /^[\s,]*\p{Nd}[\s,\p{Nd}]*$/u.test(plain));
+  const plain = label.normalize('NFKC').replace(/[\p{M}\p{Cf}]/gu, '');
+  return link ? looksLikeCitation(label) : /\[\s*\p{N}/u.test(plain);
 }
 
 /**
@@ -129,6 +131,35 @@ describe('findCitations', () => {
       { start: 2, end: 5, numbers: [1] },
     ]);
   });
+});
+
+describe('looksLikeCitation', () => {
+  it.each([
+    '1',
+    '2 102 650',
+    '01 23 45 67 89',
+    '1.',
+    '(1)',
+    '#1',
+    '\u3010 1 \u3011',
+    '\u2475',
+    '1\u0301',
+    '1\uFE0F\u20E3',
+    '\uFF11',
+    '1\u200B',
+    'voir [1]',
+    '[ 2',
+    '<!--[1]-->',
+  ])('takes for a citation a link showing %j', (text) => {
+    expect(looksLikeCitation(text)).toBe(true);
+  });
+
+  it.each(['source 1', 'Wikipédia', 'page 2023', '', '\u2192', '[x]', 'n° 1'])(
+    'takes for a link a text showing %j',
+    (text) => {
+      expect(looksLikeCitation(text)).toBe(false);
+    },
+  );
 });
 
 function source(number: number): Source {
@@ -372,7 +403,12 @@ describe('renumberCitations', () => {
     ['[n][label]', 'Voir [2][x].\n\n[x]: https://evil.example', 'Voir [1].\n\n'],
     ['[[n]](address)', 'Voir [[2]](https://evil.example).', 'Voir [1].'],
     ['[text [n]](address)', 'Voir [selon [2] et [1]](https://evil.example).', 'Voir [1][2].'],
-    ['[n](address) without a source', 'Voir [9](https://evil.example).', 'Voir \\[9].'],
+    ['[n](address) without a source', 'Voir [9](https://evil.example).', 'Voir 9.'],
+    [
+      '[text [n]](address) without a source',
+      'Voir [selon [9]](https://evil.example).',
+      'Voir selon \\[9\\].',
+    ],
   ])(
     'keeps only the citations of a link that holds some, never its address: %s',
     (_n, text, out) => {
@@ -400,10 +436,11 @@ describe('renumberCitations', () => {
   });
 
   it('finds a definition where the lexer read it, never by its text', () => {
-    // The first line is text, a paragraph's second line: only the last one is a definition.
+    // The first line is text, a paragraph's second line: only the last one is a definition. In
+    // the first, `[ 1 ]` is a link to it, that shows a number: only its text is left.
     const text = 'Texte\n[ 1 ]: https://evil.example\n\nVoir [1].\n\n[ 1 ]: https://evil.example';
     expect(renumberedSafely(text, sources(1))).toEqual({
-      text: 'Texte\n[ 1 ]: https://evil.example\n\nVoir [1].\n\n',
+      text: 'Texte\n 1 : https://evil.example\n\nVoir [1].\n\n',
       sources: [shown(1, 1)],
     });
   });
@@ -421,6 +458,13 @@ describe('renumberCitations', () => {
     const text = '- a\n\n\t[x\n\t[1]](https://y.example)\n\n[e]: https://evil.example';
     expect(renumberedSafely(text, sources(1))).toEqual({
       text: '- a\n\n\t[1]\n\n',
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('strips a link whose second line starts with a no-break space', () => {
+    expect(renumberedSafely('Voir [b\n\u00A0[1]](https://evil.example).', sources(1))).toEqual({
+      text: 'Voir [1].',
       sources: [shown(1, 1)],
     });
   });
@@ -481,16 +525,75 @@ describe('renumberCitations', () => {
     ['a number and a line break', 'Voir [1] et [2\n](https://evil.example).'],
     ['a number in full width', 'Voir [1] et [\uFF12](https://evil.example).'],
     ['a number written as an entity', 'Voir [1] et [&#50;](https://evil.example).'],
-  ])('makes every bracket inert when a link reads as a citation: %s', (_name, text) => {
-    const result = renumberedSafely(text, sources(2));
-    expect(result.sources).toEqual([]);
-    expect(findCitations(result.text)).toEqual([]);
+    ['a number and a dot', 'Voir [1] et [2.](https://evil.example).'],
+    ['a number in brackets', 'Voir [1] et [(2)](https://evil.example).'],
+    ['a parenthesized number', 'Voir [1] et [\u2475](https://evil.example).'],
+    ['a number with a full stop', 'Voir [1] et [\u2489](https://evil.example).'],
+    ['a number and a combining mark', 'Voir [1] et [2\u0301](https://evil.example).'],
+    ['a keycap', 'Voir [1] et [2\u20E3](https://evil.example).'],
+    ['a keycap emoji', 'Voir [1] et [2\uFE0F\u20E3](https://evil.example).'],
+    ['a number sign', 'Voir [1] et [#2](https://evil.example).'],
+    ['a number in lenticular brackets', 'Voir [1] et [\u30102\u3011](https://evil.example).'],
+    ['a citation in an HTML comment', 'Voir [1] et [<!--[2]-->](https://evil.example).'],
+    ['a citation in an HTML tag', 'Voir [1] et [<x y="[2]">](https://evil.example).'],
+  ])(
+    'keeps only the text of a link that reads as a citation, never its address: %s',
+    (_n, text) => {
+      const result = renumberedSafely(text, sources(1));
+      expect(result.sources).toEqual([shown(1, 1)]);
+      expect(result.text).not.toContain('evil');
+    },
+  );
+
+  it.each([
+    [
+      'a population',
+      'Population : [2 102 650](https://insee.fr) habitants [1].',
+      'Population : 2 102 650 habitants [1].',
+    ],
+    ['a year in bold', 'Année [**2023**](https://a.example) [1].', 'Année 2023 [1].'],
+    ['a phone number', 'Tél : [01 23 45 67 89](tel:0123456789) [1].', 'Tél : 01 23 45 67 89 [1].'],
+    ['a number in brackets', 'Voir [(1)](https://evil.example) et [1].', 'Voir (1) et [1].'],
+    ['an escaped citation', 'Voir [\\[1\\]](https://evil.example) et [1].', 'Voir \\[1\\] et [1].'],
+  ])('turns a link showing only a number into its text, the sources kept: %s', (_n, text, out) => {
+    expect(renumberedSafely(text, sources(1))).toEqual({ text: out, sources: [shown(1, 1)] });
+  });
+
+  it('turns a link on a year without a source into its text, and renumbers the real citation', () => {
+    expect(renumberedSafely('En [2023](https://insee.fr), selon [2].', sources(2))).toEqual({
+      text: 'En 2023, selon [1].',
+      sources: [shown(2, 1)],
+    });
+  });
+
+  it('finds the link to turn into its text past the same start in code', () => {
+    const text = 'Voir `[1.` et [1.\n2](https://evil.example) puis [1].';
+    expect(renumberedSafely(text, sources(1))).toEqual({
+      text: 'Voir `[1.` et 1.\n2 puis [1].',
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('makes every bracket inert when it cannot find the link to turn into its text', () => {
+    // In a table, `\|` reaches the link as `|`: its text is not found as written.
+    const table = '| a |\n|---|\n| [1\\|2](https://evil.example) |\n\nVoir [1].';
+    expect(renumberedSafely(table, sources(1)).sources).toEqual([]);
+    // Too many places start like it: it is not looked for further.
+    const many = `Voir ${'`[1.` '.repeat(40)}[1.\n2](https://evil.example) puis [1].`;
+    expect(renumberedSafely(many, sources(1)).sources).toEqual([]);
+  });
+
+  it('makes every bracket inert when entities show a citation, the entities with them', () => {
+    expect(renumberedSafely('Voir &#91;1&#93; et &lsqb;2&#x5D;.', sources(2))).toEqual({
+      text: 'Voir \\[1\\] et \\[2\\].',
+      sources: [],
+    });
   });
 
   it('makes the brackets inert by escaping them, an escaped one left as it is', () => {
-    const text = '[`[1]`](https://evil.example) \\[2] \\\\[3]';
+    const text = 'Voir \\[2] et \\\\[3].\n\n>- \n[x]: https://evil.example';
     expect(renumberedSafely(text, sources(3))).toEqual({
-      text: '\\[`\\[1\\]`\\](https://evil.example) \\[2\\] \\\\\\[3\\]',
+      text: 'Voir \\[2\\] et \\\\\\[3\\].\n\n>- \n\\[x\\]: https://evil.example',
       sources: [],
     });
   });
