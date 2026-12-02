@@ -9,6 +9,7 @@ import { chatInstructions } from '../llm/chatInstructions.js';
 import type { Timers } from '../timers.js';
 import type { ToolDefinition } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
+import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
 
@@ -399,8 +400,11 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const messages = selectHistory(history, undefined, assistantMessageId);
       for await (const chunk of llm.streamChat({
-        // Read at reply time: a personality change applies from the next reply on.
-        instructions: chatInstructions(db),
+        // Read at reply time: a personality change applies from the next reply on. Given once for
+        // the whole reply: every round of the tool loop sends it as its single system message.
+        instructions: chatInstructions(db, {
+          webSearch: context.tools.some((tool) => tool.name === WEB_SEARCH_TOOL_NAME),
+        }),
         messages,
         signal: controller.signal,
         tools: { definitions: context.tools, db, sources },

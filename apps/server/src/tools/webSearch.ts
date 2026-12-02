@@ -16,6 +16,9 @@ const LABEL_QUERY_LENGTH = 60;
 /** How many of the best results each search reads in full, side by side. */
 const PAGES_READ_PER_SEARCH = 2;
 
+/** The tool's name, as the model calls it: the system instructions follow whether it is offered. */
+export const WEB_SEARCH_TOOL_NAME = 'web_search';
+
 /** What the tool runs on: injected, so that tests and the e2e server never reach the network. */
 export interface WebSearchServices {
   search: SearchService;
@@ -121,7 +124,7 @@ function toSource(
 
 export function createWebSearchTool(services: WebSearchServices): ToolDefinition {
   return {
-    name: 'web_search',
+    name: WEB_SEARCH_TOOL_NAME,
     description:
       `Search the web. Gives up to ${String(MAX_RESULTS)} sources, each with a number to cite ` +
       `as [n], its site and its url. The text of the ${String(PAGES_READ_PER_SEARCH)} best ` +

@@ -74,8 +74,8 @@ export const MAX_TOOL_ROUNDS = 8;
 export interface LlmClient {
   /**
    * Iterates the chunks. `activity` means the model is working (reasoning) without producing text.
-   * The instructions are the system message of this call: the personality at the time of the reply.
-   * With `tools`, the model may call them: each call is run, and its result sent back to the model
+   * The instructions are the system message of this call, the same in every round: the personality
+   * at the time of the reply, then the fixed rules of the tools offered. With `tools`, the model may call them: each call is run, and its result sent back to the model
    * in a new request, for at most `MAX_TOOL_ROUNDS` rounds.
    */
   streamChat(input: {
