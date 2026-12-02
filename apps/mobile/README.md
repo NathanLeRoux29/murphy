@@ -8,17 +8,21 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 
 | Commande             | Rôle                                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
-| `pnpm start`         | Lance Metro et affiche le QR code à scanner avec Expo Go.                                           |
-| `pnpm android`       | Lance Metro et ouvre l'appli sur un émulateur ou un téléphone Android branché.                      |
+| `pnpm android`       | Compile la version de développement, l'installe sur le téléphone branché en USB, puis lance Metro.  |
+| `pnpm start`         | Relance seulement Metro, pour une version de développement déjà installée.                          |
 | `pnpm typecheck`     | Génère les types des routes (`.expo/types/router.d.ts`), puis vérifie les types.                    |
 | `pnpm test`          | Lance les tests Jest.                                                                               |
 | `pnpm test:coverage` | Lance les tests avec la couverture (seuils : 90 % lignes, fonctions, instructions ; 85 % branches). |
 
 ## Essayer l'appli sur le téléphone
 
-Pour ce premier essai, l'appli tourne dans **Expo Go**, sans rien installer d'autre sur le téléphone. Le téléphone et le PC doivent être sur le même Wi-Fi (ou tous les deux sur Tailscale, voir plus bas).
+Les essais se font sur le téléphone **branché au PC par câble USB**, avec une _version de développement_ de l'appli : elle se recharge à chaque modification du code. L'appli de tous les jours est l'APK compilé sur le PC (voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). La version de développement et l'APK portent le même identifiant et la même clé : installer l'une remplace l'autre sur le téléphone, en gardant les réglages et les données de l'appli.
 
-1. **Lancer le serveur sur le PC.** Dans `apps/server/.env` (voir [`apps/server/README.md`](../server/README.md#configuration)), vérifier que `HOST` vaut `0.0.0.0` (c'est sa valeur par défaut) : le serveur écoute alors aussi le réseau local, et pas seulement le PC lui-même. Puis, depuis la racine du dépôt :
+Il faut, sur le PC, le SDK Android (`ANDROID_HOME`, avec `adb`) et un JDK complet, comme pour l'APK.
+
+1. **Préparer le téléphone.** Activer les « Options pour les développeurs » (toucher sept fois « Numéro de build » dans « À propos du téléphone »), puis le « Débogage USB ». Brancher le câble et accepter sur le téléphone l'autorisation de débogage de ce PC. `adb devices` doit lister le téléphone avec l'état `device`.
+
+2. **Lancer le serveur sur le PC.** Dans `apps/server/.env` (voir [`apps/server/README.md`](../server/README.md#configuration)), vérifier que `HOST` vaut `0.0.0.0` (c'est sa valeur par défaut) : le serveur écoute alors aussi le réseau local, et pas seulement le PC lui-même. Puis, depuis la racine du dépôt :
 
    ```sh
    pnpm --filter @murphy/server dev
@@ -26,30 +30,26 @@ Pour ce premier essai, l'appli tourne dans **Expo Go**, sans rien installer d'au
 
    Le journal affiche `"msg":"server ready"` quand le serveur est prêt.
 
-2. **Lancer l'appli**, dans un autre terminal, depuis la racine du dépôt :
+3. **Installer et lancer l'appli**, dans un autre terminal, depuis la racine du dépôt :
 
    ```sh
-   pnpm --filter @murphy/mobile start
+   pnpm --filter @murphy/mobile android
    ```
 
-   Metro affiche un QR code.
-
-3. **Ouvrir l'appli dans Expo Go.** Installer **Expo Go** depuis le Play Store, puis scanner le QR code avec Expo Go (bouton « Scan QR code »).
-   - L'appli utilise le **SDK 58**. Une version d'Expo Go qui ne le prend pas en charge refuse de l'ouvrir et le dit (« incompatible with this version of Expo Go »). Le 2026-11-29, Expo annonçait l'Expo Go du SDK 58 sur le Play Store « dans les semaines » suivant la sortie du SDK, sans confirmation trouvée. Si le Play Store ne propose encore qu'une version plus ancienne, télécharger l'Expo Go du SDK 58 pour Android depuis [expo.dev/go](https://expo.dev/go) ; avec le téléphone branché en USB (débogage USB activé), `pnpm --filter @murphy/mobile android` l'installe aussi.
-   - Si aucune de ces versions ne convient, il faut un _build de développement_, ce qui demande un compte Expo à créer soi-même (tâche 15).
-   - Si le téléphone n'arrive pas à charger l'appli, vérifier que le pare-feu du PC laisse passer le port 8081 (Metro) et le port 3000 (serveur), par exemple avec `sudo ufw status`.
+   La première fois, la compilation prend plusieurs minutes (elle génère aussi le dossier `android/`, ignoré par Git). La version de développement s'installe sur le téléphone, s'ouvre et charge le code depuis Metro, par le câble. Les fois suivantes, si rien n'a changé côté natif (dépendances, `app.json`), `pnpm --filter @murphy/mobile start` suffit : ouvrir l'appli sur le téléphone, câble branché.
+   - Si l'appli ne trouve pas Metro (écran rouge « Unable to load script »), refaire le lien du port par le câble : `adb reverse tcp:8081 tcp:8081`.
 
 4. **Régler et discuter.** Au premier lancement, l'appli ouvre les Réglages :
-   - **Adresse du serveur** : `http://<IP du PC sur le Wi-Fi>:3000`, ou l'adresse Tailscale du PC (`http://100.x.y.z:3000`) ;
+   - **Adresse du serveur** : l'adresse Tailscale du PC (`http://100.x.y.z:3000`), ou `http://<IP du PC sur le Wi-Fi>:3000`. Pour passer par le câble, sans réseau : `adb reverse tcp:3000 tcp:3000` sur le PC, puis l'adresse `http://localhost:3000` (elle ne marche que câble branché) ;
    - **Code d'accès** : celui de `ACCESS_TOKEN` dans `apps/server/.env`.
+
+   Si le téléphone n'atteint pas le serveur par le Wi-Fi, vérifier que le pare-feu du PC laisse passer le port 3000, par exemple avec `sudo ufw status`.
 
    Toucher « Tester la connexion » : « Murphy est en ligne · modèle … » doit s'afficher. Toucher « Enregistrer » : l'appli ouvre la conversation la plus récente, ou l'écran « Nouvelle discussion » s'il n'y en a aucune. Écrire à Murphy.
 
 **Trouver l'IP du PC sur le Wi-Fi (Linux).** `hostname -I` affiche les adresses du PC : celle du Wi-Fi commence en général par `192.168.` ou `10.`. Pour la voir avec le nom de l'interface Wi-Fi (souvent `wlan0` ou `wlp…`) : `ip -4 addr show`, ligne `inet` de cette interface. Les adresses `127.0.0.1` (le PC lui-même), `172.17.…` (Docker) et `100.…` (Tailscale) ne sont pas celles du Wi-Fi.
 
-**Avec Tailscale.** Si Tailscale est installé sur le PC et sur le téléphone, avec le même compte ([`apps/server/README.md`](../server/README.md#accès-depuis-le-téléphone-avec-tailscale)), utiliser l'adresse `http://<adresse Tailscale>:3000` donnée par `tailscale ip -4`. Elle marche aussi hors de chez soi, et la liaison est chiffrée : c'est l'adresse à préférer, car sur le Wi-Fi sans Tailscale le code d'accès circule en clair. Le QR code de Metro, lui, reste sur l'adresse Wi-Fi du PC : pendant ces essais, le téléphone doit être sur le même Wi-Fi pour charger l'appli.
-
-Expo Go ne sert qu'à ces essais. À la sortie du SDK 59, Expo Go ne prendra plus en charge le SDK 58 : l'APK de la tâche 15 deviendra l'appli de tous les jours.
+**Avec Tailscale.** Si Tailscale est installé sur le PC et sur le téléphone, avec le même compte ([`apps/server/README.md`](../server/README.md#accès-depuis-le-téléphone-avec-tailscale)), utiliser l'adresse `http://<adresse Tailscale>:3000` donnée par `tailscale ip -4`. Elle marche aussi hors de chez soi, et la liaison est chiffrée : c'est l'adresse à préférer, car sur le Wi-Fi sans Tailscale le code d'accès circule en clair.
 
 **À vérifier à la main sur le téléphone** (Jest ne mesure ni le clavier ni le défilement) : le clavier ne cache pas la barre de saisie, et ne laisse pas non plus d'espace vide entre elle et lui (la marge de la barre de gestes est retirée tant que le clavier est ouvert) ; la liste reste en bas pendant une réponse, sauf si l'on est remonté ; l'écran ne s'éteint pas pendant une longue réponse ; un lien s'ouvre dans le navigateur ; l'appui long copie et affiche « Copié » ; serveur coupé, le bandeau « Murphy fait dodo » s'affiche sous la barre d'état, et ni l'en-tête de la discussion ni celui des Réglages ne laissent une deuxième fois la hauteur de la barre d'état sous lui (sous Android, l'en-tête natif des Réglages la prend aux marges de la fenêtre : `disableTopInsetApplication` la lui retire tant que le bandeau est là) ; TalkBack et VoiceOver annoncent le bandeau une seule fois ; le menu de côté s'ouvre avec ☰ et en glissant depuis le bord gauche, y compris avec la navigation par gestes d'Android (dont le geste retour part du même bord : la bande de départ du menu est élargie à 64 px, `swipeEdgeWidth`), se ferme en touchant à côté, et le bouton retour d'Android le ferme d'abord.
 
@@ -98,19 +98,19 @@ L'écran Réglages (`src/app/settings.tsx`) demande l'adresse du serveur et le c
 
 ## Versions des dépendances
 
-Les dépendances Expo et React Native s'installent avec `npx expo install <paquet>`, qui choisit la version attendue par le SDK et par Expo Go. Elles ne changent qu'au passage à un nouveau SDK, avec `npx expo install --fix` ; Dependabot les ignore. `npx expo install --check` vérifie qu'elles sont à jour.
+Les dépendances Expo et React Native s'installent avec `npx expo install <paquet>`, qui choisit la version attendue par le SDK. Elles ne changent qu'au passage à un nouveau SDK, avec `npx expo install --fix` ; Dependabot les ignore. `npx expo install --check` vérifie qu'elles sont à jour.
 
-`npx expo install --check` ne regarde que les dépendances directes. Les dépendances indirectes natives (par exemple celles du menu de côté d'Expo Router : `react-native-reanimated`, `react-native-gesture-handler`, `react-native-worklets`) sont donc fixées en dépendances directes, comme `react-dom`, même si rien ne les importe encore : sans cela, pnpm prendrait des versions que le SDK n'attend pas, et Worklets plante dans Expo Go dès qu'un écart de version existe. `pnpm peers check`, lancé par `pnpm check` et par le CI, détecte ce genre d'écart.
+`npx expo install --check` ne regarde que les dépendances directes. Les dépendances indirectes natives (par exemple celles du menu de côté d'Expo Router : `react-native-reanimated`, `react-native-gesture-handler`, `react-native-worklets`) sont donc fixées en dépendances directes, comme `react-dom`, même si rien ne les importe encore : sans cela, pnpm prendrait des versions que le SDK n'attend pas, et Worklets plante au lancement de l'appli dès qu'un écart de version existe. `pnpm peers check`, lancé par `pnpm check` et par le CI, détecte ce genre d'écart.
 
 ## HTTP en clair : décision
 
-Le serveur Murphy répond en HTTP, pas en HTTPS. Android refuse le HTTP en clair dans les APK de production (le mode débogage et Expo Go l'autorisent déjà). L'appli l'autorise donc avec le greffon `expo-build-properties` (`android.usesCleartextTraffic: true` dans `app.json`). Un test vérifie que ce réglage est présent.
+Le serveur Murphy répond en HTTP, pas en HTTPS. Android refuse le HTTP en clair dans les APK de production (la version de développement l'autorise déjà). L'appli l'autorise donc avec le greffon `expo-build-properties` (`android.usesCleartextTraffic: true` dans `app.json`). Un test vérifie que ce réglage est présent.
 
 Le serveur est joint de préférence par [Tailscale](https://tailscale.com), y compris à la maison : la liaison est alors chiffrée par WireGuard. Sur le Wi-Fi local sans Tailscale, le code d'accès circule en clair sur le réseau.
 
 ## Installer l'APK sur le téléphone, compilé sur le PC
 
-Pour installer Murphy sans Expo Go ni build EAS : compiler l'APK sur le PC, le copier sur le téléphone par câble USB et l'installer à la main. C'est le chemin suivi pour l'appli de tous les jours.
+Pour installer Murphy sans service de compilation en ligne : compiler l'APK sur le PC, le copier sur le téléphone par câble USB et l'installer à la main. C'est le chemin suivi pour l'appli de tous les jours.
 
 Il faut le SDK Android (`ANDROID_HOME`) et un JDK complet, avec `javac`. Celui fourni avec Android Studio (le dossier `jbr` de son installation) convient ; le Java du système peut n'être qu'un JRE, sans compilateur, et Gradle le refuse alors.
 
@@ -122,7 +122,7 @@ cd android
 JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
-Le dossier `android/` est généré par `prebuild` et ignoré par Git ; `prebuild` réécrit aussi le script `android` de `package.json` (`expo run:android`) : ne pas committer ce changement.
+Le dossier `android/` est généré par `prebuild` et ignoré par Git.
 
 L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'option `-PreactNativeArchitectures=arm64-v8a` limite la compilation aux processeurs réels des téléphones : avec `x86_64`, l'architecture des émulateurs, Android refuse l'installation (« application incompatible »). Sans cette option, l'APK emporte les quatre architectures et pèse plus lourd.
 
@@ -156,6 +156,6 @@ adb install -r android/app/build/outputs/apk/release/app-release.apk
 maestro test e2e
 ```
 
-Le build release est signé avec la clé de debug du modèle d'Expo : il ne sert qu'aux tests. `expo prebuild` réécrit le script `android` de `package.json` (`expo run:android`) : ne pas committer ce changement.
+Le build release est signé avec la clé de debug du modèle d'Expo : il ne sert qu'aux tests.
 
 **Dans le CI**, le workflow `.github/workflows/mobile-e2e.yml` fait la même chose sur un émulateur API 35 (`google_apis`, x86_64), pour les PR qui touchent `apps/mobile`, `apps/server` ou `packages/shared`. Il n'est pas obligatoire pour fusionner. Il mesure aussi le démarrage à froid (`adb shell am start -W`, trois essais après un arrêt forcé), à titre d'information, dans le résumé du job. En cas d'échec, les captures et les journaux de Maestro, et le journal du serveur, sont joints au job (artefact `maestro`).
