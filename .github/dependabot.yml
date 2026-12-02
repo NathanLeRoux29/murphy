@@ -1,9 +1,9 @@
 version: 2
 updates:
-  # Toutes les mises à jour arrivent sur dev, comme les autres PR (voir CONTRIBUTING.md).
+  # Les PR Dependabot visent la branche par défaut (dev), comme les autres PR (voir CONTRIBUTING.md).
+  # Pas de target-branch : avec cette clé, les mises à jour de sécurité ignoreraient ignore, groups, labels…
   - package-ecosystem: npm
     directory: /
-    target-branch: dev
     schedule:
       interval: weekly
     cooldown:
@@ -34,7 +34,6 @@ updates:
       - dependency-name: '@types/react'
   - package-ecosystem: github-actions
     directory: /
-    target-branch: dev
     schedule:
       interval: weekly
     cooldown:
@@ -48,7 +47,6 @@ updates:
         patterns: ['*']
   - package-ecosystem: docker
     directory: /apps/server
-    target-branch: dev
     schedule:
       interval: weekly
     cooldown:

@@ -18,6 +18,18 @@ jobs:
     env:
       SONAR_ENABLED: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
+      # main ne reçoit que des PR dev → main (voir CONTRIBUTING.md).
+      - name: PR vers main uniquement depuis dev
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != "dev" ] || [ "$HEAD_REPO" != "$THIS_REPO" ]; then
+            echo "::error::Une PR vers main doit partir de la branche dev de ce dépôt."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
