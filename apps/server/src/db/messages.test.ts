@@ -227,6 +227,79 @@ describe('MessageStore (in memory)', () => {
     });
   });
 
+  describe('cited sources', () => {
+    const FIRST = {
+      number: 1,
+      url: 'https://meteo.test/a',
+      title: 'Prévisions',
+      site: 'meteo.test',
+    };
+    const SECOND = { number: 2, url: 'https://café.test/b', title: 'Le temps', site: 'café.test' };
+    const SOURCES = [FIRST, SECOND];
+
+    function reply(conversationId = db.conversations.create().id) {
+      const message = db.messages.append({
+        conversationId,
+        role: 'assistant',
+        content: '',
+        status: 'interrupted',
+      });
+      return { conversationId, message };
+    }
+
+    it('are absent from a message that cites none', () => {
+      const { conversationId, message } = reply();
+      expect(message).not.toHaveProperty('sources');
+      expect(db.messages.list(conversationId)[0]).not.toHaveProperty('sources');
+    });
+
+    it('update saves the sources given with the content, keeps them when none are given, and an empty list removes them', () => {
+      const { conversationId, message } = reply();
+      const saved = db.messages.update(message.id, {
+        content: 'Doux [1], venteux [2].',
+        status: 'complete',
+        sources: SOURCES,
+      });
+      expect(saved).toEqual({
+        ...message,
+        content: 'Doux [1], venteux [2].',
+        status: 'complete',
+        sources: SOURCES,
+      });
+      expect(messageSchema.parse(db.messages.list(conversationId)[0])).toEqual(saved);
+      expect(db.messages.update(message.id, { content: 'Doux [1].', status: 'error' })).toEqual({
+        ...saved,
+        content: 'Doux [1].',
+        status: 'error',
+      });
+      const cleared = db.messages.update(message.id, {
+        content: 'Doux.',
+        status: 'complete',
+        sources: [],
+      });
+      expect(cleared).not.toHaveProperty('sources');
+    });
+
+    it('listSources gives the saved sources of a conversation, reply by reply, and only of it', () => {
+      const bystander = seedBystander();
+      const { conversationId, message: first } = reply();
+      const { message: plain } = reply(conversationId);
+      const { message: second } = reply(conversationId);
+      const other = reply();
+      db.messages.update(second.id, {
+        content: 'b [1]',
+        status: 'complete',
+        sources: [SECOND],
+      });
+      db.messages.update(first.id, { content: 'a [1][2]', status: 'complete', sources: SOURCES });
+      db.messages.update(plain.id, { content: 'rien', status: 'complete' });
+      db.messages.update(other.message.id, { content: 'c', status: 'complete', sources: SOURCES });
+      expect(db.messages.listSources(conversationId)).toEqual([FIRST, SECOND, SECOND]);
+      expect(db.messages.listSources(UNKNOWN_ID)).toEqual([]);
+      bystander.expectUntouched();
+    });
+  });
+
   it('last returns the latest message, or undefined on an empty conversation', () => {
     const bystander = seedBystander();
     const { id } = db.conversations.create();
@@ -325,6 +398,51 @@ describe('MessageStore (file database)', () => {
     const row = raw.prepare('SELECT activity FROM messages WHERE id = ?').get(message.id);
     raw.close();
     expect(row).toEqual({ activity: null });
+  });
+
+  it('stores the sources as JSON, and no empty list', () => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: '',
+      status: 'interrupted',
+    });
+    const source = { number: 1, url: 'https://a.test/', title: 'A', site: 'a.test' };
+    db.messages.update(message.id, { content: 'a [1]', status: 'complete', sources: [source] });
+    const raw = new Database(file);
+    const read = () => raw.prepare('SELECT sources FROM messages WHERE id = ?').get(message.id);
+    expect(read()).toEqual({ sources: JSON.stringify([source]) });
+    db.messages.update(message.id, { content: 'a', status: 'complete', sources: [] });
+    expect(read()).toEqual({ sources: null });
+    raw.close();
+    db.close();
+  });
+
+  it.each([
+    ['not JSON', '[{'],
+    ['not a list', '{"number":1,"url":"https://a.test/","title":"A","site":"a.test"}'],
+    [
+      'an address the app must not open',
+      '[{"number":1,"url":"javascript:x","title":"A","site":"a"}]',
+    ],
+    ['an empty list', '[]'],
+  ])('reads malformed sources (%s) as none, without failing', (_name, value) => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: 'Il fait doux [1].',
+      status: 'complete',
+    });
+    const raw = new Database(file);
+    raw.prepare('UPDATE messages SET sources = ? WHERE id = ?').run(value, message.id);
+    raw.close();
+    expect(db.messages.list(id)).toEqual([message]);
+    expect(db.messages.listSources(id)).toEqual([]);
+    db.close();
   });
 
   it('reads a saved activity through its schema: labels come back trimmed', () => {

@@ -1,6 +1,7 @@
 import {
   decodeStreamEvent,
   splitSseBlocks,
+  type Source,
   type StreamErrorCode,
   type StreamEvent,
 } from '@murphy/shared';
@@ -38,6 +39,11 @@ export interface StreamHandlers {
   onToolResult?(event: { toolCallId: string; label: string }): void;
   onActionProposed?(event: { actionId: string; title: string; detail: string }): void;
   onActionDecided?(event: { actionId: string; approved: boolean }): void;
+  /**
+   * Every source of the reply so far, numbered as the model cites them, whenever the list grows.
+   * Optional until the chat screen shows them (#141): without it, the event is dropped.
+   */
+  onSources?(sources: Source[]): void;
   onFailure(failure: ApiFailure): void;
   onEnd(reason: StreamEndReason): void;
 }
@@ -236,6 +242,9 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
         break;
       case 'action-decided':
         handlers.onActionDecided?.({ actionId: event.actionId, approved: event.approved });
+        break;
+      case 'sources':
+        handlers.onSources?.(event.sources);
         break;
     }
   }

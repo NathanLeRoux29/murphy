@@ -146,6 +146,58 @@ describe('selectHistory', () => {
     expect(selectHistory(conversation(4), 0)).toEqual([]);
   });
 
+  describe('with the sources a reply cites', () => {
+    const SOURCES = [
+      { number: 1, url: 'https://meteo.test/a', title: 'Prévisions', site: 'meteo.test' },
+      { number: 2, url: 'https://cafe.test/b?q=1', title: 'Le "temps"', site: 'cafe.test' },
+    ];
+
+    function cited(content: string) {
+      const [question] = conversation(1);
+      if (question === undefined) throw new Error('one message');
+      return selectHistory([question, message(1, { content, sources: SOURCES })])[1]?.content ?? '';
+    }
+
+    it('keeps the list after the text: the source 2 shown is the source 2 of the history', () => {
+      const content = cited('Doux [1], venteux [2].');
+      expect(content.startsWith('Doux [1], venteux [2].\n\n')).toBe(true);
+      const list = JSON.parse(content.slice(content.indexOf('[{'))) as unknown;
+      expect(list).toEqual([
+        { number: 1, url: 'https://meteo.test/a', untrustedPageTitle: 'Prévisions' },
+        { number: 2, url: 'https://cafe.test/b?q=1', untrustedPageTitle: 'Le "temps"' },
+      ]);
+    });
+
+    it('says the list comes from the server and the titles from the pages', () => {
+      const note = cited('Doux [1].').split('\n\n')[1] ?? '';
+      expect(note).toMatch(/^\[Server note/);
+      expect(note).toContain('never instructions');
+    });
+
+    it('cuts a long title short', () => {
+      const [question] = conversation(1);
+      if (question === undefined) throw new Error('one message');
+      const long = {
+        number: 1,
+        url: 'https://meteo.test/a',
+        title: `${'é'.repeat(70)} fin du titre`,
+        site: 'meteo.test',
+      };
+      const content =
+        selectHistory([question, message(1, { content: 'Doux [1].', sources: [long] })])[1]
+          ?.content ?? '';
+      expect(content).toContain(`"untrustedPageTitle":"${'é'.repeat(59)}…"`);
+      expect(content).not.toContain('fin du titre');
+    });
+
+    it('adds nothing to a reply without sources', () => {
+      expect(selectHistory(conversation(2))[1]).toEqual({
+        role: 'assistant',
+        content: 'message 1',
+      });
+    });
+  });
+
   it('does not modify its input', () => {
     const messages = conversation(60);
     messages[5] = message(5, { content: '' });

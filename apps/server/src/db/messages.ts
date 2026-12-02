@@ -1,12 +1,14 @@
 import {
   messageActivitySchema,
+  sourceListSchema,
   type ActivityEntry,
   type Message,
   type MessageActivity,
   type MessageRole,
   type MessageStatus,
+  type Source,
 } from '@murphy/shared';
-import { asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
 import { conversations, messages } from './schema';
 
@@ -17,10 +19,18 @@ export interface MessageStore {
     content: string;
     status: MessageStatus;
   }): Message;
-  /** With `activity`, saves it too (an empty list removes it); without, keeps the saved one. */
+  /**
+   * With `activity` or `sources`, saves them too (an empty list removes them); without, keeps the
+   * saved ones.
+   */
   update(
     id: string,
-    patch: { content: string; status: MessageStatus; activity?: readonly ActivityEntry[] },
+    patch: {
+      content: string;
+      status: MessageStatus;
+      activity?: readonly ActivityEntry[];
+      sources?: readonly Source[];
+    },
   ): Message | undefined;
   /**
    * Saves the tool activity of a reply while it is generated, an empty list removing it. Progress
@@ -34,12 +44,18 @@ export interface MessageStore {
   cancelRunningActivity(): void;
   list(conversationId: string): Message[];
   last(conversationId: string): Message | undefined;
+  /**
+   * Every source the replies of a conversation cite, reply by reply in the conversation's order,
+   * each as its reply numbers it: the pages the owner may ask Murphy to open again.
+   */
+  listSources(conversationId: string): Source[];
 }
 
 type Row = typeof messages.$inferSelect;
 
 function toMessage(row: Row): Message {
   const activity = readActivity(row.activity);
+  const sources = readSources(row.sources);
   return {
     id: row.id,
     conversationId: row.conversationId,
@@ -48,7 +64,17 @@ function toMessage(row: Row): Message {
     status: row.status,
     createdAt: new Date(row.createdAt).toISOString(),
     ...(activity === undefined ? {} : { activity }),
+    ...(sources === undefined ? {} : { sources }),
   };
+}
+
+/** The saved JSON, `undefined` when it does not parse. */
+function readJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -57,22 +83,23 @@ function toMessage(row: Row): Message {
  */
 function readActivity(value: string | null): MessageActivity | undefined {
   if (value === null) return undefined;
-  let json: unknown;
-  try {
-    json = JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-  const parsed = messageActivitySchema.safeParse(json);
+  const parsed = messageActivitySchema.safeParse(readJson(value));
+  return parsed.success && parsed.data.length > 0 ? parsed.data : undefined;
+}
+
+/** The saved sources, read like the activity: anything but a valid non-empty list is none. */
+function readSources(value: string | null): Source[] | undefined {
+  if (value === null) return undefined;
+  const parsed = sourceListSchema.safeParse(readJson(value));
   return parsed.success && parsed.data.length > 0 ? parsed.data : undefined;
 }
 
 const RUNNING = '"state":"running"';
 const CANCELLED = '"state":"cancelled"';
 
-/** What the column holds: null for a message without any tool call. */
-function writeActivity(activity: readonly ActivityEntry[]): string | null {
-  return activity.length === 0 ? null : JSON.stringify(activity);
+/** What a list column holds: null for no entry, never an empty list. */
+function writeList(list: readonly unknown[]): string | null {
+  return list.length === 0 ? null : JSON.stringify(list);
 }
 
 export function createMessageStore(
@@ -112,7 +139,8 @@ export function createMessageStore(
           .set({
             content: patch.content,
             status: patch.status,
-            ...(patch.activity === undefined ? {} : { activity: writeActivity(patch.activity) }),
+            ...(patch.activity === undefined ? {} : { activity: writeList(patch.activity) }),
+            ...(patch.sources === undefined ? {} : { sources: writeList(patch.sources) }),
           })
           .where(eq(messages.id, id))
           .returning()
@@ -127,7 +155,7 @@ export function createMessageStore(
     },
     setActivity(id, activity) {
       db.update(messages)
-        .set({ activity: writeActivity(activity) })
+        .set({ activity: writeList(activity) })
         .where(eq(messages.id, id))
         .run();
     },
@@ -157,6 +185,15 @@ export function createMessageStore(
         .limit(1)
         .get();
       return row ? toMessage(row) : undefined;
+    },
+    listSources(conversationId) {
+      return db
+        .select({ sources: messages.sources })
+        .from(messages)
+        .where(and(eq(messages.conversationId, conversationId), isNotNull(messages.sources)))
+        .orderBy(asc(messages.seq))
+        .all()
+        .flatMap((row) => readSources(row.sources) ?? []);
     },
   };
 }

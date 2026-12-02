@@ -131,6 +131,34 @@ describe('message activity', () => {
   });
 });
 
+describe('message sources', () => {
+  const message = {
+    id: ID,
+    conversationId: OTHER_ID,
+    role: 'assistant',
+    content: 'Il fera doux [1].',
+    status: 'complete',
+    createdAt: DATE,
+  };
+  const sources = [
+    { number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' },
+  ];
+
+  it('accepts a message without sources, as before', () => {
+    expect(messageSchema.parse(message)).not.toHaveProperty('sources');
+  });
+
+  it('accepts the cited sources of a reply', () => {
+    expect(messageSchema.parse({ ...message, sources })).toEqual({ ...message, sources });
+  });
+
+  it('rejects malformed sources', () => {
+    const javascript = [{ ...sources[0], url: 'javascript:alert(1)' }];
+    expect(() => messageSchema.parse({ ...message, sources: javascript })).toThrow(ZodError);
+    expect(() => messageSchema.parse({ ...message, sources: null })).toThrow(ZodError);
+  });
+});
+
 describe.each([
   ['createMessageRequestSchema', createMessageRequestSchema, 'content', MAX_MESSAGE_LENGTH],
   ['renameConversationRequestSchema', renameConversationRequestSchema, 'title', MAX_TITLE_LENGTH],

@@ -15,6 +15,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "marked": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

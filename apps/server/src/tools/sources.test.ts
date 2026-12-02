@@ -1,3 +1,4 @@
+import { MAX_SOURCES as SHARED_MAX_SOURCES } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -74,6 +75,22 @@ describe('ReplySources', () => {
     expect(sources.addSearchResult({ ...page('a'), url: 'pas une adresse' })).toBeUndefined();
     expect(sources.addPage({ ...page('a'), url: 'pas une adresse' })).toBeUndefined();
     expect(sources.list()).toEqual([]);
+  });
+
+  it('numbers only what the app can show: a source the shared schema refuses gets no number', () => {
+    const sources = new ReplySources();
+    expect(sources.addPage({ ...page('a'), url: 'ftp://exemple.test/a' })).toBeUndefined();
+    expect(sources.addPage({ ...page('b'), title: 'a'.repeat(201) })).toBeUndefined();
+    expect(sources.addSearchResult({ ...page('c'), site: '' })).toBeUndefined();
+    expect(sources.size).toBe(0);
+    // The search result is remembered all the same, as one past MAX_SOURCES would be.
+    expect(sources.isSearchResult('https://exemple.test/c')).toBe(true);
+    expect(sources.addPage({ ...page('d'), title: '  Titre d  ' })).toBe(1);
+    expect(sources.list()).toEqual([{ number: 1, ...page('d'), title: 'Titre d' }]);
+  });
+
+  it('keeps MAX_SOURCES in step with the shared schema', () => {
+    expect(MAX_SOURCES).toBe(SHARED_MAX_SOURCES);
   });
 
   it('remembers the addresses of search results only, for read_page to open', () => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { displayTextSchema } from './streamEvents';
+import { displayTextSchema, sourceListSchema } from './streamEvents';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -33,6 +33,11 @@ export const messageSchema = z.object({
   createdAt: z.iso.datetime(),
   /** Absent for a message without any tool call. */
   activity: messageActivitySchema.optional(),
+  /**
+   * The sources the reply cites, numbered as its text shows them (`renumberCitations`). Absent
+   * for a reply that cites none.
+   */
+  sources: sourceListSchema.optional(),
 });
 
 // Length limits are counted in Unicode code points (zod 4), not UTF-16 code units, after trimming.

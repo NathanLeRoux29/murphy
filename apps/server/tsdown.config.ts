@@ -22,8 +22,10 @@ export default defineConfig([
       alwaysBundle: ['@murphy/shared'],
       // Native module: installed at deployment with the other `dependencies`, never bundled.
       neverBundle: ['better-sqlite3'],
-      // Nothing from node_modules is bundled: every import left is a runtime dependency.
-      onlyBundle: [],
+      // Nothing else from node_modules is bundled: every import left is a runtime dependency.
+      // `marked` is the shared package's own (the renumbering of the sources), never imported
+      // by the server itself: bundled with it, pure JavaScript.
+      onlyBundle: ['marked'],
     },
   },
   {

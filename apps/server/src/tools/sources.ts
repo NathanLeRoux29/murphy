@@ -1,23 +1,13 @@
+import { MAX_SOURCES, sourceSchema, type Source } from '@murphy/shared';
+
 /** The most sources one reply numbers: 3 searches of 8 results, and 6 pages read. */
-export const MAX_SOURCES = 30;
+export { MAX_SOURCES };
 
 /** The most web searches one reply makes. */
 export const MAX_SEARCHES_PER_REPLY = 3;
 
 /** The most pages one reply reads, those `web_search` reads and those `read_page` reads alike. */
 export const MAX_PAGE_READS_PER_REPLY = 6;
-
-/** A page seen during the reply: what the owner's app shows of it, never its text. */
-export interface Source {
-  /** 1, 2, 3… in the order the pages were first seen, stable for the whole reply. */
-  number: number;
-  /** An absolute http or https address, as first seen. */
-  url: string;
-  /** Plain text, already cleaned and bounded by whoever found the page. */
-  title: string;
-  /** The readable site (`readableSite`). */
-  site: string;
-}
 
 /**
  * How two addresses are compared: the form the URL parser gives (host lowercased, default port
@@ -62,12 +52,23 @@ export class ReplySources {
     return key === null ? undefined : this.#number(key, source);
   }
 
+  /**
+   * Numbers a source the shared schema accepts, as it parses it (`sourceSchema`): the list is
+   * streamed to the app as is, so an entry it would refuse gets no number.
+   */
   #number(key: string, source: Omit<Source, 'number'>): number | undefined {
     const known = this.#sources.get(key);
     if (known !== undefined) return known.number;
     if (this.#sources.size === MAX_SOURCES) return undefined;
     const number = this.#sources.size + 1;
-    this.#sources.set(key, { number, url: source.url, title: source.title, site: source.site });
+    const parsed = sourceSchema.safeParse({
+      number,
+      url: source.url,
+      title: source.title,
+      site: source.site,
+    });
+    if (!parsed.success) return undefined;
+    this.#sources.set(key, parsed.data);
     return number;
   }
 

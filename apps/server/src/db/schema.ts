@@ -26,6 +26,11 @@ export const messages = sqliteTable(
     seq: integer('seq').notNull(),
     /** JSON list of the tool bubbles of a reply, in order; null for a message without any tool call. */
     activity: text('activity'),
+    /**
+     * JSON list of the sources a reply cites, numbered as its text shows them; null for a message
+     * that cites none.
+     */
+    sources: text('sources'),
   },
   (table) => [
     unique('messages_conversation_id_seq_unique').on(table.conversationId, table.seq),
