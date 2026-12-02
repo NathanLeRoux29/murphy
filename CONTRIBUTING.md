@@ -19,7 +19,7 @@ L'ordre des étapes est dans [`docs/superpowers/plans/feuille-de-route.md`](docs
 
 ## Cycle d'une issue
 
-1. Prendre une issue du jalon en cours et la faire passer en « En cours » (le propriétaire déplace la carte sur le tableau).
+1. Prendre une issue **validée par le propriétaire** du jalon en cours et la faire passer en « En cours » (le propriétaire déplace la carte sur le tableau).
 2. Créer une branche depuis `dev` : `git fetch && git switch -c <type>/<numéro>-<résumé> --no-track origin/dev` (ex. `feat/12-route-health`), puis la publier avec `git push -u origin HEAD`.
 3. **TDD obligatoire** : écrire le test, le voir échouer, écrire le code minimal, le voir passer, nettoyer.
 4. `pnpm check` doit passer en local.

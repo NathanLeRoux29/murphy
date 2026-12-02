@@ -1,6 +1,6 @@
 # Étape 2 — Feuille de route
 
-> **Remplacée le 2026-12-02.** Les plans A et B forment l'étape 2 actuelle (« Socle de l'agent »). Les plans C à F sont redistribués dans les étapes 3 à 7 et seront rediscutés avec le propriétaire avant de démarrer. Voir [`feuille-de-route.md`](feuille-de-route.md).
+> **Remplacée le 2026-12-02.** Les plans A et B forment l'étape 2 actuelle (« Socle de l'agent »). Les plans C à F sont redistribués dans les étapes 3, 4, 5 et 7 et seront rediscutés avec le propriétaire avant de démarrer. Ne pas enchaîner les plans décrits ci-dessous : voir [`feuille-de-route.md`](feuille-de-route.md) et `CONTRIBUTING.md`, « Démarrer une étape ».
 
 Design de référence : [`docs/superpowers/specs/2026-11-30-etape2-agent-design.md`](../specs/2026-11-30-etape2-agent-design.md)
 

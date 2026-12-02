@@ -36,5 +36,5 @@ pnpm start
 
 - Serveur : [`apps/server/README.md`](apps/server/README.md)
 - Design de l'étape 1 : `docs/superpowers/specs/2026-11-28-etape1-discussion-murphy-design.md`
-- Feuille de route : `docs/superpowers/plans/2026-11-28-etape1-feuille-de-route.md`
+- Feuille de route : [`docs/superpowers/plans/feuille-de-route.md`](docs/superpowers/plans/feuille-de-route.md)
 - Contribuer : `CONTRIBUTING.md`
