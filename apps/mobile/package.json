@@ -4,8 +4,8 @@
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
-    "start": "expo start",
-    "android": "expo start --android",
+    "start": "REACT_NATIVE_PACKAGER_HOSTNAME=localhost expo start",
+    "android": "REACT_NATIVE_PACKAGER_HOSTNAME=localhost expo run:android",
     "typecheck": "expo customize tsconfig.json && tsc --noEmit",
     "test": "jest",
     "test:coverage": "jest --coverage"

@@ -8,7 +8,7 @@ describe('eas.json', () => {
   });
 
   it('fait de preview un APK à installer soi-même (distribution interne)', () => {
-    // L'APK de la tâche 15 remplace Expo Go : il s'installe à la main, sans magasin d'applications.
+    // L'APK s'installe à la main, sans magasin d'applications.
     expect(build.preview).toMatchObject({
       distribution: 'internal',
       android: { buildType: 'apk' },

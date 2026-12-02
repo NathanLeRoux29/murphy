@@ -20,7 +20,7 @@ updates:
       - dependency-name: typescript
         update-types: ['version-update:semver-major']
       # Appli mobile : ces paquets suivent le SDK Expo et ne se mettent à jour qu'avec
-      # `npx expo install --fix`, à chaque nouveau SDK. Sinon, Expo Go ne les accepte plus.
+      # `npx expo install --fix`, à chaque nouveau SDK. Sinon, leurs versions ne correspondent plus au SDK.
       - dependency-name: expo
       - dependency-name: 'expo-*'
       - dependency-name: '@expo/*'
