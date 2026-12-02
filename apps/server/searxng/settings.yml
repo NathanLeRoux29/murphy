@@ -1,0 +1,33 @@
+# Réglages de SearXNG pour Murphy (voir la section « Recherche web avec SearXNG » du README
+# du serveur). Usage privé, sur le PC : seuls Yahoo et Yandex sont interrogés.
+# La clé secrète n'est jamais écrite ici : elle vient de la variable SEARXNG_SECRET.
+
+use_default_settings:
+  engines:
+    keep_only:
+      - yahoo
+      - yandex
+
+general:
+  instance_name: Murphy
+
+search:
+  safe_search: 0
+  default_lang: fr
+  # Murphy lit la sortie JSON : sans elle, `format=json` répond 403.
+  formats:
+    - html
+    - json
+
+server:
+  # Usage privé : pas de limiteur anti-robots (il demanderait Valkey) ni de proxy d'images.
+  limiter: false
+  image_proxy: false
+  public_instance: false
+
+# Les deux moteurs sont désactivés par défaut dans SearXNG : il faut les activer ici.
+engines:
+  - name: yahoo
+    disabled: false
+  - name: yandex
+    disabled: false
