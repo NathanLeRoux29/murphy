@@ -159,7 +159,8 @@ describe('checkUrl', () => {
     'file:///etc/passwd',
     'javascript:alert(1)',
     'data:text/html,hello',
-    'ws://example.com/',
+    // A refused address, never opened: the test checks that `ws:` is rejected.
+    'ws://example.com/', // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
     'blob:https://example.com/x',
     'example.com',
     'not a url',
