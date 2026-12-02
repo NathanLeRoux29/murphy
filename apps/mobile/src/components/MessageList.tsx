@@ -4,7 +4,7 @@ import {
   type FlashListRef,
   type ListRenderItem,
 } from '@shopify/flash-list';
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -24,6 +24,9 @@ import { MessageBubble } from './MessageBubble';
  * up, the view stays put and the « tout en bas » button shows.
  */
 const AUTOSCROLL_THRESHOLD = 0.2;
+
+/** How long a source stays highlighted after its number is touched, in ms (mockup C). */
+const SOURCE_HIGHLIGHT_MS = 1600;
 
 interface MessageRowProps {
   messageKey: string;
@@ -45,21 +48,31 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
   // Reset when the cell is recycled for another message: its list of sources starts closed, and
   // no source of another message stays highlighted.
   const [sourcesExpanded, setSourcesExpanded] = useRecyclingState(false, [messageKey]);
-  const [highlightedSource, setHighlightedSource] = useRecyclingState<number | undefined>(
-    undefined,
-    [messageKey],
-  );
+  // The source whose number was touched last, highlighted for a moment. A new object at each
+  // touch: touching a number again restarts the moment.
+  const [highlight, setHighlight] = useRecyclingState<{ number: number } | undefined>(undefined, [
+    messageKey,
+  ]);
+  useEffect(() => {
+    if (highlight === undefined) return undefined;
+    const timer = setTimeout(() => {
+      setHighlight(undefined);
+    }, SOURCE_HIGHLIGHT_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [highlight, setHighlight]);
   const toggleSources = useCallback(() => {
     setSourcesExpanded((expanded) => !expanded);
-    setHighlightedSource(undefined);
-  }, [setSourcesExpanded, setHighlightedSource]);
+    setHighlight(undefined);
+  }, [setSourcesExpanded, setHighlight]);
   // A number in the text shows its source in the list, without leaving the app.
   const showSource = useCallback(
     (number: number) => {
       setSourcesExpanded(true);
-      setHighlightedSource(number);
+      setHighlight({ number });
     },
-    [setSourcesExpanded, setHighlightedSource],
+    [setSourcesExpanded, setHighlight],
   );
   if (message === undefined) return null;
   return message.role === 'user' ? (
@@ -75,7 +88,7 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       sources={message.sources}
       sourcesExpanded={sourcesExpanded}
       onToggleSources={toggleSources}
-      highlightedSource={highlightedSource}
+      highlightedSource={highlight?.number}
       onShowSource={showSource}
       onCopy={onCopy}
       onRetry={retryable ? retry : undefined}

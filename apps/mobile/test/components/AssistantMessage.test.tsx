@@ -1,6 +1,13 @@
 import type { Source } from '@murphy/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { Alert, Linking, StyleSheet, type TextStyle } from 'react-native';
+import {
+  Alert,
+  Linking,
+  StyleSheet,
+  type Insets,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
@@ -554,26 +561,55 @@ describe('numéros des sources dans le texte', () => {
     return screen.getByRole('button', { name: new RegExp(`^Source ${String(n)} : `) });
   }
 
-  it('dessine chaque citation en numéro violet, lu « Source n : site »', async () => {
+  it('dessine chaque citation en numéro, lu « Source n : site »', async () => {
     await renderCited('Pâte [1], beurre [2].');
 
     expect(numbers()).toEqual([
       'Source 1 : recettes.exemple.test',
       'Source 2 : villefictive.exemple.test',
     ]);
-    const first = number(1);
-    expect(first).toHaveTextContent('[1]');
-    expect(StyleSheet.flatten(first.props['style'] as TextStyle)).toMatchObject({
-      color: colors.accent,
-    });
-    expect(first.props['accessibilityHint']).toBe('Affiche la source dans la liste des sources');
-    // Le texte autour reste du texte.
-    expect(screen.getByTestId('assistant-message')).toHaveTextContent(
-      /Pâte \[1\], beurre \[2\]\.$/,
+    expect(number(1).props['accessibilityHint']).toBe(
+      'Affiche la source dans la liste des sources',
     );
+    // Le chiffre seul, sans crochets ; le texte autour reste du texte.
+    expect(number(1)).toHaveTextContent('1', { exact: true });
+    // Le parcours Maestro le vise par cet identifiant.
+    expect(screen.getByTestId('citation-2')).toBe(number(2));
+    expect(screen.getByTestId('assistant-message')).toHaveTextContent(/Pâte 1, beurre 2\.$/);
   });
 
-  it('montre le site en punycode quand son nom mélange les écritures', async () => {
+  it('dessine le numéro en petite étiquette violette, comme la maquette', async () => {
+    await renderCited('Pâte [1].');
+
+    const badge = StyleSheet.flatten(number(1).props['style'] as ViewStyle) ?? {};
+    expect(badge).toMatchObject({
+      minWidth: 18,
+      height: 18,
+      paddingHorizontal: 4,
+      marginLeft: 2,
+      borderRadius: 5,
+      backgroundColor: colors.accentDim,
+    });
+    // Un peu au-dessus de la ligne.
+    expect(badge.transform).toEqual([{ translateY: -2 }]);
+    const digit = StyleSheet.flatten(within(number(1)).getByText('1').props['style'] as TextStyle);
+    expect(digit).toMatchObject({
+      color: colors.accent,
+      fontSize: 11,
+      fontFamily: fontFamily.bold,
+    });
+  });
+
+  it('donne au numéro une zone tactile d’au moins 44 px de haut, sans déborder sur son voisin', async () => {
+    await renderCited('Pâte [1][2].');
+
+    const slop = number(1).props['hitSlop'] as Insets;
+    expect(18 + (slop.top ?? 0) + (slop.bottom ?? 0)).toBeGreaterThanOrEqual(MIN_TOUCH);
+    // Les deux étiquettes sont séparées de 2 px : chacune n'en prend que la moitié.
+    expect((slop.left ?? 0) + (slop.right ?? 0)).toBeLessThanOrEqual(2);
+  });
+
+  it('lit le site tel que le serveur l’envoie, en punycode s’il mélange les écritures', async () => {
     await renderCited('Pâte [1].', [source(1, 'xn--pple-43d.com', 'Une pomme')]);
 
     expect(numbers()).toEqual(['Source 1 : xn--pple-43d.com']);
@@ -620,7 +656,7 @@ describe('numéros des sources dans le texte', () => {
     await renderCited('Pâte [1], année \\[3].');
 
     expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
-    expect(screen.getByTestId('assistant-message')).toHaveTextContent(/Pâte \[1\], année \[3\]\.$/);
+    expect(screen.getByTestId('assistant-message')).toHaveTextContent(/Pâte 1, année \[3\]\.$/);
   });
 
   it('laisse en texte un numéro sans source', async () => {
@@ -628,7 +664,7 @@ describe('numéros des sources dans le texte', () => {
 
     expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
     expect(screen.getByTestId('assistant-message')).toHaveTextContent(
-      /Pâte \[1\], beurre \[4\], lait \[1, 4\]\.$/,
+      /Pâte 1, beurre \[4\], lait \[1, 4\]\.$/,
     );
   });
 
@@ -687,48 +723,52 @@ describe('numéros des sources dans le texte', () => {
     expect(numbers()).toEqual(['Source 2 : villefictive.exemple.test']);
   });
 
-  it('toucher un numéro déplie la liste et met sa source en évidence', async () => {
-    await renderCited('Pâte [1], beurre [2].');
-    expect(screen.queryByTestId('source-1')).toBeNull();
+  it('toucher un numéro donne son numéro, sans ouvrir de page', async () => {
+    const onShowSource = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources}
+        onShowSource={onShowSource}
+        onCopy={jest.fn()}
+      />,
+    );
 
     await fireEvent.press(number(2));
 
-    expect(screen.getByTestId('source-1')).toBeOnTheScreen();
+    // La cellule de la liste déplie les sources et met la 2 en évidence (MessageList).
+    expect(onShowSource).toHaveBeenCalledWith(2);
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('met en évidence la source demandée dans la liste dépliée', async () => {
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources}
+        sourcesExpanded
+        highlightedSource={2}
+        onCopy={jest.fn()}
+      />,
+    );
+
     expect(screen.getByTestId('source-2').props['accessibilityState']).toMatchObject({
       selected: true,
     });
     expect(screen.getByTestId('source-1').props['accessibilityState']).not.toMatchObject({
       selected: true,
     });
-    // Le numéro ouvre la liste, pas la page : rien ne quitte l'appli.
-    expect(openURL).not.toHaveBeenCalled();
   });
 
-  it('toucher un autre numéro garde la liste dépliée et déplace la mise en évidence', async () => {
-    await renderCited('Pâte [1], beurre [2].');
+  it('sans cellule pour le tenir, toucher un numéro ne fait rien', async () => {
+    await renderCited('Pâte [1].');
 
-    await fireEvent.press(number(2));
     await fireEvent.press(number(1));
 
-    expect(screen.getByTestId('source-1').props['accessibilityState']).toMatchObject({
-      selected: true,
-    });
-    expect(screen.getByTestId('source-2').props['accessibilityState']).not.toMatchObject({
-      selected: true,
-    });
-  });
-
-  it('replier la pastille efface la mise en évidence', async () => {
-    await renderCited('Pâte [1], beurre [2].');
-    await fireEvent.press(number(2));
-
-    await fireEvent.press(screen.getByTestId('sources-pill'));
-    expect(screen.queryByTestId('source-2')).toBeNull();
-    await fireEvent.press(screen.getByTestId('sources-pill'));
-
-    expect(screen.getByTestId('source-2').props['accessibilityState']).not.toMatchObject({
-      selected: true,
-    });
+    expect(screen.queryByTestId('source-1')).toBeNull();
+    expect(openURL).not.toHaveBeenCalled();
   });
 
   it('suit le texte pendant la réponse : un numéro arrivé plus tard est dessiné', async () => {

@@ -1,10 +1,10 @@
 import { findCitations, looksLikeCitation, type Source } from '@murphy/shared';
 import { isValidElement, type ReactNode } from 'react';
-import { Text, type TextStyle } from 'react-native';
+import { Pressable, Text, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer, type MarkedStyles } from 'react-native-marked';
 
 import { openableUrl, openLink } from '../format/links';
-import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 
 const LINE_HEIGHT = 24;
 
@@ -73,12 +73,46 @@ const styles: MarkedStyles = {
   table: { borderColor: colors.borderStrong },
 };
 
-/** A source number in the text: the accent colour, the weight of a label, the size of the text. */
-const citationStyle: TextStyle = {
+/** The height of a source number's badge, in px. */
+const BADGE_HEIGHT = 18;
+/** The space between two badges side by side (`[1][2]`), in px. */
+const BADGE_GAP = 2;
+
+/**
+ * A source number in the text, as in the validated mockup: a small badge of the dimmed accent,
+ * slightly raised, in a view laid inline in the paragraph.
+ */
+const badgeStyle: ViewStyle = {
+  minWidth: BADGE_HEIGHT,
+  height: BADGE_HEIGHT,
+  paddingHorizontal: spacing[1],
+  marginLeft: BADGE_GAP,
+  borderRadius: 5,
+  alignItems: 'center',
+  justifyContent: 'center',
+  backgroundColor: colors.accentDim,
+  transform: [{ translateY: -2 }],
+};
+
+const badgeTextStyle: TextStyle = {
   color: colors.accent,
-  fontFamily: fontFamily.semiBold,
+  fontFamily: fontFamily.bold,
+  // The weight is in the font's name: Android would embolden it again.
   fontWeight: 'normal',
   fontStyle: 'normal',
+  fontSize: 11,
+  lineHeight: 14,
+};
+
+/**
+ * The badge stays small in the line; its touch area reaches 44 px in height, and only half the
+ * gap on each side, so that two badges side by side never take each other's touches.
+ */
+const BADGE_HIT_SLOP = {
+  top: (MIN_TOUCH - BADGE_HEIGHT) / 2,
+  bottom: (MIN_TOUCH - BADGE_HEIGHT) / 2,
+  left: BADGE_GAP / 2,
+  right: BADGE_GAP / 2,
 };
 
 interface CitationNumberProps {
@@ -88,23 +122,26 @@ interface CitationNumberProps {
 }
 
 /**
- * A citation `[n]` of the text, drawn in purple: touching it shows source n in the list of the
- * reply. It shows as written, brackets included: a figure of the text is never mistaken for it.
+ * A citation `[n]` of the text, drawn as a purple badge with its number only: touching it shows
+ * source n in the list of the reply.
  */
 function CitationNumber({ number, source, onPress }: CitationNumberProps) {
   return (
-    <Text
-      selectable={false}
+    <Pressable
+      testID={`citation-${String(number)}`}
       accessibilityRole="button"
       accessibilityLabel={`Source ${String(number)} : ${source.site}`}
       accessibilityHint="Affiche la source dans la liste des sources"
+      hitSlop={BADGE_HIT_SLOP}
       onPress={() => {
         onPress(number);
       }}
-      style={citationStyle}
+      style={badgeStyle}
     >
-      {`[${String(number)}]`}
-    </Text>
+      <Text selectable={false} style={badgeTextStyle}>
+        {number}
+      </Text>
+    </Pressable>
   );
 }
 

@@ -22,7 +22,10 @@ export interface AssistantMessageProps {
   sourcesExpanded?: boolean | undefined;
   /** Called when the pill is touched: shows or hides the list of the sources. */
   onToggleSources?: (() => void) | undefined;
-  /** The source whose number was touched in the text, highlighted in the list. */
+  /**
+   * The source whose number was touched in the text, highlighted in the list for a moment. Held by
+   * the list's cell, like `sourcesExpanded`.
+   */
   highlightedSource?: number | undefined;
   /** Called with the number of a source touched in the text: shows it in the list. */
   onShowSource?: ((number: number) => void) | undefined;
