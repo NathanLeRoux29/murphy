@@ -25,7 +25,15 @@ sudo ufw allow from <IP du téléphone> to any port 8081 proto tcp
 sudo ufw allow from <IP du téléphone> to any port 3000 proto tcp
 ```
 
-Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allow from <IP du téléphone> to any port 8081 proto tcp`. Si l'IP du téléphone change, refaire les règles. Si le téléphone joint le serveur par Tailscale, le pare-feu doit aussi laisser entrer ce qui arrive par Tailscale : `sudo ufw allow in on tailscale0 to any port 3000 proto tcp`.
+Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allow from <IP du téléphone> to any port 8081 proto tcp`. Si l'IP du téléphone change, refaire les règles.
+
+**Pare-feu et Tailscale.** Si le téléphone joint le serveur par Tailscale (pour les essais comme pour l'APK de tous les jours), le pare-feu doit aussi laisser entrer ce qui arrive par Tailscale, depuis le seul téléphone. Son adresse Tailscale (`100.…`, fixe) se lit dans l'appli Tailscale ou avec `tailscale status` :
+
+```sh
+sudo ufw allow in on tailscale0 from <IP Tailscale du téléphone> to any port 3000 proto tcp
+```
+
+Elle se retire de la même façon : `sudo ufw delete allow in on tailscale0 from <IP Tailscale du téléphone> to any port 3000 proto tcp`.
 
 1. **Compiler la version de développement**, la première fois puis après chaque changement natif (`app.json`, greffon, dépendance native). Il faut les mêmes outils que pour l'APK de tous les jours (SDK Android et JDK complet, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)), avec `assembleDebug` au lieu de `assembleRelease` :
 
