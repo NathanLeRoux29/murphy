@@ -29,6 +29,8 @@ export interface Config {
     readonly geocodingUrl: string;
     readonly forecastUrl: string;
   };
+  /** Base URL of the self-hosted SearXNG instance; `null` turns web search off. */
+  readonly searxngUrl: string | null;
 }
 
 /**
@@ -136,6 +138,8 @@ const schema = z.object({
     'https://geocoding-api.open-meteo.com/v1',
   ),
   WEATHER_FORECAST_URL: baseUrl(trimTrailingSlashes).default('https://api.open-meteo.com/v1'),
+  // SearXNG hosted on the PC: no default, web search stays off without it.
+  SEARXNG_URL: baseUrl(trimTrailingSlashes).optional(),
 });
 
 const OPTIONAL_VARIABLES = [
@@ -146,6 +150,7 @@ const OPTIONAL_VARIABLES = [
   'LOG_LEVEL',
   'WEATHER_GEOCODING_URL',
   'WEATHER_FORECAST_URL',
+  'SEARXNG_URL',
 ];
 
 /** Names of every environment variable `loadConfig` reads. */
@@ -185,5 +190,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       geocodingUrl: values.WEATHER_GEOCODING_URL,
       forecastUrl: values.WEATHER_FORECAST_URL,
     }),
+    searxngUrl: values.SEARXNG_URL ?? null,
   });
 }

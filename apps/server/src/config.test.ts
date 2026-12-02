@@ -18,6 +18,7 @@ const optional = [
   'LOG_LEVEL',
   'WEATHER_GEOCODING_URL',
   'WEATHER_FORECAST_URL',
+  'SEARXNG_URL',
 ] as const;
 const weatherUrls = ['WEATHER_GEOCODING_URL', 'WEATHER_FORECAST_URL'] as const;
 
@@ -69,6 +70,7 @@ describe('loadConfig', () => {
         geocodingUrl: 'https://geocoding-api.open-meteo.com/v1',
         forecastUrl: 'https://api.open-meteo.com/v1',
       },
+      searxngUrl: null,
     });
   });
 
@@ -82,6 +84,7 @@ describe('loadConfig', () => {
       LOG_LEVEL: 'silent',
       WEATHER_GEOCODING_URL: 'http://127.0.0.1:8080/geo',
       WEATHER_FORECAST_URL: 'http://127.0.0.1:8081',
+      SEARXNG_URL: 'http://127.0.0.1:8899',
     });
     expect(config).toMatchObject({
       port: 0,
@@ -90,6 +93,7 @@ describe('loadConfig', () => {
       llm: { idleTimeoutMs: 250 },
       logLevel: 'silent',
       weather: { geocodingUrl: 'http://127.0.0.1:8080/geo', forecastUrl: 'http://127.0.0.1:8081' },
+      searxngUrl: 'http://127.0.0.1:8899',
     });
   });
 
@@ -128,6 +132,7 @@ describe('loadConfig', () => {
       LOG_LEVEL: 'valeur-niveau-secret',
       WEATHER_GEOCODING_URL: 'valeur-geocodage-secret',
       WEATHER_FORECAST_URL: 'https://exemple.test/?secret=1',
+      SEARXNG_URL: 'valeur-recherche-secret',
     });
     expect(message).not.toMatch(/secret/);
     for (const name of CONFIG_VARIABLES.filter((n) => n !== 'HOST' && n !== 'DB_PATH')) {
@@ -200,6 +205,36 @@ describe('loadConfig', () => {
     ])('rejects %j', (input, reason) => {
       expect(messageOf({ ...validEnv, [name]: input })).toBe(
         `Configuration invalide : ${name} (${reason})`,
+      );
+    });
+  });
+
+  describe('SEARXNG_URL', () => {
+    it('is null when unset: web search is off', () => {
+      expect(loadConfig(validEnv).searxngUrl).toBeNull();
+    });
+
+    it.each([
+      ['http://127.0.0.1:8080', 'http://127.0.0.1:8080'],
+      ['http://searxng:8080/', 'http://searxng:8080'],
+      ['  HTTP://SearXNG:8080/recherche/  ', 'http://searxng:8080/recherche'],
+      ['http://[::1]:8080', 'http://[::1]:8080'],
+      // Only the LLM URL loses this suffix: the SearXNG URL is kept as written.
+      ['https://exemple.test/chat/completions', 'https://exemple.test/chat/completions'],
+    ])('normalises %j to %j', (input, expected) => {
+      expect(loadConfig({ ...validEnv, SEARXNG_URL: input }).searxngUrl).toBe(expected);
+    });
+
+    it.each([
+      ['pas une url', 'doit être une URL http ou https'],
+      ['ftp://exemple.test', 'doit être une URL http ou https'],
+      ['http:///recherche', "doit avoir un nom d'hôte"],
+      ['http://user@127.0.0.1:8080', "ne doit pas contenir d'identifiants"],
+      ['http://127.0.0.1:8080/search?format=json', 'ne doit pas contenir de paramètres'],
+      ['http://127.0.0.1:8080#ancre', 'ne doit pas contenir de paramètres'],
+    ])('rejects %j', (input, reason) => {
+      expect(messageOf({ ...validEnv, SEARXNG_URL: input })).toBe(
+        `Configuration invalide : SEARXNG_URL (${reason})`,
       );
     });
   });
