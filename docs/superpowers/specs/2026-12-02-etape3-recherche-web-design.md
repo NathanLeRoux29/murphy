@@ -76,7 +76,8 @@ Le serveur va chercher des adresses choisies par le modèle : c'est le point sen
   - Est refusé tout ce qui n'est pas une adresse publique ordinaire (« unicast ») : PC lui-même, `0.0.0.0`, réseaux privés et Tailscale (`100.64.0.0/10`), adresses de lien local, multidiffusion, plages réservées ou de documentation, et les adresses IPv4 cachées dans de l'IPv6.
   - Chaque redirection (3 au plus) est revérifiée de la même façon.
   - Il n'existe aucun réglage pour autoriser le réseau local ; les tests injectent un faux lecteur ou une fausse résolution.
-- **Limites** : délai par page, taille lue (comptée après décompression), types `text/html` et `text/plain`, texte gardé coupé. Les valeurs sont fixées et testées dans #135 (ordre de grandeur : 10 s, 2 Mo, 8 000 caractères).
+  - Risque restant, accepté : l'adresse publique de la box est une adresse publique comme une autre. Une page qui la vise passe la vérification, et la connexion peut aboutir sur la box ou sur un port qu'elle redirige vers le PC. Seuls les ports 80 et 443 sont permis ; ne rediriger aucun service sensible sur ces ports.
+- **Limites** : délai par page, taille lue (comptée après décompression), types `text/html` et `text/plain`, texte gardé coupé. Les valeurs sont fixées et testées dans #135 (10 s, 2 Mio, 8 000 caractères). L'analyse du HTML se fait dans un fil séparé, limité en mémoire et arrêté au bout du délai : une page piégée ne peut pas figer le serveur.
 - **Injection de consignes** : une page peut contenir « ignore tes consignes… ».
   - Le texte des pages est rendu au modèle dans un champ marqué comme non fiable, et les consignes fixes disent de ne jamais lui obéir.
   - `read_page` n'ouvre que les adresses des résultats de la réponse, des sources enregistrées ou celles écrites par le propriétaire : une page ne peut pas envoyer Murphy vers l'adresse d'un pirate qui contiendrait un morceau de la conversation.
