@@ -29,7 +29,7 @@ export class ReplySources {
   readonly #searchResults = new Set<string>();
   /** Keys of the pages read in full: their text is already in the reply. */
   readonly #pagesRead = new Set<string>();
-  /** Keys of the pages read, then discarded (redirected to another site): not worth a new read. */
+  /** Keys of the pages read, then discarded (redirected, or not showable): not worth a new read. */
   readonly #pagesDiscarded = new Set<string>();
   /** Keys of the pages being read: a second read of one would pay for the same text twice. */
   readonly #pagesReading = new Set<string>();
@@ -134,7 +134,10 @@ export class ReplySources {
     return key !== null && this.#pagesRead.has(key);
   }
 
-  /** The page was read, but its text was not kept (it ended up on another site): never read again. */
+  /**
+   * The page was read, but its text was not kept (it ended up on another site, or the app could
+   * not show it among the sources): never read again.
+   */
   markPageDiscarded(url: string): void {
     const key = sourceKey(url);
     if (key !== null) this.#pagesDiscarded.add(key);

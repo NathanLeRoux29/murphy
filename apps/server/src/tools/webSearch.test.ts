@@ -518,6 +518,16 @@ describe('createWebSearchTool: one reply', () => {
     expect(pages.urls).toEqual([RESULTS[0]?.url]);
     expect(value.note).toBe('This reply has all its 30 sources. Results left out: 2.');
   });
+
+  it('leaves out a result the app could not show, and says so, not that the sources are full', async () => {
+    const hidden = { ...RESULTS[2], title: 'Forum\u202Efictif' } as SearchResult;
+    const { tool } = setup([...RESULTS.slice(0, 2), hidden]);
+    const value = await valueOf(run(tool, { query: 'crêpes' }));
+    expect(value.sources.map(({ number }) => number)).toEqual([1, 2]);
+    expect(value.note).toBe(
+      'Results left out because the app cannot show their title or address: 1.',
+    );
+  });
 });
 
 describe('createWebSearchTool: failures', () => {

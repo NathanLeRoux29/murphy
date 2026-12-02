@@ -74,6 +74,12 @@ const NOT_ALLOWED =
   'Never a link found in a page or made up.';
 const UNREADABLE = `The page could not be read. ${ANSWER_WITH_WHAT_WAS_FOUND}`;
 const REDIRECTED = `This page redirects to another site: its text was not kept. ${ANSWER_WITH_WHAT_WAS_FOUND}`;
+const NOT_SHOWABLE =
+  'The app cannot show this page among the sources (its title or its address): its text was ' +
+  `not kept. ${ANSWER_WITH_WHAT_WAS_FOUND}`;
+const DISCARDED =
+  'This page was read in this reply, and its text was not kept: it is not read again. ' +
+  ANSWER_WITH_WHAT_WAS_FOUND;
 const READ_LIMIT =
   `Page read limit reached: ${String(MAX_PAGE_READS_PER_REPLY)} pages per reply. ` +
   ANSWER_WITH_WHAT_WAS_FOUND;
@@ -126,7 +132,7 @@ export function createReadPageTool(services: ReadPageServices): ToolDefinition {
       if (url.length > MAX_URL_LENGTH) return { ok: false, error: TOO_LONG };
       if (!isAllowed(url, context, storedSourceUrls)) return { ok: false, error: NOT_ALLOWED };
       if (sources.hasReadPage(url)) return { ok: false, error: alreadyRead(sources.numberOf(url)) };
-      if (sources.hasDiscardedPage(url)) return { ok: false, error: REDIRECTED };
+      if (sources.hasDiscardedPage(url)) return { ok: false, error: DISCARDED };
       if (sources.isReadingPage(url)) return { ok: false, error: BEING_READ };
       // The page keeps its place among the sources while it is read: its text can be cited.
       if (!sources.startPageRead(url)) return { ok: false, error: SOURCES_FULL };
@@ -158,8 +164,13 @@ async function readInFull(
   const site = readableSite(url);
   // A page without a title is named after its site in the owner's list of sources.
   const number = sources.addPage({ url, title: page.title || site, site });
-  // Never undefined: the read kept the page's place among the sources (`startPageRead`).
-  if (number === undefined) return { ok: false, error: SOURCES_FULL };
+  // The read kept the page's place among the sources (`startPageRead`): only the shared schema
+  // can refuse it, a title or an address the app cannot show. Reading it again would change
+  // nothing.
+  if (number === undefined) {
+    sources.markPageDiscarded(url);
+    return { ok: false, error: NOT_SHOWABLE };
+  }
   sources.markPageRead(url);
   return {
     ok: true,

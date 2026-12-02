@@ -56,42 +56,71 @@ const PRIVATE_USE_END = 0xf8ff;
 /** Line ends as the renderer reads them: `\r\n` and a lone `\r` are `\n`. */
 const LINE_END = /\r\n?/g;
 
-/** What may stand before a line's text in a quote or a list: the containers' marks. */
-const CONTAINER_PREFIX = /^[ \t>]*$/;
+/** A number in a citation. */
+const NUMBER = /\d+/g;
 
-/** What may stand before a definition in its line: containers and list bullets. */
-const BLOCK_PREFIX = /^[ \t>*+\-.)\d]*$/;
+/** What the containers put before a line's text: quote marks and indentation. */
+const CONTAINER_MARKS = ' \t>';
 
-/** A citation of the text, and where its marked form stands in the text the lexer reads. */
+/** What may stand before a block's first line: the containers' marks and list bullets. */
+const BLOCK_MARKS = ' \t>*+-.)0123456789';
+
+/** A line break and the containers' marks after it. */
+const LINE_MARKS = /\n[ \t>]*/g;
+
+/** One of the containers' marks. */
+const CONTAINER_MARK = /^[ \t>]$/;
+
+/** Left as written, citing nothing: code and raw HTML. */
+const UNREAD: ReadonlySet<string> = new Set(['code', 'codespan', 'html']);
+
+/** A citation of the text, and its marked form in the text the lexer reads. */
 interface MarkedCitation extends CitationMark {
   markedStart: number;
   markedEnd: number;
+  /** Each number swapped for marker + index + marker; brackets, commas and spaces as written. */
+  form: string;
+}
+
+/** The text the lexer reads: the numbers of each citation marked, everything else as written. */
+interface MarkedText {
+  text: string;
+  marker: string;
+  citations: MarkedCitation[];
+  /** Each number marked, by index: the citation it belongs to, and its digits as written. */
+  numbers: { citation: number; digits: string }[];
 }
 
 /** What the renderer makes of the marked text, in its order. */
 type Reading =
   /** A citation in rendered text. */
   | { kind: 'citation'; citation: MarkedCitation }
-  /**
-   * A link whose text holds citations: replaced by them, its address dropped. `anchor`, the
-   * first of them, tells where it stands.
-   */
-  | { kind: 'link'; raw: string; anchor: MarkedCitation; citations: MarkedCitation[] }
-  /** A reference definition: dropped. */
-  | { kind: 'definition'; raw: string };
+  /** A link whose text holds citations: replaced by them, its address dropped. */
+  | {
+      kind: 'link';
+      raw: string;
+      first: MarkedCitation;
+      last: MarkedCitation;
+      citations: MarkedCitation[];
+    }
+  /** A citation in the text of an image, which can never show as one: dropped. */
+  | { kind: 'alt'; citation: MarkedCitation }
+  /** A reference definition, starting on line `line` of the text: dropped. */
+  | { kind: 'definition'; raw: string; line: number };
 
-/** The text the lexer reads: each citation's numbers swapped for a marker, `[` and `]` kept. */
-interface MarkedText {
-  text: string;
-  marker: string;
-  citations: MarkedCitation[];
-}
-
-/** A piece of the marked text to replace. */
+/** A piece of the marked text to replace, and the citations its new text shows. */
 interface Edit {
   start: number;
   end: number;
   text: string;
+  cites: number[];
+}
+
+/** The text rewritten, the sources it cites, and the numbers of its citations in order. */
+interface Rewritten {
+  text: string;
+  sources: Source[];
+  written: number[];
 }
 
 /** A private use character the text does not hold, if any is left. */
@@ -108,12 +137,72 @@ function freeMarker(text: string): string | undefined {
   return undefined;
 }
 
-/** The citations whose markers `value` holds (`marker` + index + `marker`), in order. */
-function markedIn(value: string, { marker, citations }: MarkedText): MarkedCitation[] {
+/**
+ * The text with each number of a citation swapped for marker + index + marker. The brackets,
+ * commas and spaces stay: the lexer cuts the marked text exactly as it cuts the text.
+ */
+function markCitations(text: string, marker: string): MarkedText {
+  const numbers: MarkedText['numbers'] = [];
+  let marked = '';
+  let cursor = 0;
+  const citations = findCitations(text).map((citation, index): MarkedCitation => {
+    marked += text.slice(cursor, citation.start);
+    const form = text.slice(citation.start, citation.end).replace(NUMBER, (digits) => {
+      numbers.push({ citation: index, digits });
+      return `${marker}${String(numbers.length - 1)}${marker}`;
+    });
+    const markedStart = marked.length;
+    marked += form;
+    cursor = citation.end;
+    return { ...citation, markedStart, markedEnd: marked.length, form };
+  });
+  return { text: marked + text.slice(cursor), marker, citations, numbers };
+}
+
+/**
+ * The citations `value` holds, in order: those whose whole marked form it holds, or, in the text
+ * of a link (whose brackets may be the citation's: `[1](https://…)`), any of whose numbers.
+ */
+function citationsIn(
+  value: string,
+  { marker, citations, numbers }: MarkedText,
+  whole: boolean,
+): MarkedCitation[] {
+  const found = new Set<MarkedCitation>();
+  let at = 0;
+  for (const [index, piece] of value.split(marker).entries()) {
+    // An odd piece is a number's index. A form starts with `[` just before its first marker:
+    // for any other number of a group, a comma or a space stands there instead.
+    if (index % 2 === 1) {
+      const formStart = at - marker.length - 1;
+      for (const { citation } of numbers.slice(Number(piece), Number(piece) + 1)) {
+        for (const marked of citations.slice(citation, citation + 1)) {
+          if (!whole || value.startsWith(marked.form, formStart)) found.add(marked);
+        }
+      }
+    }
+    at += piece.length + marker.length;
+  }
+  return [...found];
+}
+
+/** The marked text with the numbers still marked (code, addresses…) given back as written. */
+function unmarked(value: string, { marker, numbers }: MarkedText): string {
   return value
     .split(marker)
-    .filter((_, at) => at % 2 === 1)
-    .flatMap((index) => citations.slice(Number(index), Number(index) + 1));
+    .map((piece, index) =>
+      index % 2 === 0
+        ? piece
+        : numbers
+            .slice(Number(piece), Number(piece) + 1)
+            .map(({ digits }) => digits)
+            .join(''),
+    )
+    .join('');
+}
+
+function lineBreaks(text: string): number {
+  return text.split('\n').length - 1;
 }
 
 /** The tokens inside a token, whatever holds them. */
@@ -125,159 +214,140 @@ function childrenOf(token: MarkedToken): Token[] {
   return ('tokens' in token ? token.tokens : undefined) ?? [];
 }
 
-/** Left as written, citing nothing: code, raw HTML, images. */
-const UNREAD: ReadonlySet<string> = new Set(['code', 'codespan', 'html', 'image']);
+/**
+ * The readings of block tokens starting on line `line` of the text. The containers' children
+ * start on the containers' first line, one line per line break of each token before them: that
+ * is how a definition is found where the lexer read it, never by its text.
+ */
+function* readBlocks(tokens: Token[], line: number, marked: MarkedText): Generator<Reading> {
+  let at = line;
+  for (const generic of tokens) {
+    const token = generic as MarkedToken;
+    if (token.type === 'def') {
+      yield { kind: 'definition', raw: token.raw, line: at };
+    } else if (token.type === 'blockquote' || token.type === 'list_item') {
+      yield* readBlocks(token.tokens, at, marked);
+    } else if (token.type === 'list') {
+      yield* readBlocks(token.items, at, marked);
+    } else {
+      yield* readInline([token], marked);
+    }
+    at += lineBreaks(token.raw);
+  }
+}
 
 /**
- * The citations, links and definitions of the tokens, in their order. Only text the renderer
- * shows counts: code, raw HTML, images, autolinks and addresses are left alone.
+ * The citations, links and images of the tokens, in their order. Only text the renderer shows
+ * counts: code, raw HTML, autolinks and addresses are left alone.
  */
-function* readTokens(tokens: Token[], marked: MarkedText): Generator<Reading> {
+function* readInline(tokens: Token[], marked: MarkedText, inLink = false): Generator<Reading> {
   for (const generic of tokens) {
     const token = generic as MarkedToken;
     if (UNREAD.has(token.type)) continue;
-    if (token.type === 'def') {
-      yield { kind: 'definition', raw: token.raw };
+    if (token.type === 'image') {
+      for (const citation of citationsIn(token.text, marked, true)) {
+        yield { kind: 'alt', citation };
+      }
     } else if (token.type === 'link') {
       // An autolink or a bare address starts otherwise: its text is its address.
       if (!token.raw.startsWith('[')) continue;
-      // Only text in a link: neither a link nor a definition.
-      const inLink = [...readTokens(token.tokens, marked)]
-        .filter((reading) => reading.kind === 'citation')
-        .map(({ citation }) => citation);
-      for (const anchor of inLink.slice(0, 1)) {
-        yield { kind: 'link', raw: token.raw, anchor, citations: inLink };
+      const readings = [...readInline(token.tokens, marked, true)];
+      const citations = readings.flatMap((reading) =>
+        reading.kind === 'citation' ? [reading.citation] : [],
+      );
+      const [first] = citations;
+      const last = citations.at(-1);
+      if (first !== undefined && last !== undefined) {
+        yield { kind: 'link', raw: token.raw, first, last, citations };
       }
+      // The images of the link.
+      yield* readings.filter((reading) => reading.kind === 'alt');
     } else if (token.type === 'text' && token.tokens === undefined) {
-      for (const citation of markedIn(token.raw, marked)) yield { kind: 'citation', citation };
+      for (const citation of citationsIn(token.raw, marked, !inLink)) {
+        yield { kind: 'citation', citation };
+      }
     } else {
-      yield* readTokens(childrenOf(token), marked);
+      yield* readInline(childrenOf(token), marked, inLink);
     }
   }
 }
 
 /**
- * Where `line` starts, from `from` on: right there for the first line of a token, or after the
- * marks of its containers (`> `, indentation), which the lexer took off. A line that is not the
- * last must end there.
+ * Where a link holding citations stands, `undefined` if it cannot be told for sure. Its first
+ * and last citations pin it; the lines between them may have lost their containers' marks, and
+ * the lexer may have rewritten their indentation.
  */
-function lineStart(
-  text: string,
-  from: number,
-  line: string,
-  first: boolean,
-  last: boolean,
-): number | undefined {
-  for (
-    let start = from;
-    start <= text.length && CONTAINER_PREFIX.test(text.slice(from, start));
-    start += 1
-  ) {
-    if (text.startsWith(line, start) && (last || text[start + line.length] === '\n')) return start;
-    if (first) break;
-  }
-  return undefined;
-}
-
-/** Where `raw`, a token as the lexer saw it inside its containers, ends in `text` from `start`. */
-function endOf(text: string, start: number, raw: string): number | undefined {
-  const lines = raw.split('\n');
-  let at = start;
-  for (const [index, line] of lines.entries()) {
-    // A line but the last is followed by its line break (`lineStart`): the next one comes after.
-    const from = index > 0 ? at + 1 : at;
-    const found = lineStart(text, from, line, index === 0, index === lines.length - 1);
-    if (found === undefined) return undefined;
-    at = found + line.length;
-  }
-  return at;
-}
-
-/** Where a link holding `citation` stands, `undefined` if it cannot be found. */
 function linkEdit(
   text: string,
-  raw: string,
-  citation: MarkedCitation,
-  replacement: string,
+  { raw, first, last }: Extract<Reading, { kind: 'link' }>,
+  replacement: Omit<Edit, 'start' | 'end'>,
 ): Edit | undefined {
-  const offset = raw.indexOf(text.slice(citation.markedStart, citation.markedEnd));
-  // Each line before the citation may have lost the marks of its containers.
-  const linesBefore = raw.slice(0, offset).split('\n').length - 1;
-  const latest = citation.markedStart - offset;
-  for (let start = latest; start >= Math.max(0, latest - linesBefore * 16); start -= 1) {
-    const end = endOf(text, start, raw);
-    if (end !== undefined) return { start, end, text: replacement };
+  const before = raw.slice(0, raw.indexOf(first.form));
+  const after = raw.slice(raw.indexOf(last.form) + last.form.length);
+  let start = first.markedStart;
+  for (let line = lineBreaks(before); line > 0; line -= 1)
+    start = text.lastIndexOf('\n', start - 1);
+  // Its first line, the one with `[`, is as written.
+  start -= before.split('\n', 1).join('').length;
+  let end = last.markedEnd;
+  const linesAfter = lineBreaks(after);
+  for (let line = linesAfter; line > 0; line -= 1) end = text.indexOf('\n', end) + 1;
+  if (linesAfter > 0) {
+    while (CONTAINER_MARK.test(text.charAt(end))) end += 1;
+    end += after.slice(after.lastIndexOf('\n') + 1).trimStart().length;
+  } else {
+    end += after.length;
   }
-  return undefined;
+  const found = text.slice(start, end);
+  if (found.replace(LINE_MARKS, '\n') !== raw.replace(LINE_MARKS, '\n')) return undefined;
+  return { start, end, ...replacement };
 }
 
-/** Where the next definition stands, from `from` on, `undefined` if it cannot be found. */
-function definitionEdit(text: string, raw: string, from: number): Edit | undefined {
-  const newline = raw.indexOf('\n');
-  const firstLine = newline === -1 ? raw : raw.slice(0, newline);
-  for (let start = text.indexOf(firstLine, from); start !== -1;) {
-    const lineBegins = text.lastIndexOf('\n', start - 1) + 1;
-    const end = BLOCK_PREFIX.test(text.slice(lineBegins, start))
-      ? endOf(text, start, raw)
-      : undefined;
-    if (end !== undefined) return { start, end, text: '' };
-    start = text.indexOf(firstLine, start + 1);
-  }
-  return undefined;
-}
-
-/** Every citation escaped as `\[n]`: what is left when the text cannot be read safely. */
-function neutralized(text: string, citations: readonly CitationMark[]): CitedText {
-  let rewritten = '';
-  let cursor = 0;
-  for (const { start, end } of citations) {
-    rewritten += `${text.slice(cursor, start)}\\${text.slice(start, end)}`;
-    cursor = end;
-  }
-  return { text: rewritten + text.slice(cursor), sources: [] };
+function onlyOf(value: string, allowed: string): boolean {
+  for (const char of value) if (!allowed.includes(char)) return false;
+  return true;
 }
 
 /**
- * Keeps the sources the text cites, renumbered 1, 2, 3… in the order the text first cites them,
- * and rewrites the text with those numbers. The server applies it when a reply stops, the app
- * while it streams; applying it again changes nothing.
- *
- * The text is read as the app's Markdown renderer reads it (marked), so that the server and the
- * app find the same citations:
- * - a citation is `[n]` or a group `[n, m]` (rewritten `[n][m]`, `findCitations`) in rendered
- *   text, bold, a list, a quote, a heading or a table included;
- * - code, raw HTML, images, autolinks, bare addresses and the address of a link are left as
- *   written, and cite nothing; so is an escaped `\[n]`;
- * - a link whose text holds citations is replaced by them: its address, chosen by the model,
- *   never reaches a citation (`[1](https://…)`, `[1][x]`, `[[1]](https://…)`);
- * - every reference definition (`[x]: https://…`) is dropped, so no citation can turn into a
- *   link to an address the model wrote;
- * - a number without a source is neutralized, escaped as `\[n]`: it stays text, and can never
- *   point to a real source once the others are renumbered (a group without any source is
- *   escaped whole: `\[2020, 2024]`).
- *
- * Line ends come back as `\n`. A text that cannot be read safely (a link whose place is lost, a
- * text holding all 6 400 private use characters) has every citation neutralized.
+ * Where a definition starting on the line at `lineStart` stands, `undefined` if it cannot be
+ * told for sure. Each line must end with the definition's, after the containers' marks only. A
+ * line it fills whole goes with its line break.
  */
-export function renumberCitations(text: string, sources: readonly Source[]): CitedText {
-  const normalized = text.replace(LINE_END, '\n');
-  const citations = findCitations(normalized);
-  const marker = freeMarker(normalized);
-  if (marker === undefined) return neutralized(normalized, citations);
+function definitionEdit(text: string, lineStart: number, raw: string): Edit | undefined {
+  let length = raw.length;
+  while (raw.charAt(length - 1) === '\n') length -= 1;
+  let start = lineStart;
+  let end = lineStart;
+  for (const [index, rawLine] of raw.slice(0, length).split('\n').entries()) {
+    const next = text.indexOf('\n', end);
+    const lineEnd = next === -1 ? text.length : next;
+    // The lexer may rewrite the spaces at both ends of a line.
+    const line = text.slice(end, lineEnd).trimEnd();
+    const content = rawLine.trim();
+    const marks = line.slice(0, line.length - content.length);
+    if (!line.endsWith(content) || !onlyOf(marks, index === 0 ? BLOCK_MARKS : CONTAINER_MARKS)) {
+      return undefined;
+    }
+    if (index === 0 && !onlyOf(marks, ' \t')) start += marks.length;
+    end = lineEnd + 1;
+  }
+  return {
+    start,
+    end: start === lineStart ? Math.min(end, text.length) : end - 1,
+    text: '',
+    cites: [],
+  };
+}
 
-  // Each citation's numbers swapped for a marker, its brackets kept: the Markdown means the same.
-  let withMarkers = '';
-  let cursor = 0;
-  const markedCitations: MarkedCitation[] = citations.map((citation, index) => {
-    withMarkers += normalized.slice(cursor, citation.start);
-    const markedStart = withMarkers.length;
-    withMarkers += `[${marker}${String(index)}${marker}]`;
-    cursor = citation.end;
-    return { ...citation, markedStart, markedEnd: withMarkers.length };
-  });
-  withMarkers += normalized.slice(cursor);
-  const marked: MarkedText = { text: withMarkers, marker, citations: markedCitations };
-  const readings = [...readTokens(markdown.lexer(withMarkers), marked)];
+/**
+ * The text rewritten with its citations renumbered, `undefined` if it cannot be read safely: a
+ * link or a definition whose place is lost, a text holding all 6 400 private use characters.
+ */
+function rewrite(text: string, sources: readonly Source[]): Rewritten | undefined {
+  const marker = freeMarker(text);
+  if (marker === undefined) return undefined;
+  const marked = markCitations(text, marker);
+  const readings = [...readBlocks(markdown.lexer(marked.text), 0, marked)];
 
   const byNumber = new Map(sources.map((source) => [source.number, source]));
   const renumbered = new Map<number, number>();
@@ -293,60 +363,172 @@ export function renumberCitations(text: string, sources: readonly Source[]): Cit
     }
     return shownAs;
   };
-  const rewriteCitation = (citation: MarkedCitation): string => {
+  const rewriteCitation = (citation: CitationMark): Omit<Edit, 'start' | 'end'> => {
     const parts = citation.numbers.map((number) => ({ number, renumber: cite(number) }));
-    if (parts.every(({ renumber }) => renumber === undefined)) {
-      return `\\${normalized.slice(citation.start, citation.end)}`;
-    }
-    return parts
-      .map(({ number, renumber }) =>
-        renumber === undefined ? `\\[${String(number)}]` : `[${String(renumber)}]`,
-      )
-      .join('');
+    const cites = parts.flatMap(({ renumber }) => (renumber === undefined ? [] : [renumber]));
+    if (cites.length === 0) return { text: `\\${text.slice(citation.start, citation.end)}`, cites };
+    const shown = parts.map(({ number, renumber }) =>
+      renumber === undefined ? `\\[${String(number)}]` : `[${String(renumber)}]`,
+    );
+    return { text: shown.join(''), cites };
+  };
+
+  // Definitions come in the order of their lines: where each line starts is found once.
+  let knownLine = 0;
+  let knownStart = 0;
+  const startOfLine = (line: number): number => {
+    for (; knownLine < line; knownLine += 1) knownStart = marked.text.indexOf('\n', knownStart) + 1;
+    return knownStart;
   };
 
   const edits: Edit[] = [];
-  let definitionsFrom = 0;
   for (const reading of readings) {
     let edit: Edit | undefined;
     if (reading.kind === 'citation') {
-      const { citation } = reading;
-      edit = {
-        start: citation.markedStart,
-        end: citation.markedEnd,
-        text: rewriteCitation(citation),
-      };
+      const { markedStart, markedEnd } = reading.citation;
+      edit = { start: markedStart, end: markedEnd, ...rewriteCitation(reading.citation) };
+    } else if (reading.kind === 'alt') {
+      const { markedStart, markedEnd } = reading.citation;
+      edit = { start: markedStart, end: markedEnd, text: '', cites: [] };
     } else if (reading.kind === 'link') {
-      const replacement = reading.citations.map(rewriteCitation).join('');
-      edit = linkEdit(withMarkers, reading.raw, reading.anchor, replacement);
+      const parts = reading.citations.map(rewriteCitation);
+      const replacement = {
+        text: parts.map((part) => part.text).join(''),
+        cites: parts.flatMap((part) => part.cites),
+      };
+      edit = linkEdit(marked.text, reading, replacement);
     } else {
-      edit = definitionEdit(withMarkers, reading.raw, definitionsFrom);
+      edit = definitionEdit(marked.text, startOfLine(reading.line), reading.raw);
     }
-    if (edit === undefined) return neutralized(normalized, citations);
-    if (reading.kind === 'definition') definitionsFrom = edit.end;
+    if (edit === undefined) return undefined;
     edits.push(edit);
   }
 
   let rewritten = '';
-  cursor = 0;
+  let cursor = 0;
+  const written: number[] = [];
   for (const edit of edits.sort((a, b) => a.start - b.start)) {
-    rewritten += withMarkers.slice(cursor, edit.start) + edit.text;
+    // The image of a link already replaced goes with it.
+    if (edit.start < cursor) continue;
+    rewritten += marked.text.slice(cursor, edit.start) + edit.text;
+    written.push(...edit.cites);
     cursor = edit.end;
   }
-  rewritten += withMarkers.slice(cursor);
-  // The markers left (code, addresses…) give back the citations as written.
-  return {
-    text: rewritten
-      .split(marker)
-      .map((piece, at) =>
-        at % 2 === 0
-          ? piece
-          : markedCitations
-              .slice(Number(piece), Number(piece) + 1)
-              .map(({ start, end }) => normalized.slice(start + 1, end - 1))
-              .join(''),
-      )
-      .join(''),
-    sources: cited,
-  };
+  rewritten += marked.text.slice(cursor);
+  return { text: unmarked(rewritten, marked), sources: cited, written };
+}
+
+/** What a link or an image shows: emphasis, code and escapes flattened, HTML tags left out. */
+function shownText(tokens: Token[]): string {
+  return tokens
+    .map((generic) => {
+      const token = generic as MarkedToken;
+      if (token.type === 'html') return '';
+      const children = childrenOf(token);
+      if (children.length > 0) return shownText(children);
+      return 'text' in token ? token.text : '';
+    })
+    .join('');
+}
+
+/** In what a link or an image shows, a bracket before a digit: what a citation looks like. */
+const BRACKETED_NUMBER = /\[\s*\p{Nd}/u;
+
+/** What a link shows, a lone number (or a few): it looks like a citation too. */
+const LONE_NUMBER = /^[\s,]*\p{Nd}[\s,\p{Nd}]*$/u;
+
+/** What a link or an image shows, as the owner reads it: compatibility forms folded, no format characters. */
+function shownPlain(tokens: Token[]): string {
+  return shownText(tokens)
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '');
+}
+
+/**
+ * Whether the renderer shows the rewritten text as it should: no reference definition, so no
+ * reference link; no link that reads as a citation, its address chosen by the model, nor any
+ * image; and, in the text it shows, exactly the citations written, in order. Marked decodes the
+ * entities of a text token: `&#91;1&#93;` shows as `[1]`, so the shown text is what is read.
+ */
+function rendersSafely(text: string, written: readonly number[]): boolean {
+  const tokens = markdown.lexer(text);
+  const found: number[] = [];
+  const safe = (list: Token[]): boolean =>
+    list.every((generic) => {
+      const token = generic as MarkedToken;
+      // An autolink or a bare address shows its address.
+      if (token.type === 'link' && !token.raw.startsWith('[')) return true;
+      if (token.type === 'link') {
+        const shown = shownPlain(token.tokens);
+        return !BRACKETED_NUMBER.test(shown) && !LONE_NUMBER.test(shown) && safe(token.tokens);
+      }
+      // The app shows the text of an image in brackets: a lone number is no citation there.
+      if (token.type === 'image') return !BRACKETED_NUMBER.test(shownPlain(token.tokens));
+      if (token.type === 'text' && token.tokens === undefined) {
+        for (const { numbers } of findCitations(token.text)) found.push(...numbers);
+        return true;
+      }
+      return UNREAD.has(token.type) || safe(childrenOf(token));
+    });
+  return (
+    Object.keys(tokens.links).length === 0 && safe(tokens) && String(found) === String(written)
+  );
+}
+
+/** A bracket written as an HTML entity, which the renderer decodes. */
+const BRACKET_ENTITY = /&(?:#0*9[13]|#[xX]0*5[bBdD]|[lr]brack|[lr]sqb);/g;
+
+/**
+ * Every bracket escaped, one already escaped aside, and brackets written as entities turned
+ * into escaped brackets first: nothing can be a link, a definition or a citation.
+ */
+function inert(text: string): string {
+  let result = '';
+  let backslashes = 0;
+  const decoded = text.replace(BRACKET_ENTITY, (entity) =>
+    /^&(?:#0*91|#[xX]0*5[bB]|lbrack|lsqb);$/.test(entity) ? '[' : ']',
+  );
+  for (const char of decoded) {
+    if ((char === '[' || char === ']') && backslashes % 2 === 0) result += '\\';
+    backslashes = char === '\\' ? backslashes + 1 : 0;
+    result += char;
+  }
+  return result;
+}
+
+/**
+ * Keeps the sources the text cites, renumbered 1, 2, 3… in the order the text first cites them,
+ * and rewrites the text with those numbers. The server applies it when a reply stops, the app
+ * while it streams; applying it again changes nothing.
+ *
+ * The text is read as the app's Markdown renderer reads it (marked), so that the server and the
+ * app find the same citations:
+ * - a citation is `[n]` or a group `[n, m]` (rewritten `[n][m]`, `findCitations`) in rendered
+ *   text, bold, a list, a quote, a heading or a table included;
+ * - code, raw HTML, autolinks, bare addresses and the address of a link are left as written,
+ *   and cite nothing; so is an escaped `\[n]`; a citation in the text of an image is dropped;
+ * - a link whose text holds citations is replaced by them: its address, chosen by the model,
+ *   never reaches a citation (`[1](https://…)`, `[1][x]`, `[[1]](https://…)`);
+ * - every reference definition (`[x]: https://…`) is dropped, so no citation can turn into a
+ *   link to an address the model wrote;
+ * - a number without a source is neutralized, escaped as `\[n]`: it stays text, and can never
+ *   point to a real source once the others are renumbered (a group without any source is
+ *   escaped whole: `\[2020, 2024]`).
+ *
+ * Line ends come back as `\n`. The result is read again as the renderer would: if anything in it
+ * could still mislead (a link that reads as a citation, a definition, a citation it did not
+ * write), or if the text cannot be read at all (nested too deeply), every bracket of the text is
+ * escaped instead, and it cites nothing.
+ */
+export function renumberCitations(text: string, sources: readonly Source[]): CitedText {
+  const normalized = text.replace(LINE_END, '\n');
+  try {
+    const rewritten = rewrite(normalized, sources);
+    if (rewritten !== undefined && rendersSafely(rewritten.text, rewritten.written)) {
+      return { text: rewritten.text, sources: rewritten.sources };
+    }
+  } catch {
+    // Nested too deeply for the lexer, whose stack overflows: nothing in it can be trusted.
+  }
+  return { text: inert(normalized), sources: [] };
 }

@@ -1,4 +1,4 @@
-import { MAX_SOURCES } from '@murphy/shared';
+import { MAX_SOURCES, sourceSchema } from '@murphy/shared';
 import type { JSONValue } from 'ai';
 import { object, string } from 'zod';
 
@@ -70,6 +70,12 @@ function sourcesFull(dropped: number): string {
   return `This reply has all its ${String(MAX_SOURCES)} sources. Results left out: ${String(dropped)}.`;
 }
 
+function notShowable(dropped: number): string {
+  return (
+    'Results left out because the app cannot show their title or address: ' + `${String(dropped)}.`
+  );
+}
+
 /** A result kept for the model: numbered in the reply's sources. */
 interface NumberedResult {
   number: number;
@@ -125,12 +131,18 @@ export function createWebSearchTool(services: WebSearchServices): ToolDefinition
         // An abort lands here too: the registry has already ended the call as interrupted.
         return { ok: false, error: UNAVAILABLE };
       }
-      // A result left without a number (the reply has all its sources) could not be cited.
+      // A result left without a number could not be cited: the reply has all its sources, or
+      // the shared schema refuses it (a title or an address the app cannot show).
+      let unshowable = 0;
       const numbered = results.flatMap((result): NumberedResult[] => {
         const site = readableSite(result.url);
-        const number = sources.addSearchResult({ url: result.url, title: result.title, site });
-        return number === undefined ? [] : [{ number, site, result }];
+        const source = { url: result.url, title: result.title, site };
+        const number = sources.addSearchResult(source);
+        if (number !== undefined) return [{ number, site, result }];
+        if (!sourceSchema.safeParse({ ...source, number: 1 }).success) unshowable += 1;
+        return [];
       });
+      const full = results.length - numbered.length - unshowable;
       // Pages whose text the reply already has: never read again, never paid for again.
       const readEarlier = new Set(
         numbered
@@ -171,9 +183,8 @@ export function createWebSearchTool(services: WebSearchServices): ToolDefinition
       }
       const notes = [
         ...(outOfReads ? [NO_PAGE_READS_LEFT] : []),
-        ...(numbered.length < results.length
-          ? [sourcesFull(results.length - numbered.length)]
-          : []),
+        ...(full > 0 ? [sourcesFull(full)] : []),
+        ...(unshowable > 0 ? [notShowable(unshowable)] : []),
       ];
       return {
         ok: true,

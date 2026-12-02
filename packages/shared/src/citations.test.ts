@@ -1,8 +1,20 @@
 import { Marked, type MarkedToken, type Token } from 'marked';
 import { describe, expect, it } from 'vitest';
 
-import { findCitations, renumberCitations } from './citations';
+import { findCitations, renumberCitations, type CitedText } from './citations';
 import type { Source } from './streamEvents';
+
+/** The app's renderer cuts the text with these options. */
+const renderer = new Marked({ gfm: true });
+
+/** The tokens inside a token, whatever holds them. */
+function childrenOf(token: MarkedToken): Token[] {
+  if (token.type === 'list') return token.items;
+  if (token.type === 'table') {
+    return [...token.header, ...token.rows.flat()].flatMap((cell) => cell.tokens);
+  }
+  return 'tokens' in token ? (token.tokens ?? []) : [];
+}
 
 /**
  * The numbers a renderer working on marked's tokens shows as citations, without repeats, in
@@ -20,17 +32,82 @@ function renderedCitations(text: string): number[] {
         if (token.raw.startsWith('[')) {
           for (const { numbers } of findCitations(token.text)) found.push(...numbers);
         }
-      } else if (token.type === 'list') {
-        visit(token.items);
-      } else if (token.type === 'table') {
-        visit([...token.header, ...token.rows.flat()].flatMap((cell) => cell.tokens));
-      } else if (token.type !== 'image' && 'tokens' in token) {
-        visit(token.tokens ?? []);
+      } else if (token.type !== 'image') {
+        visit(childrenOf(token));
       }
     }
   };
-  visit(new Marked({ gfm: true }).lexer(text));
+  visit(renderer.lexer(text));
   return [...new Set(found)];
+}
+
+/** What a link or an image shows: emphasis, code and escapes flattened, HTML tags left out. */
+function shownText(tokens: Token[]): string {
+  return tokens
+    .map((generic) => {
+      const token = generic as MarkedToken;
+      if (token.type === 'html') return '';
+      const children = childrenOf(token);
+      if (children.length > 0) return shownText(children);
+      return 'text' in token ? token.text : '';
+    })
+    .join('');
+}
+
+/**
+ * A label the owner would take for a citation: a bracket before a digit, or, for a link (the
+ * app shows an image's text in brackets), a lone number.
+ */
+function readsAsCitation(label: string, link: boolean): boolean {
+  const plain = label.normalize('NFKC').replace(/\p{Cf}/gu, '');
+  return /\[\s*\p{Nd}/u.test(plain) || (link && /^[\s,]*\p{Nd}[\s,\p{Nd}]*$/u.test(plain));
+}
+
+/**
+ * What the renderer would show to mislead, written independently of the code under test: a
+ * reference definition, a link or an image that reads as a citation (behind it, an address the
+ * model chose), or a citation of a number past the `kept` sources, as written or once its
+ * entities are decoded.
+ */
+function misleading(text: string, kept: number): string[] {
+  const found: string[] = [];
+  const tokens = renderer.lexer(text);
+  if (Object.keys(tokens.links).length > 0) found.push('a reference definition');
+  const visit = (list: Token[]): void => {
+    for (const generic of list) {
+      const token = generic as MarkedToken;
+      if (token.type === 'def') {
+        found.push(`a definition: ${token.raw}`);
+      } else if ((token.type === 'link' && token.raw.startsWith('[')) || token.type === 'image') {
+        if (readsAsCitation(shownText(token.tokens), token.type === 'link')) {
+          found.push(`a ${token.type}: ${token.raw}`);
+        }
+      } else if (token.type === 'text' && token.tokens === undefined) {
+        const cited = [...findCitations(token.raw), ...findCitations(token.text)];
+        for (const { numbers } of cited) {
+          for (const number of numbers.filter((n) => n < 1 || n > kept)) {
+            found.push(`an invented citation: ${String(number)}`);
+          }
+        }
+      } else if (token.type !== 'link') {
+        visit(childrenOf(token));
+      }
+    }
+  };
+  visit(tokens);
+  return found;
+}
+
+/**
+ * Renumbers `text`, then checks what the renderer makes of the result: nothing misleading, the
+ * kept sources cited and only them, and the same result when applied again.
+ */
+function renumberedSafely(text: string, list: readonly Source[]): CitedText {
+  const once = renumberCitations(text, list);
+  expect(misleading(once.text, once.sources.length)).toEqual([]);
+  expect(renderedCitations(once.text)).toEqual(once.sources.map(({ number }) => number));
+  expect(renumberCitations(once.text, once.sources)).toEqual(once);
+  return once;
 }
 
 describe('findCitations', () => {
@@ -305,22 +382,158 @@ describe('renumberCitations', () => {
     },
   );
 
-  it('neutralizes every number when it cannot tell where a definition stands', () => {
-    // After `>`, the lexer reads a tab as spaces: the definition is no longer found as written.
+  it('drops a definition after a quote mark and a tab, that the lexer reads as spaces', () => {
     const text = 'Voir [1].\n\n>\t[x]: https://evil.example';
-    expect(renumberCitations(text, sources(1))).toEqual({
-      text: 'Voir \\[1].\n\n>\t[x]: https://evil.example',
+    expect(renumberedSafely(text, sources(1))).toEqual({
+      text: 'Voir [1].\n\n>\t',
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('makes every bracket inert when it cannot tell where a link with a citation stands', () => {
+    // In a table, `\|` reaches the link as `|`: its place in the text is lost.
+    const text = '| a |\n|---|\n| [x\\|[2]](https://evil.example) |\n\nVoir [1].';
+    expect(renumberedSafely(text, sources(2))).toEqual({
+      text: '| a |\n|---|\n| \\[x\\|\\[2\\]\\](https://evil.example) |\n\nVoir \\[1\\].',
       sources: [],
     });
   });
 
-  it('neutralizes every number when it cannot tell where a link with a citation stands', () => {
-    // In a table, `\|` reaches the link as `|`: its place in the text is lost.
-    const text = '| a |\n|---|\n| [x\\|[2]](https://evil.example) |\n\nVoir [1].';
-    expect(renumberCitations(text, sources(2))).toEqual({
-      text: '| a |\n|---|\n| [x\\|\\[2]](https://evil.example) |\n\nVoir \\[1].',
+  it('finds a definition where the lexer read it, never by its text', () => {
+    // The first line is text, a paragraph's second line: only the last one is a definition.
+    const text = 'Texte\n[ 1 ]: https://evil.example\n\nVoir [1].\n\n[ 1 ]: https://evil.example';
+    expect(renumberedSafely(text, sources(1))).toEqual({
+      text: 'Texte\n[ 1 ]: https://evil.example\n\nVoir [1].\n\n',
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('leaves a code block holding the same line as a definition as it is', () => {
+    const code = '```\n[ 1 ]: https://evil.example\n```';
+    const text = `${code}\n\nVoir [1].\n\n[ 1 ]: https://evil.example`;
+    expect(renumberedSafely(text, sources(1))).toEqual({
+      text: `${code}\n\nVoir [1].\n\n`,
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('strips a link in a list item continued after a tab, and drops the definition after it', () => {
+    const text = '- a\n\n\t[x\n\t[1]](https://y.example)\n\n[e]: https://evil.example';
+    expect(renumberedSafely(text, sources(1))).toEqual({
+      text: '- a\n\n\t[1]\n\n',
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('strips a link that goes on in a quote after its last citation', () => {
+    const text = '> Voir [selon [2]\n> et plus](https://evil.example) et [1].';
+    expect(renumberedSafely(text, sources(2))).toEqual({
+      text: '> Voir [1] et [2].',
+      sources: [shown(2, 1), shown(1, 2)],
+    });
+  });
+
+  it('strips a link with an image and a citation, the image with it', () => {
+    const text = 'Voir [![[2]](https://img.example/i.png) [1]](https://evil.example).';
+    expect(renumberedSafely(text, sources(2))).toEqual({
+      text: 'Voir [1].',
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('leaves a link over a hard line break as it is', () => {
+    const text = 'Voir [1] et [a  \nb](https://a.example).';
+    expect(renumberedSafely(text, sources(1))).toEqual({ text, sources: [shown(1, 1)] });
+  });
+
+  it('drops a definition whose line ends with spaces the lexer took off', () => {
+    const text = 'Voir [1].\n\n- [x]: https://evil.example\t';
+    expect(renumberedSafely(text, sources(1))).toEqual({
+      text: 'Voir [1].\n\n- ',
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('makes every bracket inert when it cannot tell where a definition stands', () => {
+    // An empty item in a quote, then a lazy line: the lexer reads it again elsewhere.
+    const text = 'Voir [1].\n\n>- \n[x]: https://evil.example';
+    expect(renumberedSafely(text, sources(1))).toEqual({
+      text: 'Voir \\[1\\].\n\n>- \n\\[x\\]: https://evil.example',
       sources: [],
     });
+  });
+
+  it('drops a citation from the text of an image: it could never show as one', () => {
+    const text = 'Voir ![carte [2]](https://img.example/c.png) et [2].';
+    expect(renumberedSafely(text, sources(2))).toEqual({
+      text: 'Voir ![carte ](https://img.example/c.png) et [1].',
+      sources: [shown(2, 1)],
+    });
+  });
+
+  it.each([
+    ['an escaped citation', 'Voir [1] et [\\[2\\]](https://evil.example).'],
+    ['an escaped citation among words', 'Voir [1] et [a \\[2\\] b](https://evil.example).'],
+    ['a citation in code', 'Voir [1] et [`[2]`](https://evil.example).'],
+    ['a number and a space', 'Voir [1] et [2 ](https://evil.example).'],
+    ['a number between spaces', 'Voir [1] et [ 2 ](https://evil.example).'],
+    ['a number in bold', 'Voir [1] et [**2**](https://evil.example).'],
+    ['a number and a line break', 'Voir [1] et [2\n](https://evil.example).'],
+    ['a number in full width', 'Voir [1] et [\uFF12](https://evil.example).'],
+    ['a number written as an entity', 'Voir [1] et [&#50;](https://evil.example).'],
+  ])('makes every bracket inert when a link reads as a citation: %s', (_name, text) => {
+    const result = renumberedSafely(text, sources(2));
+    expect(result.sources).toEqual([]);
+    expect(findCitations(result.text)).toEqual([]);
+  });
+
+  it('makes the brackets inert by escaping them, an escaped one left as it is', () => {
+    const text = '[`[1]`](https://evil.example) \\[2] \\\\[3]';
+    expect(renumberedSafely(text, sources(3))).toEqual({
+      text: '\\[`\\[1\\]`\\](https://evil.example) \\[2\\] \\\\\\[3\\]',
+      sources: [],
+    });
+  });
+
+  it.each([
+    ['in a tag', 'Voir [3]. <span title=[1, 2]>'],
+    ['in an address', 'Voir [3]. https://e.example/a[1, 2][3]'],
+    ['in an autolink', 'Voir [3]. <https://e.example/[1, 2][9]>'],
+    ['with a tab, in a tag', 'Voir [3] et [2]. <x a=[1,\t2]>'],
+  ])('reads a group with its spaces, as the renderer cuts it: %s', (_name, text) => {
+    renumberedSafely(text, sources(3));
+  });
+
+  it('renumbers the citation after a group an address cuts, and leaves the group as written', () => {
+    expect(renumberedSafely('Voir [3]. https://e.example/a[1, 2][3]', sources(3))).toEqual({
+      text: 'Voir [1]. https://e.example/a[1, 2][1]',
+      sources: [shown(3, 1)],
+    });
+  });
+
+  it('makes every bracket inert when the text is nested too deeply to be read', () => {
+    const quotes = '>'.repeat(10_000);
+    expect(renumberCitations(`${quotes} [1]`, sources(1))).toEqual({
+      text: `${quotes} \\[1\\]`,
+      sources: [],
+    });
+  });
+
+  it.each([
+    ['a link over many lines', `[a\n${'b\n'.repeat(40_000)}[1]](https://x.example)`],
+    ['a link over many quoted lines', `> [a\n${'> b\n'.repeat(20_000)}> [1]](https://x.example)`],
+    ['many links', '[a [1]](https://x.example) '.repeat(3_000)],
+    ['many definitions', `Voir [1].\n\n${'[d]: https://e.example\n'.repeat(3_500)}`],
+    ['many definitions in quotes', `${'> [x]: https://e.example\n>\n'.repeat(3_000)}[1]`],
+    ['many citations', '[1]'.repeat(27_000)],
+    ['many groups', '[1, 2] '.repeat(11_000)],
+    ['many spaces before a line', `[a\n${' '.repeat(80_000)}[1]](https://x.example)`],
+    ['many backslashes', `${'\\'.repeat(80_000)}[1]`],
+    ['many brackets', '['.repeat(80_000)],
+  ])('reads 80 000 characters quickly: %s', (_name, text) => {
+    const started = performance.now();
+    renumberCitations(text, sources(2));
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('leaves an escaped number as it is: \\[3] is text', () => {
@@ -405,14 +618,208 @@ describe('renumberCitations', () => {
     });
   });
 
-  it('still neutralizes every number of a text that holds every private-use character', () => {
+  it('makes every bracket inert in a text that holds every private-use character', () => {
     let privateUse = '';
     for (let code = 0xe000; code <= 0xf8ff; code += 1) privateUse += String.fromCharCode(code);
     const text = `${privateUse}\n\nVoir [2] et [5], \`[1]\`.`;
     // The text cannot be read like the renderer then: no number stays a citation.
     expect(renumberCitations(text, sources(2))).toEqual({
-      text: `${privateUse}\n\nVoir \\[2] et \\[5], \`\\[1]\`.`,
+      text: `${privateUse}\n\nVoir \\[2\\] et \\[5\\], \`\\[1\\]\`.`,
       sources: [],
     });
+  });
+});
+
+describe('renumberCitations, on the texts the reviewers wrote to break it', () => {
+  it.each([
+    '[1](https://evil.example)',
+    '[**1**](https://evil.example)',
+    '[1 ](https://evil.example)',
+    '[[1] ](https://evil.example)',
+    '[source 1](https://evil.example)',
+    '[ 1 ](https://evil.example)',
+    '[1]\n\n[1]: https://evil.example',
+    '[ 1 ]\n\n[ 1 ]: https://evil.example',
+    '[\uFF11](https://evil.example)',
+    '[\u2460](https://evil.example)',
+    '[\\[1\\]](https://evil.example)',
+    '[&#91;1&#93;](https://evil.example)',
+    '[&#49;](https://evil.example)',
+    '[1]\n\n[&#49;]: https://evil.example',
+    '[1][]\n\n[1]: https://evil.example',
+    '[x][1]\n\n[1]: https://evil.example',
+    '[1][x]\n\n[x]: https://evil.example',
+    '[1]\n\n[1]:\nhttps://evil.example',
+    '[1]\n\n[1]:\n  https://evil.example\n  "t"',
+    '> [1]\n>\n> [1]: https://evil.example',
+    '- [1]\n\n  [1]: https://evil.example',
+    '- a\n  - [1]\n\n    [1]: https://evil.example',
+    '| a |\n|---|\n| [1](https://evil.example) |',
+    '| a |\n|---|\n| [1\\|2](https://evil.example) |',
+    '[1]\n\n[1]: <https://evil.example>',
+    '[1]\n\n   [1]: https://evil.example',
+    '[1]\n\n    [1]: https://evil.example',
+    '[1]\n\n[1]: https://evil.example\n[2]: https://evil2.example',
+    '[a\n1](https://evil.example)',
+    '[2](https://evil.example "t") then [1]',
+    '[![1](i.png) 2](https://evil.example)',
+    '[`1`](https://evil.example)',
+    '[<b>1</b>](https://evil.example)',
+    '[1](<https://evil.example>)',
+    '[[1]](https://evil.example)',
+    '[[[1]]](https://evil.example)',
+    '[[1][2]](https://evil.example)',
+    '[[1, 2]](https://evil.example)',
+    '[[5]](https://evil.example)',
+    '[5](https://evil.example)',
+    '[5]\n\n[5]: https://evil.example',
+    '[[1]]\n\n[[1]]: https://evil.example',
+    '**[1](https://evil.example)**',
+    '*[1](https://evil.example)*',
+    '~~[1](https://evil.example)~~',
+    '# [1](https://evil.example)',
+    'Titre\n=== [1](https://e.example)',
+    '[1](https://evil.example)\n===',
+    '[1]\n===\n\n[1]: https://evil.example',
+    '[foo]: https://evil.example\n\n[1][foo]',
+    '[FOO]: https://evil.example\n\n[1][foo]',
+    '[1][foo]\n\n[Foo]:\nhttps://evil.example',
+    '[1]\n\n[1]: https://evil.example\n\n[1]: https://evil2.example',
+    '[1] www.evil.example/1',
+    '[1] https://evil.example/[1]',
+    '[1] 1@evil.example',
+    'see 2 <https://evil.example/2> [1]',
+    '[1\n](https://evil.example)',
+    '[\n1](https://evil.example)',
+    '[1](https://evil.example\n"t")',
+    '>[1](https://evil.example)',
+    '> > [x\n> > 1](https://evil.example)',
+    '- [x\n  [1]](https://evil.example)',
+    '1. [x\n   [1]](https://evil.example)',
+    '> - [x\n>   [1]](https://evil.example)',
+    '\t[x\n\t[1]](https://evil.example)',
+    '- a\n\n\t[x\n\t[1]](https://evil.example)',
+    '[a \\[1\\] b](https://e.x)',
+    '[a \\\\[1] b](https://e.x)',
+    '**\\[1\\]**',
+    '| h |\n|---|\n| \\[1\\] |',
+    '[x\\]1[](https://e.x)',
+    'Voir [3]. Aussi [\\[1\\]](https://evil.example)',
+    'Voir [3]. [\\[9\\]](https://evil.example)',
+    '[a \\[2\\] b](https://evil.example) [1]',
+    '[[\\[2\\]]](https://evil.example)',
+    '[\\[1\\]][x]\n\n[x]: https://evil.example',
+    '- a\n\n\t[x\n\t[1]](https://y.example)\n\nVoir [[1]](https://evil.example)',
+    '- a\n\n\t[x\n\t[1]](https://y.example)\n\nVoir [[2, 3]](https://evil.example)',
+    '- a\n\n\t[x\n\t[1]](https://y.example)\n\nVoir [[1]][e]\n\n[e]: https://evil.example',
+    '![[1]](https://img.example/a.png)',
+    '[![[1]](https://img.example/a.png)](https://evil.example)',
+    '[`[1]`](https://evil.example)',
+    '[<span>[1]</span>](https://evil.example)',
+    '[<span>\n[1]</span>](https://evil.example)',
+    '(()](https://e.example)[1, 2]`][7]\t',
+    'x](https://e.example)[1]`][7]',
+    'Voir [3]`][5] ok',
+    '[3]`][9]',
+    'Voir [3] et www.e.example/a[2, 1][9]',
+    'Voir [3] et https://e.example/[2,\t1][1]',
+    'a@b.example[1, 2][7]',
+    '```\n[1]: https://evil.example\n```\n\nVoir [1].\n\n[1]: https://evil.example',
+    '<div>\n[1]: https://evil.example\n</div>\n\nVoir [1].\n\n[1]: https://evil.example',
+    '    [1]: https://evil.example\n\nVoir [1].\n\n[1]: https://evil.example',
+    'Voir [2] et [1].\n\n```md\n[1]: https://evil.example\n```\n\n[1]: https://evil.example',
+    '```\n[x]: https://evil.example\n```\n\nVoir [1][x] et [2].\n\n[x]: https://evil.example',
+    'Voir [2] puis [3].\n\n    [ 1 ]: https://evil.example\n\n[ 1 ]: https://evil.example',
+    '<!-- [ 1 ]: https://evil.example -->\n\nSelon [1].\n\n[ 1 ]: https://evil.example',
+    'Selon [1].\n\n> ```\n> [ 1 ]: https://evil.example\n> ```\n\n[ 1 ]: https://evil.example',
+    'Voir [1].\n\n| a |\n|---|\n\n[ 1 ]: https://evil.example\n[ 1 ]: https://evil.example',
+    '- a\n\n\t[x\n\t[1]](https://y)\n\n[e]: https://evil.example',
+    '| Outil | Source |\n|---|---|\n| A \\| B | [doc \\| v2 [1]](https://a.example) |',
+    '1. Étape\n\n   > [citation\n   > longue [1]](https://a.example)\n',
+    '- [x] tâche [1]\n- [ ] autre [2]',
+    '- [1] premier\n- [2](https://a.example) second',
+    "* [Lien [1]](https://a.example 'titre')\n* [Lien (2) [2]](<https://b.example/a b>)",
+  ])('shows nothing misleading, and stays the same applied again: %j', (text) => {
+    renumberedSafely(text, sources(3));
+  });
+});
+
+describe('renumberCitations, on random texts', () => {
+  const pieces = [
+    '[1]',
+    '[2]',
+    '[3]',
+    '[7]',
+    '[1, 2]',
+    '[2,7]',
+    '\\',
+    '`',
+    '    ',
+    '  ',
+    '- ',
+    '1. ',
+    '> ',
+    '# ',
+    '\n',
+    '\n',
+    '\n\n',
+    '\r\n',
+    '\r',
+    '<',
+    '>',
+    '[x]: https://e.example',
+    '[1]: https://e.example',
+    '"t"',
+    'text ',
+    '**',
+    '_',
+    '|',
+    '---',
+    '[x](https://e.example)',
+    '](https://e.example)',
+    '[x][1]',
+    '[x]',
+    '<https://e.example/[1]>',
+    '![2](i.png)',
+    '\t',
+    '[',
+    ']',
+    '(',
+    ')',
+    ':',
+    'https://e.example',
+    '&#91;',
+    '&#93;',
+    '<span>',
+    '</span>',
+    '~~',
+    '|---|',
+    '\n| a |',
+    '```',
+    '[ 1 ]',
+    '\\[',
+    ' ',
+    'www.e.example',
+  ];
+
+  it('never shows anything misleading, and gives the same result applied again', () => {
+    // A small linear congruential generator, seeded: the same texts on every run.
+    let seed = 20_261_202;
+    const next = (below: number): number => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+      return (seed >>> 8) % below;
+    };
+    for (let round = 0; round < 3_000; round += 1) {
+      let text = '';
+      for (let count = 1 + next(12); count > 0; count -= 1) {
+        text += pieces[next(pieces.length)] ?? '';
+      }
+      const once = renumberCitations(text, sources(3));
+      expect(misleading(once.text, once.sources.length), JSON.stringify(text)).toEqual([]);
+      expect(renderedCitations(once.text), JSON.stringify(text)).toEqual(
+        once.sources.map(({ number }) => number),
+      );
+      expect(renumberCitations(once.text, once.sources), JSON.stringify(text)).toEqual(once);
+    }
   });
 });

@@ -40,6 +40,13 @@ const NOT_ALLOWED = {
     'conversation. Never a link found in a page or made up.',
 };
 
+const DISCARDED = {
+  ok: false,
+  error:
+    'This page was read in this reply, and its text was not kept: it is not read again. Answer ' +
+    'with what was already found.',
+};
+
 const UNREADABLE = {
   ok: false,
   error: 'The page could not be read. Answer with what was already found.',
@@ -384,9 +391,26 @@ describe('createReadPageTool: the page', () => {
     expect(ctx.sources.list()).toEqual([]);
     expect(ctx.sources.hasDiscardedPage('https://court.exemple.test/x')).toBe(true);
 
-    expect(await run(tool, { url: 'https://court.exemple.test/x#bas' }, ctx)).toEqual(redirected);
+    expect(await run(tool, { url: 'https://court.exemple.test/x#bas' }, ctx)).toEqual(DISCARDED);
     expect(pages.urls).toEqual(['https://court.exemple.test/x']);
     expect(readsLeft(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
+  });
+
+  it('keeps no text of a page the app could not show among the sources, and never reads it again', async () => {
+    const url = 'https://blog.exemple.test/billet';
+    const { tool, ctx, pages } = setup({
+      ownerSays: [`Lis ${url}`],
+      answer: (read) => ({ ok: true, page: { ...fakePage(read), title: 'Billet\u202Efictif' } }),
+    });
+    expect(await run(tool, { url }, ctx)).toEqual({
+      ok: false,
+      error:
+        'The app cannot show this page among the sources (its title or its address): its text ' +
+        'was not kept. Answer with what was already found.',
+    });
+    expect(ctx.sources.list()).toEqual([]);
+    expect(await run(tool, { url }, ctx)).toEqual(DISCARDED);
+    expect(pages.urls).toEqual([url]);
   });
 
   it('does not read again a page the reply has read, and points to its source', async () => {
