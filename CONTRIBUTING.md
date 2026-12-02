@@ -5,7 +5,7 @@
 - **`dev`** : branche par défaut. Toutes les PR partent de `dev` et y reviennent, en fusion **squash**.
 - **`main`** : version stable, celle qui est installée sur le téléphone. Elle ne reçoit que des PR `dev → main`, en fusion **merge commit** (pour ne pas réécrire l'historique de `dev`), ouvertes quand le propriétaire a testé et validé `dev`. Titre de cette PR : `chore(release): version stable du AAAA-MM-JJ` ; il devient le titre du merge commit.
 
-Les deux branches sont protégées (`.github/ruleset-dev.json`, `.github/ruleset-main.json`) : PR obligatoire, mêmes contrôles du CI obligatoires. Le job `quality` refuse toute PR vers `main` qui ne part pas de `dev`. L'analyse de sécurité hebdomadaire couvre `dev` et, pour les dépendances, `main`.
+Les deux branches sont protégées (`.github/ruleset-dev.json`, `.github/ruleset-main.json`) : PR obligatoire, mêmes contrôles du CI obligatoires. Le contrôle `source-branch` (`.github/workflows/pr-main.yml`, obligatoire sur `main`) refuse toute PR vers `main` qui ne part pas de `dev`. L'analyse de sécurité hebdomadaire couvre `dev` et, pour les dépendances, `main`.
 
 ## Cycle d'une issue
 
