@@ -584,14 +584,6 @@ describe('streamAssistantReply', () => {
     expect(llm.calls[0]?.instructions).toBe('Tu es direct et efficace.');
   });
 
-  it('sends the default personality when nothing is stored', async () => {
-    const llm = scriptedLlm([text('Il est midi.')]);
-    const t = await setup(llm);
-    await streamAssistantReply(t.context);
-
-    expect(llm.calls[0]?.instructions).toBe(DEFAULT_PERSONALITY);
-  });
-
   it('adds the web search rules after the personality when web_search is offered', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const web = { search: fakeSearxng().service, reader: fakePageReader().reader };
@@ -604,7 +596,7 @@ describe('streamAssistantReply', () => {
     );
   });
 
-  it('leaves the web search rules out when web_search is not offered', async () => {
+  it('sends the default personality alone when web_search is not offered', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const t = await setup(llm, { tools: [createDateTimeTool()] });
     await streamAssistantReply(t.context);

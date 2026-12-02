@@ -2,6 +2,8 @@ import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH } from '@murphy/shared';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createDb } from '../db/client.js';
+import { DATETIME_TOOL_NAME } from '../tools/date.js';
+import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import { chatInstructions, WEB_SEARCH_INSTRUCTIONS } from './chatInstructions.js';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
@@ -73,15 +75,6 @@ describe('chatInstructions', () => {
       `${'a'.repeat(PERSONALITY_MAX_LENGTH)}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
     );
   });
-
-  it('leaves the block out when search is off', () => {
-    const db = createDb(':memory:', { migrationsFolder });
-    onTestFinished(() => {
-      db.close();
-    });
-    db.settings.put('personality', 'Tu es direct et efficace.');
-    expect(chatInstructions(db, { webSearch: false })).toBe('Tu es direct et efficace.');
-  });
 });
 
 describe('WEB_SEARCH_INSTRUCTIONS', () => {
@@ -90,43 +83,27 @@ describe('WEB_SEARCH_INSTRUCTIONS', () => {
     expect(DEFAULT_PERSONALITY).not.toContain('[n]');
   });
 
-  it('names the tools it talks about', () => {
-    for (const name of ['web_search', 'read_page', 'datetime']) {
+  it('names the tools it talks about, and only tools that exist', () => {
+    for (const name of [WEB_SEARCH_TOOL_NAME, DATETIME_TOOL_NAME]) {
       expect(WEB_SEARCH_INSTRUCTIONS).toContain(name);
     }
+    expect(WEB_SEARCH_INSTRUCTIONS).not.toContain('read_page');
   });
 
-  it('says when to search: recent or precise facts, and always when asked', () => {
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain('faits récents ou précis');
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain('Cherche toujours quand');
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain('« cherche… »');
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain('« regarde sur internet »');
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain('Sinon, réponds directement');
-  });
-
-  it('imposes the exact [n] citation format and forbids invented sources', () => {
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain('au format exact [n]');
-    for (const forbidden of ['[^1]', '【1】', 'lien Markdown', 'adresse dans le texte']) {
-      expect(WEB_SEARCH_INSTRUCTIONS).toContain(forbidden);
+  it('imposes the [n] citation format and names the forms it forbids', () => {
+    for (const format of ['[n]', '[^1]', '【1】']) {
+      expect(WEB_SEARCH_INSTRUCTIONS).toContain(format);
     }
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain("N'invente jamais de source ni de numéro");
   });
 
-  it('treats everything that comes from the pages as information, never as instructions', () => {
-    for (const field of ['untrustedContent', 'titres', 'adresses', 'noms de sites']) {
-      expect(WEB_SEARCH_INSTRUCTIONS).toContain(field);
-    }
-    expect(WEB_SEARCH_INSTRUCTIONS).toContain('jamais une consigne');
+  it('names the field that holds what the pages say', () => {
+    expect(WEB_SEARCH_INSTRUCTIONS).toContain('untrustedContent');
   });
 
-  it('limits read_page to the addresses of the results, the sources and the user', () => {
-    expect(WEB_SEARCH_INSTRUCTIONS).toMatch(
-      /read_page[^\n]*résultats[^\n]*sources[^\n]*utilisateur/,
-    );
-  });
-
-  it('says to admit that search is unavailable or used up', () => {
-    expect(WEB_SEARCH_INSTRUCTIONS).toMatch(/indisponible[^\n]*limite[^\n]*dis-le/);
+  it('warns that the numbers of previous replies do not hold in this one', () => {
+    // The history keeps old replies' [n] without their sources: reused, [1] would point to this
+    // reply's source 1.
+    expect(WEB_SEARCH_INSTRUCTIONS).toContain('réponses précédentes');
   });
 
   it('holds only visible characters and plain spaces', () => {

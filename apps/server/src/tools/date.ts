@@ -27,6 +27,9 @@ function serverTimeZone(): string {
   }
 }
 
+/** The tool's name, as the model calls it: the web search rules point to it for today's date. */
+export const DATETIME_TOOL_NAME = 'datetime';
+
 /**
  * One tool answers both « quel jour » and « quelle heure »: the instant, read in the server's
  * time zone. No network, no argument.
@@ -40,7 +43,7 @@ export function createDateTimeTool(options: DateTimeOptions = {}): ToolDefinitio
     timeZone,
   });
   return {
-    name: 'datetime',
+    name: DATETIME_TOOL_NAME,
     description:
       "Get the current date and time, in the server's time zone (see `timeZone`). Use it for " +
       'any question about today, the day of the week or the time.',
