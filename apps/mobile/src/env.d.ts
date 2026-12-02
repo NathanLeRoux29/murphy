@@ -4,7 +4,7 @@
  */
 declare namespace NodeJS {
   interface ProcessEnv {
-    /** Server address offered in the Settings while none is saved (`src/settings/defaultServerUrl.ts`). */
+    /** Server address offered in the Settings while no complete settings are saved (`src/settings/defaultServerUrl.ts`). */
     EXPO_PUBLIC_DEFAULT_SERVER_URL?: string;
   }
 }

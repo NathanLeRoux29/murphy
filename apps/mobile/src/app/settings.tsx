@@ -29,7 +29,7 @@ export default function SettingsScreen() {
   const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
   const save = useSettingsStore((state) => state.save);
-  // Until an address is saved, the one written into the app at build time is offered.
+  // Until complete settings are saved, the address written into the app at build time is offered.
   const [serverUrl, setServerUrl] = useState(() => saved?.serverUrl ?? defaultServerUrl());
   const [editingCode, setEditingCode] = useState(false);
   const [code, setCode] = useState('');

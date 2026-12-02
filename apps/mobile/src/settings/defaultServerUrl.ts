@@ -1,7 +1,7 @@
 import { validateServerUrl } from './validation';
 
 /**
- * The server address offered in the Settings while none is saved, or `''`. It comes from
+ * The server address offered in the Settings while no complete settings are saved, or `''`. It comes from
  * `EXPO_PUBLIC_DEFAULT_SERVER_URL` in `apps/mobile/.env` (ignored by Git), which Expo writes into
  * the app when it is built: the address never appears in the repository. An address the Settings
  * would refuse is not offered.

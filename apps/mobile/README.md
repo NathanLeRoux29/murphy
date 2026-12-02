@@ -126,7 +126,7 @@ L'écran Réglages (`src/app/settings.tsx`) demande l'adresse du serveur et le c
 - **Adresse proposée.** Pour ne pas taper l'adresse au premier lancement : copier `apps/mobile/.env.example` en `apps/mobile/.env` (ignoré par Git : l'adresse n'apparaît pas dans le dépôt), y décommenter `EXPO_PUBLIC_DEFAULT_SERVER_URL` et mettre l'adresse du serveur, avant de compiler.
   - Tant que les réglages ne sont pas complets (premier lancement, ou adresse et code pas tous deux valides), le champ la propose. Elle reste modifiable et n'est enregistrée qu'avec « Enregistrer ». Des réglages complets ne sont jamais remplacés.
   - Une adresse que le champ refuserait n'est pas proposée (`src/settings/defaultServerUrl.ts`), mais elle est quand même écrite dans l'APK : Expo y écrit la valeur telle quelle à la compilation, et n'importe qui peut l'y lire. Jamais de code d'accès, d'identifiant ni de secret dans ce fichier.
-  - Après l'avoir changée, recompiler l'APK ; pour la version de développement, Metro relit le fichier : recharger l'appli suffit. Une variable du même nom exportée dans le shell l'emporte sur le fichier.
+  - Après l'avoir changée, recompiler l'APK avec la commande donnée plus bas : `createBundleReleaseJsAndAssets --rerun` force la mise en paquet du code, car Gradle ne surveille pas `.env` et garderait sinon l'ancienne adresse. Pour la version de développement, Metro relit le fichier : recharger l'appli suffit. Une variable du même nom exportée dans le shell l'emporte sur le fichier.
 - **Code d'accès.** Les règles sont celles du serveur, partagées par `@murphy/shared` (`accessTokenProblem`) : au moins 6 caractères ASCII imprimables, sans espace, ne commençant pas par `remplace-moi`. Une fois enregistré, le code n'est plus jamais affiché : l'écran montre « •••• enregistré » et un bouton « Modifier » qui ouvre un champ vide.
 - **Tester la connexion.** Appelle `/health` avec les valeurs saisies, sans les enregistrer, et affiche « Murphy est en ligne · modèle … », « Code d'accès incorrect. », « Murphy fait dodo : impossible de joindre le serveur. » ou le message de validation. Le bouton affiche « Test en cours… » et reste désactivé pendant l'appel ; « Enregistrer » aussi pendant l'enregistrement.
 - **Modifier le code.** « Modifier » ouvre un champ vide ; « Annuler » revient au code enregistré, pour ne changer que l'adresse.
@@ -154,7 +154,7 @@ pnpm install    # à la racine du dépôt, si ce n'est déjà fait
 cd apps/mobile
 pnpm exec expo prebuild --platform android --no-install
 cd android
-JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew createBundleReleaseJsAndAssets --rerun assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
 Le dossier `android/` est généré par `prebuild` et ignoré par Git. Si `apps/mobile/.env` existe, l'APK propose l'adresse qu'il contient au premier lancement (voir [« Adresse proposée »](#réglages)).
@@ -186,11 +186,11 @@ Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.y
 pnpm --filter @murphy/server e2e:serve   # dans un premier terminal
 cd apps/mobile
 pnpm exec expo prebuild --platform android --no-install
-(cd android && EXPO_PUBLIC_DEFAULT_SERVER_URL= ./gradlew assembleRelease -PreactNativeArchitectures=x86_64)
+(cd android && EXPO_PUBLIC_DEFAULT_SERVER_URL= ./gradlew createBundleReleaseJsAndAssets --rerun assembleRelease -PreactNativeArchitectures=x86_64)
 adb install -r android/app/build/outputs/apk/release/app-release.apk
 maestro test e2e
 ```
 
-Le build release est signé avec la clé de debug du modèle d'Expo : il ne sert qu'aux tests. `EXPO_PUBLIC_DEFAULT_SERVER_URL=` vide, dans le shell, l'emporte sur `apps/mobile/.env` : l'APK de test ne propose aucune adresse. Le parcours des Réglages efface aussi le champ avant de la saisir.
+Le build release est signé avec la clé de debug du modèle d'Expo : il ne sert qu'aux tests. `EXPO_PUBLIC_DEFAULT_SERVER_URL=` vide, dans le shell, l'emporte sur `apps/mobile/.env`, et `--rerun` refait la mise en paquet du code : l'APK de test ne propose aucune adresse. Le parcours des Réglages efface aussi le champ avant de la saisir.
 
 **Dans le CI**, le workflow `.github/workflows/mobile-e2e.yml` fait la même chose sur un émulateur API 35 (`google_apis`, x86_64), pour les PR qui touchent `apps/mobile`, `apps/server` ou `packages/shared`. Il n'est pas obligatoire pour fusionner. Il mesure aussi le démarrage à froid (`adb shell am start -W`, trois essais après un arrêt forcé), à titre d'information, dans le résumé du job. En cas d'échec, les captures et les journaux de Maestro, et le journal du serveur, sont joints au job (artefact `maestro`).
