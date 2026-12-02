@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Db } from '../db/client.js';
+import { fakePageReader } from '../../test/fakePageReader.js';
+import { fakeSearxng } from '../../test/fakeSearxng.js';
+import { toolContext } from '../../test/toolContext.js';
 import { createProductionTools } from './production.js';
 import type { WeatherReport, WeatherService } from './weather.js';
-
-const CONTEXT = { db: {} as Db, signal: new AbortController().signal };
 
 const REPORT: WeatherReport = {
   place: 'Villefictive',
@@ -14,6 +14,8 @@ const REPORT: WeatherReport = {
   windKmh: 15.2,
   weatherCode: 0,
 };
+
+const WEATHER: WeatherService = { fetchWeather: () => Promise.resolve(REPORT) };
 
 const fetchStub = vi.fn();
 
@@ -28,9 +30,8 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers exactly the date and time tool and the weather tool', () => {
-    const service: WeatherService = { fetchWeather: () => Promise.resolve(REPORT) };
-    const names = createProductionTools(service)
+  it('registers exactly the date and time tool and the weather tool, without web search', () => {
+    const names = createProductionTools({ weather: WEATHER })
       .all()
       .map((tool) => tool.name);
     expect(names).toEqual(['datetime', 'weather']);
@@ -38,13 +39,31 @@ describe('createProductionTools', () => {
 
   it('gives the weather tool the injected service', async () => {
     const fetchWeather = vi.fn<WeatherService['fetchWeather']>(() => Promise.resolve(REPORT));
-    const weather = createProductionTools({ fetchWeather })
+    const weather = createProductionTools({ weather: { fetchWeather } })
       .all()
       .find((tool) => tool.name === 'weather');
-    expect(await weather?.execute({ city: 'Villefictive' }, CONTEXT)).toEqual({
+    const context = toolContext();
+    expect(await weather?.execute({ city: 'Villefictive' }, context)).toEqual({
       ok: true,
       value: REPORT,
     });
-    expect(fetchWeather).toHaveBeenCalledWith('Villefictive', CONTEXT.signal);
+    expect(fetchWeather).toHaveBeenCalledWith('Villefictive', context.signal);
+  });
+
+  it('adds the web search tool when it is given its services, and runs it on them', async () => {
+    const searxng = fakeSearxng();
+    const pages = fakePageReader();
+    const tools = createProductionTools({
+      weather: WEATHER,
+      web: { search: searxng.service, reader: pages.reader },
+    }).all();
+    expect(tools.map((tool) => tool.name)).toEqual(['datetime', 'weather', 'web_search']);
+
+    const webSearch = tools.find((tool) => tool.name === 'web_search');
+    expect(await webSearch?.execute({ query: 'crêpes' }, toolContext())).toMatchObject({
+      ok: true,
+    });
+    expect(searxng.queries).toEqual(['crêpes']);
+    expect(pages.urls).toHaveLength(2);
   });
 });

@@ -2,11 +2,11 @@ import { streamEventSchema } from '@murphy/shared';
 import { asSchema } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Db } from '../db/client.js';
+import { toolContext } from '../../test/toolContext.js';
 import { createToolRegistry, toSdkTools } from './registry.js';
 import { createWeatherTool, type WeatherReport, type WeatherService } from './weather.js';
 
-const CONTEXT = { db: {} as Db, signal: new AbortController().signal };
+const CONTEXT = toolContext();
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
 

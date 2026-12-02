@@ -1,0 +1,115 @@
+/** The most sources one reply numbers: 3 searches of 8 results, and 6 pages read. */
+export const MAX_SOURCES = 30;
+
+/** The most web searches one reply makes. */
+export const MAX_SEARCHES_PER_REPLY = 3;
+
+/** The most pages one reply reads, those `web_search` reads and those `read_page` reads alike. */
+export const MAX_PAGE_READS_PER_REPLY = 6;
+
+/** A page seen during the reply: what the owner's app shows of it, never its text. */
+export interface Source {
+  /** 1, 2, 3… in the order the pages were first seen, stable for the whole reply. */
+  number: number;
+  /** An absolute http or https address, as first seen. */
+  url: string;
+  /** Plain text, already cleaned and bounded by whoever found the page. */
+  title: string;
+  /** The readable site (`readableSite`). */
+  site: string;
+}
+
+/**
+ * How two addresses are compared: the form the URL parser gives (host lowercased, default port
+ * dropped…), the anchor ignored, the rest as is. `null` for something that is not an address.
+ */
+export function sourceKey(url: string): string | null {
+  const parsed = URL.parse(url);
+  if (parsed === null) return null;
+  parsed.hash = '';
+  return parsed.href;
+}
+
+/**
+ * The pages one reply has seen, and what it may still do. One per reply, in the tools' context:
+ * every tool of the reply numbers its pages here, so a page keeps its number whichever tool saw
+ * it, and the budget is shared.
+ */
+export class ReplySources {
+  /** Key → source, in the order of their numbers. */
+  readonly #sources = new Map<string, Source>();
+  /** Keys of the search results: the addresses `read_page` may open. Not bounded by the sources. */
+  readonly #searchResults = new Set<string>();
+  /** Keys of the pages read in full: their text is already in the reply. */
+  readonly #pagesRead = new Set<string>();
+  #searches = 0;
+  #pageReads = 0;
+
+  /**
+   * A result of a web search: numbered, and remembered as an address `read_page` may open.
+   * Returns its number: the one it already had, or `undefined` once `MAX_SOURCES` are numbered.
+   */
+  addSearchResult(source: Omit<Source, 'number'>): number | undefined {
+    const key = sourceKey(source.url);
+    if (key === null) return undefined;
+    this.#searchResults.add(key);
+    return this.#number(key, source);
+  }
+
+  /** A page read by another way than a search (`read_page`): numbered only. */
+  addPage(source: Omit<Source, 'number'>): number | undefined {
+    const key = sourceKey(source.url);
+    return key === null ? undefined : this.#number(key, source);
+  }
+
+  #number(key: string, source: Omit<Source, 'number'>): number | undefined {
+    const known = this.#sources.get(key);
+    if (known !== undefined) return known.number;
+    if (this.#sources.size === MAX_SOURCES) return undefined;
+    const number = this.#sources.size + 1;
+    this.#sources.set(key, { number, url: source.url, title: source.title, site: source.site });
+    return number;
+  }
+
+  /** How many sources the reply has: it changes exactly when one is added. */
+  get size(): number {
+    return this.#sources.size;
+  }
+
+  /** The page was read in full: its text is in the reply, no later tool reads it again. */
+  markPageRead(url: string): void {
+    const key = sourceKey(url);
+    if (key !== null) this.#pagesRead.add(key);
+  }
+
+  /** Whether a tool of the reply has already read the page in full. */
+  hasReadPage(url: string): boolean {
+    const key = sourceKey(url);
+    return key !== null && this.#pagesRead.has(key);
+  }
+
+  /** Whether a web search of this reply gave the address. */
+  isSearchResult(url: string): boolean {
+    const key = sourceKey(url);
+    return key !== null && this.#searchResults.has(key);
+  }
+
+  /** Copies of the sources, by number. */
+  list(): Source[] {
+    return [...this.#sources.values()].map((source) => ({ ...source }));
+  }
+
+  /** Counts one search; `false`, without counting it, once the reply has made all its searches. */
+  takeSearch(): boolean {
+    if (this.#searches === MAX_SEARCHES_PER_REPLY) return false;
+    this.#searches += 1;
+    return true;
+  }
+
+  /** Counts one page read; `false`, without counting it, once the reply has read all its pages. */
+  takePageRead(): boolean {
+    if (this.#pageReads === MAX_PAGE_READS_PER_REPLY) return false;
+    this.#pageReads += 1;
+    return true;
+  }
+}

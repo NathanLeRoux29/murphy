@@ -5,6 +5,7 @@ import { object, string } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ToolDefinition } from '../tools/registry.js';
+import { ReplySources } from '../tools/sources.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm } from '../../test/fakeLlm.js';
 import {
   createLlmClient,
@@ -507,13 +508,14 @@ function streamWithTools(
   definitions: readonly ToolDefinition[],
   callSignal: AbortSignal = signal(),
   target: LlmClient = client,
+  sources: ReplySources = new ReplySources(),
 ): Promise<{ chunks: LlmChunk[]; error: unknown }> {
   return consume(
     target.streamChat({
       instructions: INSTRUCTIONS,
       messages: HISTORY,
       signal: callSignal,
-      tools: { definitions, db: DB },
+      tools: { definitions, db: DB, sources },
     }),
   );
 }
@@ -581,6 +583,30 @@ describe('streamChat with tools', () => {
         content: JSON.stringify({ ok: true, value: { found: 'vert' } }),
       },
     ]);
+  });
+});
+
+describe('streamChat with tools: the sources of the reply', () => {
+  it('gives every call of the reply the same sources: those of the caller', async () => {
+    const execute = vi.fn<Execute>().mockResolvedValue({ ok: true, value: {} });
+    fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [
+          { id: 'call_a', name: 'lookup', arguments: '{"key":"a"}' },
+          { id: 'call_b', name: 'lookup', arguments: '{"key":"b"}' },
+        ],
+      },
+      { kind: 'toolCalls', calls: [{ id: 'call_c', name: 'lookup', arguments: '{"key":"c"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+    const sources = new ReplySources();
+
+    const { error } = await streamWithTools([lookupTool(execute)], signal(), client, sources);
+
+    expect(error).toBeUndefined();
+    expect(execute).toHaveBeenCalledTimes(3);
+    for (const [, context] of execute.mock.calls) expect(context.sources).toBe(sources);
   });
 });
 
@@ -1037,7 +1063,7 @@ describe('streamChat with tools: interruption', () => {
       instructions: INSTRUCTIONS,
       messages: HISTORY,
       signal: signal(),
-      tools: { definitions: [lookupTool(execute)], db: DB },
+      tools: { definitions: [lookupTool(execute)], db: DB, sources: new ReplySources() },
     })) {
       expect(chunk.type).toBe('tool-start');
       await vi.waitFor(() => {

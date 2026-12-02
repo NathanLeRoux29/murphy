@@ -12,6 +12,7 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { toSdkTools, type ToolDefinition } from '../tools/registry.js';
+import type { ReplySources } from '../tools/sources.js';
 
 export type LlmErrorKind = 'http' | 'network' | 'aborted' | 'empty';
 
@@ -60,6 +61,8 @@ export type LlmChunk =
 interface ChatTools {
   definitions: readonly ToolDefinition[];
   db: Db;
+  /** The reply's own: every call of the reply numbers its pages there, and shares its budget. */
+  sources: ReplySources;
 }
 
 /**
@@ -279,7 +282,11 @@ function validate(definition: ToolDefinition, input: unknown): { args: unknown }
 
 /** The options that turn one model call into a loop over the tools. */
 function toolLoop(tools: ChatTools, signal: AbortSignal) {
-  const sdkTools: ToolSet = toSdkTools(tools.definitions, { db: tools.db, signal });
+  const sdkTools: ToolSet = toSdkTools(tools.definitions, {
+    db: tools.db,
+    signal,
+    sources: tools.sources,
+  });
   return {
     tools: sdkTools,
     // One call at a time, in the order the model made them.

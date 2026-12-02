@@ -24,6 +24,10 @@ import {
 } from '../../test/helpers.js';
 import type { FakeLlm } from '../../test/fakeLlm.js';
 import { FAKE_WEATHER_REPORT, fakeWeather } from '../../test/fakeWeather.js';
+import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
+import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
+import type { SearchService } from '../tools/searxng.js';
+import { readableSite } from '../web/site.js';
 import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
 import Fastify from 'fastify';
 import { registerCore } from '../core.js';
@@ -907,6 +911,107 @@ describe("Murphy's tools", () => {
       status: 'error',
       activity: [{ label: 'a regardé la météo à Villefictive', state: 'done' }],
     });
+  });
+
+  /** The results of web_search the n-th streamed request carries, in the order they came. */
+  function webSearchResults(server: TestServer, n: number) {
+    return streamedBody(server, n)
+      .messages.filter((message) => message.role === 'tool')
+      .map(
+        (message) =>
+          JSON.parse(message.content as string) as {
+            ok: boolean;
+            value: { sources: { number: number; url: string; untrustedContent: object }[] };
+          },
+      );
+  }
+
+  it('lets the model search the web, sends it the sources, and completes the reply', async () => {
+    const searxng = fakeSearxng();
+    const pages = fakePageReader();
+    const server = await startTestServer({
+      web: { search: searxng.service, reader: pages.reader },
+    });
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'web_search', arguments: '{"query":"crêpes"}' }] },
+      { kind: 'stream', chunks: ['Il faut ', 'du lait [1].'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, 'Comment faire des crêpes ?'));
+
+    const types = events.filter((event) => event.type !== 'title').map((event) => event.type);
+    expect(types).toEqual(['start', 'tool-start', 'tool-result', 'delta', 'delta', 'done']);
+    expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
+      { label: 'cherche « crêpes » sur internet' },
+      { label: 'a cherché « crêpes » sur internet' },
+    ]);
+    expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
+      'datetime',
+      'weather',
+      'web_search',
+    ]);
+    expect(searxng.queries).toEqual(['crêpes']);
+    const [result] = webSearchResults(server, 1);
+    expect(result?.ok).toBe(true);
+    expect(result?.value.sources).toEqual(
+      FAKE_SEARCH_RESULTS.map((found, index) => ({
+        number: index + 1,
+        site: readableSite(found.url),
+        url: found.url,
+        untrustedContent: { title: found.title, pageText: fakePage(found.url).text },
+      })),
+    );
+    const [, answer] = server.db.messages.list(id);
+    expect(answer).toMatchObject({ content: 'Il faut du lait [1].', status: 'complete' });
+  });
+
+  it('numbers the sources for the whole reply, and from 1 again in the next reply', async () => {
+    const galettes = {
+      title: 'Galettes fictives',
+      url: 'https://galettes.exemple.test/',
+      snippet: 'Au sarrasin.',
+    };
+    const search: SearchService = {
+      search: (query) =>
+        Promise.resolve(
+          query === 'galettes'
+            ? [{ ...galettes }]
+            : FAKE_SEARCH_RESULTS.map((found) => ({ ...found })),
+        ),
+    };
+    const server = await startTestServer({ web: { search, reader: fakePageReader().reader } });
+    const [first, second] = FAKE_SEARCH_RESULTS;
+    const searchCall = (query: string) => ({
+      kind: 'toolCalls' as const,
+      calls: [{ name: 'web_search', arguments: JSON.stringify({ query }) }] as [
+        { name: string; arguments: string },
+      ],
+    });
+    server.fake.enqueueStream(
+      searchCall('crêpes'),
+      searchCall('crêpes au beurre'),
+      { kind: 'stream', chunks: ['Voilà [2].'] },
+      searchCall('galettes'),
+      { kind: 'stream', chunks: ['Encore [1].'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    expectCompleted(await readSse(await send(server, id, 'Des crêpes ?')));
+    expectCompleted(await readSse(await send(server, id, 'Et des galettes ?')));
+
+    const numbers = (n: number) =>
+      webSearchResults(server, n).map((result) =>
+        result.value.sources.map(({ number, url }) => [number, url]),
+      );
+    const numbered = [
+      [1, first?.url],
+      [2, second?.url],
+    ];
+    // The second search of the reply finds the same pages: they keep their numbers.
+    expect(numbers(2)).toEqual([numbered, numbered]);
+    // The next reply has its own sources: its history holds no tool turn, its numbers restart.
+    expect(numbers(4)).toEqual([[[1, galettes.url]]]);
   });
 });
 

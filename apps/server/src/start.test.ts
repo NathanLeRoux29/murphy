@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { fakePageReader } from '../test/fakePageReader.js';
+import { fakeSearxng } from '../test/fakeSearxng.js';
 import { fakeWeather } from '../test/fakeWeather.js';
 import { readSse, sseEvents, TEST_TOKEN } from '../test/helpers.js';
 import type { AppOptions } from './app.js';
@@ -12,8 +14,16 @@ import { ConfigError } from './config.js';
 import { MigrationsError } from './db/client.js';
 import type { LlmClient } from './llm/client.js';
 import type { WeatherService } from './tools/weather.js';
+import type { WebSearchServices } from './tools/webSearch.js';
 import { ActiveReplies } from './stream/reply.js';
 import { runServer, startServer, startupFailureMessage, type RunningServer } from './start.js';
+import { createPageReader } from './web/pageReader.js';
+
+// The real reader, watched: what `startServer` builds it with.
+vi.mock('./web/pageReader.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./web/pageReader.js')>();
+  return { ...actual, createPageReader: vi.fn(actual.createPageReader) };
+});
 
 /** A promise settled from outside. */
 function deferred<T = void>() {
@@ -53,7 +63,12 @@ describe('startServer', () => {
 
   async function start(
     overrides: Record<string, string | undefined> = {},
-    seams: { llm?: LlmClient; options?: Partial<AppOptions>; weather?: WeatherService } = {},
+    seams: {
+      llm?: LlmClient;
+      options?: Partial<AppOptions>;
+      weather?: WeatherService;
+      web?: WebSearchServices;
+    } = {},
   ) {
     const server = await startServer(env(overrides), {
       loggerStream: { write: (line: string) => void lines.push(line) },
@@ -64,6 +79,7 @@ describe('startServer', () => {
   }
 
   beforeEach(() => {
+    vi.mocked(createPageReader).mockClear();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-start-'));
     dbPath = path.join(dir, 'data', 'murphy.sqlite');
     lines = [];
@@ -171,10 +187,11 @@ describe('startServer', () => {
       expect((await readSse(response)).map((event) => event.type)).toContain('done');
     }
 
-    function weatherToolOf(input: StreamChatInput | undefined) {
-      const tool = input?.tools?.definitions.find((definition) => definition.name === 'weather');
-      if (tool === undefined || input?.tools === undefined) throw new Error('no weather tool');
-      return { tool, context: { db: input.tools.db, signal: new AbortController().signal } };
+    function toolOf(input: StreamChatInput | undefined, name: string) {
+      const tool = input?.tools?.definitions.find((definition) => definition.name === name);
+      if (tool === undefined || input?.tools === undefined) throw new Error(`no ${name} tool`);
+      const { db, sources } = input.tools;
+      return { tool, context: { db, sources, signal: new AbortController().signal } };
     }
 
     it('offers the model exactly the date and time tool and the weather tool', async () => {
@@ -186,7 +203,7 @@ describe('startServer', () => {
         'datetime',
         'weather',
       ]);
-      const { tool, context } = weatherToolOf(inputs[0]);
+      const { tool, context } = toolOf(inputs[0], 'weather');
       await tool.execute({ city: 'Villefictive' }, context);
       expect(weather.cities).toEqual(['Villefictive']);
     });
@@ -216,12 +233,92 @@ describe('startServer', () => {
         ),
       );
 
-      const { tool, context } = weatherToolOf(inputs[0]);
+      const { tool, context } = toolOf(inputs[0], 'weather');
       expect(await tool.execute({ city: 'Villefictive' }, context)).toEqual({
         ok: false,
         error: 'City not found.',
       });
       expect(paths).toEqual(['/geo/search']);
+    });
+
+    /** A local HTTP server answering every request with `body`; the paths it was asked. */
+    async function localJsonServer(body: unknown) {
+      const paths: string[] = [];
+      const local: Server = createServer((req, res) => {
+        paths.push(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      });
+      await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
+      onTestFinished(
+        () =>
+          new Promise<void>((resolve) => {
+            local.close(() => {
+              resolve();
+            });
+          }),
+      );
+      return { paths, url: `http://127.0.0.1:${String((local.address() as AddressInfo).port)}` };
+    }
+
+    it('offers web search on the services given, even without SEARXNG_URL', async () => {
+      const { llm, inputs } = recordingLlm();
+      const searxng = fakeSearxng();
+      const pages = fakePageReader();
+      await chat(await start({}, { llm, web: { search: searxng.service, reader: pages.reader } }));
+
+      expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
+        'datetime',
+        'weather',
+        'web_search',
+      ]);
+      const { tool, context } = toolOf(inputs[0], 'web_search');
+      expect(await tool.execute({ query: 'crêpes' }, context)).toMatchObject({ ok: true });
+      expect(searxng.queries).toEqual(['crêpes']);
+      expect(pages.urls).toHaveLength(2);
+      expect(createPageReader).not.toHaveBeenCalled();
+    });
+
+    it('offers no web search without SEARXNG_URL, and creates no page reader', async () => {
+      const { llm, inputs } = recordingLlm();
+      await chat(await start({ SEARXNG_URL: ' ' }, { llm }));
+
+      expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
+        'datetime',
+        'weather',
+      ]);
+      expect(createPageReader).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed page extraction in the server's log", async () => {
+      const { llm } = recordingLlm();
+      await chat(await start({ SEARXNG_URL: 'http://127.0.0.1:9' }, { llm }));
+      const log = vi.mocked(createPageReader).mock.calls[0]?.[0].log;
+
+      // What the extraction reports when its process cannot start (`extraction.ts`).
+      log?.warn({ code: 'EMFILE' }, 'page extraction process failed');
+
+      const entries = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(entries).toContainEqual(
+        expect.objectContaining({
+          level: 40,
+          code: 'EMFILE',
+          msg: 'page extraction process failed',
+        }),
+      );
+    });
+
+    it('searches the configured SearXNG by default', async () => {
+      // No result: no page is read, and nothing leaves the machine.
+      const searxng = await localJsonServer({ results: [] });
+      const { llm, inputs } = recordingLlm();
+      await chat(await start({ SEARXNG_URL: `${searxng.url}/` }, { llm }));
+
+      const { tool, context } = toolOf(inputs[0], 'web_search');
+      expect(await tool.execute({ query: 'crêpes' }, context)).toMatchObject({
+        ok: true,
+        value: { sources: [] },
+      });
+      expect(searxng.paths).toEqual(['/search']);
     });
   });
 
