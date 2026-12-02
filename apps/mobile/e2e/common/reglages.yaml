@@ -14,6 +14,9 @@ env:
       id: settings-screen
     timeout: 30000
 - tapOn: Adresse du serveur
+# Le champ peut être pré-rempli (EXPO_PUBLIC_DEFAULT_SERVER_URL d'un apps/mobile/.env local) :
+# inputText écrirait à la suite.
+- eraseText: 60
 - inputText: ${SERVER_URL}
 - tapOn: Code d'accès
 - inputText: ${ACCESS_CODE}
