@@ -40,6 +40,8 @@ export class ReplySources {
   readonly #sources = new Map<string, Source>();
   /** Keys of the search results: the addresses `read_page` may open. Not bounded by the sources. */
   readonly #searchResults = new Set<string>();
+  /** Keys of the pages read in full: their text is already in the reply. */
+  readonly #pagesRead = new Set<string>();
   #searches = 0;
   #pageReads = 0;
 
@@ -69,10 +71,21 @@ export class ReplySources {
     return number;
   }
 
-  /** The number of the address, if the reply has seen it. */
-  numberOf(url: string): number | undefined {
+  /** How many sources the reply has: it changes exactly when one is added. */
+  get size(): number {
+    return this.#sources.size;
+  }
+
+  /** The page was read in full: its text is in the reply, no later tool reads it again. */
+  markPageRead(url: string): void {
     const key = sourceKey(url);
-    return key === null ? undefined : this.#sources.get(key)?.number;
+    if (key !== null) this.#pagesRead.add(key);
+  }
+
+  /** Whether a tool of the reply has already read the page in full. */
+  hasReadPage(url: string): boolean {
+    const key = sourceKey(url);
+    return key !== null && this.#pagesRead.has(key);
   }
 
   /** Whether a web search of this reply gave the address. */

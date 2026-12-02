@@ -17,6 +17,13 @@ import type { WeatherService } from './tools/weather.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import { ActiveReplies } from './stream/reply.js';
 import { runServer, startServer, startupFailureMessage, type RunningServer } from './start.js';
+import { createPageReader } from './web/pageReader.js';
+
+// The real reader, watched: what `startServer` builds it with.
+vi.mock('./web/pageReader.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./web/pageReader.js')>();
+  return { ...actual, createPageReader: vi.fn(actual.createPageReader) };
+});
 
 /** A promise settled from outside. */
 function deferred<T = void>() {
@@ -72,6 +79,7 @@ describe('startServer', () => {
   }
 
   beforeEach(() => {
+    vi.mocked(createPageReader).mockClear();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-start-'));
     dbPath = path.join(dir, 'data', 'murphy.sqlite');
     lines = [];
@@ -252,16 +260,11 @@ describe('startServer', () => {
       return { paths, url: `http://127.0.0.1:${String((local.address() as AddressInfo).port)}` };
     }
 
-    it('offers web search when SEARXNG_URL is set, run on the services given', async () => {
+    it('offers web search on the services given, even without SEARXNG_URL', async () => {
       const { llm, inputs } = recordingLlm();
       const searxng = fakeSearxng();
       const pages = fakePageReader();
-      await chat(
-        await start(
-          { SEARXNG_URL: 'http://127.0.0.1:9' },
-          { llm, web: { search: searxng.service, reader: pages.reader } },
-        ),
-      );
+      await chat(await start({}, { llm, web: { search: searxng.service, reader: pages.reader } }));
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
@@ -272,22 +275,36 @@ describe('startServer', () => {
       expect(await tool.execute({ query: 'crêpes' }, context)).toMatchObject({ ok: true });
       expect(searxng.queries).toEqual(['crêpes']);
       expect(pages.urls).toHaveLength(2);
+      expect(createPageReader).not.toHaveBeenCalled();
     });
 
-    it('offers no web search without SEARXNG_URL, even with services given', async () => {
+    it('offers no web search without SEARXNG_URL, and creates no page reader', async () => {
       const { llm, inputs } = recordingLlm();
-      const searxng = fakeSearxng();
-      await chat(
-        await start(
-          { SEARXNG_URL: ' ' },
-          { llm, web: { search: searxng.service, reader: fakePageReader().reader } },
-        ),
-      );
+      await chat(await start({ SEARXNG_URL: ' ' }, { llm }));
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
         'weather',
       ]);
+      expect(createPageReader).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed page extraction in the server's log", async () => {
+      const { llm } = recordingLlm();
+      await chat(await start({ SEARXNG_URL: 'http://127.0.0.1:9' }, { llm }));
+      const log = vi.mocked(createPageReader).mock.calls[0]?.[0].log;
+
+      // What the extraction reports when its process cannot start (`extraction.ts`).
+      log?.warn({ code: 'EMFILE' }, 'page extraction process failed');
+
+      const entries = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(entries).toContainEqual(
+        expect.objectContaining({
+          level: 40,
+          code: 'EMFILE',
+          msg: 'page extraction process failed',
+        }),
+      );
     });
 
     it('searches the configured SearXNG by default', async () => {

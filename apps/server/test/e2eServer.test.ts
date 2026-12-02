@@ -142,7 +142,7 @@ describe('startE2eServer', () => {
     expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
   });
 
-  it('offers no web search, even with SEARXNG_URL in the environment: no page is ever read', async () => {
+  it('offers no web search: no service is injected, and SEARXNG_URL is never read from the environment', async () => {
     vi.stubEnv('SEARXNG_URL', 'http://127.0.0.1:9');
     const fakes: FakeLlm[] = [];
     server = await startE2eServer({

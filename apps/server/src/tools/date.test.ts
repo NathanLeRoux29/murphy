@@ -1,15 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Db } from '../db/client.js';
-import { ReplySources } from './sources.js';
+import { toolContext } from '../../test/toolContext.js';
 import { createDateTimeTool } from './date.js';
 import { createToolRegistry, toSdkTools } from './registry.js';
 
-const CONTEXT = {
-  db: {} as Db,
-  signal: new AbortController().signal,
-  sources: new ReplySources(),
-};
+const CONTEXT = toolContext();
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
 

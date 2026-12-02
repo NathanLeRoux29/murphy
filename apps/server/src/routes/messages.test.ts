@@ -27,6 +27,7 @@ import { FAKE_WEATHER_REPORT, fakeWeather } from '../../test/fakeWeather.js';
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import type { SearchService } from '../tools/searxng.js';
+import { readableSite } from '../web/site.js';
 import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
 import Fastify from 'fastify';
 import { registerCore } from '../core.js';
@@ -956,7 +957,7 @@ describe("Murphy's tools", () => {
     expect(result?.value.sources).toEqual(
       FAKE_SEARCH_RESULTS.map((found, index) => ({
         number: index + 1,
-        site: new URL(found.url).hostname,
+        site: readableSite(found.url),
         url: found.url,
         untrustedContent: { title: found.title, pageText: fakePage(found.url).text },
       })),

@@ -33,9 +33,8 @@ export interface StartOptions {
   loggerStream?: LogStream;
   /**
    * Test seams: the model client built from the config, the weather service (Open-Meteo at the
-   * configured addresses), the services of web search (the configured SearXNG and the page
-   * reader; used only when `SEARXNG_URL` is set, which turns web search on), and the app's
-   * default options.
+   * configured addresses), the services of web search (given, they turn web search on whatever
+   * `SEARXNG_URL` says), and the app's default options.
    */
   llm?: LlmClient;
   weather?: WeatherService;
@@ -43,19 +42,18 @@ export interface StartOptions {
   options?: Partial<AppOptions>;
 }
 
-/** The services of web search, or none when SearXNG is not configured. */
+/**
+ * The services of web search: those given, or the configured SearXNG and the page reader; none
+ * when SearXNG is not configured, and then not even a page reader is created.
+ */
 function webSearchServices(
   config: Config,
   injected: WebSearchServices | undefined,
   log: ExtractionLog,
 ): WebSearchServices | undefined {
+  if (injected !== undefined) return injected;
   if (config.searxngUrl === null) return undefined;
-  return (
-    injected ?? {
-      search: createSearxngClient(config.searxngUrl),
-      reader: createPageReader({ log }),
-    }
-  );
+  return { search: createSearxngClient(config.searxngUrl), reader: createPageReader({ log }) };
 }
 
 /**
@@ -83,10 +81,10 @@ export async function startServer(
       config,
       db,
       llm: options.llm ?? createLlmClient(config.llm),
-      tools: createProductionTools(
-        options.weather ?? createOpenMeteoService(config.weather),
-        webSearchServices(config, options.web, log),
-      ),
+      tools: createProductionTools({
+        weather: options.weather ?? createOpenMeteoService(config.weather),
+        web: webSearchServices(config, options.web, log),
+      }),
       onShutdownDeadline: () => {
         deadlineReached = true;
       },

@@ -78,7 +78,10 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     config,
     db,
     llm: overrides.llm ?? stubLlm(),
-    tools: createProductionTools(overrides.weather ?? fakeWeather().service, overrides.web),
+    tools: createProductionTools({
+      weather: overrides.weather ?? fakeWeather().service,
+      web: overrides.web,
+    }),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),

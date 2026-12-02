@@ -94,6 +94,7 @@ Le serveur va chercher des adresses choisies par le modèle : c'est le point sen
 - Les moteurs gratuits peuvent bloquer SearXNG (captcha, accès refusé) ou changer leurs pages : c'est arrivé à quatre des huit moteurs essayés. Si Yahoo et Yandex bloquent tous les deux, Murphy dit que la recherche est indisponible ; on change alors de moteur dans `settings.yml` (Brave dès que SearXNG le répare). Usage visé : quelques dizaines de recherches par jour.
 - Certaines pages ne se lisent pas (contenu chargé par JavaScript, accès payant) : Murphy garde alors l'extrait du moteur.
 - Pendant une recherche (5 à 15 s), l'appli n'affiche pas encore de bulle tant que #103 n'est pas terminée.
+- Le nom d'un site affiché en Unicode peut imiter un site connu (homographe, par exemple une lettre cyrillique à la place d'une lettre latine) ; le navigateur montre la vraie adresse quand il ouvre la source.
 
 ## Hors de l'étape
 

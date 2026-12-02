@@ -53,8 +53,7 @@ describe('ReplySources', () => {
       { number: 1, ...page('a') },
       { number: 2, ...page('b') },
     ]);
-    expect(sources.numberOf('https://exemple.test/a#autre')).toBe(1);
-    expect(sources.numberOf('https://exemple.test/inconnue')).toBeUndefined();
+    expect(sources.addPage({ ...page('a'), url: 'https://exemple.test/a#autre' })).toBe(1);
   });
 
   it('keeps at most MAX_SOURCES sources: past that, a new address gets no number', () => {
@@ -74,7 +73,6 @@ describe('ReplySources', () => {
     const sources = new ReplySources();
     expect(sources.addSearchResult({ ...page('a'), url: 'pas une adresse' })).toBeUndefined();
     expect(sources.addPage({ ...page('a'), url: 'pas une adresse' })).toBeUndefined();
-    expect(sources.numberOf('pas une adresse')).toBeUndefined();
     expect(sources.list()).toEqual([]);
   });
 
@@ -93,6 +91,32 @@ describe('ReplySources', () => {
     for (let index = 1; index <= MAX_SOURCES; index += 1) sources.addPage(page(String(index)));
     expect(sources.addSearchResult(page('de-trop'))).toBeUndefined();
     expect(sources.isSearchResult('https://exemple.test/de-trop')).toBe(true);
+  });
+
+  it('counts its sources: the size changes exactly when a source is added', () => {
+    const sources = new ReplySources();
+    expect(sources.size).toBe(0);
+    sources.addSearchResult(page('a'));
+    sources.addPage(page('b'));
+    expect(sources.size).toBe(2);
+    sources.addSearchResult(page('a'));
+    sources.addSearchResult({ ...page('c'), url: 'pas une adresse' });
+    expect(sources.size).toBe(2);
+  });
+
+  it('remembers the pages read in full, whatever the anchor', () => {
+    const sources = new ReplySources();
+    expect(sources.hasReadPage('https://exemple.test/a')).toBe(false);
+    sources.markPageRead('https://Exemple.test/a#haut');
+    expect(sources.hasReadPage('https://exemple.test/a')).toBe(true);
+    expect(sources.hasReadPage('https://exemple.test/b')).toBe(false);
+    sources.markPageRead('pas une adresse');
+    expect(sources.hasReadPage('pas une adresse')).toBe(false);
+    // Remembering a page read neither numbers it nor spends a read.
+    expect(sources.size).toBe(0);
+    for (let read = 0; read < MAX_PAGE_READS_PER_REPLY; read += 1) {
+      expect(sources.takePageRead()).toBe(true);
+    }
   });
 
   it('gives copies: changing the list changes nothing in the collector', () => {

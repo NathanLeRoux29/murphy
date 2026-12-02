@@ -12,6 +12,6 @@ const WWW = /^www\.(?=[^.]+\.)/;
 export function readableSite(url: string): string {
   const hostname = URL.parse(url)?.hostname ?? '';
   if (hostname.startsWith('[')) return hostname.slice(1, -1);
-  // The parser has already lowercased the name and checked it: this never fails on one of its.
+  // A hostname the URL parser produced is already lowercased and valid: this never fails on it.
   return (domainToUnicode(hostname) || hostname).replace(WWW, '');
 }
