@@ -1,6 +1,4 @@
 import { type ChildProcess, fork } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Types only: the extraction's code, and its packages, are never loaded by the server itself.
@@ -13,59 +11,34 @@ export const MAX_ELEMENTS = 20_000;
 /** The memory of the process that goes through a page (old generation of its heap). */
 export const EXTRACTOR_MEMORY_MB = 256;
 
-/** How many pages are gone through at once: the others wait their turn. */
+/**
+ * How many pages are gone through at once, across the whole server (every extractor shares the
+ * turns: the limit is on the machine's memory and processors): the others wait their turn.
+ */
 export const MAX_CONCURRENT_EXTRACTIONS = 2;
 
-const FROM_SOURCES = import.meta.url.endsWith('.ts');
-
 /**
- * The extraction's file: next to this module in the sources (tests, tsx), where Node runs the
- * TypeScript as is; next to `server.js` once built, tsdown emitting it as its own entry.
+ * The extraction, bundled with its packages into one file by tsdown: `dist/extractor.mjs`, next
+ * to `server.js` once built, and found from the sources too (tests, tsx), which build it first.
+ * One file is all the process may read.
  */
 const EXTRACTOR = fileURLToPath(
-  new URL(FROM_SOURCES ? './extractor.ts' : './extractor.js', import.meta.url),
+  new URL(
+    import.meta.url.endsWith('.ts') ? '../../dist/extractor.mjs' : './extractor.mjs',
+    import.meta.url,
+  ),
 );
 
 /**
- * What the process may read: its own directory, the server's `node_modules` (where Node resolves
- * its imports) and the one that holds the packages themselves, pnpm linking them from the root.
- */
-const READABLE = [
-  ...new Set([
-    dirname(EXTRACTOR),
-    fileURLToPath(
-      new URL(FROM_SOURCES ? '../../node_modules' : '../node_modules', import.meta.url),
-    ),
-    packagesRoot(createRequire(import.meta.url).resolve('@mozilla/readability')),
-  ]),
-];
-
-/**
- * Node's permission model: the process may read its code and nothing else; it may not write, nor
- * start a process or a worker, nor load a native addon.
+ * Node's permission model: the process may read its own file, and nothing else (not the server's
+ * `.env` nor its database, even through the links pnpm makes); it may not write, nor start a
+ * process or a worker, nor load a native addon.
  */
 const EXEC_ARGV = [
   `--max-old-space-size=${String(EXTRACTOR_MEMORY_MB)}`,
   '--permission',
-  ...READABLE.map((path) => `--allow-fs-read=${path}`),
+  `--allow-fs-read=${EXTRACTOR}`,
 ];
-
-/** Elements whose content the HTML parser reads as text: what they hold opens no element. */
-const RAW_TEXT = new Set([
-  'iframe',
-  'noembed',
-  'noframes',
-  'noscript',
-  'script',
-  'style',
-  'textarea',
-  'title',
-  'xmp',
-]);
-
-const RAW_TEXT_END = /<\/(iframe|noembed|noframes|noscript|script|style|textarea|title|xmp)/gi;
-
-const TAG_NAME = /[a-z][^\s/>]*/iy;
 
 /** The text of an article: cleaned, cut, and whether it was. */
 interface Article {
@@ -97,42 +70,19 @@ export function killLiveExtractions(): void {
 
 process.on('exit', killLiveExtractions);
 
-/** The `node_modules` folder that holds a resolved file: the first one on its path. */
-function packagesRoot(file: string): string {
-  const marker = '/node_modules/';
-  return file.slice(0, file.indexOf(marker) + marker.length - 1);
-}
-
 /**
- * How many elements the HTML opens, counted in one pass, without parsing it: comments and the
- * content of `script`, `style` and the other raw text elements open none. A bound rather than an
- * exact count: the parser may imply a few more, or see fewer.
+ * How many tags the HTML may open: each `<` followed by a letter, comments and scripts included,
+ * counted in one pass and no further than `max + 1`. Only a coarse filter, run before anything is
+ * parsed: the parser can build far more elements than the tags written (2 000 `<i>` and 8 000
+ * `<div>` make millions through the reconstruction of formatting elements), and a page of
+ * entities alone can exhaust the memory. The real bounds are those of the extraction process:
+ * its memory, the page's deadline, and its turn.
  */
-export function countOpeningTags(html: string): number {
+export function countOpeningTags(html: string, max: number): number {
   let count = 0;
-  let at = html.indexOf('<');
-  while (at !== -1) {
-    if (html.startsWith('<!--', at)) {
-      const end = html.indexOf('-->', at + 4);
-      if (end === -1) return count;
-      at = html.indexOf('<', end + 3);
-      continue;
-    }
-    TAG_NAME.lastIndex = at + 1;
-    const name = TAG_NAME.exec(html)?.[0].toLowerCase();
-    if (name !== undefined) {
-      count += 1;
-      if (name === 'plaintext') return count;
-      if (RAW_TEXT.has(name)) {
-        // Up to its own end tag: `</style>` does not end a script.
-        RAW_TEXT_END.lastIndex = at + 1 + name.length;
-        let end = RAW_TEXT_END.exec(html);
-        while (end !== null && end[1]?.toLowerCase() !== name) end = RAW_TEXT_END.exec(html);
-        if (end === null) return count;
-        at = RAW_TEXT_END.lastIndex;
-      }
-    }
-    at = html.indexOf('<', at + 1);
+  for (let at = html.indexOf('<'); at !== -1 && count <= max; at = html.indexOf('<', at + 1)) {
+    const next = html.charCodeAt(at + 1) | 0x20;
+    if (next >= 0x61 && next <= 0x7a) count += 1;
   }
   return count;
 }
@@ -187,7 +137,7 @@ export function createExtractor(log: ExtractionLog): Extractor {
      */
     async extractArticle(html, signal) {
       signal.throwIfAborted();
-      if (countOpeningTags(html) > MAX_ELEMENTS) return null;
+      if (countOpeningTags(html, MAX_ELEMENTS) > MAX_ELEMENTS) return null;
       const free = await takeTurn(signal);
       try {
         return await runExtraction({ html, maxElements: MAX_ELEMENTS }, signal, log);

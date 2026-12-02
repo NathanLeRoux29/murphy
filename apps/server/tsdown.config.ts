@@ -1,24 +1,44 @@
-import { defineConfig } from 'tsdown';
+import { defineConfig, type UserConfig } from 'tsdown';
 
-export default defineConfig({
-  // The page extraction runs in a process of its own: `dist/extractor.js`, next to the server,
-  // where `extractArticle` (src/web/pageText.ts) forks it.
-  entry: { server: 'src/server.ts', extractor: 'src/web/extractor.ts' },
+const common = {
   outDir: 'dist',
   format: 'esm',
   platform: 'node',
   target: 'node24',
-  // `dist/server.js`: the package is ESM.
-  fixedExtension: false,
-  // Two files, overwritten by each build: nothing to clean.
+  // A few files, overwritten by each build: nothing to clean.
   clean: false,
   dts: false,
-  deps: {
-    // The workspace package is shipped as TypeScript sources: it must be bundled.
-    alwaysBundle: ['@murphy/shared'],
-    // Native module: installed at deployment with the other `dependencies`, never bundled.
-    neverBundle: ['better-sqlite3'],
-    // Nothing from node_modules is bundled: every import left is a runtime dependency.
-    onlyBundle: [],
+} satisfies UserConfig;
+
+export default defineConfig([
+  {
+    ...common,
+    name: 'server',
+    entry: { server: 'src/server.ts' },
+    // `dist/server.js`: the package is ESM.
+    fixedExtension: false,
+    deps: {
+      // The workspace package is shipped as TypeScript sources: it must be bundled.
+      alwaysBundle: ['@murphy/shared'],
+      // Native module: installed at deployment with the other `dependencies`, never bundled.
+      neverBundle: ['better-sqlite3'],
+      // Nothing from node_modules is bundled: every import left is a runtime dependency.
+      onlyBundle: [],
+    },
   },
-});
+  {
+    ...common,
+    // The page extraction runs in a process of its own, which may read one file and nothing
+    // else (src/web/extraction.ts): `dist/extractor.mjs`, its packages bundled in. `.mjs`, so
+    // that Node needs no `package.json` to know it is a module.
+    name: 'extractor',
+    entry: { extractor: 'src/web/extractor.ts' },
+    fixedExtension: true,
+    deps: {
+      alwaysBundle: [/./],
+      onlyBundle: false,
+      // Node's own modules only: anything else could not be read.
+      onlyImport: [],
+    },
+  },
+]);

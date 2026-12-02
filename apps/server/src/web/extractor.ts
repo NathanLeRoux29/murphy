@@ -1,6 +1,7 @@
 // The process that goes through a page: forked by `extractArticle` (extraction.ts), so that a
-// page built to be slow or huge never blocks, nor crashes, the server. It imports packages only:
-// Node runs it from sources too (tests, tsx), where a relative `.js` import would not resolve.
+// page built to be slow or huge never blocks, nor crashes, the server. It always runs from its
+// bundle, `dist/extractor.mjs`, its packages included (see tsdown.config.ts): the one file the
+// process may read.
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
 import { parse, serialize } from 'parse5';

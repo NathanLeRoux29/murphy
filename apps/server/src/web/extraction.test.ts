@@ -1,6 +1,7 @@
-import { type ChildProcess, fork } from 'node:child_process';
+import { type ChildProcess, execFileSync, fork } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
 import { articlePage, nestedPage, PARAGRAPH } from '../../test/pages.js';
@@ -66,16 +67,24 @@ describe('countOpeningTags', () => {
     ['a < b, c<d', 1],
     ['</p></div>', 0],
     ['<!doctype html><?xml version="1.0"?><html>', 1],
-    ['<!-- <b>a</b><i> --><p>', 1],
-    ['<!-- <b> never closed', 0],
-    ['<script>if (a<b) x = "<i>";</script><p>', 2],
-    ['<SCRIPT type="module">a<b</SCRIPT ><p>', 2],
-    ['<style>a<b {}</style><p>', 2],
-    ['<script>a<b<c', 1],
-    ['<script>"</style><b>"</script><p>', 2],
-    ['<title>a <b> c</title><textarea><i></textarea><p>', 3],
-  ])('counts the elements %j opens: %i', (html, count) => {
-    expect(countOpeningTags(html)).toBe(count);
+    // A bound on the tags written: what a comment or a script holds counts too.
+    ['<!-- <b> --><script>a<b</script>', 3],
+  ])('counts the tags %j may open: %i', (html, count) => {
+    expect(countOpeningTags(html, 100)).toBe(count);
+  });
+
+  it('stops counting past the limit', () => {
+    expect(countOpeningTags('<a'.repeat(1000), 10)).toBe(11);
+    expect(countOpeningTags('<a'.repeat(10), 10)).toBe(10);
+  });
+
+  it('counts 2 MiB of tags in one pass, without blocking the server', () => {
+    const html = '<a'.repeat(1024 * 1024);
+    const start = performance.now();
+    expect(countOpeningTags(html, Number.MAX_SAFE_INTEGER)).toBe(1024 * 1024);
+    // About 10 ms alone, a few hundred under coverage on a busy machine: a count that went back
+    // over the text would take minutes.
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 
@@ -112,11 +121,6 @@ describe('createExtractor', () => {
     expect(fork).not.toHaveBeenCalled();
   });
 
-  it('does not count what a script holds as elements', async () => {
-    const page = articlePage(`<script>${'a<b;'.repeat(MAX_ELEMENTS)}</script>`);
-    expect(await createExtractor(silentLog()).extractArticle(page, SIGNAL)).not.toBeNull();
-  });
-
   it('runs in a process of its own: bounded memory, no environment, no file but its code', async () => {
     expect(EXTRACTOR_MEMORY_MB).toBe(256);
     await createExtractor(silentLog()).extractArticle(articlePage(), SIGNAL);
@@ -126,20 +130,44 @@ describe('createExtractor', () => {
     expect(options?.env).toEqual({});
     const execArgv = options?.execArgv ?? [];
     expect(execArgv).toContain(`--max-old-space-size=${String(EXTRACTOR_MEMORY_MB)}`);
-    // Node's permission model: no write, no child process, no worker, reads limited to the
-    // extraction's own directory and the packages it imports.
+    // Node's permission model: no write, no child process, no worker, and one file to read,
+    // the extraction bundled with its packages.
     expect(execArgv).toContain('--permission');
-    const reads = execArgv
-      .filter((flag) => flag.startsWith('--allow-fs-read='))
-      .map((flag) => flag.slice('--allow-fs-read='.length));
-    expect(reads[0]).toBe(String(file).slice(0, String(file).lastIndexOf('/')));
-    for (const path of reads.slice(1)) expect(path).toMatch(/\/node_modules$/);
-    for (const path of reads) expect(existsSync(path)).toBe(true);
-    expect(
-      execArgv.filter(
-        (flag) => flag.startsWith('--allow-') && !flag.startsWith('--allow-fs-read='),
-      ),
-    ).toEqual([]);
+    expect(String(file)).toMatch(/\/dist\/extractor\.mjs$/);
+    expect(existsSync(String(file))).toBe(true);
+    expect(execArgv.filter((flag) => flag.startsWith('--allow-'))).toEqual([
+      `--allow-fs-read=${String(file)}`,
+    ]);
+  });
+
+  it("cannot read the server's files, not even through the links pnpm makes", async () => {
+    await createExtractor(silentLog()).extractArticle(articlePage(), SIGNAL);
+    const [file, , options] = vi.mocked(fork).mock.calls[0] ?? [];
+    const server = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
+    const paths = [
+      String(file),
+      server('package.json'),
+      server('src/web/extraction.ts'),
+      // pnpm links the workspace's packages from the root `node_modules`.
+      server('../../node_modules/.pnpm/node_modules/@murphy/server/package.json'),
+    ];
+    expect(existsSync(paths[3] ?? '')).toBe(true);
+    // The same flags as the extraction, running a script that tries to read each path.
+    const script = `import { readFileSync } from 'node:fs';
+for (const path of process.argv.slice(1)) {
+  try { readFileSync(path); console.log('read'); } catch (error) { console.log(error.code); }
+}`;
+    const output = execFileSync(
+      process.execPath,
+      [...(options?.execArgv ?? []), '--input-type=module', '-e', script, ...paths],
+      { env: {}, encoding: 'utf8' },
+    );
+    expect(output.trim().split('\n')).toEqual([
+      'read',
+      'ERR_ACCESS_DENIED',
+      'ERR_ACCESS_DENIED',
+      'ERR_ACCESS_DENIED',
+    ]);
   });
 
   it('keeps the server running while a page takes long to go through', async () => {
