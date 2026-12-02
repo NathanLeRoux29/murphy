@@ -25,7 +25,7 @@ sudo ufw allow from <IP du téléphone> to any port 8081 proto tcp
 sudo ufw allow from <IP du téléphone> to any port 3000 proto tcp
 ```
 
-Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allow from <IP du téléphone> to any port 8081 proto tcp`. Si l'IP du téléphone change, refaire les règles.
+Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allow from <IP du téléphone> to any port 8081 proto tcp`. Si l'IP du téléphone change, refaire les règles. Si le téléphone joint le serveur par Tailscale, le pare-feu doit aussi laisser entrer ce qui arrive par Tailscale : `sudo ufw allow in on tailscale0 to any port 3000 proto tcp`.
 
 1. **Compiler la version de développement**, la première fois puis après chaque changement natif (`app.json`, greffon, dépendance native). Il faut les mêmes outils que pour l'APK de tous les jours (SDK Android et JDK complet, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)), avec `assembleDebug` au lieu de `assembleRelease` :
 
@@ -55,18 +55,18 @@ Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allo
 
    Metro affiche un QR code, et une ligne `Metro:` avec une adresse encodée (`exp+murphy://?__expo_url=http%3A%2F%2F192.168.…%3A8081`). L'IP qui s'y trouve doit être celle du PC sur le Wi-Fi (voir « Trouver l'IP du PC sur le Wi-Fi », juste après ces étapes). Si c'en est une autre (`172.17.…` de Docker, `100.…` de Tailscale), le QR code ne marchera pas : saisir l'adresse à la main à l'étape 4.
 
-4. **Ouvrir l'appli Murphy sur le téléphone.** Sous Android 17 ou plus récent, accepter la demande d'accès aux appareils du réseau local : sans elle, l'appli ne trouve pas Metro. La version de développement s'ouvre sur un écran de connexion, avec trois façons de rejoindre Metro :
-   - toucher le PC s'il apparaît dans la liste des serveurs trouvés sur le réseau (le pare-feu ou la box peuvent empêcher cette recherche) ;
+4. **Ouvrir l'appli Murphy sur le téléphone.** Sous Android 17 ou plus récent, accepter la demande d'accès aux appareils du réseau local : sans elle, l'appli ne trouve pas Metro. La première fois, la version de développement s'ouvre sur un écran de connexion, avec trois façons de rejoindre Metro :
+   - toucher le PC s'il apparaît dans la liste des serveurs trouvés sur le réseau (le pare-feu ou la box peuvent empêcher cette recherche). Si la liste est vide, « Fetch development servers » relance la recherche ; l'indication `npx expo start` affichée par l'appli correspond à l'étape 3, déjà faite ;
    - toucher « Scan QR Code » et viser le QR code du terminal ;
-   - saisir `http://<IP du PC sur le Wi-Fi>:8081` dans le champ `http://` (s'il est replié, ouvrir « New development server »), puis toucher « Connect ».
+   - saisir `http://<IP du PC sur le Wi-Fi>:8081` dans le champ `http://`, puis toucher « Connect ».
 
-   L'appli charge le code, puis se recharge seule à chaque modification.
+   Si un serveur a été trouvé, « Scan QR Code » et le champ sont repliés sous « New development server ». L'appli charge le code, puis se recharge seule à chaque modification. Les fois suivantes, elle rejoint directement le dernier Metro utilisé, et ne revient à l'écran de connexion que s'il ne répond pas.
 
 5. **Régler et discuter.** Si les Réglages ne sont pas encore remplis, l'appli les ouvre ; sinon, elle ouvre la discussion, et l'adresse se vérifie dans Réglages (menu ☰) :
    - **Adresse du serveur** : l'adresse Tailscale du PC (`http://100.x.y.z:3000`), ou `http://<IP du PC sur le Wi-Fi>:3000` ;
    - **Code d'accès** : celui de `ACCESS_TOKEN` dans `apps/server/.env`.
 
-   Toucher « Tester la connexion » : « Murphy est en ligne · modèle … » doit s'afficher. Toucher « Enregistrer » : l'appli ouvre la conversation la plus récente, ou l'écran « Nouvelle discussion » s'il n'y en a aucune. Écrire à Murphy.
+   Toucher « Tester la connexion » : « Murphy est en ligne · modèle … » doit s'afficher. Toucher « Enregistrer » : au premier réglage, l'appli ouvre la conversation la plus récente, ou l'écran « Nouvelle discussion » s'il n'y en a aucune ; sinon, elle revient à l'écran d'où les Réglages ont été ouverts. Écrire à Murphy.
 
 6. **Après les essais**, arrêter Metro (Ctrl+C) et réinstaller l'APK de tous les jours (`app-release.apk`, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)) : sans Metro, la version de développement ne marche pas.
 
