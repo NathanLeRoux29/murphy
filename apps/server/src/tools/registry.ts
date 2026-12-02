@@ -2,14 +2,19 @@ import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
+import type { ReplySources } from './sources.js';
 
 /** Provider tools are addressed by name: letters, digits, dash and underscore, kept short. */
 const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
-/** What a tool gets to run: the database and the reply's abort signal. */
+/**
+ * What a tool gets to run: the database, the reply's abort signal, and the reply's sources (the
+ * web pages it has seen, and how many searches and page reads it has left).
+ */
 export interface ToolContext {
   db: Db;
   signal: AbortSignal;
+  sources: ReplySources;
 }
 
 type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };

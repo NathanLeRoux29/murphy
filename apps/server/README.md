@@ -688,11 +688,11 @@ Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les co
 
 Murphy cherche sur Internet avec [SearXNG](https://docs.searxng.org), un métamoteur libre qui tourne sur le PC dans Docker. SearXNG interroge **Yahoo et Yandex** et fusionne leurs résultats ; Google n'est pas utilisé (captchas). Le serveur Murphy le joint à l'adresse `SEARXNG_URL`. Sans cette variable, Murphy ne cherche pas sur Internet.
 
-Les outils de recherche de Murphy arrivent avec les prochaines évolutions de l'étape 3 : tant qu'ils ne sont pas là, régler `SEARXNG_URL` ne change encore rien.
+Quand `SEARXNG_URL` est réglée, Murphy peut chercher sur Internet (bulle « cherche « … » sur internet ») : il reçoit jusqu'à 8 résultats, lit le texte des 2 meilleures pages et garde l'extrait du moteur pour les autres. Par réponse, il fait 3 recherches et lit 6 pages au plus. Une recherche abandonne au bout de 10 s, puis chaque page lue au bout de 10 s : garde `LLM_IDLE_TIMEOUT_MS` au-dessus de 20 s (60 s par défaut). La lecture d'une page précise et l'affichage des sources dans l'appli arrivent avec les prochaines évolutions de l'étape 3.
 
 Il faut **Docker 28 ou plus** (`docker version`, ligne `Version` sous `Server`) : les versions plus anciennes laissaient une machine du réseau local joindre un conteneur même sans port publié.
 
-Confidentialité : les moteurs reçoivent la recherche (quelques mots écrits par Murphy à partir de la conversation), depuis la connexion du PC. La conversation elle-même, le code d'accès et la clé du modèle ne leur sont jamais envoyés.
+Confidentialité : les moteurs reçoivent la recherche (quelques mots écrits par Murphy à partir de la conversation), et les sites lus reçoivent la demande de page, depuis la connexion du PC. La conversation elle-même, le code d'accès et la clé du modèle ne leur sont jamais envoyés.
 
 ### Les réglages : `searxng/settings.yml`
 

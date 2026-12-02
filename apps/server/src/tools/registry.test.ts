@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client.js';
 import { createToolRegistry, toSdkTools, type ToolDefinition } from './registry.js';
+import { ReplySources } from './sources.js';
 
 const CITY = object({ city: string().min(1).max(100) });
 
@@ -24,7 +25,7 @@ const DB = {} as Db;
 const SIGNAL = new AbortController().signal;
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
-const CONTEXT = { db: DB, signal: SIGNAL };
+const CONTEXT = { db: DB, signal: SIGNAL, sources: new ReplySources() };
 
 describe('createToolRegistry', () => {
   it('exposes the definitions it was given', () => {
@@ -122,7 +123,11 @@ describe('toSdkTools', () => {
 
   it('does not run a tool once the reply is aborted', async () => {
     const execute = vi.fn();
-    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: AbortSignal.abort() });
+    const tools = toSdkTools([weatherTool(execute)], {
+      db: DB,
+      signal: AbortSignal.abort(),
+      sources: new ReplySources(),
+    });
     const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
     expect(result).toEqual({ ok: false, error: 'Interrupted' });
     expect(execute).not.toHaveBeenCalled();
@@ -131,7 +136,11 @@ describe('toSdkTools', () => {
   it('stops waiting for a tool that ignores the abort of the reply', async () => {
     const controller = new AbortController();
     const execute = vi.fn(() => new Promise<never>(() => undefined));
-    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal });
+    const tools = toSdkTools([weatherTool(execute)], {
+      db: DB,
+      signal: controller.signal,
+      sources: new ReplySources(),
+    });
     const pending: unknown = tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
     await vi.waitFor(() => {
       expect(execute).toHaveBeenCalled();
@@ -157,7 +166,11 @@ describe('toSdkTools', () => {
   it('leaves no listener on the signal of the reply once the tool is done', async () => {
     const controller = new AbortController();
     const execute = vi.fn().mockResolvedValue({ ok: true, value: 'Soleil' });
-    const tools = toSdkTools([weatherTool(execute)], { db: DB, signal: controller.signal });
+    const tools = toSdkTools([weatherTool(execute)], {
+      db: DB,
+      signal: controller.signal,
+      sources: new ReplySources(),
+    });
     await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
     expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
   });

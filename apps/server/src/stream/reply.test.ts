@@ -10,6 +10,7 @@ import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
 import { createDateTimeTool } from '../tools/date.js';
+import { ReplySources } from '../tools/sources.js';
 import { fallbackTitle } from '../llm/title.js';
 import {
   ActiveReplies,
@@ -693,8 +694,31 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools });
     await streamAssistantReply(t.context);
 
-    // The tools run against the reply's database.
-    expect(llm.calls[0]?.tools).toEqual({ definitions: tools, db: t.db });
+    // The tools run against the reply's database, and number their pages in the reply's sources.
+    expect(llm.calls[0]?.tools).toEqual({
+      definitions: tools,
+      db: t.db,
+      sources: expect.any(ReplySources) as unknown,
+    });
+  });
+
+  it('gives each reply sources of its own, empty at its start', async () => {
+    const llm = scriptedLlm([text('Midi.')]);
+    const first = await setup(llm, { tools: [createDateTimeTool()] });
+    await streamAssistantReply(first.context);
+    const sources = llm.calls[0]?.tools?.sources;
+    sources?.addSearchResult({
+      url: 'https://exemple.test/',
+      title: 'Titre',
+      site: 'exemple.test',
+    });
+    const second = await setup(llm, { tools: [createDateTimeTool()] });
+    await streamAssistantReply(second.context);
+
+    const next = llm.calls[1]?.tools?.sources;
+    expect(next).toBeInstanceOf(ReplySources);
+    expect(next).not.toBe(sources);
+    expect(next?.list()).toEqual([]);
   });
 
   it('gives the model the history without the reply being generated', async () => {

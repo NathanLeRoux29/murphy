@@ -2,12 +2,16 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { buildApp, type AppOptions, type LogStream } from './app.js';
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { createOpenMeteoService } from './tools/openMeteo.js';
 import { createProductionTools } from './tools/production.js';
+import { createSearxngClient } from './tools/searxng.js';
 import type { WeatherService } from './tools/weather.js';
+import type { WebSearchServices } from './tools/webSearch.js';
+import type { ExtractionLog } from './web/extraction.js';
+import { createPageReader } from './web/pageReader.js';
 
 // Right from `src/start.ts` as from the bundled `dist/server.js`.
 const MIGRATIONS_FOLDER = fileURLToPath(new URL('../drizzle', import.meta.url));
@@ -29,11 +33,29 @@ export interface StartOptions {
   loggerStream?: LogStream;
   /**
    * Test seams: the model client built from the config, the weather service (Open-Meteo at the
-   * configured addresses), and the app's default options.
+   * configured addresses), the services of web search (the configured SearXNG and the page
+   * reader; used only when `SEARXNG_URL` is set, which turns web search on), and the app's
+   * default options.
    */
   llm?: LlmClient;
   weather?: WeatherService;
+  web?: WebSearchServices;
   options?: Partial<AppOptions>;
+}
+
+/** The services of web search, or none when SearXNG is not configured. */
+function webSearchServices(
+  config: Config,
+  injected: WebSearchServices | undefined,
+  log: ExtractionLog,
+): WebSearchServices | undefined {
+  if (config.searxngUrl === null) return undefined;
+  return (
+    injected ?? {
+      search: createSearxngClient(config.searxngUrl),
+      reader: createPageReader({ log }),
+    }
+  );
 }
 
 /**
@@ -49,12 +71,22 @@ export async function startServer(
   const db = createDb(config.dbPath, { migrationsFolder: MIGRATIONS_FOLDER });
   let deadlineReached = false;
   let app: FastifyInstance | undefined;
+  // The page reader reports a failed extraction in the server's log, which comes with the app:
+  // nothing is read before the app listens.
+  const log: ExtractionLog = {
+    warn: (details, message) => {
+      app?.log.warn(details, message);
+    },
+  };
   try {
     app = await buildApp({
       config,
       db,
       llm: options.llm ?? createLlmClient(config.llm),
-      tools: createProductionTools(options.weather ?? createOpenMeteoService(config.weather)),
+      tools: createProductionTools(
+        options.weather ?? createOpenMeteoService(config.weather),
+        webSearchServices(config, options.web, log),
+      ),
       onShutdownDeadline: () => {
         deadlineReached = true;
       },

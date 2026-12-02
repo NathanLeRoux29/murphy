@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fakePageReader } from '../../test/fakePageReader.js';
+import { fakeSearxng } from '../../test/fakeSearxng.js';
 import type { Db } from '../db/client.js';
 import { createProductionTools } from './production.js';
+import { ReplySources } from './sources.js';
 import type { WeatherReport, WeatherService } from './weather.js';
 
-const CONTEXT = { db: {} as Db, signal: new AbortController().signal };
+const CONTEXT = {
+  db: {} as Db,
+  signal: new AbortController().signal,
+  sources: new ReplySources(),
+};
 
 const REPORT: WeatherReport = {
   place: 'Villefictive',
@@ -28,7 +35,7 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers exactly the date and time tool and the weather tool', () => {
+  it('registers exactly the date and time tool and the weather tool, without web search', () => {
     const service: WeatherService = { fetchWeather: () => Promise.resolve(REPORT) };
     const names = createProductionTools(service)
       .all()
@@ -46,5 +53,21 @@ describe('createProductionTools', () => {
       value: REPORT,
     });
     expect(fetchWeather).toHaveBeenCalledWith('Villefictive', CONTEXT.signal);
+  });
+
+  it('adds the web search tool when it is given its services, and runs it on them', async () => {
+    const service: WeatherService = { fetchWeather: () => Promise.resolve(REPORT) };
+    const searxng = fakeSearxng();
+    const pages = fakePageReader();
+    const tools = createProductionTools(service, {
+      search: searxng.service,
+      reader: pages.reader,
+    }).all();
+    expect(tools.map((tool) => tool.name)).toEqual(['datetime', 'weather', 'web_search']);
+
+    const webSearch = tools.find((tool) => tool.name === 'web_search');
+    expect(await webSearch?.execute({ query: 'crêpes' }, CONTEXT)).toMatchObject({ ok: true });
+    expect(searxng.queries).toEqual(['crêpes']);
+    expect(pages.urls).toHaveLength(2);
   });
 });

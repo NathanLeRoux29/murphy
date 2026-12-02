@@ -56,7 +56,8 @@ export interface E2eServer extends RunningServer {
 /**
  * The real server, wired to an in-process fake model that answers every message with
  * `E2E_REPLY` and titles each conversation, and to a fake weather service. Its environment is
- * built here, never read from `process.env`: no real model address or key can reach it. The
+ * built here, never read from `process.env`: no real model address or key can reach it, and
+ * without `SEARXNG_URL` there is no web search, so no page reader either. The
  * database lives in a temporary folder, removed on `stop`, or at once if the server cannot start.
  */
 export async function startE2eServer({

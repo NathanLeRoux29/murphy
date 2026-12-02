@@ -142,6 +142,34 @@ describe('startE2eServer', () => {
     expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
   });
 
+  it('offers no web search, even with SEARXNG_URL in the environment: no page is ever read', async () => {
+    vi.stubEnv('SEARXNG_URL', 'http://127.0.0.1:9');
+    const fakes: FakeLlm[] = [];
+    server = await startE2eServer({
+      port: 0,
+      loggerStream: silent,
+      startFake: async (options) => {
+        const fake = await startFakeLlm(options);
+        fakes.push(fake);
+        return fake;
+      },
+    });
+    const url = `http://127.0.0.1:${String(server.port)}`;
+    const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
+    const { id } = (await created.json()) as { id: string };
+    await readSse(
+      await call(`${url}/conversations/${id}/messages`, {
+        method: 'POST',
+        body: { content: 'Cherche des crêpes' },
+      }),
+    );
+
+    const first = fakes[0]?.requests.find((request) => request.stream)?.body as {
+      tools: { function: { name: string } }[];
+    };
+    expect(first.tools.map((tool) => tool.function.name)).toEqual(['datetime', 'weather']);
+  });
+
   it.skipIf(externalAddress === undefined)(
     'listens on the loopback only by default: the emulator reaches it at 10.0.2.2',
     async () => {

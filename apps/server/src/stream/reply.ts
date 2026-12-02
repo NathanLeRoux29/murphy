@@ -8,6 +8,7 @@ import { generateTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import type { Timers } from '../timers.js';
 import type { ToolDefinition } from '../tools/registry.js';
+import { ReplySources } from '../tools/sources.js';
 import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
 
@@ -368,6 +369,8 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   let idleTimer: unknown;
   let firstQuestion: string | undefined;
   const activity = new ReplyActivity();
+  // The web pages this reply sees, numbered for it alone: the next reply starts from 1 again.
+  const sources = new ReplySources();
   // Whether this reply wrote its bubbles to the row: a row left as it was gets its own back.
   let activitySaved = false;
   // Set at the end of the reply: a client leaving afterwards no longer stops anything.
@@ -400,7 +403,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         instructions: chatInstructions(db),
         messages,
         signal: controller.signal,
-        tools: { definitions: context.tools, db },
+        tools: { definitions: context.tools, db, sources },
       })) {
         if (chunk.type === 'text') {
           firstTokenAt ??= performance.now();

@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  MAX_PAGE_READS_PER_REPLY,
+  MAX_SEARCHES_PER_REPLY,
+  MAX_SOURCES,
+  ReplySources,
+  sourceKey,
+} from './sources.js';
+
+function page(path: string) {
+  return { url: `https://exemple.test/${path}`, title: `Titre ${path}`, site: 'exemple.test' };
+}
+
+describe('sourceKey', () => {
+  it('compares addresses in the form the URL parser gives them, anchor ignored', () => {
+    expect(sourceKey('HTTPS://Exemple.TEST/page#haut')).toBe('https://exemple.test/page');
+    expect(sourceKey('https://exemple.test/page#')).toBe('https://exemple.test/page');
+    expect(sourceKey('https://exemple.test:443/page')).toBe('https://exemple.test/page');
+  });
+
+  it('keeps everything else: path case, query, port', () => {
+    expect(sourceKey('https://exemple.test/Page?q=1')).toBe('https://exemple.test/Page?q=1');
+    expect(sourceKey('https://exemple.test:8443/')).toBe('https://exemple.test:8443/');
+  });
+
+  it('gives null for something that is not an address', () => {
+    expect(sourceKey('pas une adresse')).toBeNull();
+  });
+});
+
+describe('ReplySources', () => {
+  it('numbers the sources 1, 2, 3… in the order they come', () => {
+    const sources = new ReplySources();
+    expect(sources.addSearchResult(page('a'))).toBe(1);
+    expect(sources.addPage(page('b'))).toBe(2);
+    expect(sources.addSearchResult(page('c'))).toBe(3);
+    expect(sources.list()).toEqual([
+      { number: 1, ...page('a') },
+      { number: 2, ...page('b') },
+      { number: 3, ...page('c') },
+    ]);
+  });
+
+  it('gives an address already seen its number again, and keeps the first entry', () => {
+    const sources = new ReplySources();
+    sources.addSearchResult(page('a'));
+    sources.addSearchResult(page('b'));
+    const again = { ...page('a'), url: 'https://EXEMPLE.test/a#suite', title: 'Autre titre' };
+    expect(sources.addSearchResult(again)).toBe(1);
+    expect(sources.addPage(again)).toBe(1);
+    expect(sources.list()).toEqual([
+      { number: 1, ...page('a') },
+      { number: 2, ...page('b') },
+    ]);
+    expect(sources.numberOf('https://exemple.test/a#autre')).toBe(1);
+    expect(sources.numberOf('https://exemple.test/inconnue')).toBeUndefined();
+  });
+
+  it('keeps at most MAX_SOURCES sources: past that, a new address gets no number', () => {
+    const sources = new ReplySources();
+    for (let index = 1; index <= MAX_SOURCES; index += 1) {
+      expect(sources.addSearchResult(page(String(index)))).toBe(index);
+    }
+    expect(sources.addSearchResult(page('de-trop'))).toBeUndefined();
+    expect(sources.addPage(page('de-trop'))).toBeUndefined();
+    // An address already numbered keeps its number all the same.
+    expect(sources.addPage(page('1'))).toBe(1);
+    expect(sources.list()).toHaveLength(MAX_SOURCES);
+    expect(MAX_SOURCES).toBe(30);
+  });
+
+  it('refuses an entry whose address is not one', () => {
+    const sources = new ReplySources();
+    expect(sources.addSearchResult({ ...page('a'), url: 'pas une adresse' })).toBeUndefined();
+    expect(sources.addPage({ ...page('a'), url: 'pas une adresse' })).toBeUndefined();
+    expect(sources.numberOf('pas une adresse')).toBeUndefined();
+    expect(sources.list()).toEqual([]);
+  });
+
+  it('remembers the addresses of search results only, for read_page to open', () => {
+    const sources = new ReplySources();
+    sources.addSearchResult(page('resultat'));
+    sources.addPage(page('lue'));
+    expect(sources.isSearchResult('https://Exemple.test/resultat#haut')).toBe(true);
+    expect(sources.isSearchResult('https://exemple.test/lue')).toBe(false);
+    expect(sources.isSearchResult('https://exemple.test/inconnue')).toBe(false);
+    expect(sources.isSearchResult('pas une adresse')).toBe(false);
+  });
+
+  it('remembers a search result even once the sources are full', () => {
+    const sources = new ReplySources();
+    for (let index = 1; index <= MAX_SOURCES; index += 1) sources.addPage(page(String(index)));
+    expect(sources.addSearchResult(page('de-trop'))).toBeUndefined();
+    expect(sources.isSearchResult('https://exemple.test/de-trop')).toBe(true);
+  });
+
+  it('gives copies: changing the list changes nothing in the collector', () => {
+    const sources = new ReplySources();
+    sources.addSearchResult(page('a'));
+    const [first] = sources.list();
+    if (first !== undefined) first.title = 'modifié';
+    expect(sources.list()).toEqual([{ number: 1, ...page('a') }]);
+  });
+
+  it('allows MAX_SEARCHES_PER_REPLY searches, then refuses', () => {
+    const sources = new ReplySources();
+    expect(MAX_SEARCHES_PER_REPLY).toBe(3);
+    for (let index = 0; index < MAX_SEARCHES_PER_REPLY; index += 1) {
+      expect(sources.takeSearch()).toBe(true);
+    }
+    expect(sources.takeSearch()).toBe(false);
+    expect(sources.takeSearch()).toBe(false);
+  });
+
+  it('allows MAX_PAGE_READS_PER_REPLY page reads, then refuses, apart from the searches', () => {
+    const sources = new ReplySources();
+    expect(MAX_PAGE_READS_PER_REPLY).toBe(6);
+    for (let index = 0; index < MAX_PAGE_READS_PER_REPLY; index += 1) {
+      expect(sources.takePageRead()).toBe(true);
+    }
+    expect(sources.takePageRead()).toBe(false);
+    expect(sources.takeSearch()).toBe(true);
+  });
+
+  it('starts each reply afresh: a new collector has its numbers and its budget whole', () => {
+    const first = new ReplySources();
+    first.addSearchResult(page('a'));
+    while (first.takeSearch());
+    const second = new ReplySources();
+    expect(second.addSearchResult(page('b'))).toBe(1);
+    expect(second.takeSearch()).toBe(true);
+  });
+});
