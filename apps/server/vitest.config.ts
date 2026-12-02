@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    // The page extraction runs from its bundle: built once, before the tests.
+    globalSetup: ['test/buildExtractor.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', ['lcov', { projectRoot: '../..' }]],
