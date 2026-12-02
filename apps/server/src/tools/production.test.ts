@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakePageReader } from '../../test/fakePageReader.js';
-import { fakeSearxng } from '../../test/fakeSearxng.js';
+import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createProductionTools } from './production.js';
 import type { WeatherReport, WeatherService } from './weather.js';
@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers exactly the date and time tool and the weather tool, without web search', () => {
+  it('registers exactly the date and time tool and the weather tool, without web tools', () => {
     const names = createProductionTools({ weather: WEATHER })
       .all()
       .map((tool) => tool.name);
@@ -50,20 +50,35 @@ describe('createProductionTools', () => {
     expect(fetchWeather).toHaveBeenCalledWith('Villefictive', context.signal);
   });
 
-  it('adds the web search tool when it is given its services, and runs it on them', async () => {
-    const searxng = fakeSearxng();
+  it('adds the web tools when they are given their services, and runs them on them', async () => {
+    const third = { title: 'Forum fictif', url: 'https://forum.exemple.test/', snippet: 'Avis.' };
+    const searxng = fakeSearxng([...FAKE_SEARCH_RESULTS, third]);
     const pages = fakePageReader();
     const tools = createProductionTools({
       weather: WEATHER,
       web: { search: searxng.service, reader: pages.reader },
     }).all();
-    expect(tools.map((tool) => tool.name)).toEqual(['datetime', 'weather', 'web_search']);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'datetime',
+      'weather',
+      'web_search',
+      'read_page',
+    ]);
 
+    const context = toolContext();
     const webSearch = tools.find((tool) => tool.name === 'web_search');
-    expect(await webSearch?.execute({ query: 'crêpes' }, toolContext())).toMatchObject({
+    expect(await webSearch?.execute({ query: 'crêpes' }, context)).toMatchObject({
       ok: true,
     });
     expect(searxng.queries).toEqual(['crêpes']);
     expect(pages.urls).toHaveLength(2);
+
+    // The third result: web_search gave it, without reading it.
+    const readPage = tools.find((tool) => tool.name === 'read_page');
+    expect(await readPage?.execute({ url: third.url }, context)).toMatchObject({
+      ok: true,
+      value: { number: 3 },
+    });
+    expect(pages.urls).toHaveLength(3);
   });
 });

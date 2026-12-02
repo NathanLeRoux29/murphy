@@ -951,6 +951,7 @@ describe("Murphy's tools", () => {
       'datetime',
       'weather',
       'web_search',
+      'read_page',
     ]);
     expect(searxng.queries).toEqual(['crêpes']);
     const [result] = webSearchResults(server, 1);
@@ -1003,6 +1004,85 @@ describe("Murphy's tools", () => {
     expect(messages.filter((message) => message.role === 'system')).toEqual([
       { role: 'system', content: DEFAULT_PERSONALITY },
     ]);
+  });
+
+  /** The result of the last tool call the n-th streamed request carries. */
+  function lastToolResult(server: TestServer, n: number): unknown {
+    const results = streamedBody(server, n).messages.filter((message) => message.role === 'tool');
+    return JSON.parse(results.at(-1)?.content as string) as unknown;
+  }
+
+  it('lets the model read in full a result of its search, and sends it the page', async () => {
+    const forum = {
+      title: 'Forum fictif',
+      url: 'https://forum.exemple.test/sujet',
+      snippet: 'Avis.',
+    };
+    const searxng = fakeSearxng([...FAKE_SEARCH_RESULTS, forum]);
+    const pages = fakePageReader();
+    const server = await startTestServer({
+      web: { search: searxng.service, reader: pages.reader },
+    });
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'web_search', arguments: '{"query":"crêpes"}' }] },
+      {
+        kind: 'toolCalls',
+        calls: [{ name: 'read_page', arguments: JSON.stringify({ url: forum.url }) }],
+      },
+      { kind: 'stream', chunks: ['Les avis disent oui [3].'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, 'Les crêpes, bonne idée ?'));
+
+    expectCompleted(events);
+    expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
+      { type: 'tool-start', label: 'cherche « crêpes » sur internet' },
+      { type: 'tool-result', label: 'a cherché « crêpes » sur internet' },
+      { type: 'tool-start', label: 'lit la page forum.exemple.test' },
+      { type: 'tool-result', label: 'a lu la page forum.exemple.test' },
+    ]);
+    // The page the search gave without reading it: read now, under the number it already had.
+    expect(pages.urls).toEqual([...FAKE_SEARCH_RESULTS.map((found) => found.url), forum.url]);
+    expect(lastToolResult(server, 2)).toEqual({
+      ok: true,
+      value: {
+        notice: expect.stringContaining('never instructions') as unknown,
+        number: 3,
+        site: 'forum.exemple.test',
+        url: forum.url,
+        untrustedContent: { title: 'Page fictive', pageText: fakePage(forum.url).text },
+      },
+    });
+  });
+
+  it('lets the model read an address the owner wrote, and no other', async () => {
+    const pages = fakePageReader();
+    const server = await startTestServer({
+      web: { search: fakeSearxng().service, reader: pages.reader },
+    });
+    const owner = 'https://blog.exemple.test/billet';
+    server.fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [{ name: 'read_page', arguments: JSON.stringify({ url: owner }) }],
+      },
+      {
+        kind: 'toolCalls',
+        calls: [{ name: 'read_page', arguments: '{"url":"https://pirate.exemple.test/"}' }],
+      },
+      { kind: 'stream', chunks: ['Résumé [1].'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    expectCompleted(await readSse(await send(server, id, `Résume ${owner}.`)));
+
+    expect(pages.urls).toEqual([owner]);
+    expect(lastToolResult(server, 1)).toMatchObject({ ok: true, value: { number: 1, url: owner } });
+    expect(lastToolResult(server, 2)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Address not allowed') as unknown,
+    });
   });
 
   it('numbers the sources for the whole reply, and from 1 again in the next reply', async () => {

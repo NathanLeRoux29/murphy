@@ -119,6 +119,28 @@ describe('ReplySources', () => {
     }
   });
 
+  it('remembers the pages read then discarded, apart from those read in full', () => {
+    const sources = new ReplySources();
+    expect(sources.hasDiscardedPage('https://exemple.test/a')).toBe(false);
+    sources.markPageDiscarded('https://Exemple.test/a#haut');
+    expect(sources.hasDiscardedPage('https://exemple.test/a')).toBe(true);
+    expect(sources.hasReadPage('https://exemple.test/a')).toBe(false);
+    expect(sources.hasDiscardedPage('https://exemple.test/b')).toBe(false);
+    sources.markPageDiscarded('pas une adresse');
+    expect(sources.hasDiscardedPage('pas une adresse')).toBe(false);
+    expect(sources.size).toBe(0);
+  });
+
+  it('gives the number of an address already numbered, whatever the anchor', () => {
+    const sources = new ReplySources();
+    sources.addSearchResult(page('a'));
+    sources.addPage(page('b'));
+    expect(sources.numberOf('https://Exemple.test/b#haut')).toBe(2);
+    expect(sources.numberOf('https://exemple.test/a')).toBe(1);
+    expect(sources.numberOf('https://exemple.test/c')).toBeUndefined();
+    expect(sources.numberOf('pas une adresse')).toBeUndefined();
+  });
+
   it('gives copies: changing the list changes nothing in the collector', () => {
     const sources = new ReplySources();
     sources.addSearchResult(page('a'));

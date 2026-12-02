@@ -688,7 +688,15 @@ Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les co
 
 Murphy cherche sur Internet avec [SearXNG](https://docs.searxng.org), un métamoteur libre qui tourne sur le PC dans Docker. SearXNG interroge **Yahoo et Yandex** et fusionne leurs résultats ; Google n'est pas utilisé (captchas). Le serveur Murphy le joint à l'adresse `SEARXNG_URL`. Sans cette variable, Murphy ne cherche pas sur Internet.
 
-Quand `SEARXNG_URL` est réglée, Murphy peut chercher sur Internet (bulle « cherche « … » sur internet ») : il reçoit jusqu'à 8 résultats, lit le texte des 2 meilleures pages et garde l'extrait du moteur pour les autres. Par réponse, il fait 3 recherches et lit 6 pages au plus. L'outil a ses propres limites : 10 s pour la recherche, puis 10 s pour les pages, lues en même temps, soit 20 s environ au plus. Pendant ce temps, le délai d'inactivité du modèle (`LLM_IDLE_TIMEOUT_MS`) est suspendu. La lecture d'une page précise et l'affichage des sources dans l'appli arrivent avec les prochaines évolutions de l'étape 3.
+Quand `SEARXNG_URL` est réglée, Murphy peut chercher sur Internet (bulle « cherche « … » sur internet ») : il reçoit jusqu'à 8 résultats, lit le texte des 2 meilleures pages et garde l'extrait du moteur pour les autres. Par réponse, il fait 3 recherches et lit 6 pages au plus. L'outil a ses propres limites : 10 s pour la recherche, puis 10 s pour les pages, lues en même temps, soit 20 s environ au plus. Pendant ce temps, le délai d'inactivité du modèle (`LLM_IDLE_TIMEOUT_MS`) est suspendu. L'affichage des sources dans l'appli arrive avec les prochaines évolutions de l'étape 3.
+
+Quand les résultats ne suffisent pas, Murphy lit une page précise en entier avec l'outil `read_page` (bulle « lit la page … »), par le même lecteur sécurisé et dans la même limite de 10 s. Il n'ouvre que :
+
+- une adresse renvoyée par une recherche de la même réponse ;
+- une source d'une réponse précédente de la conversation ;
+- une adresse que tu as écrite toi-même dans un message de la conversation (la ponctuation qui la suit est ignorée : `https://exemple.fr/page.` ouvre `https://exemple.fr/page`).
+
+Toute autre adresse est refusée, en particulier un lien trouvé dans une page : une page piégée ne peut pas envoyer Murphy à l'adresse de son choix. Deux adresses sont comparées sous leur forme normalisée (nom de domaine en minuscules), la partie après `#` mise à part ; le reste doit être identique. Ces lectures comptent dans les 6 pages par réponse, et une page déjà lue dans la réponse n'est pas relue. Une page redirigée vers un autre site n'est pas gardée : seuls le même nom de domaine, avec ou sans `www.`, un de ses sous-domaines (`fr.`, `m.`, `amp.`…) ou le domaine dont il est le sous-domaine comptent comme le même site.
 
 Il faut **Docker 28 ou plus** (`docker version`, ligne `Version` sous `Server`) : les versions plus anciennes laissaient une machine du réseau local joindre un conteneur même sans port publié.
 

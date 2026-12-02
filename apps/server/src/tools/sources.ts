@@ -42,6 +42,8 @@ export class ReplySources {
   readonly #searchResults = new Set<string>();
   /** Keys of the pages read in full: their text is already in the reply. */
   readonly #pagesRead = new Set<string>();
+  /** Keys of the pages read, then discarded (redirected to another site): not worth a new read. */
+  readonly #pagesDiscarded = new Set<string>();
   #searches = 0;
   #pageReads = 0;
 
@@ -71,6 +73,12 @@ export class ReplySources {
     return number;
   }
 
+  /** The number of the address, if the reply has already numbered it. */
+  numberOf(url: string): number | undefined {
+    const key = sourceKey(url);
+    return key === null ? undefined : this.#sources.get(key)?.number;
+  }
+
   /** How many sources the reply has: it changes exactly when one is added. */
   get size(): number {
     return this.#sources.size;
@@ -86,6 +94,18 @@ export class ReplySources {
   hasReadPage(url: string): boolean {
     const key = sourceKey(url);
     return key !== null && this.#pagesRead.has(key);
+  }
+
+  /** The page was read, but its text was not kept (it ended up on another site): never read again. */
+  markPageDiscarded(url: string): void {
+    const key = sourceKey(url);
+    if (key !== null) this.#pagesDiscarded.add(key);
+  }
+
+  /** Whether a tool of the reply has already read the page, and discarded its text. */
+  hasDiscardedPage(url: string): boolean {
+    const key = sourceKey(url);
+    return key !== null && this.#pagesDiscarded.has(key);
   }
 
   /** Whether a web search of this reply gave the address. */

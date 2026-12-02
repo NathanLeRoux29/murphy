@@ -61,6 +61,8 @@ export type LlmChunk =
 interface ChatTools {
   definitions: readonly ToolDefinition[];
   db: Db;
+  /** The conversation the reply belongs to. */
+  conversationId: string;
   /** The reply's own: every call of the reply numbers its pages there, and shares its budget. */
   sources: ReplySources;
 }
@@ -284,6 +286,7 @@ function validate(definition: ToolDefinition, input: unknown): { args: unknown }
 function toolLoop(tools: ChatTools, signal: AbortSignal) {
   const sdkTools: ToolSet = toSdkTools(tools.definitions, {
     db: tools.db,
+    conversationId: tools.conversationId,
     signal,
     sources: tools.sources,
   });
