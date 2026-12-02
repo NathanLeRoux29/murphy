@@ -23,7 +23,8 @@ export interface FakeSearxng {
 /**
  * A search service without network, for every server the tests and the end-to-end flows start:
  * SearXNG and its engines are never reached from them. It answers copies of `outcome`, or fails
- * with it. Plain code, without vitest: the e2e server runs outside.
+ * with it; like the real client, it rejects with the signal's reason once the signal aborts.
+ * Plain code, without vitest: the e2e server runs outside.
  */
 export function fakeSearxng(
   outcome: readonly Readonly<SearchResult>[] | SearchError = FAKE_SEARCH_RESULTS,
@@ -32,10 +33,24 @@ export function fakeSearxng(
   return {
     queries,
     service: {
-      search: (query) => {
+      search: (query, signal) => {
         queries.push(query);
-        if (outcome instanceof Error) return Promise.reject(outcome);
-        return Promise.resolve(outcome.map((result) => ({ ...result })));
+        return new Promise((resolve, reject) => {
+          const abort = (): void => {
+            reject(signal.reason as Error);
+          };
+          if (signal.aborted) {
+            abort();
+            return;
+          }
+          signal.addEventListener('abort', abort, { once: true });
+          // The answer comes on the next turn of the loop, as a real one would: never synchronously.
+          setImmediate(() => {
+            signal.removeEventListener('abort', abort);
+            if (outcome instanceof Error) reject(outcome);
+            else resolve(outcome.map((result) => ({ ...result })));
+          });
+        });
       },
     },
   };

@@ -37,6 +37,20 @@ describe('fakeSearxng', () => {
     expect(await fakeSearxng([]).service.search('rien', SIGNAL)).toEqual([]);
   });
 
+  it("rejects with the signal's reason once it aborts, like the real client", async () => {
+    const fake = fakeSearxng();
+    const reason = new Error('réponse interrompue');
+    const before = new AbortController();
+    before.abort(reason);
+    await expect(fake.service.search('avant', before.signal)).rejects.toBe(reason);
+
+    const during = new AbortController();
+    const pending = fake.service.search('pendant', during.signal);
+    during.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(fake.queries).toEqual(['avant', 'pendant']);
+  });
+
   it('fails the way it is told, and still records the query', async () => {
     const fake = fakeSearxng(new SearchError('unavailable'));
     await expect(fake.service.search('bloquée', SIGNAL)).rejects.toMatchObject({

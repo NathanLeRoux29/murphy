@@ -36,6 +36,7 @@ export interface SearchService {
   search(query: string, signal: AbortSignal): Promise<SearchResult[]>;
 }
 
+// Not exported: callers name it `SearchError['reason']`, nothing else needs the type.
 type SearchFailure = 'unavailable' | 'unreadable';
 
 /** Fixed messages: neither the query, nor the address, nor the answer ever end up in them. */
@@ -79,10 +80,11 @@ function cleanText(text: string, max: number): string {
   const line = text.replace(INVISIBLE, '').replace(SPACING, ' ').trim();
   const characters = Array.from(line);
   if (characters.length <= max) return line;
-  return `${characters
+  const cut = characters
     .slice(0, max - 1)
     .join('')
-    .trimEnd()}…`;
+    .trimEnd();
+  return `${cut}…`;
 }
 
 /** The address normalized by the URL parser, or `null` when it is not a usable web address. */
@@ -95,7 +97,7 @@ function webAddress(raw: string): URL | null {
   return url;
 }
 
-/** The usable results, in SearXNG's order, without duplicates (anchor ignored), at most 8. */
+/** The usable results, in SearXNG's order, without duplicates (anchor ignored), at most `MAX_RESULTS`. */
 function toResults(rawResults: unknown[]): SearchResult[] {
   const results: SearchResult[] = [];
   const seen = new Set<string>();
@@ -105,9 +107,11 @@ function toResults(rawResults: unknown[]): SearchResult[] {
     if (!parsed.success) continue;
     const url = webAddress(parsed.data.url);
     if (url === null) continue;
-    const key = url.href.slice(0, url.href.length - url.hash.length);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    // On a copy: `hash` reads '' for a bare '#', which `href` still ends with.
+    const withoutAnchor = new URL(url);
+    withoutAnchor.hash = '';
+    if (seen.has(withoutAnchor.href)) continue;
+    seen.add(withoutAnchor.href);
     results.push({
       title: cleanText(parsed.data.title, MAX_TITLE_LENGTH) || url.hostname,
       url: url.href,

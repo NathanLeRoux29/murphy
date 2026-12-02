@@ -28,7 +28,7 @@ type Answer =
   | { redirect: string }
   | 'hang';
 
-interface FakeSearxngServer {
+interface SearxngServer {
   url: string;
   answer: Answer;
   /** Every request, in order: its method, its URL, and whether the client gave up on it. */
@@ -37,8 +37,8 @@ interface FakeSearxngServer {
 }
 
 /** SearXNG on a local server, under the /searxng path: its search API answers `answer`. */
-async function startFakeSearxng(): Promise<FakeSearxngServer> {
-  const fake: FakeSearxngServer = {
+async function startSearxngServer(): Promise<SearxngServer> {
+  const fake: SearxngServer = {
     url: '',
     answer: { json: searxngBody([RESULT]) },
     requests: [],
@@ -130,10 +130,10 @@ function result(fields: Record<string, unknown>) {
 const QUERY = 'recette crêpes secrète';
 const SIGNAL = new AbortController().signal;
 
-let fake: FakeSearxngServer;
+let fake: SearxngServer;
 
 beforeEach(async () => {
-  fake = await startFakeSearxng();
+  fake = await startSearxngServer();
 });
 
 afterEach(async () => {
@@ -154,6 +154,20 @@ async function failure(pending: Promise<unknown>): Promise<SearchError> {
   );
   expect(error).toBeInstanceOf(SearchError);
   return error as SearchError;
+}
+
+/** Whether `pending` settles before the loop's next turn; it is never left unhandled. */
+function settledWithinATurn(pending: Promise<unknown>): Promise<boolean> {
+  const settled = pending.then(
+    () => true,
+    () => true,
+  );
+  const turn = new Promise<boolean>((resolve) => {
+    setImmediate(() => {
+      resolve(false);
+    });
+  });
+  return Promise.race([settled, turn]);
 }
 
 describe('createSearxngClient', () => {
@@ -248,6 +262,7 @@ describe('createSearxngClient', () => {
         result({ url: 'https://exemple.test:443/page', title: 'Port explicite' }),
         result({ url: 'https://exemple.test/./a/../page', title: 'Chemin détourné' }),
         result({ url: 'https://exemple.test/page#section', title: 'Avec ancre' }),
+        result({ url: 'https://exemple.test/page#', title: 'Ancre vide' }),
         result({ url: 'http://exemple.test/page', title: 'Autre protocole' }),
         result({ url: 'https://exemple.test/page?x=1', title: 'Autre requête' }),
       ]),
@@ -348,7 +363,7 @@ describe('createSearxngClient', () => {
     expect(await client().search(QUERY, SIGNAL)).toHaveLength(1);
   });
 
-  it.each([
+  it.each<[string, [string, string][]]>([
     ['a captcha', [['yahoo', 'CAPTCHA']]],
     [
       'two blocked engines',
@@ -357,13 +372,10 @@ describe('createSearxngClient', () => {
         ['yandex', 'CAPTCHA'],
       ],
     ],
-  ] as [string, [string, string][]][])(
-    'fails as unavailable when nothing is found and %s',
-    async (_case, unresponsive) => {
-      fake.answer = { json: searxngBody([], unresponsive) };
-      expect((await failure(client().search(QUERY, SIGNAL))).reason).toBe('unavailable');
-    },
-  );
+  ])('fails as unavailable when nothing is found and %s', async (_case, unresponsive) => {
+    fake.answer = { json: searxngBody([], unresponsive) };
+    expect((await failure(client().search(QUERY, SIGNAL))).reason).toBe('unavailable');
+  });
 
   it('fails as unavailable when no usable result is left and an engine failed', async () => {
     fake.answer = {
@@ -396,6 +408,7 @@ describe('createSearxngClient', () => {
     ['a body that is not JSON', { raw: '<html>' }],
     ['a truncated body', { raw: '{"results":' }],
     ['an empty body', { raw: '' }],
+    ['an answer without body (HTTP 204)', { status: 204, raw: '' }],
     ['a JSON array', { json: [RESULT] }],
     ['an answer without results', { json: { query: 'crêpes' } }],
     ['results that are not a list', { json: { results: RESULT } }],
@@ -473,6 +486,8 @@ describe('createSearxngClient', () => {
       expect(fake.requests).toHaveLength(1);
     });
     timers.advance(SEARCH_TIMEOUT_MS - 1);
+    // A turn of the loop, so that an early abort would have settled the search by now.
+    expect(await settledWithinATurn(pending)).toBe(false);
     expect(fake.requests[0]?.closed).toBe(false);
     timers.advance(1);
     expect((await failure(pending)).reason).toBe('unavailable');
