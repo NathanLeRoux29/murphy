@@ -1,0 +1,38 @@
+# Feuille de route de Murphy
+
+Murphy est un assistant IA personnel : il discute, cherche, retient, agit (agenda, outils), voit et produit des images, et à terme parle. Des pages dédiées (cuisine, muscu) viendront ensuite, une fois l'assistant complet.
+
+Cette feuille de route suit les **jalons GitHub** du même nom. L'ordre a été fixé par le propriétaire le 2026-12-02.
+
+## Méthode pour chaque étape
+
+Aucune étape ne démarre sans le propriétaire.
+
+1. **Pause** : rien n'est codé ni planifié seul.
+2. **Discussion** avec le propriétaire : ce que la fonctionnalité veut dire, les possibilités, les choix et leurs conséquences. Le propriétaire tranche.
+3. **Maquette** validée par le propriétaire dès qu'il y a de l'interface.
+4. **Découpage en issues** dans le jalon de l'étape, validé par le propriétaire.
+5. **Réalisation** selon le plan lié aux issues (TDD, relectures, `CONTRIBUTING.md`).
+
+Le design et le plan de l'étape sont écrits à l'issue de la discussion, dans `docs/superpowers/specs/` et `docs/superpowers/plans/`.
+
+## Étapes
+
+| Étape                                          | Contenu                                                                                                 | État                                                                                                                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 1 — Discussion                                 | Appli, discussion en direct avec Murphy, serveur, CI                                                    | Fusionnée ; restent les performances de l'appli, le build de l'APK et quelques mesures                                       |
+| 2 — Socle de l'agent (personnalité, outils)    | Personnalité modifiable, registre d'outils, boucle d'agent, relais des outils dans l'appli              | Personnalité et socle serveur fusionnés ; bulles d'outils en pause (maquette à valider)                                      |
+| 3 — Mémoire                                    | Ce que Murphy retient du propriétaire, et comment le propriétaire le voit et le corrige                 | À discuter                                                                                                                   |
+| 4 — Recherche web                              | Murphy cherche sur Internet et cite ses sources                                                         | À discuter                                                                                                                   |
+| 5 — Agenda Google                              | Lire et écrire dans Google Agenda, confirmation avant toute modification                                | À discuter ; reprend la confirmation avant écriture mise en pause                                                            |
+| 6 — Outils                                     | Outils du quotidien, à commencer par une météo revue (prévisions, ville ambiguë)                         | À discuter                                                                                                                   |
+| 7 — Photos                                     | Voir les photos envoyées, en générer                                                                    | À discuter ; la génération demande un fournisseur d'images                                                                   |
+| 8 — Intégrations                               | Gmail, Garmin Connect et autres services                                                                | À discuter                                                                                                                   |
+| 9 — Voix                                       | Dicter à Murphy (STT), l'écouter (TTS)                                                                  | À discuter                                                                                                                   |
+| Plus tard — Cuisine (repas, recettes, courses) | Repas de la semaine, propositions de recettes, ingrédients disponibles, liste de courses                | Ordre et contenu décidés plus tard                                                                                           |
+| Plus tard — Muscu et préparation physique      | Séances générées, ajoutées à l'agenda, suivi                                                            | Ordre et contenu décidés plus tard                                                                                           |
+
+## Documents antérieurs
+
+- Étape 1 : [design](../specs/2026-11-28-etape1-discussion-murphy-design.md), [feuille de route](2026-11-28-etape1-feuille-de-route.md).
+- Ancienne « Étape 2 — Murphy agent » : [design](../specs/2026-11-30-etape2-agent-design.md), [feuille de route](2026-11-30-etape2-feuille-de-route.md). Ses plans A et B forment l'étape 2 actuelle ; ses plans C à F (mémoire, photos et documents, recherche web, agenda) sont redistribués dans les étapes 3 à 7 et seront rediscutés avec le propriétaire avant de démarrer. Ces documents servent de point de départ à la discussion, pas de décision.
