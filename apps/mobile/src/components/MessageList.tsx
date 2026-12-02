@@ -42,11 +42,25 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
-  // Reset when the cell is recycled for another message: its list of sources starts closed.
+  // Reset when the cell is recycled for another message: its list of sources starts closed, and
+  // no source of another message stays highlighted.
   const [sourcesExpanded, setSourcesExpanded] = useRecyclingState(false, [messageKey]);
+  const [highlightedSource, setHighlightedSource] = useRecyclingState<number | undefined>(
+    undefined,
+    [messageKey],
+  );
   const toggleSources = useCallback(() => {
     setSourcesExpanded((expanded) => !expanded);
-  }, [setSourcesExpanded]);
+    setHighlightedSource(undefined);
+  }, [setSourcesExpanded, setHighlightedSource]);
+  // A number in the text shows its source in the list, without leaving the app.
+  const showSource = useCallback(
+    (number: number) => {
+      setSourcesExpanded(true);
+      setHighlightedSource(number);
+    },
+    [setSourcesExpanded, setHighlightedSource],
+  );
   if (message === undefined) return null;
   return message.role === 'user' ? (
     <MessageBubble
@@ -61,6 +75,8 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       sources={message.sources}
       sourcesExpanded={sourcesExpanded}
       onToggleSources={toggleSources}
+      highlightedSource={highlightedSource}
+      onShowSource={showSource}
       onCopy={onCopy}
       onRetry={retryable ? retry : undefined}
     />

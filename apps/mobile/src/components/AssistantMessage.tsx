@@ -22,6 +22,10 @@ export interface AssistantMessageProps {
   sourcesExpanded?: boolean | undefined;
   /** Called when the pill is touched: shows or hides the list of the sources. */
   onToggleSources?: (() => void) | undefined;
+  /** The source whose number was touched in the text, highlighted in the list. */
+  highlightedSource?: number | undefined;
+  /** Called with the number of a source touched in the text: shows it in the list. */
+  onShowSource?: ((number: number) => void) | undefined;
   /** Called with the raw text on a long press. */
   onCopy: (content: string) => void;
   /** Given for the reply the server can generate again: « Réessayer » shows under it. */
@@ -55,13 +59,14 @@ function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
 const NO_SOURCES: readonly Source[] = [];
 
 function ignore(): void {
-  // No list to show or hide: the pill does nothing.
+  // No list to show or hide: the pill and the numbers do nothing.
 }
 
 /**
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
- * Markdown, rendered in the cell itself (`useMarkdown`). Under it, the pill of the sources it
- * cites, which shows or hides their list.
+ * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number.
+ * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
+ * shows the list and highlights its source.
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
@@ -69,11 +74,16 @@ export const AssistantMessage = memo(function AssistantMessage({
   sources = NO_SOURCES,
   sourcesExpanded = false,
   onToggleSources = ignore,
+  highlightedSource,
+  onShowSource = ignore,
   onCopy,
   onRetry,
 }: AssistantMessageProps) {
   // One renderer per text: see `replyMarkdown`.
-  const markdown = useMemo(() => replyMarkdown(content), [content]);
+  const markdown = useMemo(
+    () => replyMarkdown(content, sources, onShowSource),
+    [content, sources, onShowSource],
+  );
   const elements = useMarkdown(markdown.text, {
     renderer: markdown.renderer,
     styles: markdownStyles,
@@ -118,7 +128,12 @@ export const AssistantMessage = memo(function AssistantMessage({
         {note !== null && <Text style={styles.secondary}>{note}</Text>}
       </Pressable>
       {/* Outside the cell, like « Réessayer »: a screen reader reaches the pill and each source. */}
-      <CitedSources sources={sources} expanded={sourcesExpanded} onToggle={onToggleSources} />
+      <CitedSources
+        sources={sources}
+        expanded={sourcesExpanded}
+        highlighted={highlightedSource}
+        onToggle={onToggleSources}
+      />
       {onRetry !== undefined && (
         // Outside the cell: a screen reader reaches it on its own.
         <Pressable

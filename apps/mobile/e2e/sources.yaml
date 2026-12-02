@@ -24,6 +24,10 @@ env:
       id: sources-pill
     timeout: 15000
 - assertVisible: 1 source
+# Le numéro de la source reste dans le texte, renuméroté comme la pastille. Le toucher n'est pas
+# testé ici : dans un texte, Android en fait un morceau du paragraphe, que Maestro ne vise pas
+# (les tests de composant le couvrent).
+- assertVisible: '.*la pâte repose une heure \[1\]\..*'
 - assertNotVisible: Recette fictive des crêpes
 - tapOn:
     id: sources-pill
