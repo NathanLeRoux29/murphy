@@ -46,8 +46,11 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
     />
   ) : (
     <AssistantMessage
+      // A recycled cell shows another message: the list of sources it had open closes.
+      key={messageKey}
       content={message.content}
       status={message.status}
+      sources={message.sources}
       onCopy={onCopy}
       onRetry={retryable ? retry : undefined}
     />

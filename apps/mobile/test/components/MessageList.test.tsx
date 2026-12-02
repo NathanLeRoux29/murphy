@@ -5,6 +5,7 @@ import type { Ref } from 'react';
 import { MessageList } from '../../src/components/MessageList';
 import { useMessageStore, type ChatMessage } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
+import { source } from '../fakeServer';
 
 /** The props of each FlashList render; the real FlashList still renders the cells. */
 const flashListProps: FlashListProps<string>[] = [];
@@ -104,6 +105,47 @@ describe('liste des messages', () => {
     const { getItemType } = lastProps();
     expect(getItemType?.('u1', 0)).toBe('user');
     expect(getItemType?.('a1', 1)).toBe('assistant');
+  });
+});
+
+describe('sources sous une réponse', () => {
+  const sources = [source(1, 'recettes.exemple.test', 'Recette fictive des crêpes')];
+
+  it('montre la pastille d’une réponse qui cite des sources, pas des autres', async () => {
+    showMessages(
+      chat('u1', 'user', 'Question'),
+      { ...chat('a1', 'assistant', 'Pâte [1].'), sources },
+      chat('u2', 'user', 'Autre question'),
+      chat('a2', 'assistant', 'Sans source.'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    // Toutes les cellules rendues (FlashList part du bas) avant de compter les pastilles.
+    expect(await screen.findByText('Pâte [1].')).toBeOnTheScreen();
+    expect(await screen.findByText('Sans source.')).toBeOnTheScreen();
+    expect(screen.getAllByTestId('sources-pill')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '1 source' })).toBeOnTheScreen();
+  });
+
+  it('une liste dépliée ne passe pas à un autre message qui prend la même cellule', async () => {
+    showMessages(chat('u1', 'user', 'Question'), {
+      ...chat('a1', 'assistant', 'Pâte [1].'),
+      sources,
+    });
+    await render(<MessageList onCopy={jest.fn()} />);
+    await fireEvent.press(await screen.findByTestId('sources-pill'));
+    expect(screen.getByText('Recette fictive des crêpes')).toBeOnTheScreen();
+
+    await act(() => {
+      showMessages(chat('u1', 'user', 'Question'), {
+        ...chat('a9', 'assistant', 'Autre [1].'),
+        sources,
+      });
+    });
+
+    expect(await screen.findByText('Autre [1].')).toBeOnTheScreen();
+    expect(screen.getByTestId('sources-pill')).toBeOnTheScreen();
+    expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();
   });
 });
 

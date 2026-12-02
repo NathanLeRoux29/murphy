@@ -16,7 +16,7 @@ interface ToolCallScenario {
   arguments: string;
 }
 
-type StreamScenario =
+export type StreamScenario =
   | { kind: 'stream'; chunks: string[]; chunkDelayMs?: number; firstChunkDelayMs?: number }
   | { kind: 'reasoning'; reasoning: string[]; chunks: string[]; chunkDelayMs?: number }
   | { kind: 'toolCalls'; chunks?: string[]; calls: [ToolCallScenario, ...ToolCallScenario[]] }

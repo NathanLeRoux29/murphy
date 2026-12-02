@@ -1,8 +1,10 @@
 import {
   createMessageRequestSchema,
+  renumberCitations,
   type Message,
   type MessageRole,
   type MessageStatus,
+  type Source,
   type StreamErrorCode,
 } from '@murphy/shared';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
@@ -33,8 +35,17 @@ export interface ChatMessage {
   /** The server id, once known (`start` for a message sent here). */
   id: string | null;
   role: MessageRole;
+  /**
+   * The text as shown. For a reply that has sources, its citations are renumbered as `sources`
+   * numbers them (`renumberCitations`): `[n]` in the text is `sources[n - 1]`.
+   */
   content: string;
   status: ChatMessageStatus;
+  /**
+   * The sources the reply cites, numbered 1, 2, 3… as its text shows them: as saved by the
+   * server, or renumbered here while the reply streams. Absent when it cites none.
+   */
+  sources?: readonly Source[];
 }
 
 interface MessagesState {
@@ -128,17 +139,54 @@ export interface MessageStoreDeps {
  */
 export const DELTA_FLUSH_MS = 50;
 
+/**
+ * Once a reply has sources, its text is renumbered (`renumberCitations`, which reads the whole
+ * text) at most this often: the text then grows a few times per second instead of twenty.
+ */
+export const SOURCES_FLUSH_MS = 250;
+
 /** Like the server, a reply counts as written from its first visible character on. */
 const VISIBLE = /\S/;
 
+/** The message with this text and these sources: `sources` is left out when there are none. */
+function withSources(
+  message: ChatMessage,
+  content: string,
+  sources: readonly Source[],
+): ChatMessage {
+  if (sources.length > 0) return { ...message, content, sources };
+  const next = { ...message, content };
+  delete next.sources;
+  return next;
+}
+
+function sameSources(a: readonly Source[], b: readonly Source[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((source, index) => {
+      const other = b[index];
+      return (
+        other?.number === source.number &&
+        other.url === source.url &&
+        other.title === source.title &&
+        other.site === source.site
+      );
+    })
+  );
+}
+
 function fromServer(message: Message): ChatMessage {
-  return {
-    key: message.id,
-    id: message.id,
-    role: message.role,
-    content: message.content,
-    status: message.status,
-  };
+  return withSources(
+    {
+      key: message.id,
+      id: message.id,
+      role: message.role,
+      content: message.content,
+      status: message.status,
+    },
+    message.content,
+    message.sources ?? [],
+  );
 }
 
 /** A message sent here whose request failed `offline`: the server may hold it or not. */
@@ -350,19 +398,47 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       let errorCode: StreamErrorCode | null = null;
       /** Every delta so far: it replaces the text of the bubble once it holds a visible one. */
       let received = '';
+      /** Every source of the reply so far, numbered as the model cites them (`sources` event). */
+      let sources: readonly Source[] = [];
       let flushTimer: unknown = null;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
 
+      /** Gathers what comes until the next flush: longer once the text must be renumbered. */
+      function scheduleFlush(): void {
+        flushTimer ??= deps.timers.setTimeout(
+          flush,
+          sources.length > 0 ? SOURCES_FLUSH_MS : DELTA_FLUSH_MS,
+        );
+      }
+
+      /**
+       * Shows the text received so far. With sources, it is renumbered and only the sources it
+       * cites are kept (`renumberCitations`), as the server saves them when the reply stops.
+       */
       function flush(): void {
         deps.timers.clearTimeout(flushTimer);
         flushTimer = null;
         if (!visible()) return;
         const reply = get().messages[replyKey];
+        if (reply === undefined) return;
+        const cited =
+          sources.length > 0 ? renumberCitations(received, sources) : { text: received, sources };
         // A retry: its first visible text replaces the old one, and the reply is streaming.
-        if (reply?.status === 'retrying')
-          patch(replyKey, { content: received, status: 'streaming' });
-        else if (reply?.content !== received) patch(replyKey, { content: received });
+        const retrying = reply.status === 'retrying';
+        if (
+          !retrying &&
+          reply.content === cited.text &&
+          sameSources(reply.sources ?? [], cited.sources)
+        )
+          return;
+        const next = withSources(reply, cited.text, cited.sources);
+        set({
+          messages: {
+            ...get().messages,
+            [replyKey]: retrying ? { ...next, status: 'streaming' } : next,
+          },
+        });
       }
 
       /** The reply is over for the user: the send button comes back. */
@@ -384,7 +460,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         },
         onDelta(chunk) {
           received += chunk;
-          flushTimer ??= deps.timers.setTimeout(flush, DELTA_FLUSH_MS);
+          scheduleFlush();
+        },
+        onSources(list) {
+          sources = list;
+          scheduleFlush();
         },
         onDone() {
           flush();

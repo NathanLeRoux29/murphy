@@ -3,6 +3,7 @@ import { Linking, StyleSheet, type TextStyle } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
+import { source } from '../fakeServer';
 
 const openURL = jest.spyOn(Linking, 'openURL');
 
@@ -423,5 +424,76 @@ describe('« Réessayer » sous une réponse', () => {
 
     expect(screen.queryByRole('button', { name: 'Réessayer la réponse' })).toBeNull();
     expect(screen.queryByText('Réessayer')).toBeNull();
+  });
+});
+
+describe('sources de la réponse', () => {
+  const sources = [
+    source(1, 'recettes.exemple.test', 'Recette fictive des crêpes'),
+    source(2, 'villefictive.exemple.test', 'Les crêpes de Villefictive'),
+  ];
+
+  function pill() {
+    return screen.getByRole('button', { name: '2 sources' });
+  }
+
+  it('sans source, aucune pastille', async () => {
+    await renderReply('Bonjour.');
+
+    expect(screen.queryByTestId('sources-pill')).toBeNull();
+  });
+
+  it('une pastille sous le texte, hors de la cellule, pour que le lecteur d’écran l’atteigne seule', async () => {
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources}
+        onCopy={jest.fn()}
+      />,
+    );
+
+    expect(pill()).toBeOnTheScreen();
+    expect(
+      within(screen.getByTestId('assistant-message')).queryByTestId('sources-pill'),
+    ).toBeNull();
+  });
+
+  it('visible dès que le texte en cours cite une source, et avant « Réessayer »', async () => {
+    await render(
+      <AssistantMessage
+        content="Pâte [1]"
+        status="interrupted"
+        sources={sources}
+        onCopy={jest.fn()}
+        onRetry={jest.fn()}
+      />,
+    );
+
+    const tree = renderedTree();
+    expect(tree.indexOf('sources-pill')).toBeGreaterThan(-1);
+    expect(tree.indexOf('sources-pill')).toBeLessThan(tree.indexOf('Réessayer la réponse'));
+  });
+
+  it('la pastille déplie la liste, qui reste dépliée quand le texte grandit', async () => {
+    const onCopy = jest.fn();
+    await render(
+      <AssistantMessage content="Pâte [1]" status="streaming" sources={sources} onCopy={onCopy} />,
+    );
+    expect(screen.queryByText('Les crêpes de Villefictive')).toBeNull();
+
+    await fireEvent.press(pill());
+    await screen.rerender(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="streaming"
+        sources={sources}
+        onCopy={onCopy}
+      />,
+    );
+
+    expect(screen.getByText('Les crêpes de Villefictive')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('source-2'));
+    expect(openURL).toHaveBeenCalledWith('https://villefictive.exemple.test/page');
   });
 });

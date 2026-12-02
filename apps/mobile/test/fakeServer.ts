@@ -2,6 +2,7 @@ import {
   encodeStreamEvent,
   type Conversation,
   type Message,
+  type Source,
   type StreamEvent,
 } from '@murphy/shared';
 
@@ -65,6 +66,16 @@ export const done: StreamEvent = { type: 'done', messageId: ASSISTANT_ID };
 
 export function delta(text: string): StreamEvent {
   return { type: 'delta', text };
+}
+
+/** A web page Murphy saw, on a made-up site: never a real one (public repo). */
+export function source(number: number, site: string, title = `Page de ${site}`): Source {
+  return { number, url: `https://${site}/page`, title, site };
+}
+
+/** Every source of the reply so far, as the server sends them. */
+export function sourcesEvent(...sources: Source[]): StreamEvent {
+  return { type: 'sources', sources };
 }
 
 /** An open SSE answer: the test pushes events, then closes it. */
