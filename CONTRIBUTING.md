@@ -7,6 +7,16 @@
 
 Les deux branches sont protégées (`.github/ruleset-dev.json`, `.github/ruleset-main.json`) : PR obligatoire, mêmes contrôles du CI obligatoires. Le contrôle `source-branch` (`.github/workflows/pr-main.yml`, obligatoire sur `main`) refuse toute PR vers `main` qui ne part pas de `dev`. L'analyse de sécurité hebdomadaire couvre `dev` et, pour les dépendances, `main`.
 
+## Démarrer une étape
+
+L'ordre des étapes est dans [`docs/superpowers/plans/feuille-de-route.md`](docs/superpowers/plans/feuille-de-route.md), qui suit les jalons GitHub. Une étape (ou une fonctionnalité) ne démarre jamais sans le propriétaire :
+
+1. **Pause** : rien n'est codé ni planifié seul.
+2. **Discussion** avec le propriétaire : ce que la fonctionnalité veut dire, les possibilités, les choix et leurs conséquences. Le propriétaire tranche.
+3. **Maquette** validée par le propriétaire dès qu'il y a de l'interface.
+4. **Spec et plan** écrits à partir de la discussion, puis **découpage en issues** dans le jalon de l'étape, validé par le propriétaire.
+5. **Réalisation** : chaque issue suit le cycle ci-dessous.
+
 ## Cycle d'une issue
 
 1. Prendre une issue du jalon en cours et la faire passer en « En cours » (le propriétaire déplace la carte sur le tableau).

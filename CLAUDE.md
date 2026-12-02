@@ -1,6 +1,7 @@
 # Règles du projet Murphy pour les agents
 
-- Lire d'abord la spec de l'étape en cours (`docs/superpowers/specs/`) et la feuille de route (`docs/superpowers/plans/`, fichier `*-feuille-de-route.md` de l'étape en cours).
+- Lire d'abord la feuille de route globale (`docs/superpowers/plans/feuille-de-route.md`), puis la spec et le plan de l'étape en cours (`docs/superpowers/specs/`, `docs/superpowers/plans/`).
+- **Aucune étape ni fonctionnalité ne démarre sans le propriétaire** : pause, discussion des choix avec lui, maquette validée s'il y a de l'interface, découpage en issues validé, puis seulement la réalisation (voir `CONTRIBUTING.md`, « Démarrer une étape »). Ne jamais enchaîner sur l'étape suivante de sa propre initiative.
 - Suivre `CONTRIBUTING.md` : cycle d'issue, branches `<type>/<numéro>-<résumé>`, commits et titres de PR au format `type(portée): résumé en français` (le titre de PR devient le commit squashé).
 - Aucune signature d'outil dans les messages de commit ni dans les descriptions de PR (pas de `Co-Authored-By` ajouté par un outil, pas de mention « Generated with… »).
 - **TDD strict** : aucun code de production sans un test qui a d'abord échoué.
