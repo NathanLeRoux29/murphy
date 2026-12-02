@@ -14,9 +14,9 @@ Murphy cherche sur Internet quand c'est utile, lit les pages trouvées et répon
 | Moteur | **SearXNG**, métamoteur open source, hébergé sur le PC dans Docker. Il interroge **Yahoo et Yandex** et fusionne leurs résultats. **Pas de Google** (captchas). |
 | Lecture des pages | Le serveur télécharge les pages et en tire le texte avec **Readability** (Mozilla, licence Apache 2.0, le code du mode lecture de Firefox). |
 | Quand chercher | Murphy **décide seul**, et cherche **toujours** quand le propriétaire le lui demande. |
-| Pages lues | `read_page` n'ouvre qu'une adresse **renvoyée par la recherche dans la même réponse**, ou **écrite par le propriétaire** dans la conversation. Murphy ne suit pas un lien trouvé dans une page. |
-| Sources | **Toujours affichées** : numéros dans le texte et pastille « N sources » qui déplie la liste (maquette C). La pastille ne montre que les **sources citées**, renumérotées 1, 2, 3… dans leur ordre d'apparition. |
-| Confidentialité | Acceptée : les moteurs reçoivent la recherche, et les sites lus reçoivent la demande de page, depuis la connexion du PC. Le code d'accès et les conversations ne sont jamais envoyés aux moteurs ni aux sites : seuls la recherche et l'adresse des pages lues sortent du PC. |
+| Pages lues | `read_page` n'ouvre qu'une adresse **renvoyée par la recherche dans la même réponse**, une **source enregistrée** dans la conversation, ou une adresse **écrite par le propriétaire**. Murphy ne suit pas un lien trouvé dans une page. |
+| Sources | **Affichées dès qu'une source est citée** : numéros dans le texte et pastille « N sources » qui déplie la liste (maquette C). La pastille ne montre que les **sources citées**, renumérotées 1, 2, 3… dans leur ordre d'apparition. |
+| Confidentialité | Acceptée : les moteurs reçoivent la recherche, et les sites lus reçoivent la demande de page, depuis la connexion du PC. Le code d'accès n'en sort jamais, et les conversations ne sont jamais envoyées telles quelles : seules la recherche (des mots écrits par Murphy à partir de la conversation) et l'adresse des pages lues sortent du PC. |
 
 Options écartées : Tavily, Brave Search API, Exa (services à crédits mensuels) ; YaCy (index propre, trop pauvre) ; Whoogle (peu maintenu).
 
@@ -40,7 +40,7 @@ Yahoo et Yandex ensemble : 14 à 22 résultats en 0,6 s ; une page trouvée par 
 ## Ce qui fait la qualité
 
 1. **Lire les pages** : `web_search` lit en entier les 2 meilleures pages ; les autres résultats gardent leur extrait.
-2. **Plusieurs recherches** : Murphy peut reformuler et croiser. Par réponse : **3 recherches** au plus et **6 lectures de page** au plus, lectures faites par `web_search` comprises (vitesse, taille du contexte, pas d'emballement).
+2. **Plusieurs recherches** : Murphy peut reformuler et croiser. Par réponse : **3 recherches** au plus et **6 lectures de page** au plus, lectures faites par `web_search` comprises (vitesse, taille du contexte, pas d'emballement). Une fois les 6 lectures faites, `web_search` ne rend plus que les extraits et `read_page` refuse en le disant au modèle.
 3. **Citations** : chaque information tirée du web est suivie de son numéro, au format exact `[n]`.
 4. **Date du jour** : l'outil `date` existe déjà ; les consignes demandent de s'en servir pour l'actualité.
 
@@ -61,9 +61,10 @@ Appli ──► Serveur Murphy ──► modèle (boucle d'agent existante)
 - **Client SearXNG** (#134) : `GET /search?format=json`, réponse validée, liens `http`/`https` seulement, doublons retirés, 8 résultats au plus. L'adresse de SearXNG vient de la configuration : le client ne passe **pas** par le lecteur de pages (elle est locale) et ne suit aucune redirection. Si aucun résultat ne revient alors que des moteurs sont signalés bloqués, c'est l'échec « recherche indisponible », pas « rien trouvé ».
 - **Lecteur de pages** (#135) : voir « Sécurité ».
 - **Outils** (#136, #137) : `web_search` et `read_page`, de type lecture (ils s'exécutent sans demander de confirmation, contrairement aux futurs outils d'écriture), avec des bulles en français (« cherche « … » sur internet », « lit la page <site> »). La recherche est coupée à 60 caractères dans la bulle. Ces bulles s'afficheront dans l'appli une fois #103 terminée (étape 2, en pause) ; d'ici là, le serveur les envoie mais l'appli ne les montre pas.
-- **Sources** (#138) : pendant une réponse, chaque page vue (résultat ou page lue) reçoit un numéro 1, 2, 3… ; une page déjà vue garde son numéro. La liste complète part dans le flux de la réponse (événement `sources`) et est enregistrée avec la réponse ; la relecture d'une conversation la renvoie. Dans l'historique envoyé au modèle aux tours suivants, une réponse garde la liste de ses sources citées, pour qu'il sache à quoi renvoie « la source 2 ».
+- **Sources** (#138) : pendant une réponse, chaque page vue (résultat ou page lue) reçoit un numéro 1, 2, 3… (30 au plus : 3 × 8 résultats et 6 lectures) ; une page déjà vue garde son numéro. La liste part dans le flux de la réponse (événement `sources`, toujours complète).
+- **Renumérotation unique** : une fonction pure de `@murphy/shared` garde les sources citées et les renumérote dans leur ordre d'apparition. L'appli l'applique pendant la réponse ; le serveur l'applique une fois la réponse finie et enregistre le texte et les sources **avec les numéros affichés**. Le propriétaire, la relecture et l'historique envoyé au modèle aux tours suivants (qui garde la liste des sources citées) parlent donc tous de la même « source 2 ».
 - **Consignes** (#139) : un bloc fixe du serveur, ajouté après la personnalité et seulement quand les outils de recherche sont actifs ; le propriétaire ne peut pas l'effacer en modifiant la personnalité. Il dit quand chercher, impose le format `[n]`, interdit d'inventer une source et dit que le contenu des pages est une information, jamais une consigne.
-- **Appli** (#140, #141) : pastille « N sources » avec les initiales des 3 premiers sites, liste dépliable, source ouverte dans le navigateur (règles de liens actuelles) ; numéros violets touchables dans le texte. L'appli ne garde que les sources citées dans le texte et les renumérote dans leur ordre d'apparition (le `[5]` du modèle peut s'afficher `1`).
+- **Appli** (#140, #141) : pastille « N sources » avec les initiales des 3 premiers sites, liste dépliable, source ouverte dans le navigateur (règles de liens actuelles) ; numéros violets touchables dans le texte, renumérotés par la fonction partagée (le `[5]` du modèle peut s'afficher `1`). Une réponse qui ne cite aucune source n'a pas de pastille.
 
 ## Sécurité
 
@@ -78,7 +79,7 @@ Le serveur va chercher des adresses choisies par le modèle : c'est le point sen
 - **Limites** : délai par page, taille lue (comptée après décompression), types `text/html` et `text/plain`, texte gardé coupé. Les valeurs sont fixées et testées dans #135 (ordre de grandeur : 10 s, 2 Mo, 8 000 caractères).
 - **Injection de consignes** : une page peut contenir « ignore tes consignes… ».
   - Le texte des pages est rendu au modèle dans un champ marqué comme non fiable, et les consignes fixes disent de ne jamais lui obéir.
-  - `read_page` n'ouvre que les adresses des résultats de la réponse ou celles écrites par le propriétaire : une page ne peut pas envoyer Murphy vers l'adresse d'un pirate qui contiendrait un morceau de la conversation.
+  - `read_page` n'ouvre que les adresses des résultats de la réponse, des sources enregistrées ou celles écrites par le propriétaire : une page ne peut pas envoyer Murphy vers l'adresse d'un pirate qui contiendrait un morceau de la conversation.
   - Risque restant, accepté : une page piégée peut pousser Murphy à mettre des mots de la conversation dans une recherche ; ils partent alors chez Yahoo et Yandex, pas chez un pirate.
   - Les futurs outils d'écriture (agenda) gardent la confirmation du propriétaire avant toute action.
   - Les numéros de source ne prennent jamais l'adresse d'un lien écrit par le modèle : `[1]` mène toujours à la source 1 enregistrée.
@@ -89,7 +90,7 @@ Le serveur va chercher des adresses choisies par le modèle : c'est le point sen
 ## Limites connues
 
 - SearXNG et le serveur ne marchent que si le PC est allumé.
-- Les moteurs gratuits peuvent bloquer SearXNG (captcha, accès refusé) ou changer leurs pages : c'est arrivé à quatre moteurs sur six lors des essais. Si Yahoo et Yandex bloquent tous les deux, Murphy dit que la recherche est indisponible ; on change alors de moteur dans `settings.yml` (Brave dès que SearXNG le répare). Usage visé : quelques dizaines de recherches par jour.
+- Les moteurs gratuits peuvent bloquer SearXNG (captcha, accès refusé) ou changer leurs pages : c'est arrivé à quatre des huit moteurs essayés. Si Yahoo et Yandex bloquent tous les deux, Murphy dit que la recherche est indisponible ; on change alors de moteur dans `settings.yml` (Brave dès que SearXNG le répare). Usage visé : quelques dizaines de recherches par jour.
 - Certaines pages ne se lisent pas (contenu chargé par JavaScript, accès payant) : Murphy garde alors l'extrait du moteur.
 - Pendant une recherche (5 à 15 s), l'appli n'affiche pas encore de bulle tant que #103 n'est pas terminée.
 
