@@ -29,6 +29,8 @@ jest.mock('expo-constants', () => ({
 
 const { serverUrl: URL, accessToken: TOKEN } = TEST_SETTINGS;
 const OTHER_TOKEN = 'autre-code-factice-9876543210';
+/** L'adresse proposée au premier lancement, venue de `apps/mobile/.env` à la compilation. */
+const DEFAULT_URL = 'http://100.64.0.1:3000';
 
 const fetchMock = jest.mocked(appFetch);
 const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
@@ -112,6 +114,8 @@ beforeEach(() => {
     .spyOn(useConversationStore.getState(), 'refreshList')
     .mockResolvedValue({ ok: true, value: [] });
   resetSecureStore();
+  // Aucune adresse proposée, sauf dans les tests qui en donnent une.
+  delete process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL;
   // Comme au lancement de l'appli : les réglages ne sont pas encore lus.
   useSettingsStore.setState({ settings: undefined });
   fetchMock.mockReset();
@@ -272,6 +276,55 @@ describe('écran Réglages', () => {
     const code = screen.getByLabelText("Code d'accès");
     expect(code).toHaveDisplayValue('');
     expect(code.props).toMatchObject({ secureTextEntry: true });
+  });
+
+  it('pré-remplit l’adresse proposée au premier lancement, sans l’enregistrer ni remplir le code', async () => {
+    process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL = `${DEFAULT_URL}/`;
+
+    await openSettings();
+
+    expect(screen.getByLabelText('Adresse du serveur')).toHaveDisplayValue(DEFAULT_URL);
+    expect(screen.getByLabelText("Code d'accès")).toHaveDisplayValue('');
+    expect(secureStoreData.has('murphy.serverUrl')).toBe(false);
+  });
+
+  it('enregistre l’adresse proposée avec le code tapé', async () => {
+    process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL = DEFAULT_URL;
+    await openSettings();
+    await typeCode(TOKEN);
+
+    await press('Enregistrer');
+
+    expect(secureStoreData.get('murphy.serverUrl')).toBe(DEFAULT_URL);
+    expect(secureStoreData.get('murphy.accessToken')).toBe(TOKEN);
+  });
+
+  it('laisse modifier l’adresse proposée', async () => {
+    process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL = DEFAULT_URL;
+    await openSettings();
+    await typeAddress(URL);
+    await typeCode(TOKEN);
+
+    await press('Enregistrer');
+
+    expect(secureStoreData.get('murphy.serverUrl')).toBe(URL);
+  });
+
+  it('garde l’adresse enregistrée plutôt que l’adresse proposée', async () => {
+    process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL = DEFAULT_URL;
+    seedSettings();
+
+    await openSettings();
+
+    expect(screen.getByLabelText('Adresse du serveur')).toHaveDisplayValue(URL);
+  });
+
+  it('ne propose pas une adresse que les Réglages refuseraient', async () => {
+    process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL = '192.168.1.10:3000';
+
+    await openSettings();
+
+    expect(screen.getByLabelText('Adresse du serveur')).toHaveDisplayValue('');
   });
 
   it('prépare le clavier pour une adresse : ni majuscule ni correction', async () => {
