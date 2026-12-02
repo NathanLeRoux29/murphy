@@ -129,7 +129,6 @@ function isRefusal(error: unknown): boolean {
   return false;
 }
 
-/** GETs the page, following redirects by hand: each new address is checked again. */
 /** What reading one page uses: its agent, the extraction, and the signal that abandons it. */
 interface Reading {
   dispatcher: Agent;
@@ -137,6 +136,7 @@ interface Reading {
   signal: AbortSignal;
 }
 
+/** GETs the page, following redirects by hand: each new address is checked again. */
 async function read(input: string, reading: Reading): Promise<Page> {
   const { dispatcher, signal } = reading;
   let url = checkUrl(input);
