@@ -2,7 +2,7 @@
 
 Murphy est un assistant IA personnel : il discute, cherche, retient, agit (agenda, outils), voit et produit des images, et à terme parle. Des pages dédiées (cuisine, muscu) viendront ensuite, une fois l'assistant complet.
 
-Cette feuille de route suit les **jalons GitHub** du même nom. L'ordre a été fixé par le propriétaire le 2026-12-02 ; le même jour, il a placé la recherche web avant la mémoire. Le propriétaire veut **uniquement des briques open source**, sans service à crédits ou à quota.
+Cette feuille de route suit les **jalons GitHub** du même nom. L'ordre a été fixé par le propriétaire le 2026-12-02 ; le même jour, il a placé la recherche web avant la mémoire. Le propriétaire veut **uniquement des briques open source** pour ce que le projet ajoute et héberge, sans service à crédits ou à quota.
 
 ## Méthode pour chaque étape
 
@@ -22,7 +22,7 @@ Le design et le plan de l'étape sont écrits à l'issue de la discussion, dans 
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | 1 — Discussion                                 | Appli, discussion en direct avec Murphy, serveur, CI                                                    | Fusionnée ; restent les performances de l'appli (#31), une mesure du vrai modèle (#55) et le passage de `minimumReleaseAge` à 7 jours (#1)                                       |
 | 2 — Socle de l'agent (personnalité, outils)    | Personnalité modifiable, registre d'outils, boucle d'agent, relais des outils dans l'appli              | Personnalité et socle serveur fusionnés ; restent les bulles d'outils en pause (maquette à valider, #103), la vérification de la personnalité sur le téléphone (#85) et le mode 0600 des fichiers WAL/SHM de SQLite (#88)                                      |
-| 3 — Recherche web                              | Murphy cherche sur Internet et cite ses sources                                                         | Discutée et découpée le 2026-12-02 : SearXNG et Readability, open source ([design](../specs/2026-12-02-etape3-recherche-web-design.md), [plan](2026-12-02-etape3-recherche-web.md), #132 à #141) |
+| 3 — Recherche web                              | Murphy cherche sur Internet et cite ses sources                                                         | Discutée et découpée le 2026-12-02 : SearXNG (Yahoo, Yandex) et Readability, open source ([design](../specs/2026-12-02-etape3-recherche-web-design.md), [plan](2026-12-02-etape3-recherche-web.md), #132 à #141) |
 | 4 — Mémoire                                    | Ce que Murphy retient du propriétaire, et comment le propriétaire le voit et le corrige                 | À discuter                                                                                                                   |
 | 5 — Agenda Google                              | Lire et écrire dans Google Agenda, confirmation avant toute modification                                | À discuter ; reprend la confirmation avant écriture mise en pause                                                            |
 | 6 — Outils                                     | Outils du quotidien, à commencer par une météo revue (prévisions, ville ambiguë)                         | À discuter                                                                                                                   |
@@ -35,4 +35,4 @@ Le design et le plan de l'étape sont écrits à l'issue de la discussion, dans 
 ## Documents antérieurs
 
 - Étape 1 : [design](../specs/2026-11-28-etape1-discussion-murphy-design.md), [feuille de route](2026-11-28-etape1-feuille-de-route.md).
-- Ancienne « Étape 2 — Murphy agent » : [design](../specs/2026-11-30-etape2-agent-design.md), [feuille de route](2026-11-30-etape2-feuille-de-route.md). Ses plans A et B forment l'étape 2 actuelle ; ses plans C à F (mémoire, photos et documents, recherche web, agenda) sont redistribués dans les étapes 4, 7, 3 et 5 et seront rediscutés avec le propriétaire avant de démarrer. Ces documents servent de point de départ à la discussion, pas de décision.
+- Ancienne « Étape 2 — Murphy agent » : [design](../specs/2026-11-30-etape2-agent-design.md), [feuille de route](2026-11-30-etape2-feuille-de-route.md). Ses plans A et B forment l'étape 2 actuelle ; ses plans C à F sont redistribués (mémoire → étape 4, photos et documents → 7, recherche web → 3, agenda → 5) et seront rediscutés avec le propriétaire avant de démarrer. Ces documents servent de point de départ à la discussion, pas de décision.

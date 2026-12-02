@@ -14,11 +14,13 @@ Design : [`../specs/2026-12-02-etape3-recherche-web-design.md`](../specs/2026-12
 | 6 | #137 | Outil `read_page` | #135, #136 |
 | 7 | #138 | Sources dans le flux et enregistrées | #136 |
 | 8 | #139 | Consignes de recherche et de citation | #136 |
-| 9 | #140 | Numéros des sources dans la réponse (appli) | #138 |
-| 10 | #141 | Pastille des sources, liste, parcours Maestro | #138, #140 |
+| 9 | #141 | Pastille des sources, liste, parcours Maestro (test automatique de l'appli sur l'émulateur) | #138 |
+| 10 | #140 | Numéros des sources dans la réponse (appli) | #138, #141 |
 
-#134 et #135 sont indépendantes ; #140 et #141 peuvent avancer dès que #138 est fusionnée.
+#134 et #135 sont indépendantes. #141 passe avant #140 : toucher un numéro ouvre la liste de la pastille.
+
+#141 comprend aussi la partie serveur de son parcours Maestro : un scénario du faux modèle qui appelle `web_search`, un faux SearXNG et un faux lecteur de pages injectés dans le serveur de bout en bout, pour que le parcours ne joigne jamais Internet.
 
 ## Essai réel
 
-À la fin de l'étape, le propriétaire lance SearXNG (README du serveur), compile l'APK, et vérifie sur le téléphone : une question d'actualité déclenche une recherche, « cherche … » en force une, les numéros et la pastille s'affichent, une source s'ouvre dans le navigateur, la relecture de la conversation garde les sources.
+À la fin de l'étape, le propriétaire lance SearXNG ([README du serveur](../../../apps/server/README.md), section ajoutée par #133), compile l'APK, et vérifie sur le téléphone : une question d'actualité déclenche une recherche, « cherche … » en force une, les numéros et la pastille s'affichent, une source s'ouvre dans le navigateur, la relecture de la conversation garde les sources.
