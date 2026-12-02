@@ -33,7 +33,7 @@ Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allo
 sudo ufw allow in on tailscale0 from <IP Tailscale du téléphone> to any port 3000 proto tcp
 ```
 
-Elle se retire de la même façon : `sudo ufw delete allow in on tailscale0 from <IP Tailscale du téléphone> to any port 3000 proto tcp`.
+Cette règle se retire de la même façon : `sudo ufw delete allow in on tailscale0 from <IP Tailscale du téléphone> to any port 3000 proto tcp`.
 
 1. **Compiler la version de développement**, la première fois puis après chaque changement natif (`app.json`, greffon, dépendance native). Il faut les mêmes outils que pour l'APK de tous les jours (SDK Android et JDK complet, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)), avec `assembleDebug` au lieu de `assembleRelease` :
 
