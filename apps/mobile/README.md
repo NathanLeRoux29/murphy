@@ -16,11 +16,18 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 
 ## Essayer l'appli sur le téléphone
 
-Les essais se font avec une _version de développement_ de l'appli : elle charge le code depuis Metro, sur le PC, **par le Wi-Fi**, et se recharge à chaque modification du code. Le câble USB sert seulement à copier l'APK sur le téléphone, en mode « Transfert de fichiers » : le débogage USB n'est pas nécessaire. L'appli de tous les jours est l'APK compilé sur le PC (voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). La version de développement et l'APK portent le même identifiant et la même clé : installer l'une remplace l'autre sur le téléphone, en gardant les réglages et les données de l'appli.
+Les essais se font avec une _version de développement_ de l'appli. Elle ne contient pas le code JavaScript de l'appli : elle le reçoit de **Metro**, l'outil d'Expo qui tourne sur le PC, **par le Wi-Fi**, et se recharge à chaque modification du code. Le câble USB sert seulement à copier l'APK sur le téléphone, en mode « Transfert de fichiers » : le débogage USB n'est pas nécessaire. L'appli de tous les jours est l'APK compilé sur le PC (voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). La version de développement et l'APK portent le même identifiant et la même clé : installer l'une remplace l'autre sur le téléphone, en gardant les réglages et les données de l'appli. La version de développement ne marche que tant que Metro tourne : après les essais, réinstaller l'APK de tous les jours (étape 6).
 
-Le téléphone et le PC doivent être sur le même Wi-Fi. Si le pare-feu du PC est actif (`sudo ufw status`), il doit laisser passer, depuis le réseau local, le port 8081 (Metro) et le port 3000 (serveur). Metro envoie le code de l'appli à qui le demande sur le réseau local : à faire sur le Wi-Fi de la maison, pas sur un réseau public.
+**Réseau et sécurité.** Le téléphone et le PC doivent être sur le même Wi-Fi, celui de la maison, jamais un réseau public. Metro écoute tout le réseau local : sans pare-feu, n'importe quel appareil du Wi-Fi peut récupérer le code de l'appli, mais aussi prendre la main sur la version de développement ouverte et y lire le code d'accès gardé dans les Réglages. Arrêter Metro (Ctrl+C) dès la fin des essais. Si le pare-feu du PC est actif (`sudo ufw status`), n'ouvrir les ports 8081 (Metro) et 3000 (serveur) qu'au téléphone. Son adresse IP se lit dans les réglages Wi-Fi du téléphone (détails du réseau) :
 
-1. **Compiler la version de développement**, la première fois puis après chaque changement natif (`app.json`, greffon, dépendance native). Il faut le SDK Android (`ANDROID_HOME`) et un JDK complet, comme pour l'APK de tous les jours :
+```sh
+sudo ufw allow from <IP du téléphone> to any port 8081 proto tcp
+sudo ufw allow from <IP du téléphone> to any port 3000 proto tcp
+```
+
+Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allow from <IP du téléphone> to any port 8081 proto tcp`. Si l'IP du téléphone change, refaire les règles.
+
+1. **Compiler la version de développement**, la première fois puis après chaque changement natif (`app.json`, greffon, dépendance native). Il faut les mêmes outils que pour l'APK de tous les jours (SDK Android et JDK complet, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)), avec `assembleDebug` au lieu de `assembleRelease` :
 
    ```sh
    pnpm install    # à la racine du dépôt, si ce n'est déjà fait
@@ -30,9 +37,9 @@ Le téléphone et le PC doivent être sur le même Wi-Fi. Si le pare-feu du PC e
    JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a
    ```
 
-   La première compilation prend plusieurs minutes. L'APK se trouve dans `android/app/build/outputs/apk/debug/app-debug.apk` : le copier sur le téléphone par câble et l'installer comme l'APK de tous les jours (voir [« Copier par câble »](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). Sans changement natif, il n'y a rien à recompiler : seul le code change, et Metro l'envoie.
+   La première compilation prend plusieurs minutes. L'APK se trouve dans `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk` : le copier sur le téléphone par câble et l'installer comme l'APK de tous les jours (voir [« Copier par câble »](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). Le garder dans le dossier `Download` du téléphone : pour revenir à la version de développement après l'APK de tous les jours, il suffit de le rouvrir. Sans changement natif, rien n'est à recompiler : Metro envoie le nouveau code.
 
-2. **Lancer le serveur sur le PC.** Dans `apps/server/.env` (voir [`apps/server/README.md`](../server/README.md#configuration)), vérifier que `HOST` vaut `0.0.0.0` (c'est sa valeur par défaut) : le serveur écoute alors aussi le réseau local, et pas seulement le PC lui-même. Puis, depuis la racine du dépôt :
+2. **Lancer le serveur sur le PC.** Dans `apps/server/.env` (voir [`apps/server/README.md`](../server/README.md#configuration)), vérifier que `HOST` vaut `0.0.0.0` (c'est sa valeur par défaut) : le serveur écoute alors aussi le réseau local, et pas seulement le PC lui-même. Avec Tailscale, voir plutôt [la section du serveur](../server/README.md#accès-depuis-le-téléphone-avec-tailscale). Puis, depuis la racine du dépôt :
 
    ```sh
    pnpm --filter @murphy/server dev
@@ -46,15 +53,22 @@ Le téléphone et le PC doivent être sur le même Wi-Fi. Si le pare-feu du PC e
    pnpm --filter @murphy/mobile start
    ```
 
-   Metro affiche un QR code et une adresse qui contient l'IP du PC sur le Wi-Fi.
+   Metro affiche un QR code, et une ligne `Metro:` avec une adresse encodée (`exp+murphy://?__expo_url=http%3A%2F%2F192.168.…%3A8081`). L'IP qui s'y trouve doit être celle du PC sur le Wi-Fi (voir « Trouver l'IP du PC sur le Wi-Fi », juste après ces étapes). Si c'en est une autre (`172.17.…` de Docker, `100.…` de Tailscale), le QR code ne marchera pas : saisir l'adresse à la main à l'étape 4.
 
-4. **Ouvrir l'appli sur le téléphone.** La version de développement s'ouvre sur un écran qui cherche Metro sur le réseau. Toucher le PC s'il apparaît dans la liste ; sinon, scanner le QR code avec l'appareil photo du téléphone, ou ouvrir « Enter URL manually », saisir `http://<IP du PC sur le Wi-Fi>:8081` et toucher « Connect ». L'appli charge le code, puis se recharge seule à chaque modification.
+4. **Ouvrir l'appli Murphy sur le téléphone.** Sous Android 17 ou plus récent, accepter la demande d'accès aux appareils du réseau local : sans elle, l'appli ne trouve pas Metro. La version de développement s'ouvre sur un écran de connexion, avec trois façons de rejoindre Metro :
+   - toucher le PC s'il apparaît dans la liste des serveurs trouvés sur le réseau (le pare-feu ou la box peuvent empêcher cette recherche) ;
+   - toucher « Scan QR Code » et viser le QR code du terminal ;
+   - saisir `http://<IP du PC sur le Wi-Fi>:8081` dans le champ `http://` (s'il est replié, ouvrir « New development server »), puis toucher « Connect ».
 
-5. **Régler et discuter.** Au premier lancement, l'appli ouvre les Réglages :
+   L'appli charge le code, puis se recharge seule à chaque modification.
+
+5. **Régler et discuter.** Si les Réglages ne sont pas encore remplis, l'appli les ouvre ; sinon, elle ouvre la discussion, et l'adresse se vérifie dans Réglages (menu ☰) :
    - **Adresse du serveur** : l'adresse Tailscale du PC (`http://100.x.y.z:3000`), ou `http://<IP du PC sur le Wi-Fi>:3000` ;
    - **Code d'accès** : celui de `ACCESS_TOKEN` dans `apps/server/.env`.
 
    Toucher « Tester la connexion » : « Murphy est en ligne · modèle … » doit s'afficher. Toucher « Enregistrer » : l'appli ouvre la conversation la plus récente, ou l'écran « Nouvelle discussion » s'il n'y en a aucune. Écrire à Murphy.
+
+6. **Après les essais**, arrêter Metro (Ctrl+C) et réinstaller l'APK de tous les jours (`app-release.apk`, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)) : sans Metro, la version de développement ne marche pas.
 
 **Trouver l'IP du PC sur le Wi-Fi (Linux).** `hostname -I` affiche les adresses du PC : celle du Wi-Fi commence en général par `192.168.` ou `10.`. Pour la voir avec le nom de l'interface Wi-Fi (souvent `wlan0` ou `wlp…`) : `ip -4 addr show`, ligne `inet` de cette interface. Les adresses `127.0.0.1` (le PC lui-même), `172.17.…` (Docker) et `100.…` (Tailscale) ne sont pas celles du Wi-Fi.
 
@@ -119,7 +133,7 @@ Le serveur est joint de préférence par [Tailscale](https://tailscale.com), y c
 
 ## Installer l'APK sur le téléphone, compilé sur le PC
 
-Pour installer Murphy sans service de compilation en ligne : compiler l'APK sur le PC, le copier sur le téléphone par câble USB et l'installer à la main. C'est le chemin suivi pour l'appli de tous les jours.
+Pour installer Murphy : compiler l'APK sur le PC, le copier sur le téléphone par câble USB et l'installer à la main. C'est le chemin suivi pour l'appli de tous les jours.
 
 Il faut le SDK Android (`ANDROID_HOME`) et un JDK complet, avec `javac`. Celui fourni avec Android Studio (le dossier `jbr` de son installation) convient ; le Java du système peut n'être qu'un JRE, sans compilateur, et Gradle le refuse alors.
 
@@ -135,7 +149,7 @@ Le dossier `android/` est généré par `prebuild` et ignoré par Git.
 
 L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'option `-PreactNativeArchitectures=arm64-v8a` limite la compilation aux processeurs réels des téléphones : avec `x86_64`, l'architecture des émulateurs, Android refuse l'installation (« application incompatible »). Sans cette option, l'APK emporte les quatre architectures et pèse plus lourd.
 
-**Copier par câble.** Sur le téléphone, choisir le mode USB « Transfert de fichiers » : le téléphone apparaît alors comme un stockage dans le gestionnaire de fichiers du PC. Copier l'APK dans son dossier `Download`, puis, sur le téléphone, l'ouvrir depuis « Mes fichiers » : Android demande une fois d'autoriser l'installation depuis cette appli, puis installe. Ce chemin marche sans débogage USB, avec le simple mode de transfert de fichiers.
+**Copier par câble.** Sur le téléphone, choisir le mode USB « Transfert de fichiers » : le téléphone apparaît alors comme un stockage dans le gestionnaire de fichiers du PC. Copier l'APK dans son dossier `Download`, puis, sur le téléphone, l'ouvrir depuis « Mes fichiers » : Android demande une fois d'autoriser l'installation depuis cette appli, puis installe.
 
 **Signature.** Le build est signé avec la clé de debug du modèle d'Expo, comme le build des tests plus bas : elle ne permet pas de distribuer l'appli, mais suffit pour l'installer sur son propre téléphone. Un APK signé avec une autre clé ne se met pas à jour par-dessus : désinstaller puis réinstaller.
 
