@@ -293,8 +293,8 @@ describe('createSearxngClient', () => {
     fake.answer = {
       json: searxngBody([
         result({
-          title: '  Titre‮ inversé​\u0007\n\tsur deux   lignes ',
-          content: 'Extrait\r\navec⁦ isolat⁩\u0000 et espace﻿ ',
+          title: '  Titre\u202e inversé\u200b\u0007\n\tsur deux   lignes ',
+          content: 'Extrait\r\navec\u2066 isolat\u2069\u0000 et espace\ufeff ',
         }),
       ]),
     };
@@ -340,7 +340,7 @@ describe('createSearxngClient', () => {
     fake.answer = {
       json: searxngBody([
         result({ url: 'https://sans-titre.exemple.test/a', title: undefined, content: undefined }),
-        result({ url: 'https://vide.exemple.test/b', title: ' ​ ', content: null }),
+        result({ url: 'https://vide.exemple.test/b', title: ' \u200b ', content: null }),
         result({ url: 'https://nombre.exemple.test/c', title: 42, content: 42 }),
       ]),
     };
