@@ -27,17 +27,12 @@ export async function startFakeDns(
   const queries: FakeDns['queries'] = [];
   socket.on('message', (query: Buffer, from: RemoteInfo) => {
     const question = readQuestion(query);
-    const label =
-      question.type === TYPE_A ? 'A' : question.type === TYPE_AAAA ? 'AAAA' : question.type;
-    queries.push({ name: question.name, type: label });
+    const type = typeLabel(question.type);
+    queries.push({ name: question.name, type });
     const records = table[question.name.toLowerCase()];
     if (records === 'hang') return;
-    const addresses =
-      records === undefined
-        ? []
-        : ((label === 'A' || label === 'AAAA' ? records[label] : []) ?? []);
     socket.send(
-      answer(query, question.end, records === undefined, question.type, addresses),
+      answer(query, question.end, records === undefined, question.type, recordsFor(records, type)),
       from.port,
       from.address,
     );
@@ -53,6 +48,22 @@ export async function startFakeDns(
         });
       }),
   };
+}
+
+/** The name of a record type the server knows, or its number. */
+function typeLabel(type: number): FakeDns['queries'][number]['type'] {
+  if (type === TYPE_A) return 'A';
+  if (type === TYPE_AAAA) return 'AAAA';
+  return type;
+}
+
+/** The addresses to answer: none for a missing name or an unknown type. */
+function recordsFor(
+  records: Exclude<FakeDnsRecords, 'hang'> | undefined,
+  type: FakeDns['queries'][number]['type'],
+): readonly string[] {
+  if (records === undefined || typeof type === 'number') return [];
+  return records[type] ?? [];
 }
 
 /** The name and type of the first question, and where the question section ends. */
