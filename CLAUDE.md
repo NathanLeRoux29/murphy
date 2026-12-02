@@ -7,7 +7,8 @@
 - Chaque PR est relue par plusieurs agents indépendants (bugs, sécurité, propreté) avant fusion.
 - Dépôt **public** : ne jamais écrire d'URL de modèle, de clé, de code d'accès, de nom de personne, d'e-mail ni de chemin absolu (`/home/...`) dans un fichier suivi par Git.
 - **Ne jamais supprimer de fichier, de branche ni d'historique sans demande explicite du propriétaire.** Modifier ou retirer des lignes de code dans le cadre de la tâche est normal ; si Knip signale un fichier entier inutilisé, le signaler au propriétaire au lieu de le supprimer.
-- Ne jamais pousser directement sur `main` ni contourner le hook pre-commit (`--no-verify`). La fusion d'une PR se fait quand le CI est vert et que les revues n'ont plus de remarque.
+- Deux branches longues : `dev` (par défaut, reçoit toutes les PR) et `main` (version stable). Partir de `dev` et viser `dev` ; la PR `dev → main` ne s'ouvre qu'avec l'accord du propriétaire.
+- Ne jamais pousser directement sur `dev` ou `main` ni contourner le hook pre-commit (`--no-verify`). La fusion d'une PR se fait quand le CI est vert et que les revues n'ont plus de remarque.
 - Node 24 (`.nvmrc`). Si `node`/`pnpm` est introuvable dans un shell non interactif : `. "$NVM_DIR/nvm.sh" && nvm use` avant la commande.
 - Code et identifiants en anglais ; textes visibles par l'utilisateur et docs en français.
 - L'agent s'appelle **Murphy** dans l'interface ; le nom du modèle n'apparaît que dans les Réglages.

@@ -1,7 +1,9 @@
 version: 2
 updates:
+  # Toutes les mises à jour arrivent sur dev, comme les autres PR (voir CONTRIBUTING.md).
   - package-ecosystem: npm
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     cooldown:
@@ -32,6 +34,7 @@ updates:
       - dependency-name: '@types/react'
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     cooldown:
@@ -45,6 +48,7 @@ updates:
         patterns: ['*']
   - package-ecosystem: docker
     directory: /apps/server
+    target-branch: dev
     schedule:
       interval: weekly
     cooldown:
