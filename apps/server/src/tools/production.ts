@@ -1,9 +1,10 @@
 import { createDateTimeTool } from './date.js';
+import { createReadPageTool } from './readPage.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
 import { createWeatherTool, type WeatherService } from './weather.js';
 import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
 
-/** The services Murphy's tools run on. Without `web`, there is no web search at all. */
+/** The services Murphy's tools run on. Without `web`, there is no web search nor page read at all. */
 export interface ToolServices {
   weather: WeatherService;
   web?: WebSearchServices | undefined;
@@ -17,6 +18,7 @@ export function createProductionTools({ weather, web }: ToolServices): ToolRegis
   return createToolRegistry([
     createDateTimeTool(),
     createWeatherTool(weather),
-    ...(web === undefined ? [] : [createWebSearchTool(web)]),
+    // Together or not at all: the rules of both come with web_search (`chatInstructions`).
+    ...(web === undefined ? [] : [createWebSearchTool(web), createReadPageTool(web)]),
   ]);
 }

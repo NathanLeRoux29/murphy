@@ -407,7 +407,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         }),
         messages,
         signal: controller.signal,
-        tools: { definitions: context.tools, db, sources },
+        tools: { definitions: context.tools, db, conversationId, sources },
       })) {
         if (chunk.type === 'text') {
           firstTokenAt ??= performance.now();

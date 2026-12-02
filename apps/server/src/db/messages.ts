@@ -6,7 +6,7 @@ import {
   type MessageRole,
   type MessageStatus,
 } from '@murphy/shared';
-import { asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
 import { conversations, messages } from './schema';
 
@@ -33,6 +33,8 @@ export interface MessageStore {
    */
   cancelRunningActivity(): void;
   list(conversationId: string): Message[];
+  /** The texts of the owner's messages of the conversation, in order: nothing else is read. */
+  userContents(conversationId: string): string[];
   last(conversationId: string): Message | undefined;
 }
 
@@ -147,6 +149,15 @@ export function createMessageStore(
         .orderBy(asc(messages.seq))
         .all()
         .map(toMessage);
+    },
+    userContents(conversationId) {
+      return db
+        .select({ content: messages.content })
+        .from(messages)
+        .where(and(eq(messages.conversationId, conversationId), eq(messages.role, 'user')))
+        .orderBy(asc(messages.seq))
+        .all()
+        .map((row) => row.content);
     },
     last(conversationId) {
       const row = db

@@ -482,6 +482,7 @@ describe('streamChat', () => {
 });
 
 const DB = {} as Db;
+const CONVERSATION_ID = '7c4a5bd6-3f1e-4c9a-9b0e-2d8f6a1e5c33';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Execute = ToolDefinition['execute'];
@@ -515,7 +516,7 @@ function streamWithTools(
       instructions: INSTRUCTIONS,
       messages: HISTORY,
       signal: callSignal,
-      tools: { definitions, db: DB, sources },
+      tools: { definitions, db: DB, conversationId: CONVERSATION_ID, sources },
     }),
   );
 }
@@ -607,6 +608,19 @@ describe('streamChat with tools: the sources of the reply', () => {
     expect(error).toBeUndefined();
     expect(execute).toHaveBeenCalledTimes(3);
     for (const [, context] of execute.mock.calls) expect(context.sources).toBe(sources);
+  });
+
+  it("gives every call the reply's database and conversation", async () => {
+    const execute = vi.fn<Execute>().mockResolvedValue({ ok: true, value: {} });
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"a"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { error } = await streamWithTools([lookupTool(execute)]);
+
+    expect(error).toBeUndefined();
+    expect(execute.mock.calls[0]?.[1]).toMatchObject({ db: DB, conversationId: CONVERSATION_ID });
   });
 });
 
@@ -1063,7 +1077,12 @@ describe('streamChat with tools: interruption', () => {
       instructions: INSTRUCTIONS,
       messages: HISTORY,
       signal: signal(),
-      tools: { definitions: [lookupTool(execute)], db: DB, sources: new ReplySources() },
+      tools: {
+        definitions: [lookupTool(execute)],
+        db: DB,
+        conversationId: CONVERSATION_ID,
+        sources: new ReplySources(),
+      },
     })) {
       expect(chunk.type).toBe('tool-start');
       await vi.waitFor(() => {

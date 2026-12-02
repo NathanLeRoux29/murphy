@@ -143,6 +143,20 @@ describe('MessageStore (in memory)', () => {
     bystander.expectUntouched();
   });
 
+  it("userContents gives the texts of the owner's messages of one conversation, in order", () => {
+    seedBystander();
+    const a = db.conversations.create();
+    for (const [role, content] of [
+      ['user', 'premier'],
+      ['assistant', 'réponse'],
+      ['user', 'second'],
+    ] as const) {
+      db.messages.append({ conversationId: a.id, role, content, status: 'complete' });
+    }
+    expect(db.messages.userContents(a.id)).toEqual(['premier', 'second']);
+    expect(db.messages.userContents(UNKNOWN_ID)).toEqual([]);
+  });
+
   describe('tool activity', () => {
     const RUNNING = [{ label: 'regarde la météo à Villefictive', state: 'running' }] as const;
     const DONE = [

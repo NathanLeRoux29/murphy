@@ -8,11 +8,13 @@ import type { ReplySources } from './sources.js';
 const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /**
- * What a tool gets to run: the database, the reply's abort signal, and the reply's sources (the
- * web pages it has seen, and how many searches and page reads it has left).
+ * What a tool gets to run: the database and the conversation of the reply, the reply's abort
+ * signal, and the reply's sources (the web pages it has seen, and how many searches and page reads
+ * it has left).
  */
 export interface ToolContext {
   db: Db;
+  conversationId: string;
   signal: AbortSignal;
   sources: ReplySources;
 }

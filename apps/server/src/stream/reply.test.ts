@@ -710,10 +710,12 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools });
     await streamAssistantReply(t.context);
 
-    // The tools run against the reply's database, and number their pages in the reply's sources.
+    // The tools run against the reply's database and conversation, and number their pages in the
+    // reply's sources.
     expect(llm.calls[0]?.tools).toEqual({
       definitions: tools,
       db: t.db,
+      conversationId: t.context.conversationId,
       sources: expect.any(ReplySources) as unknown,
     });
   });

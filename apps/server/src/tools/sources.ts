@@ -42,6 +42,15 @@ export class ReplySources {
   readonly #searchResults = new Set<string>();
   /** Keys of the pages read in full: their text is already in the reply. */
   readonly #pagesRead = new Set<string>();
+  /** Keys of the pages read, then discarded (redirected to another site): not worth a new read. */
+  readonly #pagesDiscarded = new Set<string>();
+  /** Keys of the pages being read: a second read of one would pay for the same text twice. */
+  readonly #pagesReading = new Set<string>();
+  /**
+   * Keys of the pages being read without a number yet: each keeps a place among the sources, so
+   * that its text, once read, can be cited.
+   */
+  readonly #placesKept = new Set<string>();
   #searches = 0;
   #pageReads = 0;
 
@@ -65,10 +74,49 @@ export class ReplySources {
   #number(key: string, source: Omit<Source, 'number'>): number | undefined {
     const known = this.#sources.get(key);
     if (known !== undefined) return known.number;
-    if (this.#sources.size === MAX_SOURCES) return undefined;
+    // The places kept by the reads of other pages are not free.
+    const keptForOthers = this.#placesKept.size - (this.#placesKept.has(key) ? 1 : 0);
+    if (this.#sources.size + keptForOthers >= MAX_SOURCES) return undefined;
     const number = this.#sources.size + 1;
     this.#sources.set(key, { number, url: source.url, title: source.title, site: source.site });
+    this.#placesKept.delete(key);
     return number;
+  }
+
+  /**
+   * A read of the page in full starts: until `endPageRead`, the page is being read. A page without
+   * a number keeps a place among the sources meanwhile. `false`, starting nothing, when the page
+   * is already being read, or when no place is left for it.
+   */
+  startPageRead(url: string): boolean {
+    const key = sourceKey(url);
+    if (key === null || this.#pagesReading.has(key)) return false;
+    if (!this.#sources.has(key)) {
+      if (this.#sources.size + this.#placesKept.size >= MAX_SOURCES) return false;
+      this.#placesKept.add(key);
+    }
+    this.#pagesReading.add(key);
+    return true;
+  }
+
+  /** The read of the page ended, whatever its outcome: the place it kept, if unused, is free. */
+  endPageRead(url: string): void {
+    const key = sourceKey(url);
+    if (key === null) return;
+    this.#pagesReading.delete(key);
+    this.#placesKept.delete(key);
+  }
+
+  /** Whether a tool of the reply is reading the page right now. */
+  isReadingPage(url: string): boolean {
+    const key = sourceKey(url);
+    return key !== null && this.#pagesReading.has(key);
+  }
+
+  /** The number of the address, if the reply has already numbered it. */
+  numberOf(url: string): number | undefined {
+    const key = sourceKey(url);
+    return key === null ? undefined : this.#sources.get(key)?.number;
   }
 
   /** How many sources the reply has: it changes exactly when one is added. */
@@ -86,6 +134,18 @@ export class ReplySources {
   hasReadPage(url: string): boolean {
     const key = sourceKey(url);
     return key !== null && this.#pagesRead.has(key);
+  }
+
+  /** The page was read, but its text was not kept (it ended up on another site): never read again. */
+  markPageDiscarded(url: string): void {
+    const key = sourceKey(url);
+    if (key !== null) this.#pagesDiscarded.add(key);
+  }
+
+  /** Whether a tool of the reply has already read the page, and discarded its text. */
+  hasDiscardedPage(url: string): boolean {
+    const key = sourceKey(url);
+    return key !== null && this.#pagesDiscarded.has(key);
   }
 
   /** Whether a web search of this reply gave the address. */
