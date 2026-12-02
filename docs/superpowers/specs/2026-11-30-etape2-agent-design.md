@@ -1,7 +1,7 @@
 # Étape 2 — Murphy agent : design
 
 - **Date** : 2026-11-30
-- **Statut** : à relire
+- **Statut** : remplacé le 2026-12-02 — les §2.1 points 1, 2 et 5 (personnalité, socle d'outils, premiers outils) forment l'étape 2 actuelle, le point 3 (confirmation avant action) passe à l'étape 5 (agenda) ; le reste sera rediscuté étape par étape avec le propriétaire (voir [`../plans/feuille-de-route.md`](../plans/feuille-de-route.md))
 - **Design de référence de l'étape 1** : [`2026-11-28-etape1-discussion-murphy-design.md`](2026-11-28-etape1-discussion-murphy-design.md)
 
 ## 1. Contexte

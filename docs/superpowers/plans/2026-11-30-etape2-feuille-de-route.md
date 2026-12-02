@@ -1,5 +1,7 @@
 # Étape 2 — Feuille de route
 
+> **Remplacée le 2026-12-02.** Les plans A et B forment l'étape 2 actuelle (« Socle de l'agent »). Les plans C à F sont redistribués dans les étapes 3, 4, 5 et 7 et seront rediscutés avec le propriétaire avant de démarrer. Ne pas enchaîner les plans décrits ci-dessous : voir [`feuille-de-route.md`](feuille-de-route.md) et `CONTRIBUTING.md`, « Démarrer une étape ».
+
 Design de référence : [`docs/superpowers/specs/2026-11-30-etape2-agent-design.md`](../specs/2026-11-30-etape2-agent-design.md)
 
 L'étape 2 est découpée en **six plans**. Chacun aboutit à un logiciel qui fonctionne et qui est testé. On ne commence un plan que quand le précédent est terminé, fusionné et vert dans le CI. Chaque tâche des plans devient **une issue GitHub** dans le jalon « Étape 2 ».
