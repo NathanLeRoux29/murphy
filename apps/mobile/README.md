@@ -6,23 +6,48 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 
 À lancer depuis `apps/mobile`, ou depuis la racine avec `pnpm --filter @murphy/mobile <commande>` :
 
-| Commande             | Rôle                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------- |
-| `pnpm android`       | Compile la version de développement, l'installe sur le téléphone branché en USB, puis lance Metro.    |
-| `pnpm start`         | Relance seulement Metro, pour une version de développement déjà installée (touche `a` pour l'ouvrir). |
-| `pnpm typecheck`     | Génère les types des routes (`.expo/types/router.d.ts`), puis vérifie les types.                      |
-| `pnpm test`          | Lance les tests Jest.                                                                                 |
-| `pnpm test:coverage` | Lance les tests avec la couverture (seuils : 90 % lignes, fonctions, instructions ; 85 % branches).   |
+| Commande             | Rôle                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `pnpm start`         | Lance Metro, qui envoie le code à la version de développement installée sur le téléphone, par le Wi-Fi. |
+| `pnpm android`       | Compile la version de développement, l'installe sur un émulateur Android, puis lance Metro.             |
+| `pnpm typecheck`     | Génère les types des routes (`.expo/types/router.d.ts`), puis vérifie les types.                        |
+| `pnpm test`          | Lance les tests Jest.                                                                                   |
+| `pnpm test:coverage` | Lance les tests avec la couverture (seuils : 90 % lignes, fonctions, instructions ; 85 % branches).     |
 
 ## Essayer l'appli sur le téléphone
 
-Les essais se font sur le téléphone **branché au PC par câble USB**, avec une _version de développement_ de l'appli : elle se recharge à chaque modification du code. L'appli de tous les jours est l'APK compilé sur le PC (voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). La version de développement et l'APK portent le même identifiant et la même clé : installer l'une remplace l'autre sur le téléphone, en gardant les réglages et les données de l'appli.
+Les essais se font avec une _version de développement_ de l'appli. Elle ne contient pas le code JavaScript de l'appli : elle le reçoit de **Metro**, l'outil d'Expo qui tourne sur le PC, **par le Wi-Fi**, et se recharge à chaque modification du code. Le câble USB sert seulement à copier l'APK sur le téléphone, en mode « Transfert de fichiers » : le débogage USB n'est pas nécessaire. L'appli de tous les jours est l'APK compilé sur le PC (voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). La version de développement et l'APK portent le même identifiant et la même clé : installer l'une remplace l'autre sur le téléphone, en gardant les réglages et les données de l'appli. La version de développement ne marche que tant que Metro tourne : après les essais, réinstaller l'APK de tous les jours (étape 6).
 
-Il faut, sur le PC, le SDK Android (`ANDROID_HOME`, avec `adb`) et un JDK complet, comme pour l'APK. Les scripts `android` et `start` donnent à l'appli l'adresse `localhost` pour Metro (`REACT_NATIVE_PACKAGER_HOSTNAME=localhost`, syntaxe Linux et macOS) : le code de l'appli passe par le câble, pas par le Wi-Fi.
+**Réseau et sécurité.** Le téléphone et le PC doivent être sur le même Wi-Fi, celui de la maison, jamais un réseau public. Metro écoute tout le réseau local : sans pare-feu, n'importe quel appareil du Wi-Fi peut récupérer le code de l'appli, mais aussi prendre la main sur la version de développement ouverte et y lire le code d'accès gardé dans les Réglages. Arrêter Metro (Ctrl+C) dès la fin des essais. Si le pare-feu du PC est actif (`sudo ufw status`), n'ouvrir les ports 8081 (Metro) et 3000 (serveur) qu'au téléphone. Son adresse IP se lit dans les réglages Wi-Fi du téléphone (détails du réseau) :
 
-1. **Préparer le téléphone.** Activer les « Options pour les développeurs » (toucher sept fois « Numéro de build » dans « À propos du téléphone »), puis le « Débogage USB ». Brancher le câble et accepter sur le téléphone l'autorisation de débogage de ce PC. `adb devices` doit lister le téléphone avec l'état `device`.
+```sh
+sudo ufw allow from <IP du téléphone> to any port 8081 proto tcp
+sudo ufw allow from <IP du téléphone> to any port 3000 proto tcp
+```
 
-2. **Lancer le serveur sur le PC.** Dans `apps/server/.env` (voir [`apps/server/README.md`](../server/README.md#configuration)), vérifier que `HOST` vaut `0.0.0.0` (c'est sa valeur par défaut) : le serveur écoute alors aussi le réseau local, et pas seulement le PC lui-même. Si le téléphone ne joint le serveur que par le câble (voir l'étape 4), `HOST=127.0.0.1` suffit et n'expose pas le serveur au réseau. Puis, depuis la racine du dépôt :
+Pour retirer une règle, la même commande avec `delete` : `sudo ufw delete allow from <IP du téléphone> to any port 8081 proto tcp`. Si l'IP du téléphone change, refaire les règles.
+
+**Pare-feu et Tailscale.** Si le téléphone joint le serveur par Tailscale (pour les essais comme pour l'APK de tous les jours), le pare-feu doit aussi laisser entrer ce qui arrive par Tailscale, depuis le seul téléphone. Son adresse Tailscale (`100.…`, fixe) se lit dans l'appli Tailscale ou avec `tailscale status` :
+
+```sh
+sudo ufw allow in on tailscale0 from <IP Tailscale du téléphone> to any port 3000 proto tcp
+```
+
+Cette règle se retire de la même façon : `sudo ufw delete allow in on tailscale0 from <IP Tailscale du téléphone> to any port 3000 proto tcp`.
+
+1. **Compiler la version de développement**, la première fois puis après chaque changement natif (`app.json`, greffon, dépendance native). Il faut les mêmes outils que pour l'APK de tous les jours (SDK Android et JDK complet, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)), avec `assembleDebug` au lieu de `assembleRelease` :
+
+   ```sh
+   pnpm install    # à la racine du dépôt, si ce n'est déjà fait
+   cd apps/mobile
+   pnpm exec expo prebuild --platform android --no-install
+   cd android
+   JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a
+   ```
+
+   La première compilation prend plusieurs minutes. L'APK se trouve dans `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk` : le copier sur le téléphone par câble et l'installer comme l'APK de tous les jours (voir [« Copier par câble »](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)). Le garder dans le dossier `Download` du téléphone : pour revenir à la version de développement après l'APK de tous les jours, il suffit de le rouvrir. Sans changement natif, rien n'est à recompiler : Metro envoie le nouveau code.
+
+2. **Lancer le serveur sur le PC.** Dans `apps/server/.env` (voir [`apps/server/README.md`](../server/README.md#configuration)), vérifier que `HOST` vaut `0.0.0.0` (c'est sa valeur par défaut) : le serveur écoute alors aussi le réseau local, et pas seulement le PC lui-même. Avec Tailscale, voir plutôt [la section du serveur](../server/README.md#accès-depuis-le-téléphone-avec-tailscale). Puis, depuis la racine du dépôt :
 
    ```sh
    pnpm --filter @murphy/server dev
@@ -30,24 +55,28 @@ Il faut, sur le PC, le SDK Android (`ANDROID_HOME`, avec `adb`) et un JDK comple
 
    Le journal affiche `"msg":"server ready"` quand le serveur est prêt.
 
-3. **Installer et lancer l'appli**, dans un autre terminal, depuis la racine du dépôt :
+3. **Lancer Metro**, dans un autre terminal, depuis la racine du dépôt :
 
    ```sh
-   pnpm --filter @murphy/mobile android
+   pnpm --filter @murphy/mobile start
    ```
 
-   La première fois, la compilation prend plusieurs minutes (elle génère aussi le dossier `android/`, ignoré par Git). La version de développement s'installe sur le téléphone, s'ouvre et charge le code depuis Metro, par le câble (`expo run:android` relie lui-même le port 8081 du téléphone à celui du PC).
-   - **Les fois suivantes**, sans changement natif : `pnpm --filter @murphy/mobile start`, puis la touche `a` dans le terminal, qui refait le lien du port et ouvre l'appli sur le téléphone.
-   - **Après un changement natif** (`app.json`, greffon, dépendance native) : `pnpm android` ne régénère pas un dossier `android/` qui existe déjà. Lancer d'abord, depuis `apps/mobile`, `pnpm exec expo prebuild --platform android --no-install`, puis `pnpm android`.
-   - **Si l'appli ne trouve pas Metro** (message d'erreur de connexion dans l'appli, souvent après avoir débranché le câble), refaire le lien : `adb reverse tcp:8081 tcp:8081`, ou la touche `a`.
+   Metro affiche un QR code, et une ligne `Metro:` avec une adresse encodée (`exp+murphy://?__expo_url=http%3A%2F%2F192.168.…%3A8081`). L'IP qui s'y trouve doit être celle du PC sur le Wi-Fi (voir « Trouver l'IP du PC sur le Wi-Fi », juste après ces étapes). Si c'en est une autre (`172.17.…` de Docker, `100.…` de Tailscale), le QR code ne marchera pas : saisir l'adresse à la main à l'étape 4.
 
-4. **Régler et discuter.** Au premier lancement, l'appli ouvre les Réglages :
-   - **Adresse du serveur** : l'adresse Tailscale du PC (`http://100.x.y.z:3000`), ou `http://<IP du PC sur le Wi-Fi>:3000`. Pour passer par le câble, sans réseau : `adb reverse tcp:3000 tcp:3000` sur le PC (à refaire après chaque rebranchement), puis l'adresse `http://localhost:3000`. Elle ne marche que câble branché : la remplacer par l'adresse Tailscale avant de repasser à l'APK de tous les jours, qui garde les réglages ;
+4. **Ouvrir l'appli Murphy sur le téléphone.** Sous Android 17 ou plus récent, accepter la demande d'accès aux appareils du réseau local : sans elle, l'appli ne trouve pas Metro. La première fois, la version de développement s'ouvre sur un écran de connexion, avec trois façons de rejoindre Metro :
+   - toucher le PC s'il apparaît dans la liste des serveurs trouvés sur le réseau (le pare-feu ou la box peuvent empêcher cette recherche). Si la liste est vide, « Fetch development servers » relance la recherche ; l'indication `npx expo start` affichée par l'appli correspond à l'étape 3, déjà faite ;
+   - toucher « Scan QR Code » et viser le QR code du terminal ;
+   - saisir `http://<IP du PC sur le Wi-Fi>:8081` dans le champ `http://`, puis toucher « Connect ».
+
+   Si un serveur a été trouvé, « Scan QR Code » et le champ sont repliés sous « New development server ». L'appli charge le code, puis se recharge seule à chaque modification. Les fois suivantes, elle rejoint directement le dernier Metro utilisé, et ne revient à l'écran de connexion que s'il ne répond pas.
+
+5. **Régler et discuter.** Si les Réglages ne sont pas encore remplis, l'appli les ouvre ; sinon, elle ouvre la discussion, et l'adresse se vérifie dans Réglages (menu ☰) :
+   - **Adresse du serveur** : l'adresse Tailscale du PC (`http://100.x.y.z:3000`), ou `http://<IP du PC sur le Wi-Fi>:3000` ;
    - **Code d'accès** : celui de `ACCESS_TOKEN` dans `apps/server/.env`.
 
-   Si le téléphone n'atteint pas le serveur par le Wi-Fi, vérifier que le pare-feu du PC laisse passer le port 3000, par exemple avec `sudo ufw status`.
+   Toucher « Tester la connexion » : « Murphy est en ligne · modèle … » doit s'afficher. Toucher « Enregistrer » : au premier réglage, l'appli ouvre la conversation la plus récente, ou l'écran « Nouvelle discussion » s'il n'y en a aucune ; sinon, elle revient à l'écran d'où les Réglages ont été ouverts. Écrire à Murphy.
 
-   Toucher « Tester la connexion » : « Murphy est en ligne · modèle … » doit s'afficher. Toucher « Enregistrer » : l'appli ouvre la conversation la plus récente, ou l'écran « Nouvelle discussion » s'il n'y en a aucune. Écrire à Murphy.
+6. **Après les essais**, arrêter Metro (Ctrl+C) et réinstaller l'APK de tous les jours (`app-release.apk`, voir [plus bas](#installer-lapk-sur-le-téléphone-compilé-sur-le-pc)) : sans Metro, la version de développement ne marche pas.
 
 **Trouver l'IP du PC sur le Wi-Fi (Linux).** `hostname -I` affiche les adresses du PC : celle du Wi-Fi commence en général par `192.168.` ou `10.`. Pour la voir avec le nom de l'interface Wi-Fi (souvent `wlan0` ou `wlp…`) : `ip -4 addr show`, ligne `inet` de cette interface. Les adresses `127.0.0.1` (le PC lui-même), `172.17.…` (Docker) et `100.…` (Tailscale) ne sont pas celles du Wi-Fi.
 
@@ -108,11 +137,11 @@ Les dépendances Expo et React Native s'installent avec `npx expo install <paque
 
 Le serveur Murphy répond en HTTP, pas en HTTPS. Android refuse le HTTP en clair dans les APK de production (la version de développement l'autorise déjà). L'appli l'autorise donc avec le greffon `expo-build-properties` (`android.usesCleartextTraffic: true` dans `app.json`). Un test vérifie que ce réglage est présent.
 
-Le serveur est joint de préférence par [Tailscale](https://tailscale.com), y compris à la maison : la liaison est alors chiffrée par WireGuard. Sur le Wi-Fi local sans Tailscale, le code d'accès circule en clair sur le réseau. Par le câble USB (`adb reverse`), il ne passe pas par le réseau.
+Le serveur est joint de préférence par [Tailscale](https://tailscale.com), y compris à la maison : la liaison est alors chiffrée par WireGuard. Sur le Wi-Fi local sans Tailscale, le code d'accès circule en clair sur le réseau.
 
 ## Installer l'APK sur le téléphone, compilé sur le PC
 
-Pour installer Murphy sans service de compilation en ligne : compiler l'APK sur le PC, le copier sur le téléphone par câble USB et l'installer à la main. C'est le chemin suivi pour l'appli de tous les jours.
+Pour installer Murphy : compiler l'APK sur le PC, le copier sur le téléphone par câble USB et l'installer à la main. C'est le chemin suivi pour l'appli de tous les jours.
 
 Il faut le SDK Android (`ANDROID_HOME`) et un JDK complet, avec `javac`. Celui fourni avec Android Studio (le dossier `jbr` de son installation) convient ; le Java du système peut n'être qu'un JRE, sans compilateur, et Gradle le refuse alors.
 
@@ -128,7 +157,7 @@ Le dossier `android/` est généré par `prebuild` et ignoré par Git.
 
 L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'option `-PreactNativeArchitectures=arm64-v8a` limite la compilation aux processeurs réels des téléphones : avec `x86_64`, l'architecture des émulateurs, Android refuse l'installation (« application incompatible »). Sans cette option, l'APK emporte les quatre architectures et pèse plus lourd.
 
-**Copier par câble.** Sur le téléphone, choisir le mode USB « Transfert de fichiers » : le téléphone apparaît alors comme un stockage dans le gestionnaire de fichiers du PC. Copier l'APK dans son dossier `Download`, puis, sur le téléphone, l'ouvrir depuis « Mes fichiers » : Android demande une fois d'autoriser l'installation depuis cette appli, puis installe. Ce chemin marche sans débogage USB, avec le simple mode de transfert de fichiers.
+**Copier par câble.** Sur le téléphone, choisir le mode USB « Transfert de fichiers » : le téléphone apparaît alors comme un stockage dans le gestionnaire de fichiers du PC. Copier l'APK dans son dossier `Download`, puis, sur le téléphone, l'ouvrir depuis « Mes fichiers » : Android demande une fois d'autoriser l'installation depuis cette appli, puis installe.
 
 **Signature.** Le build est signé avec la clé de debug du modèle d'Expo, comme le build des tests plus bas : elle ne permet pas de distribuer l'appli, mais suffit pour l'installer sur son propre téléphone. Un APK signé avec une autre clé ne se met pas à jour par-dessus : désinstaller puis réinstaller.
 
