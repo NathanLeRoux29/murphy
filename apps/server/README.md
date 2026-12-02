@@ -25,7 +25,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 
 - **Node.js 24**, installé avec [nvm](https://github.com/nvm-sh/nvm). À la racine du dépôt, `nvm use` lit la version dans `.nvmrc`.
 - **pnpm**, fourni par corepack, qui est livré avec Node : `corepack enable` une fois, puis `pnpm install` à la racine du dépôt.
-- **Docker** est facultatif. Il ne sert que pour lancer le serveur dans un conteneur (voir [Docker](#docker)).
+- **Docker** est facultatif. Il sert à lancer le serveur dans un conteneur et à héberger SearXNG pour la recherche web (voir [Docker](#docker) et [Recherche web avec SearXNG](#recherche-web-avec-searxng)).
 
 ```bash
 nvm use
@@ -57,7 +57,7 @@ Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est
 | `LOG_LEVEL`             | Niveau des journaux                                                                                | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                       | `info`                                    |
 | `WEATHER_GEOCODING_URL` | Adresse de l'API de recherche des villes du service météo (Open-Meteo, public, sans clé ni compte) | URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres                                                                                                                            | `https://geocoding-api.open-meteo.com/v1` |
 | `WEATHER_FORECAST_URL`  | Adresse de l'API de prévisions du service météo (Open-Meteo)                                       | Mêmes règles que `WEATHER_GEOCODING_URL`                                                                                                                                                             | `https://api.open-meteo.com/v1`           |
-| `SEARXNG_URL`           | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                       | Facultative. Mêmes règles que `WEATHER_GEOCODING_URL`. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)).                                           | aucune                                    |
+| `SEARXNG_URL`           | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                       | Facultative. Adresse de base, sans `/search`. Mêmes règles que `WEATHER_GEOCODING_URL`. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)).          | aucune                                    |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
@@ -688,6 +688,10 @@ Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les co
 
 Murphy cherche sur Internet avec [SearXNG](https://docs.searxng.org), un métamoteur libre qui tourne sur le PC dans Docker. SearXNG interroge **Yahoo et Yandex** et fusionne leurs résultats ; Google n'est pas utilisé (captchas). Le serveur Murphy le joint à l'adresse `SEARXNG_URL`. Sans cette variable, Murphy ne cherche pas sur Internet.
 
+Les outils de recherche de Murphy arrivent avec les prochaines évolutions de l'étape 3 : tant qu'ils ne sont pas là, régler `SEARXNG_URL` ne change encore rien.
+
+Il faut **Docker 28 ou plus** (`docker version`) : les versions plus anciennes laissaient une machine du réseau local joindre un conteneur même sans port publié.
+
 Confidentialité : les moteurs reçoivent la recherche (quelques mots écrits par Murphy à partir de la conversation), depuis la connexion du PC. La conversation elle-même, le code d'accès et la clé du modèle ne leur sont jamais envoyés.
 
 ### Les réglages : `searxng/settings.yml`
@@ -701,7 +705,7 @@ Le fichier [`searxng/settings.yml`](searxng/settings.yml) est suivi par Git. Il 
 
 Il ne contient **aucune clé secrète** : SearXNG la lit dans la variable `SEARXNG_SECRET`. Quand `settings.yml` est monté, l'image n'en génère pas : la variable est obligatoire.
 
-Le fichier est monté **en lecture seule** dans le conteneur, et doit être lisible par l'utilisateur du conteneur : laisse-le lisible par tous (`chmod 644`, le cas normal après un `git clone`). Après une modification, relance le conteneur (`docker restart searxng`).
+Le fichier est monté **en lecture seule** dans le conteneur, et doit être lisible par l'utilisateur du conteneur : laisse-le lisible par tous (`chmod 644`, le cas normal après un `git clone`). Il est monté avec `--mount` plutôt que `-v` : si le fichier manque (commande lancée depuis un autre dossier, autre branche), Docker refuse de démarrer au lieu de créer un dossier vide à sa place. Après une modification, relance le conteneur (`docker restart searxng`).
 
 ### Image épinglée
 
@@ -719,19 +723,20 @@ Pour changer de version, choisis une étiquette récente sur [Docker Hub](https:
 
 ```bash
 mkdir -p ~/murphy
-(umask 077 && echo "SEARXNG_SECRET=$(openssl rand -hex 32)" > ~/murphy/searxng.env)
+(umask 077 && s=$(openssl rand -hex 32) && [ -n "$s" ] && echo "SEARXNG_SECRET=$s" > ~/murphy/searxng.env)
 ```
 
 ### Cas 1 : serveur Murphy lancé directement sur le PC
 
-SearXNG est publié sur `127.0.0.1` **seulement** : le serveur Murphy, qui tourne sur la même machine, le joint, mais ni le Wi-Fi ni Internet. Lance la commande depuis la **racine du dépôt** (sinon le chemin du fichier monté est faux, et Docker crée un dossier vide à la place) :
+SearXNG est publié sur `127.0.0.1` **seulement** : le serveur Murphy, qui tourne sur la même machine, le joint, mais ni le Wi-Fi ni Internet. Lance la commande depuis la **racine du dépôt**. `--cap-drop ALL` et `no-new-privileges` retirent au conteneur les droits dont SearXNG n'a pas besoin :
 
 ```bash
 docker run -d --name searxng \
   --restart unless-stopped \
+  --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file ~/murphy/searxng.env \
   -p 127.0.0.1:8080:8080 \
-  -v "$PWD/apps/server/searxng/settings.yml:/etc/searxng/settings.yml:ro" \
+  --mount type=bind,source="$PWD/apps/server/searxng/settings.yml",target=/etc/searxng/settings.yml,readonly \
   searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
 ```
 
@@ -750,14 +755,15 @@ docker network create murphy
 docker run -d --name searxng \
   --restart unless-stopped \
   --network murphy \
+  --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file ~/murphy/searxng.env \
-  -v "$PWD/apps/server/searxng/settings.yml:/etc/searxng/settings.yml:ro" \
+  --mount type=bind,source="$PWD/apps/server/searxng/settings.yml",target=/etc/searxng/settings.yml,readonly \
   searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
 ```
 
-Ajoute `SEARXNG_URL=http://searxng:8080` à `~/murphy/murphy.env`, puis lance le conteneur Murphy comme dans [Lancer le conteneur](#lancer-le-conteneur), avec en plus `--network murphy`.
+Ajoute `SEARXNG_URL=http://searxng:8080` à `~/murphy/murphy.env`, puis lance le conteneur Murphy comme dans [Lancer le conteneur](#lancer-le-conteneur), avec en plus `--network murphy`. S'il tourne déjà, il faut le recréer pour qu'il relise `murphy.env` : `docker stop murphy && docker rm murphy` (les conversations restent dans le volume), puis la commande de lancement avec `--network murphy`.
 
-Avec `docker compose`, ajoute le service au `compose.yaml` de [l'exemple](#exemple-avec-docker-compose), et place `searxng.env` à côté de lui. Les services d'un même fichier partagent un réseau, et chacun joint les autres par le nom de leur service. Remplace `<dépôt>` par le chemin du dépôt sur le PC :
+Avec `docker compose`, ajoute le service au `compose.yaml` de [l'exemple](#exemple-avec-docker-compose), et place `searxng.env` à côté de lui. Les services d'un même fichier partagent un réseau, et chacun joint les autres par le nom de leur service. Remplace `<dépôt>` par le chemin **complet** du dépôt sur le PC (par exemple `~/projets/murphy`), puisque `compose.yaml` est hors du dépôt :
 
 ```yaml
 services:
@@ -767,11 +773,18 @@ services:
     image: searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
     restart: unless-stopped
     env_file: ./searxng.env
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
     volumes:
-      - <dépôt>/apps/server/searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - type: bind
+        source: <dépôt>/apps/server/searxng/settings.yml
+        target: /etc/searxng/settings.yml
+        read_only: true
+        bind:
+          create_host_path: false
 ```
 
-Le service `searxng` n'a pas de `ports:` : c'est voulu.
+Le service `searxng` n'a pas de `ports:` : c'est voulu. Avec compose, les commandes de ce guide qui visent le conteneur `searxng` deviennent `docker compose restart searxng`, `docker compose exec searxng …` et `docker compose logs searxng`, lancées depuis le dossier de `compose.yaml`.
 
 ### Ce qui protège SearXNG
 
@@ -793,20 +806,31 @@ docker exec searxng wget -qO- http://127.0.0.1:8080/healthz
 docker exec searxng wget -qO- 'http://127.0.0.1:8080/search?q=recette+far+breton&format=json&language=fr' | head -c 300
 ```
 
-`/healthz` répond `OK`. La recherche répond un JSON dont la liste `results` n'est pas vide. Si `jq` est installé, il montre combien de résultats donne chaque moteur, et ceux qui ont échoué (cas 1 ; pour le cas 2, garde le début de la commande `docker exec` ci-dessus) :
+`/healthz` répond `OK`. La recherche répond un JSON dont la liste `results` n'est pas vide. Si `jq` est installé, il montre combien de résultats donne chaque moteur, et ceux qui ont échoué. Cas 1 :
 
 ```bash
 curl -s 'http://127.0.0.1:8080/search?q=recette+far+breton&format=json&language=fr' \
   | jq -c '{moteurs: ([.results[].engines[]] | group_by(.) | map({(.[0]): length}) | add), bloques: .unresponsive_engines}'
 ```
 
-```json
-{ "moteurs": { "yahoo": 7, "yandex": 10 }, "bloques": [] }
+Cas 2 :
+
+```bash
+docker exec searxng wget -qO- 'http://127.0.0.1:8080/search?q=recette+far+breton&format=json&language=fr' \
+  | jq -c '{moteurs: ([.results[].engines[]] | group_by(.) | map({(.[0]): length}) | add), bloques: .unresponsive_engines}'
+```
+
+Exemple de réponse (un résultat trouvé par les deux moteurs compte pour chacun) :
+
+```text
+{"moteurs":{"yahoo":7,"yandex":10},"bloques":[]}
 ```
 
 Si un moteur apparaît dans `bloques` (captcha, accès refusé), la recherche marche encore avec l'autre. Si les deux y sont, la recherche est indisponible : il faudra changer de moteur dans `settings.yml`.
 
-Dans `docker logs searxng`, l'avertissement `missing config file: /etc/searxng/limiter.toml` est normal : le limiteur est coupé.
+Dans `docker logs searxng`, l'avertissement `missing config file: /etc/searxng/limiter.toml` et, à chaque recherche, `X-Forwarded-For nor X-Real-IP header is set!` sont normaux : le limiteur est coupé.
+
+Pour changer de version de l'image, supprime l'ancien conteneur avec ses volumes anonymes (`docker stop searxng && docker rm -v searxng`), puis relance la commande avec la nouvelle image.
 
 ## Données et sauvegarde
 
