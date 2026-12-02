@@ -1,3 +1,4 @@
+import { storedSourceUrls } from '../db/storedSources.js';
 import { createDateTimeTool } from './date.js';
 import { createReadPageTool } from './readPage.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
@@ -19,6 +20,9 @@ export function createProductionTools({ weather, web }: ToolServices): ToolRegis
     createDateTimeTool(),
     createWeatherTool(weather),
     // Together or not at all: the rules of both come with web_search (`chatInstructions`).
-    ...(web === undefined ? [] : [createWebSearchTool(web), createReadPageTool(web)]),
+    // read_page may also open again the sources stored with the conversation's replies.
+    ...(web === undefined
+      ? []
+      : [createWebSearchTool(web), createReadPageTool({ ...web, storedSourceUrls })]),
   ]);
 }

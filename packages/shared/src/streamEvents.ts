@@ -68,6 +68,64 @@ const actionDecidedEventSchema = z.object({
   approved: z.boolean(),
 });
 
+/** The most sources one reply numbers: 3 searches of 8 results, and 6 pages read. */
+export const MAX_SOURCES = 30;
+
+/** The longest address of a source, in characters. */
+export const MAX_SOURCE_URL_LENGTH = 2048;
+
+/** The longest site of a source: a host name has 253 characters at most. */
+export const MAX_SOURCE_SITE_LENGTH = 253;
+
+/** Credentials in an address: `user:password@` before the host. */
+const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
+
+/**
+ * Control, format (bidi overrides, zero-width…), private use, surrogate and
+ * unassigned characters, except the zero-width non-joiner and joiner that
+ * Persian, Indic scripts and emoji need: the page reader keeps them too.
+ */
+const HIDDEN_CHARACTER = /[^\P{C}\u200c\u200d]/u;
+
+function visible(value: string): boolean {
+  return !HIDDEN_CHARACTER.test(value);
+}
+
+/**
+ * A web page Murphy saw during a reply: what the app shows of it, never its text. The title and
+ * the site come from the web: plain text, displayed as such, without any hidden character.
+ */
+export const sourceSchema = z.object({
+  /** The number the text cites as `[n]`. */
+  number: z.int().min(1).max(MAX_SOURCES),
+  url: z
+    .url({ protocol: /^https?$/ })
+    .max(MAX_SOURCE_URL_LENGTH)
+    .refine((url) => !CREDENTIALS.test(url), { error: 'An address with credentials.' }),
+  title: displayTextSchema.refine(visible, { error: 'A hidden character in the title.' }),
+  /** The host name in Unicode, without `www.`: display only, the page opens from `url`. */
+  site: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_SOURCE_SITE_LENGTH)
+    .refine(visible, { error: 'A hidden character in the site.' }),
+});
+
+/** The sources of a reply: one per number, `MAX_SOURCES` at most. */
+export const sourceListSchema = z
+  .array(sourceSchema)
+  .max(MAX_SOURCES)
+  .refine((sources) => new Set(sources.map(({ number }) => number)).size === sources.length, {
+    error: 'Two sources share a number.',
+  });
+
+/** Every source of the reply so far, sent whenever the list grows. */
+const sourcesEventSchema = z.object({
+  type: z.literal('sources'),
+  sources: sourceListSchema,
+});
+
 export const streamEventSchema = z.discriminatedUnion('type', [
   startEventSchema,
   deltaEventSchema,
@@ -78,9 +136,11 @@ export const streamEventSchema = z.discriminatedUnion('type', [
   toolResultEventSchema,
   actionProposedEventSchema,
   actionDecidedEventSchema,
+  sourcesEventSchema,
 ]);
 
 export type StreamErrorCode = z.infer<typeof streamErrorCodeSchema>;
+export type Source = z.infer<typeof sourceSchema>;
 export type StreamEvent = z.infer<typeof streamEventSchema>;
 
 const KNOWN_TYPES: ReadonlySet<unknown> = new Set(

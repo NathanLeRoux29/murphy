@@ -1,4 +1,10 @@
-import type { ActivityEntry, Message, MessageStatus, StreamErrorCode } from '@murphy/shared';
+import {
+  renumberCitations,
+  type ActivityEntry,
+  type Message,
+  type MessageStatus,
+  type StreamErrorCode,
+} from '@murphy/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
@@ -349,6 +355,11 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
  * The tool bubbles are saved in the reply row as they change; a bubble still
  * running when the reply ends is saved as cancelled.
  *
+ * The web pages the tools number are sent in full, in a `sources` event, whenever
+ * their list grows. The text streams as the model writes it; when the reply stops,
+ * whatever the way, its row gets the text renumbered and the sources it cites
+ * (`renumberCitations`): those the owner sees, and the model on the next turns.
+ *
  * The reply ends at `done`: the lock is released at once, so the next message
  * can be sent while the title is generated, and from then on nothing changes
  * the reply row nor sends an `error` event.
@@ -372,6 +383,8 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   const activity = new ReplyActivity();
   // The web pages this reply sees, numbered for it alone: the next reply starts from 1 again.
   const sources = new ReplySources();
+  // How many sources the app has: the list is sent again whenever it grows.
+  let sourcesSent = 0;
   // Whether this reply wrote its bubbles to the row: a row left as it was gets its own back.
   let activitySaved = false;
   // Set at the end of the reply: a client leaving afterwards no longer stops anything.
@@ -429,15 +442,22 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             stream.send({ type: 'tool-result', toolCallId: chunk.toolCallId, label });
           }
         }
+        // A tool numbers its pages while it runs: they follow its result.
+        if (sources.size > sourcesSent) {
+          sourcesSent = sources.size;
+          stream.send({ type: 'sources', sources: sources.list() });
+        }
         // After the chunk: a tool that started pauses the timeout, the last result restarts it.
         armIdleTimer();
       }
       // A call announced but never run (the model's response ended otherwise) is cancelled.
       activity.cancelRunning();
+      const cited = renumberCitations(text, sources.list());
       db.messages.update(assistantMessageId, {
-        content: text,
+        content: cited.text,
         status: 'complete',
         activity: activity.entries(),
+        sources: cited.sources,
       });
       stream.send({ type: 'done', messageId: assistantMessageId });
       outcome = 'complete';
@@ -458,7 +478,13 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       try {
         // Without a row (conversation deleted meanwhile), this changes nothing.
         if (failure.row !== undefined) {
-          db.messages.update(assistantMessageId, { ...failure.row, activity: activity.entries() });
+          const cited = renumberCitations(failure.row.content, sources.list());
+          db.messages.update(assistantMessageId, {
+            status: failure.row.status,
+            content: cited.text,
+            activity: activity.entries(),
+            sources: cited.sources,
+          });
         } else if (activitySaved) {
           // The row stays as it was: its own bubbles go back with its text.
           db.messages.setActivity(assistantMessageId, context.previous?.activity ?? []);

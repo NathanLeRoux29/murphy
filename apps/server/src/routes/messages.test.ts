@@ -942,11 +942,29 @@ describe("Murphy's tools", () => {
     const events = await readSse(await send(server, id, 'Comment faire des crêpes ?'));
 
     const types = events.filter((event) => event.type !== 'title').map((event) => event.type);
-    expect(types).toEqual(['start', 'tool-start', 'tool-result', 'delta', 'delta', 'done']);
+    expect(types).toEqual([
+      'start',
+      'tool-start',
+      'tool-result',
+      'sources',
+      'delta',
+      'delta',
+      'done',
+    ]);
     expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
       { label: 'cherche « crêpes » sur internet' },
       { label: 'a cherché « crêpes » sur internet' },
     ]);
+    const found = FAKE_SEARCH_RESULTS.map((result, index) => ({
+      number: index + 1,
+      url: result.url,
+      title: result.title,
+      site: readableSite(result.url),
+    }));
+    expect(events.find((event) => event.type === 'sources')).toEqual({
+      type: 'sources',
+      sources: found,
+    });
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
       'weather',
@@ -965,7 +983,33 @@ describe("Murphy's tools", () => {
       })),
     );
     const [, answer] = server.db.messages.list(id);
-    expect(answer).toMatchObject({ content: 'Il faut du lait [1].', status: 'complete' });
+    expect(answer).toMatchObject({
+      content: 'Il faut du lait [1].',
+      status: 'complete',
+      sources: found.slice(0, 1),
+    });
+    // Read back, the reply comes with the sources it cites.
+    expect((await getMessages(server, id))[1]).toEqual(answer);
+  });
+
+  it('reads back the cited sources renumbered as the text shows them, and no others', async () => {
+    const server = await startTestServer({
+      web: { search: fakeSearxng().service, reader: fakePageReader().reader },
+    });
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'web_search', arguments: '{"query":"crêpes"}' }] },
+      { kind: 'stream', chunks: ['Du lait [2], [7] et des œufs [2].'] },
+    );
+    const { id } = server.db.conversations.create();
+    expectCompleted(await readSse(await send(server, id, 'Comment faire des crêpes ?')));
+
+    const second = FAKE_SEARCH_RESULTS[1];
+    const [question, answer] = await getMessages(server, id);
+    expect(question).not.toHaveProperty('sources');
+    expect(answer).toMatchObject({
+      content: 'Du lait [1], \\[7] et des œufs [1].',
+      sources: [{ number: 1, url: second?.url, title: second?.title }],
+    });
   });
 
   it('sends the web search rules after the personality, once in every round, when web is on', async () => {
@@ -1083,6 +1127,43 @@ describe("Murphy's tools", () => {
       ok: false,
       error: expect.stringContaining('Address not allowed') as unknown,
     });
+  });
+
+  it('lets the model read again a source stored in the conversation, never one of another', async () => {
+    const pages = fakePageReader();
+    const server = await startTestServer({
+      web: { search: fakeSearxng().service, reader: pages.reader },
+    });
+    const [, second] = FAKE_SEARCH_RESULTS;
+    const stored = second?.url ?? '';
+    const readStored = {
+      kind: 'toolCalls' as const,
+      calls: [{ name: 'read_page', arguments: JSON.stringify({ url: `${stored}#suite` }) }] as [
+        { name: string; arguments: string },
+      ],
+    };
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'web_search', arguments: '{"query":"crêpes"}' }] },
+      { kind: 'stream', chunks: ['Du lait [2].'] },
+      readStored,
+      { kind: 'stream', chunks: ['La source 1 dit oui.'] },
+      readStored,
+      { kind: 'stream', chunks: ['Impossible.'] },
+    );
+    const { id } = server.db.conversations.create();
+    const other = server.db.conversations.create();
+
+    expectCompleted(await readSse(await send(server, id, 'Des crêpes ?')));
+    expect(server.db.messages.list(id)[1]?.sources).toMatchObject([{ number: 1, url: stored }]);
+    expectCompleted(await readSse(await send(server, id, 'Ouvre la source 1.')));
+    expectCompleted(await readSse(await send(server, other.id, 'Ouvre la source 1.')));
+
+    expect(lastToolResult(server, 3)).toMatchObject({ ok: true, value: { number: 1 } });
+    expect(lastToolResult(server, 5)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Address not allowed') as unknown,
+    });
+    expect(pages.urls.filter((url) => url.startsWith(stored))).toHaveLength(2);
   });
 
   it('numbers the sources for the whole reply, and from 1 again in the next reply', async () => {

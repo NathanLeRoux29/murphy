@@ -1,4 +1,4 @@
-import { streamEventSchema } from '@murphy/shared';
+import { MAX_SOURCES, streamEventSchema } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
@@ -14,7 +14,7 @@ import {
   type SearchResult,
   type SearchService,
 } from './searxng.js';
-import { MAX_PAGE_READS_PER_REPLY, MAX_SEARCHES_PER_REPLY, MAX_SOURCES } from './sources.js';
+import { MAX_PAGE_READS_PER_REPLY, MAX_SEARCHES_PER_REPLY } from './sources.js';
 import { createWebSearchTool } from './webSearch.js';
 
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
@@ -517,6 +517,16 @@ describe('createWebSearchTool: one reply', () => {
     expect(value.sources.map(({ number }) => number)).toEqual([MAX_SOURCES]);
     expect(pages.urls).toEqual([RESULTS[0]?.url]);
     expect(value.note).toBe('This reply has all its 30 sources. Results left out: 2.');
+  });
+
+  it('leaves out a result the app could not show, and says so, not that the sources are full', async () => {
+    const hidden = { ...RESULTS[2], title: 'Forum\u202Efictif' } as SearchResult;
+    const { tool } = setup([...RESULTS.slice(0, 2), hidden]);
+    const value = await valueOf(run(tool, { query: 'crêpes' }));
+    expect(value.sources.map(({ number }) => number)).toEqual([1, 2]);
+    expect(value.note).toBe(
+      'Results left out because the app cannot show their title or address: 1.',
+    );
   });
 });
 

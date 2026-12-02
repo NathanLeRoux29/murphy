@@ -2,6 +2,7 @@ import {
   DEFAULT_PERSONALITY,
   encodeStreamEvent,
   type MessageActivity,
+  type Source,
   type StreamErrorCode,
   type StreamEvent,
 } from '@murphy/shared';
@@ -2090,6 +2091,258 @@ describe('streamAssistantReply, naming the conversation', () => {
     expect(logged).not.toContain('heure');
     expect(logged).not.toContain('midi');
     t.expectAllReleased();
+  });
+});
+
+describe('streamAssistantReply, citing sources', () => {
+  const CALL_A = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
+  const CALL_B = '5d0e3b8a-6c1f-4f2e-8a7d-9b4c2e1f0a36';
+  const CALL_C = '9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
+  const SEARCHING = 'cherche « météo » sur internet';
+  const SEARCHED = 'a cherché « météo » sur internet';
+
+  function page(index: number): Omit<Source, 'number'> {
+    return {
+      url: `https://meteo${String(index)}.test/page`,
+      title: `Météo ${String(index)}`,
+      site: `meteo${String(index)}.test`,
+    };
+  }
+
+  /** Page `index`, under the number `number`. */
+  function numbered(index: number, number: number): Source {
+    return { number, ...page(index) };
+  }
+
+  /**
+   * A step of the model: a chunk, an error thrown, `search` adding pages to the reply's sources as
+   * a tool does while it runs, or `hang` waiting for the call to be aborted.
+   */
+  type Step = LlmChunk | Error | { search: number[] } | 'hang';
+
+  function searchingLlm(steps: Step[]) {
+    const calls: Parameters<LlmClient['streamChat']>[0][] = [];
+    const llm: LlmClient = {
+      async *streamChat(input) {
+        calls.push(input);
+        for (const step of steps) {
+          await Promise.resolve();
+          if (step instanceof Error) throw step;
+          if (step === 'hang') {
+            await new Promise<void>((resolve) => {
+              input.signal.addEventListener('abort', () => {
+                resolve();
+              });
+            });
+            throw new LlmError('aborted');
+          }
+          if ('search' in step) {
+            for (const index of step.search) input.tools?.sources.addSearchResult(page(index));
+          } else {
+            yield step;
+          }
+        }
+      },
+      complete: () => Promise.resolve(''),
+    };
+    return { llm, calls };
+  }
+
+  /** One tool call that finds the pages `indexes`. */
+  function search(toolCallId: string, ...indexes: number[]): Step[] {
+    return [
+      { type: 'tool-start', toolCallId, label: SEARCHING },
+      { search: indexes },
+      { type: 'tool-result', toolCallId, label: SEARCHED, ok: true },
+    ];
+  }
+
+  it('sends every source after the tool result, whenever the list grows', async () => {
+    const { llm } = searchingLlm([
+      ...search(CALL_A, 1, 2),
+      // Pages already numbered: the list does not grow, nothing is sent.
+      ...search(CALL_B, 2, 1),
+      ...search(CALL_C, 3),
+      text('Doux [1].'),
+    ]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(t.events.map((event) => event.type)).toEqual([
+      'start',
+      'tool-start',
+      'tool-result',
+      'sources',
+      'tool-start',
+      'tool-result',
+      'tool-start',
+      'tool-result',
+      'sources',
+      'delta',
+      'done',
+    ]);
+    const sent = t.events.filter((event) => event.type === 'sources');
+    expect(sent).toEqual([
+      { type: 'sources', sources: [numbered(1, 1), numbered(2, 2)] },
+      { type: 'sources', sources: [numbered(1, 1), numbered(2, 2), numbered(3, 3)] },
+    ]);
+    // Every event sent goes through the shared schema, as the app reads it.
+    for (const event of sent) expect(() => encodeStreamEvent(event)).not.toThrow();
+  });
+
+  it('streams the text as written, then saves it with the numbers shown and the cited sources only', async () => {
+    const { llm } = searchingLlm([
+      ...search(CALL_A, 1, 2, 3),
+      text('Doux [3], '),
+      text('venteux [1] et [9].'),
+    ]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(t.events.filter((event) => event.type === 'delta')).toEqual([
+      { type: 'delta', text: 'Doux [3], ' },
+      { type: 'delta', text: 'venteux [1] et [9].' },
+    ]);
+    expect(t.reply()).toEqual({
+      ...t.assistant,
+      content: 'Doux [1], venteux [2] et \\[9].',
+      status: 'complete',
+      activity: [{ label: SEARCHED, state: 'done' }],
+      sources: [numbered(3, 1), numbered(1, 2)],
+    });
+  });
+
+  it('saves no sources for a reply that cites none, even after a search', async () => {
+    const t = await setup(searchingLlm([...search(CALL_A, 1), text('Il fera doux.')]).llm);
+    await streamAssistantReply(t.context);
+
+    expect(t.reply()).toMatchObject({ content: 'Il fera doux.', status: 'complete' });
+    expect(t.reply()).not.toHaveProperty('sources');
+  });
+
+  it('keeps the cited sources of a reply the client stops', async () => {
+    const { llm } = searchingLlm([...search(CALL_A, 1, 2), text('Doux [2]'), 'hang']);
+    const t = await setup(llm);
+    const finished = streamAssistantReply(t.context);
+    await vi.waitFor(() => {
+      expect(t.events.at(-1)).toEqual({ type: 'delta', text: 'Doux [2]' });
+    });
+    t.clientLeaves();
+    await finished;
+
+    expect(t.reply()).toMatchObject({
+      content: 'Doux [1]',
+      status: 'interrupted',
+      sources: [numbered(2, 1)],
+    });
+  });
+
+  it('keeps the cited sources of a reply cut by a model error', async () => {
+    const { llm } = searchingLlm([
+      ...search(CALL_A, 1, 2),
+      text('Doux [2]'),
+      new LlmError('http', 500),
+    ]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(t.events.at(-1)).toEqual(INTERRUPTED);
+    expect(t.reply()).toMatchObject({
+      content: 'Doux [1]',
+      status: 'interrupted',
+      sources: [numbered(2, 1)],
+    });
+  });
+
+  it('keeps the cited sources of a reply that fails unexpectedly', async () => {
+    const { llm } = searchingLlm([...search(CALL_A, 1), text('Doux [1]'), new Error('bug')]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+
+    expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
+    expect(t.reply()).toMatchObject({
+      content: 'Doux [1]',
+      status: 'error',
+      sources: [numbered(1, 1)],
+    });
+  });
+
+  it('saves no sources for a reply that fails before any text', async () => {
+    const t = await setup(searchingLlm([...search(CALL_A, 1), new LlmError('http', 500)]).llm);
+    await streamAssistantReply(t.context);
+
+    expect(t.reply()).toMatchObject({ content: '', status: 'error' });
+    expect(t.reply()).not.toHaveProperty('sources');
+  });
+
+  describe('when it regenerates a previous reply', () => {
+    const PREVIOUS_SOURCES = [{ number: 1, ...page(8) }];
+    const PREVIOUS: PreviousReply = { content: 'Il fera [1]', status: 'interrupted' };
+
+    async function setupRetry(steps: Step[]) {
+      const t = await setup(searchingLlm(steps).llm);
+      t.db.messages.update(t.assistant.id, { ...PREVIOUS, sources: PREVIOUS_SOURCES });
+      return { ...t, context: { ...t.context, previous: PREVIOUS } };
+    }
+
+    it('replaces the previous sources with those the new reply cites', async () => {
+      const t = await setupRetry([...search(CALL_A, 1, 2), text('Doux [2].')]);
+      await streamAssistantReply(t.context);
+
+      expect(t.reply()).toMatchObject({ content: 'Doux [1].', sources: [numbered(2, 1)] });
+    });
+
+    it('removes the previous sources when the new reply cites none', async () => {
+      const t = await setupRetry([text('Doux.')]);
+      await streamAssistantReply(t.context);
+
+      expect(t.reply()).toMatchObject({ content: 'Doux.', status: 'complete' });
+      expect(t.reply()).not.toHaveProperty('sources');
+    });
+
+    it('keeps the previous text and sources when the new reply ends without text', async () => {
+      const t = await setupRetry([...search(CALL_A, 1), new LlmError('http', 500)]);
+      await streamAssistantReply(t.context);
+
+      expect(t.reply()).toMatchObject({ ...PREVIOUS, sources: PREVIOUS_SOURCES });
+    });
+  });
+
+  it('gives the next reply the sources of this one, under the numbers shown', async () => {
+    const { llm, calls } = searchingLlm([
+      ...search(CALL_A, 1, 2, 3),
+      text('Doux [3], venteux [1].'),
+    ]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+    const question = t.db.messages.append({
+      conversationId: t.conversation.id,
+      role: 'user',
+      content: 'Ouvre la source 2.',
+      status: 'complete',
+    });
+    const next = t.db.messages.append({
+      conversationId: t.conversation.id,
+      role: 'assistant',
+      content: '',
+      status: 'interrupted',
+    });
+    await streamAssistantReply({
+      ...t.context,
+      controller: lock(t.activeReplies, t.conversation.id),
+      stream: fakeStream().stream,
+      userMessageId: question.id,
+      assistantMessageId: next.id,
+    });
+
+    const history = calls[1]?.messages ?? [];
+    expect(history.map(({ role }) => role)).toEqual(['user', 'assistant', 'user']);
+    const previous = history[1]?.content ?? '';
+    expect(previous.startsWith('Doux [1], venteux [2].')).toBe(true);
+    // Source 2 as the owner sees it is page 1, under number 2 in the history too.
+    expect(previous).toContain(`{"number":2,"url":"${page(1).url}"`);
+    expect(previous).toContain(`{"number":1,"url":"${page(3).url}"`);
+    expect(previous).not.toContain(page(2).url);
   });
 });
 

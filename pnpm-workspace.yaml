@@ -26,5 +26,8 @@ catalog:
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
   '@types/node': ^24.10.0
+  # Exactement la version de react-native-marked : la renumérotation des sources (@murphy/shared)
+  # découpe le Markdown comme le rendu de l'appli.
+  marked: 18.1.3
 overrides:
   '@esbuild-kit/core-utils>esbuild': ^0.25.12

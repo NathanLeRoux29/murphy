@@ -388,6 +388,16 @@ describe('réponses du serveur', () => {
     await expect(client.listMessages(ID)).resolves.toEqual([withActivity, message]);
   });
 
+  it('lit un message avec les sources qu’il cite', async () => {
+    const withSources = {
+      ...message,
+      sources: [{ number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' }],
+    };
+    const { client } = setup(() => json({ messages: [withSources, message] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withSources, message]);
+  });
+
   it('donne invalid-response pour une 404 sans l’enveloppe', async () => {
     const { client } = setup(
       () => new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } }),

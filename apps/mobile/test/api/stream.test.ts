@@ -1,4 +1,4 @@
-import { encodeStreamEvent, type StreamEvent } from '@murphy/shared';
+import { encodeStreamEvent, type Source, type StreamEvent } from '@murphy/shared';
 import type { fetch as expoFetch } from 'expo/fetch';
 
 import type { Settings } from '../../src/api/client';
@@ -53,6 +53,7 @@ type Recorded =
   | ['tool-result', { toolCallId: string; label: string }]
   | ['action-proposed', { actionId: string; title: string; detail: string }]
   | ['action-decided', { actionId: string; approved: boolean }]
+  | ['sources', Source[]]
   | ['failure', ApiFailure]
   | ['end', StreamEndReason];
 
@@ -434,6 +435,52 @@ describe('découpage du flux', () => {
     await expectEnd(rec, harness, [
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['delta', 'Salut.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('ignore les sources quand le consommateur ne connaît pas leur gestionnaire', async () => {
+    const sources: StreamEvent = {
+      type: 'sources',
+      sources: [{ number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' }],
+    };
+    const text = sse(start, sources, delta('Doux [1].'), done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Doux [1].'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet la liste complète des sources au gestionnaire fourni', async () => {
+    const first = {
+      number: 1,
+      url: 'https://meteo.test/',
+      title: 'Prévisions',
+      site: 'meteo.test',
+    };
+    const second = { number: 2, url: 'https://café.test/', title: 'Le temps', site: 'café.test' };
+    const text = sse(
+      start,
+      { type: 'sources', sources: [first] },
+      { type: 'sources', sources: [first, second] },
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onSources = (list) => {
+      rec.events.push(['sources', list]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['sources', [first]],
+      ['sources', [first, second]],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);

@@ -3,9 +3,125 @@ import { ZodError } from 'zod';
 import {
   decodeStreamEvent,
   encodeStreamEvent,
+  MAX_SOURCE_SITE_LENGTH,
+  MAX_SOURCE_URL_LENGTH,
+  MAX_SOURCES,
+  sourceListSchema,
+  sourceSchema,
   splitSseBlocks,
   type StreamEvent,
 } from './streamEvents';
+
+describe('sourceSchema', () => {
+  const source = {
+    number: 1,
+    url: 'https://exemple.test/a',
+    title: 'Page A',
+    site: 'exemple.test',
+  };
+
+  it('accepts a numbered http or https page, its site in Unicode', () => {
+    expect(sourceSchema.parse(source)).toEqual(source);
+    const unicode = { ...source, url: 'http://xn--caf-dma.test/', site: 'café.test' };
+    expect(sourceSchema.parse(unicode)).toEqual(unicode);
+  });
+
+  it('numbers from 1 to MAX_SOURCES, in whole numbers', () => {
+    expect(MAX_SOURCES).toBe(30);
+    expect(sourceSchema.parse({ ...source, number: 30 })).toMatchObject({ number: 30 });
+    for (const number of [0, 31, 1.5, -1]) {
+      expect(() => sourceSchema.parse({ ...source, number })).toThrow(ZodError);
+    }
+  });
+
+  it('refuses any address but an absolute http or https one', () => {
+    for (const url of [
+      'javascript:alert(1)',
+      'ftp://exemple.test/a',
+      'file:///etc/passwd',
+      'data:text/html,a',
+      '/a',
+      'pas une adresse',
+    ]) {
+      expect(() => sourceSchema.parse({ ...source, url })).toThrow(ZodError);
+    }
+  });
+
+  it('refuses an address with credentials', () => {
+    for (const url of [
+      'https://u:p@exemple.test/',
+      'https://u@exemple.test/',
+      'http://:p@x.test/',
+    ]) {
+      expect(() => sourceSchema.parse({ ...source, url })).toThrow(ZodError);
+    }
+    const at = { ...source, url: 'https://exemple.test/a@b?c=d@e#f@g' };
+    expect(sourceSchema.parse(at)).toEqual(at);
+  });
+
+  it.each([
+    ['a null character', '\u0000'],
+    ['a control character', '\u0007'],
+    ['a bidi override', '\u202E'],
+    ['a zero-width space', '\u200B'],
+    ['a private-use character', '\uE000'],
+    ['an unassigned code point', '\u0378'],
+    ['a lone surrogate', '\uD800'],
+  ])('refuses %s in the title or the site', (_name, hidden) => {
+    expect(() => sourceSchema.parse({ ...source, title: `Page${hidden}A` })).toThrow(ZodError);
+    expect(() => sourceSchema.parse({ ...source, site: `exemple${hidden}.test` })).toThrow(
+      ZodError,
+    );
+  });
+
+  it('keeps the zero-width joiners that Persian, Indic scripts and emoji need, like the page reader', () => {
+    const persian = '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645';
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    const joined = { ...source, title: `${persian} ${family}`, site: `a\u200Cb\u200Dc.test` };
+    expect(sourceSchema.parse(joined)).toEqual(joined);
+  });
+
+  it('bounds the address to MAX_SOURCE_URL_LENGTH characters', () => {
+    expect(MAX_SOURCE_URL_LENGTH).toBe(2048);
+    const base = 'https://exemple.test/';
+    const longest = base + 'a'.repeat(MAX_SOURCE_URL_LENGTH - base.length);
+    expect(sourceSchema.parse({ ...source, url: longest })).toMatchObject({ url: longest });
+    expect(() => sourceSchema.parse({ ...source, url: `${longest}a` })).toThrow(ZodError);
+  });
+
+  it('bounds the title like the other display texts', () => {
+    expect(sourceSchema.parse({ ...source, title: '  Titre  ' })).toMatchObject({ title: 'Titre' });
+    expect(() => sourceSchema.parse({ ...source, title: ' ' })).toThrow(ZodError);
+    expect(() => sourceSchema.parse({ ...source, title: 'a'.repeat(201) })).toThrow(ZodError);
+  });
+
+  it('bounds the site to the length of a host name', () => {
+    expect(MAX_SOURCE_SITE_LENGTH).toBe(253);
+    const longest = 'a'.repeat(MAX_SOURCE_SITE_LENGTH);
+    expect(sourceSchema.parse({ ...source, site: longest })).toMatchObject({ site: longest });
+    expect(() => sourceSchema.parse({ ...source, site: `${longest}a` })).toThrow(ZodError);
+    expect(() => sourceSchema.parse({ ...source, site: '' })).toThrow(ZodError);
+  });
+});
+
+describe('sourceListSchema', () => {
+  const page = (number: number) => ({
+    number,
+    url: `https://exemple.test/${String(number)}`,
+    title: `Page ${String(number)}`,
+    site: 'exemple.test',
+  });
+
+  it('holds MAX_SOURCES sources at most', () => {
+    const full = Array.from({ length: MAX_SOURCES }, (_, index) => page(index + 1));
+    expect(sourceListSchema.parse(full)).toHaveLength(MAX_SOURCES);
+    expect(() => sourceListSchema.parse([...full, page(1)])).toThrow(ZodError);
+  });
+
+  it('refuses two sources under one number', () => {
+    expect(() => sourceListSchema.parse([page(1), page(1)])).toThrow(ZodError);
+  });
+});
 
 const MESSAGE_ID = '0b7e4c1e-6f1a-4c55-9a43-2f0f2d7f8a10';
 const USER_MESSAGE_ID = '00000000-0000-4000-8000-000000000001';
@@ -55,6 +171,13 @@ describe('decodeStreamEvent', () => {
       detail: 'Mardi 10 h 00.',
     },
     { type: 'action-decided', actionId: ACTION_ID, approved: false },
+    {
+      type: 'sources',
+      sources: [
+        { number: 1, url: 'https://exemple.test/a', title: 'Page A', site: 'exemple.test' },
+        { number: 2, url: 'http://café.test/b?q=1', title: 'Page B', site: 'café.test' },
+      ],
+    },
   ];
 
   it.each(events)('round-trips %o', (event) => {

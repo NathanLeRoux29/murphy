@@ -1,23 +1,10 @@
-/** The most sources one reply numbers: 3 searches of 8 results, and 6 pages read. */
-export const MAX_SOURCES = 30;
+import { MAX_SOURCES, sourceSchema, type Source } from '@murphy/shared';
 
 /** The most web searches one reply makes. */
 export const MAX_SEARCHES_PER_REPLY = 3;
 
 /** The most pages one reply reads, those `web_search` reads and those `read_page` reads alike. */
 export const MAX_PAGE_READS_PER_REPLY = 6;
-
-/** A page seen during the reply: what the owner's app shows of it, never its text. */
-export interface Source {
-  /** 1, 2, 3… in the order the pages were first seen, stable for the whole reply. */
-  number: number;
-  /** An absolute http or https address, as first seen. */
-  url: string;
-  /** Plain text, already cleaned and bounded by whoever found the page. */
-  title: string;
-  /** The readable site (`readableSite`). */
-  site: string;
-}
 
 /**
  * How two addresses are compared: the form the URL parser gives (host lowercased, default port
@@ -42,7 +29,7 @@ export class ReplySources {
   readonly #searchResults = new Set<string>();
   /** Keys of the pages read in full: their text is already in the reply. */
   readonly #pagesRead = new Set<string>();
-  /** Keys of the pages read, then discarded (redirected to another site): not worth a new read. */
+  /** Keys of the pages read, then discarded (redirected, or not showable): not worth a new read. */
   readonly #pagesDiscarded = new Set<string>();
   /** Keys of the pages being read: a second read of one would pay for the same text twice. */
   readonly #pagesReading = new Set<string>();
@@ -71,6 +58,10 @@ export class ReplySources {
     return key === null ? undefined : this.#number(key, source);
   }
 
+  /**
+   * Numbers a source the shared schema accepts, as it parses it (`sourceSchema`): the list is
+   * streamed to the app as is, so an entry it would refuse gets no number.
+   */
   #number(key: string, source: Omit<Source, 'number'>): number | undefined {
     const known = this.#sources.get(key);
     if (known !== undefined) return known.number;
@@ -78,7 +69,14 @@ export class ReplySources {
     const keptForOthers = this.#placesKept.size - (this.#placesKept.has(key) ? 1 : 0);
     if (this.#sources.size + keptForOthers >= MAX_SOURCES) return undefined;
     const number = this.#sources.size + 1;
-    this.#sources.set(key, { number, url: source.url, title: source.title, site: source.site });
+    const parsed = sourceSchema.safeParse({
+      number,
+      url: source.url,
+      title: source.title,
+      site: source.site,
+    });
+    if (!parsed.success) return undefined;
+    this.#sources.set(key, parsed.data);
     this.#placesKept.delete(key);
     return number;
   }
@@ -136,7 +134,10 @@ export class ReplySources {
     return key !== null && this.#pagesRead.has(key);
   }
 
-  /** The page was read, but its text was not kept (it ended up on another site): never read again. */
+  /**
+   * The page was read, but its text was not kept (it ended up on another site, or the app could
+   * not show it among the sources): never read again.
+   */
   markPageDiscarded(url: string): void {
     const key = sourceKey(url);
     if (key !== null) this.#pagesDiscarded.add(key);

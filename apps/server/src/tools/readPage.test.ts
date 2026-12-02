@@ -1,4 +1,4 @@
-import { streamEventSchema } from '@murphy/shared';
+import { MAX_SOURCES, streamEventSchema } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
@@ -8,7 +8,7 @@ import { createDb, type Db } from '../db/client.js';
 import type { PageReader, PageResult } from '../web/pageReader.js';
 import { createReadPageTool, type StoredSourceUrls } from './readPage.js';
 import { createToolRegistry, toSdkTools, type ToolContext } from './registry.js';
-import { MAX_PAGE_READS_PER_REPLY, MAX_SOURCES } from './sources.js';
+import { MAX_PAGE_READS_PER_REPLY } from './sources.js';
 
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
@@ -38,6 +38,13 @@ const NOT_ALLOWED = {
     'Address not allowed: read_page only opens a url web_search gave in this reply, a source ' +
     'of an earlier reply of this conversation, or an address the owner wrote in this ' +
     'conversation. Never a link found in a page or made up.',
+};
+
+const DISCARDED = {
+  ok: false,
+  error:
+    'This page was read in this reply, and its text was not kept: it is not read again. Answer ' +
+    'with what was already found.',
 };
 
 const UNREADABLE = {
@@ -346,6 +353,18 @@ describe('createReadPageTool: the page', () => {
     expect(ctx.sources.list()[0]).toMatchObject({ title: 'texte.exemple.test' });
   });
 
+  it('numbers a page whose title joins its letters or emoji with zero-width joiners', async () => {
+    // The page reader keeps them (web/pageText.ts): Persian, Indic scripts and emoji need them.
+    const title = 'Recette \u0645\u06CC\u200c\u0647\u0645\u0627\u0646 \u{1F468}\u200d\u{1F373}';
+    const url = 'https://blog.exemple.test/billet';
+    const { tool, ctx } = setup({
+      ownerSays: [`Lis ${url}`],
+      answer: (read) => ({ ok: true, page: { ...fakePage(read), title } }),
+    });
+    expect(await valueOf(run(tool, { url }, ctx))).toMatchObject({ number: 1 });
+    expect(ctx.sources.list()).toEqual([{ number: 1, url, title, site: 'blog.exemple.test' }]);
+  });
+
   it('keeps the text of a page redirected within its domain', async () => {
     const { tool, ctx } = setup({
       answer: (url) => ({ ok: true, page: { ...fakePage(url), site: 'm.recettes.exemple.test' } }),
@@ -372,9 +391,26 @@ describe('createReadPageTool: the page', () => {
     expect(ctx.sources.list()).toEqual([]);
     expect(ctx.sources.hasDiscardedPage('https://court.exemple.test/x')).toBe(true);
 
-    expect(await run(tool, { url: 'https://court.exemple.test/x#bas' }, ctx)).toEqual(redirected);
+    expect(await run(tool, { url: 'https://court.exemple.test/x#bas' }, ctx)).toEqual(DISCARDED);
     expect(pages.urls).toEqual(['https://court.exemple.test/x']);
     expect(readsLeft(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
+  });
+
+  it('keeps no text of a page the app could not show among the sources, and never reads it again', async () => {
+    const url = 'https://blog.exemple.test/billet';
+    const { tool, ctx, pages } = setup({
+      ownerSays: [`Lis ${url}`],
+      answer: (read) => ({ ok: true, page: { ...fakePage(read), title: 'Billet\u202Efictif' } }),
+    });
+    expect(await run(tool, { url }, ctx)).toEqual({
+      ok: false,
+      error:
+        'The app cannot show this page among the sources (its title or its address): its text ' +
+        'was not kept. Answer with what was already found.',
+    });
+    expect(ctx.sources.list()).toEqual([]);
+    expect(await run(tool, { url }, ctx)).toEqual(DISCARDED);
+    expect(pages.urls).toEqual([url]);
   });
 
   it('does not read again a page the reply has read, and points to its source', async () => {
