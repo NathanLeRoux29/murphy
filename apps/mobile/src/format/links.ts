@@ -1,6 +1,6 @@
 import { Alert, Linking } from 'react-native';
 
-import { isPublicWebAddress } from './addresses';
+import { isPublicWebAddress, webHref } from './addresses';
 
 /**
  * A web address (`http://…`, `https://…`) or an e-mail address (`mailto:…`): the only links of
@@ -33,29 +33,48 @@ function open(url: string): void {
 }
 
 /**
- * Opens a link of a reply or a source, the one way the app opens an address: only what
- * `openableUrl` accepts. A web address that is not public (the phone, the home network) opens
- * only once the owner confirms: a source Murphy did not read never went through the server's
- * check, and a link in a reply was written by a model.
+ * Opens a web address (`http`, `https`) as the URL parser writes it, the very value checked. One
+ * that is not public (the phone, the home network) opens only once the owner confirms: a source
+ * Murphy did not read never went through the server's check, and a link in a reply was written by
+ * a model.
  */
-export function openLink(href: string): void {
+function openWeb(href: string): void {
   const url = openableUrl(href);
-  if (url === null) return;
-  if (url.startsWith('mailto:') || isPublicWebAddress(url)) {
-    open(url);
+  const checked = url === null ? null : webHref(url);
+  if (checked === null) return;
+  if (isPublicWebAddress(checked)) {
+    open(checked);
     return;
   }
   Alert.alert(
     'Adresse locale',
-    `Ce lien mène à ${shownAddress(url)}, une adresse de l’appareil ou du réseau local, pas un site public.`,
+    `Ce lien mène à ${shownAddress(checked)}, une adresse de l’appareil ou du réseau local, pas un site public.`,
     [
       { text: 'Annuler', style: 'cancel' },
       {
         text: 'Ouvrir quand même',
         onPress: () => {
-          open(url);
+          open(checked);
         },
       },
     ],
   );
+}
+
+/** Opens a source: a web page only (`http`, `https`), never an e-mail address or anything else. */
+export function openWebLink(href: string): void {
+  openWeb(href);
+}
+
+/**
+ * Opens a link of a reply: an e-mail address (`mailto:`), or a web address as `openWebLink`
+ * opens it. Nothing else that `openableUrl` refuses.
+ */
+export function openLink(href: string): void {
+  const url = openableUrl(href);
+  if (url?.startsWith('mailto:') === true) {
+    open(url);
+    return;
+  }
+  openWeb(href);
 }

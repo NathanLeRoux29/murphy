@@ -32,16 +32,29 @@ const LOCAL_SUFFIXES = [
   'localdomain',
 ];
 
-/** The host of a web address (`http`, `https`) as the URL parser reads it, `null` otherwise. */
-function webHostOf(url: string): string | null {
+/** A web address (`http`, `https`) read by the URL parser, invisible characters dropped. */
+function parseWebUrl(url: string): URL | null {
   let parsed: URL;
   try {
     parsed = new URL(url.replace(INVISIBLE, ''));
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-  return parsed.hostname.replace(TRAILING_DOTS, '');
+  return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
+}
+
+/**
+ * A web address (`http`, `https`) as the URL parser writes it, `null` otherwise: the value to
+ * check and to open, so that the browser never reads another host than the one checked
+ * (`https://exemple.fr\@127.0.0.1/` becomes `https://exemple.fr/@127.0.0.1/`).
+ */
+export function webHref(url: string): string | null {
+  return parseWebUrl(url)?.href ?? null;
+}
+
+/** The host of a web address (`http`, `https`) as the URL parser reads it, `null` otherwise. */
+function webHostOf(url: string): string | null {
+  return parseWebUrl(url)?.hostname.replace(TRAILING_DOTS, '') ?? null;
 }
 
 /**

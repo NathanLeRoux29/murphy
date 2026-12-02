@@ -93,6 +93,34 @@ const NEUTRAL = /^[0-9.-]$/;
 const MARK = /^\p{M}$/u;
 /** A letter or a digit: anything else outside ASCII (a symbol, a fraction slash…) misleads. */
 const LETTER_OR_DIGIT = /^[\p{L}\p{N}]$/u;
+/** A Latin letter outside ASCII that reads as what it is: an ASCII letter with accents. */
+const ACCENTED_ASCII = /^[a-z]\p{M}+$/u;
+/**
+ * The Latin letters of European languages that are no ASCII letter with accents: sharp s, ae,
+ * o with a stroke, oe, eth, thorn, l with a stroke, d with a stroke, h with a stroke, eng. Lower
+ * case only: the URL parser writes host names in lower case.
+ */
+const EUROPEAN_LETTERS = new Set([
+  '\u00df',
+  '\u00e6',
+  '\u00f8',
+  '\u0153',
+  '\u00f0',
+  '\u00fe',
+  '\u0142',
+  '\u0111',
+  '\u0127',
+  '\u014b',
+]);
+
+/**
+ * Whether a Latin character outside ASCII may stand in a name: an ASCII letter with accents
+ * (its canonical decomposition, as `é`, `ç`, `ñ`), or a letter of a European language. Any
+ * other Latin letter may imitate an ASCII one without leaving Latin (a script g, a dotless i).
+ */
+function isPlainLatin(char: string): boolean {
+  return EUROPEAN_LETTERS.has(char) || ACCENTED_ASCII.test(char.normalize('NFD'));
+}
 
 /** The scripts of one character, writings included; empty for a script the server does not know. */
 function scriptsOf(char: string): Set<string> {
@@ -113,8 +141,10 @@ function intersect(sets: readonly Set<string>[]): Set<string> {
 /**
  * Whether a host name in Unicode reads in one script, or in Latin with one writing of East Asia:
  * the « highly restrictive » profile of UTS #39, which Chrome follows. The whole name is read,
- * its labels together: a Cyrillic name under `.com` mixes Cyrillic and Latin too. A character that is neither a
- * letter nor a digit, or a script the server does not know, makes it mixed, to be safe.
+ * its labels together: a Cyrillic name under `.com` mixes Cyrillic and Latin too. To be safe, the
+ * name counts as mixed with a character that is neither a letter nor a digit, a script the server
+ * does not know, or a Latin letter that is neither an ASCII letter with accents nor a letter of a
+ * European language.
  */
 function isSingleWriting(name: string): boolean {
   const letters: Set<string>[] = [];
@@ -123,6 +153,7 @@ function isSingleWriting(name: string): boolean {
     if (!ASCII.test(char) && !LETTER_OR_DIGIT.test(char)) return false;
     const scripts = scriptsOf(char);
     if (scripts.size === 0) return false;
+    if (scripts.has('Latn') && !ASCII.test(char) && !isPlainLatin(char)) return false;
     letters.push(scripts);
   }
   if (intersect(letters).size > 0) return true;

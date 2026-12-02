@@ -2,7 +2,7 @@ import type { Source } from '@murphy/shared';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { openLink } from '../format/links';
+import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
 
@@ -112,7 +112,7 @@ export const CitedSources = memo(function CitedSources({
               accessibilityHint="Ouvre la source dans le navigateur"
               style={[styles.row, item.number === highlighted && styles.highlighted]}
               onPress={() => {
-                openLink(item.url);
+                openWebLink(item.url);
               }}
             >
               <Text style={styles.number}>{item.number}</Text>

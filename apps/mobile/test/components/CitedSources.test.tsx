@@ -136,14 +136,26 @@ describe('pastille des sources', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
-  it('n’ouvre jamais une adresse javascript:, même reçue du serveur', async () => {
-    await renderSources([{ ...recettes, url: 'javascript:alert(1)' }]);
+  it.each(['javascript:alert(1)', 'mailto:quelquun@exemple.fr'])(
+    'n’ouvre jamais une source %s, même reçue du serveur : une source est une page web',
+    async (url) => {
+      await renderSources([{ ...recettes, url }]);
+      await expand();
+
+      await fireEvent.press(screen.getByTestId('source-1'));
+
+      expect(openURL).not.toHaveBeenCalled();
+      expect(alert).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ouvre l’adresse telle qu’elle a été vérifiée', async () => {
+    await renderSources([{ ...recettes, url: 'https://exemple.fr\\@127.0.0.1/' }]);
     await expand();
 
     await fireEvent.press(screen.getByTestId('source-1'));
 
-    expect(openURL).not.toHaveBeenCalled();
-    expect(alert).not.toHaveBeenCalled();
+    expect(openURL).toHaveBeenCalledWith('https://exemple.fr/@127.0.0.1/');
   });
 
   it('prévient avant d’ouvrir une source qui n’est pas une adresse publique', async () => {

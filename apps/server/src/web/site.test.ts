@@ -94,6 +94,13 @@ describe('readableSite', () => {
       ['https://exemple.com\u2044faux.fr/', 'exemple.xn--comfaux-3d7c.fr'],
       // A script the server does not know (Cherokee, some of whose letters look Latin).
       ['https://\u13a0\u13c2\u13b3.example/', 'xn--58d2b3b.example'],
+      // Latin letters that are not an ASCII letter with accents: script g, alpha, dotless i,
+      // dental click, beta. They look like ASCII letters while staying in Latin.
+      ['https://\u0261oogle.com/', 'xn--oogle-qmc.com'],
+      ['https://\u0251pple.com/', 'xn--pple-p5b.com'],
+      ['https://\u0131.com/', 'xn--cfa.com'],
+      ['https://\u01c0.com/', 'xn--fja.com'],
+      ['https://\ua7b5.com/', 'xn--968a.com'],
     ])('%s gives %s', (url, site) => {
       expect(readableSite(url)).toBe(site);
     });
@@ -104,6 +111,10 @@ describe('readableSite', () => {
 
     it.each([
       ['https://caf\u00e9.fr/', 'caf\u00e9.fr'],
+      // An ASCII letter with accents, or a letter of a European language: sharp s, o with a stroke, l with a stroke.
+      ['https://stra\u00dfe.de/', 'stra\u00dfe.de'],
+      ['https://sm\u00f8rrebr\u00f8d.dk/', 'sm\u00f8rrebr\u00f8d.dk'],
+      ['https://\u0142\u00f3d\u017a.pl/', '\u0142\u00f3d\u017a.pl'],
       // Fully Cyrillic, top-level domain included.
       [
         'https://\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444/',

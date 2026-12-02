@@ -181,7 +181,16 @@ describe('message de Murphy', () => {
 
     expect(renderedTree()).not.toMatch(/l\.png|RCTImage/);
     await fireEvent.press(screen.getByText('[image : logo]'));
-    expect(openURL).toHaveBeenCalledWith('https://example.com');
+    expect(openURL).toHaveBeenCalledWith('https://example.com/');
+  });
+
+  it('ouvre un lien Markdown tel qu’il a été vérifié', async () => {
+    // « \\ » en Markdown donne une barre oblique inverse dans l'adresse du lien.
+    await renderReply('[Crêpes](https://exemple.fr\\\\@127.0.0.1/)');
+
+    await fireEvent.press(screen.getByText('Crêpes'));
+
+    expect(openURL).toHaveBeenCalledWith('https://exemple.fr/@127.0.0.1/');
   });
 
   it('une image dans un lien interdit ne l’ouvre pas', async () => {
