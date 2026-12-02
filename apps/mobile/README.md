@@ -70,7 +70,7 @@ Cette règle se retire de la même façon : `sudo ufw delete allow in on tailsca
 
    Si un serveur a été trouvé, « Scan QR Code » et le champ sont repliés sous « New development server ». L'appli charge le code, puis se recharge seule à chaque modification. Les fois suivantes, elle rejoint directement le dernier Metro utilisé, et ne revient à l'écran de connexion que s'il ne répond pas.
 
-5. **Régler et discuter.** Si les Réglages ne sont pas encore remplis, l'appli les ouvre ; sinon, elle ouvre la discussion, et l'adresse se vérifie dans Réglages (menu ☰) :
+5. **Régler et discuter.** Si les Réglages ne sont pas encore remplis, l'appli les ouvre ; sinon, elle ouvre la discussion, et l'adresse se vérifie dans Réglages (menu ☰). L'adresse peut déjà être proposée, si `apps/mobile/.env` existait à la compilation (voir [« Adresse proposée »](#réglages)) :
    - **Adresse du serveur** : l'adresse Tailscale du PC (`http://100.x.y.z:3000`), ou `http://<IP du PC sur le Wi-Fi>:3000` ;
    - **Code d'accès** : celui de `ACCESS_TOKEN` dans `apps/server/.env`.
 
@@ -123,7 +123,10 @@ L'écran Réglages (`src/app/settings.tsx`) demande l'adresse du serveur et le c
 - **Le code ne quitte pas l'appareil.** Sur Android, le greffon `expo-secure-store` exclut le stockage chiffré des sauvegardes (Auto Backup et transfert d'appareil). Sur iOS, les valeurs sont rangées dans le trousseau avec `WHEN_UNLOCKED_THIS_DEVICE_ONLY` : lisibles une fois le téléphone déverrouillé, jamais synchronisées par le trousseau iCloud ni restaurées sur un autre appareil. Le greffon est déclaré avec `faceIDPermission: false`, qui retire de l'Info.plist le texte de demande d'accès à Face ID : l'appli n'utilise pas la biométrie.
 - **Réseau.** Les appels passent par `src/api/fetch.ts`, qui importe explicitement `fetch` de `expo/fetch` : celui de React Native ignore `redirect: 'error'`, et l'installation globale d'`expo/fetch` peut être coupée par `EXPO_PUBLIC_USE_RN_FETCH`.
 - **Adresse.** Une URL `http` ou `https`, sans identifiants ni paramètres (`?`, `#`) ; les `/` finaux sont retirés. Exemple : `http://192.168.1.10:3000`.
-- **Adresse proposée.** Tant qu'aucune adresse n'est enregistrée, le champ propose celle de `EXPO_PUBLIC_DEFAULT_SERVER_URL`, dans `apps/mobile/.env` (copier `apps/mobile/.env.example` ; le fichier est ignoré par Git, l'adresse n'apparaît donc pas dans le dépôt). Elle reste modifiable et n'est enregistrée qu'avec « Enregistrer ». Une adresse déjà enregistrée n'est jamais remplacée, et une adresse que le champ refuserait n'est pas proposée (`src/settings/defaultServerUrl.ts`). Expo écrit la valeur dans l'appli à la compilation : elle se lit dans l'APK, donc jamais de code d'accès ni de secret dans ce fichier. Après l'avoir changée, recompiler l'APK, ou relancer Metro avec `pnpm start --clear` pour la version de développement.
+- **Adresse proposée.** Pour ne pas taper l'adresse au premier lancement : copier `apps/mobile/.env.example` en `apps/mobile/.env` (ignoré par Git : l'adresse n'apparaît pas dans le dépôt), y décommenter `EXPO_PUBLIC_DEFAULT_SERVER_URL` et mettre l'adresse du serveur, avant de compiler.
+  - Tant que les réglages ne sont pas complets (premier lancement, ou adresse et code pas tous deux valides), le champ la propose. Elle reste modifiable et n'est enregistrée qu'avec « Enregistrer ». Des réglages complets ne sont jamais remplacés.
+  - Une adresse que le champ refuserait n'est pas proposée (`src/settings/defaultServerUrl.ts`), mais elle est quand même écrite dans l'APK : Expo y écrit la valeur telle quelle à la compilation, et n'importe qui peut l'y lire. Jamais de code d'accès, d'identifiant ni de secret dans ce fichier.
+  - Après l'avoir changée, recompiler l'APK ; pour la version de développement, Metro relit le fichier : recharger l'appli suffit. Une variable du même nom exportée dans le shell l'emporte sur le fichier.
 - **Code d'accès.** Les règles sont celles du serveur, partagées par `@murphy/shared` (`accessTokenProblem`) : au moins 6 caractères ASCII imprimables, sans espace, ne commençant pas par `remplace-moi`. Une fois enregistré, le code n'est plus jamais affiché : l'écran montre « •••• enregistré » et un bouton « Modifier » qui ouvre un champ vide.
 - **Tester la connexion.** Appelle `/health` avec les valeurs saisies, sans les enregistrer, et affiche « Murphy est en ligne · modèle … », « Code d'accès incorrect. », « Murphy fait dodo : impossible de joindre le serveur. » ou le message de validation. Le bouton affiche « Test en cours… » et reste désactivé pendant l'appel ; « Enregistrer » aussi pendant l'enregistrement.
 - **Modifier le code.** « Modifier » ouvre un champ vide ; « Annuler » revient au code enregistré, pour ne changer que l'adresse.
@@ -154,7 +157,7 @@ cd android
 JAVA_HOME=<dossier d'Android Studio>/jbr ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
-Le dossier `android/` est généré par `prebuild` et ignoré par Git.
+Le dossier `android/` est généré par `prebuild` et ignoré par Git. Si `apps/mobile/.env` existe, l'APK propose l'adresse qu'il contient au premier lancement (voir [« Adresse proposée »](#réglages)).
 
 L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'option `-PreactNativeArchitectures=arm64-v8a` limite la compilation aux processeurs réels des téléphones : avec `x86_64`, l'architecture des émulateurs, Android refuse l'installation (« application incompatible »). Sans cette option, l'APK emporte les quatre architectures et pèse plus lourd.
 
@@ -183,11 +186,11 @@ Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.y
 pnpm --filter @murphy/server e2e:serve   # dans un premier terminal
 cd apps/mobile
 pnpm exec expo prebuild --platform android --no-install
-(cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64)
+(cd android && EXPO_PUBLIC_DEFAULT_SERVER_URL= ./gradlew assembleRelease -PreactNativeArchitectures=x86_64)
 adb install -r android/app/build/outputs/apk/release/app-release.apk
 maestro test e2e
 ```
 
-Le build release est signé avec la clé de debug du modèle d'Expo : il ne sert qu'aux tests.
+Le build release est signé avec la clé de debug du modèle d'Expo : il ne sert qu'aux tests. `EXPO_PUBLIC_DEFAULT_SERVER_URL=` vide, dans le shell, l'emporte sur `apps/mobile/.env` : l'APK de test ne propose aucune adresse. Le parcours des Réglages efface aussi le champ avant de la saisir.
 
 **Dans le CI**, le workflow `.github/workflows/mobile-e2e.yml` fait la même chose sur un émulateur API 35 (`google_apis`, x86_64), pour les PR qui touchent `apps/mobile`, `apps/server` ou `packages/shared`. Il n'est pas obligatoire pour fusionner. Il mesure aussi le démarrage à froid (`adb shell am start -W`, trois essais après un arrêt forcé), à titre d'information, dans le résumé du job. En cas d'échec, les captures et les journaux de Maestro, et le journal du serveur, sont joints au job (artefact `maestro`).

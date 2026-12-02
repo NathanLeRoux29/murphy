@@ -124,7 +124,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL;
   listRead.mockRestore();
   // Le code d'accès n'est jamais journalisé.
   for (const spy of consoleSpies) {

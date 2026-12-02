@@ -10,7 +10,6 @@ export function defaultServerUrl(
   // Written out in full: Expo only replaces `process.env.EXPO_PUBLIC_…` read this way.
   raw: string | undefined = process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL,
 ): string {
-  if (raw === undefined) return '';
-  const result = validateServerUrl(raw);
+  const result = validateServerUrl(raw ?? '');
   return result.ok ? result.value : '';
 }

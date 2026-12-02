@@ -1,6 +1,6 @@
 /**
  * Variables of `apps/mobile/.env` (see `.env.example`). Expo writes every `EXPO_PUBLIC_…` value
- * into the app when it is built: none of them is secret.
+ * as is into the app when it is built, where anyone can read it: none of them may hold a secret.
  */
 declare namespace NodeJS {
   interface ProcessEnv {
