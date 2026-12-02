@@ -18,6 +18,8 @@ export const colors = Object.freeze({
   textSecondary: '#A1A1A1',
   /** Violet de la mascotte : la seule couleur vive. */
   accent: '#A78BFA',
+  /** Fond violet sombre : source mise en évidence, numéro d'une source dans le texte. */
+  accentDim: '#2A2140',
   danger: '#F87171',
   /** Texte de succès, posé sur `successBackground`. */
   success: '#86EFAC',
@@ -38,6 +40,16 @@ export const mascotColors = Object.freeze({
   cheek: '#F9A8D4',
   /** Le « z » du dodo, posé sur le fond de l'écran. */
   sleep: colors.textSecondary,
+} as const);
+
+/**
+ * Disques des initiales des sites, sous une réponse qui cite des sources (maquette C de l'étape 3,
+ * validée par le propriétaire) : la seule autre couleur vive que le violet, une par numéro de
+ * source, avec une lettre noire.
+ */
+export const sourceColors = Object.freeze({
+  discs: Object.freeze([colors.accent, '#86EFAC', '#FCD34D'] as const),
+  letter: '#000000',
 } as const);
 
 export const radii = Object.freeze({

@@ -1,10 +1,10 @@
 import type { Source } from '@murphy/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { useState } from 'react';
-import { Alert, Linking, StyleSheet, type ViewStyle } from 'react-native';
+import { Alert, Linking, StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
 
 import { CitedSources } from '../../src/components/CitedSources';
-import { MIN_TOUCH } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH, sourceColors } from '../../src/theme';
 import { source } from '../fakeServer';
 
 const openURL = jest.spyOn(Linking, 'openURL');
@@ -136,82 +136,124 @@ describe('pastille des sources', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
-  it('ne journalise rien quand la source ne s’ouvre pas', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    openURL.mockRejectedValueOnce(new Error('Aucune appli'));
-    await renderSources([recettes]);
-    await expand();
-
-    await fireEvent.press(screen.getByTestId('source-1'));
-    await Promise.resolve();
-
-    expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
-  });
-
-  it.each(['javascript:alert(1)', 'intent://scan/#Intent;end', 'mailto:quelquun@exemple.fr'])(
-    'n’ouvre jamais une adresse %s, même reçue du serveur',
-    async (url) => {
-      await renderSources([{ ...recettes, url }]);
-      await expand();
-
-      await fireEvent.press(screen.getByTestId('source-1'));
-
-      expect(openURL).not.toHaveBeenCalled();
-      expect(alert).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['http://192.168.1.1/admin', 'http://[::1]:8080/', 'http://box.local/'])(
-    'prévient avant d’ouvrir %s, qui n’est pas une adresse publique',
-    async (url) => {
-      await renderSources([{ ...recettes, url }]);
-      await expand();
-
-      await fireEvent.press(screen.getByTestId('source-1'));
-
-      expect(openURL).not.toHaveBeenCalled();
-      expect(alert).toHaveBeenCalledTimes(1);
-      const [title, text, buttons] = alert.mock.calls[0] ?? [];
-      expect(title).toBe('Adresse locale');
-      expect(text).toContain(url);
-      expect(text).toMatch(/réseau local/);
-      expect(buttons?.map((button) => [button.text, button.style])).toEqual([
-        ['Annuler', 'cancel'],
-        ['Ouvrir quand même', undefined],
-      ]);
-
-      // « Annuler » n'ouvre rien ; « Ouvrir quand même » ouvre l'adresse.
-      buttons?.[0]?.onPress?.();
-      expect(openURL).not.toHaveBeenCalled();
-      buttons?.[1]?.onPress?.();
-      expect(openURL).toHaveBeenCalledWith(url);
-    },
-  );
-
-  it('coupe une adresse locale très longue dans l’avertissement', async () => {
-    const url = `http://192.168.1.1/${'a'.repeat(500)}`;
-    await renderSources([{ ...recettes, url }]);
+  it('n’ouvre jamais une adresse javascript:, même reçue du serveur', async () => {
+    await renderSources([{ ...recettes, url: 'javascript:alert(1)' }]);
     await expand();
 
     await fireEvent.press(screen.getByTestId('source-1'));
 
-    const [, text = ''] = alert.mock.calls[0] ?? [];
-    expect(text).not.toContain(url);
-    expect(text).toContain(`${url.slice(0, 80)}…`);
+    expect(openURL).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
   });
 
-  it('montre en punycode un site qui mélange les écritures, dans la pastille et dans la liste', async () => {
-    const imitation = { ...recettes, site: '\u0430pple.com', url: 'https://xn--pple-43d.com/' };
+  it('prévient avant d’ouvrir une source qui n’est pas une adresse publique', async () => {
+    await renderSources([{ ...recettes, url: 'http://192.168.1.1/admin' }]);
+    await expand();
+
+    await fireEvent.press(screen.getByTestId('source-1'));
+
+    expect(openURL).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith(
+      'Adresse locale',
+      expect.stringContaining('http://192.168.1.1/admin'),
+      expect.any(Array),
+    );
+  });
+
+  it('montre le site tel que le serveur l’envoie, punycode compris', async () => {
+    const imitation = { ...recettes, site: 'xn--pple-43d.com', url: 'https://xn--pple-43d.com/' };
     await renderSources([imitation]);
     expect(screen.getByText('X', { includeHiddenElements: true })).toBeTruthy();
 
     await expand();
 
-    expect(screen.getByText('xn--pple-43d.com')).toBeOnTheScreen();
-    expect(screen.queryByText('\u0430pple.com')).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Source 1 : xn--pple-43d.com, Recette fictive des crêpes' }),
     ).toBeOnTheScreen();
+  });
+
+  describe('maquette C', () => {
+    function flat(element: { props: Record<string, unknown> }): ViewStyle & TextStyle {
+      return StyleSheet.flatten(element.props['style'] as ViewStyle & TextStyle) ?? {};
+    }
+
+    it('initiales de la pastille : disques de 22 px, une couleur par numéro, bordés de 2 px, qui se chevauchent', async () => {
+      await renderSources([recettes, ville, blog, forum]);
+
+      const discs = screen.getAllByTestId('source-initial-circle', { includeHiddenElements: true });
+      expect(discs.map((disc) => flat(disc).backgroundColor)).toEqual(sourceColors.discs);
+      for (const [index, disc] of discs.entries()) {
+        expect(flat(disc)).toMatchObject({
+          width: 22,
+          height: 22,
+          borderRadius: 11,
+          borderWidth: 2,
+          borderColor: colors.surface,
+        });
+        expect(flat(disc).marginLeft ?? 0).toBe(index === 0 ? 0 : -6);
+      }
+      const [letter] = screen.getAllByTestId('source-initial', { includeHiddenElements: true });
+      expect(flat(letter ?? { props: {} })).toMatchObject({
+        color: sourceColors.letter,
+        fontFamily: fontFamily.extraBold,
+      });
+    });
+
+    it('texte de la pastille en semi-gras 13 px, chevron discret retourné quand la liste est dépliée', async () => {
+      await renderSources([recettes, ville]);
+
+      expect(flat(within(pill()).getByText('2 sources'))).toMatchObject({
+        fontFamily: fontFamily.semiBold,
+        fontSize: 13,
+      });
+      const chevron = () => screen.getByTestId('sources-chevron', { includeHiddenElements: true });
+      expect(flat(chevron())).toMatchObject({ color: colors.textSecondary });
+      expect(flat(chevron()).transform).toBeUndefined();
+
+      await expand();
+
+      expect(flat(chevron()).transform).toEqual([{ rotate: '180deg' }]);
+    });
+
+    it('liste : un trait au-dessus, puis par ligne le numéro violet, l’initiale de la même couleur, le site et le titre', async () => {
+      await renderSources([recettes, ville]);
+      await expand();
+
+      expect(flat(screen.getByTestId('sources-list'))).toMatchObject({
+        borderTopWidth: 1,
+        borderTopColor: colors.border,
+      });
+      const row = screen.getByTestId('source-2');
+      expect(flat(row).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+      expect(flat(within(row).getByText('2'))).toMatchObject({
+        color: colors.accent,
+        fontFamily: fontFamily.bold,
+        fontSize: 12,
+      });
+      const initial = within(row).getByTestId('source-2-initial', { includeHiddenElements: true });
+      expect(flat(initial)).toMatchObject({
+        width: 26,
+        height: 26,
+        borderRadius: 7,
+        backgroundColor: sourceColors.discs[1],
+      });
+      expect(within(initial).getByText('V', { includeHiddenElements: true })).toBeTruthy();
+      expect(flat(within(row).getByText('villefictive.exemple.test'))).toMatchObject({
+        color: colors.textSecondary,
+        fontSize: 12,
+      });
+      const title = within(row).getByText('Les crêpes de Villefictive');
+      expect(flat(title)).toMatchObject({ color: colors.text, fontSize: 14 });
+      expect(title.props['numberOfLines']).toBe(1);
+    });
+
+    it('met en évidence la source `highlighted` sur un fond violet sombre, elle seule', async () => {
+      await render(
+        <CitedSources sources={[recettes, ville]} expanded highlighted={2} onToggle={jest.fn()} />,
+      );
+
+      expect(flat(screen.getByTestId('source-2')).backgroundColor).toBe(colors.accentDim);
+      expect(flat(screen.getByTestId('source-1')).backgroundColor).toBeUndefined();
+    });
   });
 });

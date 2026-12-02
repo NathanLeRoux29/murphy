@@ -28,6 +28,10 @@ describe('adresse publique d’une source', () => {
     'http://appli.localhost/',
     'http://box/',
     'http://box./',
+    // Tous les points de la fin sont retirés.
+    'http://localhost../',
+    'http://box.local.../',
+    'http://127.0.0.1../',
     'http://nas.local/',
     'http://imprimante.lan/',
     'http://routeur.home/',
@@ -65,6 +69,10 @@ describe('adresse publique d’une source', () => {
     'http://%31%32%37.0.0.1/',
     'http://\uff11\uff12\uff17\uff0e\uff10\uff0e\uff10\uff0e\uff11/',
     'http://exemple.fr@192.168.1.1/',
+    // Un caractère invisible (trait d'union conditionnel, espace sans chasse) est retiré.
+    'http://127.0.0.\u00ad1/',
+    'http://192.168.\u200b1.1/',
+    'http://local\u00adhost/',
     'http://192.168.1.1\\@exemple.fr/',
     // IPv6 locales, privées, réservées, ou une IPv4 cachée dedans.
     'http://[::1]/',

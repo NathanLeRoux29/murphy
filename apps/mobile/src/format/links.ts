@@ -1,3 +1,7 @@
+import { Alert, Linking } from 'react-native';
+
+import { isPublicWebAddress } from './addresses';
+
 /**
  * A web address (`http://…`, `https://…`) or an e-mail address (`mailto:…`): the only links of
  * a reply the app opens. Murphy's text comes from a model, so anything else (`javascript:`,
@@ -14,4 +18,44 @@ export function openableUrl(href: string): string | null {
   if (!OPENABLE.test(url)) return null;
   const colon = url.indexOf(':');
   return url.slice(0, colon).toLowerCase() + url.slice(colon);
+}
+
+/** How much of a local address the warning shows, in characters. */
+const SHOWN_ADDRESS_LENGTH = 80;
+
+function shownAddress(url: string): string {
+  return url.length > SHOWN_ADDRESS_LENGTH ? `${url.slice(0, SHOWN_ADDRESS_LENGTH)}…` : url;
+}
+
+function open(url: string): void {
+  // Nothing to report if no app opens it: the link simply does nothing.
+  Linking.openURL(url).catch(() => undefined);
+}
+
+/**
+ * Opens a link of a reply or a source, the one way the app opens an address: only what
+ * `openableUrl` accepts. A web address that is not public (the phone, the home network) opens
+ * only once the owner confirms: a source Murphy did not read never went through the server's
+ * check, and a link in a reply was written by a model.
+ */
+export function openLink(href: string): void {
+  const url = openableUrl(href);
+  if (url === null) return;
+  if (url.startsWith('mailto:') || isPublicWebAddress(url)) {
+    open(url);
+    return;
+  }
+  Alert.alert(
+    'Adresse locale',
+    `Ce lien mène à ${shownAddress(url)}, une adresse de l’appareil ou du réseau local, pas un site public.`,
+    [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Ouvrir quand même',
+        onPress: () => {
+          open(url);
+        },
+      },
+    ],
+  );
 }

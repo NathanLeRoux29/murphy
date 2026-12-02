@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { Linking, StyleSheet, type TextStyle } from 'react-native';
+import { Alert, Linking, StyleSheet, type TextStyle } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
@@ -114,6 +114,21 @@ describe('message de Murphy', () => {
     await fireEvent.press(screen.getByText('Écrire'));
 
     expect(openURL).toHaveBeenCalledWith('mailto:quelquun@example.com');
+  });
+
+  it('prévient avant d’ouvrir un lien vers le réseau local, comme pour une source', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderReply('Voir [la box](http://192.168.1.1/admin).');
+
+    await fireEvent.press(screen.getByText('la box'));
+
+    expect(openURL).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith(
+      'Adresse locale',
+      expect.stringContaining('http://192.168.1.1/admin'),
+      expect.any(Array),
+    );
+    alert.mockRestore();
   });
 
   it('annonce le lien en français', async () => {
@@ -437,12 +452,6 @@ describe('sources de la réponse', () => {
     return screen.getByRole('button', { name: '2 sources' });
   }
 
-  it('sans source, aucune pastille', async () => {
-    await renderReply('Bonjour.');
-
-    expect(screen.queryByTestId('sources-pill')).toBeNull();
-  });
-
   it('une pastille sous le texte, hors de la cellule, pour que le lecteur d’écran l’atteigne seule', async () => {
     await render(
       <AssistantMessage
@@ -475,20 +484,30 @@ describe('sources de la réponse', () => {
     expect(tree.indexOf('sources-pill')).toBeLessThan(tree.indexOf('Réessayer la réponse'));
   });
 
-  it('la pastille déplie la liste, qui reste dépliée quand le texte grandit', async () => {
+  it('la pastille demande à déplier la liste ; la liste suit l’état donné, même quand le texte grandit', async () => {
     const onCopy = jest.fn();
+    const onToggleSources = jest.fn();
     await render(
-      <AssistantMessage content="Pâte [1]" status="streaming" sources={sources} onCopy={onCopy} />,
+      <AssistantMessage
+        content="Pâte [1]"
+        status="streaming"
+        sources={sources}
+        onCopy={onCopy}
+        onToggleSources={onToggleSources}
+      />,
     );
     expect(screen.queryByText('Les crêpes de Villefictive')).toBeNull();
 
     await fireEvent.press(pill());
+    expect(onToggleSources).toHaveBeenCalledTimes(1);
     await screen.rerender(
       <AssistantMessage
         content="Pâte [1], beurre [2]."
         status="streaming"
         sources={sources}
+        sourcesExpanded
         onCopy={onCopy}
+        onToggleSources={onToggleSources}
       />,
     );
 

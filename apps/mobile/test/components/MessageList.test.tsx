@@ -127,7 +127,7 @@ describe('sources sous une réponse', () => {
     expect(screen.getByRole('button', { name: '1 source' })).toBeOnTheScreen();
   });
 
-  it('une liste dépliée ne passe pas à un autre message qui prend la même cellule', async () => {
+  it('une liste dépliée ne passe pas à un autre message qui reprend la même cellule, recyclée', async () => {
     showMessages(chat('u1', 'user', 'Question'), {
       ...chat('a1', 'assistant', 'Pâte [1].'),
       sources,
@@ -135,6 +135,7 @@ describe('sources sous une réponse', () => {
     await render(<MessageList onCopy={jest.fn()} />);
     await fireEvent.press(await screen.findByTestId('sources-pill'));
     expect(screen.getByText('Recette fictive des crêpes')).toBeOnTheScreen();
+    const cell = screen.getByTestId('assistant-message');
 
     await act(() => {
       showMessages(chat('u1', 'user', 'Question'), {
@@ -146,6 +147,8 @@ describe('sources sous une réponse', () => {
     expect(await screen.findByText('Autre [1].')).toBeOnTheScreen();
     expect(screen.getByTestId('sources-pill')).toBeOnTheScreen();
     expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();
+    // La cellule est recyclée, pas recréée.
+    expect(screen.getByTestId('assistant-message')).toBe(cell);
   });
 });
 

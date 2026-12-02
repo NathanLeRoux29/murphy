@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { Linking, Text, type TextStyle } from 'react-native';
+import { Text, type TextStyle } from 'react-native';
 import { Renderer, type MarkedStyles } from 'react-native-marked';
 
-import { openableUrl } from '../format/links';
+import { openableUrl, openLink } from '../format/links';
 import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
 
 const LINE_HEIGHT = 24;
@@ -72,14 +72,10 @@ const styles: MarkedStyles = {
   table: { borderColor: colors.borderStrong },
 };
 
-function openLink(url: string): void {
-  // Nothing to report if no app opens it: the link simply does nothing.
-  Linking.openURL(url).catch(() => undefined);
-}
-
 /**
  * The renderer of Murphy's replies. A reply is written by a model, so:
- * - only web and e-mail links open (`openableUrl`); any other link stays plain text;
+ * - only web and e-mail links open (`openableUrl`); any other link stays plain text; a link to
+ *   the phone or the home network asks first (`openLink`);
  * - images are never downloaded: their alternative text is shown instead.
  * Texts are not selectable, so that a long press copies the whole message.
  */

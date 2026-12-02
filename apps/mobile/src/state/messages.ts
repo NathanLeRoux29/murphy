@@ -426,13 +426,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           sources.length > 0 ? renumberCitations(received, sources) : { text: received, sources };
         // A retry: its first visible text replaces the old one, and the reply is streaming.
         const retrying = reply.status === 'retrying';
-        if (
-          !retrying &&
-          reply.content === cited.text &&
-          sameSources(reply.sources ?? [], cited.sources)
-        )
-          return;
-        const next = withSources(reply, cited.text, cited.sources);
+        const shownSources = reply.sources ?? [];
+        const unchangedSources = sameSources(shownSources, cited.sources);
+        if (!retrying && unchangedSources && reply.content === cited.text) return;
+        // The same list as shown keeps its array: the pill of the sources does not render again.
+        const next = withSources(
+          reply,
+          cited.text,
+          unchangedSources ? shownSources : cited.sources,
+        );
         set({
           messages: {
             ...get().messages,

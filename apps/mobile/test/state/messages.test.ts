@@ -2407,6 +2407,57 @@ describe('sources citées', () => {
     expect(harness.store.getState().messages[keyOfLast(harness.store)]).toBe(before);
   });
 
+  it('garde le même tableau de sources quand seul le texte change : la pastille ne se rend pas à nouveau', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, sourcesEvent(recettes), delta('Voir [1]'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+    const before = lastSources(harness);
+
+    await push(stream, delta(', encore.'));
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    expect(shown(harness.store).at(-1)?.[1]).toBe('Voir [1], encore.');
+    expect(lastSources(harness)).toBe(before);
+  });
+
+  it.each([
+    [
+      'une erreur du flux',
+      (stream: FakeStream) => {
+        stream.push({
+          type: 'error',
+          code: 'llm_error',
+          message: 'Murphy a rencontré un problème. Réessaie.',
+        });
+      },
+    ],
+    [
+      'un arrêt',
+      (_stream: FakeStream, harness: Harness) => {
+        harness.store.getState().stop();
+      },
+    ],
+  ] as const)(
+    '%s pendant l’intervalle : le texte final est renuméroté, avec ses sources',
+    async (_name, end) => {
+      const harness = setup();
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+      await push(stream, start, sourcesEvent(recettes, blog), delta('Voir [2]'));
+      // Un regroupement de 250 ms est en cours : rien n'est encore affiché.
+      expect(shown(harness.store).at(-1)?.[1]).toBe('');
+
+      end(stream, harness);
+      await tick();
+
+      expect(harness.store.getState().replying).toBe(false);
+      expect(shown(harness.store).at(-1)?.[1]).toBe('Voir [1]');
+      expect(lastSources(harness)).toEqual([{ ...blog, number: 1 }]);
+    },
+  );
+
   it('une reprise garde les anciennes sources jusqu’au premier texte, puis prend les nouvelles', async () => {
     const old = {
       ...message('assistant', 'Ancien [1].', 'interrupted'),

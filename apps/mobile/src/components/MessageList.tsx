@@ -1,4 +1,9 @@
-import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
+import {
+  FlashList,
+  useRecyclingState,
+  type FlashListRef,
+  type ListRenderItem,
+} from '@shopify/flash-list';
 import { memo, useCallback, useRef, useState } from 'react';
 import {
   Pressable,
@@ -37,6 +42,11 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
+  // Reset when the cell is recycled for another message: its list of sources starts closed.
+  const [sourcesExpanded, setSourcesExpanded] = useRecyclingState(false, [messageKey]);
+  const toggleSources = useCallback(() => {
+    setSourcesExpanded((expanded) => !expanded);
+  }, [setSourcesExpanded]);
   if (message === undefined) return null;
   return message.role === 'user' ? (
     <MessageBubble
@@ -46,11 +56,11 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
     />
   ) : (
     <AssistantMessage
-      // A recycled cell shows another message: the list of sources it had open closes.
-      key={messageKey}
       content={message.content}
       status={message.status}
       sources={message.sources}
+      sourcesExpanded={sourcesExpanded}
+      onToggleSources={toggleSources}
       onCopy={onCopy}
       onRetry={retryable ? retry : undefined}
     />
