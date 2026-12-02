@@ -2,6 +2,23 @@ import { isIP } from 'node:net';
 
 import ipaddr from 'ipaddr.js';
 
+export interface ResolvedAddress {
+  address: string;
+  /** 4 or 6. */
+  family: number;
+}
+
+/**
+ * What a host is: a public address, checked as is; a name, whose addresses are checked once
+ * resolved; or refused outright (a local name, an address other than public).
+ */
+type HostClass =
+  | { kind: 'address'; address: ResolvedAddress }
+  | { kind: 'name'; name: string }
+  | { kind: 'refused' };
+
+const REFUSED: HostClass = { kind: 'refused' };
+
 /** Global unicast IPv6 (RFC 4291): anything outside, IPv4 inside IPv6 included, never passes. */
 const GLOBAL_UNICAST_V6 = ipaddr.parseCIDR('2000::/3');
 
@@ -30,9 +47,19 @@ export function isLocalName(name: string): boolean {
   return host === 'localhost' || host.endsWith('.localhost');
 }
 
-/** The host of a URL without the brackets of an IPv6 address. */
-export function bareHost(hostname: string): string {
-  return hostname.startsWith('[') ? hostname.slice(1, -1) : hostname;
+/**
+ * The one place that tells what a host is, for the URL check and the connector alike. An IPv6
+ * host may keep the brackets of a URL. Node never resolves an address: it is checked here, as is.
+ */
+export function classifyHost(hostname: string): HostClass {
+  const host = hostname.startsWith('[') ? hostname.slice(1, -1) : hostname;
+  const family = isIP(host);
+  if (family !== 0) {
+    return isPublicAddress(host)
+      ? { kind: 'address', address: { address: host, family } }
+      : REFUSED;
+  }
+  return isLocalName(host) ? REFUSED : { kind: 'name', name: host };
 }
 
 /**
@@ -47,7 +74,11 @@ export function checkUrl(input: string | URL): URL | null {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (url.username !== '' || url.password !== '') return null;
   if (!ALLOWED_PORTS.has(url.port)) return null;
-  const host = bareHost(url.hostname);
-  if (isIP(host) !== 0 ? !isPublicAddress(host) : isLocalName(host)) return null;
-  return url;
+  return classifyHost(url.hostname).kind === 'refused' ? null : url;
+}
+
+/** Where a redirect may lead: an address `checkUrl` accepts, never from https down to http. */
+export function checkRedirect(from: URL, to: URL): URL | null {
+  if (from.protocol === 'https:' && to.protocol !== 'https:') return null;
+  return checkUrl(to);
 }

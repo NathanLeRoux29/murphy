@@ -1,30 +1,34 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { type AddressInfo, isIP } from 'node:net';
 import { gzipSync } from 'node:zlib';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 
 import { manualTimers } from '../../test/timers.js';
-import { type Network, type ResolvedAddress, systemNetwork } from './network.js';
+import { withCredentials } from '../../test/urls.js';
+import type { ResolvedAddress } from './address.js';
+import { type Network, systemNetwork } from './network.js';
 import {
   createPageReader,
   MAX_PAGE_BYTES,
   MAX_REDIRECTS,
   PAGE_TIMEOUT_MS,
+  type Page,
+  type PageFailure,
   type PageReader,
   type PageResult,
 } from './pageReader.js';
 import { MAX_TEXT_LENGTH } from './pageText.js';
 
-const PUBLIC_A: ResolvedAddress = { address: '93.184.215.14', family: 4 };
-const PUBLIC_B: ResolvedAddress = { address: '93.184.216.34', family: 4 };
+const PUBLIC: ResolvedAddress = { address: '93.184.215.14', family: 4 };
+const OTHER_PUBLIC: ResolvedAddress = { address: '93.184.216.34', family: 4 };
 const PRIVATE: ResolvedAddress = { address: '192.168.1.10', family: 4 };
 
 /** What the fake resolver answers: only public addresses, except for the hosts that test it. */
 const HOSTS: Readonly<Record<string, readonly ResolvedAddress[]>> = {
-  'page.test': [PUBLIC_A],
-  'other.test': [PUBLIC_B],
-  'down.test': [PUBLIC_B],
-  'mixed.test': [PUBLIC_A, PRIVATE, PUBLIC_B],
+  'page.test': [PUBLIC],
+  'other.test': [OTHER_PUBLIC],
+  'down.test': [OTHER_PUBLIC],
+  'mixed.test': [PUBLIC, PRIVATE, OTHER_PUBLIC],
   'private.test': [PRIVATE],
 };
 
@@ -33,6 +37,11 @@ const ARTICLE = `<!doctype html><html><head><title>Le titre</title></head><body>
 <nav><a href="/">Accueil</a></nav><article><h1>Le titre</h1><p>${PARAGRAPH.repeat(8)}</p>
 <p>Fin de l’article.</p></article></body></html>`;
 
+/** A page Readability needs seconds, or minutes, to go through. */
+function nestedPage(depth: number): string {
+  return `<html><body>${'<div>'.repeat(depth)}<p>${PARAGRAPH.repeat(8)}</p>${'</div>'.repeat(depth)}</body></html>`;
+}
+
 type Route = (req: IncomingMessage, res: ServerResponse) => void;
 
 interface RecordedRequest {
@@ -40,76 +49,32 @@ interface RecordedRequest {
   path: string | undefined;
   method: string | undefined;
   headers: IncomingMessage['headers'];
+  /** The whole response was handed to the socket. */
+  served: boolean;
+  /** The client went away before the end of the response. */
   closed: boolean;
 }
 
+interface LocalNetwork extends Network {
+  resolve: Mock<Network['resolve']>;
+  open: Mock<Network['open']>;
+}
+
 let server: Server;
-let port: number;
 let routes: Map<string, Route>;
 let requests: RecordedRequest[];
-let network: Network & { resolve: ReturnType<typeof vi.fn>; open: ReturnType<typeof vi.fn> };
+let network: LocalNetwork;
 let reader: PageReader;
 
 const SIGNAL = new AbortController().signal;
 
-/** A URL with credentials, built so that none appears in the source (secretlint). */
-function withCredentials(url: string, username: string, password: string): string {
-  const parsed = new URL(url);
-  parsed.username = username;
-  parsed.password = password;
-  return parsed.href;
-}
-
-/** Every host is served by the one local server: routes are keyed by host and path. */
-function route(url: string, handler: Route): void {
-  const { host, pathname, search } = new URL(url);
-  routes.set(`${host}${pathname}${search}`, handler);
-}
-
-const html =
-  (body: string, contentType = 'text/html; charset=utf-8'): Route =>
-  (_req, res) => {
-    res.writeHead(200, { 'content-type': contentType }).end(body);
-  };
-
-const redirect =
-  (location: string, status = 302, headers: Record<string, string> = {}): Route =>
-  (_req, res) => {
-    res.writeHead(status, { location, ...headers }).end();
-  };
-
-/** Resolves once the server has received `count` requests. */
-async function requestsReceived(count: number): Promise<void> {
-  await vi.waitFor(() => {
-    expect(requests.length).toBeGreaterThanOrEqual(count);
-  });
-}
-
-beforeEach(async () => {
-  routes = new Map();
-  requests = [];
-  server = createServer((req, res) => {
-    const request: RecordedRequest = {
-      host: req.headers.host,
-      path: req.url,
-      method: req.method,
-      headers: req.headers,
-      closed: false,
-    };
-    requests.push(request);
-    res.on('close', () => {
-      request.closed = !res.writableFinished;
-    });
-    const handler = routes.get(`${req.headers.host ?? ''}${req.url ?? ''}`);
-    if (handler === undefined) res.writeHead(404).end();
-    else handler(req, res);
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  port = (server.address() as AddressInfo).port;
-  // The real resolution and connection, with two differences only: names resolve from HOSTS,
-  // and the socket goes to the local server instead of the checked public address.
-  network = {
-    resolve: vi.fn((hostname: string) => {
+/**
+ * The real resolution and connection, with two differences only: names resolve from HOSTS,
+ * and the socket goes to the local server on `port` instead of the checked public address.
+ */
+function localNetwork(port: number): LocalNetwork {
+  return {
+    resolve: vi.fn<Network['resolve']>((hostname) => {
       const addresses = HOSTS[hostname];
       return addresses === undefined
         ? Promise.reject(new Error('ENOTFOUND'))
@@ -127,6 +92,64 @@ beforeEach(async () => {
       );
     }),
   };
+}
+
+/** Every host is served by the one local server: routes are keyed by host and path. */
+function route(url: string, handler: Route): void {
+  const { host, pathname, search } = new URL(url);
+  routes.set(`${host}${pathname}${search}`, handler);
+}
+
+const serve =
+  (body: string | Uint8Array, contentType = 'text/html; charset=utf-8'): Route =>
+  (_req, res) => {
+    res.writeHead(200, { 'content-type': contentType }).end(body);
+  };
+
+const redirect =
+  (location: string, status = 302, headers: Record<string, string> = {}): Route =>
+  (_req, res) => {
+    res.writeHead(status, { location, ...headers }).end();
+  };
+
+/** A response that starts, then stops coming. */
+const stalled: Route = (_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.write('début');
+};
+
+/** Resolves once the server has received `count` requests. */
+async function requestsReceived(count: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(requests.length).toBeGreaterThanOrEqual(count);
+  });
+}
+
+beforeEach(async () => {
+  routes = new Map();
+  requests = [];
+  server = createServer((req, res) => {
+    const request: RecordedRequest = {
+      host: req.headers.host,
+      path: req.url,
+      method: req.method,
+      headers: req.headers,
+      served: false,
+      closed: false,
+    };
+    requests.push(request);
+    res.on('finish', () => {
+      request.served = true;
+    });
+    res.on('close', () => {
+      request.closed = !res.writableFinished;
+    });
+    const handler = routes.get(`${req.headers.host ?? ''}${req.url ?? ''}`);
+    if (handler === undefined) res.writeHead(404).end();
+    else handler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  network = localNetwork((server.address() as AddressInfo).port);
   reader = createPageReader({ network });
 });
 
@@ -139,7 +162,7 @@ afterEach(async () => {
   });
 });
 
-function failure(result: PageResult) {
+function failure(result: PageResult): PageFailure | 'ok' {
   return result.ok ? 'ok' : result.failure;
 }
 
@@ -153,7 +176,7 @@ describe('limits', () => {
 
 describe('readPage', () => {
   it('reads the article of a page: its title, its site and its text', async () => {
-    route('http://page.test/article?id=1', html(ARTICLE));
+    route('http://page.test/article?id=1', serve(ARTICLE));
     const result = await reader.readPage('http://page.test/article?id=1', SIGNAL);
     expect(result).toEqual({
       ok: true,
@@ -161,24 +184,35 @@ describe('readPage', () => {
         title: 'Le titre',
         site: 'page.test',
         text: expect.stringContaining('Fin de l’article.') as unknown,
+        truncated: false,
       },
     });
     expect(result.ok && result.page.text).not.toContain('Accueil');
   });
 
+  it('reads a page without <html> nor <body>, as a browser would', async () => {
+    route(
+      'http://page.test/',
+      serve(`<!doctype html><title>Court</title><p>${PARAGRAPH.repeat(8)}</p>`),
+    );
+    const result = await reader.readPage('http://page.test/', SIGNAL);
+    expect(result.ok && result.page.title).toBe('Court');
+    expect(result.ok && result.page.text).toBe(PARAGRAPH.repeat(8).trim());
+  });
+
   it('connects only to the address it checked, resolved once', async () => {
-    route('http://page.test/', html(ARTICLE));
+    route('http://page.test/', serve(ARTICLE));
     await reader.readPage('http://page.test/', SIGNAL);
     expect(network.resolve).toHaveBeenCalledTimes(1);
-    expect(network.resolve).toHaveBeenCalledWith('page.test');
+    expect(network.resolve.mock.calls[0]?.[0]).toBe('page.test');
     expect(network.open).toHaveBeenCalledTimes(1);
-    expect(network.open.mock.calls[0]?.[0]).toEqual([PUBLIC_A]);
+    expect(network.open.mock.calls[0]?.[0]).toEqual([PUBLIC]);
     // The name is kept for the Host header and TLS.
     expect(network.open.mock.calls[0]?.[1]).toMatchObject({ hostname: 'page.test' });
   });
 
   it('sends a bare GET: no cookie, no credentials', async () => {
-    route('http://page.test/', html(ARTICLE));
+    route('http://page.test/', serve(ARTICLE));
     await reader.readPage('http://page.test/', SIGNAL);
     const [request] = requests;
     expect(request?.method).toBe('GET');
@@ -190,7 +224,7 @@ describe('readPage', () => {
   });
 
   it.each([
-    ['an IPv4 address', 'http://93.184.215.14/', '93.184.215.14', PUBLIC_A],
+    ['an IPv4 address', 'http://93.184.215.14/', '93.184.215.14', PUBLIC],
     [
       'an IPv6 address',
       'http://[2606:4700:4700::1111]/',
@@ -198,7 +232,7 @@ describe('readPage', () => {
       { address: '2606:4700:4700::1111', family: 6 },
     ],
   ])('reads a page at %s, checked without resolving it', async (_case, url, host, address) => {
-    route(`http://${host}/`, html(ARTICLE));
+    route(`http://${host}/`, serve(ARTICLE));
     const result = await reader.readPage(url, SIGNAL);
     expect(result.ok && result.page.site).toBe(host);
     expect(network.resolve).not.toHaveBeenCalled();
@@ -208,26 +242,54 @@ describe('readPage', () => {
   it('reads plain text as is, without a title', async () => {
     route(
       'http://page.test/notes.txt',
-      html('  Première ligne\n\n\n\nSeconde ligne  ', 'text/plain'),
+      serve('  Première ligne\n\n\n\nSeconde ligne  ', 'text/plain'),
     );
-    expect(await reader.readPage('http://page.test/notes.txt', SIGNAL)).toEqual({
-      ok: true,
-      page: { title: '', site: 'page.test', text: 'Première ligne\n\nSeconde ligne' },
-    });
+    const page: Page = {
+      title: '',
+      site: 'page.test',
+      text: 'Première ligne\n\nSeconde ligne',
+      truncated: false,
+    };
+    expect(await reader.readPage('http://page.test/notes.txt', SIGNAL)).toEqual({ ok: true, page });
   });
 
   it('decodes the page in the charset it declares', async () => {
-    route('http://page.test/', (_req, res) => {
-      res
-        .writeHead(200, { 'content-type': 'text/plain; charset=windows-1252' })
-        .end(Buffer.from('café', 'latin1'));
-    });
+    route(
+      'http://page.test/',
+      serve(Buffer.from('café', 'latin1'), 'text/plain; charset=windows-1252'),
+    );
     const result = await reader.readPage('http://page.test/', SIGNAL);
     expect(result.ok && result.page.text).toBe('café');
   });
 
+  it('follows a byte order mark before the declared charset', async () => {
+    const body = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('café')]);
+    route('http://page.test/', serve(body, 'text/plain; charset=windows-1252'));
+    const result = await reader.readPage('http://page.test/', SIGNAL);
+    expect(result.ok && result.page.text).toBe('café');
+  });
+
+  it('reads a page whose meta tag says UTF-16 as UTF-8', async () => {
+    const page = ARTICLE.replace('<head>', '<head><meta charset="utf-16">').replace(
+      'Fin de',
+      'Café, fin de',
+    );
+    route('http://page.test/', serve(Buffer.from(page), 'text/html'));
+    const result = await reader.readPage('http://page.test/', SIGNAL);
+    expect(result.ok && result.page.text).toContain('Café, fin de');
+  });
+
+  it('reads a page without a declared charset as Windows-1252 when it is not UTF-8', async () => {
+    route(
+      'http://page.test/',
+      serve(Buffer.from(ARTICLE.replace('Fin de', 'Café, fin de'), 'latin1'), 'text/html'),
+    );
+    const result = await reader.readPage('http://page.test/', SIGNAL);
+    expect(result.ok && result.page.text).toContain('Café, fin de');
+  });
+
   it('accepts a content type in capitals', async () => {
-    route('http://page.test/', html(ARTICLE, 'Text/HTML; Charset=UTF-8'));
+    route('http://page.test/', serve(ARTICLE, 'Text/HTML; Charset=UTF-8'));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('ok');
   });
 
@@ -254,12 +316,12 @@ describe('readPage', () => {
     ['an empty page', ''],
     ['a page without text', '<html><body><img src="a.png"></body></html>'],
   ])('finds nothing to read in %s', async (_case, body) => {
-    route('http://page.test/', html(body));
+    route('http://page.test/', serve(body));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('unreadable');
   });
 
   it('finds nothing to read in blank plain text', async () => {
-    route('http://page.test/', html(' \n\t\n ', 'text/plain'));
+    route('http://page.test/', serve(' \n\t\n ', 'text/plain'));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('unreadable');
   });
 
@@ -269,15 +331,23 @@ describe('readPage', () => {
       '<img src="/pixel.png"><iframe src="/frame"></iframe><link rel="stylesheet" href="/style.css">' +
         '<script src="/script.js"></script><script>fetch("/inline")</script></article>',
     );
-    route('http://page.test/', html(page));
+    route('http://page.test/', serve(page));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('ok');
     expect(requests.map((request) => request.path)).toEqual(['/']);
   });
 
-  it('cuts the text', async () => {
-    route('http://page.test/', html('a'.repeat(MAX_TEXT_LENGTH * 2), 'text/plain'));
+  it.each([
+    ['plain text', 'a'.repeat(MAX_TEXT_LENGTH * 2), 'text/plain'],
+    [
+      'an article',
+      ARTICLE.replace('Fin de', `${'mot '.repeat(MAX_TEXT_LENGTH)}Fin de`),
+      'text/html',
+    ],
+  ])('cuts the text of %s, and says so', async (_case, body, contentType) => {
+    route('http://page.test/', serve(body, contentType));
     const result = await reader.readPage('http://page.test/', SIGNAL);
     expect(result.ok && result.page.text).toHaveLength(MAX_TEXT_LENGTH);
+    expect(result.ok && result.page.truncated).toBe(true);
   });
 });
 
@@ -306,24 +376,25 @@ describe('readPage: addresses', () => {
     expect(requests).toHaveLength(0);
   });
 
-  it('refuses a name that resolves to a private address among public ones', async () => {
-    route('http://mixed.test/', html(ARTICLE));
-    expect(failure(await reader.readPage('http://mixed.test/', SIGNAL))).toBe('refused');
-    expect(network.resolve).toHaveBeenCalledWith('mixed.test');
-    expect(network.open).not.toHaveBeenCalled();
-    expect(requests).toHaveLength(0);
-  });
+  it.each([
+    ['a private address among public ones', 'mixed.test'],
+    ['a private address', 'private.test'],
+  ])(
+    'fails on a name that resolves to %s as on a name that does not exist, without connecting',
+    async (_case, host) => {
+      route(`http://${host}/`, serve(ARTICLE));
+      expect(failure(await reader.readPage(`http://${host}/`, SIGNAL))).toBe('unreachable');
+      expect(network.resolve.mock.calls[0]?.[0]).toBe(host);
+      expect(network.open).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+    },
+  );
 
-  it('refuses a name that resolves to a private address', async () => {
-    expect(failure(await reader.readPage('http://private.test/', SIGNAL))).toBe('refused');
-    expect(network.open).not.toHaveBeenCalled();
-  });
-
-  it('fails without refusing when the name does not resolve', async () => {
+  it('fails when the name does not resolve', async () => {
     expect(failure(await reader.readPage('http://unknown.test/', SIGNAL))).toBe('unreachable');
   });
 
-  it('fails without refusing when the connection fails', async () => {
+  it('fails when the connection fails', async () => {
     expect(failure(await reader.readPage('http://down.test/', SIGNAL))).toBe('unreachable');
   });
 
@@ -340,7 +411,7 @@ describe('readPage: redirects', () => {
     route('http://page.test/one', redirect('/two', 301));
     route('http://page.test/two', redirect('http://other.test/three', 303));
     route('http://other.test/three', redirect('four', 307));
-    route('http://other.test/four', html(ARTICLE));
+    route('http://other.test/four', serve(ARTICLE));
     const result = await reader.readPage('http://page.test/one', SIGNAL);
     expect(result.ok && result.page.site).toBe('other.test');
     expect(
@@ -352,14 +423,11 @@ describe('readPage: redirects', () => {
       'GET other.test/four',
     ]);
     // Every connection resolves and checks its host anew.
-    expect(new Set(network.resolve.mock.calls.flat())).toEqual(
+    expect(new Set(network.resolve.mock.calls.map(([host]) => host))).toEqual(
       new Set(['page.test', 'other.test']),
     );
-    for (const [addresses, options] of network.open.mock.calls as [
-      unknown,
-      { hostname: string },
-    ][]) {
-      expect(addresses).toEqual(options.hostname === 'page.test' ? [PUBLIC_A] : [PUBLIC_B]);
+    for (const [addresses, options] of network.open.mock.calls) {
+      expect(addresses).toEqual(options.hostname === 'page.test' ? [PUBLIC] : [OTHER_PUBLIC]);
     }
   });
 
@@ -368,7 +436,7 @@ describe('readPage: redirects', () => {
     route('http://page.test/2', redirect('/3', 308));
     route('http://page.test/3', redirect('/4'));
     route('http://page.test/4', redirect('/5'));
-    route('http://page.test/5', html(ARTICLE));
+    route('http://page.test/5', serve(ARTICLE));
     expect(failure(await reader.readPage('http://page.test/1', SIGNAL))).toBe('too-many-redirects');
     expect(requests.map(({ path }) => path)).toEqual(['/1', '/2', '/3', '/4']);
   });
@@ -377,18 +445,26 @@ describe('readPage: redirects', () => {
     'http://127.0.0.1/admin',
     'http://[::1]/',
     'http://localhost:80/',
-    'http://private.test/',
-    'http://mixed.test/',
     'http://page.test:8080/',
     'file:///etc/passwd',
     'http://user@page.test/next',
   ])('refuses a redirect to %s', async (location) => {
     route('http://page.test/', redirect(location));
-    route('http://page.test/next', html(ARTICLE));
+    route('http://page.test/next', serve(ARTICLE));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('refused');
     expect(requests).toHaveLength(1);
     expect(network.open).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['http://private.test/', 'http://mixed.test/'])(
+    'does not connect when a redirect goes to %s',
+    async (location) => {
+      route('http://page.test/', redirect(location));
+      expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('unreachable');
+      expect(requests).toHaveLength(1);
+      expect(network.open).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('fails on a redirect without a location', async () => {
     route('http://page.test/', (_req, res) => {
@@ -404,7 +480,7 @@ describe('readPage: redirects', () => {
 
   it('never sends back a cookie it was given', async () => {
     route('http://page.test/', redirect('/next', 302, { 'set-cookie': 'session=secret; Path=/' }));
-    route('http://page.test/next', html(ARTICLE));
+    route('http://page.test/next', serve(ARTICLE));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('ok');
     expect(requests[1]?.headers).not.toHaveProperty('cookie');
   });
@@ -412,12 +488,12 @@ describe('readPage: redirects', () => {
 
 describe('readPage: size', () => {
   it(`reads a body of exactly ${String(MAX_PAGE_BYTES)} bytes`, async () => {
-    route('http://page.test/', html('a'.repeat(MAX_PAGE_BYTES), 'text/plain'));
+    route('http://page.test/', serve('a'.repeat(MAX_PAGE_BYTES), 'text/plain'));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('ok');
   });
 
   it('refuses a body one byte larger', async () => {
-    route('http://page.test/', html('a'.repeat(MAX_PAGE_BYTES + 1), 'text/plain'));
+    route('http://page.test/', serve('a'.repeat(MAX_PAGE_BYTES + 1), 'text/plain'));
     expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('too-large');
   });
 
@@ -462,7 +538,8 @@ describe('readPage: time', () => {
       settled = true;
     });
     timers.advance(PAGE_TIMEOUT_MS - 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The deadline is the only timer: as long as it waits, nothing ends the read.
+    expect(timers.pending()).toBe(1);
     expect(settled).toBe(false);
     timers.advance(1);
     expect(failure(await pending)).toBe('timeout');
@@ -473,25 +550,24 @@ describe('readPage: time', () => {
 
   it('gives up on a body that stops coming', async () => {
     const timers = manualTimers();
-    route('http://page.test/', (_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/plain' });
-      res.write('début');
-    });
+    route('http://page.test/', stalled);
     const pending = createPageReader({ network, timers }).readPage('http://page.test/', SIGNAL);
     await requestsReceived(1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     timers.advance(PAGE_TIMEOUT_MS);
     expect(failure(await pending)).toBe('timeout');
+    await vi.waitFor(() => {
+      expect(requests[0]?.closed).toBe(true);
+    });
   });
 
   it('leaves no timer behind', async () => {
     const timers = manualTimers();
-    route('http://page.test/', html(ARTICLE));
+    route('http://page.test/', serve(ARTICLE));
     await createPageReader({ network, timers }).readPage('http://page.test/', SIGNAL);
     expect(timers.pending()).toBe(0);
   });
 
-  it('stops when the caller aborts', async () => {
+  it('stops when the caller aborts while waiting for the answer', async () => {
     route('http://page.test/', () => {
       // Never answers.
     });
@@ -502,11 +578,67 @@ describe('readPage: time', () => {
     expect(failure(await pending)).toBe('aborted');
   });
 
+  it('stops when the caller aborts while reading the body', async () => {
+    route('http://page.test/', stalled);
+    const controller = new AbortController();
+    const pending = reader.readPage('http://page.test/', controller.signal);
+    await requestsReceived(1);
+    controller.abort();
+    expect(failure(await pending)).toBe('aborted');
+    await vi.waitFor(() => {
+      expect(requests[0]?.closed).toBe(true);
+    });
+  });
+
   it('does not start when the caller has already aborted', async () => {
-    route('http://page.test/', html(ARTICLE));
+    route('http://page.test/', serve(ARTICLE));
     expect(failure(await reader.readPage('http://page.test/', AbortSignal.abort()))).toBe(
       'aborted',
     );
     expect(requests).toHaveLength(0);
+  });
+});
+
+describe('readPage: pages that take long to go through', () => {
+  it.each([2000, 10_000])(
+    'ends a page of %i nested blocks by the deadline, the server running meanwhile',
+    async (depth) => {
+      const timers = manualTimers();
+      route('http://page.test/', serve(nestedPage(depth)));
+      const pending = createPageReader({ network, timers }).readPage('http://page.test/', SIGNAL);
+      await vi.waitFor(() => {
+        expect(requests[0]?.served).toBe(true);
+      });
+      // A real timer of the server keeps firing while the page is gone through: 20 ticks of
+      // 5 ms within the second `waitFor` allows, where a blocked event loop gives none.
+      let ticks = 0;
+      const interval = setInterval(() => {
+        ticks += 1;
+      }, 5);
+      try {
+        await vi.waitFor(() => {
+          expect(ticks).toBeGreaterThanOrEqual(20);
+        });
+      } finally {
+        clearInterval(interval);
+      }
+      const deadline = Date.now();
+      timers.advance(PAGE_TIMEOUT_MS);
+      expect(['timeout', 'unreadable']).toContain(failure(await pending));
+      expect(Date.now() - deadline).toBeLessThan(1000);
+    },
+  );
+
+  it('stops going through a page when the caller aborts', async () => {
+    route('http://page.test/', serve(nestedPage(2000)));
+    const controller = new AbortController();
+    const pending = reader.readPage('http://page.test/', controller.signal);
+    await vi.waitFor(() => {
+      expect(requests[0]?.served).toBe(true);
+    });
+    const start = Date.now();
+    controller.abort();
+    expect(failure(await pending)).toBe('aborted');
+    expect(Date.now() - start).toBeLessThan(1000);
   });
 });

@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkUrl, isLocalName, isPublicAddress } from './address.js';
-
-/** A URL with credentials, built so that none appears in the source (secretlint). */
-function withCredentials(url: string, username: string, password: string): string {
-  const parsed = new URL(url);
-  parsed.username = username;
-  parsed.password = password;
-  return parsed.href;
-}
+import { withCredentials } from '../../test/urls.js';
+import { checkRedirect, checkUrl, classifyHost, isLocalName, isPublicAddress } from './address.js';
 
 describe('isPublicAddress', () => {
   it.each([
@@ -114,6 +107,32 @@ describe('isLocalName', () => {
   );
 });
 
+describe('classifyHost', () => {
+  it.each(['example.com', 'example.com.', 'xn--caf-dma.example'])('sees %s as a name', (host) => {
+    expect(classifyHost(host)).toEqual({ kind: 'name', name: host });
+  });
+
+  it.each([
+    ['93.184.215.14', { address: '93.184.215.14', family: 4 }],
+    ['2606:4700:4700::1111', { address: '2606:4700:4700::1111', family: 6 }],
+    ['[2606:4700:4700::1111]', { address: '2606:4700:4700::1111', family: 6 }],
+  ])('sees %s as a public address', (host, address) => {
+    expect(classifyHost(host)).toEqual({ kind: 'address', address });
+  });
+
+  it.each([
+    '127.0.0.1',
+    '0.0.0.0',
+    '[::1]',
+    '::ffff:7f00:1',
+    '[::]',
+    'localhost',
+    'app.localhost.',
+  ])('refuses %s', (host) => {
+    expect(classifyHost(host)).toEqual({ kind: 'refused' });
+  });
+});
+
 describe('checkUrl', () => {
   it.each([
     'http://example.com/',
@@ -189,5 +208,30 @@ describe('checkUrl', () => {
     'http://murphy.localhost/',
   ])('refuses %s: a local host', (url) => {
     expect(checkUrl(url)).toBeNull();
+  });
+});
+
+describe('checkRedirect', () => {
+  it.each([
+    ['http://example.com/a', 'http://example.com/b'],
+    ['http://example.com/a', 'https://example.com/b'],
+    ['https://example.com/a', 'https://other.example/b'],
+  ])('follows %s to %s', (from, to) => {
+    expect(checkRedirect(new URL(from), new URL(to))?.href).toBe(to);
+  });
+
+  it('refuses to go from https down to http', () => {
+    expect(
+      checkRedirect(new URL('https://example.com/'), new URL('http://example.com/')),
+    ).toBeNull();
+  });
+
+  it.each([
+    'http://127.0.0.1/',
+    'http://localhost/',
+    'file:///etc/passwd',
+    'http://example.com:8080/',
+  ])('checks the new address like the first one (%s)', (to) => {
+    expect(checkRedirect(new URL('http://example.com/'), new URL(to))).toBeNull();
   });
 });

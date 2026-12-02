@@ -1,12 +1,12 @@
-// `fetch` and `Agent` from the same undici package: Node's global fetch would not take its Agent.
 import type { ReadableStream } from 'node:stream/web';
 
+// `fetch` and `Agent` from the same undici package: Node's global fetch would not take its Agent.
 import { Agent, fetch, type Response } from 'undici';
 
 import { systemTimers, type Timers } from '../timers.js';
-import { checkUrl } from './address.js';
+import { checkRedirect, checkUrl } from './address.js';
 import { AddressRefusedError, guardedConnector, type Network, systemNetwork } from './network.js';
-import { cleanText, decodeBody, extractArticle } from './pageText.js';
+import { cleanText, decodeBody, extractArticle, mediaType } from './pageText.js';
 
 /** How long one page may take, redirects and body included. */
 export const PAGE_TIMEOUT_MS = 10_000;
@@ -30,10 +30,16 @@ const HEADERS = {
  * Why a page could not be read. Deliberately coarse: no address, status or message of the
  * site gets through.
  */
-type PageFailure =
-  /** Not an allowed address: scheme, credentials, port, or a host that is not public. */
+export type PageFailure =
+  /**
+   * Not an allowed address: scheme, credentials, port, a local name or an address other than
+   * public, or a redirect from https down to http.
+   */
   | 'refused'
-  /** The host does not resolve, or the connection failed. */
+  /**
+   * The host does not resolve, resolves to an address other than public (the same failure, so
+   * that nothing tells a LAN name from a missing one), or the connection failed.
+   */
   | 'unreachable'
   | 'timeout'
   /** The caller's signal aborted. */
@@ -47,11 +53,15 @@ type PageFailure =
   /** No text found in the page. */
   | 'unreadable';
 
-/** A page as the model gets it: text only. `site` is the host the text came from. */
-interface Page {
+/**
+ * A page as the model gets it: text only. `site` is the host the text came from; `truncated`
+ * says the text was cut at MAX_TEXT_LENGTH.
+ */
+export interface Page {
   title: string;
   site: string;
   text: string;
+  truncated: boolean;
 }
 
 export type PageResult = { ok: true; page: Page } | { ok: false; failure: PageFailure };
@@ -64,6 +74,7 @@ export interface PageReader {
 class PageFailureError extends Error {
   constructor(public readonly failure: PageFailure) {
     super(`Page ${failure}`);
+    this.name = 'PageFailureError';
   }
 }
 
@@ -81,10 +92,11 @@ export function createPageReader(options: { timers?: Timers; network?: Network }
       const timer = timers.setTimeout(() => {
         timeout.abort();
       }, PAGE_TIMEOUT_MS);
+      const abandoned = AbortSignal.any([signal, timeout.signal]);
       // One agent per page: its connections, kept alive or not, all end with the page.
-      const dispatcher = new Agent({ connect: guardedConnector(network) });
+      const dispatcher = new Agent({ connect: guardedConnector(network, abandoned) });
       try {
-        const page = await read(url, dispatcher, AbortSignal.any([signal, timeout.signal]));
+        const page = await read(url, dispatcher, abandoned);
         return { ok: true, page };
       } catch (error) {
         return { ok: false, failure: failureOf(error, signal, timeout.signal) };
@@ -117,19 +129,19 @@ async function read(input: string, dispatcher: Agent, signal: AbortSignal): Prom
   for (let redirects = 0; ; redirects += 1) {
     if (url === null) throw new PageFailureError('refused');
     const response = await fetch(url, { dispatcher, redirect: 'manual', signal, headers: HEADERS });
-    if (!REDIRECT_STATUSES.has(response.status)) return readResponse(url, response);
+    if (!REDIRECT_STATUSES.has(response.status)) return readResponse(url, response, signal);
     await response.body?.cancel();
     if (redirects === MAX_REDIRECTS) throw new PageFailureError('too-many-redirects');
     const location = response.headers.get('location');
     const next = location === null ? null : URL.parse(location, url);
     if (next === null) throw new PageFailureError('http-error');
-    url = checkUrl(next);
+    url = checkRedirect(url, next);
   }
 }
 
-async function readResponse(url: URL, response: Response): Promise<Page> {
+async function readResponse(url: URL, response: Response, signal: AbortSignal): Promise<Page> {
   const contentType = response.headers.get('content-type') ?? '';
-  const type = contentType.split(';', 1)[0]?.trim().toLowerCase();
+  const type = mediaType(contentType);
   if (!response.ok || (type !== 'text/html' && type !== 'text/plain')) {
     await response.body?.cancel();
     throw new PageFailureError(response.ok ? 'unsupported-type' : 'http-error');
@@ -137,11 +149,11 @@ async function readResponse(url: URL, response: Response): Promise<Page> {
   const body = decodeBody(await readBody(response), contentType);
   const site = url.hostname;
   if (type === 'text/plain') {
-    const text = cleanText(body);
+    const { text, truncated } = cleanText(body);
     if (text === '') throw new PageFailureError('unreadable');
-    return { title: '', site, text };
+    return { title: '', site, text, truncated };
   }
-  const article = extractArticle(body);
+  const article = await extractArticle(body, signal);
   if (article === null) throw new PageFailureError('unreadable');
   return { ...article, site };
 }

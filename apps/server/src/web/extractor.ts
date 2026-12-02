@@ -1,0 +1,112 @@
+// The process that goes through a page: forked by `extractArticle` (pageText.ts), so that a
+// page built to be slow or huge never blocks, nor crashes, the server. It imports packages only:
+// Node runs it from sources too (tests, tsx), where a relative `.js` import would not resolve.
+import { Readability } from '@mozilla/readability';
+import { parseHTML } from 'linkedom';
+import { parse, serialize } from 'parse5';
+
+/** Past this many elements, the page is not gone through. */
+export const MAX_ELEMENTS = 20_000;
+
+/** The elements that end a line of text; `br` and table cells are handled on their own. */
+const BLOCKS = [
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'dd',
+  'div',
+  'dl',
+  'dt',
+  'figcaption',
+  'figure',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hr',
+  'li',
+  'main',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'section',
+  'table',
+  'tr',
+  'ul',
+].join(',');
+
+/** The part of a DOM element the text extraction uses. */
+interface TextNode {
+  querySelectorAll(selector: string): Iterable<TextNode>;
+  previousElementSibling: unknown;
+  before(...nodes: string[]): void;
+  after(...nodes: string[]): void;
+  replaceWith(...nodes: string[]): void;
+  textContent: string | null;
+}
+
+/** What the worker sends back: the raw title and text, cleaned by the main thread. */
+export interface RawArticle {
+  title: string;
+  text: string;
+}
+
+/** What `extractArticle` sends to the worker. */
+export interface ExtractJob {
+  html: string;
+}
+
+/**
+ * The main text of an HTML page, found by Readability, or `null` when it has none. parse5 builds
+ * the tree as a browser does (implied `<html>`, `<body>`…), linkedom gives Readability its DOM:
+ * neither runs a script nor loads a resource. Only text comes out, never HTML.
+ */
+export function extractRaw(html: string): RawArticle | null {
+  try {
+    const { document } = parseHTML(serialize(parse(html)));
+    // Counted here: Readability's own `maxElemsToParse` counts `getElementsByTagName('*')`,
+    // which linkedom answers with no element, so it would never apply.
+    if (document.querySelectorAll('*').length > MAX_ELEMENTS) return null;
+    const article = new Readability(document, { serializer: textOf }).parse();
+    const text = article?.content ?? '';
+    return text.trim() === '' ? null : { title: article?.title ?? '', text };
+  } catch {
+    // A page too deep can overflow the stack of the parser or of Readability.
+    return null;
+  }
+}
+
+/** The text of an element of the article: a line break around each block, cells apart. */
+function textOf(node: unknown): string {
+  const element = node as TextNode;
+  for (const br of element.querySelectorAll('br')) br.replaceWith('\n');
+  for (const cell of element.querySelectorAll('td,th')) {
+    if (cell.previousElementSibling !== null) cell.before(' | ');
+  }
+  for (const block of element.querySelectorAll(BLOCKS)) {
+    block.before('\n\n');
+    block.after('\n\n');
+  }
+  return element.textContent ?? '';
+}
+
+function isJob(data: unknown): data is ExtractJob {
+  return typeof (data as Partial<ExtractJob> | null)?.html === 'string';
+}
+
+// Only when run as the entry of the forked process: a test that imports this module starts
+// nothing. One page, one answer, then the process ends.
+if (import.meta.main) {
+  process.once('message', (job: unknown) => {
+    const article = isJob(job) ? extractRaw(job.html) : null;
+    process.send?.(article, () => {
+      process.disconnect();
+    });
+  });
+}

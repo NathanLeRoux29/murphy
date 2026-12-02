@@ -1,14 +1,16 @@
 import { defineConfig } from 'tsdown';
 
 export default defineConfig({
-  entry: { server: 'src/server.ts' },
+  // The page extraction runs in a process of its own: `dist/extractor.js`, next to the server,
+  // where `extractArticle` (src/web/pageText.ts) forks it.
+  entry: { server: 'src/server.ts', extractor: 'src/web/extractor.ts' },
   outDir: 'dist',
   format: 'esm',
   platform: 'node',
   target: 'node24',
   // `dist/server.js`: the package is ESM.
   fixedExtension: false,
-  // A single file, overwritten by each build: nothing to clean.
+  // Two files, overwritten by each build: nothing to clean.
   clean: false,
   dts: false,
   deps: {

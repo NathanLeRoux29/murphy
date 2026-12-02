@@ -1,28 +1,37 @@
 import { type AddressInfo, createServer, Socket } from 'node:net';
 import type { buildConnector } from 'undici';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
+import { type FakeDns, startFakeDns } from '../../test/fakeDns.js';
+import type { ResolvedAddress } from './address.js';
 import {
   AddressRefusedError,
+  createSystemNetwork,
   guardedConnector,
   type Network,
-  type ResolvedAddress,
   pinnedLookup,
   systemNetwork,
 } from './network.js';
 
-const PUBLIC_A: ResolvedAddress = { address: '93.184.215.14', family: 4 };
-const PUBLIC_B: ResolvedAddress = { address: '2606:4700:4700::1111', family: 6 };
+const PUBLIC_V4: ResolvedAddress = { address: '93.184.215.14', family: 4 };
+const PUBLIC_V6: ResolvedAddress = { address: '2606:4700:4700::1111', family: 6 };
+
+const SIGNAL = new AbortController().signal;
 
 function options(hostname: string): buildConnector.Options {
   return { hostname, host: hostname, protocol: 'https:', port: '', servername: hostname };
 }
 
+interface FakeNetwork extends Network {
+  resolve: Mock<Network['resolve']>;
+  open: Mock<Network['open']>;
+}
+
 /** A network whose resolver answers from a table, and whose `open` only records its calls. */
 function fakeNetwork(table: Record<string, readonly ResolvedAddress[]>) {
   const socket = new Socket();
-  const network = {
-    resolve: vi.fn((hostname: string) => {
+  const network: FakeNetwork = {
+    resolve: vi.fn<Network['resolve']>((hostname) => {
       const addresses = table[hostname];
       return addresses === undefined
         ? Promise.reject(new Error(`ENOTFOUND ${hostname}`))
@@ -36,9 +45,9 @@ function fakeNetwork(table: Record<string, readonly ResolvedAddress[]>) {
 }
 
 /** Runs the connector once and returns what its callback got. */
-function connect(network: Network, hostname: string) {
+function connect(network: Network, hostname: string, signal = SIGNAL) {
   return new Promise<{ error: Error | null; socket: unknown }>((resolve) => {
-    guardedConnector(network)(options(hostname), (error, socket) => {
+    guardedConnector(network, signal)(options(hostname), (error, socket) => {
       resolve({ error, socket });
     });
   });
@@ -46,44 +55,44 @@ function connect(network: Network, hostname: string) {
 
 describe('guardedConnector', () => {
   it('resolves a name once and connects to the addresses it checked, the name unchanged', async () => {
-    const { network, socket } = fakeNetwork({ 'page.test': [PUBLIC_A, PUBLIC_B] });
+    const { network, socket } = fakeNetwork({ 'page.test': [PUBLIC_V4, PUBLIC_V6] });
     const result = await connect(network, 'page.test');
     expect(result).toEqual({ error: null, socket });
     expect(network.resolve).toHaveBeenCalledTimes(1);
-    expect(network.resolve).toHaveBeenCalledWith('page.test');
+    expect(network.resolve).toHaveBeenCalledWith('page.test', SIGNAL);
     expect(network.open).toHaveBeenCalledTimes(1);
     // The name stays in the options: TLS checks the certificate against it (SNI).
     expect(network.open.mock.calls[0]?.slice(0, 2)).toEqual([
-      [PUBLIC_A, PUBLIC_B],
+      [PUBLIC_V4, PUBLIC_V6],
       options('page.test'),
     ]);
   });
 
-  it('refuses a name when one of its addresses is private, even among public ones', async () => {
-    const { network } = fakeNetwork({
-      'mixed.test': [PUBLIC_A, { address: '10.0.0.1', family: 4 }, PUBLIC_B],
-    });
-    const result = await connect(network, 'mixed.test');
-    expect(result.error).toBeInstanceOf(AddressRefusedError);
-    expect(result.socket).toBeNull();
-    expect(network.open).not.toHaveBeenCalled();
-  });
-
   it.each([
-    ['loopback', { address: '127.0.0.1', family: 4 }],
-    ['IPv4-mapped loopback', { address: '::ffff:127.0.0.1', family: 6 }],
-    ['IPv6 loopback', { address: '::1', family: 6 }],
-    ['link local', { address: 'fe80::1', family: 6 }],
-  ])('refuses a name that resolves to a %s address', async (_case, address) => {
-    const { network } = fakeNetwork({ 'evil.test': [address] });
-    expect((await connect(network, 'evil.test')).error).toBeInstanceOf(AddressRefusedError);
-    expect(network.open).not.toHaveBeenCalled();
-  });
+    ['a private address among public ones', [PUBLIC_V4, { address: '10.0.0.1', family: 4 }]],
+    ['a loopback address', [{ address: '127.0.0.1', family: 4 }]],
+    ['an IPv4-mapped loopback address', [{ address: '::ffff:127.0.0.1', family: 6 }]],
+    ['an IPv6 loopback address', [{ address: '::1', family: 6 }]],
+    ['a link-local address', [{ address: 'fe80::1', family: 6 }]],
+  ])(
+    'fails on a name that resolves to %s exactly as on a name that does not exist',
+    async (_case, addresses) => {
+      const { network } = fakeNetwork({ 'nas.lan': addresses });
+      const lan = await connect(network, 'nas.lan');
+      const unknown = await connect(network, 'unknown.lan');
+      // Nothing tells a LAN name from a missing one: the model cannot map the network.
+      expect(lan.error).not.toBeInstanceOf(AddressRefusedError);
+      expect(lan.error).toEqual(unknown.error);
+      expect(lan.error?.message).toBe('Host unreachable');
+      expect(lan.socket).toBeNull();
+      expect(network.open).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(['localhost', 'localhost.', 'app.localhost'])(
     'refuses %s without resolving it',
     async (hostname) => {
-      const { network } = fakeNetwork({ [hostname]: [PUBLIC_A] });
+      const { network } = fakeNetwork({ [hostname]: [PUBLIC_V4] });
       expect((await connect(network, hostname)).error).toBeInstanceOf(AddressRefusedError);
       expect(network.resolve).not.toHaveBeenCalled();
       expect(network.open).not.toHaveBeenCalled();
@@ -91,9 +100,9 @@ describe('guardedConnector', () => {
   );
 
   it.each([
-    ['93.184.215.14', PUBLIC_A],
-    ['2606:4700:4700::1111', PUBLIC_B],
-    ['[2606:4700:4700::1111]', PUBLIC_B],
+    ['93.184.215.14', PUBLIC_V4],
+    ['2606:4700:4700::1111', PUBLIC_V6],
+    ['[2606:4700:4700::1111]', PUBLIC_V6],
   ])('connects to the public address %s without resolving it', async (hostname, address) => {
     const { network } = fakeNetwork({});
     expect((await connect(network, hostname)).error).toBeNull();
@@ -111,27 +120,54 @@ describe('guardedConnector', () => {
     },
   );
 
-  it('fails without refusing when the name does not resolve', async () => {
+  it('fails with a fixed message when the name does not resolve', async () => {
     const { network } = fakeNetwork({});
     const result = await connect(network, 'unknown.test');
-    expect(result.error).toBeInstanceOf(Error);
     expect(result.error).not.toBeInstanceOf(AddressRefusedError);
     // The resolver's message names the host: it is not passed on.
     expect(result.error?.message).toBe('Host unreachable');
     expect(network.open).not.toHaveBeenCalled();
   });
 
-  it('fails without refusing when the name resolves to nothing', async () => {
+  it('fails when the name resolves to nothing', async () => {
     const { network } = fakeNetwork({ 'empty.test': [] });
-    const result = await connect(network, 'empty.test');
+    expect((await connect(network, 'empty.test')).error?.message).toBe('Host unreachable');
+    expect(network.open).not.toHaveBeenCalled();
+  });
+
+  it('opens no socket once the page is abandoned during the resolution', async () => {
+    const { network } = fakeNetwork({});
+    let answer!: (addresses: readonly ResolvedAddress[]) => void;
+    network.resolve.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const controller = new AbortController();
+    const pending = connect(network, 'page.test', controller.signal);
+    await vi.waitFor(() => {
+      expect(network.resolve).toHaveBeenCalled();
+    });
+    controller.abort();
+    answer([PUBLIC_V4]);
+    const result = await pending;
     expect(result.error).toBeInstanceOf(Error);
-    expect(result.error).not.toBeInstanceOf(AddressRefusedError);
+    expect(result.socket).toBeNull();
+    expect(network.open).not.toHaveBeenCalled();
+  });
+
+  it('opens no socket for an address once the page is abandoned', async () => {
+    const { network } = fakeNetwork({});
+    expect((await connect(network, '93.184.215.14', AbortSignal.abort())).error).toBeInstanceOf(
+      Error,
+    );
     expect(network.open).not.toHaveBeenCalled();
   });
 });
 
 describe('pinnedLookup', () => {
-  const addresses = [PUBLIC_B, PUBLIC_A];
+  const addresses = [PUBLIC_V6, PUBLIC_V4];
 
   it('gives every checked address when all are asked for, whatever the name', () => {
     const callback = vi.fn();
@@ -142,23 +178,78 @@ describe('pinnedLookup', () => {
   it('gives the first checked address when one is asked for', () => {
     const callback = vi.fn();
     pinnedLookup(addresses)('other.test', {}, callback);
-    expect(callback).toHaveBeenCalledWith(null, PUBLIC_B.address, PUBLIC_B.family);
+    expect(callback).toHaveBeenCalledWith(null, PUBLIC_V6.address, PUBLIC_V6.family);
   });
 });
 
 describe('AddressRefusedError', () => {
   it('says nothing about the address', () => {
-    expect(new AddressRefusedError().message).toBe('Address refused');
+    const error = new AddressRefusedError();
+    expect(error.message).toBe('Address refused');
+    expect(error.name).toBe('AddressRefusedError');
   });
 });
 
-describe('systemNetwork', () => {
-  it('resolves every address of a name', async () => {
-    const addresses = await systemNetwork.resolve('localhost');
-    expect(addresses.length).toBeGreaterThan(0);
-    for (const { address } of addresses) expect(['127.0.0.1', '::1']).toContain(address);
+describe('createSystemNetwork: resolve', () => {
+  let dns: FakeDns | undefined;
+
+  afterEach(async () => {
+    await dns?.close();
+    dns = undefined;
   });
 
+  async function resolverOn(table: Parameters<typeof startFakeDns>[0]) {
+    dns = await startFakeDns(table);
+    return createSystemNetwork({ servers: [dns.server] }).resolve;
+  }
+
+  it('asks for the IPv4 and IPv6 addresses of a name, IPv4 first', async () => {
+    const resolve = await resolverOn({
+      'page.test': { A: ['93.184.215.14', '93.184.216.34'], AAAA: ['2606:4700:4700::1111'] },
+    });
+    expect(await resolve('page.test', SIGNAL)).toEqual([
+      PUBLIC_V4,
+      { address: '93.184.216.34', family: 4 },
+      PUBLIC_V6,
+    ]);
+    expect(dns?.queries.map(({ type }) => type).sort()).toEqual(['A', 'AAAA']);
+  });
+
+  it.each([
+    ['IPv4', { A: ['93.184.215.14'] }, [PUBLIC_V4]],
+    ['IPv6', { AAAA: ['2606:4700:4700::1111'] }, [PUBLIC_V6]],
+  ])('resolves a name with %s addresses only', async (_case, records, expected) => {
+    const resolve = await resolverOn({ 'page.test': records });
+    expect(await resolve('page.test', SIGNAL)).toEqual(expected);
+  });
+
+  it.each([
+    ['does not exist', {}],
+    ['has no address', { 'page.test': {} }],
+  ])('rejects a name that %s', async (_case, table) => {
+    const resolve = await resolverOn(table);
+    await expect(resolve('page.test', SIGNAL)).rejects.toThrow();
+  });
+
+  it('gives up on the abort of the page, without waiting for the server', async () => {
+    const resolve = await resolverOn({ 'slow.test': 'hang' });
+    const controller = new AbortController();
+    const pending = resolve('slow.test', controller.signal);
+    await vi.waitFor(() => {
+      expect(dns?.queries.length).toBeGreaterThan(0);
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+  });
+
+  it('asks nothing once the page is abandoned', async () => {
+    const resolve = await resolverOn({ 'page.test': { A: ['93.184.215.14'] } });
+    await expect(resolve('page.test', AbortSignal.abort())).rejects.toThrow();
+    expect(dns?.queries).toEqual([]);
+  });
+});
+
+describe('systemNetwork: open', () => {
   it('connects to a given address without resolving the name again', async () => {
     let connected!: () => void;
     const accepted = new Promise<void>((resolve) => {
