@@ -190,8 +190,11 @@ describe('startServer', () => {
     function toolOf(input: StreamChatInput | undefined, name: string) {
       const tool = input?.tools?.definitions.find((definition) => definition.name === name);
       if (tool === undefined || input?.tools === undefined) throw new Error(`no ${name} tool`);
-      const { db, sources } = input.tools;
-      return { tool, context: { db, sources, signal: new AbortController().signal } };
+      const { db, conversationId, sources } = input.tools;
+      return {
+        tool,
+        context: { db, conversationId, sources, signal: new AbortController().signal },
+      };
     }
 
     it('offers the model exactly the date and time tool and the weather tool', async () => {
@@ -260,7 +263,7 @@ describe('startServer', () => {
       return { paths, url: `http://127.0.0.1:${String((local.address() as AddressInfo).port)}` };
     }
 
-    it('offers web search on the services given, even without SEARXNG_URL', async () => {
+    it('offers web search and page reads on the services given, even without SEARXNG_URL', async () => {
       const { llm, inputs } = recordingLlm();
       const searxng = fakeSearxng();
       const pages = fakePageReader();
@@ -270,11 +273,18 @@ describe('startServer', () => {
         'datetime',
         'weather',
         'web_search',
+        'read_page',
       ]);
       const { tool, context } = toolOf(inputs[0], 'web_search');
       expect(await tool.execute({ query: 'crêpes' }, context)).toMatchObject({ ok: true });
       expect(searxng.queries).toEqual(['crêpes']);
       expect(pages.urls).toHaveLength(2);
+
+      const readPage = toolOf(inputs[0], 'read_page');
+      const url = 'https://forum.exemple.test/';
+      readPage.context.sources.addSearchResult({ url, title: 'Forum fictif', site: 'forum' });
+      expect(await readPage.tool.execute({ url }, readPage.context)).toMatchObject({ ok: true });
+      expect(pages.urls).toHaveLength(3);
       expect(createPageReader).not.toHaveBeenCalled();
     });
 

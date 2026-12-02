@@ -1,10 +1,9 @@
-import { MAX_SOURCES as SHARED_MAX_SOURCES } from '@murphy/shared';
+import { MAX_SOURCES } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 
 import {
   MAX_PAGE_READS_PER_REPLY,
   MAX_SEARCHES_PER_REPLY,
-  MAX_SOURCES,
   ReplySources,
   sourceKey,
 } from './sources.js';
@@ -89,10 +88,6 @@ describe('ReplySources', () => {
     expect(sources.list()).toEqual([{ number: 1, ...page('d'), title: 'Titre d' }]);
   });
 
-  it('keeps MAX_SOURCES in step with the shared schema', () => {
-    expect(MAX_SOURCES).toBe(SHARED_MAX_SOURCES);
-  });
-
   it('remembers the addresses of search results only, for read_page to open', () => {
     const sources = new ReplySources();
     sources.addSearchResult(page('resultat'));
@@ -134,6 +129,62 @@ describe('ReplySources', () => {
     for (let read = 0; read < MAX_PAGE_READS_PER_REPLY; read += 1) {
       expect(sources.takePageRead()).toBe(true);
     }
+  });
+
+  it('remembers the pages read then discarded, apart from those read in full', () => {
+    const sources = new ReplySources();
+    expect(sources.hasDiscardedPage('https://exemple.test/a')).toBe(false);
+    sources.markPageDiscarded('https://Exemple.test/a#haut');
+    expect(sources.hasDiscardedPage('https://exemple.test/a')).toBe(true);
+    expect(sources.hasReadPage('https://exemple.test/a')).toBe(false);
+    expect(sources.hasDiscardedPage('https://exemple.test/b')).toBe(false);
+    sources.markPageDiscarded('pas une adresse');
+    expect(sources.hasDiscardedPage('pas une adresse')).toBe(false);
+    expect(sources.size).toBe(0);
+  });
+
+  it('remembers the pages being read until their read ends, whatever the anchor', () => {
+    const sources = new ReplySources();
+    expect(sources.isReadingPage('https://exemple.test/a')).toBe(false);
+    expect(sources.startPageRead('https://Exemple.test/a#haut')).toBe(true);
+    expect(sources.isReadingPage('https://exemple.test/a')).toBe(true);
+    expect(sources.isReadingPage('https://exemple.test/b')).toBe(false);
+    sources.endPageRead('https://exemple.test/a');
+    expect(sources.isReadingPage('https://exemple.test/a')).toBe(false);
+    expect(sources.startPageRead('pas une adresse')).toBe(false);
+    expect(sources.isReadingPage('pas une adresse')).toBe(false);
+  });
+
+  it('keeps a place among the sources for a page being read without a number', () => {
+    const sources = new ReplySources();
+    for (let index = 1; index < MAX_SOURCES; index += 1) sources.addPage(page(String(index)));
+    expect(sources.startPageRead('https://exemple.test/lue')).toBe(true);
+    // The last place is kept: no other new page gets it, and no other read may keep it.
+    expect(sources.addSearchResult(page('autre'))).toBeUndefined();
+    expect(sources.startPageRead('https://exemple.test/autre')).toBe(false);
+    // A page already numbered needs no place.
+    expect(sources.startPageRead('https://exemple.test/1')).toBe(true);
+    expect(sources.addPage(page('lue'))).toBe(MAX_SOURCES);
+    sources.endPageRead('https://exemple.test/lue');
+    expect(sources.size).toBe(MAX_SOURCES);
+  });
+
+  it('frees the place of a read that ends without a source', () => {
+    const sources = new ReplySources();
+    for (let index = 1; index < MAX_SOURCES; index += 1) sources.addPage(page(String(index)));
+    sources.startPageRead('https://exemple.test/ratee');
+    sources.endPageRead('https://exemple.test/ratee');
+    expect(sources.addPage(page('suivante'))).toBe(MAX_SOURCES);
+  });
+
+  it('gives the number of an address already numbered, whatever the anchor', () => {
+    const sources = new ReplySources();
+    sources.addSearchResult(page('a'));
+    sources.addPage(page('b'));
+    expect(sources.numberOf('https://Exemple.test/b#haut')).toBe(2);
+    expect(sources.numberOf('https://exemple.test/a')).toBe(1);
+    expect(sources.numberOf('https://exemple.test/c')).toBeUndefined();
+    expect(sources.numberOf('pas une adresse')).toBeUndefined();
   });
 
   it('gives copies: changing the list changes nothing in the collector', () => {

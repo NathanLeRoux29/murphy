@@ -61,6 +61,8 @@ export type LlmChunk =
 interface ChatTools {
   definitions: readonly ToolDefinition[];
   db: Db;
+  /** The conversation the reply belongs to. */
+  conversationId: string;
   /** The reply's own: every call of the reply numbers its pages there, and shares its budget. */
   sources: ReplySources;
 }
@@ -74,8 +76,8 @@ export const MAX_TOOL_ROUNDS = 8;
 export interface LlmClient {
   /**
    * Iterates the chunks. `activity` means the model is working (reasoning) without producing text.
-   * The instructions are the system message of this call: the personality at the time of the reply.
-   * With `tools`, the model may call them: each call is run, and its result sent back to the model
+   * The instructions are the system message of this call, the same in every round: the personality
+   * at the time of the reply, then the fixed rules of the tools offered. With `tools`, the model may call them: each call is run, and its result sent back to the model
    * in a new request, for at most `MAX_TOOL_ROUNDS` rounds.
    */
   streamChat(input: {
@@ -284,6 +286,7 @@ function validate(definition: ToolDefinition, input: unknown): { args: unknown }
 function toolLoop(tools: ChatTools, signal: AbortSignal) {
   const sdkTools: ToolSet = toSdkTools(tools.definitions, {
     db: tools.db,
+    conversationId: tools.conversationId,
     signal,
     sources: tools.sources,
   });

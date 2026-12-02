@@ -1,26 +1,58 @@
-import { Marked, type MarkedToken } from 'marked';
+import { Marked, type MarkedToken, type Token } from 'marked';
 import { describe, expect, it } from 'vitest';
 
-import { renumberCitations } from './citations';
+import { findCitations, renumberCitations } from './citations';
 import type { Source } from './streamEvents';
 
 /**
  * The numbers a renderer working on marked's tokens shows as citations, without repeats, in
- * order: `[n]` in a text token, and a link whose text is a number (its address ignored).
+ * order: those `findCitations` reads in a text token, outside links, images, code and HTML. A
+ * link whose text holds one counts too: none should be left.
  */
 function renderedCitations(text: string): number[] {
-  const markdown = new Marked({ gfm: true });
   const found: number[] = [];
-  void markdown.walkTokens(markdown.lexer(text), (generic) => {
-    const token = generic as MarkedToken;
-    if (token.type === 'text' && token.tokens === undefined) {
-      for (const match of token.text.matchAll(/\[(\d+)\]/g)) found.push(Number(match[1]));
-    } else if (token.type === 'link' && /^\d+$/.test(token.text)) {
-      found.push(Number(token.text));
+  const visit = (tokens: Token[]): void => {
+    for (const generic of tokens) {
+      const token = generic as MarkedToken;
+      if (token.type === 'text' && token.tokens === undefined) {
+        for (const { numbers } of findCitations(token.text)) found.push(...numbers);
+      } else if (token.type === 'link') {
+        if (token.raw.startsWith('[')) {
+          for (const { numbers } of findCitations(token.text)) found.push(...numbers);
+        }
+      } else if (token.type === 'list') {
+        visit(token.items);
+      } else if (token.type === 'table') {
+        visit([...token.header, ...token.rows.flat()].flatMap((cell) => cell.tokens));
+      } else if (token.type !== 'image' && 'tokens' in token) {
+        visit(token.tokens ?? []);
+      }
     }
-  });
+  };
+  visit(new Marked({ gfm: true }).lexer(text));
   return [...new Set(found)];
 }
+
+describe('findCitations', () => {
+  it('reads [n] and groups [n, m] in a text, with where they stand', () => {
+    const text = 'Doux [1], venteux [2, 03] et [4,5].';
+    const at = (written: string) => ({
+      start: text.indexOf(written),
+      end: text.indexOf(written) + written.length,
+    });
+    expect(findCitations(text)).toEqual([
+      { ...at('[1]'), numbers: [1] },
+      { ...at('[2, 03]'), numbers: [2, 3] },
+      { ...at('[4,5]'), numbers: [4, 5] },
+    ]);
+  });
+
+  it('reads nothing else: escaped, spaced, empty, or past 9 digits', () => {
+    expect(findCitations('\\\\[1] \\[2] [ 3 ] [] [a] [1234567890] [4 5]')).toEqual([
+      { start: 2, end: 5, numbers: [1] },
+    ]);
+  });
+});
 
 function source(number: number): Source {
   return {
@@ -66,7 +98,6 @@ describe('renumberCitations', () => {
       text: 'Selon [1], puis [2] et [3]. Mais \\[3] dit autre chose.',
       sources: [shown(5, 1), shown(6, 2), shown(4, 3)],
     });
-    expect(renumberCitations(result.text, result.sources)).toEqual(result);
   });
 
   it('neutralizes every number when the reply has no source', () => {
@@ -85,6 +116,10 @@ describe('renumberCitations', () => {
     ['code', 'Voir [2] et `[1]`.\n\n```\n[3]\n```'],
     ['échappé', 'Voir \\[2] et [1].'],
     ['lien', 'Voir [2](https://a.test) et [7](https://b.test).'],
+    ['adresses', 'Voir [2], https://a.test/?id[1]=a et [doc](https://b.test/?id[3]=b).'],
+    ['définitions de toute sorte', 'Voir [2].\n\n[ 1 ]: https://a.test\n\n[x]:\n  https://b.test'],
+    ['retours chariot', 'Intro\r\r[1]: https://a.test\rSuite [2]\r\nFin [3]'],
+    ['tableau', '| a |\n|---|\n| [x\\|[2]](https://a.test) |'],
   ])('gives the same result when applied again (%s)', (_name, text) => {
     const once = renumberCitations(text, sources(4));
     expect(renumberCitations(once.text, once.sources)).toEqual(once);
@@ -101,6 +136,18 @@ describe('renumberCitations', () => {
     ['échappés', 'Voir \\[2], \\\\[1] et [4].'],
     ['liens', 'Voir [2](https://a.test), [7](https://b.test) et [voir [3]](https://c.test).'],
     ['blocs', '# [4]\n\n- [3]\n  - **[2]**\n\n> [1]\n\n| a |\n|---|\n| [5] |'],
+    [
+      'adresses',
+      'Voir [2], https://a.test/?id[1]=a, <https://b.test/?id[3]=b> et ![4](https://c.test/i.png).',
+    ],
+    [
+      'liens et références',
+      'Voir [2][x], [[3]](https://a.test).\n\n[x]: https://b.test\n[ 1 ]: https://c.test',
+    ],
+    [
+      'citation dans une citation',
+      '> Voir [2](https://a.test)\n> et [3].\n>\n> [3]: https://b.test',
+    ],
   ])('gives a text where the renderer finds the cited sources, and only them (%s)', (_n, text) => {
     const result = renumberCitations(text, sources(5));
     const numbers = result.sources.map(({ number }) => number);
@@ -161,8 +208,77 @@ describe('renumberCitations', () => {
   it('drops a definition inside a quote too', () => {
     const text = '> Doux [1].\n>\n> [1]: https://ailleurs.test\n\nFin.';
     expect(renumberCitations(text, sources(1))).toEqual({
-      text: '> Doux [1].\n>\n\nFin.',
+      text: '> Doux [1].\n>\n> \n\nFin.',
       sources: [shown(1, 1)],
+    });
+  });
+
+  it.each([
+    ['spaces in its label', '[ 1 ]: https://evil.example'],
+    ['a space after the number', '[1 ]: https://evil.example'],
+    ['a line break in its label', '[1\n]: https://evil.example'],
+    ['a word as its label', '[evil]: https://evil.example'],
+    ['several lines', '[1]:\n  https://evil.example\n  "Titre"'],
+    ['a line break before its title', '[1]: https://evil.example\n"Titre"'],
+  ])('drops every definition, whatever its label: %s', (_name, definition) => {
+    const result = renumberCitations(`Doux [1].\n\n${definition}\n\nFin.`, sources(1));
+    expect(result.sources).toEqual([shown(1, 1)]);
+    // Only blank lines are left in its place.
+    expect(result.text.replace(/\n+/g, '\n')).toBe('Doux [1].\nFin.');
+  });
+
+  it('finds a definition where it stands, past lines that only look like its start', () => {
+    const text = [
+      'Voir [1], écrit « [x]: https://evil.example ».',
+      '',
+      '[x]:',
+      '',
+      '> Cité [1].',
+      '>',
+      '> [x]:',
+      '>   https://evil.example',
+    ].join('\n');
+    expect(renumberCitations(text, sources(1))).toEqual({
+      text: [
+        'Voir [1], écrit « [x]: https://evil.example ».',
+        '',
+        '[x]:',
+        '',
+        '> Cité [1].',
+        '>',
+        '> ',
+      ].join('\n'),
+      sources: [shown(1, 1)],
+    });
+  });
+
+  it('strips a link that spans lines in a quote down to its citations', () => {
+    const text = '> Voir [selon\n> [2]](https://evil.example) et [1].';
+    expect(renumberCitations(text, sources(2))).toEqual({
+      text: '> Voir [1] et [2].',
+      sources: [shown(2, 1), shown(1, 2)],
+    });
+  });
+
+  it('reads lone carriage returns as line ends, like the renderer', () => {
+    const text = 'Intro\r\r[1]: https://a.example\rSuite [2]\r\nFin.';
+    expect(renumberCitations(text, sources(2))).toEqual({
+      text: 'Intro\n\nSuite [1]\nFin.',
+      sources: [shown(2, 1)],
+    });
+  });
+
+  it.each([
+    ['a bare address', 'https://api.example/list?id[1]=a'],
+    ['an autolink', '<https://api.example/list?id[1]=a>'],
+    ['the address of a link', '[doc](https://api.example/list?id[1]=a)'],
+    ['an image', '![1](https://api.example/i.png)'],
+    ['inline HTML', '<span title="[1]">x</span>'],
+    ['an HTML block', '\n\n<div>\n[1]\n</div>\n'],
+  ])('reads no citation in %s, and leaves it as written', (_name, written) => {
+    expect(renumberCitations(`Selon [2], voir ${written}\n\nFin [2].`, sources(2))).toEqual({
+      text: `Selon [1], voir ${written}\n\nFin [1].`,
+      sources: [shown(2, 1)],
     });
   });
 
@@ -174,12 +290,36 @@ describe('renumberCitations', () => {
     });
   });
 
-  it('takes a link whose text is a number as a citation, whatever its address', () => {
-    expect(
-      renumberCitations('Voir [2](https://ailleurs.test) et [9](https://x.test).', sources(2)),
-    ).toEqual({
-      text: 'Voir [1](https://ailleurs.test) et \\[9](https://x.test).',
-      sources: [shown(2, 1)],
+  it.each([
+    ['[n](address)', 'Voir [2](https://evil.example).', 'Voir [1].'],
+    ['[n][label]', 'Voir [2][x].\n\n[x]: https://evil.example', 'Voir [1].\n\n'],
+    ['[[n]](address)', 'Voir [[2]](https://evil.example).', 'Voir [1].'],
+    ['[text [n]](address)', 'Voir [selon [2] et [1]](https://evil.example).', 'Voir [1][2].'],
+    ['[n](address) without a source', 'Voir [9](https://evil.example).', 'Voir \\[9].'],
+  ])(
+    'keeps only the citations of a link that holds some, never its address: %s',
+    (_n, text, out) => {
+      const result = renumberCitations(text, sources(2));
+      expect(result.text).toBe(out);
+      expect(renderedCitations(result.text)).toEqual(result.sources.map(({ number }) => number));
+    },
+  );
+
+  it('neutralizes every number when it cannot tell where a definition stands', () => {
+    // After `>`, the lexer reads a tab as spaces: the definition is no longer found as written.
+    const text = 'Voir [1].\n\n>\t[x]: https://evil.example';
+    expect(renumberCitations(text, sources(1))).toEqual({
+      text: 'Voir \\[1].\n\n>\t[x]: https://evil.example',
+      sources: [],
+    });
+  });
+
+  it('neutralizes every number when it cannot tell where a link with a citation stands', () => {
+    // In a table, `\|` reaches the link as `|`: its place in the text is lost.
+    const text = '| a |\n|---|\n| [x\\|[2]](https://evil.example) |\n\nVoir [1].';
+    expect(renumberCitations(text, sources(2))).toEqual({
+      text: '| a |\n|---|\n| [x\\|\\[2]](https://evil.example) |\n\nVoir \\[1].',
+      sources: [],
     });
   });
 
@@ -269,10 +409,10 @@ describe('renumberCitations', () => {
     let privateUse = '';
     for (let code = 0xe000; code <= 0xf8ff; code += 1) privateUse += String.fromCharCode(code);
     const text = `${privateUse}\n\nVoir [2] et [5], \`[1]\`.`;
-    // Code cannot be told apart then: every number is read as a citation, none stays raw.
+    // The text cannot be read like the renderer then: no number stays a citation.
     expect(renumberCitations(text, sources(2))).toEqual({
-      text: `${privateUse}\n\nVoir [1] et \\[5], \`[2]\`.`,
-      sources: [shown(2, 1), shown(1, 2)],
+      text: `${privateUse}\n\nVoir \\[2] et \\[5], \`\\[1]\`.`,
+      sources: [],
     });
   });
 });

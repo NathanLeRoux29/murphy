@@ -87,13 +87,15 @@ function cleanText(text: string, max: number): string {
   return `${cut}…`;
 }
 
-/** The address normalized by the URL parser, or `null` when it is not a usable web address. */
-function webAddress(raw: string): URL | null {
+/**
+ * The address normalized by the URL parser, or `null` when it is not a usable web address: http
+ * or https, without credentials. Its length is the caller's to bound (`MAX_URL_LENGTH`).
+ */
+export function webAddress(raw: string): URL | null {
   const url = URL.parse(raw);
   if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
   // Credentials would let an address show one site and lead to another.
   if (url.username !== '' || url.password !== '') return null;
-  if (url.href.length > MAX_URL_LENGTH) return null;
   return url;
 }
 
@@ -106,7 +108,7 @@ function toResults(rawResults: unknown[]): SearchResult[] {
     const parsed = resultSchema.safeParse(raw);
     if (!parsed.success) continue;
     const url = webAddress(parsed.data.url);
-    if (url === null) continue;
+    if (url === null || url.href.length > MAX_URL_LENGTH) continue;
     // On a copy: `hash` reads '' for a bare '#', which `href` still ends with.
     const withoutAnchor = new URL(url);
     withoutAnchor.hash = '';

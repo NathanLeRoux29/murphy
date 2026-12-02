@@ -47,6 +47,40 @@ describe('sourceSchema', () => {
     }
   });
 
+  it('refuses an address with credentials', () => {
+    for (const url of [
+      'https://u:p@exemple.test/',
+      'https://u@exemple.test/',
+      'http://:p@x.test/',
+    ]) {
+      expect(() => sourceSchema.parse({ ...source, url })).toThrow(ZodError);
+    }
+    const at = { ...source, url: 'https://exemple.test/a@b?c=d@e#f@g' };
+    expect(sourceSchema.parse(at)).toEqual(at);
+  });
+
+  it.each([
+    ['a null character', '\u0000'],
+    ['a control character', '\u0007'],
+    ['a bidi override', '\u202E'],
+    ['a zero-width space', '\u200B'],
+    ['a private-use character', '\uE000'],
+    ['an unassigned code point', '\u0378'],
+    ['a lone surrogate', '\uD800'],
+  ])('refuses %s in the title or the site', (_name, hidden) => {
+    expect(() => sourceSchema.parse({ ...source, title: `Page${hidden}A` })).toThrow(ZodError);
+    expect(() => sourceSchema.parse({ ...source, site: `exemple${hidden}.test` })).toThrow(
+      ZodError,
+    );
+  });
+
+  it('keeps the zero-width joiners that Persian, Indic scripts and emoji need, like the page reader', () => {
+    const persian = '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645';
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    const joined = { ...source, title: `${persian} ${family}`, site: `a\u200Cb\u200Dc.test` };
+    expect(sourceSchema.parse(joined)).toEqual(joined);
+  });
+
   it('bounds the address to MAX_SOURCE_URL_LENGTH characters', () => {
     expect(MAX_SOURCE_URL_LENGTH).toBe(2048);
     const base = 'https://exemple.test/';
