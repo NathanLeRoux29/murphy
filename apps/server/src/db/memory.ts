@@ -7,8 +7,8 @@ import {
   type MemoryFact,
   type MemoryOrigin,
 } from '@murphy/shared';
-import { and, asc, count, desc, eq, sql } from 'drizzle-orm';
-import { findSecret } from '../memory/secrets.js';
+import { and, asc, count, desc, eq, or, sql } from 'drizzle-orm';
+import { findSecret } from '../memory/secrets';
 import type { DrizzleDb } from './client';
 import { conversations, memoryEvents, memoryFacts, messages } from './schema';
 
@@ -30,7 +30,7 @@ export class MemoryError extends Error {
   }
 }
 
-/** The origins of a fact Murphy writes: `manual` belongs to the owner. */
+/** The origins of a fact Murphy saves: `manual` belongs to the owner. */
 type MurphyOrigin = Exclude<MemoryOrigin, 'manual'>;
 
 /** A fact written by Murphy during a reply, and the event the line under the reply shows. */
@@ -46,20 +46,23 @@ export interface MemoryStore {
   count(): number;
   /** A fact added by hand (`manual`); refused once the card is full. */
   add(text: string): MemoryFact;
-  /** A fact corrected by the owner: it becomes `said`. */
-  correct(id: string, text: string): MemoryFact;
-  /** Removes a fact; `false` when there was none. */
+  /** A fact corrected by the owner, with the origin given (`said` from the app). */
+  correct(id: string, text: string, origin: MemoryOrigin): MemoryFact;
+  /**
+   * Removes a fact, and every event that names it (the memory lines that would still show its
+   * text): `false` when there was none.
+   */
   remove(id: string): boolean;
-  /** Empties the card; the conversations, and the lines under the replies, stay. */
+  /** Empties the card and every event; the conversations stay. */
   clear(): void;
   /** Murphy saves a fact learned in the conversation of the reply `messageId`. */
   remember(input: { messageId: string; text: string; origin: MurphyOrigin }): MemoryWrite;
-  /** Murphy rewrites a fact; without `origin`, the fact keeps its own. */
+  /** Murphy rewrites a fact, with the origin given: never the fact's old one by default. */
   update(input: {
     messageId: string;
     factId: string;
     text: string;
-    origin?: MurphyOrigin;
+    origin: MemoryOrigin;
   }): MemoryWrite;
   /** Murphy forgets a fact. */
   forget(input: { messageId: string; factId: string }): { event: MemoryEvent };
@@ -89,6 +92,9 @@ type FactWithTitle = FactRow & { conversationTitle: string | null };
 /** Why a fact's text is refused, besides a secret: for the owner. */
 export const INVALID_FACT_TEXT = `Le fait doit tenir sur une ligne, entre 1 et ${String(MAX_MEMORY_FACT_LENGTH)} caractères.`;
 
+/** No fact of that identifier: for the owner. */
+export const FACT_NOT_FOUND = 'Fait introuvable.';
+
 const MESSAGES = {
   invalid: INVALID_FACT_TEXT,
   secret:
@@ -96,7 +102,6 @@ const MESSAGES = {
   full: "Ta fiche est pleine. Pour ajouter un fait à la main, supprime d'abord un fait.",
   fullMurphy: 'Ta fiche est pleine.',
   fullUndo: "Ta fiche est pleine : supprime d'abord un fait pour remettre celui-ci.",
-  factNotFound: 'Fait introuvable.',
   eventNotFound: 'Événement introuvable.',
   messageNotFound: 'Message introuvable.',
   changed: "Ce fait a changé depuis : l'annulation n'est plus possible.",
@@ -156,18 +161,21 @@ export function createMemoryStore(
   now: () => number,
   newId: () => string,
 ): MemoryStore {
-  function findRow(id: string): FactWithTitle | undefined {
+  /** The facts with the title of their conversation, to be narrowed and ordered. */
+  function selectFacts() {
     return db
       .select(factColumns)
       .from(memoryFacts)
-      .leftJoin(conversations, eq(memoryFacts.conversationId, conversations.id))
-      .where(eq(memoryFacts.id, id))
-      .get();
+      .leftJoin(conversations, eq(memoryFacts.conversationId, conversations.id));
+  }
+
+  function findRow(id: string): FactWithTitle | undefined {
+    return selectFacts().where(eq(memoryFacts.id, id)).get();
   }
 
   function requireRow(id: string): FactWithTitle {
     const row = findRow(id);
-    if (row === undefined) throw new MemoryError('not_found', MESSAGES.factNotFound);
+    if (row === undefined) throw new MemoryError('not_found', FACT_NOT_FOUND);
     return row;
   }
 
@@ -207,12 +215,19 @@ export function createMemoryStore(
     return requireRow(row.id);
   }
 
-  /** The conversation of a reply, which the facts Murphy saves during it are learned in. */
+  function deleteFact(id: string): boolean {
+    return db.delete(memoryFacts).where(eq(memoryFacts.id, id)).run().changes > 0;
+  }
+
+  /**
+   * The conversation of a reply of Murphy, which the facts he saves during it are learned in. A
+   * message of the owner is no reply: the memory line shows under replies only.
+   */
   function conversationOf(messageId: string): string {
     const row = db
       .select({ conversationId: messages.conversationId })
       .from(messages)
-      .where(eq(messages.id, messageId))
+      .where(and(eq(messages.id, messageId), eq(messages.role, 'assistant')))
       .get();
     if (row === undefined) throw new MemoryError('not_found', MESSAGES.messageNotFound);
     return row.conversationId;
@@ -234,16 +249,23 @@ export function createMemoryStore(
     return toEvent(row);
   }
 
-  function deleteFact(id: string): boolean {
-    return db.delete(memoryFacts).where(eq(memoryFacts.id, id)).run().changes > 0;
+  /** The event of a fact just saved. */
+  function savedEvent(messageId: string, row: FactRow): MemoryEvent {
+    return insertEvent({
+      messageId,
+      kind: 'saved',
+      factId: row.id,
+      text: row.text,
+      origin: row.origin,
+      factRevision: row.revision,
+    });
   }
 
-  /** The event of a fact forgotten, deleted already: what it takes to put the fact back. */
-  function forgottenEvent(
-    messageId: string,
-    row: FactRow,
-    replacement?: { replacedBy: string },
-  ): MemoryEvent {
+  /**
+   * The event of a fact just forgotten, deleted already: what it takes to put the fact back. With
+   * `replacedBy`, forgotten to make room for that new fact.
+   */
+  function forgottenEvent(messageId: string, row: FactRow, replacedBy?: string): MemoryEvent {
     return insertEvent({
       messageId,
       kind: 'forgotten',
@@ -253,7 +275,7 @@ export function createMemoryStore(
       factRevision: row.revision,
       factCreatedAt: row.createdAt,
       factConversationId: row.conversationId,
-      ...(replacement === undefined ? {} : { reason: 'make_room', ...replacement }),
+      ...(replacedBy === undefined ? {} : { reason: 'make_room', replacedBy }),
     });
   }
 
@@ -272,12 +294,13 @@ export function createMemoryStore(
   }
 
   /**
-   * Puts a forgotten fact back as it was, unless a fact of its identifier came back since; into a
-   * full card only when `exchanged` for a fact just deleted.
+   * Puts a forgotten fact back as it was, its revision included: nothing could touch it while it
+   * was forgotten. Refused when a fact of its identifier came back since, or, unless `evenIfFull`
+   * (an exchange for a fact just deleted), when the card is full.
    */
-  function restore(event: EventRow, exchanged: boolean): void {
+  function restore(event: EventRow, { evenIfFull }: { evenIfFull: boolean }): void {
     if (findRow(event.factId) !== undefined) throw new MemoryError('changed', MESSAGES.changed);
-    if (!exchanged && factCount() >= MAX_MEMORY_FACTS) {
+    if (!evenIfFull && factCount() >= MAX_MEMORY_FACTS) {
       throw new MemoryError('full', MESSAGES.fullUndo);
     }
     insertFact({
@@ -285,89 +308,75 @@ export function createMemoryStore(
       text: event.text,
       origin: event.origin,
       conversationId: event.factConversationId,
-      revision: event.factRevision + 1,
+      revision: event.factRevision,
       ...(event.factCreatedAt === null ? {} : { createdAt: event.factCreatedAt }),
     });
   }
 
-  /** The event, not undone, that saved `factId`: the new fact of a replacement. */
-  function savedEventOf(factId: string): EventRow | undefined {
-    return db
-      .select()
-      .from(memoryEvents)
-      .where(
-        and(
-          eq(memoryEvents.kind, 'saved'),
-          eq(memoryEvents.factId, factId),
-          eq(memoryEvents.undone, false),
-        ),
-      )
-      .get();
-  }
-
-  /** The event, not undone, that forgot a fact to make room for `factId`. */
-  function replacementOf(factId: string): EventRow | undefined {
-    return db
-      .select()
-      .from(memoryEvents)
-      .where(
-        and(
-          eq(memoryEvents.kind, 'forgotten'),
-          eq(memoryEvents.reason, 'make_room'),
-          eq(memoryEvents.replacedBy, factId),
-          eq(memoryEvents.undone, false),
-        ),
-      )
-      .get();
-  }
-
   /**
-   * Undoes a replacement, from either of its two events: the new fact goes and the old one comes
-   * back, whether the card is full or not; refused when either changed since.
+   * The two events of a replacement, from either of them: the old fact forgotten to make room,
+   * and the new one saved; `undefined` for an event of no replacement still standing.
    */
-  function exchange(forgotten: EventRow, saved: EventRow): void {
-    unchangedSince(saved);
-    deleteFact(saved.factId);
-    restore(forgotten, true);
+  function replacementPair(event: EventRow): { forgotten: EventRow; saved: EventRow } | undefined {
+    const pending = eq(memoryEvents.undone, false);
+    if (event.kind === 'saved') {
+      const forgotten = db
+        .select()
+        .from(memoryEvents)
+        .where(
+          and(
+            eq(memoryEvents.kind, 'forgotten'),
+            eq(memoryEvents.reason, 'make_room'),
+            eq(memoryEvents.replacedBy, event.factId),
+            pending,
+          ),
+        )
+        .get();
+      return forgotten === undefined ? undefined : { forgotten, saved: event };
+    }
+    if (event.kind !== 'forgotten' || event.replacedBy === null) return undefined;
+    const saved = db
+      .select()
+      .from(memoryEvents)
+      .where(
+        and(eq(memoryEvents.kind, 'saved'), eq(memoryEvents.factId, event.replacedBy), pending),
+      )
+      .get();
+    if (saved === undefined) throw new MemoryError('changed', MESSAGES.changed);
+    return { forgotten: event, saved };
   }
 
   function undoEvent(event: EventRow): MemoryEvent[] {
     if (event.undone) throw new MemoryError('undone', MESSAGES.undone);
+    const pair = replacementPair(event);
+    if (pair !== undefined) {
+      // An exchange, whether the card is full or not: the new fact goes, the old one comes back.
+      unchangedSince(pair.saved);
+      deleteFact(pair.saved.factId);
+      restore(pair.forgotten, { evenIfFull: true });
+      const other = event.id === pair.saved.id ? pair.forgotten : pair.saved;
+      return [markUndone(event), markUndone(other)];
+    }
     switch (event.kind) {
-      case 'saved': {
-        const forgotten = replacementOf(event.factId);
-        if (forgotten !== undefined) {
-          exchange(forgotten, event);
-          return [markUndone(event), markUndone(forgotten)];
-        }
+      case 'saved':
         unchangedSince(event);
         deleteFact(event.factId);
-        return [markUndone(event)];
-      }
+        break;
       case 'updated': {
         const row = unchangedSince(event);
         rewriteFact(row, event.previous ?? row.text, event.previousOrigin ?? row.origin);
-        return [markUndone(event)];
+        break;
       }
-      case 'forgotten': {
-        if (event.reason !== 'make_room' || event.replacedBy === null) {
-          restore(event, false);
-          return [markUndone(event)];
-        }
-        const saved = savedEventOf(event.replacedBy);
-        if (saved === undefined) throw new MemoryError('changed', MESSAGES.changed);
-        exchange(event, saved);
-        return [markUndone(event), markUndone(saved)];
-      }
+      case 'forgotten':
+        restore(event, { evenIfFull: false });
+        break;
     }
+    return [markUndone(event)];
   }
 
   return {
     list() {
-      return db
-        .select(factColumns)
-        .from(memoryFacts)
-        .leftJoin(conversations, eq(memoryFacts.conversationId, conversations.id))
+      return selectFacts()
         .orderBy(desc(memoryFacts.createdAt), desc(memoryFacts.id))
         .all()
         .map(toFact);
@@ -384,13 +393,25 @@ export function createMemoryStore(
         return toFact(insertFact({ text: checked, origin: 'manual', conversationId: null }));
       });
     },
-    correct(id, text) {
+    correct(id, text, origin) {
       const checked = checkedText(text);
-      return db.transaction(() => toFact(rewriteFact(requireRow(id), checked, 'said')));
+      return db.transaction(() => toFact(rewriteFact(requireRow(id), checked, origin)));
     },
-    remove: deleteFact,
+    remove(id) {
+      return db.transaction(() => {
+        // The lines that name the fact go with it: its own events, and the one that forgot a fact
+        // to make room for it.
+        db.delete(memoryEvents)
+          .where(or(eq(memoryEvents.factId, id), eq(memoryEvents.replacedBy, id)))
+          .run();
+        return deleteFact(id);
+      });
+    },
     clear() {
-      db.delete(memoryFacts).run();
+      db.transaction(() => {
+        db.delete(memoryEvents).run();
+        db.delete(memoryFacts).run();
+      });
     },
     remember({ messageId, text, origin }) {
       const checked = checkedText(text);
@@ -398,15 +419,7 @@ export function createMemoryStore(
         const conversationId = conversationOf(messageId);
         if (factCount() >= MAX_MEMORY_FACTS) throw new MemoryError('full', MESSAGES.fullMurphy);
         const row = insertFact({ text: checked, origin, conversationId });
-        const event = insertEvent({
-          messageId,
-          kind: 'saved',
-          factId: row.id,
-          text: row.text,
-          origin: row.origin,
-          factRevision: row.revision,
-        });
-        return { fact: toFact(row), event };
+        return { fact: toFact(row), event: savedEvent(messageId, row) };
       });
     },
     update({ messageId, factId, text, origin }) {
@@ -414,7 +427,7 @@ export function createMemoryStore(
       return db.transaction(() => {
         conversationOf(messageId);
         const before = requireRow(factId);
-        const row = rewriteFact(before, checked, origin ?? before.origin);
+        const row = rewriteFact(before, checked, origin);
         const event = insertEvent({
           messageId,
           kind: 'updated',
@@ -443,16 +456,8 @@ export function createMemoryStore(
         const old = requireRow(factId);
         deleteFact(old.id);
         const row = insertFact({ text: checked, origin, conversationId });
-        const forgotten = forgottenEvent(messageId, old, { replacedBy: row.id });
-        const saved = insertEvent({
-          messageId,
-          kind: 'saved',
-          factId: row.id,
-          text: row.text,
-          origin: row.origin,
-          factRevision: row.revision,
-        });
-        return { fact: toFact(row), events: [forgotten, saved] };
+        const forgotten = forgottenEvent(messageId, old, row.id);
+        return { fact: toFact(row), events: [forgotten, savedEvent(messageId, row)] };
       });
     },
     undo(eventId) {

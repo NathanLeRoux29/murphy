@@ -109,8 +109,10 @@ describe('MessageStore (in memory)', () => {
       text: 'Aime le far',
       origin: 'inferred',
     });
-    // Only replies carry a memory line: an event tied to a message of the owner is not shown.
-    db.memory.remember({ messageId: question.id, text: 'Code en TypeScript', origin: 'said' });
+    // Only replies carry a memory line: the memory refuses to write for a message of the owner.
+    expect(() =>
+      db.memory.remember({ messageId: question.id, text: 'Code en TypeScript', origin: 'said' }),
+    ).toThrow('Message introuvable.');
     const listed = db.messages.list(id);
     expect(listed.map((message) => message.memory)).toEqual([
       undefined,

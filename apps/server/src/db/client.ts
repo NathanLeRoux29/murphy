@@ -53,6 +53,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   }
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
+  // Deleted content is overwritten: an erased fact or conversation does not stay in the file.
+  sqlite.pragma('secure_delete = ON');
   const db = drizzle(sqlite, { schema });
   try {
     migrate(db, { migrationsFolder: options.migrationsFolder });

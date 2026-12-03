@@ -40,7 +40,7 @@ Formats partagés dans `@murphy/shared` (#159) ; le serveur et l'appli valident 
 - **Événement mémoire** : `id`, `kind` (`saved`, `updated`, `forgotten`), `factId`, `text`, `previous` (ancienne valeur, pour `updated`), `undone`, et pour un oubli fait pour libérer de la place `reason: 'make_room'` et `replacedBy` (`id` du fait retenu à sa place). Un message de Murphy porte la liste de ses événements (`memory`), comme `sources` et `activity`. Lecture tolérante : un `kind` inconnu est ignoré, jamais la conversation entière.
 - **Flux** : événement SSE `memory`, un par changement, envoyé au moment où l'outil agit.
 - **Source de type discussion** : `{ kind: 'conversation', conversationId, messageId, title, date }`, dans la même liste que les sources web et sous le même plafond (`MAX_SOURCES`). Une source web sans `kind` reste valide (lignes déjà enregistrées). `renumberCitations` traite les deux.
-- **Stockage** (#160) : table `memory_facts` (`conversation_id` en `ON DELETE SET NULL`) ; table `memory_events` liée au message de Murphy (`message_id` en cascade), qui garde de quoi réafficher la ligne et annuler, dont `reason` et `replacedBy`.
+- **Stockage** (#160) : table `memory_facts` (`conversation_id` en `ON DELETE SET NULL`) ; table `memory_events` liée au message de Murphy (`message_id` en cascade), qui garde de quoi réafficher la ligne et annuler, dont `reason` et `replacedBy`. Supprimer un fait supprime les événements qui le nomment ; « Tout effacer » supprime tous les événements ; la base écrase le contenu supprimé (`secure_delete`).
 - **Index** (#162) : table FTS5 ordinaire (sans contenu externe) sur le texte des messages (propriétaire et Murphy), avec `message_id`, `conversation_id` et la date en colonnes `UNINDEXED`, tokenizer `unicode61 remove_diacritics 2` (accents et casse ignorés). Des déclencheurs la tiennent à jour : ajout et suppression de message, et `AFTER UPDATE OF content ON messages` seulement, car `setActivity` réécrit la ligne du message pendant le flux. La migration indexe tous les messages existants.
 - **Routes** (même authentification que le reste) : `GET /memory`, `POST /memory`, `PATCH /memory/:id`, `DELETE /memory/:id`, `DELETE /memory`, `POST /memory/events/:id/undo`. `GET /messages` rend `memory` pour chaque message de Murphy.
 
@@ -69,7 +69,7 @@ Un bloc fixe du serveur (#161), comme celui de la recherche web :
 
 ### Le propriétaire corrige
 
-- **Depuis la ligne** (#163) : un panneau propose de corriger (120 caractères, compteur), de supprimer (avec confirmation) ou d'annuler. Après l'action, la ligne garde la trace (« Tu as supprimé : … », « Mise à jour annulée : … ») ; une suppression faite par le propriétaire ne s'annule pas.
+- **Depuis la ligne** (#163) : un panneau propose de corriger (120 caractères, compteur), de supprimer (avec confirmation) ou d'annuler. Après l'action, la ligne garde la trace (« Tu as supprimé : … », « Mise à jour annulée : … ») jusqu'au rechargement ; une suppression faite par le propriétaire ne s'annule pas, et elle emporte les lignes qui nomment le fait : au rechargement, elles ont disparu des anciennes réponses.
 - **Depuis l'écran Mémoire** (#164) : jauge, liste du plus récent au plus ancien avec l'origine et la date, panneau d'un fait (discussion d'origine touchable, ou « Appris dans une discussion supprimée »), ajout à la main, tout effacer avec confirmation (« Tes discussions ne sont pas touchées »). À partir de 90 faits : « Plus que N places… » ; à 100 : « Ta fiche est pleine… » ; l'ajout à la main est alors désactivé avec l'explication « Pour ajouter un fait à la main, supprime d'abord un fait. », et la route le refuse (409).
 - Un fait corrigé par le propriétaire passe à `origin: said`.
 
@@ -79,12 +79,12 @@ Un bloc fixe du serveur (#161), comme celui de la recherche web :
 
 | Événement | Annuler |
 | --- | --- |
-| `saved` | supprime le fait |
+| `saved` | supprime le fait ; pour le nouveau fait d'un remplacement, fait le même échange que `make_room` |
 | `updated` | remet l'ancienne valeur |
-| `forgotten` | remet le fait |
+| `forgotten` | remet le fait tel qu'il était |
 | `forgotten` avec `reason: 'make_room'` | échange toujours : remet l'ancien fait et retire celui retenu à sa place (`replacedBy`), que la fiche soit pleine ou non ; 409 si l'ancien **ou** le nouveau a changé depuis |
 
-Au rechargement, la ligne montre l'événement tel que Murphy l'a fait, marqué s'il a été annulé ; le panneau lit l'état actuel du fait dans la fiche (corrigé, supprimé). Remettre un fait oublié (oubli ordinaire) dans une fiche redevenue pleine est refusé (409) : le propriétaire fait d'abord de la place.
+Un remplacement s'annule depuis l'un ou l'autre de ses deux événements, et les deux sont annulés ensemble. Au rechargement, la ligne montre l'événement tel que Murphy l'a fait, marqué s'il a été annulé ; le panneau lit l'état actuel du fait dans la fiche (corrigé). Un fait supprimé par le propriétaire emporte ses événements : leur annulation répond 404. Remettre un fait oublié (oubli ordinaire) dans une fiche redevenue pleine est refusé (409) : le propriétaire fait d'abord de la place.
 
 ### Recherche dans les anciennes discussions
 
@@ -102,7 +102,7 @@ Bulles aux libellés variés, comme les autres outils : « fouille tes vieilles 
 - **Injection de consignes** : une page lue ou un ancien message peut pousser Murphy à retenir un faux fait, qui reviendrait ensuite à chaque message. Garde-fous : la fiche et les extraits de discussions sont rendus au modèle comme des données délimitées et neutralisées, jamais comme des consignes ; chaque fait fait 120 caractères au plus ; chaque écriture se voit sous la réponse et s'annule.
 - **Requêtes FTS5** construites par le serveur : pas d'injection d'opérateurs ni de SQL.
 - **Tout reste sur le PC** : la fiche et l'index sont dans la base SQLite du serveur. Comme le reste de la discussion, la fiche part vers le modèle avec chaque message ; elle ne part vers aucun autre service.
-- **Suppression** : supprimer une discussion retire ses messages de l'index ; ses faits restent, sans lien vers elle. « Tout effacer » vide la fiche sans toucher aux discussions.
+- **Suppression** : supprimer une discussion retire ses messages de l'index ; ses faits restent, sans lien vers elle. « Tout effacer » vide la fiche et supprime tous les événements (les lignes « Murphy a retenu » disparaissent des anciennes réponses, plus rien n'est annulable), sans toucher aux discussions ; supprimer un fait supprime aussi les événements qui le nomment. Le contenu supprimé est écrasé dans le fichier SQLite (`secure_delete`).
 - **Tests** : le CI n'appelle jamais le vrai modèle ; le faux modèle (`apps/server/test/fakeLlm.ts`) joue retenir, mettre à jour, oublier, fiche pleine, secret refusé et recherche dans les discussions.
 
 ## Accessibilité

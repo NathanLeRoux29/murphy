@@ -260,6 +260,21 @@ describe('memory routes', () => {
       expectError(again.json(), 'not_found', 'Fait introuvable.');
     });
 
+    it('removes with a fact the memory lines that name it: they can no longer be undone', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const { conversationId, messageId } = seedReply(db);
+      const { fact, event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
+      await app.inject({ method: 'DELETE', url: `/memory/${fact.id}`, headers: authHeaders });
+      expect(db.messages.list(conversationId)[0]?.memory).toBeUndefined();
+      const undo = await app.inject({
+        method: 'POST',
+        url: `/memory/events/${event.id}/undo`,
+        headers: authHeaders,
+      });
+      expect(undo.statusCode).toBe(404);
+      expectError(undo.json(), 'not_found', 'Événement introuvable.');
+    });
+
     it('refuses an invalid identifier (400)', async () => {
       const { app, authHeaders } = await buildTestApp();
       const response = await app.inject({
@@ -271,16 +286,29 @@ describe('memory routes', () => {
       expectError(response.json(), 'invalid_request', 'Identifiant de fait invalide.');
     });
 
-    it('empties the card (204), keeping the conversations', async () => {
+    it('empties the card and the memory lines (204), keeping the conversations', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const { conversationId, messageId } = seedReply(db);
-      db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
+      const { event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
       db.memory.add('Ajouté');
       const response = await app.inject({ method: 'DELETE', url: '/memory', headers: authHeaders });
       expect(response.statusCode).toBe(204);
       expect(db.memory.count()).toBe(0);
       expect(db.conversations.get(conversationId)).toBeDefined();
-      expect(db.messages.list(conversationId)).toHaveLength(1);
+      const messages = await app.inject({
+        method: 'GET',
+        url: `/conversations/${conversationId}/messages`,
+        headers: authHeaders,
+      });
+      const listed = messageListResponseSchema.parse(messages.json()).messages;
+      expect(listed).toHaveLength(1);
+      expect(listed[0]?.memory).toBeUndefined();
+      const undo = await app.inject({
+        method: 'POST',
+        url: `/memory/events/${event.id}/undo`,
+        headers: authHeaders,
+      });
+      expect(undo.statusCode).toBe(404);
     });
   });
 
@@ -312,11 +340,11 @@ describe('memory routes', () => {
     it('undoes a replacement by an exchange, returning both events', async () => {
       const test = await buildTestApp();
       const { messageId } = seedReply(test.db);
-      fill(test.db, MAX_MEMORY_FACTS);
-      const old = test.db.memory.list()[0];
+      const old = test.db.memory.add('Ancien');
+      fill(test.db, MAX_MEMORY_FACTS - 1);
       const { events } = test.db.memory.replace({
         messageId,
-        factId: old?.id ?? '',
+        factId: old.id,
         text: 'Nouveau',
         origin: 'said',
       });
@@ -325,7 +353,10 @@ describe('memory routes', () => {
       expect(undoMemoryEventResponseSchema.parse(response.json()).events).toEqual(
         events.map((event) => ({ ...event, undone: true })),
       );
-      expect(test.db.memory.get(old?.id ?? '')).toBeDefined();
+      expect(test.db.memory.get(old.id)).toMatchObject({
+        text: 'Ancien',
+        createdAt: old.createdAt,
+      });
     });
 
     it('refuses an event whose fact changed since (409)', async () => {
@@ -336,7 +367,7 @@ describe('memory routes', () => {
         text: 'Retenu',
         origin: 'said',
       });
-      test.db.memory.correct(fact.id, 'Corrigé');
+      test.db.memory.correct(fact.id, 'Corrigé', 'said');
       const response = await undo(test, event.id);
       expect(response.statusCode).toBe(409);
       expectError(response.json(), 'conflict', CHANGED);

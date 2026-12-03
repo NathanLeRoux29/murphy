@@ -6,7 +6,7 @@ import {
 } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
-import { INVALID_FACT_TEXT, MemoryError } from '../db/memory.js';
+import { FACT_NOT_FOUND, INVALID_FACT_TEXT, MemoryError } from '../db/memory.js';
 import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
 import { parseId } from './params.js';
 
@@ -16,7 +16,6 @@ interface MemoryRoutesOptions {
 
 const INVALID_FACT_ID = 'Identifiant de fait invalide.';
 const INVALID_EVENT_ID = "Identifiant d'événement invalide.";
-const FACT_NOT_FOUND = 'Fait introuvable.';
 
 /** The text of the body, validated with the shared schema (the store checks it again). */
 function bodyText(body: unknown): string {
@@ -61,7 +60,7 @@ export const memoryRoutes: FastifyPluginCallback<MemoryRoutesOptions> = (app, { 
 
   app.patch('/memory/:id', (request): MemoryFact => {
     const id = parseId(request.params, INVALID_FACT_ID);
-    return write(() => db.memory.correct(id, bodyText(request.body)));
+    return write(() => db.memory.correct(id, bodyText(request.body), 'said'));
   });
 
   app.delete('/memory/:id', (request, reply) => {

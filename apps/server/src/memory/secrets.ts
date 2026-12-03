@@ -6,7 +6,7 @@
  */
 export type SecretKind = 'card' | 'key' | 'random' | 'password' | 'code';
 
-/** Keys and tokens with a known prefix, read on the text as written. */
+/** Keys and tokens with a known prefix, read on the text as written (once NFKC normalized). */
 const KEY_PATTERNS: readonly RegExp[] = [
   // OpenAI, Anthropic and the many services that copied their `sk-` keys.
   /\bsk-[A-Za-z0-9_-]{20,}/,
@@ -15,21 +15,32 @@ const KEY_PATTERNS: readonly RegExp[] = [
   // GitHub tokens, classic and fine-grained.
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  // GitLab personal access tokens.
   /\bglpat-[A-Za-z0-9_-]{20,}/,
+  // Slack bot, user, app and refresh tokens.
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/,
   // AWS access keys.
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+  // Google API keys.
   /\bAIza[A-Za-z0-9_-]{30,}/,
+  // Hugging Face tokens.
   /\bhf_[A-Za-z0-9]{30,}/,
+  // npm tokens.
   /\bnpm_[A-Za-z0-9]{30,}/,
+  // Tailscale auth and API keys.
   /\btskey-[A-Za-z0-9-]{16,}/,
   // A JSON web token: its header and its payload, both JSON objects in base64url.
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./,
+  // The header of a private key in PEM.
   /BEGIN [A-Z ]*PRIVATE KEY/,
 ];
 
-/** Digits in groups split by one space or one dash, as a card number is written. */
-const DIGIT_GROUPS = /\d+(?:[ -]\d+)*/g;
+/**
+ * Digits in groups, as a card number is written: split by spaces (no-break ones included once
+ * normalized), dots, slashes, underscores or dashes.
+ */
+const DIGIT_GROUPS = /\d+(?:[\s./_-]+\d+)*/g;
+const GROUP_SEPARATOR = /[\s./_-]+/;
 
 const CARD_MIN_DIGITS = 13;
 const CARD_MAX_DIGITS = 19;
@@ -54,7 +65,7 @@ function passesLuhn(digits: string): boolean {
  */
 function hasCardNumber(text: string): boolean {
   for (const [run] of text.matchAll(DIGIT_GROUPS)) {
-    const groups = run.split(/[ -]/);
+    const groups = run.split(GROUP_SEPARATOR);
     for (let first = 0; first < groups.length; first += 1) {
       let digits = '';
       for (const group of groups.slice(first)) {
@@ -75,8 +86,9 @@ const RANDOM_CAPITALS = 0.25;
 
 /**
  * Whether the text holds a long random string: 20 letters and digits in a row, with a digit, or
- * with capitals and small letters mixed like base64. A long word has no digit, a long number no
- * letter; dashes, dots and slashes split addresses and identifiers into shorter blocks.
+ * with capitals and small letters mixed like base64. A long word has no digit; a long number, even
+ * with a letter, is no key; dashes, dots and slashes split addresses and identifiers into shorter
+ * blocks.
  */
 function hasRandomString(text: string): boolean {
   for (const [run] of text.matchAll(LONG_RUN)) {
@@ -95,12 +107,28 @@ function hasRandomString(text: string): boolean {
  * apostrophes.
  */
 function normalized(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[‘’ʼ]/g, "'");
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u02bc]/g, "'");
 }
 
 /** Phrases that name a password or a code without giving one: left out before the rules run. */
-const HARMLESS =
-  /\b(?:gestionnaires? de mots? de passe|password managers?|codes? postale?s?|code de la route|dress code|code source|code insee)\b/g;
+const HARMLESS = new RegExp(
+  String.raw`\b(?:` +
+    [
+      String.raw`gestionnaires?\s+de\s+mots?[\s-]+de[\s-]+passe`,
+      String.raw`password\s+managers?`,
+      String.raw`codes?\s+postale?s?`,
+      String.raw`code\s+de\s+la\s+route`,
+      String.raw`dress\s+code`,
+      String.raw`code\s+source`,
+      String.raw`code\s+insee`,
+    ].join('|') +
+    String.raw`)\b`,
+  'g',
+);
 
 /** What introduces a value: a colon, an equals sign, « est », « c'est », « vaut », « is ». */
 const VALUE_INTRO = String.raw`(?:[:=]|\b(?:est|c'est|vaut|is)\b)`;
@@ -110,18 +138,48 @@ function wordsBetween(count: number): string {
   return String.raw`(?:[\s,]+[^\s:=,]+){0,${String(count)}}?`;
 }
 
-/** A value introduced after the name, a few words later: « … du wifi : maison ». */
-function introducedValue(count: number): string {
-  return wordsBetween(count) + String.raw`[\s,]*` + VALUE_INTRO + String.raw`\s*\S`;
+/**
+ * A value introduced after the name, a few words later: « … du wifi : maison ». With `value`, the
+ * value must also match it (a lookahead on the word after the introduction).
+ */
+function introducedValue(count: number, value = ''): string {
+  return wordsBetween(count) + String.raw`[\s,]*` + VALUE_INTRO + String.raw`\s*` + value + '\\S';
 }
 
-const PASSWORD = new RegExp(
-  String.raw`\b(?:mots? de passe|mdp|password|passwd|pwd|passphrase|phrase secrete)\b` +
-    introducedValue(4),
-);
+/** A word with three digits at least: « 4512 », « 45B12 ». */
+const THREE_DIGITS = String.raw`(?=\S*\d\S*\d\S*\d)`;
+
+/** A word with a digit: « hunter2 », « a8f3k29 ». */
+const A_DIGIT = String.raw`(?=\S*\d)`;
+
+const PASSWORD_NAME = String.raw`\b(?:mots?[\s-]+de[\s-]+passe|mdp|password|passwd|pwd|passcode|passphrase|phrase\s+secrete)\b`;
+
+const PASSWORD_PATTERNS: readonly RegExp[] = [
+  // « mot de passe du wifi : maison », « my password's hunter2 ».
+  new RegExp(PASSWORD_NAME + String.raw`(?:'s\s*\S|` + introducedValue(6) + ')'),
+  // « mot de passe wifi hunter2 »: a word of letters and digits a few words later.
+  new RegExp(PASSWORD_NAME + wordsBetween(3) + String.raw`[\s,]+(?=\S*[a-z])(?=\S*\d)`),
+  // « mot de passe 4821 ».
+  new RegExp(PASSWORD_NAME + String.raw`\s+\d{4,}`),
+];
 
 /** The names of a code that is always secret. */
-const SECRET_CODE = String.raw`(?:digicode|code pin|code puk|puk|cvv|cvc|cryptogramme|code secret|code confidentiel|code d'acces|code d'entree|code de (?:la |l')?(?:porte|immeuble|portail|garage|alarme|coffre|cadenas|carte|telephone|deverrouillage|securite)|code (?:wifi|wi-fi|alarme|porte|portail|immeuble|carte)|cle (?:wifi|wi-fi|wpa))`;
+const SECRET_CODE = String.raw`(?:${[
+  'digicode',
+  String.raw`code\s+pin`,
+  String.raw`code\s+puk`,
+  'puk',
+  'cvv',
+  'cvc',
+  'cryptogramme',
+  String.raw`code\s+secret`,
+  String.raw`code\s+confidentiel`,
+  String.raw`code\s+d'acces`,
+  String.raw`code\s+d'entree`,
+  String.raw`code\s+(?:de\s+(?:la\s+|l')?|du\s+)?(?:porte|immeuble|portail|garage|alarme|coffre|cadenas|carte|telephone|deverrouillage|securite)`,
+  String.raw`code\s+(?:wifi|wi-fi)`,
+  String.raw`cle\s+(?:wifi|wi-fi|wpa)`,
+].join('|')})`;
 
 const CODE_PATTERNS: readonly RegExp[] = [
   // A secret code given after a colon or « est », or as a word with three digits at least.
@@ -130,29 +188,36 @@ const CODE_PATTERNS: readonly RegExp[] = [
       introducedValue(4) +
       '|' +
       wordsBetween(4) +
-      String.raw`[\s,]+(?=\S*\d\S*\d\S*\d))`,
+      String.raw`[\s,]+` +
+      THREE_DIGITS +
+      ')',
   ),
-  // Any code given with a digit: « code : 1234 », « le code est 12B4 ».
-  new RegExp(
-    String.raw`\bcode\b` +
-      wordsBetween(3) +
-      String.raw`[\s,]*` +
-      VALUE_INTRO +
-      String.raw`\s*(?=\S*\d)`,
-  ),
-  // « le code 2580 ».
-  /\bcode\s+\d/,
+  // Any code given with three digits: « code : 1234 », « le code est 12B4 ».
+  new RegExp(String.raw`\bcode\b` + introducedValue(3, THREE_DIGITS)),
+  // « le code 2580 », but not « code 8 heures par jour » nor « Code 46 ».
+  /\bcode\s+\d{3,}/,
   // « PIN 1234 », « PIN : 1234 ».
   new RegExp(String.raw`\bpin\s*` + VALUE_INTRO + String.raw`?\s*\d{4,}`),
 ];
 
+/**
+ * A key, a token, a licence or a wifi given with a value that holds a digit: « Sa clé API est
+ * a8f3k29 », « Le wifi de la maison : soleil42 ».
+ */
+const NAMED_KEY = new RegExp(
+  String.raw`\b(?:cles?|tokens?|jetons?|licences?|wi-?fi)\b` + introducedValue(4, A_DIGIT),
+);
+
 /** What kind of secret the fact holds, `undefined` when the filter finds none. */
 export function findSecret(text: string): SecretKind | undefined {
-  if (KEY_PATTERNS.some((pattern) => pattern.test(text))) return 'key';
-  if (hasCardNumber(text)) return 'card';
-  const words = normalized(text).replace(HARMLESS, ' _ ');
-  if (PASSWORD.test(words)) return 'password';
+  // Full-width letters and digits, no-break spaces and the like read as their plain forms.
+  const plain = text.normalize('NFKC');
+  if (KEY_PATTERNS.some((pattern) => pattern.test(plain))) return 'key';
+  if (hasCardNumber(plain)) return 'card';
+  const words = normalized(plain).replace(HARMLESS, ' _ ');
+  if (PASSWORD_PATTERNS.some((pattern) => pattern.test(words))) return 'password';
   if (CODE_PATTERNS.some((pattern) => pattern.test(words))) return 'code';
-  if (hasRandomString(text)) return 'random';
+  if (NAMED_KEY.test(words)) return 'key';
+  if (hasRandomString(plain)) return 'random';
   return undefined;
 }

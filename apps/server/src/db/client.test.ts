@@ -85,6 +85,21 @@ describe('createDb', () => {
     raw.close();
   });
 
+  it('overwrites deleted content, so that an erased fact does not stay in the file', () => {
+    const file = path.join(dir, 'secure.sqlite');
+    const db = createDb(file, { migrationsFolder });
+    const marker = 'Fait effacé zqxjkv';
+    const fact = db.memory.add(marker);
+    db.memory.remove(fact.id);
+    db.close();
+    const bytes = Buffer.concat(
+      [file, `${file}-wal`]
+        .filter((candidate) => fs.existsSync(candidate))
+        .map((candidate) => fs.readFileSync(candidate)),
+    );
+    expect(bytes.includes(Buffer.from(marker))).toBe(false);
+  });
+
   it('uses WAL journaling on a file database', () => {
     const file = path.join(dir, 'wal.sqlite');
     createDb(file, { migrationsFolder }).close();

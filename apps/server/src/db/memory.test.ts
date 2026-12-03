@@ -24,15 +24,20 @@ function nth<T>(list: readonly T[], index: number): T {
   return item;
 }
 
-/** Runs `fn` and returns the reason it was refused for. */
-function refusal(fn: () => unknown): MemoryRefusal {
+/** The memory error `fn` throws; any other error is thrown again. */
+function caught(fn: () => unknown): MemoryError {
   try {
     fn();
   } catch (error) {
-    if (error instanceof MemoryError) return error.reason;
+    if (error instanceof MemoryError) return error;
     throw error;
   }
   throw new Error('Not refused.');
+}
+
+/** The reason `fn` was refused for. */
+function refusal(fn: () => unknown): MemoryRefusal {
+  return caught(fn).reason;
 }
 
 describe('MemoryStore', () => {
@@ -105,7 +110,7 @@ describe('MemoryStore', () => {
       const second = db.memory.add('Deuxième');
       const third = db.memory.add('Troisième');
       // A correction does not move a fact: the list follows when it was learned.
-      db.memory.correct(first.id, 'Premier, corrigé');
+      db.memory.correct(first.id, 'Premier, corrigé', 'said');
       expect(db.memory.list().map((fact) => fact.id)).toEqual([third.id, second.id, first.id]);
     });
 
@@ -130,17 +135,9 @@ describe('MemoryStore', () => {
 
     it('refuses a fact added by hand once the card is full', () => {
       fill(MAX_MEMORY_FACTS);
-      const error = (() => {
-        try {
-          db.memory.add('Un de trop');
-        } catch (caught) {
-          return caught;
-        }
-        return undefined;
-      })();
-      expect(error).toBeInstanceOf(MemoryError);
-      expect((error as MemoryError).reason).toBe('full');
-      expect((error as MemoryError).message).toBe(
+      const error = caught(() => db.memory.add('Un de trop'));
+      expect(error.reason).toBe('full');
+      expect(error.message).toBe(
         "Ta fiche est pleine. Pour ajouter un fait à la main, supprime d'abord un fait.",
       );
       expect(db.memory.count()).toBe(MAX_MEMORY_FACTS);
@@ -149,7 +146,7 @@ describe('MemoryStore', () => {
     it('corrects a fact: its text, `said` origin and date change, the rest stays', () => {
       const { messageId, conversationId } = seedReply();
       const { fact } = db.memory.remember({ messageId, text: 'Habite à Lyon', origin: 'inferred' });
-      const corrected = db.memory.correct(fact.id, ' Habite à Annecy ');
+      const corrected = db.memory.correct(fact.id, ' Habite à Annecy ', 'said');
       expect(corrected).toEqual({
         ...fact,
         text: 'Habite à Annecy',
@@ -163,15 +160,17 @@ describe('MemoryStore', () => {
 
     it('refuses to correct an unknown fact, or with a refused text', () => {
       const fact = db.memory.add('Habite à Annecy');
-      expect(refusal(() => db.memory.correct(UNKNOWN_ID, 'Habite à Lyon'))).toBe('not_found');
-      expect(refusal(() => db.memory.correct(fact.id, ''))).toBe('invalid');
-      expect(refusal(() => db.memory.correct(fact.id, 'Code : 1234'))).toBe('secret');
+      expect(refusal(() => db.memory.correct(UNKNOWN_ID, 'Habite à Lyon', 'said'))).toBe(
+        'not_found',
+      );
+      expect(refusal(() => db.memory.correct(fact.id, '', 'said'))).toBe('invalid');
+      expect(refusal(() => db.memory.correct(fact.id, 'Code : 1234', 'said'))).toBe('secret');
       expect(db.memory.get(fact.id)).toEqual(fact);
     });
 
     it('corrects a fact even when the card is full', () => {
-      const [fact] = fill(MAX_MEMORY_FACTS);
-      expect(db.memory.correct(fact?.id ?? '', 'Corrigé').text).toBe('Corrigé');
+      const fact = nth(fill(MAX_MEMORY_FACTS), 0);
+      expect(db.memory.correct(fact.id, 'Corrigé', 'said').text).toBe('Corrigé');
     });
 
     it('removes one fact, and tells whether there was one', () => {
@@ -182,13 +181,45 @@ describe('MemoryStore', () => {
       expect(db.memory.list()).toEqual([kept]);
     });
 
-    it('clears the card without touching the conversations nor the lines under the replies', () => {
+    it('removes with a fact every event that names it, and nothing else', () => {
+      const { messageId, conversationId } = seedReply();
+      const old = db.memory.add('Ancien secret');
+      const { fact, events } = db.memory.replace({
+        messageId,
+        factId: old.id,
+        text: 'Nouveau secret',
+        origin: 'said',
+      });
+      const { event: updated } = db.memory.update({
+        messageId,
+        factId: fact.id,
+        text: 'Nouveau secret, précisé',
+        origin: 'said',
+      });
+      const { event: other } = db.memory.remember({ messageId, text: 'Autre', origin: 'said' });
+      db.memory.remove(fact.id);
+      // Its saved and updated events, and the event that forgot a fact to make room for it.
+      expect(db.messages.list(conversationId)[0]?.memory).toEqual([other]);
+      expect(JSON.stringify(db.messages.list(conversationId))).not.toContain('secret');
+      for (const event of [...events, updated]) {
+        expect(refusal(() => db.memory.undo(event.id))).toBe('not_found');
+      }
+    });
+
+    it('clears the card and every event, without touching the conversations', () => {
       const { messageId, conversationId } = seedReply();
       db.memory.add('Ajouté');
-      const { event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
+      const { event: saved } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
+      const forgottenFact = db.memory.add('Oublié');
+      const { event: forgotten } = db.memory.forget({ messageId, factId: forgottenFact.id });
       db.memory.clear();
       expect(db.memory.list()).toEqual([]);
-      expect(db.messages.list(conversationId)[0]?.memory).toEqual([event]);
+      expect(db.messages.list(conversationId)).toHaveLength(1);
+      expect(db.messages.list(conversationId)[0]?.memory).toBeUndefined();
+      expect(JSON.stringify(db.messages.list(conversationId))).not.toMatch(/Retenu|Oublié/);
+      for (const event of [saved, forgotten]) {
+        expect(refusal(() => db.memory.undo(event.id))).toBe('not_found');
+      }
     });
   });
 
@@ -238,6 +269,26 @@ describe('MemoryStore', () => {
       expect(db.messages.list(conversationId)[0]?.memory).toBeUndefined();
     });
 
+    it('refuses to write for a message of the owner', () => {
+      const { conversationId } = seedReply();
+      const question = db.messages.append({
+        conversationId,
+        role: 'user',
+        content: 'Retiens ça',
+        status: 'complete',
+      });
+      expect(
+        refusal(() =>
+          db.memory.remember({ messageId: question.id, text: 'Retenu', origin: 'said' }),
+        ),
+      ).toBe('not_found');
+      const fact = db.memory.add('Ajouté');
+      expect(refusal(() => db.memory.forget({ messageId: question.id, factId: fact.id }))).toBe(
+        'not_found',
+      );
+      expect(db.memory.list()).toEqual([fact]);
+    });
+
     it('refuses to write for a message that is gone', () => {
       const { messageId, conversationId } = seedReply();
       db.conversations.remove(conversationId);
@@ -273,25 +324,35 @@ describe('MemoryStore', () => {
       expect(db.messages.list(conversationId)[0]?.memory).toEqual([event]);
     });
 
-    it('keeps the origin of an updated fact when none is given', () => {
+    it('gives an updated fact the origin it is given, never the old one', () => {
       const { messageId } = seedReply();
       const original = db.memory.add('Habite à Lyon');
       const { fact } = db.memory.update({
         messageId,
         factId: original.id,
         text: 'Habite à Annecy',
+        origin: 'inferred',
       });
-      expect(fact.origin).toBe('manual');
+      expect(fact.origin).toBe('inferred');
     });
 
     it('refuses to update an unknown fact, or with a refused text', () => {
       const { messageId } = seedReply();
       const original = db.memory.add('Habite à Lyon');
       expect(
-        refusal(() => db.memory.update({ messageId, factId: UNKNOWN_ID, text: 'Habite à Annecy' })),
+        refusal(() =>
+          db.memory.update({
+            messageId,
+            factId: UNKNOWN_ID,
+            text: 'Habite à Annecy',
+            origin: 'said',
+          }),
+        ),
       ).toBe('not_found');
       expect(
-        refusal(() => db.memory.update({ messageId, factId: original.id, text: 'PIN 1234' })),
+        refusal(() =>
+          db.memory.update({ messageId, factId: original.id, text: 'PIN 1234', origin: 'said' }),
+        ),
       ).toBe('secret');
       expect(db.memory.get(original.id)).toEqual(original);
     });
@@ -323,6 +384,7 @@ describe('MemoryStore', () => {
         messageId,
         factId: fact.id,
         text: 'Habite à Annecy',
+        origin: 'said',
       });
       const { event: forgotten } = db.memory.forget({ messageId, factId: fact.id });
       expect(db.messages.list(conversationId)[0]?.memory).toEqual([saved, updated, forgotten]);
@@ -420,11 +482,12 @@ describe('MemoryStore', () => {
   });
 
   describe('undo', () => {
-    it('undoes a saved fact by removing it', () => {
+    it('undoes a saved fact by removing it alone', () => {
       const { messageId, conversationId } = seedReply();
-      const { fact, event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
+      const kept = db.memory.add('Gardé');
+      const { event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
       expect(db.memory.undo(event.id)).toEqual([{ ...event, undone: true }]);
-      expect(db.memory.get(fact.id)).toBeUndefined();
+      expect(db.memory.list()).toEqual([kept]);
       expect(db.messages.list(conversationId)[0]?.memory).toEqual([{ ...event, undone: true }]);
     });
 
@@ -511,36 +574,43 @@ describe('MemoryStore', () => {
     it('undoes a replacement by an exchange when the card has room', () => {
       const { messageId } = seedReply();
       const old = db.memory.add('Ancien');
-      db.memory.add('Autre');
+      const other = db.memory.add('Autre');
       const { fact, events } = db.memory.replace({
         messageId,
         factId: old.id,
         text: 'Nouveau',
         origin: 'said',
       });
-      db.memory.remove(db.memory.list().find((item) => item.text === 'Autre')?.id ?? '');
+      db.memory.remove(other.id);
       db.memory.undo(events[0].id);
       expect(db.memory.list().map((item) => item.text)).toEqual(['Ancien']);
       expect(db.memory.get(fact.id)).toBeUndefined();
     });
 
     it.each([
-      ['corrected by the owner', (db: Db, id: string) => db.memory.correct(id, 'Corrigé')],
-      ['removed by the owner', (db: Db, id: string) => db.memory.remove(id)],
-    ])('refuses to undo a replacement whose new fact was %s', (_name, change) => {
-      const { messageId } = seedReply();
-      const old = db.memory.add('Ancien');
-      const { fact, events } = db.memory.replace({
-        messageId,
-        factId: old.id,
-        text: 'Nouveau',
-        origin: 'said',
-      });
-      change(db, fact.id);
-      const before = db.memory.list();
-      expect(refusal(() => db.memory.undo(events[0].id))).toBe('changed');
-      expect(db.memory.list()).toEqual(before);
-    });
+      ['forgotten', 'corrected', 'changed', 0],
+      ['saved', 'corrected', 'changed', 1],
+      ['forgotten', 'removed', 'not_found', 0],
+      ['saved', 'removed', 'not_found', 1],
+    ] as const)(
+      'refuses to undo the %s half of a replacement whose new fact was %s since',
+      (_half, change, reason, index) => {
+        const { messageId } = seedReply();
+        const old = db.memory.add('Ancien');
+        const { fact, events } = db.memory.replace({
+          messageId,
+          factId: old.id,
+          text: 'Nouveau',
+          origin: 'said',
+        });
+        if (change === 'corrected') db.memory.correct(fact.id, 'Corrigé', 'said');
+        else db.memory.remove(fact.id);
+        const before = db.memory.list();
+        expect(refusal(() => db.memory.undo(nth(events, index).id))).toBe(reason);
+        expect(db.memory.list()).toEqual(before);
+        expect(db.memory.get(old.id)).toBeUndefined();
+      },
+    );
 
     it('undoes the saved half of a replacement by the same exchange', () => {
       const { messageId, conversationId } = seedReply();
@@ -568,42 +638,40 @@ describe('MemoryStore', () => {
       expect(refusal(() => db.memory.undo(forgotten.id))).toBe('undone');
     });
 
-    it.each([
-      ['corrected by the owner', (db: Db, id: string) => db.memory.correct(id, 'Corrigé')],
-      ['removed by the owner', (db: Db, id: string) => db.memory.remove(id)],
-    ])('refuses to undo the saved half of a replacement whose new fact was %s', (_name, change) => {
-      const { messageId } = seedReply();
-      const old = db.memory.add('Ancien');
-      const { fact, events } = db.memory.replace({
-        messageId,
-        factId: old.id,
-        text: 'Nouveau',
+    it('undoes a chain of replacements, the last reply first', () => {
+      const first = seedReply();
+      const second = seedReply();
+      const a = db.memory.add('A');
+      const { fact: b, events: firstEvents } = db.memory.replace({
+        messageId: first.messageId,
+        factId: a.id,
+        text: 'B',
         origin: 'said',
       });
-      change(db, fact.id);
-      const before = db.memory.list();
-      expect(refusal(() => db.memory.undo(events[1].id))).toBe('changed');
-      expect(db.memory.list()).toEqual(before);
-      expect(db.memory.get(old.id)).toBeUndefined();
-    });
-
-    it('still undoes an ordinary saved fact by removing it alone', () => {
-      const { messageId } = seedReply();
-      const kept = db.memory.add('Gardé');
-      const { event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
-      expect(db.memory.undo(event.id)).toEqual([{ ...event, undone: true }]);
-      expect(db.memory.list()).toEqual([kept]);
+      const { fact: c, events: secondEvents } = db.memory.replace({
+        messageId: second.messageId,
+        factId: b.id,
+        text: 'C',
+        origin: 'said',
+      });
+      db.memory.undo(secondEvents[0].id);
+      expect(db.memory.list().map((fact) => fact.text)).toEqual(['B']);
+      // B came back as the first reply left it: nothing could touch it while it was forgotten.
+      db.memory.undo(firstEvents[1].id);
+      expect(db.memory.list()).toEqual([expect.objectContaining({ id: a.id, text: 'A' })]);
+      expect(db.memory.get(c.id)).toBeUndefined();
     });
 
     it.each([
-      ['corrected', (db: Db, id: string) => db.memory.correct(id, 'Corrigé')],
-      ['removed', (db: Db, id: string) => db.memory.remove(id)],
-    ])('refuses to undo a saved fact %s since', (_name, change) => {
+      ['corrected', 'changed'],
+      ['removed', 'not_found'],
+    ] as const)('refuses to undo a saved fact %s since', (change, reason) => {
       const { messageId } = seedReply();
       const { fact, event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
-      change(db, fact.id);
+      if (change === 'corrected') db.memory.correct(fact.id, 'Corrigé', 'said');
+      else db.memory.remove(fact.id);
       const before = db.memory.list();
-      expect(refusal(() => db.memory.undo(event.id))).toBe('changed');
+      expect(refusal(() => db.memory.undo(event.id))).toBe(reason);
       expect(db.memory.list()).toEqual(before);
     });
 
@@ -614,25 +682,36 @@ describe('MemoryStore', () => {
         messageId,
         factId: original.id,
         text: 'Habite à Annecy',
+        origin: 'said',
       });
-      db.memory.update({ messageId, factId: original.id, text: 'Habite à Annecy' });
+      db.memory.update({ messageId, factId: original.id, text: 'Habite à Annecy', origin: 'said' });
       expect(refusal(() => db.memory.undo(event.id))).toBe('changed');
       expect(db.memory.get(original.id)?.text).toBe('Habite à Annecy');
     });
 
-    it('refuses to undo an update of a fact removed since', () => {
+    it('refuses to undo an update of a fact removed since: the event went with it', () => {
       const { messageId } = seedReply();
       const original = db.memory.add('Habite à Lyon');
-      const { event } = db.memory.update({ messageId, factId: original.id, text: 'Habite ici' });
+      const { event } = db.memory.update({
+        messageId,
+        factId: original.id,
+        text: 'Habite ici',
+        origin: 'said',
+      });
       db.memory.remove(original.id);
-      expect(refusal(() => db.memory.undo(event.id))).toBe('changed');
+      expect(refusal(() => db.memory.undo(event.id))).toBe('not_found');
       expect(db.memory.count()).toBe(0);
     });
 
     it('refuses to undo a saved fact once a later event touched it', () => {
       const { messageId } = seedReply();
       const { fact, event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
-      const { event: updated } = db.memory.update({ messageId, factId: fact.id, text: 'Changé' });
+      const { event: updated } = db.memory.update({
+        messageId,
+        factId: fact.id,
+        text: 'Changé',
+        origin: 'said',
+      });
       db.memory.undo(updated.id);
       // Back to the same text, but it did change since.
       expect(refusal(() => db.memory.undo(event.id))).toBe('changed');
