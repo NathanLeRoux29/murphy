@@ -99,6 +99,7 @@ describe('message activity', () => {
     { label: "regarde la date et l'heure", state: 'running' },
     { label: 'regarde la météo à Villebidon', state: 'cancelled' },
     { label: "n'a pas pu regarder la météo à Villebidon", state: 'failed' },
+    { tool: 'weather', label: 'a levé le nez vers le ciel de Villebidon', state: 'done' },
   ];
 
   it('accepts a message without activity, as before', () => {
@@ -126,6 +127,17 @@ describe('message activity', () => {
     expect(() => messageActivitySchema.parse(entry(' \n '))).toThrow(ZodError);
     expect(messageActivitySchema.parse(entry('😀'.repeat(200)))).toEqual(entry('😀'.repeat(200)));
     expect(() => messageActivitySchema.parse(entry('a'.repeat(201)))).toThrow(ZodError);
+  });
+
+  it('names the tool of a bubble, and reads an older bubble without it', () => {
+    const entry = { tool: 'read_page', label: 'a épluché la page exemple.test', state: 'done' };
+    expect(messageActivitySchema.parse([entry])).toEqual([entry]);
+    expect(messageActivitySchema.parse([{ label: 'a', state: 'done' }])).toEqual([
+      { label: 'a', state: 'done' },
+    ]);
+    for (const tool of ['', 'a b', 'x'.repeat(65), 'été', null]) {
+      expect(() => messageActivitySchema.parse([{ ...entry, tool }])).toThrow(ZodError);
+    }
   });
 
   it('rejects a message whose activity is malformed', () => {

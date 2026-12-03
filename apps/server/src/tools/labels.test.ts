@@ -4,34 +4,23 @@ import { describe, expect, it } from 'vitest';
 import { fakePageReader } from '../../test/fakePageReader.js';
 import { fakeSearxng } from '../../test/fakeSearxng.js';
 import { createDateTimeTool } from './date.js';
-import { atPlace, ofPlace, shortened } from './labels.js';
+import { atPlace, LABEL_PART_LENGTH, ofPlace, wordingsAround } from './labels.js';
 import { createReadPageTool } from './readPage.js';
-import type { ToolDefinition } from './registry.js';
+import type { ToolDefinition, ToolLabels } from './registry.js';
 import { createWeatherTool } from './weather.js';
 import { createWebSearchTool } from './webSearch.js';
-
-describe('shortened', () => {
-  it('keeps a text within the limit as is', () => {
-    expect(shortened('crêpes', 60)).toBe('crêpes');
-    expect(shortened('a'.repeat(60), 60)).toBe('a'.repeat(60));
-  });
-
-  it('cuts a longer one to the limit with an ellipsis, counting characters, not UTF-16 units', () => {
-    expect(shortened(`${'é'.repeat(59)}🥞${'x'.repeat(10)}`, 60)).toBe(`${'é'.repeat(59)}…`);
-    expect(shortened('🥞'.repeat(61), 60)).toBe(`${'🥞'.repeat(59)}…`);
-  });
-
-  it('never leaves blanks before the ellipsis', () => {
-    expect(shortened(`${'a'.repeat(57)}   b`, 60)).toBe(`${'a'.repeat(57)}…`);
-  });
-});
 
 describe('place prepositions', () => {
   it.each([
     ['Villefictive', 'de Villefictive', 'à Villefictive'],
     ['Annecy-la-Fictive', "d'Annecy-la-Fictive", 'à Annecy-la-Fictive'],
     ['Évian-Fictif', "d'Évian-Fictif", 'à Évian-Fictif'],
+    ['Œting', "d'Œting", 'à Œting'],
     ['Ys', "d'Ys", 'à Ys'],
+    ['Yvetot', "d'Yvetot", 'à Yvetot'],
+    // A « y » before a vowel is a consonant: no elision.
+    ['Yaoundé', 'de Yaoundé', 'à Yaoundé'],
+    ['Yokohama', 'de Yokohama', 'à Yokohama'],
     ['Hautville', 'de Hautville', 'à Hautville'],
     ['Le Fictif-sur-Mer', 'du Fictif-sur-Mer', 'au Fictif-sur-Mer'],
     ['les Sables-Fictifs', 'des Sables-Fictifs', 'aux Sables-Fictifs'],
@@ -45,20 +34,46 @@ describe('place prepositions', () => {
   });
 });
 
-/** Every tool, with services that never run: only the labels matter here. */
-function allTools(): ToolDefinition[] {
+describe('wordingsAround', () => {
+  it('builds each wording around what it takes from the arguments, only when asked', () => {
+    const taken: unknown[] = [];
+    const wordings = wordingsAround(
+      (args) => {
+        taken.push(args);
+        return (args as { key: string }).key;
+      },
+      [
+        (key) => ({ running: `r1 ${key}`, done: `d1 ${key}`, failed: `f1 ${key}` }),
+        (key) => ({ running: `r2 ${key}`, done: `d2 ${key}`, failed: `f2 ${key}` }),
+      ],
+    );
+    expect(taken).toEqual([]);
+    expect(wordings[1]?.({ key: 'k' })).toEqual({ running: 'r2 k', done: 'd2 k', failed: 'f2 k' });
+    expect(taken).toEqual([{ key: 'k' }]);
+  });
+});
+
+/** Every tool, by name, with services that never run: only the labels matter here. */
+function allTools(): Map<string, ToolDefinition> {
   const { reader } = fakePageReader();
   const weather = { fetchWeather: () => Promise.resolve(null) };
-  return [
+  const tools = [
     createWebSearchTool({ search: fakeSearxng().service, reader }),
     createReadPageTool({ reader }),
     createWeatherTool(weather),
     createDateTimeTool(),
   ];
+  return new Map(tools.map((tool) => [tool.name, tool]));
 }
 
-/** The longest arguments each tool accepts, and the shown part a label must not exceed. */
-const LONGEST: Record<string, readonly unknown[]> = {
+function toolNamed(name: string): ToolDefinition {
+  const tool = allTools().get(name);
+  if (tool === undefined) throw new Error(`No tool named ${name}.`);
+  return tool;
+}
+
+/** The longest arguments each tool accepts. */
+const LONGEST: Readonly<Record<string, readonly unknown[]>> = {
   web_search: [{ query: 'q'.repeat(200) }, { query: `${'é'.repeat(59)}🥞${'x'.repeat(139)}` }],
   read_page: [
     { url: `https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.exemple.test/` },
@@ -68,17 +83,28 @@ const LONGEST: Record<string, readonly unknown[]> = {
   datetime: [{}],
 };
 
+function longestArgs(name: string): readonly unknown[] {
+  const args = LONGEST[name];
+  if (args === undefined || args.length === 0) throw new Error(`No arguments for ${name}.`);
+  return args;
+}
+
+function wordingsOf(tool: ToolDefinition, args: unknown): ToolLabels[] {
+  return tool.labels.map((wording) => wording(args));
+}
+
 describe('the wordings of every tool', () => {
   it('covers every tool', () => {
-    expect(allTools().map(({ name }) => name)).toEqual(Object.keys(LONGEST));
+    expect([...allTools().keys()]).toEqual(Object.keys(LONGEST));
   });
 
-  it.each(allTools().map((tool) => [tool.name, tool] as const))(
+  it.each(Object.keys(LONGEST))(
     '%s has 4 distinct wordings at least, each a running, done and failed text',
-    (name, tool) => {
-      for (const args of LONGEST[name] ?? []) {
-        const wordings = tool.labels(args);
-        expect(wordings.length).toBeGreaterThanOrEqual(4);
+    (name) => {
+      const tool = toolNamed(name);
+      expect(tool.labels.length).toBeGreaterThanOrEqual(4);
+      for (const args of longestArgs(name)) {
+        const wordings = wordingsOf(tool, args);
         for (const kind of ['running', 'done', 'failed'] as const) {
           expect(new Set(wordings.map((wording) => wording[kind])).size).toBe(wordings.length);
         }
@@ -95,12 +121,13 @@ describe('the wordings of every tool', () => {
     },
   );
 
-  it.each(allTools().map((tool) => [tool.name, tool] as const))(
+  it.each(Object.keys(LONGEST))(
     '%s keeps every wording within the bounds of a bubble, with the longest arguments',
-    (name, tool) => {
-      for (const args of LONGEST[name] ?? []) {
-        for (const wording of tool.labels(args)) {
-          for (const label of [wording.running, wording.done, wording.failed]) {
+    (name) => {
+      const tool = toolNamed(name);
+      for (const args of longestArgs(name)) {
+        for (const { running, done, failed } of wordingsOf(tool, args)) {
+          for (const label of [running, done, failed]) {
             expect(Array.from(label).length).toBeLessThanOrEqual(MAX_DISPLAY_TEXT_LENGTH);
             // Already trimmed, never blank: the bubble shows it exactly as built.
             expect(displayTextSchema.parse(label)).toBe(label);
@@ -111,18 +138,17 @@ describe('the wordings of every tool', () => {
   );
 
   it('cuts the query and the site at 60 characters in every wording', () => {
-    const [search, read] = allTools();
-    for (const { running, done, failed } of search?.labels({ query: 'q'.repeat(200) }) ?? []) {
-      for (const label of [running, done, failed]) {
-        expect(label).toContain(`« ${'q'.repeat(59)}… »`);
-        expect(label).not.toContain('q'.repeat(60));
-      }
-    }
+    expect(LABEL_PART_LENGTH).toBe(60);
+    const searches = wordingsOf(toolNamed('web_search'), { query: 'q'.repeat(200) });
     const host = `${'a'.repeat(63)}.${'b'.repeat(63)}.exemple.test`;
-    for (const { running, done, failed } of read?.labels({ url: `https://${host}/` }) ?? []) {
-      for (const label of [running, done, failed]) {
-        expect(label).toContain(`${'a'.repeat(59)}…`);
-        expect(label).not.toContain('a'.repeat(60));
+    const reads = wordingsOf(toolNamed('read_page'), { url: `https://${host}/` });
+    for (const [wordings, cut] of [
+      [searches, `« ${'q'.repeat(59)}… »`],
+      [reads, `${'a'.repeat(59)}…`],
+    ] as const) {
+      expect(wordings.length).toBeGreaterThan(0);
+      for (const { running, done, failed } of wordings) {
+        for (const label of [running, done, failed]) expect(label).toContain(cut);
       }
     }
   });

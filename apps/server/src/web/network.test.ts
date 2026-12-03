@@ -74,20 +74,16 @@ describe('guardedConnector', () => {
     ['an IPv4-mapped loopback address', [{ address: '::ffff:127.0.0.1', family: 6 }]],
     ['an IPv6 loopback address', [{ address: '::1', family: 6 }]],
     ['a link-local address', [{ address: 'fe80::1', family: 6 }]],
-  ])(
-    'fails on a name that resolves to %s exactly as on a name that does not exist',
-    async (_case, addresses) => {
-      const { network } = fakeNetwork({ 'nas.lan': addresses });
-      const lan = await connect(network, 'nas.lan');
-      const unknown = await connect(network, 'unknown.lan');
-      // Nothing tells a LAN name from a missing one: the model cannot map the network.
-      expect(lan.error).not.toBeInstanceOf(AddressRefusedError);
-      expect(lan.error).toEqual(unknown.error);
-      expect(lan.error?.message).toBe('Host unreachable');
-      expect(lan.socket).toBeNull();
-      expect(network.open).not.toHaveBeenCalled();
-    },
-  );
+  ])('refuses a name that resolves to %s, as it refuses a local name', async (_case, addresses) => {
+    const { network } = fakeNetwork({ 'nas.lan': addresses });
+    const lan = await connect(network, 'nas.lan');
+    // A refusal, not a breakdown: the page reader tells it from a name that does not exist. The
+    // tools give the model the same message for both, so it still cannot map the network.
+    expect(lan.error).toBeInstanceOf(AddressRefusedError);
+    expect(lan.error?.message).toBe('Address refused');
+    expect(lan.socket).toBeNull();
+    expect(network.open).not.toHaveBeenCalled();
+  });
 
   it.each(['localhost', 'localhost.', 'app.localhost'])(
     'refuses %s without resolving it',

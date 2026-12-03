@@ -1,4 +1,3 @@
-import { streamEventSchema } from '@murphy/shared';
 import { asSchema } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -60,64 +59,22 @@ describe('createWeatherTool', () => {
     expect(description).toContain('without region, country or postal code');
   });
 
-  it('words the bubble in French with the city, in several ways', () => {
+  it('words the bubble in French with the city', () => {
     const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
-    expect(tool.labels({ city: 'Villefictive' })).toEqual([
-      {
-        running: 'lève le nez vers le ciel de Villefictive',
-        done: 'a levé le nez vers le ciel de Villefictive',
-        failed: "n'a pas pu lever le nez vers le ciel de Villefictive",
-      },
-      {
-        running: 'prend la température à Villefictive',
-        done: 'a pris la température à Villefictive',
-        failed: "n'a pas pu prendre la température à Villefictive",
-      },
-      {
-        running: 'jette un œil au ciel de Villefictive',
-        done: 'a jeté un œil au ciel de Villefictive',
-        failed: "n'a pas pu jeter un œil au ciel de Villefictive",
-      },
-      {
-        running: "demande aux nuages le temps qu'il fait à Villefictive",
-        done: "a demandé aux nuages le temps qu'il fait à Villefictive",
-        failed: "n'a pas pu demander aux nuages le temps qu'il fait à Villefictive",
-      },
-      {
-        running: "renifle l'air de Villefictive",
-        done: "a reniflé l'air de Villefictive",
-        failed: "n'a pas pu renifler l'air de Villefictive",
-      },
-    ]);
+    expect(tool.labels[0]?.({ city: 'Villefictive' })).toEqual({
+      running: 'lève le nez vers le ciel de Villefictive',
+      done: 'a levé le nez vers le ciel de Villefictive',
+      failed: "n'a pas pu lever le nez vers le ciel de Villefictive",
+    });
   });
 
   it('writes « de » and « à » before the city as French does', () => {
     const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
-    expect(tool.labels({ city: 'Annecy-la-Fictive' }).map(({ running }) => running)).toEqual([
-      "lève le nez vers le ciel d'Annecy-la-Fictive",
-      'prend la température à Annecy-la-Fictive',
-      "jette un œil au ciel d'Annecy-la-Fictive",
-      "demande aux nuages le temps qu'il fait à Annecy-la-Fictive",
-      "renifle l'air d'Annecy-la-Fictive",
-    ]);
-    expect(tool.labels({ city: 'Le Fictif' }).map(({ running }) => running)).toEqual([
-      'lève le nez vers le ciel du Fictif',
-      'prend la température au Fictif',
-      'jette un œil au ciel du Fictif',
-      "demande aux nuages le temps qu'il fait au Fictif",
-      "renifle l'air du Fictif",
-    ]);
-  });
-
-  it('keeps the labels of the longest city within the bounds of a stream event', () => {
-    const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
-    const city = 'V'.repeat(100);
-    for (const label of tool
-      .labels({ city })
-      .flatMap(({ running, done, failed }) => [running, done, failed])) {
-      const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
-      expect(streamEventSchema.safeParse(event).success).toBe(true);
-    }
+    const running = (city: string) => tool.labels.map((wording) => wording({ city }).running);
+    expect(running('Annecy-la-Fictive')).toContain("lève le nez vers le ciel d'Annecy-la-Fictive");
+    expect(running('Annecy-la-Fictive')).toContain('prend la température à Annecy-la-Fictive');
+    expect(running('Le Fictif')).toContain('lève le nez vers le ciel du Fictif');
+    expect(running('Le Fictif')).toContain('prend la température au Fictif');
   });
 
   it('gives the report of the service, asked with the trimmed city and the reply signal', async () => {

@@ -33,14 +33,12 @@ const HEADERS = {
  */
 export type PageFailure =
   /**
-   * Not an allowed address: scheme, credentials, port, a local name or an address other than
-   * public, or a redirect from https down to http.
+   * Not an allowed address: scheme, credentials, port, a local name, an address other than
+   * public or a name that resolves to one, or a redirect from https down to http. The tools tell
+   * the model nothing more than for `unreachable`: it cannot tell a LAN name from a missing one.
    */
   | 'refused'
-  /**
-   * The host does not resolve, resolves to an address other than public (the same failure, so
-   * that nothing tells a LAN name from a missing one), or the connection failed.
-   */
+  /** The host does not resolve, or the connection failed. */
   | 'unreachable'
   | 'timeout'
   /** The caller's signal aborted. */

@@ -95,8 +95,9 @@ export const systemNetwork = createSystemNetwork();
 
 /**
  * The addresses the host may be reached at, all public. A name with an address other than
- * public fails exactly like a name that does not resolve: the model cannot tell `nas.lan`,
- * which exists, from `box.lan`, which does not.
+ * public is refused like a local name: a refusal of the reader, not a breakdown of the site.
+ * The tools give the model the same message for a refusal and for a name that does not resolve:
+ * it still cannot tell `nas.lan`, which exists, from `box.lan`, which does not.
  */
 async function checkedAddresses(
   hostname: string,
@@ -108,8 +109,9 @@ async function checkedAddresses(
   if (host.kind === 'address') return [host.address];
   const addresses = await network.resolve(host.name, signal);
   // Every address, not just the first: the socket may try any of them.
-  if (addresses.length === 0 || !addresses.every(({ address }) => isPublicAddress(address))) {
-    throw new Error('No public address');
+  if (addresses.length === 0) throw new Error('No address');
+  if (!addresses.every(({ address }) => isPublicAddress(address))) {
+    throw new AddressRefusedError();
   }
   return addresses;
 }

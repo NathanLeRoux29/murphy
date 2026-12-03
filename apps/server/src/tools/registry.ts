@@ -1,11 +1,9 @@
+import { toolNameSchema } from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplySources } from './sources.js';
-
-/** Provider tools are addressed by name: letters, digits, dash and underscore, kept short. */
-const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /**
  * What a tool gets to run: the database and the conversation of the reply, the reply's abort
@@ -42,6 +40,9 @@ export interface ToolLabels {
   failed: string;
 }
 
+/** Builds one wording of the bubble for the arguments of a call. */
+export type ToolWording = (args: unknown) => ToolLabels;
+
 /**
  * One tool of the agent. `description` is for the model (English, never shown to the user); the
  * labels are French text the server builds for the app's bubbles, so the app never needs to know
@@ -56,15 +57,15 @@ export interface ToolDefinition {
   /** A `write` tool runs only after the owner approved the proposed action. */
   kind: 'read' | 'write';
   /**
-   * Every wording of the bubble for these arguments, one at least: each call gets one of them at
-   * random, so that Murphy does not always say the same thing.
+   * The wordings of the bubble, one at least (checked at registration): each call gets one of
+   * them at random, so that Murphy does not always say the same thing.
    */
-  labels(args: unknown): readonly ToolLabels[];
+  labels: readonly ToolWording[];
   /**
    * The confirmation card, for a `write` tool. Required for one, checked at registration.
    *
-   * Both builders only ever run on validated arguments (`execute`'s contract): they go to the
-   * owner's screen as is, so a future tool must keep them free of raw model output.
+   * `labels` and `proposal` only ever run on validated arguments (`execute`'s contract): they go to
+   * the owner's screen as is, so a future tool must keep them free of raw model output.
    */
   proposal?(args: unknown): { title: string; detail: string };
   /**
@@ -80,15 +81,22 @@ export interface ToolRegistry {
   all(): readonly ToolDefinition[];
 }
 
-/** The tools of production, in one place; names are unique, and a `write` tool proposes its action. */
+/**
+ * The tools of production, in one place; names are unique (letters, digits, dash and underscore,
+ * kept short: provider tools are addressed by name), each tool words its bubble, and a `write`
+ * tool proposes its action.
+ */
 export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
   const names = new Set<string>();
   for (const definition of tools) {
-    if (!NAME_PATTERN.test(definition.name)) {
+    if (!toolNameSchema.safeParse(definition.name).success) {
       throw new Error(`Malformed tool name: ${definition.name}`);
     }
     if (names.has(definition.name)) throw new Error(`Duplicate tool name: ${definition.name}`);
     names.add(definition.name);
+    if (definition.labels.length === 0) {
+      throw new Error(`Tool without any wording: ${definition.name}`);
+    }
     if (definition.kind === 'write' && definition.proposal === undefined) {
       throw new Error(`Write tool without a proposal: ${definition.name}`);
     }

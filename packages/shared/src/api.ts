@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { displayTextSchema, sourceListSchema } from './streamEvents';
+import { displayTextSchema, sourceListSchema, toolNameSchema } from './streamEvents';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -19,6 +19,8 @@ export const conversationSchema = z.object({
  */
 export const activityStateSchema = z.enum(['running', 'done', 'cancelled', 'failed']);
 export const activityEntrySchema = z.object({
+  /** The tool called; absent from the bubbles saved before it was. */
+  tool: toolNameSchema.optional(),
   label: displayTextSchema,
   state: activityStateSchema,
 });

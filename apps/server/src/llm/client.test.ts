@@ -518,7 +518,7 @@ function lookupTool(execute: Execute, overrides: Partial<ToolDefinition> = {}): 
     description: 'Look up the value stored under a key.',
     parameters: object({ key: string().min(1) }),
     kind: 'read',
-    labels: (args) => [lookupLabels((args as { key: string }).key)],
+    labels: [(args) => lookupLabels((args as { key: string }).key)],
     execute,
     ...overrides,
   };
@@ -579,8 +579,14 @@ describe('streamChat with tools', () => {
     const id = (chunks[0] as { toolCallId: string }).toolCallId;
     expect(id).toMatch(UUID);
     expect(chunks).toEqual([
-      { type: 'tool-start', toolCallId: id, label: 'cherche couleur' },
-      { type: 'tool-result', toolCallId: id, label: 'a cherché couleur', state: 'done' },
+      { type: 'tool-start', toolCallId: id, tool: 'lookup', label: 'cherche couleur' },
+      {
+        type: 'tool-result',
+        toolCallId: id,
+        tool: 'lookup',
+        label: 'a cherché couleur',
+        state: 'done',
+      },
       ...text('C’est ', 'vert.'),
     ]);
     expect(execute).toHaveBeenCalledTimes(1);
@@ -689,10 +695,10 @@ describe('streamChat with tools: rounds and failures', () => {
 
   it('validates the arguments once, from what the model sent: a transforming schema works', async () => {
     const execute = found('trois');
-    const labels = vi.fn((args: unknown) => [lookupLabels(String((args as { key: number }).key))]);
+    const wording = vi.fn((args: unknown) => lookupLabels(String((args as { key: number }).key)));
     const measure = lookupTool(execute, {
       parameters: object({ key: string().transform((key) => key.length) }),
-      labels,
+      labels: [wording],
     });
     fake.enqueueStream(
       { kind: 'toolCalls', calls: [toolCall('call_a', 'abc')] },
@@ -704,7 +710,7 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(error).toBeUndefined();
     expect(execute).toHaveBeenCalledWith({ key: 3 }, expect.objectContaining({ db: DB }));
     // The labels, the failure one included, only ever get the validated arguments.
-    expect(labels).toHaveBeenCalledWith({ key: 3 });
+    expect(wording).toHaveBeenCalledWith({ key: 3 });
     expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'cherche 3' });
     expect(chunks.at(1)).toMatchObject({
       type: 'tool-result',
@@ -739,9 +745,11 @@ describe('streamChat with tools: rounds and failures', () => {
 
   it('fails with a programming error, not an LLM error, when the labels throw', async () => {
     const broken = lookupTool(found('vert'), {
-      labels: () => {
-        throw new Error(PRIVATE_TEXT);
-      },
+      labels: [
+        () => {
+          throw new Error(PRIVATE_TEXT);
+        },
+      ],
     });
     fake.enqueueStream(
       { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
@@ -783,10 +791,22 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(second).toMatch(UUID);
     expect(first).not.toBe(second);
     expect(chunks).toEqual([
-      { type: 'tool-start', toolCallId: first, label: 'cherche un' },
-      { type: 'tool-start', toolCallId: second, label: 'cherche deux' },
-      { type: 'tool-result', toolCallId: first, label: 'a cherché un', state: 'done' },
-      { type: 'tool-result', toolCallId: second, label: 'a cherché deux', state: 'done' },
+      { type: 'tool-start', toolCallId: first, tool: 'lookup', label: 'cherche un' },
+      { type: 'tool-start', toolCallId: second, tool: 'lookup', label: 'cherche deux' },
+      {
+        type: 'tool-result',
+        toolCallId: first,
+        tool: 'lookup',
+        label: 'a cherché un',
+        state: 'done',
+      },
+      {
+        type: 'tool-result',
+        toolCallId: second,
+        tool: 'lookup',
+        label: 'a cherché deux',
+        state: 'done',
+      },
       ...text('Fini.'),
     ]);
     expect(fake.requests).toHaveLength(2);
@@ -817,10 +837,22 @@ describe('streamChat with tools: rounds and failures', () => {
     const [first, second] = idsOf(chunks).filter((_, index) => index % 2 === 0);
     expect(chunks).toEqual([
       ...text('Je cherche. '),
-      { type: 'tool-start', toolCallId: first, label: 'cherche un' },
-      { type: 'tool-result', toolCallId: first, label: 'a cherché un', state: 'done' },
-      { type: 'tool-start', toolCallId: second, label: 'cherche deux' },
-      { type: 'tool-result', toolCallId: second, label: 'a cherché deux', state: 'done' },
+      { type: 'tool-start', toolCallId: first, tool: 'lookup', label: 'cherche un' },
+      {
+        type: 'tool-result',
+        toolCallId: first,
+        tool: 'lookup',
+        label: 'a cherché un',
+        state: 'done',
+      },
+      { type: 'tool-start', toolCallId: second, tool: 'lookup', label: 'cherche deux' },
+      {
+        type: 'tool-result',
+        toolCallId: second,
+        tool: 'lookup',
+        label: 'a cherché deux',
+        state: 'done',
+      },
       ...text('Trouvé.'),
     ]);
     expect(first).not.toBe(second);
@@ -854,8 +886,14 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(error).toBeUndefined();
     const [id] = idsOf(chunks);
     expect(chunks).toEqual([
-      { type: 'tool-start', toolCallId: id, label: 'cherche absente' },
-      { type: 'tool-result', toolCallId: id, label: 'a cherché absente', state: 'done' },
+      { type: 'tool-start', toolCallId: id, tool: 'lookup', label: 'cherche absente' },
+      {
+        type: 'tool-result',
+        toolCallId: id,
+        tool: 'lookup',
+        label: 'a cherché absente',
+        state: 'done',
+      },
       ...text('Je n’ai pas trouvé, désolé.'),
     ]);
     expect(toolTurnOf(1)[1]).toEqual({
@@ -879,8 +917,14 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(error).toBeUndefined();
     const [id] = idsOf(chunks);
     expect(chunks).toEqual([
-      { type: 'tool-start', toolCallId: id, label: 'cherche cle' },
-      { type: 'tool-result', toolCallId: id, label: "n'a pas pu chercher cle", state: 'failed' },
+      { type: 'tool-start', toolCallId: id, tool: 'lookup', label: 'cherche cle' },
+      {
+        type: 'tool-result',
+        toolCallId: id,
+        tool: 'lookup',
+        label: "n'a pas pu chercher cle",
+        state: 'failed',
+      },
       ...text('Le service est en panne.'),
     ]);
     expect(toolTurnOf(1)[1]).toEqual({
@@ -895,7 +939,6 @@ describe('streamChat with tools: rounds and failures', () => {
       ...tools,
       lookup: {
         ...tools['lookup'],
-        inputSchema: tools['lookup']?.inputSchema,
         execute: () => Promise.reject(new Error(PRIVATE_TEXT)),
       } as ToolSet[string],
     });
@@ -909,8 +952,14 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(error).toBeUndefined();
     const [id] = idsOf(chunks);
     expect(chunks).toEqual([
-      { type: 'tool-start', toolCallId: id, label: 'cherche cle' },
-      { type: 'tool-result', toolCallId: id, label: "n'a pas pu chercher cle", state: 'failed' },
+      { type: 'tool-start', toolCallId: id, tool: 'lookup', label: 'cherche cle' },
+      {
+        type: 'tool-result',
+        toolCallId: id,
+        tool: 'lookup',
+        label: "n'a pas pu chercher cle",
+        state: 'failed',
+      },
       ...text('Une erreur est survenue.'),
     ]);
   });
@@ -949,18 +998,18 @@ describe('streamChat with tools: rounds and failures', () => {
     'runs nothing and shows nothing for $case: the model gets an error as the result',
     async ({ name, arguments: args }) => {
       const execute = found('vert');
-      const labels = vi.fn(() => [lookupLabels('x')]);
+      const wording = vi.fn(() => lookupLabels('x'));
       fake.enqueueStream(
         { kind: 'toolCalls', calls: [{ id: 'call_a', name, arguments: args }] },
         { kind: 'stream', chunks: ['Je reformule.'] },
       );
 
-      const { chunks, error } = await streamWithTools([lookupTool(execute, { labels })]);
+      const { chunks, error } = await streamWithTools([lookupTool(execute, { labels: [wording] })]);
 
       expect(error).toBeUndefined();
       expect(chunks).toEqual(text('Je reformule.'));
       expect(execute).not.toHaveBeenCalled();
-      expect(labels).not.toHaveBeenCalled();
+      expect(wording).not.toHaveBeenCalled();
       expect(fake.requests).toHaveLength(2);
       expect(toolTurnOf(1)[1]).toMatchObject({ role: 'tool', tool_call_id: 'call_a' });
     },
@@ -1023,18 +1072,20 @@ describe('streamChat with tools: rounds and failures', () => {
 });
 
 describe('streamChat with tools: the wording of the bubbles', () => {
-  /** A lookup tool with three wordings: « cherche », « fouille » and « traque ». */
-  const worded = (execute: Execute): ToolDefinition =>
-    lookupTool(execute, {
-      labels: (args) => {
+  /** A lookup tool with three wordings, each a spy: `running-1 key`, `running-2 key`… */
+  function worded(execute: Execute) {
+    const wordings = [1, 2, 3].map((n) =>
+      vi.fn((args: unknown) => {
         const { key } = args as { key: string };
-        return ['cherche', 'fouille', 'traque'].map((verb) => ({
-          running: `${verb} ${key}`,
-          done: `a fini de ${verb} ${key}`,
-          failed: `n'a pas pu ${verb} ${key}`,
-        }));
-      },
-    });
+        return {
+          running: `running-${String(n)} ${key}`,
+          done: `done-${String(n)} ${key}`,
+          failed: `failed-${String(n)} ${key}`,
+        };
+      }),
+    );
+    return { tool: lookupTool(execute, { labels: wordings }), wordings };
+  }
 
   function call(id: string, key: string) {
     return { id, name: 'lookup', arguments: JSON.stringify({ key }) };
@@ -1047,30 +1098,30 @@ describe('streamChat with tools: the wording of the bubbles', () => {
       { kind: 'toolCalls', calls: [call('call_a', 'un'), call('call_b', 'deux')] },
       { kind: 'stream', chunks: ['Fini.'] },
     );
+    const { tool, wordings } = worded(
+      vi
+        .fn<Execute>()
+        .mockResolvedValueOnce({ ok: true, value: 1 })
+        .mockResolvedValueOnce({ ok: false, error: 'x', outage: true }),
+    );
 
     const { chunks, error } = await streamWithTools(
-      [
-        worded(
-          vi
-            .fn<Execute>()
-            .mockResolvedValueOnce({ ok: true, value: 1 })
-            .mockResolvedValueOnce({ ok: false, error: 'x', outage: true }),
-        ),
-      ],
+      [tool],
       signal(),
       createLlmClient(configFor(fake.baseUrl), { random }),
     );
 
     expect(error).toBeUndefined();
     expect(chunks.map((chunk) => ('label' in chunk ? chunk.label : chunk.type))).toEqual([
-      'fouille un',
-      'traque deux',
-      'a fini de fouille un',
-      "n'a pas pu traque deux",
+      'running-2 un',
+      'running-3 deux',
+      'done-2 un',
+      'failed-3 deux',
       'text',
     ]);
-    // Drawn once per call, at its start.
+    // Drawn once per call, at its start; only the wording drawn is built, once.
     expect(random).toHaveBeenCalledTimes(2);
+    expect(wordings.map((wording) => wording.mock.calls.length)).toEqual([0, 1, 1]);
   });
 
   it('draws with Math.random by default', async () => {
@@ -1080,9 +1131,9 @@ describe('streamChat with tools: the wording of the bubbles', () => {
       { kind: 'stream', chunks: ['Fini.'] },
     );
 
-    const { chunks } = await streamWithTools([worded(found('vert'))]);
+    const { chunks } = await streamWithTools([worded(found('vert')).tool]);
 
-    expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'traque un' });
+    expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'running-3 un' });
   });
 
   it('keeps to the wordings whatever the draw: 1 gives the last one', async () => {
@@ -1092,29 +1143,25 @@ describe('streamChat with tools: the wording of the bubbles', () => {
     );
 
     const { chunks } = await streamWithTools(
-      [worded(found('vert'))],
+      [worded(found('vert')).tool],
       signal(),
       createLlmClient(configFor(fake.baseUrl), { random: () => 1 }),
     );
 
-    expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'traque un' });
+    expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'running-3 un' });
   });
 
-  it('gives blank labels to a tool without any wording: whoever shows them falls back', async () => {
+  it('fails with a programming error for a tool without any wording, which the registry refuses', async () => {
     fake.enqueueStream(
       { kind: 'toolCalls', calls: [call('call_a', 'un')] },
       { kind: 'stream', chunks: ['Fini.'] },
     );
 
-    const { chunks, error } = await streamWithTools([
-      lookupTool(found('vert'), { labels: () => [] }),
-    ]);
+    const { chunks, error } = await streamWithTools([lookupTool(found('vert'), { labels: [] })]);
 
-    expect(error).toBeUndefined();
-    expect(chunks.slice(0, 2)).toMatchObject([
-      { type: 'tool-start', label: '' },
-      { type: 'tool-result', label: '', state: 'done' },
-    ]);
+    expect(chunks).toEqual([]);
+    expect(error).toBeInstanceOf(ToolLabelError);
+    expect(String(error)).toBe('ToolLabelError: Tool labels failed: lookup');
   });
 });
 

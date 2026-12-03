@@ -14,16 +14,16 @@ function weatherTool(execute: ToolDefinition['execute']): ToolDefinition {
     description: 'Get the current weather of a city.',
     parameters: CITY,
     kind: 'read',
-    labels: (args) => {
-      const { city } = args as { city: string };
-      return [
-        {
+    labels: [
+      (args) => {
+        const { city } = args as { city: string };
+        return {
           running: `regarde la météo à ${city}`,
           done: `a regardé la météo à ${city}`,
           failed: `n'a pas pu regarder la météo à ${city}`,
-        },
-      ];
-    },
+        };
+      },
+    ],
     execute,
   };
 }
@@ -49,6 +49,11 @@ describe('createToolRegistry', () => {
   it('refuses a write tool without a proposal', () => {
     const wipe = { ...weatherTool(vi.fn()), kind: 'write' as const };
     expect(() => createToolRegistry([wipe])).toThrow('proposal');
+  });
+
+  it('refuses a tool without any wording for its bubbles', () => {
+    const mute = { ...weatherTool(vi.fn()), labels: [] };
+    expect(() => createToolRegistry([mute])).toThrow('wording');
   });
 
   it.each([' Weather', 'été', 'x'.repeat(65), 'a b'])('refuses the malformed name %j', (name) => {

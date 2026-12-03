@@ -2,6 +2,7 @@ import {
   DEFAULT_PERSONALITY,
   encodeStreamEvent,
   type MessageActivity,
+  type ToolResultState,
   type Source,
   type StreamErrorCode,
   type StreamEvent,
@@ -1318,16 +1319,21 @@ describe('streamAssistantReply, relaying the tools', () => {
   const CLOCK_DONE = "a regardé la date et l'heure";
   const WEATHER_FAILED = "n'a pas pu regarder la météo à Villefictive";
 
+  /** The tool of a bubble of these tests: the clock is the datetime tool, the rest the weather. */
+  function toolOf(label: string): string {
+    return label === CLOCK || label === CLOCK_DONE ? 'datetime' : 'weather';
+  }
+
   function toolStart(toolCallId: string, label: string): LlmChunk {
-    return { type: 'tool-start', toolCallId, label };
+    return { type: 'tool-start', toolCallId, tool: toolOf(label), label };
   }
 
   function toolResult(
     toolCallId: string,
     label: string,
-    state: 'done' | 'failed' = 'done',
+    state: ToolResultState = 'done',
   ): LlmChunk {
-    return { type: 'tool-result', toolCallId, label, state };
+    return { type: 'tool-result', toolCallId, tool: toolOf(label), label, state };
   }
 
   /**
@@ -1386,8 +1392,14 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events).toEqual([
       t.start,
       { type: 'delta', text: 'Je regarde. ' },
-      { type: 'tool-start', toolCallId: CALL_A, label: WEATHER },
-      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE, state: 'done' },
+      { type: 'tool-start', toolCallId: CALL_A, tool: 'weather', label: WEATHER },
+      {
+        type: 'tool-result',
+        toolCallId: CALL_A,
+        tool: 'weather',
+        label: WEATHER_DONE,
+        state: 'done',
+      },
       { type: 'delta', text: 'Il fait doux.' },
       { type: 'done', messageId: t.assistant.id },
     ]);
@@ -1395,7 +1407,7 @@ describe('streamAssistantReply, relaying the tools', () => {
       ...t.assistant,
       content: 'Je regarde. Il fait doux.',
       status: 'complete',
-      activity: [{ label: WEATHER_DONE, state: 'done' }],
+      activity: [{ tool: 'weather', label: WEATHER_DONE, state: 'done' }],
     });
     expect(t.ended()).toMatchObject({ outcome: 'complete' });
     t.expectAllReleased();
@@ -1414,17 +1426,20 @@ describe('streamAssistantReply, relaying the tools', () => {
 
     push(toolStart(CALL_A, WEATHER));
     await sent(t, 2);
-    expect(t.reply()).toEqual({ ...t.assistant, activity: [{ label: WEATHER, state: 'running' }] });
+    expect(t.reply()).toEqual({
+      ...t.assistant,
+      activity: [{ tool: 'weather', label: WEATHER, state: 'running' }],
+    });
 
     push(toolResult(CALL_A, WEATHER_DONE));
     await sent(t, 3);
-    expect(t.reply()?.activity).toEqual([{ label: WEATHER_DONE, state: 'done' }]);
+    expect(t.reply()?.activity).toEqual([{ tool: 'weather', label: WEATHER_DONE, state: 'done' }]);
 
     push(text('Il fait doux.'), 'end');
     await finished;
     expect(saved).toEqual([
-      [{ label: WEATHER, state: 'running' }],
-      [{ label: WEATHER_DONE, state: 'done' }],
+      [{ tool: 'weather', label: WEATHER, state: 'running' }],
+      [{ tool: 'weather', label: WEATHER_DONE, state: 'done' }],
     ]);
     expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
   });
@@ -1442,14 +1457,26 @@ describe('streamAssistantReply, relaying the tools', () => {
     await streamAssistantReply(t.context);
 
     expect(t.events.slice(1, 5)).toEqual([
-      { type: 'tool-start', toolCallId: CALL_A, label: WEATHER },
-      { type: 'tool-start', toolCallId: CALL_B, label: CLOCK },
-      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE, state: 'done' },
-      { type: 'tool-result', toolCallId: CALL_B, label: CLOCK_DONE, state: 'done' },
+      { type: 'tool-start', toolCallId: CALL_A, tool: 'weather', label: WEATHER },
+      { type: 'tool-start', toolCallId: CALL_B, tool: 'datetime', label: CLOCK },
+      {
+        type: 'tool-result',
+        toolCallId: CALL_A,
+        tool: 'weather',
+        label: WEATHER_DONE,
+        state: 'done',
+      },
+      {
+        type: 'tool-result',
+        toolCallId: CALL_B,
+        tool: 'datetime',
+        label: CLOCK_DONE,
+        state: 'done',
+      },
     ]);
     expect(t.reply()?.activity).toEqual([
-      { label: WEATHER_DONE, state: 'done' },
-      { label: CLOCK_DONE, state: 'done' },
+      { tool: 'weather', label: WEATHER_DONE, state: 'done' },
+      { tool: 'datetime', label: CLOCK_DONE, state: 'done' },
     ]);
   });
 
@@ -1466,6 +1493,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events[2]).toEqual({
       type: 'tool-result',
       toolCallId: CALL_A,
+      tool: 'weather',
       label: WEATHER_FAILED,
       state: 'failed',
     });
@@ -1474,7 +1502,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     // The end of the reply cancels only the calls still running.
     expect(t.reply()).toMatchObject({
       status: 'complete',
-      activity: [{ label: WEATHER_FAILED, state: 'failed' }],
+      activity: [{ tool: 'weather', label: WEATHER_FAILED, state: 'failed' }],
     });
   });
 
@@ -1490,8 +1518,8 @@ describe('streamAssistantReply, relaying the tools', () => {
     await streamAssistantReply(t.context);
 
     expect(t.reply()?.activity).toEqual([
-      { label: WEATHER_FAILED, state: 'failed' },
-      { label: CLOCK, state: 'cancelled' },
+      { tool: 'weather', label: WEATHER_FAILED, state: 'failed' },
+      { tool: 'datetime', label: CLOCK, state: 'cancelled' },
     ]);
   });
 
@@ -1509,7 +1537,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events.map((event) => event.type)).toEqual(['start', 'tool-start', 'delta', 'done']);
     expect(t.reply()).toMatchObject({
       status: 'complete',
-      activity: [{ label: WEATHER, state: 'cancelled' }],
+      activity: [{ tool: 'weather', label: WEATHER, state: 'cancelled' }],
     });
   });
 
@@ -1563,8 +1591,8 @@ describe('streamAssistantReply, relaying the tools', () => {
         content: '',
         ...row,
         activity: [
-          { label: WEATHER_DONE, state: 'done' },
-          { label: CLOCK, state: 'cancelled' },
+          { tool: 'weather', label: WEATHER_DONE, state: 'done' },
+          { tool: 'datetime', label: CLOCK, state: 'cancelled' },
         ],
       });
       expect(t.ended()).toMatchObject({ outcome });
@@ -1584,7 +1612,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
     expect(t.reply()).toMatchObject({
       status: 'error',
-      activity: [{ label: WEATHER, state: 'cancelled' }],
+      activity: [{ tool: 'weather', label: WEATHER, state: 'cancelled' }],
     });
     t.expectAllReleased();
   });
@@ -1601,7 +1629,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.reply()).toMatchObject({
       content: 'Je regarde. ',
       status: 'error',
-      activity: [{ label: WEATHER, state: 'cancelled' }],
+      activity: [{ tool: 'weather', label: WEATHER, state: 'cancelled' }],
     });
     expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
       err: failure,
@@ -1618,14 +1646,20 @@ describe('streamAssistantReply, relaying the tools', () => {
 
     const shortened = `${'x'.repeat(199)}…`;
     expect(t.events.slice(1, 3)).toEqual([
-      { type: 'tool-start', toolCallId: CALL_A, label: shortened },
-      { type: 'tool-result', toolCallId: CALL_A, label: 'a utilisé un outil', state: 'done' },
+      { type: 'tool-start', toolCallId: CALL_A, tool: 'weather', label: shortened },
+      {
+        type: 'tool-result',
+        toolCallId: CALL_A,
+        tool: 'weather',
+        label: 'a utilisé un outil',
+        state: 'done',
+      },
     ]);
     // What the real stream sends: every event must pass its schema.
     for (const event of t.events) expect(() => encodeStreamEvent(event)).not.toThrow();
     expect(t.reply()).toMatchObject({
       status: 'complete',
-      activity: [{ label: 'a utilisé un outil', state: 'done' }],
+      activity: [{ tool: 'weather', label: 'a utilisé un outil', state: 'done' }],
     });
   });
 
@@ -1655,7 +1689,7 @@ describe('streamAssistantReply, relaying the tools', () => {
       'delta',
       'done',
     ]);
-    expect(t.reply()?.activity).toEqual([{ label: WEATHER_DONE, state: 'done' }]);
+    expect(t.reply()?.activity).toEqual([{ tool: 'weather', label: WEATHER_DONE, state: 'done' }]);
   });
 
   describe('the idle timeout', () => {
@@ -1703,8 +1737,8 @@ describe('streamAssistantReply, relaying the tools', () => {
         content: '',
         status: 'error',
         activity: [
-          { label: WEATHER_DONE, state: 'done' },
-          { label: CLOCK_DONE, state: 'done' },
+          { tool: 'weather', label: WEATHER_DONE, state: 'done' },
+          { tool: 'datetime', label: CLOCK_DONE, state: 'done' },
         ],
       });
       expect(t.ended()).toMatchObject({ outcome: 'error:llm_timeout' });
@@ -1749,7 +1783,7 @@ describe('streamAssistantReply, relaying the tools', () => {
       expect(t.reply()).toMatchObject({
         content: 'Doux.',
         status: 'complete',
-        activity: [{ label: WEATHER_DONE, state: 'done' }],
+        activity: [{ tool: 'weather', label: WEATHER_DONE, state: 'done' }],
       });
     });
 
@@ -2184,9 +2218,9 @@ describe('streamAssistantReply, citing sources', () => {
   /** One tool call that finds the pages `indexes`. */
   function search(toolCallId: string, ...indexes: number[]): Step[] {
     return [
-      { type: 'tool-start', toolCallId, label: SEARCHING },
+      { type: 'tool-start', toolCallId, tool: 'web_search', label: SEARCHING },
       { search: indexes },
-      { type: 'tool-result', toolCallId, label: SEARCHED, state: 'done' },
+      { type: 'tool-result', toolCallId, tool: 'web_search', label: SEARCHED, state: 'done' },
     ];
   }
 
@@ -2240,7 +2274,7 @@ describe('streamAssistantReply, citing sources', () => {
       ...t.assistant,
       content: 'Doux [1], venteux [2] et \\[9].',
       status: 'complete',
-      activity: [{ label: SEARCHED, state: 'done' }],
+      activity: [{ tool: 'web_search', label: SEARCHED, state: 'done' }],
       sources: [numbered(3, 1), numbered(1, 2)],
     });
   });

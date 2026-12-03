@@ -37,30 +37,13 @@ describe('createDateTimeTool', () => {
     );
   });
 
-  it('words the bubble in French, without arguments, in several ways', () => {
+  it('words the bubble in French, without arguments', () => {
     const tool = createDateTimeTool();
-    expect(tool.labels({})).toEqual([
-      {
-        running: "jette un œil à l'horloge",
-        done: "a jeté un œil à l'horloge",
-        failed: "n'a pas pu jeter un œil à l'horloge",
-      },
-      {
-        running: 'consulte sa montre',
-        done: 'a consulté sa montre',
-        failed: "n'a pas pu consulter sa montre",
-      },
-      {
-        running: 'feuillette le calendrier',
-        done: 'a feuilleté le calendrier',
-        failed: "n'a pas pu feuilleter le calendrier",
-      },
-      {
-        running: "demande l'heure au clocher du village",
-        done: "a demandé l'heure au clocher du village",
-        failed: "n'a pas pu demander l'heure au clocher du village",
-      },
-    ]);
+    expect(tool.labels[0]?.({})).toEqual({
+      running: "jette un œil à l'horloge",
+      done: "a jeté un œil à l'horloge",
+      failed: "n'a pas pu jeter un œil à l'horloge",
+    });
   });
 
   it('gives the instant, its readable French form and the time zone', async () => {

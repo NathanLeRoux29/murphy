@@ -427,20 +427,21 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           text += chunk.text;
           stream.send({ type: 'delta', text: chunk.text });
         } else if (chunk.type === 'tool-start') {
-          const label = activity.start(chunk.toolCallId, chunk.label);
+          const { toolCallId, tool } = chunk;
+          const label = activity.start(toolCallId, tool, chunk.label);
           if (label !== undefined) {
             // Saved before it is sent: a reading during the reply already sees the bubble.
             activitySaved = true;
             db.messages.setActivity(assistantMessageId, activity.entries());
-            stream.send({ type: 'tool-start', toolCallId: chunk.toolCallId, label });
+            stream.send({ type: 'tool-start', toolCallId, tool, label });
           }
         } else if (chunk.type === 'tool-result') {
-          const { toolCallId, state } = chunk;
+          const { toolCallId, tool, state } = chunk;
           const label = activity.finish(toolCallId, chunk.label, state);
           if (label !== undefined) {
             activitySaved = true;
             db.messages.setActivity(assistantMessageId, activity.entries());
-            stream.send({ type: 'tool-result', toolCallId, label, state });
+            stream.send({ type: 'tool-result', toolCallId, tool, label, state });
           }
         }
         // A tool numbers its pages while it runs: they follow its result.

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import type { ToolResultState } from '@murphy/shared';
 import {
   APICallError,
   generateText,
@@ -37,8 +38,9 @@ export class LlmError extends Error {
 }
 
 /**
- * A label builder of a tool threw: a bug of the server, to be logged as such, never an LLM error.
- * Its own error is dropped (no `cause`): it may carry the arguments, the owner's data.
+ * The `labels` of a tool failed: a wording threw, or there was none to draw. A bug of the server,
+ * to be logged as such, never an LLM error. Its own error is dropped (no `cause`): it may carry the
+ * arguments, the owner's data.
  */
 export class ToolLabelError extends Error {
   constructor(toolName: string) {
@@ -54,14 +56,21 @@ export interface ChatMessage {
 
 /**
  * `tool-start` and `tool-result` frame one tool run, under an id of the server (a UUID, never the
- * model's): their labels are the French bubble texts the tool's definition builds, in the one
- * wording the call got. `failed` when the service the tool relies on broke down.
+ * model's), with the name of the tool: their labels are the French bubble texts the tool's
+ * definition builds, in the one wording the call got. `failed` when the service the tool relies on
+ * broke down.
  */
 export type LlmChunk =
   | { type: 'text'; text: string }
   | { type: 'activity' }
-  | { type: 'tool-start'; toolCallId: string; label: string }
-  | { type: 'tool-result'; toolCallId: string; label: string; state: 'done' | 'failed' };
+  | { type: 'tool-start'; toolCallId: string; tool: string; label: string }
+  | {
+      type: 'tool-result';
+      toolCallId: string;
+      tool: string;
+      label: string;
+      state: ToolResultState;
+    };
 
 /** The tools the model may call during one reply, and what they run against. */
 interface ChatTools {
@@ -230,6 +239,8 @@ type StreamPart<T extends TextStreamPart<ToolSet>['type']> = Extract<
 interface ToolRun {
   /** The server's id of the call, a UUID: the model's own id never leaves this client. */
   toolCallId: string;
+  /** The tool's name. */
+  tool: string;
   /** The wording the call got: the same from its start to its result. */
   labels: ToolLabels;
 }
@@ -257,9 +268,10 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
       if (parsed === undefined) return undefined;
       // Built on the validated arguments only, as `execute` gets them.
       const labels = pickLabels(definition, parsed.args, random);
-      const run: ToolRun = { toolCallId: randomUUID(), labels };
+      const run: ToolRun = { toolCallId: randomUUID(), tool: definition.name, labels };
       runs.set(part.toolCallId, run);
-      return { type: 'tool-start', toolCallId: run.toolCallId, label: labels.running };
+      const { toolCallId, tool } = run;
+      return { type: 'tool-start', toolCallId, tool, label: labels.running };
     },
     end(part: StreamPart<'tool-result' | 'tool-error'>): LlmChunk | undefined {
       const run = runs.get(part.toolCallId);
@@ -268,19 +280,9 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
       // `toSdkTools` turns every failure, a throwing schema included, into a result, so an error
       // part for a call that ran would be a failure of the SDK itself.
       const failed = part.type === 'tool-error' || isOutage(part.output as ToolResult);
-      return failed
-        ? {
-            type: 'tool-result',
-            toolCallId: run.toolCallId,
-            label: run.labels.failed,
-            state: 'failed',
-          }
-        : {
-            type: 'tool-result',
-            toolCallId: run.toolCallId,
-            label: run.labels.done,
-            state: 'done',
-          };
+      const state: ToolResultState = failed ? 'failed' : 'done';
+      const { toolCallId, tool } = run;
+      return { type: 'tool-result', toolCallId, tool, label: run.labels[state], state };
     },
   };
 }
@@ -289,20 +291,19 @@ function isOutage(result: ToolResult): boolean {
   return !result.ok && result.outage === true;
 }
 
-/** A tool without any wording: blank labels, which whoever shows them replaces. */
-const NO_LABELS: ToolLabels = Object.freeze({ running: '', done: '', failed: '' });
-
-/** One of the tool's wordings for these arguments, drawn at random. */
+/** One of the tool's wordings, drawn at random, built for these arguments: only that one is. */
 function pickLabels(definition: ToolDefinition, args: unknown, random: () => number): ToolLabels {
-  let wordings: readonly ToolLabels[];
+  const { labels } = definition;
+  // A draw out of [0, 1) still lands on a wording.
+  const index = Math.min(Math.max(Math.floor(random() * labels.length), 0), labels.length - 1);
+  // None only for a tool the registry would refuse.
+  const wording = labels[index];
+  if (wording === undefined) throw new ToolLabelError(definition.name);
   try {
-    wordings = definition.labels(args);
+    return wording(args);
   } catch {
     throw new ToolLabelError(definition.name);
   }
-  // A draw out of [0, 1) still lands on a wording.
-  const index = Math.min(Math.max(Math.floor(random() * wordings.length), 0), wordings.length - 1);
-  return wordings[index] ?? NO_LABELS;
 }
 
 /**

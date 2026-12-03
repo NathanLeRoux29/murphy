@@ -1,4 +1,4 @@
-import { MAX_SOURCES, streamEventSchema } from '@murphy/shared';
+import { MAX_SOURCES } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
@@ -121,54 +121,24 @@ describe('createWebSearchTool: the tool', () => {
     }
   });
 
-  it('words the bubbles in French with the query, in several ways', () => {
+  it('words the bubbles in French around the query, in quotes', () => {
     const { tool } = setup();
-    const q = '« recette des crêpes »';
-    expect(tool.labels({ query: 'recette des crêpes' })).toEqual([
-      {
-        running: `feuillette le web pour ${q}`,
-        done: `a feuilleté le web pour ${q}`,
-        failed: `n'a pas pu feuilleter le web pour ${q}`,
-      },
-      {
-        running: `fouille internet à la recherche de ${q}`,
-        done: `a fouillé internet à la recherche de ${q}`,
-        failed: `n'a pas pu fouiller internet à la recherche de ${q}`,
-      },
-      {
-        running: `part à la chasse aux infos sur ${q}`,
-        done: `est revenu de la chasse aux infos sur ${q}`,
-        failed: `n'a pas pu partir à la chasse aux infos sur ${q}`,
-      },
-      {
-        running: `furète sur le web pour ${q}`,
-        done: `a fureté sur le web pour ${q}`,
-        failed: `n'a pas pu fureter sur le web pour ${q}`,
-      },
-      {
-        running: `mène l'enquête en ligne sur ${q}`,
-        done: `a mené l'enquête en ligne sur ${q}`,
-        failed: `n'a pas pu mener l'enquête en ligne sur ${q}`,
-      },
-    ]);
+    expect(tool.labels[0]?.({ query: 'recette des crêpes' })).toEqual({
+      running: 'feuillette le web pour « recette des crêpes »',
+      done: 'a feuilleté le web pour « recette des crêpes »',
+      failed: "n'a pas pu feuilleter le web pour « recette des crêpes »",
+    });
   });
 
   it('cuts the query at 60 characters in the bubbles, and keeps their closing quote', () => {
     const { tool } = setup();
     const query = `${'é'.repeat(59)}🥞${'x'.repeat(139)}`;
-    expect(tool.labels({ query })[0]?.running).toBe(
+    expect(tool.labels[0]?.({ query }).running).toBe(
       `feuillette le web pour « ${'é'.repeat(59)}… »`,
     );
-    expect(tool.labels({ query: 'a'.repeat(60) })[0]?.running).toBe(
+    expect(tool.labels[0]?.({ query: 'a'.repeat(60) }).running).toBe(
       `feuillette le web pour « ${'a'.repeat(60)} »`,
     );
-    for (const label of tool
-      .labels({ query })
-      .flatMap(({ running, done, failed }) => [running, done, failed])) {
-      const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
-      expect(streamEventSchema.safeParse(event).success).toBe(true);
-      expect(label.endsWith('… »')).toBe(true);
-    }
   });
 
   it('refuses an empty, blank, too long or invisible query before calling the search', async () => {

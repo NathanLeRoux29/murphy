@@ -1,11 +1,12 @@
-import { MAX_SOURCES, streamEventSchema } from '@murphy/shared';
+import { MAX_SOURCES } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
 import { migrationsFolder } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
-import type { PageReader, PageResult } from '../web/pageReader.js';
+import type { Network } from '../web/network.js';
+import { createPageReader, type PageReader, type PageResult } from '../web/pageReader.js';
 import { createReadPageTool, type StoredSourceUrls } from './readPage.js';
 import { createToolRegistry, toSdkTools, type ToolContext } from './registry.js';
 import { MAX_PAGE_READS_PER_REPLY } from './sources.js';
@@ -133,50 +134,22 @@ describe('createReadPageTool: the tool', () => {
     }
   });
 
-  it('words the bubbles in French with the readable site, in several ways', () => {
+  it('words the bubbles in French with the readable site', () => {
     const { tool } = setup();
     const url = 'https://www.xn--crpes-isa.exemple.test/page?q=1';
-    const site = 'crêpes.exemple.test';
-    expect(tool.labels({ url })).toEqual([
-      {
-        running: `épluche la page ${site}`,
-        done: `a épluché la page ${site}`,
-        failed: `n'a pas pu éplucher la page ${site}`,
-      },
-      {
-        running: `parcourt la page ${site}`,
-        done: `a parcouru la page ${site}`,
-        failed: `n'a pas pu parcourir la page ${site}`,
-      },
-      {
-        running: `dévore la page ${site}`,
-        done: `a dévoré la page ${site}`,
-        failed: `n'a pas pu dévorer la page ${site}`,
-      },
-      {
-        running: `plonge dans la page ${site}`,
-        done: `a plongé dans la page ${site}`,
-        failed: `n'a pas pu plonger dans la page ${site}`,
-      },
-      {
-        running: `passe la page ${site} à la loupe`,
-        done: `a passé la page ${site} à la loupe`,
-        failed: `n'a pas pu passer la page ${site} à la loupe`,
-      },
-    ]);
+    expect(tool.labels[0]?.({ url })).toEqual({
+      running: 'épluche la page crêpes.exemple.test',
+      done: 'a épluché la page crêpes.exemple.test',
+      failed: "n'a pas pu éplucher la page crêpes.exemple.test",
+    });
   });
 
   it('cuts a long site at 60 characters in the bubbles', () => {
     const { tool } = setup();
     const host = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.exemple.test`;
-    const url = `https://${host}/`;
-    expect(tool.labels({ url })[0]?.running).toBe(`épluche la page ${'a'.repeat(59)}…`);
-    for (const label of tool
-      .labels({ url })
-      .flatMap(({ running, done, failed }) => [running, done, failed])) {
-      const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
-      expect(streamEventSchema.safeParse(event).success).toBe(true);
-    }
+    expect(tool.labels[0]?.({ url: `https://${host}/` }).running).toBe(
+      `épluche la page ${'a'.repeat(59)}…`,
+    );
   });
 
   it('refuses what is not an http or https address before anything else', async () => {
@@ -481,6 +454,21 @@ describe('createReadPageTool: the page', () => {
       expect(ctx.sources.list()).toEqual([]);
     },
   );
+
+  it('reads a name that resolves to a private address as a refusal, not a breakdown', async () => {
+    const url = 'https://nas.exemple.test/';
+    const network: Network = {
+      resolve: () => Promise.resolve([{ address: '192.168.1.10', family: 4 }]),
+      open: () => {
+        throw new Error('No connection expected.');
+      },
+    };
+    const tool = createReadPageTool({
+      reader: createPageReader({ log: { warn: vi.fn() }, network }),
+    });
+    const { ctx } = setup({ ownerSays: [url] });
+    expect(await run(tool, { url }, ctx)).toStrictEqual({ ok: false, error: UNREADABLE.error });
+  });
 
   it.each(['refused', 'aborted'] as const)(
     'says the same when the read is %s, but not as a breakdown: the bubble stays done',

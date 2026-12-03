@@ -177,6 +177,19 @@ describe('decodeStreamEvent', () => {
       state: 'failed',
     },
     {
+      type: 'tool-start',
+      toolCallId: TOOL_CALL_ID,
+      tool: 'weather',
+      label: 'lève le nez vers le ciel de Villebidon',
+    },
+    {
+      type: 'tool-result',
+      toolCallId: TOOL_CALL_ID,
+      tool: 'web_search',
+      label: 'a feuilleté le web pour « crêpes »',
+      state: 'done',
+    },
+    {
       type: 'action-proposed',
       actionId: ACTION_ID,
       title: 'Ajouter un rendez-vous',
@@ -315,6 +328,16 @@ describe('decodeStreamEvent', () => {
     );
     expect(event).toEqual({ type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a fini' });
   });
+
+  it.each(['', 'a b', 'x'.repeat(65), 'été', 42])(
+    'rejects a tool event whose tool name is malformed (%j)',
+    (tool) => {
+      for (const type of ['tool-start', 'tool-result']) {
+        const data = JSON.stringify({ type, toolCallId: TOOL_CALL_ID, tool, label: 'a' });
+        expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
+      }
+    },
+  );
 
   it('rejects a tool-result whose state is neither done nor failed', () => {
     for (const state of ['running', 'cancelled', 'oups', null]) {

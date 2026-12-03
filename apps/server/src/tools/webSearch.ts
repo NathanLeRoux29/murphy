@@ -4,17 +4,15 @@ import { object, string } from 'zod';
 
 import type { PageReader, PageResult } from '../web/pageReader.js';
 import { readableSite, sameSite } from '../web/site.js';
-import { shortened } from './labels.js';
-import type { ToolDefinition, ToolLabels } from './registry.js';
+import { shortened } from '../text.js';
+import { LABEL_PART_LENGTH, wordingsAround } from './labels.js';
+import type { ToolDefinition } from './registry.js';
 import { MAX_RESULTS, type SearchResult, type SearchService } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, MAX_SEARCHES_PER_REPLY } from './sources.js';
 import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
 
 /** The longest query, in characters, once trimmed. */
 const MAX_QUERY_LENGTH = 200;
-
-/** How much of the query the bubbles show: their closing quote stays within the label's bounds. */
-const LABEL_QUERY_LENGTH = 60;
 
 /** How many of the best results each search reads in full, side by side. */
 const PAGES_READ_PER_SEARCH = 2;
@@ -49,36 +47,36 @@ function queryOf(args: unknown): string {
 }
 
 /** The wordings of the bubbles, around the query as they show it: « crêpes ». */
-function searchLabels(args: unknown): ToolLabels[] {
-  const q = `« ${shortened(queryOf(args), LABEL_QUERY_LENGTH)} »`;
-  return [
-    {
+const WORDINGS = wordingsAround(
+  (args) => `« ${shortened(queryOf(args), LABEL_PART_LENGTH)} »`,
+  [
+    (q) => ({
       running: `feuillette le web pour ${q}`,
       done: `a feuilleté le web pour ${q}`,
       failed: `n'a pas pu feuilleter le web pour ${q}`,
-    },
-    {
-      running: `fouille internet à la recherche de ${q}`,
-      done: `a fouillé internet à la recherche de ${q}`,
-      failed: `n'a pas pu fouiller internet à la recherche de ${q}`,
-    },
-    {
+    }),
+    (q) => ({
+      running: `fouille Internet à la recherche de ${q}`,
+      done: `a fouillé Internet à la recherche de ${q}`,
+      failed: `n'a pas pu fouiller Internet à la recherche de ${q}`,
+    }),
+    (q) => ({
       running: `part à la chasse aux infos sur ${q}`,
       done: `est revenu de la chasse aux infos sur ${q}`,
       failed: `n'a pas pu partir à la chasse aux infos sur ${q}`,
-    },
-    {
+    }),
+    (q) => ({
       running: `furète sur le web pour ${q}`,
       done: `a fureté sur le web pour ${q}`,
       failed: `n'a pas pu fureter sur le web pour ${q}`,
-    },
-    {
+    }),
+    (q) => ({
       running: `mène l'enquête en ligne sur ${q}`,
       done: `a mené l'enquête en ligne sur ${q}`,
       failed: `n'a pas pu mener l'enquête en ligne sur ${q}`,
-    },
-  ];
-}
+    }),
+  ],
+);
 
 // For the model, which may relay them: fixed, without any detail of the failure.
 const UNAVAILABLE = 'Web search unavailable.';
@@ -143,7 +141,7 @@ export function createWebSearchTool(services: WebSearchServices): ToolDefinition
       `${String(MAX_PAGE_READS_PER_REPLY)} pages at most.`,
     parameters,
     kind: 'read',
-    labels: searchLabels,
+    labels: WORDINGS,
     async execute(args, { signal, sources }) {
       // A refusal of the tool, not a breakdown: the bubble shows it as done.
       if (!sources.takeSearch()) return { ok: false, error: SEARCH_LIMIT };

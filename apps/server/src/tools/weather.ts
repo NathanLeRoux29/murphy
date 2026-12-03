@@ -1,7 +1,7 @@
 import { object, string } from 'zod';
 
-import { atPlace, ofPlace } from './labels.js';
-import type { ToolDefinition, ToolLabels } from './registry.js';
+import { atPlace, ofPlace, wordingsAround } from './labels.js';
+import type { ToolDefinition } from './registry.js';
 
 /** The current weather of a place, as the model gets it: small, units in the names. */
 export interface WeatherReport {
@@ -45,38 +45,39 @@ function cityOf(args: unknown): string {
 }
 
 /** The wordings of the bubble, around the city, with « de » and « à » as French writes them. */
-function weatherLabels(args: unknown): ToolLabels[] {
-  const city = cityOf(args);
-  const of = ofPlace(city);
-  const at = atPlace(city);
-  return [
-    {
+const WORDINGS = wordingsAround(
+  (args) => {
+    const city = cityOf(args);
+    return { of: ofPlace(city), at: atPlace(city) };
+  },
+  [
+    ({ of }) => ({
       running: `lève le nez vers le ciel ${of}`,
       done: `a levé le nez vers le ciel ${of}`,
       failed: `n'a pas pu lever le nez vers le ciel ${of}`,
-    },
-    {
+    }),
+    ({ at }) => ({
       running: `prend la température ${at}`,
       done: `a pris la température ${at}`,
       failed: `n'a pas pu prendre la température ${at}`,
-    },
-    {
+    }),
+    ({ of }) => ({
       running: `jette un œil au ciel ${of}`,
       done: `a jeté un œil au ciel ${of}`,
       failed: `n'a pas pu jeter un œil au ciel ${of}`,
-    },
-    {
+    }),
+    ({ at }) => ({
       running: `demande aux nuages le temps qu'il fait ${at}`,
       done: `a demandé aux nuages le temps qu'il fait ${at}`,
       failed: `n'a pas pu demander aux nuages le temps qu'il fait ${at}`,
-    },
-    {
+    }),
+    ({ of }) => ({
       running: `renifle l'air ${of}`,
       done: `a reniflé l'air ${of}`,
       failed: `n'a pas pu renifler l'air ${of}`,
-    },
-  ];
-}
+    }),
+  ],
+);
 
 export function createWeatherTool(service: WeatherService): ToolDefinition {
   return {
@@ -87,7 +88,7 @@ export function createWeatherTool(service: WeatherService): ToolDefinition {
       'the search does not understand them.',
     parameters,
     kind: 'read',
-    labels: weatherLabels,
+    labels: WORDINGS,
     async execute(args, { signal }) {
       let report: WeatherReport | null;
       try {

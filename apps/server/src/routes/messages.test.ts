@@ -856,11 +856,13 @@ describe("Murphy's tools", () => {
     expect(toolStart).toEqual({
       type: 'tool-start',
       toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+      tool: 'weather',
       label: 'lève le nez vers le ciel de Villefictive',
     });
     expect(toolResult).toEqual({
       type: 'tool-result',
       toolCallId: (toolStart as { toolCallId: string }).toolCallId,
+      tool: 'weather',
       label: 'a levé le nez vers le ciel de Villefictive',
       state: 'done',
     });
@@ -868,7 +870,9 @@ describe("Murphy's tools", () => {
     expect(answer).toMatchObject({
       content: 'Il fait doux.',
       status: 'complete',
-      activity: [{ label: 'a levé le nez vers le ciel de Villefictive', state: 'done' }],
+      activity: [
+        { tool: 'weather', label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
+      ],
     });
     // Read back, the conversation shows what Murphy did: the bubbles come with the reply only.
     expect(await getMessages(server, id)).toEqual([question, answer]);
@@ -899,11 +903,13 @@ describe("Murphy's tools", () => {
       {
         type: 'tool-start',
         toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+        tool: 'weather',
         label: 'lève le nez vers le ciel de Villefictive',
       },
       {
         type: 'tool-result',
         toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+        tool: 'weather',
         label: "n'a pas pu lever le nez vers le ciel de Villefictive",
         state: 'failed',
       },
@@ -913,7 +919,11 @@ describe("Murphy's tools", () => {
       content: 'Le ciel ne répond pas.',
       status: 'complete',
       activity: [
-        { label: "n'a pas pu lever le nez vers le ciel de Villefictive", state: 'failed' },
+        {
+          tool: 'weather',
+          label: "n'a pas pu lever le nez vers le ciel de Villefictive",
+          state: 'failed',
+        },
       ],
     });
     // The model learns the service failed, never the flag of the bubble.
@@ -936,13 +946,27 @@ describe("Murphy's tools", () => {
     const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
 
     expect(events.find((event) => event.type === 'tool-result')).toMatchObject({
+      tool: 'weather',
       label: 'a levé le nez vers le ciel de Villefictive',
       state: 'done',
     });
     const [, answer] = await getMessages(server, id);
     expect(answer?.activity).toEqual([
-      { label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
+      { tool: 'weather', label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
     ]);
+  });
+
+  it('reads back the bubbles saved before they named their tool', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
+    const { id } = server.db.conversations.create();
+    expectCompleted(await readSse(await send(server, id, QUESTION)));
+    const [, reply] = server.db.messages.list(id) as [Message, Message];
+    // A row written by an older server: its bubbles have no tool.
+    const older = [{ label: "a regardé la date et l'heure", state: 'done' }] as const;
+    server.db.messages.setActivity(reply.id, older);
+
+    expect((await getMessages(server, id))[1]).toEqual({ ...reply, activity: older });
   });
 
   it('reads back a reply without any tool call without activity', async () => {
@@ -975,7 +999,9 @@ describe("Murphy's tools", () => {
     expect(answer).toMatchObject({
       content: '',
       status: 'error',
-      activity: [{ label: 'a levé le nez vers le ciel de Villefictive', state: 'done' }],
+      activity: [
+        { tool: 'weather', label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
+      ],
     });
   });
 
@@ -1017,8 +1043,8 @@ describe("Murphy's tools", () => {
       'done',
     ]);
     expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
-      { label: 'feuillette le web pour « crêpes »' },
-      { label: 'a feuilleté le web pour « crêpes »', state: 'done' },
+      { tool: 'web_search', label: 'feuillette le web pour « crêpes »' },
+      { tool: 'web_search', label: 'a feuilleté le web pour « crêpes »', state: 'done' },
     ]);
     const found = FAKE_SEARCH_RESULTS.map((result, index) => ({
       number: index + 1,
@@ -1146,10 +1172,20 @@ describe("Murphy's tools", () => {
 
     expectCompleted(events);
     expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
-      { type: 'tool-start', label: 'feuillette le web pour « crêpes »' },
-      { type: 'tool-result', label: 'a feuilleté le web pour « crêpes »', state: 'done' },
-      { type: 'tool-start', label: 'épluche la page forum.exemple.test' },
-      { type: 'tool-result', label: 'a épluché la page forum.exemple.test', state: 'done' },
+      { type: 'tool-start', tool: 'web_search', label: 'feuillette le web pour « crêpes »' },
+      {
+        type: 'tool-result',
+        tool: 'web_search',
+        label: 'a feuilleté le web pour « crêpes »',
+        state: 'done',
+      },
+      { type: 'tool-start', tool: 'read_page', label: 'épluche la page forum.exemple.test' },
+      {
+        type: 'tool-result',
+        tool: 'read_page',
+        label: 'a épluché la page forum.exemple.test',
+        state: 'done',
+      },
     ]);
     // The page the search gave without reading it: read now, under the number it already had.
     expect(pages.urls).toEqual([...FAKE_SEARCH_RESULTS.map((found) => found.url), forum.url]);

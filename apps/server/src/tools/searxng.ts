@@ -1,5 +1,6 @@
 import { array, object, string, unknown } from 'zod';
 
+import { shortened } from '../text.js';
 import { systemTimers, type Timers } from '../timers.js';
 
 /** How long a search may take, answer read included. SearXNG itself waits ~3 s per engine. */
@@ -75,16 +76,9 @@ const INVISIBLE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}]/gu;
 /** Control characters and every separator (spaces, line and paragraph separators). */
 const SPACING = /[\p{Cc}\p{Z}]+/gu;
 
-/** One line of visible text, cut to `max` characters (code points, never half of one). */
+/** One line of visible text, cut to `max` characters (`shortened`). */
 function cleanText(text: string, max: number): string {
-  const line = text.replace(INVISIBLE, '').replace(SPACING, ' ').trim();
-  const characters = Array.from(line);
-  if (characters.length <= max) return line;
-  const cut = characters
-    .slice(0, max - 1)
-    .join('')
-    .trimEnd();
-  return `${cut}…`;
+  return shortened(text.replace(INVISIBLE, '').replace(SPACING, ' ').trim(), max);
 }
 
 /**

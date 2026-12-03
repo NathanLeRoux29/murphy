@@ -5,17 +5,15 @@ import type { Db } from '../db/client.js';
 import type { PageReader } from '../web/pageReader.js';
 import { readableSite, sameSite } from '../web/site.js';
 import { addressesIn } from './addressesInText.js';
-import { shortened } from './labels.js';
-import type { ToolContext, ToolDefinition, ToolLabels, ToolResult } from './registry.js';
+import { shortened } from '../text.js';
+import { LABEL_PART_LENGTH, wordingsAround } from './labels.js';
+import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 import { MAX_URL_LENGTH, webAddress } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, sourceKey } from './sources.js';
 import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
 
 /** The tool's name, as the model calls it: the system instructions name it. */
 export const READ_PAGE_TOOL_NAME = 'read_page';
-
-/** How much of the site the bubbles show: a host name may be far longer than a label. */
-const LABEL_SITE_LENGTH = 60;
 
 /**
  * The addresses of the sources that earlier replies of the conversation stored: `read_page` may
@@ -56,36 +54,36 @@ function canonicalUrl(url: string): string {
 }
 
 /** The wordings of the bubbles, around the readable site, cut as they show it. */
-function readLabels(args: unknown): ToolLabels[] {
-  const site = shortened(readableSite(urlOf(args)), LABEL_SITE_LENGTH);
-  return [
-    {
+const WORDINGS = wordingsAround(
+  (args) => shortened(readableSite(urlOf(args)), LABEL_PART_LENGTH),
+  [
+    (site) => ({
       running: `épluche la page ${site}`,
       done: `a épluché la page ${site}`,
       failed: `n'a pas pu éplucher la page ${site}`,
-    },
-    {
+    }),
+    (site) => ({
       running: `parcourt la page ${site}`,
       done: `a parcouru la page ${site}`,
       failed: `n'a pas pu parcourir la page ${site}`,
-    },
-    {
+    }),
+    (site) => ({
       running: `dévore la page ${site}`,
       done: `a dévoré la page ${site}`,
       failed: `n'a pas pu dévorer la page ${site}`,
-    },
-    {
+    }),
+    (site) => ({
       running: `plonge dans la page ${site}`,
       done: `a plongé dans la page ${site}`,
       failed: `n'a pas pu plonger dans la page ${site}`,
-    },
-    {
+    }),
+    (site) => ({
       running: `passe la page ${site} à la loupe`,
       done: `a passé la page ${site} à la loupe`,
       failed: `n'a pas pu passer la page ${site} à la loupe`,
-    },
-  ];
-}
+    }),
+  ],
+);
 
 // For the model only, in English.
 const TOO_LONG = `Address too long: ${String(MAX_URL_LENGTH)} characters at most.`;
@@ -146,10 +144,10 @@ export function createReadPageTool(services: ReadPageServices): ToolDefinition {
       `${String(MAX_PAGE_READS_PER_REPLY)} pages at most, web_search's included.`,
     parameters,
     kind: 'read',
-    labels: readLabels,
+    labels: WORDINGS,
     async execute(args, context) {
       const { sources } = context;
-      // Every refusal below is the tool's own, not a breakdown: the bubble shows it as done.
+      // The guards below are refusals of the tool, not breakdowns: the bubble shows them as done.
       const url = canonicalUrl(urlOf(args));
       if (url.length > MAX_URL_LENGTH) return { ok: false, error: TOO_LONG };
       if (!isAllowed(url, context, storedSourceUrls)) return { ok: false, error: NOT_ALLOWED };
