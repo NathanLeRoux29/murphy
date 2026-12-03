@@ -1,6 +1,7 @@
 import {
   createMessageRequestSchema,
   renumberCitations,
+  type ActivityState,
   type MessageRole,
   type MessageStatus,
   type Source,
@@ -9,7 +10,7 @@ import {
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 import { api, streamDeps } from '../api';
-import type { ActivityStepState, ApiClient, ServerMessage, Timers } from '../api/client';
+import type { ApiClient, ServerMessage, Timers } from '../api/client';
 import { failureMessage, failureOf, type ApiFailure } from '../api/errors';
 import {
   retryLastReply,
@@ -34,10 +35,10 @@ export interface ActivityStep {
   toolCallId?: string;
   /** Ready to show after « Murphy », as the server writes it: lower case, no subject. */
   label: string;
-  state: ActivityStepState;
+  state: ActivityState;
   /**
-   * The name of the tool (`web_search`, `datetime`…), when the server gives it: it does not yet,
-   * so every step is shown as an unknown tool (`toolKindOf`).
+   * The name of the tool (`web_search`, `datetime`…): absent from the steps the server saved
+   * before it kept it, shown then as an unknown tool (`toolKindOf`).
    */
   tool?: string;
 }
@@ -520,19 +521,22 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           sources = list;
           scheduleFlush();
         },
-        onToolStart({ toolCallId, label }) {
+        onToolStart({ toolCallId, tool, label }) {
           const known = steps ?? [];
           if (known.some((step) => step.toolCallId === toolCallId)) return;
-          showSteps([...known, { toolCallId, label, state: 'running' }]);
+          showSteps([
+            ...known,
+            { toolCallId, ...(tool !== undefined && { tool }), label, state: 'running' },
+          ]);
         },
-        onToolResult({ toolCallId, label }) {
+        onToolResult({ toolCallId, label, state = 'done' }) {
           const index =
             steps?.findIndex(
               (step) => step.toolCallId === toolCallId && step.state === 'running',
             ) ?? -1;
           const step = steps?.[index];
           if (steps === null || step === undefined) return;
-          showSteps(steps.with(index, { ...step, label, state: 'done' }));
+          showSteps(steps.with(index, { ...step, label, state }));
         },
         onDone() {
           flush();

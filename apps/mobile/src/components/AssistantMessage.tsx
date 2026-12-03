@@ -208,14 +208,14 @@ export const AssistantMessage = memo(function AssistantMessage({
     current === undefined
       ? undefined
       : pickAccessory(toolKindOf(current.step), draw, current.number);
-  // « Murphy » is already said: the tool at work is said instead, or the mood while Murphy thinks,
-  // when there is no text yet to read.
-  const cellLabel =
-    current !== undefined
+  // While there is no new text to read: the tool at work, or the mood while Murphy thinks. Once
+  // the text has come, the cell reads what it holds: the header, tool at work included, then the
+  // text, which a label would hide.
+  const cellLabel = !waiting
+    ? undefined
+    : current !== undefined
       ? `Murphy ${current.step.label}`
-      : mood === 'reflechit'
-        ? MURPHY_LABELS.reflechit
-        : undefined;
+      : MURPHY_LABELS.reflechit;
   // « N étapes » once no tool runs any more and the text has come (or the reply ended).
   const busy = live && activity.some((step) => step.state === 'running');
   const showSteps = activity.length > 0 && !busy && !waiting;

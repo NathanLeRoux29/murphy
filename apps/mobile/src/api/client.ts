@@ -1,10 +1,12 @@
 import {
+  activityStateSchema,
   conversationListResponseSchema,
   conversationSchema,
   displayTextSchema,
   healthResponseSchema,
   messageSchema,
   personalityResponseSchema,
+  toolNameSchema,
   type Conversation,
   type HealthResponse,
   type PersonalityResponse,
@@ -24,23 +26,31 @@ export interface Timers {
   clearTimeout(handle: unknown): void;
 }
 
-/** The states of a tool step this app shows. */
-const activityStepStateSchema = z.enum(['running', 'done', 'cancelled', 'failed']);
+/**
+ * A tool step of a message, read more loosely than the shared schema (`activityEntrySchema`): a
+ * server newer than the app may send a state it does not know, read as `done`, and a tool name
+ * the app cannot read is left out, the step kept.
+ */
+const activityStepSchema = z
+  .object({
+    tool: z.unknown().optional(),
+    label: displayTextSchema,
+    state: activityStateSchema.catch('done'),
+  })
+  .transform(({ tool, label, state }) => {
+    const name = toolNameSchema.safeParse(tool);
+    return name.success ? { tool: name.data, label, state } : { label, state };
+  });
 
 /**
- * The tool steps of a message, read more loosely than the shared schema: a server newer than the
- * app may send a state it does not know, read as `done`, and steps it cannot read are dropped
- * with their message kept. Either way the conversation stays readable.
+ * The tool steps of a message: steps it cannot read at all are dropped with their message kept.
+ * Either way the conversation stays readable.
  */
-const activitySchema = z
-  .array(z.object({ label: displayTextSchema, state: activityStepStateSchema.catch('done') }))
-  .optional()
-  .catch(undefined);
+const activitySchema = z.array(activityStepSchema).optional().catch(undefined);
 
 const serverMessageSchema = messageSchema.extend({ activity: activitySchema });
 const serverMessageListSchema = z.object({ messages: z.array(serverMessageSchema) });
 
-export type ActivityStepState = z.infer<typeof activityStepStateSchema>;
 /** A message as the app reads it from the server. */
 export type ServerMessage = z.infer<typeof serverMessageSchema>;
 

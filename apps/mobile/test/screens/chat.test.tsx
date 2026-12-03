@@ -471,7 +471,7 @@ describe('envoi', () => {
     expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();
   });
 
-  it('pendant les outils, la ligne d’état ; après la réponse, « 2 étapes » à côté de la pastille', async () => {
+  it('pendant les outils, la ligne d’état ; après la réponse, « 3 étapes » à côté de la pastille', async () => {
     const server = startServer();
     await openChat(OTHER_CONVERSATION_ID);
     await waitFor(() => {
@@ -479,13 +479,25 @@ describe('envoi', () => {
     });
 
     const stream = await send(server, 'Cherche une recette de crêpes');
-    stream.push(start, toolStart(1, 'cherche « crêpes » sur internet'));
-    expect(await screen.findByText('Murphy cherche « crêpes » sur internet…')).toBeOnTheScreen();
+    // La date et l'heure, trop rapide, ne prend pas la ligne d'état.
+    stream.push(start, toolStart(9, 'regarde la date et l’heure', 'datetime'));
+    stream.push(toolResult(9, undefined, { tool: 'datetime', state: 'done' }));
+    stream.push(toolStart(1, 'cherche « crêpes » sur internet', 'web_search'));
+    expect(
+      await screen.findByText('Murphy cherche « crêpes » sur internet… · étape 2'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/date et l’heure/)).toBeNull();
     expect(screen.getByTestId('murphy-travaille', { includeHiddenElements: true })).toBeTruthy();
+    // Un accessoire de recherche.
+    expect(
+      screen.getByTestId(/^murphy-accessory-(magnifier|binoculars)$/, {
+        includeHiddenElements: true,
+      }),
+    ).toBeTruthy();
 
     stream.push(toolResult(1), toolStart(2, 'lit la page recettes.exemple.test'));
     expect(
-      await screen.findByText('Murphy lit la page recettes.exemple.test… · étape 2'),
+      await screen.findByText('Murphy lit la page recettes.exemple.test… · étape 3'),
     ).toBeOnTheScreen();
 
     stream.push(
@@ -496,7 +508,7 @@ describe('envoi', () => {
     );
     stream.close();
 
-    const steps = await screen.findByRole('button', { name: '2 étapes de Murphy' });
+    const steps = await screen.findByRole('button', { name: '3 étapes de Murphy' });
     expect(within(screen.getByTestId('sources-row')).getByTestId('steps-button')).toBe(steps);
     expect(screen.queryByText(/^Murphy lit/)).toBeNull();
     await fireEvent.press(steps);

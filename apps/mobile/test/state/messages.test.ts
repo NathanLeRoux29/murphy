@@ -2564,6 +2564,43 @@ describe('bulles d’outils', () => {
     ]);
   });
 
+  it('garde le nom de l’outil, et passe la bulle en échec quand le résultat le dit', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(
+      stream,
+      start,
+      toolStart(1, 'cherche « crêpes »', 'web_search'),
+      toolStart(2, 'regarde l’heure', 'datetime'),
+      toolResult(1, 'n’a pas pu chercher « crêpes »', { tool: 'web_search', state: 'failed' }),
+      toolResult(2, 'a regardé l’heure', { tool: 'datetime', state: 'done' }),
+    );
+
+    expect(lastActivity(harness)).toEqual([
+      {
+        toolCallId: toolCallId(1),
+        tool: 'web_search',
+        label: 'n’a pas pu chercher « crêpes »',
+        state: 'failed',
+      },
+      { toolCallId: toolCallId(2), tool: 'datetime', label: 'a regardé l’heure', state: 'done' },
+    ]);
+  });
+
+  it('un résultat sans issue (serveur plus ancien) termine la bulle, sans changer son outil', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, toolStart(1, undefined, 'weather'), toolResult(1));
+
+    expect(lastActivity(harness)).toEqual([
+      { toolCallId: toolCallId(1), tool: 'weather', label: 'a fait l’étape 1', state: 'done' },
+    ]);
+  });
+
   it('ignore un résultat inconnu, un résultat en double et un départ en double', async () => {
     const harness = setup();
     await openConversation(harness);
@@ -2639,8 +2676,9 @@ describe('bulles d’outils', () => {
 
   it('relit les bulles enregistrées par le serveur, telles quelles', async () => {
     const activity = [
-      { label: 'a cherché « crêpes » sur internet', state: 'done' },
-      { label: 'n’a pas pu lire la page', state: 'failed' },
+      { tool: 'web_search', label: 'a cherché « crêpes » sur internet', state: 'done' },
+      { tool: 'read_page', label: 'n’a pas pu lire la page', state: 'failed' },
+      // Enregistrée avant que le serveur garde le nom de l'outil.
       { label: 'lit la page', state: 'cancelled' },
     ] as const;
     const saved = { ...message('assistant', 'Voici.'), activity };

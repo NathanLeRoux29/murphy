@@ -388,6 +388,34 @@ describe('réponses du serveur', () => {
     await expect(client.listMessages(ID)).resolves.toEqual([withActivity, message]);
   });
 
+  it('garde le nom de l’outil d’une bulle', async () => {
+    const withTool = {
+      ...message,
+      activity: [{ tool: 'datetime', label: 'a regardé l’heure', state: 'done' }],
+    };
+    const { client } = setup(() => json({ messages: [withTool] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withTool]);
+  });
+
+  it.each([
+    ['vide', ''],
+    ['avec une espace', 'web search'],
+    ['qui n’est pas un texte', 7],
+  ])(
+    'ignore un nom d’outil illisible (%s) et garde la bulle, sans rejeter la liste',
+    async (_case, tool) => {
+      const { client } = setup(() =>
+        json({ messages: [{ ...message, activity: [{ tool, label: 'a fait', state: 'done' }] }] }),
+      );
+
+      const [read] = await client.listMessages(ID);
+
+      expect(read?.activity).toEqual([{ label: 'a fait', state: 'done' }]);
+      expect(read?.activity?.[0]).not.toHaveProperty('tool');
+    },
+  );
+
   it('lit une bulle d’outil en échec', async () => {
     const withFailure = {
       ...message,

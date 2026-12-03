@@ -49,8 +49,8 @@ type Recorded =
   | ['done', string]
   | ['title', string]
   | ['error', { code: string; message: string }]
-  | ['tool-start', { toolCallId: string; label: string }]
-  | ['tool-result', { toolCallId: string; label: string }]
+  | ['tool-start', { toolCallId: string; tool?: string; label: string }]
+  | ['tool-result', { toolCallId: string; tool?: string; label: string; state?: string }]
   | ['action-proposed', { actionId: string; title: string; detail: string }]
   | ['action-decided', { actionId: string; approved: boolean }]
   | ['sources', Source[]]
@@ -481,6 +481,57 @@ describe('découpage du flux', () => {
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['sources', [first]],
       ['sources', [first, second]],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet le nom de l’outil et l’issue de son résultat', async () => {
+    const SECOND = '5e1f0c2a-7b3d-4c8e-9a6f-000000000002';
+    const text = sse(
+      start,
+      { type: 'tool-start', toolCallId: ID, tool: 'web_search', label: 'cherche « crêpes »' },
+      {
+        type: 'tool-result',
+        toolCallId: ID,
+        tool: 'web_search',
+        label: 'n’a pas pu chercher « crêpes »',
+        state: 'failed',
+      },
+      {
+        type: 'tool-result',
+        toolCallId: SECOND,
+        tool: 'datetime',
+        label: 'a regardé l’heure',
+        state: 'done',
+      },
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onToolStart = (event) => {
+      rec.events.push(['tool-start', event]);
+    };
+    rec.handlers.onToolResult = (event) => {
+      rec.events.push(['tool-result', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['tool-start', { toolCallId: ID, tool: 'web_search', label: 'cherche « crêpes »' }],
+      [
+        'tool-result',
+        {
+          toolCallId: ID,
+          tool: 'web_search',
+          label: 'n’a pas pu chercher « crêpes »',
+          state: 'failed',
+        },
+      ],
+      [
+        'tool-result',
+        { toolCallId: SECOND, tool: 'datetime', label: 'a regardé l’heure', state: 'done' },
+      ],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);

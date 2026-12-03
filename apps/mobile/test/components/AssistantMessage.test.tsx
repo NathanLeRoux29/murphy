@@ -954,6 +954,28 @@ describe('bulles d’outils (option B)', () => {
       expectSilentMascot();
     });
 
+    it('après du texte, la cellule lit l’outil en cours puis le texte, sans rien cacher', async () => {
+      await renderSteps({ content: 'Il faut du **lait**.', activity: [searched, reading] });
+
+      const cell = screen.getByTestId('assistant-message');
+      // Sans libellé imposé, le lecteur d'écran lit ce que la cellule contient : l'en-tête avec
+      // l'outil en cours, puis le texte déjà écrit.
+      expect(cell.props['accessibilityLabel']).toBeUndefined();
+      expect(
+        within(cell).getByText('Murphy lit la page recettes.exemple.test… · étape 2'),
+      ).toBeOnTheScreen();
+      expect(within(cell).getByText('lait')).toBeOnTheScreen();
+      expect(mascot('travaille')).toBeOnTheScreen();
+    });
+
+    it('pendant une reprise, comme « réfléchit », la cellule dit l’outil au lieu de l’ancien texte', async () => {
+      await renderSteps({ content: 'Ancien texte', status: 'retrying', activity: [searching] });
+
+      expect(screen.getByLabelText('Murphy cherche « crêpes » sur internet')).toBe(
+        screen.getByTestId('assistant-message'),
+      );
+    });
+
     it('la date et l’heure ne s’y montre pas, mais compte dans le numéro des étapes', async () => {
       await renderSteps({ activity: [running('regarde la date et l’heure', 'datetime')] });
       expect(screen.queryByText(/date/)).toBeNull();
@@ -992,7 +1014,7 @@ describe('bulles d’outils (option B)', () => {
 
       expect(mascot('travaille')).toBeOnTheScreen();
       expect(queryMascot('reflechit')).toBeNull();
-      // Outil inconnu (le serveur ne donne pas encore son nom) : un accessoire générique.
+      // Sans nom d'outil (bulle enregistrée avant qu'il soit gardé) : un accessoire générique.
       expect(
         screen.getByTestId('murphy-accessory-gear', { includeHiddenElements: true }),
       ).toBeOnTheScreen();

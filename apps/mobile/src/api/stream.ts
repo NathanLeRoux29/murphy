@@ -4,6 +4,7 @@ import {
   type Source,
   type StreamErrorCode,
   type StreamEvent,
+  type ToolResultState,
 } from '@murphy/shared';
 
 import { buildRequest, conversationPath, type Route, type Settings, type Timers } from './client';
@@ -35,8 +36,14 @@ export interface StreamHandlers {
    * Tool events, optional until the chat screen renders them (plan B, task 9): a consumer that
    * does not know them keeps working, the events are just dropped.
    */
-  onToolStart?(event: { toolCallId: string; label: string }): void;
-  onToolResult?(event: { toolCallId: string; label: string }): void;
+  onToolStart?(event: { toolCallId: string; tool?: string; label: string }): void;
+  /** `state` absent: an older server, the tool is taken to have succeeded. */
+  onToolResult?(event: {
+    toolCallId: string;
+    tool?: string;
+    label: string;
+    state?: ToolResultState;
+  }): void;
   onActionProposed?(event: { actionId: string; title: string; detail: string }): void;
   onActionDecided?(event: { actionId: string; approved: boolean }): void;
   /**
@@ -228,10 +235,19 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
         });
         break;
       case 'tool-start':
-        handlers.onToolStart?.({ toolCallId: event.toolCallId, label: event.label });
+        handlers.onToolStart?.({
+          toolCallId: event.toolCallId,
+          ...(event.tool !== undefined && { tool: event.tool }),
+          label: event.label,
+        });
         break;
       case 'tool-result':
-        handlers.onToolResult?.({ toolCallId: event.toolCallId, label: event.label });
+        handlers.onToolResult?.({
+          toolCallId: event.toolCallId,
+          ...(event.tool !== undefined && { tool: event.tool }),
+          label: event.label,
+          ...(event.state !== undefined && { state: event.state }),
+        });
         break;
       case 'action-proposed':
         handlers.onActionProposed?.({
