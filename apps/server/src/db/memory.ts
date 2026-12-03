@@ -73,9 +73,9 @@ export interface MemoryStore {
     events: [MemoryEvent, MemoryEvent];
   };
   /**
-   * Undoes an event, only if no fact it touches changed since. Returns the events undone: the
-   * event, and for a fact forgotten to make room, the event that saved the new fact, taken back
-   * with it.
+   * Undoes an event, only if no fact it touches changed since. Either event of a replacement
+   * undoes it by an exchange: the old fact comes back, the new one goes. Returns the events undone:
+   * the event, then for a replacement the other one, taken back with it.
    */
   undo(eventId: string): MemoryEvent[];
   /** The events of the replies of a conversation, by message, each list in order. */
@@ -290,13 +290,60 @@ export function createMemoryStore(
     });
   }
 
+  /** The event, not undone, that saved `factId`: the new fact of a replacement. */
+  function savedEventOf(factId: string): EventRow | undefined {
+    return db
+      .select()
+      .from(memoryEvents)
+      .where(
+        and(
+          eq(memoryEvents.kind, 'saved'),
+          eq(memoryEvents.factId, factId),
+          eq(memoryEvents.undone, false),
+        ),
+      )
+      .get();
+  }
+
+  /** The event, not undone, that forgot a fact to make room for `factId`. */
+  function replacementOf(factId: string): EventRow | undefined {
+    return db
+      .select()
+      .from(memoryEvents)
+      .where(
+        and(
+          eq(memoryEvents.kind, 'forgotten'),
+          eq(memoryEvents.reason, 'make_room'),
+          eq(memoryEvents.replacedBy, factId),
+          eq(memoryEvents.undone, false),
+        ),
+      )
+      .get();
+  }
+
+  /**
+   * Undoes a replacement, from either of its two events: the new fact goes and the old one comes
+   * back, whether the card is full or not; refused when either changed since.
+   */
+  function exchange(forgotten: EventRow, saved: EventRow): void {
+    unchangedSince(saved);
+    deleteFact(saved.factId);
+    restore(forgotten, true);
+  }
+
   function undoEvent(event: EventRow): MemoryEvent[] {
     if (event.undone) throw new MemoryError('undone', MESSAGES.undone);
     switch (event.kind) {
-      case 'saved':
+      case 'saved': {
+        const forgotten = replacementOf(event.factId);
+        if (forgotten !== undefined) {
+          exchange(forgotten, event);
+          return [markUndone(event), markUndone(forgotten)];
+        }
         unchangedSince(event);
         deleteFact(event.factId);
         return [markUndone(event)];
+      }
       case 'updated': {
         const row = unchangedSince(event);
         rewriteFact(row, event.previous ?? row.text, event.previousOrigin ?? row.origin);
@@ -307,22 +354,9 @@ export function createMemoryStore(
           restore(event, false);
           return [markUndone(event)];
         }
-        // An exchange, whether the card is full or not: the new fact goes, the old one comes back.
-        const saved = db
-          .select()
-          .from(memoryEvents)
-          .where(
-            and(
-              eq(memoryEvents.kind, 'saved'),
-              eq(memoryEvents.factId, event.replacedBy),
-              eq(memoryEvents.undone, false),
-            ),
-          )
-          .get();
+        const saved = savedEventOf(event.replacedBy);
         if (saved === undefined) throw new MemoryError('changed', MESSAGES.changed);
-        unchangedSince(saved);
-        deleteFact(saved.factId);
-        restore(event, true);
+        exchange(event, saved);
         return [markUndone(event), markUndone(saved)];
       }
     }

@@ -881,12 +881,12 @@ Les événements disparaissent avec la discussion. « Tout effacer » (`DELETE /
 
 | Événement                              | Annuler                                                                                                                                 |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `saved`                                | supprime le fait                                                                                                                        |
+| `saved`                                | supprime le fait ; pour le nouveau fait d'un remplacement, fait le même échange que la ligne `make_room` ci-dessous                     |
 | `updated`                              | remet l'ancien texte et l'ancienne origine                                                                                              |
 | `forgotten`                            | remet le fait tel qu'il était (même `id`, même date, même discussion si elle existe encore) ; refusé si la fiche est pleine entre-temps |
 | `forgotten` avec `reason: "make_room"` | échange toujours, fiche pleine ou non : l'ancien fait revient, le fait `replacedBy` part                                                |
 
-La réponse est la liste des événements annulés, avec `undone: true` : l'événement, et pour un échange, aussi l'événement `saved` du nouveau fait, annulé avec lui.
+Un remplacement s'annule ainsi depuis l'un ou l'autre de ses deux événements, et les deux sont alors annulés ; refusé (`409`) si l'ancien ou le nouveau fait a changé depuis. La réponse est la liste des événements annulés, avec `undone: true` : l'événement demandé, puis, pour un échange, l'autre événement, annulé avec lui.
 
 ### Faits refusés
 
