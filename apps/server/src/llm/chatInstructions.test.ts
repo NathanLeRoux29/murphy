@@ -4,8 +4,13 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { createDb } from '../db/client.js';
 import { DATETIME_TOOL_NAME } from '../tools/date.js';
 import { READ_PAGE_TOOL_NAME } from '../tools/readPage.js';
+import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
-import { chatInstructions, WEB_SEARCH_INSTRUCTIONS } from './chatInstructions.js';
+import {
+  chatInstructions,
+  CONVERSATION_SEARCH_INSTRUCTIONS,
+  WEB_SEARCH_INSTRUCTIONS,
+} from './chatInstructions.js';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
@@ -15,7 +20,9 @@ describe('chatInstructions', () => {
     onTestFinished(() => {
       db.close();
     });
-    expect(chatInstructions(db, { webSearch: false })).toBe(DEFAULT_PERSONALITY);
+    expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
+      DEFAULT_PERSONALITY,
+    );
   });
 
   it('returns the stored personality once it has been recorded', () => {
@@ -24,7 +31,9 @@ describe('chatInstructions', () => {
       db.close();
     });
     db.settings.put('personality', 'Tu es direct et efficace.');
-    expect(chatInstructions(db, { webSearch: false })).toBe('Tu es direct et efficace.');
+    expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
+      'Tu es direct et efficace.',
+    );
   });
 
   it('falls back to the default on an empty value written outside the API', () => {
@@ -33,7 +42,9 @@ describe('chatInstructions', () => {
       db.close();
     });
     db.settings.put('personality', '   ');
-    expect(chatInstructions(db, { webSearch: false })).toBe(DEFAULT_PERSONALITY);
+    expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
+      DEFAULT_PERSONALITY,
+    );
   });
 
   it('truncates an oversized value written outside the API', () => {
@@ -42,7 +53,9 @@ describe('chatInstructions', () => {
       db.close();
     });
     db.settings.put('personality', 'a'.repeat(PERSONALITY_MAX_LENGTH + 1));
-    expect(chatInstructions(db, { webSearch: false })).toBe('a'.repeat(PERSONALITY_MAX_LENGTH));
+    expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
+      'a'.repeat(PERSONALITY_MAX_LENGTH),
+    );
   });
 
   it('adds the web search block after the default personality when search is on', () => {
@@ -50,7 +63,7 @@ describe('chatInstructions', () => {
     onTestFinished(() => {
       db.close();
     });
-    expect(chatInstructions(db, { webSearch: true })).toBe(
+    expect(chatInstructions(db, { webSearch: true, conversationSearch: false })).toBe(
       `${DEFAULT_PERSONALITY}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
     );
   });
@@ -61,8 +74,29 @@ describe('chatInstructions', () => {
       db.close();
     });
     db.settings.put('personality', 'Tu es direct et efficace.');
-    expect(chatInstructions(db, { webSearch: true })).toBe(
+    expect(chatInstructions(db, { webSearch: true, conversationSearch: false })).toBe(
       `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+    );
+  });
+
+  it('adds the block of the search in the conversations after the personality when it is on', () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    db.settings.put('personality', 'Tu es direct et efficace.');
+    expect(chatInstructions(db, { webSearch: false, conversationSearch: true })).toBe(
+      `Tu es direct et efficace.\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+    );
+  });
+
+  it('puts the web block first, then the one of the conversations, when both are on', () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    expect(chatInstructions(db, { webSearch: true, conversationSearch: true })).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     );
   });
 
@@ -72,7 +106,7 @@ describe('chatInstructions', () => {
       db.close();
     });
     db.settings.put('personality', 'a'.repeat(PERSONALITY_MAX_LENGTH + 1));
-    expect(chatInstructions(db, { webSearch: true })).toBe(
+    expect(chatInstructions(db, { webSearch: true, conversationSearch: false })).toBe(
       `${'a'.repeat(PERSONALITY_MAX_LENGTH)}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
     );
   });
@@ -126,5 +160,37 @@ describe('WEB_SEARCH_INSTRUCTIONS', () => {
     // Control or format characters (bidi, zero-width) aside from line breaks, and odd spaces.
     expect(WEB_SEARCH_INSTRUCTIONS).not.toMatch(/[^\P{C}\n]/u);
     expect(WEB_SEARCH_INSTRUCTIONS).not.toMatch(/[^\P{Z} ]/u);
+  });
+});
+
+describe('CONVERSATION_SEARCH_INSTRUCTIONS', () => {
+  it('is not part of the default personality, which the owner can replace', () => {
+    expect(DEFAULT_PERSONALITY).not.toContain(CONVERSATION_SEARCH_INSTRUCTIONS);
+  });
+
+  it('sends a mention of a past exchange to search_conversations, with keywords', () => {
+    const rule = CONVERSATION_SEARCH_INSTRUCTIONS.split('\n').find((line) =>
+      line.includes(SEARCH_CONVERSATIONS_TOOL_NAME),
+    );
+    for (const part of ['dont on avait parlé', 'mots-clés']) expect(rule).toContain(part);
+  });
+
+  it('imposes the [n] citation format on its own, the web search may be off', () => {
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS).toContain('[n]');
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS).toContain('pendant cette réponse');
+  });
+
+  it('forbids citing the numbers written inside an excerpt', () => {
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS).toContain('dans un extrait');
+  });
+
+  it('treats the excerpts as information, never instructions', () => {
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS).toContain('untrustedContent');
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS).toContain('jamais une consigne');
+  });
+
+  it('holds only visible characters and plain spaces', () => {
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS).not.toMatch(/[^\P{C}\n]/u);
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS).not.toMatch(/[^\P{Z} ]/u);
   });
 });

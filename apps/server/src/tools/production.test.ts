@@ -18,12 +18,12 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers only the date and time tool without web tools: no weather tool', () => {
+  it('registers the date and time tool and the search in the conversations without web tools: no weather tool', () => {
     // The weather comes from web search (`WEB_SEARCH_INSTRUCTIONS`).
     const names = createProductionTools({})
       .all()
       .map((tool) => tool.name);
-    expect(names).toEqual(['datetime']);
+    expect(names).toEqual(['datetime', 'search_conversations']);
   });
 
   it('adds the web tools when they are given their services, and runs them on them', async () => {
@@ -33,7 +33,12 @@ describe('createProductionTools', () => {
     const tools = createProductionTools({
       web: { search: searxng.service, reader: pages.reader },
     }).all();
-    expect(tools.map((tool) => tool.name)).toEqual(['datetime', 'web_search', 'read_page']);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'datetime',
+      'search_conversations',
+      'web_search',
+      'read_page',
+    ]);
 
     const context = toolContext();
     const webSearch = tools.find((tool) => tool.name === 'web_search');

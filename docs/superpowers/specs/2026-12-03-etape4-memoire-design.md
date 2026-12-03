@@ -118,7 +118,7 @@ Bulles aux libellés variés, comme les autres outils : « fouille tes vieilles 
 
 - **Coût** : environ 3 500 jetons de plus par message quand la fiche est pleine (100 faits avec leurs références courtes).
 - **Faits de travers** : le modèle peut retenir une déduction fausse ou un fait inutile malgré les consignes ; la ligne sous la réponse et l'annulation sont là pour ça. Le choix du « fait le moins utile » quand la fiche est pleine est celui du modèle.
-- **Mots-clés seulement** : « gâteau » ne trouve pas « far breton ». Murphy peut reformuler et relancer la recherche, dans la limite des tours d'outils d'une réponse.
+- **Mots-clés seulement** : « gâteau » ne trouve pas « far breton ». Murphy peut reformuler et relancer la recherche, 3 fois au plus par réponse (et dans la limite des tours d'outils).
 - **Faits datés** : rien ne les fait expirer ; le propriétaire ou Murphy les met à jour.
 - **Filtre des secrets** imparfait (voir plus haut).
 - La maquette garde des lignes d'outil dessinées à l'ancienne et présente encore les options écartées : ce design et les issues font foi.

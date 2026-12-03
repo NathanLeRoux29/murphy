@@ -13,8 +13,12 @@ import { fakeSearxng } from '../../test/fakeSearxng.js';
 import { buildTestApp } from '../../test/helpers.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
-import { WEB_SEARCH_INSTRUCTIONS } from '../llm/chatInstructions.js';
+import {
+  CONVERSATION_SEARCH_INSTRUCTIONS,
+  WEB_SEARCH_INSTRUCTIONS,
+} from '../llm/chatInstructions.js';
 import { createDateTimeTool } from '../tools/date.js';
+import { createSearchConversationsTool } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { createWebSearchTool } from '../tools/webSearch.js';
 import { fallbackTitle } from '../llm/title.js';
@@ -595,6 +599,16 @@ describe('streamAssistantReply', () => {
 
     expect(llm.calls[0]?.instructions).toBe(
       `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+    );
+  });
+
+  it('adds the rules of the search in the conversations when search_conversations is offered', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm, { tools: [createDateTimeTool(), createSearchConversationsTool()] });
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     );
   });
 

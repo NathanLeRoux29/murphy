@@ -52,10 +52,20 @@ describe('withoutHiddenCharacters', () => {
   });
 
   it('leaves only visible text, all of Unicode checked', () => {
+    // By batches of 2 000 characters, each between letters as in « aXb », which keep each
+    // surrogate alone; a batch refused is checked again character by character.
+    const cleanedOf = (codePoints: readonly number[]): string =>
+      withoutHiddenCharacters(
+        `a${codePoints.map((codePoint) => String.fromCodePoint(codePoint)).join('b')}b`,
+      );
     const left: string[] = [];
-    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint += 1) {
-      const cleaned = withoutHiddenCharacters(`a${String.fromCodePoint(codePoint)}b`);
-      if (!isVisibleText(cleaned)) left.push(codePoint.toString(16));
+    for (let start = 0; start <= 0x10ffff; start += 2000) {
+      const end = Math.min(start + 2000, 0x110000);
+      const batch = Array.from({ length: end - start }, (_, index) => start + index);
+      if (isVisibleText(cleanedOf(batch))) continue;
+      for (const codePoint of batch) {
+        if (!isVisibleText(cleanedOf([codePoint]))) left.push(codePoint.toString(16));
+      }
     }
     expect(left).toEqual([]);
   });

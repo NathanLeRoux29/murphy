@@ -10,7 +10,8 @@ import { LABEL_PART_LENGTH, wordingsAround } from './labels.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 import { MAX_URL_LENGTH, webAddress } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, sourceKey } from './sources.js';
-import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
+import { ANSWER_WITH_WHAT_WAS_FOUND } from './sourceNotes.js';
+import { readPageOrFailure, UNTRUSTED } from './webOutput.js';
 
 /** The tool's name, as the model calls it: the system instructions name it. */
 export const READ_PAGE_TOOL_NAME = 'read_page';

@@ -7,6 +7,7 @@ import { createDateTimeTool } from './date.js';
 import { LABEL_PART_LENGTH, wordingsAround } from './labels.js';
 import { createReadPageTool } from './readPage.js';
 import type { ToolDefinition, ToolLabels } from './registry.js';
+import { createSearchConversationsTool } from './searchConversations.js';
 import { createWebSearchTool } from './webSearch.js';
 
 describe('wordingsAround', () => {
@@ -35,6 +36,7 @@ function allTools(): Map<string, ToolDefinition> {
     createWebSearchTool({ search: fakeSearxng().service, reader }),
     createReadPageTool({ reader }),
     createDateTimeTool(),
+    createSearchConversationsTool(),
   ];
   return new Map(tools.map((tool) => [tool.name, tool]));
 }
@@ -53,6 +55,10 @@ const LONGEST: Readonly<Record<string, readonly unknown[]>> = {
     { url: `https://www.${'a'.repeat(60)}.test/` },
   ],
   datetime: [{}],
+  search_conversations: [
+    { query: 'q'.repeat(200) },
+    { query: `${'é'.repeat(59)}🥞${'x'.repeat(139)}` },
+  ],
 };
 
 function longestArgs(name: string): readonly unknown[] {
@@ -112,10 +118,14 @@ describe('the wordings of every tool', () => {
   it('cuts the query and the site at 60 characters in every wording', () => {
     expect(LABEL_PART_LENGTH).toBe(60);
     const searches = wordingsOf(toolNamed('web_search'), { query: 'q'.repeat(200) });
+    const conversations = wordingsOf(toolNamed('search_conversations'), {
+      query: 'q'.repeat(200),
+    });
     const host = `${'a'.repeat(63)}.${'b'.repeat(63)}.exemple.test`;
     const reads = wordingsOf(toolNamed('read_page'), { url: `https://${host}/` });
     for (const [wordings, cut] of [
       [searches, `« ${'q'.repeat(59)}… »`],
+      [conversations, `« ${'q'.repeat(59)}… »`],
       [reads, `${'a'.repeat(59)}…`],
     ] as const) {
       expect(wordings.length).toBeGreaterThan(0);
