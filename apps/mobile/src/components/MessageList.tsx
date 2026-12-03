@@ -63,6 +63,11 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       clearTimeout(timer);
     };
   }, [highlight, setHighlight]);
+  // « Ce que Murphy a fait » starts closed too in a recycled cell.
+  const [stepsExpanded, setStepsExpanded] = useRecyclingState(false, [messageKey]);
+  const toggleSteps = useCallback(() => {
+    setStepsExpanded(!stepsExpanded);
+  }, [stepsExpanded, setStepsExpanded]);
   // Folding the list ends the highlight.
   const toggleSources = useCallback(() => {
     if (sourcesExpanded) setHighlight(undefined, true);
@@ -94,6 +99,9 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       onShowSource={showSource}
       onCopy={onCopy}
       onRetry={retryable ? retry : undefined}
+      activity={message.activity}
+      stepsExpanded={stepsExpanded}
+      onToggleSteps={toggleSteps}
     />
   );
 });

@@ -1,14 +1,15 @@
 import {
   conversationListResponseSchema,
   conversationSchema,
+  displayTextSchema,
   healthResponseSchema,
-  messageListResponseSchema,
+  messageSchema,
   personalityResponseSchema,
   type Conversation,
   type HealthResponse,
-  type Message,
   type PersonalityResponse,
 } from '@murphy/shared';
+import { z } from 'zod';
 
 import { ApiError, failureFromResponse, parseJsonBody } from './errors';
 import { systemTimers } from './timers';
@@ -23,13 +24,33 @@ export interface Timers {
   clearTimeout(handle: unknown): void;
 }
 
+/** The states of a tool step this app shows. */
+const activityStepStateSchema = z.enum(['running', 'done', 'cancelled', 'failed']);
+
+/**
+ * The tool steps of a message, read more loosely than the shared schema: a server newer than the
+ * app may send a state it does not know, read as `done`, and steps it cannot read are dropped
+ * with their message kept. Either way the conversation stays readable.
+ */
+const activitySchema = z
+  .array(z.object({ label: displayTextSchema, state: activityStepStateSchema.catch('done') }))
+  .optional()
+  .catch(undefined);
+
+const serverMessageSchema = messageSchema.extend({ activity: activitySchema });
+const serverMessageListSchema = z.object({ messages: z.array(serverMessageSchema) });
+
+export type ActivityStepState = z.infer<typeof activityStepStateSchema>;
+/** A message as the app reads it from the server. */
+export type ServerMessage = z.infer<typeof serverMessageSchema>;
+
 export interface ApiClient {
   health(): Promise<HealthResponse>;
   listConversations(): Promise<Conversation[]>;
   createConversation(): Promise<Conversation>;
   renameConversation(id: string, title: string): Promise<Conversation>;
   deleteConversation(id: string): Promise<void>;
-  listMessages(id: string): Promise<Message[]>;
+  listMessages(id: string): Promise<ServerMessage[]>;
   getPersonality(): Promise<PersonalityResponse>;
   putPersonality(text: string): Promise<PersonalityResponse>;
 }
@@ -198,7 +219,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         status: 200,
         conversationRoute: true,
       });
-      return validate(messageListResponseSchema, data).messages;
+      return validate(serverMessageListSchema, data).messages;
     },
     async getPersonality() {
       const data = await request({

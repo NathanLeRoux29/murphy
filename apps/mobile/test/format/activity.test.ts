@@ -1,0 +1,133 @@
+import {
+  ACCESSORIES,
+  capitalize,
+  currentStep,
+  isQuietStep,
+  pickAccessory,
+  stepsAccessibilityLabel,
+  stepsSummary,
+  toolKindOf,
+  type ToolKind,
+} from '../../src/format/activity';
+import type { ActivityStep } from '../../src/state/messages';
+
+function step(state: ActivityStep['state'], label = 'fait une chose', tool?: string): ActivityStep {
+  return tool === undefined ? { label, state } : { label, state, tool };
+}
+
+describe('genre d’un outil', () => {
+  it.each([
+    ['web_search', 'search'],
+    ['read_page', 'page'],
+    ['weather', 'weather'],
+    ['datetime', 'time'],
+    ['un_outil_futur', 'other'],
+    [undefined, 'other'],
+  ] as const)('%s est un outil « %s »', (tool, kind) => {
+    expect(toolKindOf(step('running', 'x', tool))).toBe(kind);
+  });
+});
+
+describe('outil discret', () => {
+  it('la date et l’heure ne s’affiche pas dans la ligne d’état : trop rapide', () => {
+    expect(isQuietStep(step('running', 'regarde l’heure', 'datetime'))).toBe(true);
+  });
+
+  it.each(['web_search', 'read_page', 'weather', undefined])('%s s’affiche', (tool) => {
+    expect(isQuietStep(step('running', 'x', tool))).toBe(false);
+  });
+});
+
+describe('étape en cours', () => {
+  it('aucune sans étape, ni quand toutes sont finies', () => {
+    expect(currentStep([])).toBeUndefined();
+    expect(currentStep([step('done'), step('failed'), step('cancelled')])).toBeUndefined();
+  });
+
+  it('la plus ancienne en cours, avec son numéro parmi toutes les étapes', () => {
+    const first = step('running', 'lit la page');
+    const steps = [step('done'), first, step('running', 'regarde la météo')];
+
+    expect(currentStep(steps)).toEqual({ step: first, number: 2 });
+  });
+
+  it('saute un outil discret, qui compte quand même dans le numéro', () => {
+    const search = step('running', 'cherche', 'web_search');
+    const steps = [step('running', 'regarde l’heure', 'datetime'), search];
+
+    expect(currentStep(steps)).toEqual({ step: search, number: 2 });
+    expect(currentStep([step('running', 'regarde l’heure', 'datetime')])).toBeUndefined();
+  });
+});
+
+describe('majuscule d’un libellé', () => {
+  it.each([
+    ['a cherché « crêpes » sur internet', 'A cherché « crêpes » sur internet'],
+    ['écrit', 'Écrit'],
+    ['n’a pas pu lire la page', 'N’a pas pu lire la page'],
+    ['Déjà en capitale', 'Déjà en capitale'],
+    ['« guillemets » d’abord', '« guillemets » d’abord'],
+  ])('%s donne %s', (label, capitalized) => {
+    expect(capitalize(label)).toBe(capitalized);
+  });
+
+  it('prend le caractère entier, même hors du plan de base', () => {
+    expect(capitalize('\u{1d4b6}bc')).toBe('\u{1d4b6}bc');
+  });
+});
+
+describe('résumé des étapes', () => {
+  it.each([
+    [[step('done')], '1 étape', '1 étape de Murphy'],
+    [[step('done'), step('cancelled'), step('done')], '3 étapes', '3 étapes de Murphy'],
+    [
+      [step('done'), step('failed'), step('done')],
+      '3 étapes · 1 échec',
+      '3 étapes de Murphy, dont 1 en échec',
+    ],
+    [
+      [step('failed'), step('failed')],
+      '2 étapes · 2 échecs',
+      '2 étapes de Murphy, dont 2 en échec',
+    ],
+  ])('%j : « %s », lu « %s »', (steps, summary, label) => {
+    expect(stepsSummary(steps)).toBe(summary);
+    expect(stepsAccessibilityLabel(steps)).toBe(label);
+  });
+});
+
+describe('accessoire de la mascotte', () => {
+  const KINDS: ToolKind[] = ['search', 'page', 'weather', 'time', 'other'];
+
+  it('propose plusieurs accessoires pour chaque genre d’outil, tous différents', () => {
+    for (const kind of KINDS) expect(ACCESSORIES[kind].length).toBeGreaterThanOrEqual(2);
+    const all = KINDS.flatMap((kind) => ACCESSORIES[kind]);
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it.each(KINDS)('pour un outil « %s », le tirage choisit dans sa liste', (kind) => {
+    const options = ACCESSORIES[kind];
+    const drawn = [0, 0.25, 0.5, 0.75, 0.999].map((draw) => pickAccessory(kind, draw, 0));
+
+    for (const accessory of drawn) expect(options).toContain(accessory);
+    // Les tirages couvrent toute la liste, du premier au dernier.
+    expect(new Set(drawn)).toEqual(new Set(options));
+  });
+
+  it('un tirage de 0 donne le premier, un tirage proche de 1 le dernier', () => {
+    expect(pickAccessory('search', 0, 0)).toBe(ACCESSORIES.search[0]);
+    expect(pickAccessory('search', 0.999, 0)).toBe(ACCESSORIES.search.at(-1));
+  });
+
+  it('deux étapes du même genre à la suite n’ont pas le même accessoire', () => {
+    for (const draw of [0, 0.3, 0.6, 0.9]) {
+      expect(pickAccessory('page', draw, 1)).not.toBe(pickAccessory('page', draw, 2));
+    }
+  });
+
+  it('un tirage hors de [0, 1[ reste dans la liste', () => {
+    expect(ACCESSORIES.weather).toContain(pickAccessory('weather', 1, 0));
+    expect(ACCESSORIES.weather).toContain(pickAccessory('weather', -0.5, 3));
+    expect(ACCESSORIES.weather).toContain(pickAccessory('weather', Number.NaN, 0));
+  });
+});

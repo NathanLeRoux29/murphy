@@ -27,6 +27,9 @@ import {
   source,
   sourcesEvent,
   start,
+  toolCallId,
+  toolResult,
+  toolStart,
   type FakeStream,
   type Handler,
   type Request,
@@ -2521,6 +2524,211 @@ describe('sources citées', () => {
     expect(harness.store.getState().messages[saved.id]).toMatchObject({
       content: 'Voir [1]',
       sources: [{ ...blog, number: 1 }],
+    });
+  });
+});
+
+describe('bulles d’outils', () => {
+  async function push(stream: FakeStream, ...events: StreamEvent[]): Promise<void> {
+    stream.push(...events);
+    await tick();
+  }
+
+  /** The tool steps of the last message, `undefined` when it has none. */
+  function lastActivity(harness: Harness) {
+    return harness.store.getState().messages[keyOfLast(harness.store)]?.activity;
+  }
+
+  it('« tool-start » ajoute une bulle en cours à la réponse, avec son appel', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, toolStart(1, 'cherche « crêpes » sur internet'));
+
+    expect(lastActivity(harness)).toEqual([
+      { toolCallId: toolCallId(1), label: 'cherche « crêpes » sur internet', state: 'running' },
+    ]);
+  });
+
+  it('« tool-result » la termine avec le libellé final, dans l’ordre des appels', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, toolStart(1), toolStart(2), toolResult(1));
+
+    expect(lastActivity(harness)).toEqual([
+      { toolCallId: toolCallId(1), label: 'a fait l’étape 1', state: 'done' },
+      { toolCallId: toolCallId(2), label: 'fait l’étape 2', state: 'running' },
+    ]);
+  });
+
+  it('ignore un résultat inconnu, un résultat en double et un départ en double', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, toolStart(1), toolResult(1));
+    const before = lastActivity(harness);
+
+    await push(stream, toolResult(9), toolResult(1, 'autre libellé'), toolStart(1, 'encore'));
+
+    expect(lastActivity(harness)).toBe(before);
+    expect(lastActivity(harness)).toEqual([
+      { toolCallId: toolCallId(1), label: 'a fait l’étape 1', state: 'done' },
+    ]);
+  });
+
+  it('une réponse sans outil n’a pas de bulle', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, delta('Bonjour'), done);
+
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+      'activity',
+    );
+  });
+
+  it.each([
+    [
+      '« done »',
+      (stream: FakeStream) => {
+        stream.push(done);
+      },
+    ],
+    [
+      'une erreur du flux',
+      (stream: FakeStream) => {
+        stream.push(llmError);
+      },
+    ],
+    [
+      'une coupure',
+      (stream: FakeStream) => {
+        stream.close();
+      },
+    ],
+    [
+      'un arrêt',
+      (_stream: FakeStream, harness: Harness) => {
+        harness.store.getState().stop();
+      },
+    ],
+  ] as const)(
+    'à la fin du flux par %s, une bulle encore en cours devient interrompue',
+    async (_case, end) => {
+      // La relecture qui suit une coupure reste sans réponse : les bulles sont celles du flux.
+      const harness = setup(laterReads().handler);
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+      await push(stream, start, toolStart(1), toolResult(1), toolStart(2));
+
+      end(stream, harness);
+      await waitFor(() => {
+        expect(harness.store.getState().replying).toBe(false);
+      });
+
+      expect(lastActivity(harness)).toEqual([
+        { toolCallId: toolCallId(1), label: 'a fait l’étape 1', state: 'done' },
+        { toolCallId: toolCallId(2), label: 'fait l’étape 2', state: 'cancelled' },
+      ]);
+    },
+  );
+
+  it('relit les bulles enregistrées par le serveur, telles quelles', async () => {
+    const activity = [
+      { label: 'a cherché « crêpes » sur internet', state: 'done' },
+      { label: 'n’a pas pu lire la page', state: 'failed' },
+      { label: 'lit la page', state: 'cancelled' },
+    ] as const;
+    const saved = { ...message('assistant', 'Voici.'), activity };
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'Des crêpes ?'), saved] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    expect(harness.store.getState().messages[saved.id]?.activity).toEqual(activity);
+  });
+
+  it('un message relu sans bulle, ou avec une liste vide, n’en porte aucune', async () => {
+    const empty = { ...message('assistant', 'Voici.'), activity: [] };
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'Des crêpes ?'), empty] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    expect(harness.store.getState().messages[empty.id]).not.toHaveProperty('activity');
+  });
+
+  describe('reprise', () => {
+    const oldActivity = [{ label: 'a cherché « crêpes » sur internet', state: 'done' as const }];
+    const old = { ...message('assistant', 'Ancien texte', 'interrupted'), activity: oldActivity };
+    const oldHistory = [message('user', 'Une recette de crêpes ?'), old];
+
+    it('garde les anciennes bulles jusqu’au premier « tool-start », puis les remplace', async () => {
+      const harness = setupRetry(laterReads(oldHistory));
+      await openConversation(harness);
+      const stream = await retryAndConnect(harness);
+
+      await push(stream, start);
+      expect(lastActivity(harness)).toEqual(oldActivity);
+
+      await push(stream, toolStart(1));
+      expect(lastActivity(harness)).toEqual([
+        { toolCallId: toolCallId(1), label: 'fait l’étape 1', state: 'running' },
+      ]);
+      // L'ancien texte reste jusqu'au premier texte visible.
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'retrying']);
+    });
+
+    it('sans outil, le premier texte visible retire les anciennes bulles', async () => {
+      const harness = setupRetry(laterReads(oldHistory));
+      await openConversation(harness);
+      const stream = await retryAndConnect(harness);
+
+      await push(stream, start, delta('Nouveau'));
+      harness.timers.advance(DELTA_FLUSH_MS);
+
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Nouveau', 'streaming']);
+      expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+        'activity',
+      );
+    });
+
+    it('le premier texte visible garde les bulles de la reprise', async () => {
+      const harness = setupRetry(laterReads(oldHistory));
+      await openConversation(harness);
+      const stream = await retryAndConnect(harness);
+
+      await push(stream, start, toolStart(1), toolResult(1), delta('Nouveau'));
+      harness.timers.advance(DELTA_FLUSH_MS);
+
+      expect(lastActivity(harness)).toEqual([
+        { toolCallId: toolCallId(1), label: 'a fait l’étape 1', state: 'done' },
+      ]);
+    });
+
+    it('une reprise qui échoue sans rien de nouveau garde les anciennes bulles', async () => {
+      const reads = laterReads(oldHistory);
+      const harness = setupRetry(reads);
+      await openConversation(harness);
+      const stream = await retryAndConnect(harness);
+
+      await push(stream, start, llmError);
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'interrupted']);
+      expect(lastActivity(harness)).toEqual(oldActivity);
     });
   });
 });

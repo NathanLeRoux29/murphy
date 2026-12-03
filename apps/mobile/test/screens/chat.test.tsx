@@ -29,6 +29,8 @@ import {
   source,
   sourcesEvent,
   start,
+  toolResult,
+  toolStart,
   type FakeStream,
   type Request,
 } from '../fakeServer';
@@ -467,6 +469,38 @@ describe('envoi', () => {
     await fireEvent.press(await screen.findByRole('button', { name: '1 source' }));
     expect(screen.getByText('Les crêpes de Villefictive')).toBeOnTheScreen();
     expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();
+  });
+
+  it('pendant les outils, la ligne d’état ; après la réponse, « 2 étapes » à côté de la pastille', async () => {
+    const server = startServer();
+    await openChat(OTHER_CONVERSATION_ID);
+    await waitFor(() => {
+      expect(within(header()).getByText('Nouvelle discussion')).toBeOnTheScreen();
+    });
+
+    const stream = await send(server, 'Cherche une recette de crêpes');
+    stream.push(start, toolStart(1, 'cherche « crêpes » sur internet'));
+    expect(await screen.findByText('Murphy cherche « crêpes » sur internet…')).toBeOnTheScreen();
+    expect(screen.getByTestId('murphy-travaille', { includeHiddenElements: true })).toBeTruthy();
+
+    stream.push(toolResult(1), toolStart(2, 'lit la page recettes.exemple.test'));
+    expect(
+      await screen.findByText('Murphy lit la page recettes.exemple.test… · étape 2'),
+    ).toBeOnTheScreen();
+
+    stream.push(
+      toolResult(2, 'a lu la page recettes.exemple.test'),
+      sourcesEvent(source(1, 'recettes.exemple.test', 'Recette fictive des crêpes')),
+      delta('Du beurre [1].'),
+      done,
+    );
+    stream.close();
+
+    const steps = await screen.findByRole('button', { name: '2 étapes de Murphy' });
+    expect(within(screen.getByTestId('sources-row')).getByTestId('steps-button')).toBe(steps);
+    expect(screen.queryByText(/^Murphy lit/)).toBeNull();
+    await fireEvent.press(steps);
+    expect(screen.getByText('A lu la page recettes.exemple.test')).toBeOnTheScreen();
   });
 
   it('Murphy réfléchit de l’envoi au premier delta, puis il est content', async () => {

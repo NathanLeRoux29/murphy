@@ -1,6 +1,7 @@
 import type { Source } from '@murphy/shared';
 import { fireEvent, render, screen, userEvent, within } from '@testing-library/react-native';
 import {
+  AccessibilityInfo,
   Alert,
   Linking,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
 } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
+import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
 
@@ -27,7 +29,7 @@ function renderedTree(): string {
 /** The accent colour, as it shows in the rendered tree. */
 const ACCENT_COLOR = `"color":"${colors.accent}"`;
 
-type Mood = 'content' | 'reflechit' | 'oups';
+type Mood = 'content' | 'reflechit' | 'oups' | 'travaille';
 
 /** The mascot in this mood. It is hidden from screen readers: the cell speaks for it. */
 function mascot(mood: Mood) {
@@ -46,7 +48,7 @@ function expectSilentMascot(): void {
   expect(screen.queryByRole('image', { includeHiddenElements: true })).toBeNull();
   const cell = screen.getByTestId('assistant-message');
   const moodLabels = screen.queryAllByLabelText(
-    /^Murphy (est content|réfléchit|a eu un souci|fait dodo)$/,
+    /^Murphy (est content|réfléchit|a eu un souci|fait dodo|travaille)$/,
     { includeHiddenElements: true },
   );
   expect(moodLabels.filter((element) => element !== cell)).toEqual([]);
@@ -878,5 +880,327 @@ describe('numéros des sources dans le texte', () => {
       'Source 1 : recettes.exemple.test',
       'Source 2 : villefictive.exemple.test',
     ]);
+  });
+});
+
+describe('bulles d’outils (option B)', () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+  beforeEach(() => {
+    announce.mockReset();
+    announce.mockImplementation(() => undefined);
+  });
+
+  afterAll(() => {
+    announce.mockRestore();
+  });
+
+  function running(label: string, tool?: string): ActivityStep {
+    return tool === undefined ? { label, state: 'running' } : { label, state: 'running', tool };
+  }
+
+  function done(label: string, tool?: string): ActivityStep {
+    return tool === undefined ? { label, state: 'done' } : { label, state: 'done', tool };
+  }
+
+  const searching = running('cherche « crêpes » sur internet');
+  const searched = done('a cherché « crêpes » sur internet');
+  const reading = running('lit la page recettes.exemple.test');
+  const read = done('a lu la page recettes.exemple.test');
+
+  type Props = Parameters<typeof AssistantMessage>[0];
+
+  async function renderSteps(props: Partial<Props> & Pick<Props, 'activity'>) {
+    await render(<AssistantMessage content="" status="streaming" onCopy={jest.fn()} {...props} />);
+  }
+
+  function stepsButton() {
+    return screen.queryByTestId('steps-button');
+  }
+
+  describe('ligne d’état pendant un outil', () => {
+    it('dit « Murphy », le libellé tel quel puis « … », sans numéro pour le premier outil', async () => {
+      await renderSteps({ activity: [searching] });
+
+      expect(screen.getByText('Murphy cherche « crêpes » sur internet…')).toBeOnTheScreen();
+      expect(screen.queryByText(/étape/)).toBeNull();
+      // La ligne d'état remplace les points de l'attente.
+      expect(screen.queryByText('…', { includeHiddenElements: true })).toBeNull();
+      expect(stepsButton()).toBeNull();
+    });
+
+    it('ajoute « · étape n » à partir du 2ᵉ outil', async () => {
+      await renderSteps({ activity: [searched, reading] });
+
+      expect(
+        screen.getByText('Murphy lit la page recettes.exemple.test… · étape 2'),
+      ).toBeOnTheScreen();
+    });
+
+    it('deux outils en cours : montre le plus ancien', async () => {
+      await renderSteps({ activity: [searched, reading, running('regarde la météo')] });
+
+      expect(screen.getByText(/^Murphy lit la page/)).toBeOnTheScreen();
+      expect(screen.queryByText(/météo/)).toBeNull();
+    });
+
+    it('la cellule s’annonce par l’outil en cours, au lieu de « Murphy réfléchit »', async () => {
+      await renderSteps({ activity: [searching] });
+
+      expect(screen.getByLabelText('Murphy cherche « crêpes » sur internet')).toBe(
+        screen.getByTestId('assistant-message'),
+      );
+      expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
+      expectSilentMascot();
+    });
+
+    it('la date et l’heure ne s’y montre pas, mais compte dans le numéro des étapes', async () => {
+      await renderSteps({ activity: [running('regarde la date et l’heure', 'datetime')] });
+      expect(screen.queryByText(/date/)).toBeNull();
+      expect(mascot('reflechit')).toBeOnTheScreen();
+      expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+
+      await renderSteps({
+        activity: [
+          done('a regardé la date et l’heure', 'datetime'),
+          running('cherche', 'web_search'),
+        ],
+      });
+      expect(screen.getByText('Murphy cherche… · étape 2')).toBeOnTheScreen();
+    });
+
+    it('pendant une reprise, l’ancien texte reste sous la ligne d’état', async () => {
+      await renderSteps({ content: 'Ancien texte', status: 'retrying', activity: [searching] });
+
+      expect(screen.getByText('Murphy cherche « crêpes » sur internet…')).toBeOnTheScreen();
+      expect(screen.getByText('Ancien texte')).toBeOnTheScreen();
+      expect(mascot('travaille')).toBeOnTheScreen();
+    });
+
+    it('relue du serveur, une bulle encore en cours ne fait plus travailler Murphy', async () => {
+      await renderSteps({ content: 'Voici.', status: 'complete', activity: [searching] });
+
+      expect(screen.queryByText(/^Murphy cherche/)).toBeNull();
+      expect(mascot('content')).toBeOnTheScreen();
+      expect(stepsButton()).toBeOnTheScreen();
+    });
+  });
+
+  describe('mascotte', () => {
+    it('travaille pendant un outil, un accessoire à la main', async () => {
+      await renderSteps({ activity: [searching], random: () => 0 });
+
+      expect(mascot('travaille')).toBeOnTheScreen();
+      expect(queryMascot('reflechit')).toBeNull();
+      // Outil inconnu (le serveur ne donne pas encore son nom) : un accessoire générique.
+      expect(
+        screen.getByTestId('murphy-accessory-gear', { includeHiddenElements: true }),
+      ).toBeOnTheScreen();
+    });
+
+    it.each([
+      [0, 'binoculars'],
+      [0.6, 'magnifier'],
+    ] as const)('pour une recherche, le tirage %d donne %s', async (draw, accessory) => {
+      await renderSteps({ activity: [running('cherche', 'web_search')], random: () => draw });
+
+      expect(
+        screen.getByTestId(`murphy-accessory-${accessory}`, { includeHiddenElements: true }),
+      ).toBeOnTheScreen();
+    });
+
+    it('tire au hasard une seule fois par réponse, pas à chaque rendu', async () => {
+      const random = jest.fn(() => 0.5);
+      await renderSteps({ activity: [searching], random });
+      await screen.rerender(
+        <AssistantMessage
+          content=""
+          status="streaming"
+          onCopy={jest.fn()}
+          activity={[searched, reading]}
+          random={random}
+        />,
+      );
+
+      expect(random).toHaveBeenCalledTimes(1);
+    });
+
+    it('réfléchit entre deux outils sans texte, puis est content au premier texte', async () => {
+      await renderSteps({ activity: [searched] });
+      expect(mascot('reflechit')).toBeOnTheScreen();
+      expect(screen.getByText('…', { includeHiddenElements: true })).toBeTruthy();
+
+      await renderSteps({ content: 'Voici', activity: [searched] });
+      expect(mascot('content')).toBeOnTheScreen();
+    });
+
+    it('a eu un souci quand la réponse est en erreur, même avec des outils', async () => {
+      await renderSteps({ status: 'error', activity: [searched] });
+
+      expect(mascot('oups')).toBeOnTheScreen();
+    });
+  });
+
+  describe('bouton « N étapes »', () => {
+    it('après la réponse : « 3 étapes », replié, hors de la cellule', async () => {
+      await renderSteps({
+        content: 'Voici.',
+        status: 'complete',
+        activity: [searched, read, read],
+      });
+
+      const button = screen.getByRole('button', { name: '3 étapes de Murphy' });
+      expect(button.props['accessibilityState']).toMatchObject({ expanded: false });
+      expect(
+        within(screen.getByTestId('assistant-message')).queryByTestId('steps-button'),
+      ).toBeNull();
+      expect(screen.queryByText('Ce que Murphy a fait')).toBeNull();
+      expect(screen.getByText('Murphy')).toBeOnTheScreen();
+    });
+
+    it('se montre dès le texte arrivé quand plus aucun outil ne tourne', async () => {
+      await renderSteps({ content: 'Voici', activity: [searched] });
+
+      expect(screen.getByRole('button', { name: '1 étape de Murphy' })).toBeOnTheScreen();
+    });
+
+    it('se pose à côté de la pastille des sources', async () => {
+      await renderSteps({
+        content: 'Voici [1].',
+        status: 'complete',
+        sources: [source(1, 'recettes.exemple.test')],
+        activity: [searched],
+      });
+
+      const row = screen.getByTestId('sources-row');
+      expect(within(row).getByTestId('sources-pill')).toBeOnTheScreen();
+      expect(within(row).getByTestId('steps-button')).toBeOnTheScreen();
+    });
+
+    it('demande à déplier « Ce que Murphy a fait » ; la liste suit l’état donné', async () => {
+      const onToggleSteps = jest.fn();
+      await renderSteps({
+        content: 'Voici.',
+        status: 'complete',
+        activity: [searched, read],
+        onToggleSteps,
+      });
+      await fireEvent.press(screen.getByRole('button', { name: '2 étapes de Murphy' }));
+      expect(onToggleSteps).toHaveBeenCalledTimes(1);
+
+      await renderSteps({
+        content: 'Voici.',
+        status: 'complete',
+        activity: [searched, read],
+        stepsExpanded: true,
+      });
+
+      expect(screen.getByText('Ce que Murphy a fait')).toBeOnTheScreen();
+      expect(screen.getByText('A lu la page recettes.exemple.test')).toBeOnTheScreen();
+    });
+
+    it('dit l’échec : « dont 1 en échec »', async () => {
+      await renderSteps({
+        content: 'Je réponds de mémoire.',
+        status: 'complete',
+        activity: [{ label: 'n’a pas pu chercher « crêpes » sur internet', state: 'failed' }],
+      });
+
+      expect(
+        screen.getByRole('button', { name: '1 étape de Murphy, dont 1 en échec' }),
+      ).toBeOnTheScreen();
+    });
+
+    it('une réponse interrompue avec des outils garde le bouton et sa note', async () => {
+      await renderSteps({
+        content: 'Il faut',
+        status: 'interrupted',
+        activity: [searched, { label: 'lit la page', state: 'cancelled' }],
+      });
+
+      expect(screen.getByRole('button', { name: '2 étapes de Murphy' })).toBeOnTheScreen();
+      expect(screen.getByText('Réponse interrompue.')).toBeOnTheScreen();
+    });
+
+    it('un message sans outil n’a ni ligne d’état ni bouton', async () => {
+      await renderSteps({ content: 'Voici.', status: 'complete', activity: undefined });
+
+      expect(stepsButton()).toBeNull();
+      expect(screen.getByText('Murphy')).toBeOnTheScreen();
+    });
+  });
+
+  describe('annonces au lecteur d’écran', () => {
+    async function show(activity: ActivityStep[]) {
+      await screen.rerender(
+        <AssistantMessage content="" status="streaming" onCopy={jest.fn()} activity={activity} />,
+      );
+    }
+
+    it('annonce poliment le début de chaque outil, pas son résultat', async () => {
+      await renderSteps({ activity: [] });
+      expect(announce).not.toHaveBeenCalled();
+
+      await show([searching]);
+      expect(announce).toHaveBeenLastCalledWith('Murphy cherche « crêpes » sur internet', {
+        queue: true,
+      });
+      await show([searched]);
+      await show([searched]);
+      expect(announce).toHaveBeenCalledTimes(1);
+
+      await show([searched, reading]);
+      expect(announce).toHaveBeenLastCalledWith('Murphy lit la page recettes.exemple.test', {
+        queue: true,
+      });
+      expect(announce).toHaveBeenCalledTimes(2);
+    });
+
+    it('annonce un échec', async () => {
+      await renderSteps({ activity: [searching] });
+      announce.mockClear();
+
+      await show([{ label: 'n’a pas pu chercher « crêpes » sur internet', state: 'failed' }]);
+
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith('Murphy n’a pas pu chercher « crêpes » sur internet', {
+        queue: true,
+      });
+    });
+
+    it('une reprise annonce son propre échec, même à la place d’un ancien', async () => {
+      const failure = (): ActivityStep => ({ label: 'n’a pas pu chercher', state: 'failed' });
+      await render(
+        <AssistantMessage
+          content="Ancien texte"
+          status="retrying"
+          onCopy={jest.fn()}
+          activity={[failure()]}
+        />,
+      );
+      expect(announce).not.toHaveBeenCalled();
+
+      await screen.rerender(
+        <AssistantMessage
+          content="Ancien texte"
+          status="retrying"
+          onCopy={jest.fn()}
+          activity={[failure()]}
+        />,
+      );
+
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith('Murphy n’a pas pu chercher', { queue: true });
+    });
+
+    it('n’annonce rien à la relecture d’une réponse finie', async () => {
+      await renderSteps({
+        content: 'Voici.',
+        status: 'complete',
+        activity: [searching, { label: 'n’a pas pu lire la page', state: 'failed' }],
+      });
+
+      expect(announce).not.toHaveBeenCalled();
+    });
   });
 });

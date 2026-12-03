@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murphy bulles d'outils</title>
+<!-- Maquette des bulles d'outils (#103) : l'option B, ligne d'état puis « N étapes », a été validée
+     par le propriétaire le 2026-12-03 ; A et C restent pour mémoire. Aucune requête externe :
+     Plus Jakarta Sans n'est utilisée que si elle est installée, sinon la police du système. -->
+<style>
+/* VOICE app mock-up, calm and exact: three shipped-looking screens to choose from
+   IDEA the real Murphy chat screen, same reply, three ways to show what Murphy does while it works
+   PICTURE three phone screens side by side, each with four states (live, several tools, re-read, failure)
+   COLOUR the app's own: black ground, #EDEDED text, violet #A78BFA accent, #1A1A1A bubbles
+   TYPE Plus Jakarta Sans throughout, as in the app
+   LAYOUT title across the top, three screens in a row (stacked on a phone), verdict under each, notes below */
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--good:#86EFAC;--bad:#F87171}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;overflow-x:clip}
+button{font-family:inherit}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px)}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:70ch}
+.lead b{color:var(--ink);font-weight:600}
+.ctl{margin-top:16px;display:flex;gap:10px;align-items:center;font-size:14px;color:var(--muted)}
+.ctl input{accent-color:var(--accent);width:18px;height:18px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;max-width:1260px;margin-top:28px}
+.opt h2{font-size:20px;margin:0 0 4px;color:var(--strong);font-weight:700}
+.opt .tag{display:inline-block;font-size:13px;font-weight:600;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.opt>p{margin:0 0 12px;color:var(--muted);font-size:15px;min-height:4.7em}
+.seg{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px;max-width:390px}
+.seg button{flex:1 1 auto;min-height:36px;border:1px solid var(--line2);background:var(--surface);color:var(--muted);border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;padding:4px 8px}
+.seg button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+.seg button:focus-visible,.replay:focus-visible,.pill:focus-visible,.sum:focus-visible,.steps-btn:focus-visible,.ref:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.phone{background:var(--bg);border:1px solid var(--line2);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;height:700px;max-width:390px;box-shadow:0 0 0 6px #0d0d0d}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.top .burger{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);background:none;border:0;font-size:20px;margin:-10px}
+.top .t{font-weight:600;color:var(--strong);font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:10px 12px;max-width:82%;color:var(--ink);font-size:15px}
+.who{display:flex;align-items:flex-start;gap:8px;font-weight:700;font-size:14px;color:var(--strong);line-height:22px}
+.who svg{width:22px;height:22px;flex:none}
+.who .status{font-weight:500;color:var(--muted)}
+.who .count{font-weight:500;color:var(--muted);opacity:.7;white-space:nowrap}
+.wait{color:var(--muted);font-size:15px}
+.ans{font-size:15px;color:var(--ink)}
+.ans p{margin:0 0 10px}
+.ans ol{margin:0 0 10px;padding-left:20px}
+.ans li{margin-bottom:4px}
+.ref{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;margin-left:2px;border-radius:5px;background:var(--accent-dim);color:var(--accent);font-size:11px;font-weight:700;vertical-align:2px;border:0;cursor:pointer}
+.foot{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:4px 12px 4px 6px;border:1px solid var(--line2);border-radius:999px;background:var(--surface);color:var(--ink);font:600 13px "Plus Jakarta Sans",sans-serif;cursor:pointer}
+.pill .stack{display:flex}
+.ico{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:800;color:#000;border:2px solid var(--surface);margin-left:-6px;flex:none}
+.ico:first-child{margin-left:0}
+.chev{color:var(--muted);display:inline-block;transition:transform .2s}
+[aria-expanded=true] .chev{transform:rotate(180deg)}
+/* status icons, shared by the three options */
+.si{width:14px;height:14px;flex:none;display:inline-grid;place-items:center;margin-top:3px}
+.si svg{width:14px;height:14px}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--accent-dim);border-top-color:var(--accent);animation:spin .9s linear infinite}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pulse 1.4s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.shimmer{background:linear-gradient(90deg,var(--muted) 0%,var(--muted) 40%,var(--strong) 50%,var(--muted) 60%,var(--muted) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent !important;animation:sweep 2.2s linear infinite}
+@keyframes sweep{from{background-position:100% 0}to{background-position:-150% 0}}
+.fail-t{color:var(--bad)}
+.cancel-t{color:var(--muted);font-style:italic}
+/* A: chips */
+.chips{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.chip{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px;color:var(--muted);border:1px solid var(--line2);background:var(--surface);border-radius:14px;padding:5px 12px 5px 9px;max-width:100%}
+.chip .lb{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.chip.run{color:var(--ink);border-color:var(--accent-dim)}
+.chip.failed{border-color:#4a1d1d}
+.sum{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:4px 12px 4px 9px;border:1px solid var(--line2);background:var(--surface);border-radius:999px;color:var(--ink);font-size:13px;font-weight:600;cursor:pointer;align-self:flex-start}
+.sum .si{margin-top:0}
+/* B: one status line in the header, then « 3 étapes » next to the pill */
+.steps-btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px;background:none;border:0;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer}
+.steps-btn .bad-dot{width:7px;height:7px;border-radius:50%;background:var(--bad)}
+.steplist{list-style:none;margin:0;padding:10px 0 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.steplist .h{font-size:13px;font-weight:600;color:var(--muted)}
+.steplist li{display:flex;gap:8px;font-size:13px;line-height:20px;color:var(--muted)}
+/* C: compact timeline */
+.tl{list-style:none;margin:0;padding:0 0 0 2px;display:flex;flex-direction:column}
+.tl li{position:relative;display:flex;gap:10px;font-size:13px;line-height:20px;color:var(--muted);padding-bottom:6px}
+.tl li:not(:last-child)::after{content:"";position:absolute;left:6px;top:18px;bottom:-2px;width:2px;background:var(--line2)}
+.tl .si{margin-top:3px}
+.tl li.run{color:var(--ink)}
+.composer{margin:10px 12px 14px;border:1px solid var(--line2);border-radius:12px;padding:12px 14px;color:var(--muted);font-size:15px;display:flex;justify-content:space-between;align-items:center}
+.composer .send{width:30px;height:30px;border-radius:8px;background:#fff;color:#000;display:grid;place-items:center;font-weight:800}
+.composer .send.stop{background:var(--bubble);color:var(--ink);border:1px solid var(--line2)}
+.under{max-width:390px;margin-top:10px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.sr{font-size:13px;color:var(--muted);border-left:2px solid var(--accent-dim);padding-left:10px;flex:1}
+.sr b{color:var(--ink);font-weight:600}
+.replay{min-height:36px;border:1px solid var(--line2);background:var(--surface);color:var(--ink);border-radius:8px;font-size:13px;font-weight:600;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.replay[hidden]{display:none}
+.verdict{list-style:none;margin:14px 0 0;padding:0;font-size:14px;max-width:390px}
+.verdict li{padding-left:22px;position:relative;margin-bottom:4px;color:var(--ink)}
+.verdict li::before{position:absolute;left:0;font-weight:800}
+.verdict .p::before{content:"+";color:var(--good)}
+.verdict .m::before{content:"–";color:var(--bad)}
+.notes{max-width:1260px;margin-top:34px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px}
+.note{padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.note.rec{border-color:var(--accent-dim)}
+.note h3{margin:0 0 8px;font-size:17px;color:var(--strong)}
+.note p,.note li{color:var(--ink);font-size:15px}
+.note p{margin:0 0 8px}
+.note ul,.note ol{margin:0;padding-left:20px}
+.note li{margin-bottom:6px}
+.note code{font-size:13px;background:var(--bubble);padding:1px 5px;border-radius:4px}
+.small{margin-top:16px;font-size:13px;color:var(--muted);max-width:1260px}
+.fade{animation:fade .25s ease-out}
+@keyframes fade{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.spin,.dot,.shimmer,.fade{animation:none}.chev{transition:none}.shimmer{color:var(--muted) !important;background:none}}
+body.rm .spin,body.rm .dot,body.rm .shimmer,body.rm .fade{animation:none}
+body.rm .chev{transition:none}
+body.rm .shimmer{color:var(--muted) !important;background:none}
+</style>
+</head>
+<body>
+<main class="band">
+<h1>Ce que fait Murphy pendant qu'il répond</h1>
+<p class="lead">La même réponse, avec une recherche puis deux pages lues, montrée de <b>trois façons</b>. Pour chaque téléphone, choisis l'état : <b>En direct</b> (un outil tourne), <b>Plusieurs outils</b> (le déroulé complet, rejouable), <b>Relecture</b> (la conversation rouverte plus tard) et <b>Échec</b> (recherche indisponible). Les éléments sont touchables.</p>
+<label class="ctl"><input type="checkbox" id="rm"> Voir avec « mouvement réduit » (aucune animation, comme le réglage du téléphone)</label>
+
+<div class="row" id="row"></div>
+
+<div class="notes">
+<section class="note rec">
+<h3>Ma recommandation : B, une ligne d'état puis « 3 étapes »</h3>
+<p>Pendant l'attente, une seule ligne bouge, à côté du nom : « Murphy cherche « … » sur internet… ». Les libellés du serveur sont écrits pour suivre « Murphy » (« cherche », « lit la page », « regarde la météo »), donc la phrase se lit naturellement, sans retoucher le texte. Une fois la réponse écrite, il ne reste qu'un petit « 3 étapes » à côté de la pastille des sources : rien de plus haut au-dessus du texte, et le détail reste à un toucher, comme pour les sources.</p>
+<p>La mascotte passe en « travaille » (loupe) pendant un outil, dans les trois options.</p>
+</section>
+<section class="note">
+<h3>Contraintes, valables pour les trois options</h3>
+<ul>
+<li><b>Lecteur d'écran.</b> Au début d'un outil, une annonce polie : « Murphy cherche « … » sur internet ». Pas d'annonce à chaque résultat (trop bavard), sauf un échec. Pendant l'outil, la réponse se présente par l'étape en cours au lieu de « Murphy réfléchit ». L'animation est cachée au lecteur d'écran.</li>
+<li><b>Zones tactiles.</b> « 3 étapes » est un bouton hors de la cellule du message, comme la pastille et « Réessayer » : 44 px de haut au toucher, état déplié ou replié annoncé, libellé « 3 étapes de Murphy, dont 1 en échec ».</li>
+<li><b>Recherche coupée à 60 caractères</b> par le serveur (59 caractères puis « … »), visible dans l'exemple. L'appli ne recoupe pas, mais un libellé peut faire 200 caractères : 2 lignes au plus, puis « … ».</li>
+<li><b>Libellés du serveur, en français.</b> L'appli ne connaît pas les outils : pas d'icône par outil, le même rendu pour la recherche, une page, la météo ou la date.</li>
+<li><b>Direct et relecture.</b> Le même affichage se nourrit des événements <code>tool-start</code> et <code>tool-result</code> pendant la réponse, et de la colonne <code>activity</code> quand la conversation est rouverte. Un outil sans résultat à la fin du flux (stop, coupure) devient « interrompu ».</li>
+<li><b>Mouvement réduit.</b> Le point et le reflet s'arrêtent, rien ne glisse ni ne s'efface.</li>
+</ul>
+</section>
+<section class="note">
+<h3>Ce qui manque côté serveur</h3>
+<p><b>L'état « échec » n'existe pas encore.</b> Aujourd'hui un outil en échec envoie quand même <code>tool-result</code> avec le même libellé au passé (« a cherché « … » sur internet »), et la colonne <code>activity</code> le garde en <code>done</code>. Seul le texte de Murphy dit que ça n'a pas marché. Le serveur sait pourtant si l'outil a réussi (<code>ok</code> dans <code>llm/client.ts</code>), mais <code>stream/reply.ts</code> ne le transmet pas.</p>
+<p>Pour afficher l'écran « Échec », il faut un petit changement du serveur : un état <code>failed</code>, un libellé d'échec écrit par chaque outil (« n'a pas pu chercher « … » sur internet ») et l'information dans <code>tool-result</code>. Le libellé d'échec de la maquette est une proposition.</p>
+</section>
+<section class="note">
+<h3>Questions pour toi</h3>
+<ol>
+<li>Quelle option : A, B ou C ?</li>
+<li>L'état « échec » vaut-il le petit changement du serveur, ou le texte de Murphy suffit-il ?</li>
+<li>Un échec « interne » (limite de 3 recherches atteinte, page déjà lue) doit-il aussi s'afficher en échec, ou seulement un service injoignable ?</li>
+<li>Un outil instantané (la date et l'heure) : on l'affiche comme les autres, ou on le cache pendant la réponse ?</li>
+<li>Dans la liste dépliée : « A cherché « … » » (majuscule ajoutée par l'appli) ou « Murphy a cherché « … » » ?</li>
+<li>La mascotte avec une loupe pendant un outil : d'accord ?</li>
+</ol>
+</section>
+</div>
+<p class="small">Contenu d'exemple : la question, la réponse et les sites sont inventés pour la maquette. Les animations sont simulées ; dans l'appli, le rythme vient du serveur (une recherche prend 5 à 15 secondes).</p>
+</main>
+
+<script>
+{
+const Q_FULL = 'entretien vélo cargo électrique en hiver : batterie, chaîne et freins';
+/** As the server does it: 59 characters, trailing spaces removed, then an ellipsis. */
+const cut = (s, n = 60) => { const c = Array.from(s); return c.length <= n ? s : c.slice(0, n - 1).join('').trimEnd() + '…'; };
+const Q = cut(Q_FULL);
+
+const STEPS = [
+  { run: `cherche « ${Q} » sur internet`, done: `a cherché « ${Q} » sur internet`, failed: `n'a pas pu chercher « ${Q} » sur internet` },
+  { run: 'lit la page atelier-urbain.fr', done: 'a lu la page atelier-urbain.fr' },
+  { run: 'lit la page cycles-et-saisons.org', done: 'a lu la page cycles-et-saisons.org' },
+];
+const SOURCES = [
+  { site: 'velo-pratique.fr', c: '#A78BFA' },
+  { site: 'atelier-urbain.fr', c: '#86EFAC' },
+  { site: 'cycles-et-saisons.org', c: '#FCD34D' },
+];
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const labelOf = (st) => {
+  const d = STEPS[st.i];
+  if (st.state === 'running') return d.run + '…';
+  if (st.state === 'failed') return d.failed;
+  if (st.state === 'cancelled') return d.run + ' (interrompu)';
+  return d.done;
+};
+
+const ref = (n) => `<button class="ref" type="button" aria-label="Source ${n} : ${SOURCES[n - 1].site}">${n}</button>`;
+const ANSWER = [
+  `<p>En hiver, le plus important, c'est la batterie${ref(1)}. Voici l'essentiel :</p>`,
+  `<li>Range la batterie à l'intérieur, entre 10 et 20 °C, et recharge-la à température ambiante${ref(1)}.</li>`,
+  `<li>Nettoie et graisse la chaîne plus souvent : le sel des routes la ronge vite${ref(2)}.</li>`,
+  `<li>Vérifie les plaquettes de frein chaque mois, elles s'usent plus vite sur route mouillée${ref(3)}.</li>`,
+  `<p>Par grand froid, compte 20 à 30 % d'autonomie en moins${ref(1)}.</p>`,
+];
+const FAIL_ANSWER = [
+  `<p>La recherche sur internet est indisponible pour le moment, je te réponds de mémoire, sans sources.</p>`,
+  `<p>Range la batterie au chaud et recharge-la à température ambiante. Graisse la chaîne plus souvent à cause du sel, et surveille l'usure des freins. Je peux réessayer de chercher plus tard si tu veux.</p>`,
+];
+const answerHtml = (parts, n) => {
+  if (n <= 0) return '';
+  const shown = parts.slice(0, n);
+  if (parts === FAIL_ANSWER) return `<div class="ans">${shown.join('')}</div>`;
+  const lis = shown.filter((p) => p.startsWith('<li>'));
+  const ps = shown.filter((p) => p.startsWith('<p>'));
+  return `<div class="ans">${ps[0] ?? ''}${lis.length ? `<ol>${lis.join('')}</ol>` : ''}${ps[1] ?? ''}</div>`;
+};
+
+const SVG = {
+  done: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" stroke="#A1A1A1" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  failed: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="#F87171" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  cancelled: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" stroke="#A1A1A1" stroke-width="1.5" fill="none"/><path d="M4.6 11.4l6.8-6.8" stroke="#A1A1A1" stroke-width="1.5"/></svg>',
+};
+const icon = (state, kind = 'spin') => `<span class="si" aria-hidden="true">${state === 'running' ? `<span class="${kind}"></span>` : SVG[state]}</span>`;
+const tcls = (state) => (state === 'failed' ? 'fail-t' : state === 'cancelled' ? 'cancel-t' : '');
+
+const mascot = (working) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c5.2 0 9.5 3.7 9.5 8.3S17.2 19 12 19c-1 0-2-.1-2.9-.4L4.5 21l1.2-3.8C3.7 15.7 2.5 13.4 2.5 10.8 2.5 6.2 6.8 2.5 12 2.5z" fill="#A78BFA"/>${working
+  ? '<circle cx="10" cy="9" r="1.2" fill="#2E1065"/><circle cx="15" cy="9" r="1.2" fill="#2E1065"/><path d="M10.5 13h3" stroke="#2E1065" stroke-width="1.2" stroke-linecap="round"/><circle cx="18" cy="15.5" r="3" fill="#000" stroke="#EDEDED" stroke-width="1.4"/><path d="M20.1 17.6l2.2 2.2" stroke="#EDEDED" stroke-width="1.6" stroke-linecap="round"/>'
+  : '<circle cx="9" cy="10.5" r="1.3" fill="#2E1065"/><circle cx="15" cy="10.5" r="1.3" fill="#2E1065"/><path d="M9.5 13.5c1.4 1.2 3.6 1.2 5 0" stroke="#2E1065" stroke-width="1.3" fill="none" stroke-linecap="round"/>'}</svg>`;
+
+const pill = (o) => `<button class="pill" type="button" aria-expanded="false" data-o="${o}" data-act="pill"><span class="stack">${SOURCES.map((s) => `<span class="ico" style="background:${s.c}" aria-hidden="true">${s.site[0].toUpperCase()}</span>`).join('')}</span>3 sources<span class="chev" aria-hidden="true">⌄</span></button>`;
+const summaryText = (steps) => {
+  const f = steps.filter((s) => s.state === 'failed').length;
+  const n = steps.length;
+  return `${n} étape${n > 1 ? 's' : ''}${f ? ` · ${f} échec` : ''}`;
+};
+const summaryA11y = (steps) => {
+  const f = steps.filter((s) => s.state === 'failed').length;
+  const n = steps.length;
+  return `${n} étape${n > 1 ? 's' : ''} de Murphy${f ? `, dont ${f} en échec` : ''}`;
+};
+
+/* ---------- the three renderers: (option state) -> the reply's HTML ---------- */
+const R = {
+  A(m, ui) {
+    const running = m.steps.some((s) => s.state === 'running');
+    const text = answerHtml(m.parts, m.n);
+    let tools = '';
+    const chips = `<div class="chips">${m.steps.map((s) => `<div class="chip ${s.state === 'running' ? 'run' : s.state}${m.fresh === s.i ? ' fade' : ''}">${icon(s.state)}<span class="lb ${tcls(s.state)}">${cap(labelOf(s))}</span></div>`).join('')}</div>`;
+    if (m.steps.length && m.n === 0) tools = chips;
+    else if (m.steps.length) {
+      const bad = m.steps.some((s) => s.state === 'failed');
+      tools = `<button class="sum" type="button" data-act="toggle" data-o="A" aria-expanded="${ui.open}" aria-label="${summaryA11y(m.steps)}">${icon(bad ? 'failed' : 'done')}${summaryText(m.steps)}<span class="chev" aria-hidden="true">⌄</span></button>${ui.open ? chips : ''}`;
+    }
+    return `<div class="who">${mascot(running)}Murphy</div>${tools}${!text && !running && m.live ? '<div class="wait">…</div>' : ''}${text}${m.pill ? `<div class="foot">${pill('A')}</div>` : ''}`;
+  },
+  B(m, ui) {
+    const run = m.steps.find((s) => s.state === 'running');
+    const text = answerHtml(m.parts, m.n);
+    const idx = run ? m.steps.indexOf(run) + 1 : 0;
+    const head = run
+      ? `<div class="who">${mascot(true)}<span>Murphy <span class="status shimmer${m.fresh === run.i ? ' fade' : ''}">${labelOf(run)}</span>${idx > 1 ? ` <span class="count">· étape ${idx}</span>` : ''}</span></div>`
+      : `<div class="who">${mascot(false)}Murphy</div>`;
+    let foot = '';
+    let list = '';
+    if (m.steps.length && !run && m.n > 0) {
+      const bad = m.steps.some((s) => s.state === 'failed');
+      foot = `<button class="steps-btn" type="button" data-act="toggle" data-o="B" aria-expanded="${ui.open}" aria-label="${summaryA11y(m.steps)}">${bad ? '<span class="bad-dot" aria-hidden="true"></span>' : ''}${summaryText(m.steps)}<span class="chev" aria-hidden="true">⌄</span></button>`;
+      if (ui.open) list = `<ul class="steplist"><li class="h">Ce que Murphy a fait</li>${m.steps.map((s) => `<li>${icon(s.state)}<span class="${tcls(s.state)}">${cap(labelOf(s))}</span></li>`).join('')}</ul>`;
+    }
+    const footer = m.pill || foot ? `<div class="foot">${m.pill ? pill('B') : ''}${foot}</div>` : '';
+    return `${head}${!text && !run && m.live ? '<div class="wait">…</div>' : ''}${text}${footer}${list}`;
+  },
+  C(m) {
+    const running = m.steps.some((s) => s.state === 'running');
+    const text = answerHtml(m.parts, m.n);
+    const tl = m.steps.length ? `<ol class="tl" aria-label="Ce que Murphy a fait">${m.steps.map((s) => `<li class="${s.state === 'running' ? 'run' : ''}${m.fresh === s.i ? ' fade' : ''}">${icon(s.state, 'dot')}<span class="${tcls(s.state)}">${cap(labelOf(s))}</span></li>`).join('')}</ol>` : '';
+    return `<div class="who">${mascot(running)}Murphy</div>${tl}${!text && !running && m.live ? '<div class="wait">…</div>' : ''}${text}${m.pill ? `<div class="foot">${pill('C')}</div>` : ''}`;
+  },
+};
+
+/* ---------- the scenes: the reply at each moment ---------- */
+const st = (i, state) => ({ i, state });
+const FINAL = { steps: [st(0, 'done'), st(1, 'done'), st(2, 'done')], parts: ANSWER, n: ANSWER.length, pill: true, live: false };
+const SCENES = {
+  live: { steps: [st(0, 'running')], parts: ANSWER, n: 0, pill: false, live: true, fresh: -1 },
+  reread: FINAL,
+  fail: { steps: [st(0, 'failed')], parts: FAIL_ANSWER, n: FAIL_ANSWER.length, pill: false, live: false },
+};
+/** The full sequence: [delay before this frame in ms, frame]. */
+const SEQ = [
+  [0, { steps: [], n: 0, live: true }],
+  [700, { steps: [st(0, 'running')], n: 0, live: true, fresh: 0 }],
+  [2600, { steps: [st(0, 'done'), st(1, 'running')], n: 0, live: true, fresh: 1 }],
+  [1600, { steps: [st(0, 'done'), st(1, 'done'), st(2, 'running')], n: 0, live: true, fresh: 2 }],
+  [1600, { steps: [st(0, 'done'), st(1, 'done'), st(2, 'done')], n: 0, live: true }],
+  [500, { steps: FINAL.steps, n: 1, live: true }],
+  [450, { steps: FINAL.steps, n: 2, live: true }],
+  [450, { steps: FINAL.steps, n: 3, live: true }],
+  [450, { steps: FINAL.steps, n: 4, live: true }],
+  [450, { steps: FINAL.steps, n: 5, live: true }],
+  [300, { steps: FINAL.steps, n: 5, live: false, pill: true }],
+].map(([d, f]) => [d, { parts: ANSWER, pill: false, ...f }]);
+
+/** What a screen reader says at that moment. */
+const announce = (m, o) => {
+  const run = m.steps.find((s) => s.state === 'running');
+  if (run) return `Annonce : <b>« Murphy ${STEPS[run.i].run} »</b>`;
+  const failed = m.steps.find((s) => s.state === 'failed');
+  if (failed && m.live !== false) return `Annonce : <b>« Murphy ${STEPS[failed.i].failed} »</b>`;
+  if (m.live && m.n === 0) return 'Annonce : <b>« Murphy réfléchit »</b>';
+  if (m.live) return 'Rien d\'annoncé : le texte se lit quand on y arrive.';
+  if (failed) return `Annonce de l'échec pendant la réponse. À la relecture : ${o === 'C' ? 'la frise se lit avec le message' : `bouton <b>« ${summaryA11y(m.steps)} »</b>`}.`;
+  return o === 'C' ? 'La frise se lit avec le message, sans bouton.' : `Bouton <b>« ${summaryA11y(m.steps)} »</b>, replié.`;
+};
+
+const OPTIONS = [
+  { v: 'A', name: 'Puces qui se replient', rec: false,
+    desc: 'Une puce par outil au-dessus du texte pendant l\'attente ; dès que la réponse s\'écrit, elles se replient en une puce « 3 étapes ».',
+    pro: ['On voit tout ce que Murphy a fait pendant l\'attente', 'Proche de la « bulle discrète » prévue au plan'],
+    con: ['Pile haute pendant l\'attente avec 4 à 6 outils', 'Le repli au premier mot fait sauter le texte', 'Une puce de plus au-dessus de chaque réponse, même relue'] },
+  { v: 'B', name: 'Ligne d\'état', rec: true,
+    desc: 'Une seule ligne qui change à côté du nom (« Murphy cherche… », « Murphy lit la page… ») ; à la fin, un discret « 3 étapes » à côté de la pastille.',
+    pro: ['Rien ne s\'ajoute au-dessus du texte : la réponse ne saute pas', 'La phrase « Murphy cherche… » se lit telle que le serveur l\'écrit', 'Même geste que la pastille des sources pour voir le détail'],
+    con: ['Pendant l\'attente, seule l\'étape en cours se voit (le compteur aide)', 'Un libellé long fait passer l\'en-tête sur deux lignes'] },
+  { v: 'C', name: 'Frise compacte', rec: false,
+    desc: 'Une petite frise verticale au-dessus du texte, qui grandit pendant la réponse et reste affichée telle quelle à la relecture.',
+    pro: ['Tout est visible sans rien toucher', 'L\'ordre des étapes se lit d\'un coup d\'œil'],
+    con: ['Rallonge chaque réponse de 1 à 6 lignes, même à la relecture', 'Du bruit pour un outil banal (la date)'] },
+];
+const STATES = [['live', 'En direct'], ['multi', 'Plusieurs outils'], ['reread', 'Relecture'], ['fail', 'Échec']];
+
+const ui = {};
+const phone = (o) => `<article class="opt">
+<h2>${o.v} · ${o.name}${o.rec ? '<span class="tag">Recommandé</span>' : ''}</h2>
+<p>${o.desc}</p>
+<div class="seg" role="group" aria-label="État de l'écran ${o.v}">${STATES.map(([k, t]) => `<button type="button" data-o="${o.v}" data-state="${k}" aria-pressed="false">${t}</button>`).join('')}</div>
+<div class="phone">
+  <div class="top"><button class="burger" type="button" aria-label="Ouvrir le menu">☰</button><span class="t">Vélo cargo en hiver</span></div>
+  <div class="chat">
+    <div class="me">Comment j'entretiens mon vélo cargo électrique en hiver ? Surtout la batterie.</div>
+    <div class="reply" id="reply${o.v}"></div>
+  </div>
+  <div class="composer"><span>Écris à Murphy…</span><span class="send" id="send${o.v}" aria-hidden="true">↑</span></div>
+</div>
+<div class="under"><div class="sr" id="sr${o.v}" aria-live="off"></div><button class="replay" type="button" id="replay${o.v}" hidden>Rejouer</button></div>
+<ul class="verdict">${o.pro.map((t) => `<li class="p">${t}</li>`).join('')}${o.con.map((t) => `<li class="m">${t}</li>`).join('')}</ul>
+</article>`;
+document.getElementById('row').innerHTML = OPTIONS.map(phone).join('');
+
+const draw = (o) => {
+  const u = ui[o];
+  const reply = document.getElementById('reply' + o);
+  reply.style.display = 'flex';
+  reply.style.flexDirection = 'column';
+  reply.style.gap = '10px';
+  reply.innerHTML = R[o](u.m, u);
+  document.getElementById('sr' + o).innerHTML = announce(u.m, o);
+  const send = document.getElementById('send' + o);
+  const busy = u.m.live === true;
+  send.textContent = busy ? '■' : '↑';
+  send.classList.toggle('stop', busy);
+};
+const setState = (o, k) => {
+  const u = ui[o];
+  u.timers.forEach(clearTimeout);
+  u.timers = [];
+  u.open = false;
+  document.querySelectorAll(`.seg button[data-o="${o}"]`).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.state === k)));
+  document.getElementById('replay' + o).hidden = k !== 'multi';
+  if (k !== 'multi') { u.m = SCENES[k]; draw(o); return; }
+  let t = 0;
+  SEQ.forEach(([d, f]) => {
+    t += d;
+    u.timers.push(setTimeout(() => { u.m = f; draw(o); }, t));
+  });
+};
+const q = new URLSearchParams(location.search);
+OPTIONS.forEach(({ v }) => {
+  ui[v] = { timers: [], open: false, m: SCENES.live };
+  const k = q.get(v.toLowerCase());
+  setState(v, STATES.some(([s]) => s === k) ? k : v === 'B' ? 'multi' : 'live');
+  if (q.get('open') === v.toLowerCase()) { ui[v].open = true; draw(v); }
+});
+
+document.addEventListener('click', (e) => {
+  const seg = e.target.closest('.seg button');
+  if (seg) { setState(seg.dataset.o, seg.dataset.state); return; }
+  const rp = e.target.closest('.replay');
+  if (rp) { setState(rp.id.slice(-1), 'multi'); return; }
+  const tg = e.target.closest('[data-act="toggle"]');
+  if (tg) { const u = ui[tg.dataset.o]; u.open = !u.open; draw(tg.dataset.o); return; }
+  const pl = e.target.closest('[data-act="pill"]');
+  if (pl) pl.setAttribute('aria-expanded', String(pl.getAttribute('aria-expanded') !== 'true'));
+});
+document.getElementById('rm').addEventListener('change', (e) => document.body.classList.toggle('rm', e.target.checked));
+}
+</script>
+</body>
+</html>

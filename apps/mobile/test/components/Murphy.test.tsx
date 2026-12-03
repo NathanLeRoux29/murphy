@@ -1,6 +1,8 @@
-import { render, screen } from '@testing-library/react-native';
+import { act, render, screen } from '@testing-library/react-native';
+import { AccessibilityInfo, Animated } from 'react-native';
 
-import { Murphy, type MurphyMood } from '../../src/components/Murphy';
+import { Murphy, type MurphyAccessory, type MurphyMood } from '../../src/components/Murphy';
+import { ACCESSORIES } from '../../src/format/activity';
 import { mascotColors } from '../../src/theme';
 
 const LABELS: Record<MurphyMood, string> = {
@@ -8,6 +10,7 @@ const LABELS: Record<MurphyMood, string> = {
   reflechit: 'Murphy réfléchit',
   oups: 'Murphy a eu un souci',
   dodo: 'Murphy fait dodo',
+  travaille: 'Murphy travaille',
 };
 const MOODS = Object.keys(LABELS) as MurphyMood[];
 
@@ -187,5 +190,113 @@ describe('mascotte Murphy', () => {
     expect(mascot.props['accessibilityLabel']).toBeUndefined();
     expect(mascot.props['accessibilityRole']).toBeUndefined();
     expect(screen.queryByRole('image', { includeHiddenElements: true })).toBeNull();
+  });
+});
+
+describe('mascotte au travail', () => {
+  const ALL_ACCESSORIES: MurphyAccessory[] = Object.values(ACCESSORIES).flat();
+  const isReduceMotionEnabled = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled');
+  const loop = jest.spyOn(Animated, 'loop');
+
+  beforeEach(() => {
+    isReduceMotionEnabled.mockResolvedValue(false);
+    loop.mockClear();
+  });
+
+  afterAll(() => {
+    isReduceMotionEnabled.mockRestore();
+    loop.mockRestore();
+  });
+
+  /** Lets the answer of the system on reduced motion arrive. */
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  /** The nodes drawn in the colours of the accessories. */
+  function accessoryNodes(): HostNode[] {
+    return [...stroked(mascotColors.tool), ...filled(mascotColors.tool)];
+  }
+
+  it.each(ALL_ACCESSORIES)('tient %s, dessiné avec les couleurs du thème', async (accessory) => {
+    await render(<Murphy mood="travaille" accessory={accessory} size={48} />);
+    await settle();
+
+    expect(screen.getByRole('image', { name: 'Murphy travaille' })).toBeOnTheScreen();
+    expect(accessoryNodes().length).toBeGreaterThan(0);
+  });
+
+  it('dessine chaque accessoire autrement', async () => {
+    const trees = new Set<string>();
+    for (const accessory of ALL_ACCESSORIES) {
+      await render(<Murphy mood="travaille" accessory={accessory} size={48} />);
+      await settle();
+      trees.add(renderedTree());
+    }
+
+    expect(trees.size).toBe(ALL_ACCESSORIES.length);
+  });
+
+  it('sans accessoire donné, tient une loupe', async () => {
+    await render(<Murphy mood="travaille" accessory="magnifier" size={48} />);
+    await settle();
+    const magnifier = renderedTree();
+
+    await render(<Murphy mood="travaille" size={48} />);
+    await settle();
+
+    expect(renderedTree()).toBe(magnifier);
+  });
+
+  it.each(MOODS.filter((mood) => mood !== 'travaille'))(
+    'en %s, ne tient rien, même si un accessoire est donné',
+    async (mood) => {
+      await render(<Murphy mood={mood} accessory="book" size={48} />);
+
+      expect(accessoryNodes()).toEqual([]);
+    },
+  );
+
+  it('bouge un peu pendant qu’il travaille', async () => {
+    await render(<Murphy mood="travaille" size={48} />);
+    await settle();
+
+    expect(loop).toHaveBeenCalled();
+  });
+
+  it.each(MOODS.filter((mood) => mood !== 'travaille'))('ne bouge pas en %s', async (mood) => {
+    await render(<Murphy mood={mood} size={48} />);
+    await settle();
+
+    expect(loop).not.toHaveBeenCalled();
+  });
+
+  it('ne bouge pas avec « mouvement réduit », et s’arrête quand le réglage arrive', async () => {
+    isReduceMotionEnabled.mockResolvedValue(true);
+    const stops: jest.Mock[] = [];
+    loop.mockImplementation(() => {
+      const stop = jest.fn();
+      stops.push(stop);
+      return { start: jest.fn(), stop, reset: jest.fn() };
+    });
+
+    await render(<Murphy mood="travaille" size={48} />);
+    await settle();
+
+    // Une boucle lancée avant la réponse du système est arrêtée, et aucune autre ne part.
+    expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    expect(loop.mock.calls.length).toBe(stops.length);
+    expect(stops.length).toBeLessThanOrEqual(1);
+    expect(screen.getByTestId('murphy-travaille')).toBeOnTheScreen();
+  });
+
+  it('l’accessoire porte son nom, pour le retrouver', async () => {
+    await render(<Murphy mood="travaille" accessory="book" size={48} />);
+    await settle();
+
+    expect(screen.getByTestId('murphy-accessory-book')).toBeOnTheScreen();
+    expect(screen.queryByTestId('murphy-accessory-magnifier')).toBeNull();
   });
 });

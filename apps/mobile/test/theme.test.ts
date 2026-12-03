@@ -102,7 +102,20 @@ describe('couleurs de la mascotte (spec §3.1)', () => {
       face: '#2E1065',
       cheek: '#F9A8D4',
       sleep: '#A1A1A1',
+      tool: '#EDEDED',
+      toolFill: '#000000',
     });
+  });
+
+  it('dessine les accessoires de « travaille » avec les couleurs du texte et du fond', () => {
+    expect(mascotColors.tool).toBe(colors.text);
+    expect(mascotColors.toolFill).toBe(colors.background);
+  });
+
+  it('un accessoire se voit sur le fond, et son intérieur sombre sur la bulle (3:1)', () => {
+    expect(contrastRatio(mascotColors.tool, colors.background)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(mascotColors.tool, colors.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(mascotColors.toolFill, mascotColors.body)).toBeGreaterThanOrEqual(3);
   });
 
   it('reprend le violet de l’accent pour la bulle', () => {

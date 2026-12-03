@@ -151,6 +151,48 @@ describe('sources sous une réponse', () => {
     expect(screen.getByTestId('assistant-message')).toBe(cell);
   });
 
+  describe('étapes de Murphy', () => {
+    const activity = [{ label: 'a cherché « crêpes » sur internet', state: 'done' }] as const;
+
+    it('le bouton d’une réponse avec outils déplie « Ce que Murphy a fait »', async () => {
+      showMessages(chat('u1', 'user', 'Question'), {
+        ...chat('a1', 'assistant', 'Voici.'),
+        activity,
+      });
+      await render(<MessageList onCopy={jest.fn()} />);
+
+      await fireEvent.press(await screen.findByRole('button', { name: '1 étape de Murphy' }));
+
+      expect(screen.getByText('A cherché « crêpes » sur internet')).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: '1 étape de Murphy' }).props).toMatchObject({
+        accessibilityState: { expanded: true },
+      });
+    });
+
+    it('une liste dépliée ne passe pas à un autre message qui reprend la même cellule, recyclée', async () => {
+      showMessages(chat('u1', 'user', 'Question'), {
+        ...chat('a1', 'assistant', 'Voici.'),
+        activity,
+      });
+      await render(<MessageList onCopy={jest.fn()} />);
+      await fireEvent.press(await screen.findByTestId('steps-button'));
+      expect(screen.getByText('Ce que Murphy a fait')).toBeOnTheScreen();
+      const cell = screen.getByTestId('assistant-message');
+
+      await act(() => {
+        showMessages(chat('u1', 'user', 'Question'), {
+          ...chat('a9', 'assistant', 'Autre.'),
+          activity,
+        });
+      });
+
+      expect(await screen.findByText('Autre.')).toBeOnTheScreen();
+      expect(screen.getByTestId('steps-button')).toBeOnTheScreen();
+      expect(screen.queryByText('Ce que Murphy a fait')).toBeNull();
+      expect(screen.getByTestId('assistant-message')).toBe(cell);
+    });
+  });
+
   describe('numéros dans le texte', () => {
     const cited = [
       source(1, 'recettes.exemple.test', 'Recette fictive des crêpes'),

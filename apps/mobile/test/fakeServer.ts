@@ -78,6 +78,21 @@ export function sourcesEvent(...sources: Source[]): StreamEvent {
   return { type: 'sources', sources };
 }
 
+/** The id of the n-th tool call of a reply (n from 1). */
+export function toolCallId(n: number): string {
+  return `5e1f0c2a-7b3d-4c8e-9a6f-${n.toString(16).padStart(12, '0')}`;
+}
+
+/** A tool starts: its label is made up here, the app shows the server's as it comes. */
+export function toolStart(n: number, label = `fait l’étape ${String(n)}`): StreamEvent {
+  return { type: 'tool-start', toolCallId: toolCallId(n), label };
+}
+
+/** A tool ends, with its label in the past tense. */
+export function toolResult(n: number, label = `a fait l’étape ${String(n)}`): StreamEvent {
+  return { type: 'tool-result', toolCallId: toolCallId(n), label };
+}
+
 /** An open SSE answer: the test pushes events, then closes it. */
 export interface FakeStream {
   response: Response;

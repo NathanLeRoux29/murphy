@@ -388,6 +388,55 @@ describe('réponses du serveur', () => {
     await expect(client.listMessages(ID)).resolves.toEqual([withActivity, message]);
   });
 
+  it('lit une bulle d’outil en échec', async () => {
+    const withFailure = {
+      ...message,
+      activity: [{ label: 'n’a pas pu regarder la météo', state: 'failed' }],
+    };
+    const { client } = setup(() => json({ messages: [withFailure] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withFailure]);
+  });
+
+  it.each([
+    ['inconnu', 'en-pause'],
+    ['absent', undefined],
+    ['qui n’est pas un texte', 3],
+  ])(
+    'lit un état de bulle %s comme terminé, sans rejeter la liste (serveur plus récent)',
+    async (_case, state) => {
+      const { client } = setup(() =>
+        json({
+          messages: [
+            { ...message, activity: [{ label: 'fait une chose nouvelle', state }] },
+            message,
+          ],
+        }),
+      );
+
+      await expect(client.listMessages(ID)).resolves.toEqual([
+        { ...message, activity: [{ label: 'fait une chose nouvelle', state: 'done' }] },
+        message,
+      ]);
+    },
+  );
+
+  it.each([
+    ['une liste illisible', 'pas une liste'],
+    ['un libellé vide', [{ label: ' ', state: 'done' }]],
+    ['une bulle sans libellé', [{ state: 'done' }]],
+  ])(
+    'lit le message sans ses bulles quand elles sont illisibles (%s), sans rejeter la liste',
+    async (_case, activity) => {
+      const { client } = setup(() => json({ messages: [{ ...message, activity }, message] }));
+
+      const messages = await client.listMessages(ID);
+
+      expect(messages).toEqual([message, message]);
+      expect(messages[0]?.activity).toBeUndefined();
+    },
+  );
+
   it('lit un message avec les sources qu’il cite', async () => {
     const withSources = {
       ...message,
