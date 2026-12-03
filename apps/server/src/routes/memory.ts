@@ -30,7 +30,9 @@ function httpError(error: MemoryError): AppError {
     case 'invalid':
     case 'secret':
       return invalidRequest(error.message);
-    case 'not_found':
+    case 'fact_not_found':
+    case 'message_not_found':
+    case 'event_not_found':
       return notFound(error.message);
     case 'full':
     case 'changed':

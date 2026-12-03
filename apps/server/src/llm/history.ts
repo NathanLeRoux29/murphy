@@ -79,8 +79,11 @@ function folded(content: string): { text: string; from: number[] } {
   return { text, from };
 }
 
-/** The reply with every server note it holds, however disguised, neutralized. */
-function withoutServerNotes(content: string): string {
+/**
+ * The text with every server note it holds, however disguised, neutralized: a reply of the
+ * history, or a fact of the memory card.
+ */
+export function withoutServerNotes(content: string): string {
   const { text, from } = folded(content);
   let result = '';
   let cursor = 0;

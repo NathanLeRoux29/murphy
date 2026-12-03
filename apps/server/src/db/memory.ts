@@ -14,10 +14,18 @@ import { conversations, memoryEvents, memoryFacts, messages } from './schema';
 
 /**
  * Why the memory refused a write: a text it does not take (`invalid`, `secret`), a full card, a
- * fact, event or message it does not hold, or an undo it can no longer do (the fact `changed`
- * since, or the event is already `undone`).
+ * fact, a reply of Murphy (`message`) or an event it does not hold, or an undo it can no longer do
+ * (the fact `changed` since, or the event is already `undone`).
  */
-export type MemoryRefusal = 'invalid' | 'secret' | 'full' | 'not_found' | 'changed' | 'undone';
+export type MemoryRefusal =
+  | 'invalid'
+  | 'secret'
+  | 'full'
+  | 'fact_not_found'
+  | 'message_not_found'
+  | 'event_not_found'
+  | 'changed'
+  | 'undone';
 
 /** A write the memory refused, nothing written: its message is French, for the owner. */
 export class MemoryError extends Error {
@@ -183,7 +191,7 @@ export function createMemoryStore(
 
   function requireRow(id: string): FactWithTitle {
     const row = findRow(id);
-    if (row === undefined) throw new MemoryError('not_found', FACT_NOT_FOUND);
+    if (row === undefined) throw new MemoryError('fact_not_found', FACT_NOT_FOUND);
     return row;
   }
 
@@ -237,7 +245,7 @@ export function createMemoryStore(
       .from(messages)
       .where(and(eq(messages.id, messageId), eq(messages.role, 'assistant')))
       .get();
-    if (row === undefined) throw new MemoryError('not_found', MESSAGES.messageNotFound);
+    if (row === undefined) throw new MemoryError('message_not_found', MESSAGES.messageNotFound);
     return row.conversationId;
   }
 
@@ -480,7 +488,9 @@ export function createMemoryStore(
     undo(eventId) {
       return db.transaction(() => {
         const event = db.select().from(memoryEvents).where(eq(memoryEvents.id, eventId)).get();
-        if (event === undefined) throw new MemoryError('not_found', MESSAGES.eventNotFound);
+        if (event === undefined) {
+          throw new MemoryError('event_not_found', MESSAGES.eventNotFound);
+        }
         return undoEvent(event);
       });
     },

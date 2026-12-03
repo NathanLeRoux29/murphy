@@ -179,7 +179,7 @@ describe('MemoryStore', () => {
 
     it('refuses to correct an unknown fact, or with a refused text', () => {
       const fact = db.memory.add('Habite à Annecy');
-      expect(refusal(() => db.memory.correct(UNKNOWN_ID, 'Habite à Lyon'))).toBe('not_found');
+      expect(refusal(() => db.memory.correct(UNKNOWN_ID, 'Habite à Lyon'))).toBe('fact_not_found');
       expect(refusal(() => db.memory.correct(fact.id, ''))).toBe('invalid');
       expect(refusal(() => db.memory.correct(fact.id, 'Code : 1234'))).toBe('secret');
       expect(db.memory.get(fact.id)).toEqual(fact);
@@ -236,7 +236,7 @@ describe('MemoryStore', () => {
       expect(db.messages.list(conversationId)[0]?.memory).toEqual([other]);
       expect(JSON.stringify(db.messages.list(conversationId))).not.toContain('secret');
       for (const event of [...events, updated]) {
-        expect(refusal(() => db.memory.undo(event.id))).toBe('not_found');
+        expect(refusal(() => db.memory.undo(event.id))).toBe('event_not_found');
       }
     });
 
@@ -252,7 +252,7 @@ describe('MemoryStore', () => {
       expect(db.messages.list(conversationId)[0]?.memory).toBeUndefined();
       expect(JSON.stringify(db.messages.list(conversationId))).not.toMatch(/Retenu|Oublié/);
       for (const event of [saved, forgotten]) {
-        expect(refusal(() => db.memory.undo(event.id))).toBe('not_found');
+        expect(refusal(() => db.memory.undo(event.id))).toBe('event_not_found');
       }
     });
   });
@@ -315,10 +315,10 @@ describe('MemoryStore', () => {
         refusal(() =>
           db.memory.remember({ messageId: question.id, text: 'Retenu', origin: 'said' }),
         ),
-      ).toBe('not_found');
+      ).toBe('message_not_found');
       const fact = db.memory.add('Ajouté');
       expect(refusal(() => db.memory.forget({ messageId: question.id, factId: fact.id }))).toBe(
-        'not_found',
+        'message_not_found',
       );
       expect(db.memory.list()).toEqual([fact]);
     });
@@ -327,7 +327,7 @@ describe('MemoryStore', () => {
       const { messageId, conversationId } = seedReply();
       db.conversations.remove(conversationId);
       expect(refusal(() => db.memory.remember({ messageId, text: 'Retenu', origin: 'said' }))).toBe(
-        'not_found',
+        'message_not_found',
       );
       expect(db.memory.count()).toBe(0);
     });
@@ -382,7 +382,7 @@ describe('MemoryStore', () => {
             origin: 'said',
           }),
         ),
-      ).toBe('not_found');
+      ).toBe('fact_not_found');
       expect(
         refusal(() =>
           db.memory.update({ messageId, factId: original.id, text: 'PIN 1234', origin: 'said' }),
@@ -404,7 +404,9 @@ describe('MemoryStore', () => {
       });
       expect(db.memory.get(original.id)).toBeUndefined();
       expect(db.messages.list(conversationId)[0]?.memory).toEqual([event]);
-      expect(refusal(() => db.memory.forget({ messageId, factId: original.id }))).toBe('not_found');
+      expect(refusal(() => db.memory.forget({ messageId, factId: original.id }))).toBe(
+        'fact_not_found',
+      );
     });
 
     it('lists the events of a reply in the order they happened', () => {
@@ -483,7 +485,7 @@ describe('MemoryStore', () => {
         refusal(() =>
           db.memory.replace({ messageId, factId: UNKNOWN_ID, text: 'Nouveau', origin: 'said' }),
         ),
-      ).toBe('not_found');
+      ).toBe('fact_not_found');
       expect(db.memory.list().some((fact) => fact.text === 'Nouveau')).toBe(false);
     });
 
@@ -641,8 +643,8 @@ describe('MemoryStore', () => {
     it.each([
       ['forgotten', 'corrected', 'changed', 0],
       ['saved', 'corrected', 'changed', 1],
-      ['forgotten', 'removed', 'not_found', 0],
-      ['saved', 'removed', 'not_found', 1],
+      ['forgotten', 'removed', 'event_not_found', 0],
+      ['saved', 'removed', 'event_not_found', 1],
     ] as const)(
       'refuses to undo the %s half of a replacement whose new fact was %s since',
       (_half, change, reason, index) => {
@@ -715,7 +717,7 @@ describe('MemoryStore', () => {
 
     it.each([
       ['corrected', 'changed'],
-      ['removed', 'not_found'],
+      ['removed', 'event_not_found'],
     ] as const)('refuses to undo a saved fact %s since', (change, reason) => {
       const { messageId } = seedReply();
       const { fact, event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
@@ -750,7 +752,7 @@ describe('MemoryStore', () => {
         origin: 'said',
       });
       db.memory.remove(original.id);
-      expect(refusal(() => db.memory.undo(event.id))).toBe('not_found');
+      expect(refusal(() => db.memory.undo(event.id))).toBe('event_not_found');
       expect(db.memory.count()).toBe(0);
     });
 
@@ -773,7 +775,7 @@ describe('MemoryStore', () => {
       const { event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
       db.memory.undo(event.id);
       expect(refusal(() => db.memory.undo(event.id))).toBe('undone');
-      expect(refusal(() => db.memory.undo(UNKNOWN_ID))).toBe('not_found');
+      expect(refusal(() => db.memory.undo(UNKNOWN_ID))).toBe('event_not_found');
     });
   });
 
@@ -787,7 +789,7 @@ describe('MemoryStore', () => {
         conversationId: null,
         conversationTitle: null,
       });
-      expect(refusal(() => db.memory.undo(event.id))).toBe('not_found');
+      expect(refusal(() => db.memory.undo(event.id))).toBe('event_not_found');
     });
   });
 });

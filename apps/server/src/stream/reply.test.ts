@@ -15,9 +15,13 @@ import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
 import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
+  MEMORY_INSTRUCTIONS,
+  memoryCardSection,
   WEB_SEARCH_INSTRUCTIONS,
 } from '../llm/chatInstructions.js';
+import { ReplyMemory } from '../memory/replyMemory.js';
 import { createDateTimeTool } from '../tools/date.js';
+import { createMemoryTool } from '../tools/memory.js';
 import { createSearchConversationsTool } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { createWebSearchTool } from '../tools/webSearch.js';
@@ -612,6 +616,62 @@ describe('streamAssistantReply', () => {
     );
   });
 
+  it('sends the memory rules and the whole card, under short refs, after the personality when memory is offered', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm, { tools: [createDateTimeTool(), createMemoryTool()] });
+    t.db.memory.add('Habite à Grenoble');
+    t.db.settings.put('personality', 'Tu es direct et efficace.');
+    await streamAssistantReply(t.context);
+
+    const card = memoryCardSection([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
+    expect(llm.calls[0]?.instructions).toBe(
+      `Tu es direct et efficace.\n\n${MEMORY_INSTRUCTIONS}\n\n${card}`,
+    );
+  });
+
+  it('gives the tools a memory card of the reply: its facts as the reply starts, its writes for the reply', async () => {
+    const llm = scriptedLlm([text('Midi.')]);
+    const t = await setup(llm, { tools: [createMemoryTool()] });
+    t.db.memory.add('Habite à Grenoble');
+    await streamAssistantReply(t.context);
+
+    const memory = llm.calls[0]?.tools?.memory;
+    expect(memory?.messageId).toBe(t.assistant.id);
+    expect(memory?.card()).toEqual([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
+    expect(memory?.factId('f1')).toBe(t.db.memory.list()[0]?.id);
+  });
+
+  it('relays each change of the memory as the tool makes it, without any bubble, and the reload shows it', async () => {
+    const memoryTool = createMemoryTool();
+    const llm: LlmClient = {
+      async *streamChat({ tools, signal }) {
+        yield text('Je note. ');
+        if (tools === undefined) throw new Error('the reply should offer its tools');
+        const result = await memoryTool.execute(
+          { action: 'remember', text: 'A un chat', origin: 'said' },
+          { ...tools, signal },
+        );
+        expect(result).toEqual({ ok: true, value: { saved: 'f1' } });
+        yield text("C'est noté.");
+      },
+      complete: () => Promise.resolve(''),
+    };
+    const t = await setup(llm, { tools: [memoryTool] });
+    await streamAssistantReply(t.context);
+
+    const [event] = t.db.memory.eventsByMessage(t.conversation.id).get(t.assistant.id) ?? [];
+    expect(event).toMatchObject({ kind: 'saved', text: 'A un chat' });
+    expect(t.events).toEqual([
+      t.start,
+      { type: 'delta', text: 'Je note. ' },
+      { type: 'memory', event },
+      { type: 'delta', text: "C'est noté." },
+      { type: 'done', messageId: t.assistant.id },
+    ]);
+    expect(t.reply()).toMatchObject({ status: 'complete', memory: [event] });
+    expect(t.reply()).not.toHaveProperty('activity');
+  });
+
   it('sends the default personality alone when web_search is not offered', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const t = await setup(llm, { tools: [createDateTimeTool()] });
@@ -733,6 +793,7 @@ describe('streamAssistantReply', () => {
       db: t.db,
       conversationId: t.context.conversationId,
       sources: expect.any(ReplySources) as unknown,
+      memory: expect.any(ReplyMemory) as unknown,
     });
   });
 

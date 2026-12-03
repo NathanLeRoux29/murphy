@@ -12,7 +12,9 @@ import { LlmError, type LlmClient } from '../llm/client.js';
 import { selectHistory } from '../llm/history.js';
 import { generateTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
+import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
+import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ToolDefinition } from '../tools/registry.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
@@ -356,6 +358,9 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
  * The tool bubbles are saved in the reply row as they change; a bubble still
  * running when the reply ends is saved as cancelled.
  *
+ * Each change the memory tool makes to the card is sent in a `memory` event as it is
+ * made, already saved with the reply: the tool shows no bubble.
+ *
  * The sources the tools number, web pages and messages of earlier conversations,
  * are sent in full, in a `sources` event, whenever their list grows. The text
  * streams as the model writes it; when the reply stops, whatever the way, its row
@@ -416,18 +421,27 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       const messages = selectHistory(history, undefined, assistantMessageId, {
         conversationExists: (id) => db.conversations.get(id) !== undefined,
       });
+      const offered = (name: string): boolean => context.tools.some((tool) => tool.name === name);
+      // The card as the reply starts, under refs that hold for this reply only.
+      const memory = new ReplyMemory({
+        messageId: assistantMessageId,
+        facts: db.memory.list(),
+        emit: (event) => {
+          stream.send({ type: 'memory', event });
+        },
+      });
       for await (const chunk of llm.streamChat({
-        // Read at reply time: a personality change applies from the next reply on. Given once for
-        // the whole reply: every round of the tool loop sends it as its single system message.
+        // Read at reply time: a personality change applies from the next reply on, and the card
+        // from the next reply after a change. Given once for the whole reply: every round of the
+        // tool loop sends it as its single system message.
         instructions: chatInstructions(db, {
-          webSearch: context.tools.some((tool) => tool.name === WEB_SEARCH_TOOL_NAME),
-          conversationSearch: context.tools.some(
-            (tool) => tool.name === SEARCH_CONVERSATIONS_TOOL_NAME,
-          ),
+          webSearch: offered(WEB_SEARCH_TOOL_NAME),
+          conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
+          memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
         }),
         messages,
         signal: controller.signal,
-        tools: { definitions: context.tools, db, conversationId, sources },
+        tools: { definitions: context.tools, db, conversationId, sources, memory },
       })) {
         if (chunk.type === 'text') {
           firstTokenAt ??= performance.now();

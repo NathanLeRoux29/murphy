@@ -56,6 +56,11 @@ describe('createToolRegistry', () => {
     expect(() => createToolRegistry([mute])).toThrow('wording');
   });
 
+  it('accepts a tool without any wording when it shows no bubble', () => {
+    const silent = { ...dictionaryTool(vi.fn()), labels: [], bubble: false as const };
+    expect(createToolRegistry([silent]).all()).toEqual([silent]);
+  });
+
   it.each([' Dictionary', 'été', 'x'.repeat(65), 'a b'])(
     'refuses the malformed name %j',
     (name) => {
