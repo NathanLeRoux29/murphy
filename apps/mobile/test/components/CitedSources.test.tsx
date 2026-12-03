@@ -121,7 +121,7 @@ describe('pastille des sources', () => {
     expect(screen.getByTestId('sources-list')).toBeOnTheScreen();
   });
 
-  it('sans source, montre seulement ce qu’on lui donne', async () => {
+  it('sans source, montre seulement ce qu’on lui donne, sur la même ligne, sans l’étirer', async () => {
     await render(
       <CitedSources
         sources={[]}
@@ -132,7 +132,12 @@ describe('pastille des sources', () => {
     );
 
     expect(screen.queryByTestId('sources-pill')).toBeNull();
-    expect(screen.getByTestId('beside')).toBeOnTheScreen();
+    // Dans la ligne de la pastille : le bouton garde sa largeur au lieu de prendre toute la ligne.
+    const row = screen.getByTestId('sources-row');
+    expect(within(row).getByTestId('beside')).toBeOnTheScreen();
+    expect(StyleSheet.flatten(row.props['style'] as ViewStyle)).toMatchObject({
+      flexDirection: 'row',
+    });
   });
 
   it('est repliée au départ, et se déplie au toucher', async () => {

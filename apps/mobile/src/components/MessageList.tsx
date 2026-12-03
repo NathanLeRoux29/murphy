@@ -65,6 +65,9 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
   }, [highlight, setHighlight]);
   // « Ce que Murphy a fait » starts closed too in a recycled cell.
   const [stepsExpanded, setStepsExpanded] = useRecyclingState(false, [messageKey]);
+  // Drawn once per message, not at each render: what the mascot holds varies from a reply to the
+  // next, and a recycled cell draws again.
+  const [draw] = useRecyclingState(() => Math.random(), [messageKey]);
   const toggleSteps = useCallback(() => {
     setStepsExpanded(!stepsExpanded);
   }, [stepsExpanded, setStepsExpanded]);
@@ -102,6 +105,8 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       activity={message.activity}
       stepsExpanded={stepsExpanded}
       onToggleSteps={toggleSteps}
+      draw={draw}
+      messageKey={messageKey}
     />
   );
 });

@@ -5,11 +5,11 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { capitalize, stepsAccessibilityLabel, stepsSummary } from '../format/activity';
 import type { ActivityStep } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { Chevron } from './Chevron';
 
 // Sizes of mockup B (#103), validated by the owner.
 const ICON_SIZE = 14;
 const FAILURE_DOT = 7;
-const LIST_TEXT = 13;
 const LIST_LINE = 20;
 
 const HIDDEN = {
@@ -71,13 +71,7 @@ export const StepsButton = memo(function StepsButton({
     >
       {failed && <View testID="steps-failure-dot" style={styles.failureDot} {...HIDDEN} />}
       <Text style={styles.buttonText}>{stepsSummary(steps)}</Text>
-      <Text
-        testID="steps-chevron"
-        style={[styles.buttonText, expanded && styles.chevronExpanded]}
-        {...HIDDEN}
-      >
-        {'⌄'}
-      </Text>
+      <Chevron testID="steps-chevron" expanded={expanded} />
     </Pressable>
   );
 });
@@ -124,7 +118,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.caption,
   },
-  chevronExpanded: { transform: [{ rotate: '180deg' }] },
   failureDot: {
     width: FAILURE_DOT,
     height: FAILURE_DOT,
@@ -142,7 +135,7 @@ const styles = StyleSheet.create({
   heading: {
     color: colors.textSecondary,
     fontFamily: fontFamily.semiBold,
-    fontSize: LIST_TEXT,
+    fontSize: fontSize.caption,
   },
   row: { flexDirection: 'row', gap: spacing[2] },
   icon: { marginTop: (LIST_LINE - ICON_SIZE) / 2 },
@@ -150,7 +143,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
-    fontSize: LIST_TEXT,
+    fontSize: fontSize.caption,
     lineHeight: LIST_LINE,
   },
   failedLabel: { color: colors.danger },

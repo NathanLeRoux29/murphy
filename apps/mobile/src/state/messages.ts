@@ -1,7 +1,7 @@
 import {
   createMessageRequestSchema,
   renumberCitations,
-  type ActivityState,
+  type ActivityEntry,
   type MessageRole,
   type MessageStatus,
   type Source,
@@ -10,7 +10,7 @@ import {
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 import { api, streamDeps } from '../api';
-import type { ApiClient, ServerMessage, Timers } from '../api/client';
+import { MAX_ACTIVITY_STEPS, type ApiClient, type ServerMessage, type Timers } from '../api/client';
 import { failureMessage, failureOf, type ApiFailure } from '../api/errors';
 import {
   retryLastReply,
@@ -29,19 +29,12 @@ import { useConversationStore } from './conversations';
  */
 export type ChatMessageStatus = MessageStatus | 'streaming' | 'retrying' | 'unsent';
 
-/** A tool Murphy used during a reply: a tool bubble of the server. */
-export interface ActivityStep {
-  /** The tool call: given by the stream, absent for a step read from the server. */
-  toolCallId?: string;
-  /** Ready to show after « Murphy », as the server writes it: lower case, no subject. */
-  label: string;
-  state: ActivityState;
-  /**
-   * The name of the tool (`web_search`, `datetime`…): absent from the steps the server saved
-   * before it kept it, shown then as an unknown tool (`toolKindOf`).
-   */
-  tool?: string;
-}
+/**
+ * A tool Murphy used during a reply: a tool bubble of the server (its label is ready to show after
+ * « Murphy »; without `tool`, saved before the server kept it, it shows as an unknown tool), and
+ * the tool call, given by the stream only.
+ */
+export type ActivityStep = ActivityEntry & { toolCallId?: string };
 
 export interface ChatMessage {
   /** Stable list key: the server id for loaded messages, a local key for the ones sent here. */
@@ -433,6 +426,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
        * text: the steps of the old reply stay until then, like its text.
        */
       let steps: readonly ActivityStep[] | null = previousStatus === null ? [] : null;
+      /** A retry: the steps of the old reply, which come back with its text if it ends before. */
+      const previousSteps = get().messages[replyKey]?.activity ?? [];
       let flushTimer: unknown = null;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
@@ -523,6 +518,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         },
         onToolStart({ toolCallId, tool, label }) {
           const known = steps ?? [];
+          if (known.length >= MAX_ACTIVITY_STEPS) return;
           if (known.some((step) => step.toolCallId === toolCallId)) return;
           showSteps([
             ...known,
@@ -569,8 +565,17 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           release();
           if (reason === 'done' || failed) return;
           if (previousStatus !== null && !visible()) {
-            // A retry with no visible text yet: the server kept the reply as it was.
-            patch(replyKey, { status: previousStatus });
+            // A retry with no visible text yet: the server kept the reply as it was, its steps
+            // included, even after a tool of the retry started.
+            const reply = get().messages[replyKey];
+            if (reply !== undefined) {
+              set({
+                messages: {
+                  ...get().messages,
+                  [replyKey]: { ...withActivity(reply, previousSteps), status: previousStatus },
+                },
+              });
+            }
           } else if (reason === 'stopped' && !started) {
             remove(replyKey);
           } else {
@@ -720,7 +725,22 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const last = key === null ? undefined : messages[key];
         if (conversationId === null || !canSend() || last === undefined) return false;
         const previousStatus = last.status;
-        patch(last.key, { status: 'retrying' });
+        // A step of the old reply still running (read while it was coming) ran for nothing: it
+        // must not show as the tool at work of the retry.
+        set({
+          messages: {
+            ...messages,
+            [last.key]: {
+              ...withActivity(
+                last,
+                (last.activity ?? []).map((step) =>
+                  step.state === 'running' ? { ...step, state: 'cancelled' } : step,
+                ),
+              ),
+              status: 'retrying',
+            },
+          },
+        });
         follow(
           {
             conversationId,

@@ -43,10 +43,20 @@ const activityStepSchema = z
   });
 
 /**
- * The tool steps of a message: steps it cannot read at all are dropped with their message kept.
- * Either way the conversation stays readable.
+ * The most tool steps the app keeps for one reply, read or streamed: far more than a reply needs,
+ * so that a faulty server cannot make a cell grow without end.
  */
-const activitySchema = z.array(activityStepSchema).optional().catch(undefined);
+export const MAX_ACTIVITY_STEPS = 50;
+
+/**
+ * The tool steps of a message: a list it cannot read, or a longer one than `MAX_ACTIVITY_STEPS`, is
+ * dropped with its message kept. Either way the conversation stays readable.
+ */
+const activitySchema = z
+  .array(activityStepSchema)
+  .max(MAX_ACTIVITY_STEPS)
+  .optional()
+  .catch(undefined);
 
 const serverMessageSchema = messageSchema.extend({ activity: activitySchema });
 const serverMessageListSchema = z.object({ messages: z.array(serverMessageSchema) });

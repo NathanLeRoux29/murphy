@@ -1,7 +1,7 @@
 import { MAX_MESSAGE_LENGTH, type Message, type StreamEvent } from '@murphy/shared';
 import { waitFor } from '@testing-library/react-native';
 
-import { createApiClient, type Settings } from '../../src/api/client';
+import { createApiClient, MAX_ACTIVITY_STEPS, type Settings } from '../../src/api/client';
 import type { StreamDeps } from '../../src/api/stream';
 import {
   createMessageStore,
@@ -2767,6 +2767,60 @@ describe('bulles d’outils', () => {
 
       expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'interrupted']);
       expect(lastActivity(harness)).toEqual(oldActivity);
+    });
+
+    it('arrêtée après un outil mais avant tout texte, elle remet les anciennes bulles, comme le serveur', async () => {
+      const harness = setupRetry(laterReads(oldHistory));
+      await openConversation(harness);
+      const stream = await retryAndConnect(harness);
+      await push(stream, start, toolStart(1));
+      expect(lastActivity(harness)).toHaveLength(1);
+      expect(lastActivity(harness)?.[0]).toMatchObject({ state: 'running' });
+
+      harness.store.getState().stop();
+      await waitFor(() => {
+        expect(harness.store.getState().replying).toBe(false);
+      });
+
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'interrupted']);
+      expect(lastActivity(harness)).toEqual(oldActivity);
+    });
+
+    it('une ancienne bulle restée « en cours » est marquée interrompue dès le début de la reprise', async () => {
+      const stale = {
+        ...message('assistant', 'Ancien texte', 'interrupted'),
+        activity: [
+          { label: 'a cherché « crêpes »', state: 'done' as const },
+          { label: 'lit la page', state: 'running' as const },
+        ],
+      };
+      const harness = setupRetry(laterReads([message('user', 'Des crêpes ?'), stale]));
+      await openConversation(harness);
+
+      expect(harness.store.getState().retry()).toBe(true);
+
+      expect(lastActivity(harness)).toEqual([
+        { label: 'a cherché « crêpes »', state: 'done' },
+        { label: 'lit la page', state: 'cancelled' },
+      ]);
+    });
+  });
+
+  describe('borne du nombre de bulles', () => {
+    it('ignore les « tool-start » au-delà de MAX_ACTIVITY_STEPS', async () => {
+      const harness = setup();
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+
+      await push(
+        stream,
+        start,
+        ...Array.from({ length: MAX_ACTIVITY_STEPS + 1 }, (_, index) => toolStart(index + 1)),
+      );
+
+      expect(MAX_ACTIVITY_STEPS).toBe(50);
+      expect(lastActivity(harness)).toHaveLength(MAX_ACTIVITY_STEPS);
+      expect(lastActivity(harness)?.at(-1)?.toolCallId).toBe(toolCallId(MAX_ACTIVITY_STEPS));
     });
   });
 });

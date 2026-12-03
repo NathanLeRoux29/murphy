@@ -2,26 +2,12 @@ import { memo, useEffect, useState, type ReactElement, type ReactNode } from 're
 import { Animated, View } from 'react-native';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 
+import type { MurphyAccessory } from '../format/activity';
 import { mascotColors } from '../theme';
 import { useReducedMotion } from './useReducedMotion';
 
 /** The moods of the mascot (spec §3.1), and `travaille` while a tool works (#103). */
 export type MurphyMood = 'content' | 'reflechit' | 'oups' | 'dodo' | 'travaille';
-
-/** What the mascot holds while it works (`travaille`): it depends on the tool, and varies. */
-export type MurphyAccessory =
-  | 'magnifier'
-  | 'binoculars'
-  | 'book'
-  | 'newspaper'
-  | 'glasses'
-  | 'umbrella'
-  | 'cloud'
-  | 'sunglasses'
-  | 'watch'
-  | 'hourglass'
-  | 'wrench'
-  | 'gear';
 
 export interface MurphyProps {
   mood: MurphyMood;
@@ -98,11 +84,11 @@ const FACES: Record<MurphyMood, ReactElement> = {
       <Path d="M41 57 Q50 48 59 57" {...STROKE} />
     </G>
   ),
-  // Eyes down towards what it holds, a small smile: busy.
+  // Eyes down and to the right, towards what it holds, a small smile: busy.
   travaille: (
     <G>
-      {eyes(40, 36, 6.5)}
-      <Path d="M45 51 Q50 55 55 51" {...STROKE} />
+      {eyes(42, 41, 6.5)}
+      <Path d="M47 55 Q52 59 57 55" {...STROKE} />
       {cheeks}
     </G>
   ),
@@ -127,7 +113,8 @@ const FACES: Record<MurphyMood, ReactElement> = {
 /** The lines of an accessory: light, on the ground of the screen and on the bubble. */
 const TOOL_STROKE = {
   stroke: mascotColors.tool,
-  strokeWidth: 6,
+  // As thick as the lines of the face, at least: they must read at 24 px.
+  strokeWidth: STROKE.strokeWidth,
   strokeLinecap: 'round',
   strokeLinejoin: 'round',
 } as const;
@@ -140,9 +127,9 @@ function glasses(lens: 'clear' | 'dark'): ReactElement {
   const frame = lens === 'clear' ? TOOL_LINE : TOOL_SHAPE;
   return (
     <G>
-      <Circle cx={40} cy={36} r={11} {...frame} />
-      <Circle cx={64} cy={36} r={11} {...frame} />
-      <Path d="M51 35 Q52 32 53 35 M29 34 L18 30 M75 34 L86 30" {...TOOL_LINE} />
+      <Circle cx={42} cy={41} r={11} {...frame} />
+      <Circle cx={66} cy={41} r={11} {...frame} />
+      <Path d="M53 40 Q54 37 55 40 M31 39 L20 35 M77 39 L88 35" {...TOOL_LINE} />
     </G>
   );
 }
@@ -175,7 +162,7 @@ const ACCESSORY_DRAWINGS: Record<MurphyAccessory, ReactElement> = {
         d="M62 56 H90 A4 4 0 0 1 94 60 V86 A4 4 0 0 1 90 90 H62 A4 4 0 0 1 58 86 V60 A4 4 0 0 1 62 56 Z"
         {...TOOL_SHAPE}
       />
-      <Path d="M65 66 H87 M65 74 H87 M65 82 H79" {...TOOL_LINE} strokeWidth={4} />
+      <Path d="M66 67 H86 M66 79 H79" {...TOOL_LINE} />
     </G>
   ),
   glasses: glasses('clear'),
@@ -189,7 +176,6 @@ const ACCESSORY_DRAWINGS: Record<MurphyAccessory, ReactElement> = {
     <Path
       d="M62 90 H88 A10 10 0 0 0 87 70 A13 13 0 0 0 63 73 A9 9 0 0 0 62 90 Z"
       {...TOOL_STROKE}
-      strokeWidth={3}
       fill={mascotColors.tool}
     />
   ),
@@ -198,12 +184,12 @@ const ACCESSORY_DRAWINGS: Record<MurphyAccessory, ReactElement> = {
     <G>
       <Path d="M76 52 V58 M76 88 V94" {...TOOL_LINE} strokeWidth={9} />
       <Circle cx={76} cy={73} r={15} {...TOOL_SHAPE} />
-      <Path d="M76 65 V73 L82 77" {...TOOL_LINE} strokeWidth={4} />
+      <Path d="M76 66 V73 L81 76" {...TOOL_LINE} />
     </G>
   ),
   hourglass: (
     <G>
-      <Path d="M65 56 H87 L76 74 L87 92 H65 L76 74 Z" {...TOOL_SHAPE} strokeWidth={5} />
+      <Path d="M65 56 H87 L76 74 L87 92 H65 L76 74 Z" {...TOOL_SHAPE} />
       <Path d="M60 56 H92 M60 92 H92" {...TOOL_LINE} />
       <Path d="M70 90 L76 83 L82 90 Z" fill={mascotColors.tool} />
     </G>

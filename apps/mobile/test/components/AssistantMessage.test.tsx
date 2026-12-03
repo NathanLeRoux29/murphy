@@ -11,9 +11,28 @@ import {
 } from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
+import { ACCESSORIES } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
+
+/** Each render of the row under the reply (pill of the sources, « N étapes »). */
+const mockCitedSourcesRender = jest.fn();
+jest.mock('../../src/components/CitedSources', () => {
+  const actual = jest.requireActual<typeof import('../../src/components/CitedSources')>(
+    '../../src/components/CitedSources',
+  );
+  const { createElement, memo } = jest.requireActual<typeof import('react')>('react');
+  return {
+    ...actual,
+    CitedSources: memo(function CountedCitedSources(
+      props: Parameters<typeof actual.CitedSources>[0],
+    ) {
+      mockCitedSourcesRender();
+      return createElement(actual.CitedSources, props);
+    }),
+  };
+});
 
 const openURL = jest.spyOn(Linking, 'openURL');
 
@@ -976,11 +995,12 @@ describe('bulles d’outils (option B)', () => {
       );
     });
 
-    it('la date et l’heure ne s’y montre pas, mais compte dans le numéro des étapes', async () => {
+    it('la date et l’heure ne s’y montrent pas, mais comptent dans le numéro des étapes', async () => {
       await renderSteps({ activity: [running('regarde la date et l’heure', 'datetime')] });
       expect(screen.queryByText(/date/)).toBeNull();
-      expect(mascot('reflechit')).toBeOnTheScreen();
-      expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+      expect(screen.getByLabelText('Murphy travaille')).toBe(
+        screen.getByTestId('assistant-message'),
+      );
 
       await renderSteps({
         activity: [
@@ -1010,7 +1030,7 @@ describe('bulles d’outils (option B)', () => {
 
   describe('mascotte', () => {
     it('travaille pendant un outil, un accessoire à la main', async () => {
-      await renderSteps({ activity: [searching], random: () => 0 });
+      await renderSteps({ activity: [searching], draw: 0 });
 
       expect(mascot('travaille')).toBeOnTheScreen();
       expect(queryMascot('reflechit')).toBeNull();
@@ -1024,27 +1044,44 @@ describe('bulles d’outils (option B)', () => {
       [0, 'binoculars'],
       [0.6, 'magnifier'],
     ] as const)('pour une recherche, le tirage %d donne %s', async (draw, accessory) => {
-      await renderSteps({ activity: [running('cherche', 'web_search')], random: () => draw });
+      await renderSteps({ activity: [running('cherche', 'web_search')], draw });
 
       expect(
         screen.getByTestId(`murphy-accessory-${accessory}`, { includeHiddenElements: true }),
       ).toBeOnTheScreen();
     });
 
-    it('tire au hasard une seule fois par réponse, pas à chaque rendu', async () => {
-      const random = jest.fn(() => 0.5);
-      await renderSteps({ activity: [searching], random });
-      await screen.rerender(
-        <AssistantMessage
-          content=""
-          status="streaming"
-          onCopy={jest.fn()}
-          activity={[searched, reading]}
-          random={random}
-        />,
-      );
+    it.each([0, 0.6])(
+      'travaille aussi pendant la date et l’heure, montre ou sablier à la main (tirage %d)',
+      async (draw) => {
+        await renderSteps({ activity: [running('regarde l’heure', 'datetime')], draw });
 
-      expect(random).toHaveBeenCalledTimes(1);
+        expect(mascot('travaille')).toBeOnTheScreen();
+        const accessory = screen.getByTestId(/^murphy-accessory-/, { includeHiddenElements: true });
+        expect(ACCESSORIES.time.map((name) => `murphy-accessory-${name}`)).toContain(
+          accessory.props['testID'],
+        );
+        // La ligne d'état reste muette : l'outil est trop rapide.
+        expect(screen.queryByText(/heure/)).toBeNull();
+      },
+    );
+
+    it('deux recherches séparées par la date et l’heure n’ont pas le même accessoire', async () => {
+      const accessory = (): unknown =>
+        screen.getByTestId(/^murphy-accessory-/, { includeHiddenElements: true }).props['testID'];
+      await renderSteps({ activity: [running('cherche', 'web_search')], draw: 0 });
+      const first = accessory();
+
+      await renderSteps({
+        activity: [
+          done('a cherché', 'web_search'),
+          done('a regardé l’heure', 'datetime'),
+          running('cherche encore', 'web_search'),
+        ],
+        draw: 0,
+      });
+
+      expect(accessory()).not.toBe(first);
     });
 
     it('réfléchit entre deux outils sans texte, puis est content au premier texte', async () => {
@@ -1144,6 +1181,21 @@ describe('bulles d’outils (option B)', () => {
       expect(screen.getByText('Réponse interrompue.')).toBeOnTheScreen();
     });
 
+    it('ne redessine pas la rangée sous la réponse quand rien n’y change', async () => {
+      const props = {
+        content: 'Voici.',
+        status: 'complete',
+        activity: [searched],
+      } as const;
+      await render(<AssistantMessage {...props} onCopy={jest.fn()} />);
+      mockCitedSourcesRender.mockClear();
+
+      // Une autre fonction de copie redessine la réponse, pas sa rangée.
+      await screen.rerender(<AssistantMessage {...props} onCopy={jest.fn()} />);
+
+      expect(mockCitedSourcesRender).not.toHaveBeenCalled();
+    });
+
     it('un message sans outil n’a ni ligne d’état ni bouton', async () => {
       await renderSteps({ content: 'Voici.', status: 'complete', activity: undefined });
 
@@ -1191,13 +1243,13 @@ describe('bulles d’outils (option B)', () => {
     });
 
     it('une reprise annonce son propre échec, même à la place d’un ancien', async () => {
-      const failure = (): ActivityStep => ({ label: 'n’a pas pu chercher', state: 'failed' });
+      const failure: ActivityStep = { label: 'n’a pas pu chercher', state: 'failed' };
       await render(
         <AssistantMessage
           content="Ancien texte"
           status="retrying"
           onCopy={jest.fn()}
-          activity={[failure()]}
+          activity={[failure]}
         />,
       );
       expect(announce).not.toHaveBeenCalled();
@@ -1207,12 +1259,87 @@ describe('bulles d’outils (option B)', () => {
           content="Ancien texte"
           status="retrying"
           onCopy={jest.fn()}
-          activity={[failure()]}
+          activity={[{ ...failure, toolCallId: 'appel-1' }]}
         />,
       );
 
       expect(announce).toHaveBeenCalledTimes(1);
       expect(announce).toHaveBeenCalledWith('Murphy n’a pas pu chercher', { queue: true });
+    });
+
+    it('une réponse relue puis reprise ne redit pas son ancien échec', async () => {
+      // Relue du serveur, chaque bulle est un nouvel objet, sans identifiant d'appel.
+      const failure = (): ActivityStep => ({ label: 'n’a pas pu chercher', state: 'failed' });
+      const show = async (status: 'interrupted' | 'retrying', activity: ActivityStep[]) => {
+        await screen.rerender(
+          <AssistantMessage
+            content="Il faut"
+            status={status}
+            onCopy={jest.fn()}
+            activity={activity}
+          />,
+        );
+      };
+      await render(
+        <AssistantMessage
+          content="Il faut"
+          status="interrupted"
+          onCopy={jest.fn()}
+          activity={[failure()]}
+        />,
+      );
+      await show('interrupted', [failure()]);
+
+      await show('retrying', [failure()]);
+
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it('une reprise annonce son premier outil, même au numéro du dernier outil annoncé', async () => {
+      await renderSteps({ activity: [] });
+      const call = (label: string, toolCallId: string): ActivityStep => ({
+        ...running(label),
+        toolCallId,
+      });
+      await show([call('cherche', 'appel-1')]);
+      await screen.rerender(
+        <AssistantMessage
+          content=""
+          status="interrupted"
+          onCopy={jest.fn()}
+          activity={[{ label: 'cherche', state: 'cancelled', toolCallId: 'appel-1' }]}
+        />,
+      );
+      announce.mockClear();
+
+      await show([call('cherche encore', 'appel-2')]);
+
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith('Murphy cherche encore', { queue: true });
+    });
+
+    it('une cellule reprise par un autre message ne dit pas ce qu’elle montre déjà', async () => {
+      await render(
+        <AssistantMessage
+          messageKey="a1"
+          content=""
+          status="streaming"
+          onCopy={jest.fn()}
+          activity={[running('cherche')]}
+        />,
+      );
+
+      await screen.rerender(
+        <AssistantMessage
+          messageKey="a9"
+          content=""
+          status="streaming"
+          onCopy={jest.fn()}
+          activity={[{ label: 'n’a pas pu lire la page', state: 'failed' }, running('cherche')]}
+        />,
+      );
+
+      expect(announce).not.toHaveBeenCalled();
     });
 
     it('n’annonce rien à la relecture d’une réponse finie', async () => {

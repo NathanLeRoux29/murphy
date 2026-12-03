@@ -1,8 +1,22 @@
-import type { MurphyAccessory } from '../components/Murphy';
 import type { ActivityStep } from '../state/messages';
 
 /** What a tool does, for the accessory of the mascot. */
 export type ToolKind = 'search' | 'page' | 'weather' | 'time' | 'other';
+
+/** What the mascot holds while it works (`travaille`): it depends on the tool, and varies. */
+export type MurphyAccessory =
+  | 'magnifier'
+  | 'binoculars'
+  | 'book'
+  | 'newspaper'
+  | 'glasses'
+  | 'umbrella'
+  | 'cloud'
+  | 'sunglasses'
+  | 'watch'
+  | 'hourglass'
+  | 'wrench'
+  | 'gear';
 
 /** The tools of the server (`apps/server/src/tools/`), by name. */
 const KINDS: ReadonlyMap<string, ToolKind> = new Map([
@@ -35,6 +49,22 @@ export function currentStep(
   const index = steps.findIndex((step) => step.state === 'running' && !isQuietStep(step));
   const step = steps[index];
   return step === undefined ? undefined : { step, number: index + 1 };
+}
+
+/**
+ * The step the mascot works for: the oldest one running, quiet ones included (it holds a watch
+ * for the time, which the status line leaves out). `rank` counts the steps of its kind so far,
+ * itself included: two searches of a reply get two different accessories (`pickAccessory`).
+ */
+export function workingStep(
+  steps: readonly ActivityStep[],
+): { step: ActivityStep; kind: ToolKind; rank: number } | undefined {
+  const index = steps.findIndex((step) => step.state === 'running');
+  const step = steps[index];
+  if (step === undefined) return undefined;
+  const kind = toolKindOf(step);
+  const rank = steps.slice(0, index + 1).filter((other) => toolKindOf(other) === kind).length;
+  return { step, kind, rank };
 }
 
 /** The label with a capital, for the list where it does not follow « Murphy ». */
@@ -77,8 +107,9 @@ export const ACCESSORIES: Readonly<Record<ToolKind, readonly MurphyAccessory[]>>
 });
 
 /**
- * The accessory of the step `number` of a reply, for a draw in [0, 1[ made once per reply: two
- * steps of the same kind in a row get two different accessories.
+ * The accessory of the step of rank `number` among the steps of its kind in a reply
+ * (`workingStep`), for a draw in [0, 1[ made once per reply: two steps of the same kind get two
+ * different accessories, in turn.
  */
 export function pickAccessory(kind: ToolKind, draw: number, number: number): MurphyAccessory {
   const options = ACCESSORIES[kind];

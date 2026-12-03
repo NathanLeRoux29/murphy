@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
 
+import { CitedSources } from '../../src/components/CitedSources';
 import { StepList, StepsButton } from '../../src/components/ToolSteps';
 import type { ActivityStep } from '../../src/state/messages';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, fontSize, MIN_TOUCH } from '../../src/theme';
+import { source } from '../fakeServer';
 
 function step(state: ActivityStep['state'], label: string): ActivityStep {
   return { label, state };
@@ -61,6 +63,29 @@ describe('bouton « N étapes »', () => {
     expect(flatStyle(chevron).transform).toEqual([{ rotate: '180deg' }]);
   });
 
+  it.each([false, true])(
+    'a le même chevron que la pastille des sources (déplié : %s)',
+    async (expanded) => {
+      const chevron = (testID: string) => {
+        const element = screen.getByTestId(testID, { includeHiddenElements: true });
+        return { text: element.props['children'] as unknown, style: flatStyle(element) };
+      };
+      await render(<StepsButton steps={steps} expanded={expanded} onToggle={jest.fn()} />);
+      const ofSteps = chevron('steps-chevron');
+
+      await render(
+        <CitedSources
+          sources={[source(1, 'recettes.exemple.test')]}
+          expanded={expanded}
+          onToggle={jest.fn()}
+        />,
+      );
+
+      expect(ofSteps).toEqual(chevron('sources-chevron'));
+      expect(ofSteps.text).toBe('\u2304');
+    },
+  );
+
   it('a une zone tactile d’au moins 44 px, en texte discret', async () => {
     await render(<StepsButton steps={steps} expanded={false} onToggle={jest.fn()} />);
 
@@ -113,6 +138,15 @@ describe('liste « Ce que Murphy a fait »', () => {
     expect(failed).toBe(colors.danger);
     expect(done).toBe(colors.textSecondary);
     expect(cancelled).toBe(colors.textSecondary);
+  });
+
+  it('écrit le titre et les étapes à la taille des légendes', async () => {
+    await render(<StepList steps={steps} />);
+
+    expect(flatStyle(screen.getByText('Ce que Murphy a fait')).fontSize).toBe(fontSize.caption);
+    for (const label of screen.getAllByTestId('step-label')) {
+      expect(flatStyle(label).fontSize).toBe(fontSize.caption);
+    }
   });
 
   it('un libellé long tient sur 2 lignes au plus', async () => {

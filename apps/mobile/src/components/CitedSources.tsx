@@ -5,6 +5,7 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
+import { Chevron } from './Chevron';
 import { useReducedMotion } from './useReducedMotion';
 
 export interface CitedSourcesProps {
@@ -184,14 +185,7 @@ function SourcesPill({
         ))}
       </View>
       <Text style={styles.pillText}>{label}</Text>
-      <Text
-        testID="sources-chevron"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[styles.chevron, expanded && styles.chevronExpanded]}
-      >
-        {'\u2304'}
-      </Text>
+      <Chevron testID="sources-chevron" expanded={expanded} />
     </Pressable>
   );
 }
@@ -211,16 +205,17 @@ export const CitedSources = memo(function CitedSources({
 }: CitedSourcesProps) {
   // Read while the list is folded: the first highlight after a number unfolds it knows already.
   const reduceMotion = useReducedMotion();
-  if (sources.length === 0) {
-    return beside === undefined ? null : <View style={styles.container}>{beside}</View>;
-  }
+  if (sources.length === 0 && beside === undefined) return null;
   return (
     <View style={styles.container}>
+      {/* On a line, even alone: `beside` keeps its own width. */}
       <View testID="sources-row" style={styles.pillRow}>
-        <SourcesPill sources={sources} expanded={expanded} onToggle={onToggle} />
+        {sources.length > 0 && (
+          <SourcesPill sources={sources} expanded={expanded} onToggle={onToggle} />
+        )}
         {beside}
       </View>
-      {expanded && (
+      {expanded && sources.length > 0 && (
         <SourceList sources={sources} highlighted={highlighted} reduceMotion={reduceMotion} />
       )}
     </View>
@@ -257,8 +252,6 @@ const styles = StyleSheet.create({
   initialText: { color: sourceColors.letter, fontFamily: fontFamily.extraBold },
   pillInitialText: { fontSize: PILL_INITIAL_TEXT },
   pillText: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
-  chevron: { color: colors.textSecondary, fontSize: fontSize.caption },
-  chevronExpanded: { transform: [{ rotate: '180deg' }] },
   list: {
     marginTop: spacing[2],
     paddingTop: spacing[2],

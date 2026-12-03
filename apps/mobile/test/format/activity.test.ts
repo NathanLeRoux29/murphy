@@ -7,6 +7,7 @@ import {
   stepsAccessibilityLabel,
   stepsSummary,
   toolKindOf,
+  workingStep,
   type ToolKind,
 } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
@@ -29,7 +30,7 @@ describe('genre d’un outil', () => {
 });
 
 describe('outil discret', () => {
-  it('la date et l’heure ne s’affiche pas dans la ligne d’état : trop rapide', () => {
+  it('la date et l’heure ne s’affichent pas dans la ligne d’état : trop rapides', () => {
     expect(isQuietStep(step('running', 'regarde l’heure', 'datetime'))).toBe(true);
   });
 
@@ -57,6 +58,35 @@ describe('étape en cours', () => {
 
     expect(currentStep(steps)).toEqual({ step: search, number: 2 });
     expect(currentStep([step('running', 'regarde l’heure', 'datetime')])).toBeUndefined();
+  });
+});
+
+describe('étape de la mascotte', () => {
+  it('aucune quand rien ne tourne', () => {
+    expect(workingStep([])).toBeUndefined();
+    expect(workingStep([step('done'), step('failed')])).toBeUndefined();
+  });
+
+  it('la plus ancienne en cours, outil discret compris : Murphy travaille aussi pour l’heure', () => {
+    const time = step('running', 'regarde l’heure', 'datetime');
+
+    expect(workingStep([step('done'), time, step('running', 'cherche', 'web_search')])).toEqual({
+      step: time,
+      kind: 'time',
+      rank: 1,
+    });
+  });
+
+  it('son rang compte les étapes du même genre seulement', () => {
+    const second = step('running', 'cherche encore', 'web_search');
+    const steps = [
+      step('done', 'a cherché', 'web_search'),
+      step('done', 'a regardé l’heure', 'datetime'),
+      step('done', 'a lu', 'read_page'),
+      second,
+    ];
+
+    expect(workingStep(steps)).toEqual({ step: second, kind: 'search', rank: 2 });
   });
 });
 

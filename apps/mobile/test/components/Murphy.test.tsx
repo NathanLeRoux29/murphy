@@ -1,8 +1,8 @@
 import { act, render, screen } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated } from 'react-native';
 
-import { Murphy, type MurphyAccessory, type MurphyMood } from '../../src/components/Murphy';
-import { ACCESSORIES } from '../../src/format/activity';
+import { Murphy, type MurphyMood } from '../../src/components/Murphy';
+import { ACCESSORIES, type MurphyAccessory } from '../../src/format/activity';
 import { mascotColors } from '../../src/theme';
 
 const LABELS: Record<MurphyMood, string> = {
@@ -233,10 +233,38 @@ describe('mascotte au travail', () => {
     for (const accessory of ALL_ACCESSORIES) {
       await render(<Murphy mood="travaille" accessory={accessory} size={48} />);
       await settle();
-      trees.add(renderedTree());
+      // Le dessin seul : le nom de l'accessoire (testID) ne compte pas.
+      trees.add(renderedTree().replace(`murphy-accessory-${accessory}`, ''));
     }
 
     expect(trees.size).toBe(ALL_ACCESSORIES.length);
+  });
+
+  it.each(ALL_ACCESSORIES)(
+    'trace %s assez épais pour se lire à 24 px, comme le visage',
+    async (accessory) => {
+      await render(<Murphy mood="travaille" accessory={accessory} size={48} />);
+      await settle();
+
+      const widths = stroked(mascotColors.tool).map((node) => Number(node.props['strokeWidth']));
+      for (const width of widths) expect(width).toBeGreaterThanOrEqual(6.5);
+    },
+  );
+
+  it('baisse les yeux vers ce qu’il tient', async () => {
+    await render(<Murphy mood="content" size={48} />);
+    const eyeY = () =>
+      Math.min(
+        ...filled(mascotColors.face)
+          .filter((node) => node.type === 'RNSVGCircle')
+          .map((node) => Number(node.props['cy'])),
+      );
+    const happy = eyeY();
+
+    await render(<Murphy mood="travaille" size={48} />);
+    await settle();
+
+    expect(eyeY()).toBeGreaterThan(happy);
   });
 
   it('sans accessoire donné, tient une loupe', async () => {

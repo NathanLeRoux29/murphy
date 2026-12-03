@@ -1,5 +1,5 @@
 import type { Source } from '@murphy/shared';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   AccessibilityInfo,
   Pressable,
@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
-import { currentStep, pickAccessory, toolKindOf } from '../format/activity';
+import { currentStep, pickAccessory, workingStep } from '../format/activity';
 import type { ActivityStep, ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { CitedSources } from './CitedSources';
@@ -49,8 +49,16 @@ export interface AssistantMessageProps {
   stepsExpanded?: boolean | undefined;
   /** Called when « N étapes » is touched: shows or hides what Murphy did. */
   onToggleSteps?: (() => void) | undefined;
-  /** The random source of the accessory of the mascot, `Math.random` by default (tests). */
-  random?: (() => number) | undefined;
+  /**
+   * The draw in [0, 1[ that picks the accessory of the mascot (`pickAccessory`). Held by the
+   * list's cell (`useRecyclingState`): one per message, drawn again when the cell is recycled.
+   */
+  draw?: number | undefined;
+  /**
+   * The message the cell shows. When it changes (a recycled cell), what the new message shows is
+   * not announced, as if the cell had just mounted.
+   */
+  messageKey?: string | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -92,42 +100,61 @@ function announce(text: string): void {
 }
 
 /**
+ * A name for a step that holds when the reply is read again: its tool call, or else its place and
+ * its label (a step read from the server has no call). A retry's own steps have calls of their own.
+ */
+function stepKey(step: ActivityStep, index: number): string {
+  return step.toolCallId ?? `${String(index)}:${step.label}`;
+}
+
+/** What a cell has said, or shown without saying it, of the steps of its message. */
+interface Announced {
+  messageKey: string | undefined;
+  /** The step whose start was said last, `null` once no step runs or the reply stopped. */
+  started: string | null;
+  /** The failed steps said, or already shown. */
+  failures: Set<string>;
+}
+
+/**
  * While the reply is coming, says the start of each tool and each failure, once: the cell itself
- * says the tool at work only when a screen reader reaches it. What the cell shows when it mounts
- * (a cell recycled, a reply read again) is not said.
+ * says the tool at work only when a screen reader reaches it. What the cell shows when it mounts,
+ * or when it is recycled for another message, is not said; nor what a reply read again shows.
  */
 function useStepAnnouncements(
   steps: readonly ActivityStep[],
   live: boolean,
   current: ReturnType<typeof currentStep>,
+  messageKey: string | undefined,
 ): void {
-  /** The number of the step whose start was said last, `null` once no step runs. */
-  const started = useRef<number | null>(null);
-  /**
-   * The failed steps already said, or shown at the first effect. The store keeps the object of a
-   * step that did not change: a failure is said once, and a retry's own failures are new.
-   */
-  const failures = useRef<WeakSet<ActivityStep> | null>(null);
-  const number = current?.number;
+  const announced = useRef<Announced | null>(null);
+  const startedKey = current === undefined ? null : stepKey(current.step, current.number - 1);
   const label = current?.step.label;
   useEffect(() => {
-    const failed = steps.filter((step) => step.state === 'failed');
-    if (failures.current === null) {
-      failures.current = new WeakSet(failed);
-      started.current = number ?? null;
+    const failed = steps.flatMap((step, index) =>
+      step.state === 'failed' ? [{ key: stepKey(step, index), label: step.label }] : [],
+    );
+    const memory = announced.current;
+    if (memory === null || memory.messageKey !== messageKey) {
+      announced.current = {
+        messageKey,
+        started: startedKey,
+        failures: new Set(failed.map(({ key }) => key)),
+      };
       return;
     }
-    if (!live) return;
-    if (number !== undefined && label !== undefined && started.current !== number) {
+    if (live && startedKey !== null && label !== undefined && memory.started !== startedKey) {
       announce(`Murphy ${label}`);
     }
-    started.current = number ?? null;
-    for (const step of failed) {
-      if (failures.current.has(step)) continue;
-      failures.current.add(step);
-      announce(`Murphy ${step.label}`);
+    // Once the reply stops, the first tool of a retry is said, whatever its place.
+    memory.started = live ? startedKey : null;
+    for (const failure of failed) {
+      if (memory.failures.has(failure.key)) continue;
+      memory.failures.add(failure.key);
+      // A failure shown while the reply is not coming (read again) is only kept, not said.
+      if (live) announce(`Murphy ${failure.label}`);
     }
-  }, [steps, live, number, label]);
+  }, [steps, live, startedKey, label, messageKey]);
 }
 
 function ignore(): void {
@@ -166,14 +193,15 @@ export const AssistantMessage = memo(function AssistantMessage({
   activity = NO_STEPS,
   stepsExpanded = false,
   onToggleSteps = ignore,
-  random = Math.random,
+  draw = 0,
+  messageKey,
 }: AssistantMessageProps) {
-  // Drawn once per cell: the accessory of the mascot varies from a reply to the next, not at each
-  // render.
-  const [draw] = useState(random);
   const live = isLive(status);
+  // The step of the status line, and the step the mascot works for: the date and the time are
+  // too quick for the line, not for the mascot.
   const current = live ? currentStep(activity) : undefined;
-  useStepAnnouncements(activity, live, current);
+  const working = live ? workingStep(activity) : undefined;
+  useStepAnnouncements(activity, live, current, messageKey);
   const copy = useCallback(() => {
     if (content !== '') onCopy(content);
   }, [content, onCopy]);
@@ -202,23 +230,29 @@ export const AssistantMessage = memo(function AssistantMessage({
     colorScheme: 'dark',
   });
   const note = noteOf(content, status);
-  const mood = moodOf(content, status, current !== undefined);
+  const mood = moodOf(content, status, working !== undefined);
   const waiting = isWaiting(content, status);
   const accessory =
-    current === undefined
-      ? undefined
-      : pickAccessory(toolKindOf(current.step), draw, current.number);
-  // While there is no new text to read: the tool at work, or the mood while Murphy thinks. Once
-  // the text has come, the cell reads what it holds: the header, tool at work included, then the
-  // text, which a label would hide.
+    working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
+  // While there is no new text to read: the tool at work, or the mood of Murphy (he thinks, or
+  // works for a tool too quick to name). Once the text has come, the cell reads what it holds: the
+  // header, tool at work included, then the text, which a label would hide.
   const cellLabel = !waiting
     ? undefined
     : current !== undefined
       ? `Murphy ${current.step.label}`
-      : MURPHY_LABELS.reflechit;
+      : MURPHY_LABELS[mood];
   // « N étapes » once no tool runs any more and the text has come (or the reply ended).
-  const busy = live && activity.some((step) => step.state === 'running');
-  const showSteps = activity.length > 0 && !busy && !waiting;
+  const showSteps = activity.length > 0 && working === undefined && !waiting;
+  // The same element while nothing in it changes: the row of the sources (`memo`) is not drawn
+  // again at each piece of text.
+  const stepsButton = useMemo(
+    () =>
+      showSteps ? (
+        <StepsButton steps={activity} expanded={stepsExpanded} onToggle={onToggleSteps} />
+      ) : undefined,
+    [showSteps, activity, stepsExpanded, onToggleSteps],
+  );
 
   return (
     <>
@@ -267,11 +301,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         expanded={sourcesExpanded}
         highlighted={highlightedSource}
         onToggle={onToggleSources}
-        beside={
-          showSteps ? (
-            <StepsButton steps={activity} expanded={stepsExpanded} onToggle={onToggleSteps} />
-          ) : undefined
-        }
+        beside={stepsButton}
       />
       {showSteps && stepsExpanded && <StepList steps={activity} />}
       {onRetry !== undefined && (
