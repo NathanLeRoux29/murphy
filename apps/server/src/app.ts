@@ -36,8 +36,8 @@ export interface AppDeps {
   db: Db;
   llm: LlmClient;
   /**
-   * The tools the model may call in every reply. No default: the caller decides where the
-   * weather comes from (Open-Meteo in production, a fake in the tests).
+   * The tools the model may call in every reply. No default: the caller decides where web search
+   * runs (SearXNG in production, a fake in the tests).
    */
   tools: ToolRegistry;
   options?: Partial<AppOptions>;

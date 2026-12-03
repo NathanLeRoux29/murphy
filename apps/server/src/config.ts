@@ -24,11 +24,6 @@ export interface Config {
   readonly host: string;
   readonly dbPath: string;
   readonly logLevel: LogLevel;
-  /** Base URLs of the public weather service: the geocoding API, then the forecast API. */
-  readonly weather: {
-    readonly geocodingUrl: string;
-    readonly forecastUrl: string;
-  };
   /** Base URL of the self-hosted SearXNG instance; `null` turns web search off. */
   readonly searxngUrl: string | null;
 }
@@ -133,11 +128,6 @@ const schema = z.object({
       error: `doit valoir l'une de ces valeurs : ${LOG_LEVELS.join(', ')}`,
     })
     .default('info'),
-  // Open-Meteo: public, without key or account. The defaults are the transformed values.
-  WEATHER_GEOCODING_URL: baseUrl(trimTrailingSlashes).default(
-    'https://geocoding-api.open-meteo.com/v1',
-  ),
-  WEATHER_FORECAST_URL: baseUrl(trimTrailingSlashes).default('https://api.open-meteo.com/v1'),
   // SearXNG hosted on the PC: no default, web search stays off without it.
   SEARXNG_URL: baseUrl(trimTrailingSlashes).optional(),
 });
@@ -148,8 +138,6 @@ const OPTIONAL_VARIABLES = [
   'DB_PATH',
   'LLM_IDLE_TIMEOUT_MS',
   'LOG_LEVEL',
-  'WEATHER_GEOCODING_URL',
-  'WEATHER_FORECAST_URL',
   'SEARXNG_URL',
 ];
 
@@ -186,10 +174,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     host: values.HOST,
     dbPath: values.DB_PATH,
     logLevel: values.LOG_LEVEL,
-    weather: Object.freeze({
-      geocodingUrl: values.WEATHER_GEOCODING_URL,
-      forecastUrl: values.WEATHER_FORECAST_URL,
-    }),
     searxngUrl: values.SEARXNG_URL ?? null,
   });
 }

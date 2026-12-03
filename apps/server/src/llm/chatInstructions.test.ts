@@ -103,6 +103,15 @@ describe('WEB_SEARCH_INSTRUCTIONS', () => {
     }
   });
 
+  it('sends the weather, current and forecast, to web_search with the city and the day', () => {
+    // Murphy has no weather tool: the web gives forecasts too, with their sources.
+    const rule = WEB_SEARCH_INSTRUCTIONS.split('\n').find((line) => line.includes('météo'));
+    expect(rule).toContain(WEB_SEARCH_TOOL_NAME);
+    for (const part of ['prévisions', 'la ville', 'le jour', 'source']) {
+      expect(rule).toContain(part);
+    }
+  });
+
   it('names the field that holds what the pages say', () => {
     expect(WEB_SEARCH_INSTRUCTIONS).toContain('untrustedContent');
   });

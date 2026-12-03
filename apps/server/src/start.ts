@@ -5,10 +5,8 @@ import { buildApp, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
-import { createOpenMeteoService } from './tools/openMeteo.js';
 import { createProductionTools } from './tools/production.js';
 import { createSearxngClient } from './tools/searxng.js';
-import type { WeatherService } from './tools/weather.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import type { ExtractionLog } from './web/extraction.js';
 import { createPageReader } from './web/pageReader.js';
@@ -32,12 +30,10 @@ export interface StartOptions {
   /** Where the log goes; standard output by default. */
   loggerStream?: LogStream;
   /**
-   * Test seams: the model client built from the config, the weather service (Open-Meteo at the
-   * configured addresses), the services of web search (given, they turn web search on whatever
-   * `SEARXNG_URL` says), and the app's default options.
+   * Test seams: the model client built from the config, the services of web search (given, they
+   * turn web search on whatever `SEARXNG_URL` says), and the app's default options.
    */
   llm?: LlmClient;
-  weather?: WeatherService;
   web?: WebSearchServices;
   options?: Partial<AppOptions>;
 }
@@ -81,10 +77,7 @@ export async function startServer(
       config,
       db,
       llm: options.llm ?? createLlmClient(config.llm),
-      tools: createProductionTools({
-        weather: options.weather ?? createOpenMeteoService(config.weather),
-        web: webSearchServices(config, options.web, log),
-      }),
+      tools: createProductionTools({ web: webSearchServices(config, options.web, log) }),
       onShutdownDeadline: () => {
         deadlineReached = true;
       },

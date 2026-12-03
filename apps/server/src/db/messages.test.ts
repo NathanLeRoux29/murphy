@@ -158,11 +158,11 @@ describe('MessageStore (in memory)', () => {
   });
 
   describe('tool activity', () => {
-    const RUNNING = [{ label: 'regarde la météo à Villefictive', state: 'running' }] as const;
+    const RUNNING = [{ label: 'cherche « crêpes » sur internet', state: 'running' }] as const;
     const DONE = [
-      { label: 'a regardé la météo à Villefictive', state: 'done' },
+      { label: 'a cherché « crêpes » sur internet', state: 'done' },
       { label: "regarde la date et l'heure", state: 'cancelled' },
-      { label: "n'a pas pu lever le nez vers le ciel de Villebidon", state: 'failed' },
+      { label: "n'a pas pu feuilleter le web pour « galettes »", state: 'failed' },
     ] as const;
 
     function reply() {

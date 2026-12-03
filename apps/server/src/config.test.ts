@@ -16,11 +16,8 @@ const optional = [
   'DB_PATH',
   'LLM_IDLE_TIMEOUT_MS',
   'LOG_LEVEL',
-  'WEATHER_GEOCODING_URL',
-  'WEATHER_FORECAST_URL',
   'SEARXNG_URL',
 ] as const;
-const weatherUrls = ['WEATHER_GEOCODING_URL', 'WEATHER_FORECAST_URL'] as const;
 
 function errorOf(env: NodeJS.ProcessEnv): ConfigError {
   try {
@@ -66,12 +63,16 @@ describe('loadConfig', () => {
       host: '0.0.0.0',
       dbPath: './data/murphy.sqlite',
       logLevel: 'info',
-      weather: {
-        geocodingUrl: 'https://geocoding-api.open-meteo.com/v1',
-        forecastUrl: 'https://api.open-meteo.com/v1',
-      },
       searxngUrl: null,
     });
+  });
+
+  it('no longer reads the variables of the removed weather tool', () => {
+    // Murphy finds the weather on the web: an old .env keeping them still starts.
+    const env = { ...validEnv, WEATHER_GEOCODING_URL: 'pas une url', WEATHER_FORECAST_URL: '' };
+    expect(loadConfig(env)).toEqual(loadConfig(validEnv));
+    expect(CONFIG_VARIABLES).not.toContain('WEATHER_GEOCODING_URL');
+    expect(CONFIG_VARIABLES).not.toContain('WEATHER_FORECAST_URL');
   });
 
   it('loads explicit optional values', () => {
@@ -82,8 +83,6 @@ describe('loadConfig', () => {
       DB_PATH: './tmp/test.sqlite',
       LLM_IDLE_TIMEOUT_MS: '250',
       LOG_LEVEL: 'silent',
-      WEATHER_GEOCODING_URL: 'http://127.0.0.1:8080/geo',
-      WEATHER_FORECAST_URL: 'http://127.0.0.1:8081',
       SEARXNG_URL: 'http://127.0.0.1:8899',
     });
     expect(config).toMatchObject({
@@ -92,7 +91,6 @@ describe('loadConfig', () => {
       dbPath: './tmp/test.sqlite',
       llm: { idleTimeoutMs: 250 },
       logLevel: 'silent',
-      weather: { geocodingUrl: 'http://127.0.0.1:8080/geo', forecastUrl: 'http://127.0.0.1:8081' },
       searxngUrl: 'http://127.0.0.1:8899',
     });
   });
@@ -130,8 +128,6 @@ describe('loadConfig', () => {
       DB_PATH: 'ok',
       LLM_IDLE_TIMEOUT_MS: 'valeur-delai-secret',
       LOG_LEVEL: 'valeur-niveau-secret',
-      WEATHER_GEOCODING_URL: 'valeur-geocodage-secret',
-      WEATHER_FORECAST_URL: 'https://exemple.test/?secret=1',
       SEARXNG_URL: 'valeur-recherche-secret',
     });
     expect(message).not.toMatch(/secret/);
@@ -180,32 +176,6 @@ describe('loadConfig', () => {
       });
       expect(message).toContain('LLM_BASE_URL');
       expect(message).not.toMatch(/motdepasse|secret|utilisateur/);
-    });
-  });
-
-  describe.each(weatherUrls)('%s', (name) => {
-    const key = name === 'WEATHER_GEOCODING_URL' ? 'geocodingUrl' : 'forecastUrl';
-
-    it.each([
-      ['https://exemple.test/meteo/v1/', 'https://exemple.test/meteo/v1'],
-      ['  HTTPS://Exemple.TEST  ', 'https://exemple.test'],
-      ['http://127.0.0.1:1234', 'http://127.0.0.1:1234'],
-      // Only the LLM URL loses this suffix: a weather URL is kept as written.
-      ['https://exemple.test/chat/completions', 'https://exemple.test/chat/completions'],
-    ])('normalises %j to %j', (input, expected) => {
-      expect(loadConfig({ ...validEnv, [name]: input }).weather[key]).toBe(expected);
-    });
-
-    it.each([
-      ['pas une url', 'doit être une URL http ou https'],
-      ['ftp://exemple.test', 'doit être une URL http ou https'],
-      ['https:///meteo', "doit avoir un nom d'hôte"],
-      ['https://user@exemple.test', "ne doit pas contenir d'identifiants"],
-      ['https://exemple.test/v1?cle=1', 'ne doit pas contenir de paramètres'],
-    ])('rejects %j', (input, reason) => {
-      expect(messageOf({ ...validEnv, [name]: input })).toBe(
-        `Configuration invalide : ${name} (${reason})`,
-      );
     });
   });
 
@@ -326,7 +296,6 @@ describe('loadConfig', () => {
     const config = loadConfig(validEnv);
     expect(Object.isFrozen(config)).toBe(true);
     expect(Object.isFrozen(config.llm)).toBe(true);
-    expect(Object.isFrozen(config.weather)).toBe(true);
   });
 
   it('keeps .env.example in sync with the variables loadConfig knows', () => {

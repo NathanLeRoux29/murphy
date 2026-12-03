@@ -7,13 +7,11 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakePageReader } from '../test/fakePageReader.js';
 import { fakeSearxng } from '../test/fakeSearxng.js';
-import { fakeWeather } from '../test/fakeWeather.js';
 import { readSse, sseEvents, TEST_TOKEN } from '../test/helpers.js';
 import type { AppOptions } from './app.js';
 import { ConfigError } from './config.js';
 import { MigrationsError } from './db/client.js';
 import type { LlmClient } from './llm/client.js';
-import type { WeatherService } from './tools/weather.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import { ActiveReplies } from './stream/reply.js';
 import { runServer, startServer, startupFailureMessage, type RunningServer } from './start.js';
@@ -49,9 +47,6 @@ describe('startServer', () => {
       LLM_BASE_URL: 'http://127.0.0.1:9/v1',
       LLM_API_KEY: 'test-api-key',
       LLM_MODEL: 'test-model',
-      // A closed port, like the model's: no test can reach Open-Meteo, even by mistake.
-      WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
-      WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
       ACCESS_TOKEN: TEST_TOKEN,
       HOST: '127.0.0.1',
       PORT: '0',
@@ -66,7 +61,6 @@ describe('startServer', () => {
     seams: {
       llm?: LlmClient;
       options?: Partial<AppOptions>;
-      weather?: WeatherService;
       web?: WebSearchServices;
     } = {},
   ) {
@@ -197,51 +191,13 @@ describe('startServer', () => {
       };
     }
 
-    it('offers the model exactly the date and time tool and the weather tool', async () => {
+    it('offers the model the date and time tool, and no weather tool', async () => {
       const { llm, inputs } = recordingLlm();
-      const weather = fakeWeather();
-      await chat(await start({}, { llm, weather: weather.service }));
+      await chat(await start({}, { llm }));
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
-        'weather',
       ]);
-      const { tool, context } = toolOf(inputs[0], 'weather');
-      await tool.execute({ city: 'Villefictive' }, context);
-      expect(weather.cities).toEqual(['Villefictive']);
-    });
-
-    it('asks the weather of the configured addresses by default', async () => {
-      const paths: string[] = [];
-      const local: Server = createServer((req, res) => {
-        paths.push(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
-        // An unknown city: the forecast is never asked.
-        res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-      });
-      await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
-      onTestFinished(
-        () =>
-          new Promise<void>((resolve) => {
-            local.close(() => {
-              resolve();
-            });
-          }),
-      );
-      const base = `http://127.0.0.1:${String((local.address() as AddressInfo).port)}`;
-      const { llm, inputs } = recordingLlm();
-      await chat(
-        await start(
-          { WEATHER_GEOCODING_URL: `${base}/geo`, WEATHER_FORECAST_URL: `${base}/meteo` },
-          { llm },
-        ),
-      );
-
-      const { tool, context } = toolOf(inputs[0], 'weather');
-      expect(await tool.execute({ city: 'Villefictive' }, context)).toEqual({
-        ok: false,
-        error: 'City not found.',
-      });
-      expect(paths).toEqual(['/geo/search']);
     });
 
     /** A local HTTP server answering every request with `body`; the paths it was asked. */
@@ -271,7 +227,6 @@ describe('startServer', () => {
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
-        'weather',
         'web_search',
         'read_page',
       ]);
@@ -294,7 +249,6 @@ describe('startServer', () => {
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
-        'weather',
       ]);
       expect(createPageReader).not.toHaveBeenCalled();
     });
@@ -576,8 +530,6 @@ describe('runServer', () => {
               LLM_BASE_URL: 'http://127.0.0.1:9/v1',
               LLM_API_KEY: 'test-api-key',
               LLM_MODEL: 'test-model',
-              WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
-              WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
               ACCESS_TOKEN: TEST_TOKEN,
               HOST: '127.0.0.1',
               PORT: '0',

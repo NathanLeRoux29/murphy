@@ -13,7 +13,6 @@ import {
 } from './e2eServer.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
-import { FAKE_WEATHER_REPORT } from './fakeWeather.js';
 import { readSse } from './helpers.js';
 
 const silent = { write: () => undefined };
@@ -152,17 +151,25 @@ describe('startE2eServer', () => {
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
   });
 
-  it('answers the weather from a fake service, never from Open-Meteo', async () => {
+  it('searches the weather on the fake SearXNG, never on the web', async () => {
     const { fake, url } = await startWithFake();
     fake.enqueueStream({
       kind: 'toolCalls',
-      calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }],
+      calls: [{ name: 'web_search', arguments: '{"query":"météo Villefictive samedi"}' }],
     });
 
-    const { text } = await sendInNewConversation(url, 'Quel temps fait-il ?');
+    const { text } = await sendInNewConversation(url, 'Quel temps fera-t-il samedi ?');
 
-    expect(text).toBe(E2E_REPLY);
-    expect(toolResult(fake)).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
+    // After a search, the fake model always cites its first result.
+    expect(text).toBe(E2E_SEARCH_REPLY);
+    const result = JSON.parse(String(toolResult(fake))) as {
+      ok: boolean;
+      value: { sources: { url: string }[] };
+    };
+    expect(result.ok).toBe(true);
+    expect(result.value.sources.map((entry) => entry.url)).toEqual(
+      FAKE_SEARCH_RESULTS.map((entry) => entry.url),
+    );
   });
 
   it('offers the model the web search and the page reading tools', async () => {
@@ -175,7 +182,6 @@ describe('startE2eServer', () => {
     };
     expect(first.tools.map((tool) => tool.function.name)).toEqual([
       'datetime',
-      'weather',
       'web_search',
       'read_page',
     ]);
