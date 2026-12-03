@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { ZodError } from 'zod';
 import {
   MAX_MEMORY_FACT_LENGTH,
@@ -11,6 +11,7 @@ import {
   memoryOriginSchema,
   messageMemorySchema,
   undoMemoryEventResponseSchema,
+  type MemoryEvent,
 } from './memory';
 
 const FACT_ID = '00000000-0000-4000-8000-000000000001';
@@ -18,14 +19,48 @@ const CONVERSATION_ID = '00000000-0000-4000-8000-000000000002';
 const EVENT_ID = '00000000-0000-4000-8000-000000000003';
 const DATE = '2026-12-03T10:00:00.000Z';
 
+/** A fact learned in a conversation. */
+const fact = {
+  id: FACT_ID,
+  text: 'Habite à Annecy',
+  origin: 'said',
+  createdAt: DATE,
+  updatedAt: DATE,
+  conversationId: CONVERSATION_ID,
+  conversationTitle: 'Week-end au lac',
+};
+
+/** Murphy saved a fact. */
+const saved = {
+  id: EVENT_ID,
+  kind: 'saved',
+  factId: FACT_ID,
+  text: 'Habite à Annecy',
+  undone: false,
+};
+
 const HIDDEN: [string, string][] = [
   ['a line feed', '\n'],
   ['a carriage return', '\r'],
   ['a tab', '\t'],
+  ['a line separator', '\u2028'],
+  ['a paragraph separator', '\u2029'],
   ['a null character', '\u0000'],
   ['a bidi override', '\u202E'],
   ['a bidi isolate', '\u2066'],
   ['a zero-width space', '\u200B'],
+  ['a soft hyphen', '\u00AD'],
+  ['a combining grapheme joiner', '\u034F'],
+  ['a variation selector but VS16', '\uFE00'],
+  ['the text variation selector VS15', '\uFE0E'],
+  ['a supplementary variation selector', '\u{E0100}'],
+  ['a tag character', '\u{E0041}'],
+  ['a Hangul choseong filler', '\u115F'],
+  ['a Hangul jungseong filler', '\u1160'],
+  ['a Hangul filler', '\u3164'],
+  ['a half-width Hangul filler', '\uFFA0'],
+  ['a blank Braille pattern', '\u2800'],
+  ['a Mongolian free variation selector', '\u180B'],
   ['a private-use character', '\uE000'],
   ['an unassigned code point', '\u0378'],
   ['a lone surrogate', '\uD800'],
@@ -56,6 +91,11 @@ describe('memoryFactTextSchema', () => {
     const text = 'Aime la famille \u{1F468}\u200D\u{1F469}\u200D\u{1F467} et می\u200C';
     expect(memoryFactTextSchema.parse(text)).toBe(text);
   });
+
+  it('keeps the emoji variation selector VS16 that colours a heart or a sign', () => {
+    const text = 'Aime le rouge ❤\uFE0F et le ski ⛷\uFE0F';
+    expect(memoryFactTextSchema.parse(text)).toBe(text);
+  });
 });
 
 describe('memoryOriginSchema', () => {
@@ -69,15 +109,9 @@ describe('memoryOriginSchema', () => {
 });
 
 describe('memoryFactSchema', () => {
-  const fact = {
-    id: FACT_ID,
-    text: 'Habite à Annecy',
-    origin: 'said',
-    createdAt: DATE,
-    updatedAt: DATE,
-    conversationId: CONVERSATION_ID,
-    conversationTitle: 'Week-end au lac',
-  };
+  it('pins MAX_MEMORY_FACTS', () => {
+    expect(MAX_MEMORY_FACTS).toBe(100);
+  });
 
   it('accepts a fact learned in a conversation', () => {
     expect(memoryFactSchema.parse(fact)).toEqual(fact);
@@ -108,14 +142,6 @@ describe('memoryFactSchema', () => {
 });
 
 describe('memoryEventSchema', () => {
-  const saved = {
-    id: EVENT_ID,
-    kind: 'saved',
-    factId: FACT_ID,
-    text: 'Habite à Annecy',
-    undone: false,
-  };
-
   it('accepts a saved, an updated and a forgotten fact', () => {
     const updated = {
       ...saved,
@@ -153,6 +179,13 @@ describe('memoryEventSchema', () => {
     expect(plain).not.toHaveProperty('replacedBy');
   });
 
+  it('types the reason and the replacing fact of a forgotten fact', () => {
+    type Forgotten = Extract<MemoryEvent, { kind: 'forgotten' }>;
+    expectTypeOf<Forgotten['reason']>().toEqualTypeOf<'make_room' | undefined>();
+    expectTypeOf<Forgotten['replacedBy']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Extract<MemoryEvent, { kind: 'updated' }>['previous']>().toEqualTypeOf<string>();
+  });
+
   it('reads a reason this version does not know as none, the event kept', () => {
     const event = memoryEventSchema.parse({
       ...saved,
@@ -185,13 +218,6 @@ describe('memoryEventSchema', () => {
 });
 
 describe('messageMemorySchema', () => {
-  const saved = {
-    id: EVENT_ID,
-    kind: 'saved',
-    factId: FACT_ID,
-    text: 'Habite à Annecy',
-    undone: false,
-  };
   const forgotten = { ...saved, kind: 'forgotten', text: 'Aime le far breton' };
 
   it('keeps the events of a reply, in order', () => {
@@ -220,26 +246,18 @@ describe('messageMemorySchema', () => {
 });
 
 describe('memory routes', () => {
-  const fact = {
-    id: FACT_ID,
-    text: 'Habite à Annecy',
-    origin: 'inferred',
-    createdAt: DATE,
-    updatedAt: DATE,
-    conversationId: null,
-    conversationTitle: null,
-  };
-
-  it('caps the card at MAX_MEMORY_FACTS facts', () => {
-    expect(MAX_MEMORY_FACTS).toBe(100);
+  it('lists the facts of GET /memory', () => {
+    const manual = { ...fact, origin: 'manual', conversationId: null, conversationTitle: null };
+    expect(memoryListResponseSchema.parse({ facts: [fact, manual] })).toEqual({
+      facts: [fact, manual],
+    });
+    expect(memoryListResponseSchema.parse({ facts: [] })).toEqual({ facts: [] });
   });
 
-  it('lists the facts of GET /memory', () => {
-    expect(memoryListResponseSchema.parse({ facts: [fact] })).toEqual({ facts: [fact] });
-    expect(memoryListResponseSchema.parse({ facts: [] })).toEqual({ facts: [] });
-    expect(() => memoryListResponseSchema.parse({ facts: [{ ...fact, origin: 'x' }] })).toThrow(
-      ZodError,
-    );
+  it('leaves out a fact it cannot read, of an unknown origin or damaged, the others kept', () => {
+    const facts = [{ ...fact, origin: 'guessed' }, fact, { ...fact, text: '' }, 42, null];
+    expect(memoryListResponseSchema.parse({ facts })).toEqual({ facts: [fact] });
+    expect(() => memoryListResponseSchema.parse({ facts: 'abîmé' })).toThrow(ZodError);
   });
 
   it('takes the text of a fact to add (POST) or correct (PATCH), with the rules of a fact', () => {
@@ -252,13 +270,15 @@ describe('memory routes', () => {
   });
 
   it('answers an undo with the events it changed, read like those of a reply', () => {
-    const forgotten = { id: EVENT_ID, kind: 'forgotten', factId: FACT_ID, text: 'a', undone: true };
-    const saved = { ...forgotten, id: CONVERSATION_ID, kind: 'saved', text: 'b' };
-    expect(undoMemoryEventResponseSchema.parse({ events: [forgotten, saved] })).toEqual({
-      events: [forgotten, saved],
+    const forgotten = { ...saved, kind: 'forgotten', undone: true };
+    const savedInstead = { ...saved, id: CONVERSATION_ID, text: 'Habite à Lyon', undone: true };
+    expect(undoMemoryEventResponseSchema.parse({ events: [forgotten, savedInstead] })).toEqual({
+      events: [forgotten, savedInstead],
     });
     expect(
-      undoMemoryEventResponseSchema.parse({ events: [{ ...saved, kind: 'merged' }, forgotten] }),
+      undoMemoryEventResponseSchema.parse({
+        events: [{ ...savedInstead, kind: 'merged' }, forgotten],
+      }),
     ).toEqual({ events: [forgotten] });
     expect(() => undoMemoryEventResponseSchema.parse({ events: 'abîmé' })).toThrow(ZodError);
   });

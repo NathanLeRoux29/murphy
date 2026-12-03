@@ -47,19 +47,35 @@ const memoryEventFields = {
   undone: z.boolean(),
 };
 
+const savedEventSchema = z.object({ kind: z.literal('saved'), ...memoryEventFields });
+
+const updatedEventSchema = z.object({
+  kind: z.literal('updated'),
+  ...memoryEventFields,
+  /** The fact before the update. */
+  previous: memoryFactTextSchema,
+});
+
+const forgottenEventSchema = z.object({
+  kind: z.literal('forgotten'),
+  ...memoryEventFields,
+  /** `make_room`: forgotten to make room for a new fact, the card being full. */
+  reason: z.unknown().optional(),
+  /** The fact saved in its place. */
+  replacedBy: z.uuid().optional(),
+});
+
 const memoryEventKindsSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('saved'), ...memoryEventFields }),
-  /** `previous`: the fact before the update. */
-  z.object({ kind: z.literal('updated'), ...memoryEventFields, previous: memoryFactTextSchema }),
-  z.object({
-    kind: z.literal('forgotten'),
-    ...memoryEventFields,
-    /** `make_room`: forgotten to make room for a new fact, the card being full. */
-    reason: z.unknown().optional(),
-    /** The fact saved in its place. */
-    replacedBy: z.uuid().optional(),
-  }),
+  savedEventSchema,
+  updatedEventSchema,
+  forgottenEventSchema,
 ]);
+
+/** What Murphy did to the memory card during a reply (`memoryEventSchema`). */
+export type MemoryEvent =
+  | z.infer<typeof savedEventSchema>
+  | z.infer<typeof updatedEventSchema>
+  | (Omit<z.infer<typeof forgottenEventSchema>, 'reason'> & { reason?: 'make_room' });
 
 const KNOWN_MEMORY_EVENT_KINDS: ReadonlySet<unknown> = new Set(
   memoryEventKindsSchema.options.map((option) => option.shape.kind.value),
@@ -74,22 +90,27 @@ export function isKnownMemoryEventKind(kind: unknown): boolean {
  * What Murphy did to the memory card during a reply: saved, updated or forgot a fact. A reason
  * to forget that this version does not know reads as none, the event kept.
  */
-export const memoryEventSchema = memoryEventKindsSchema.transform((event) => {
+export const memoryEventSchema = memoryEventKindsSchema.transform((event): MemoryEvent => {
   if (event.kind !== 'forgotten') return event;
   const { reason, ...forgotten } = event;
   return reason === 'make_room' ? { ...forgotten, reason } : forgotten;
 });
 
+/** Reads each item alone with `schema`: one it cannot read is left out, the others kept. */
+function readEach<T>(schema: z.ZodType<T>) {
+  return z.array(z.unknown()).transform((items) =>
+    items.flatMap((item) => {
+      const parsed = schema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  );
+}
+
 /**
  * Memory events read one by one: an event of a kind this version does not know, or a damaged
  * one, is left out, the others kept in order.
  */
-const memoryEventListSchema = z.array(z.unknown()).transform((events) =>
-  events.flatMap((event) => {
-    const parsed = memoryEventSchema.safeParse(event);
-    return parsed.success ? [parsed.data] : [];
-  }),
-);
+const memoryEventListSchema = readEach(memoryEventSchema);
 
 /**
  * The memory events of a reply, in order (`memoryEventListSchema`); anything but a list reads as
@@ -106,8 +127,11 @@ export const messageMemorySchema = memoryEventListSchema.optional().catch(undefi
  * - `POST /memory/events/:id/undo`: no body, `undoMemoryEventResponseSchema`.
  */
 
-/** The memory card. */
-export const memoryListResponseSchema = z.object({ facts: z.array(memoryFactSchema) });
+/**
+ * The memory card, its facts read one by one: a fact it cannot read, damaged or of an origin this
+ * version does not know, is left out rather than guessed, the others kept.
+ */
+export const memoryListResponseSchema = z.object({ facts: readEach(memoryFactSchema) });
 
 /** The text of a fact added by hand (`POST /memory`) or corrected (`PATCH /memory/:id`). */
 export const memoryFactRequestSchema = z.object({ text: memoryFactTextSchema });
@@ -121,7 +145,6 @@ export const undoMemoryEventResponseSchema = z.object({ events: memoryEventListS
 
 export type MemoryOrigin = z.infer<typeof memoryOriginSchema>;
 export type MemoryFact = z.infer<typeof memoryFactSchema>;
-export type MemoryEvent = z.infer<typeof memoryEventSchema>;
 export type MemoryEventKind = MemoryEvent['kind'];
 export type MemoryListResponse = z.infer<typeof memoryListResponseSchema>;
 export type MemoryFactRequest = z.infer<typeof memoryFactRequestSchema>;

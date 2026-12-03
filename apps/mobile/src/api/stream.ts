@@ -1,8 +1,7 @@
 import {
   decodeStreamEvent,
-  isWebSource,
   splitSseBlocks,
-  type Source,
+  type ReplySource,
   type StreamErrorCode,
   type StreamEvent,
   type ToolResultState,
@@ -51,7 +50,7 @@ export interface StreamHandlers {
    * Every source of the reply so far, numbered as the model cites them, whenever the list grows.
    * Optional until the chat screen shows them (#141): without it, the event is dropped.
    */
-  onSources?(sources: Source[]): void;
+  onSources?(sources: ReplySource[]): void;
   onFailure(failure: ApiFailure): void;
   onEnd(reason: StreamEndReason): void;
 }
@@ -261,8 +260,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
         handlers.onActionDecided?.({ actionId: event.actionId, approved: event.approved });
         break;
       case 'sources':
-        // An earlier conversation among the sources waits until the app can show it.
-        handlers.onSources?.(event.sources.filter(isWebSource));
+        handlers.onSources?.(event.sources);
         break;
       case 'memory':
         // Not shown yet: the line under the reply comes with its own handler.

@@ -173,6 +173,13 @@ describe('message sources', () => {
     expect(() => messageSchema.parse({ ...message, sources: null })).toThrow(ZodError);
   });
 
+  it('leaves out a source of a kind this version does not know, never rejecting the conversation', () => {
+    const list = {
+      messages: [{ ...message, sources: [...sources, { kind: 'video', number: 2 }] }],
+    };
+    expect(messageListResponseSchema.parse(list).messages[0]?.sources).toEqual(sources);
+  });
+
   it('accepts an earlier conversation among the sources', () => {
     const cited = [
       ...sources,

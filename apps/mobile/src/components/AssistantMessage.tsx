@@ -1,4 +1,4 @@
-import type { Source } from '@murphy/shared';
+import { isWebSource, type ReplySource, type Source } from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   AccessibilityInfo,
@@ -23,8 +23,11 @@ export interface AssistantMessageProps {
   /** The text, its citations numbered as `sources` numbers them. */
   content: string;
   status: ChatMessageStatus;
-  /** The sources the text cites, numbered 1, 2, 3…: the pill under the reply shows them. */
-  sources?: readonly Source[] | undefined;
+  /**
+   * The sources the text cites, numbered 1, 2, 3…: the pill under the reply shows the web pages
+   * among them. An earlier conversation is not shown yet: its number stays text.
+   */
+  sources?: readonly ReplySource[] | undefined;
   /**
    * Whether the list of the sources shows. Held by the list's cell (`useRecyclingState`), so that
    * a recycled cell does not keep the list of another message open.
@@ -91,7 +94,7 @@ function moodOf(content: string, status: ChatMessageStatus, working: boolean): M
   return isWaiting(content, status) ? 'reflechit' : 'content';
 }
 
-const NO_SOURCES: readonly Source[] = [];
+const NO_SOURCES: readonly ReplySource[] = [];
 const NO_STEPS: readonly ActivityStep[] = [];
 
 /** Said politely, after what is being said: an announcement never cuts another one. */
@@ -183,7 +186,7 @@ function actionSource(actionName: string): number | undefined {
 export const AssistantMessage = memo(function AssistantMessage({
   content,
   status,
-  sources = NO_SOURCES,
+  sources: citedSources = NO_SOURCES,
   sourcesExpanded = false,
   onToggleSources = ignore,
   highlightedSource,
@@ -197,6 +200,11 @@ export const AssistantMessage = memo(function AssistantMessage({
   messageKey,
 }: AssistantMessageProps) {
   const live = isLive(status);
+  // The same list while the cited sources do not change: the pill does not render again.
+  const sources: readonly Source[] = useMemo(
+    () => citedSources.filter(isWebSource),
+    [citedSources],
+  );
   // The step of the status line, and the step the mascot works for: the date and the time are
   // too quick for the line, not for the mascot.
   const current = live ? currentStep(activity) : undefined;

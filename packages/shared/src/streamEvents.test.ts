@@ -12,16 +12,50 @@ import {
   sourceListSchema,
   sourceSchema,
   splitSseBlocks,
+  type ConversationSource,
   type StreamEvent,
 } from './streamEvents';
 
-describe('sourceSchema', () => {
-  const source = {
-    number: 1,
-    url: 'https://exemple.test/a',
-    title: 'Page A',
+/** Web page n of a reply, saved before sources had a kind. */
+function page(number: number) {
+  return {
+    number,
+    url: `https://exemple.test/${String(number)}`,
+    title: `Page ${String(number)}`,
     site: 'exemple.test',
   };
+}
+
+/** A message of an earlier conversation, cited as source 1. */
+const conversation = {
+  kind: 'conversation',
+  number: 1,
+  conversationId: '00000000-0000-4000-8000-0000000000c1',
+  messageId: '00000000-0000-4000-8000-0000000000a1',
+  title: 'Recette du far breton',
+  date: '2026-11-12T18:30:00.000Z',
+} satisfies ConversationSource;
+
+/** What a reader cannot see: refused in the title of any source and in the site of a page. */
+const HIDDEN: [string, string][] = [
+  ['a null character', '\u0000'],
+  ['a control character', '\u0007'],
+  ['a line separator', '\u2028'],
+  ['a paragraph separator', '\u2029'],
+  ['a bidi override', '\u202E'],
+  ['a zero-width space', '\u200B'],
+  ['a combining grapheme joiner', '\u034F'],
+  ['a variation selector but VS16', '\uFE00'],
+  ['a supplementary variation selector', '\u{E0100}'],
+  ['a Hangul filler', '\u3164'],
+  ['a blank Braille pattern', '\u2800'],
+  ['a private-use character', '\uE000'],
+  ['an unassigned code point', '\u0378'],
+  ['a lone surrogate', '\uD800'],
+];
+
+describe('sourceSchema', () => {
+  const source = page(1);
 
   it('accepts a numbered http or https page, its site in Unicode', () => {
     expect(sourceSchema.parse(source)).toEqual(source);
@@ -68,15 +102,7 @@ describe('sourceSchema', () => {
     expect(sourceSchema.parse(at)).toEqual(at);
   });
 
-  it.each([
-    ['a null character', '\u0000'],
-    ['a control character', '\u0007'],
-    ['a bidi override', '\u202E'],
-    ['a zero-width space', '\u200B'],
-    ['a private-use character', '\uE000'],
-    ['an unassigned code point', '\u0378'],
-    ['a lone surrogate', '\uD800'],
-  ])('refuses %s in the title or the site', (_name, hidden) => {
+  it.each(HIDDEN)('refuses %s in the title or the site', (_name, hidden) => {
     expect(() => sourceSchema.parse({ ...source, title: `Page${hidden}A` })).toThrow(ZodError);
     expect(() => sourceSchema.parse({ ...source, site: `exemple${hidden}.test` })).toThrow(
       ZodError,
@@ -88,6 +114,11 @@ describe('sourceSchema', () => {
     const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
     const joined = { ...source, title: `${persian} ${family}`, site: `a\u200Cb\u200Dc.test` };
     expect(sourceSchema.parse(joined)).toEqual(joined);
+  });
+
+  it('keeps accents, common emoji and the emoji variation selector VS16 in a title', () => {
+    const title = 'Crêpes \u2764\uFE0F \u{1F44D}\u{1F3FD} \u{1F95E} à Paimpol';
+    expect(sourceSchema.parse({ ...source, title })).toMatchObject({ title });
   });
 
   it('bounds the address to MAX_SOURCE_URL_LENGTH characters', () => {
@@ -114,13 +145,6 @@ describe('sourceSchema', () => {
 });
 
 describe('sourceListSchema', () => {
-  const page = (number: number) => ({
-    number,
-    url: `https://exemple.test/${String(number)}`,
-    title: `Page ${String(number)}`,
-    site: 'exemple.test',
-  });
-
   it('holds MAX_SOURCES sources at most', () => {
     const full = Array.from({ length: MAX_SOURCES }, (_, index) => page(index + 1));
     expect(sourceListSchema.parse(full)).toHaveLength(MAX_SOURCES);
@@ -153,31 +177,36 @@ describe('sourceListSchema', () => {
     expect(() => sourceListSchema.parse([...full, page(31)])).toThrow(ZodError);
   });
 
-  it('refuses a source of a kind this version does not know', () => {
-    expect(() => sourceListSchema.parse([{ ...page(1), kind: 'video' }])).toThrow(ZodError);
+  it('leaves out a source of a kind this version does not know, the others kept', () => {
+    const video = { ...page(2), kind: 'video' };
+    expect(sourceListSchema.parse([page(1), video, { ...conversation, number: 3 }])).toEqual([
+      page(1),
+      { ...conversation, number: 3 },
+    ]);
+    expect(sourceListSchema.parse([{ kind: 42 }])).toEqual([]);
+  });
+
+  it('still refuses a damaged source of a kind it knows, and anything but a list', () => {
+    expect(() => sourceListSchema.parse([{ ...page(1), url: 'javascript:alert(1)' }])).toThrow(
+      ZodError,
+    );
+    expect(() => sourceListSchema.parse([42])).toThrow(ZodError);
+    expect(() => sourceListSchema.parse({ kind: 'video' })).toThrow(ZodError);
   });
 });
 
-const conversation = {
-  kind: 'conversation',
-  number: 1,
-  conversationId: '00000000-0000-4000-8000-0000000000c1',
-  messageId: '00000000-0000-4000-8000-0000000000a1',
-  title: 'Recette du far breton',
-  date: '2026-11-12T18:30:00.000Z',
-};
-
 describe('replySourceSchema', () => {
   it('accepts a web page with or without its kind, and a conversation', () => {
-    const page = { number: 1, url: 'https://exemple.test/a', title: 'A', site: 'exemple.test' };
-    expect(replySourceSchema.parse(page)).toEqual(page);
-    expect(replySourceSchema.parse({ ...page, kind: 'web' })).toEqual({ ...page, kind: 'web' });
+    expect(replySourceSchema.parse(page(1))).toEqual(page(1));
+    expect(replySourceSchema.parse({ ...page(1), kind: 'web' })).toEqual({
+      ...page(1),
+      kind: 'web',
+    });
     expect(replySourceSchema.parse(conversation)).toEqual(conversation);
   });
 
   it('never reads a conversation as a web page, nor the reverse', () => {
-    const page = { number: 1, url: 'https://exemple.test/a', title: 'A', site: 'exemple.test' };
-    expect(() => replySourceSchema.parse({ ...page, kind: 'conversation' })).toThrow(ZodError);
+    expect(() => replySourceSchema.parse({ ...page(1), kind: 'conversation' })).toThrow(ZodError);
     const withoutKind = Object.fromEntries(
       Object.entries(conversation).filter(([key]) => key !== 'kind'),
     );
@@ -188,10 +217,9 @@ describe('replySourceSchema', () => {
 
 describe('isWebSource', () => {
   it('tells a web page, with or without its kind, from a conversation', () => {
-    const page = { number: 1, url: 'https://exemple.test/a', title: 'A', site: 'exemple.test' };
-    expect(isWebSource(page)).toBe(true);
-    expect(isWebSource({ ...page, kind: 'web' })).toBe(true);
-    expect(isWebSource(conversationSourceSchema.parse(conversation))).toBe(false);
+    expect(isWebSource(page(1))).toBe(true);
+    expect(isWebSource({ ...page(1), kind: 'web' })).toBe(true);
+    expect(isWebSource(conversation)).toBe(false);
   });
 });
 
@@ -229,11 +257,7 @@ describe('conversationSourceSchema', () => {
     ).toThrow(ZodError);
   });
 
-  it.each([
-    ['a control character', '\u0007'],
-    ['a bidi override', '\u202E'],
-    ['a zero-width space', '\u200B'],
-  ])('refuses %s in the title', (_name, hidden) => {
+  it.each(HIDDEN)('refuses %s in the title', (_name, hidden) => {
     expect(() =>
       conversationSourceSchema.parse({ ...conversation, title: `Far${hidden}breton` }),
     ).toThrow(ZodError);
@@ -260,6 +284,14 @@ describe('encodeStreamEvent', () => {
   it('rejects an invalid event', () => {
     const invalid = { type: 'done', messageId: '42' } as StreamEvent;
     expect(() => encodeStreamEvent(invalid)).toThrow(ZodError);
+  });
+
+  it('refuses to write a source of a kind the contract does not know', () => {
+    const event = {
+      type: 'sources',
+      sources: [{ ...page(1), kind: 'video' }],
+    } as unknown as StreamEvent;
+    expect(() => encodeStreamEvent(event)).toThrow(ZodError);
   });
 
   it('strips unknown keys', () => {
@@ -318,7 +350,7 @@ describe('decodeStreamEvent', () => {
       sources: [
         { number: 1, url: 'https://exemple.test/a', title: 'Page A', site: 'exemple.test' },
         { number: 2, url: 'http://café.test/b?q=1', title: 'Page B', site: 'café.test' },
-        { ...conversation, kind: 'conversation', number: 3 },
+        { ...conversation, number: 3 },
       ],
     },
     {
@@ -547,6 +579,25 @@ describe('decodeStreamEvent', () => {
         `data: {"type":"start","userMessageId":"${USER_MESSAGE_ID}","assistantMessageId":"nope"}\n\n`,
       ),
     ).toThrow(ZodError);
+  });
+
+  it('leaves out a source of a kind this version does not know, the stream going on', () => {
+    const data = JSON.stringify({
+      type: 'sources',
+      sources: [page(1), { ...page(2), kind: 'video' }, { ...conversation, number: 3 }],
+    });
+    expect(decodeStreamEvent(`data: ${data}\n\n`)).toEqual({
+      type: 'sources',
+      sources: [page(1), { ...conversation, number: 3 }],
+    });
+  });
+
+  it('still rejects a damaged source of a kind it knows', () => {
+    const data = JSON.stringify({
+      type: 'sources',
+      sources: [{ ...page(1), url: 'ftp://a.test' }],
+    });
+    expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
   });
 
   it('returns null for a memory event of a kind this version does not know', () => {

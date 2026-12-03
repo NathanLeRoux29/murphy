@@ -1,11 +1,10 @@
 import {
   createMessageRequestSchema,
-  isWebSource,
   renumberCitations,
   type ActivityEntry,
   type MessageRole,
   type MessageStatus,
-  type Source,
+  type ReplySource,
   type StreamErrorCode,
 } from '@murphy/shared';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
@@ -51,9 +50,10 @@ export interface ChatMessage {
   status: ChatMessageStatus;
   /**
    * The sources the reply cites, numbered 1, 2, 3… as its text shows them: as saved by the
-   * server, or renumbered here while the reply streams. Absent when it cites none.
+   * server, or renumbered here while the reply streams, earlier conversations included (the reply
+   * shows the web pages only, `AssistantMessage`). Absent when it cites none.
    */
-  sources?: readonly Source[];
+  sources?: readonly ReplySource[];
   /** The tools Murphy used during the reply, in order. Absent when it used none. */
   activity?: readonly ActivityStep[];
 }
@@ -162,7 +162,7 @@ const VISIBLE = /\S/;
 function withSources(
   message: ChatMessage,
   content: string,
-  sources: readonly Source[],
+  sources: readonly ReplySource[],
 ): ChatMessage {
   if (sources.length > 0) return { ...message, content, sources };
   const next = { ...message, content };
@@ -170,19 +170,18 @@ function withSources(
   return next;
 }
 
-function sameSources(a: readonly Source[], b: readonly Source[]): boolean {
+/** Whether two sources hold the same fields, of the same values: sources hold plain values. */
+function sameSource(a: ReplySource, b: ReplySource | undefined): boolean {
+  if (b === undefined) return false;
+  const fields = Object.entries(a);
   return (
-    a.length === b.length &&
-    a.every((source, index) => {
-      const other = b[index];
-      return (
-        other?.number === source.number &&
-        other.url === source.url &&
-        other.title === source.title &&
-        other.site === source.site
-      );
-    })
+    fields.length === Object.keys(b).length &&
+    fields.every(([key, value]) => (b as Record<string, unknown>)[key] === value)
   );
+}
+
+function sameSources(a: readonly ReplySource[], b: readonly ReplySource[]): boolean {
+  return a.length === b.length && a.every((source, index) => sameSource(source, b[index]));
 }
 
 /** The message with these tool steps: `activity` is left out when there are none. */
@@ -204,8 +203,7 @@ function fromServer(message: ServerMessage): ChatMessage {
         status: message.status,
       },
       message.content,
-      // An earlier conversation among the sources waits until the app can show it.
-      (message.sources ?? []).filter(isWebSource),
+      message.sources ?? [],
     ),
     message.activity ?? [],
   );
@@ -422,7 +420,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       /** Every delta so far: it replaces the text of the bubble once it holds a visible one. */
       let received = '';
       /** Every source of the reply so far, numbered as the model cites them (`sources` event). */
-      let sources: readonly Source[] = [];
+      let sources: readonly ReplySource[] = [];
       /**
        * The tool steps of this reply. `null` for a retry until its first step or its first visible
        * text: the steps of the old reply stay until then, like its text.

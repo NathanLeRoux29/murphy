@@ -573,8 +573,8 @@ function inert(text: string): string {
 
 /**
  * Keeps the sources the text cites, web pages and conversations alike, renumbered 1, 2, 3… in the
- * order the text first cites them, and rewrites the text with those numbers. The server applies it when a reply stops, the app
- * while it streams; applying it again changes nothing.
+ * order the text first cites them, and rewrites the text with those numbers. The server applies it
+ * when a reply stops, the app while it streams; applying it again changes nothing.
  *
  * The text is read as the app's Markdown renderer reads it (marked), so that the server and the
  * app find the same citations:

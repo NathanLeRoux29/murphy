@@ -1,4 +1,4 @@
-import { encodeStreamEvent, type Source, type StreamEvent } from '@murphy/shared';
+import { encodeStreamEvent, type ReplySource, type StreamEvent } from '@murphy/shared';
 import type { fetch as expoFetch } from 'expo/fetch';
 
 import type { Settings } from '../../src/api/client';
@@ -53,7 +53,7 @@ type Recorded =
   | ['tool-result', { toolCallId: string; tool?: string; label: string; state?: string }]
   | ['action-proposed', { actionId: string; title: string; detail: string }]
   | ['action-decided', { actionId: string; approved: boolean }]
-  | ['sources', Source[]]
+  | ['sources', ReplySource[]]
   | ['failure', ApiFailure]
   | ['end', StreamEndReason];
 
@@ -503,7 +503,7 @@ describe('découpage du flux', () => {
     ]);
   });
 
-  it('ne transmet que les pages web : une discussion citée est laissée de côté', async () => {
+  it('transmet toutes les sources, une discussion citée comprise', async () => {
     const page = { number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' };
     const discussion = {
       kind: 'conversation' as const,
@@ -522,7 +522,7 @@ describe('découpage du flux', () => {
     send(harness, rec);
     await expectEnd(rec, harness, [
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
-      ['sources', [page]],
+      ['sources', [page, discussion]],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);
