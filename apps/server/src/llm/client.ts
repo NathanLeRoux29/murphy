@@ -12,6 +12,7 @@ import {
 } from 'ai';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
+import type { ReplyMemory } from '../memory/replyMemory.js';
 import {
   toSdkTools,
   type ToolDefinition,
@@ -80,6 +81,8 @@ interface ChatTools {
   conversationId: string;
   /** The reply's own: every call of the reply numbers its pages there, and shares its budget. */
   sources: ReplySources;
+  /** The reply's own: the refs of the card's facts, and the reply the memory writes belong to. */
+  memory: ReplyMemory;
 }
 
 /**
@@ -254,7 +257,7 @@ interface ToolRun {
  *
  * Only a call that runs gets them: never one the model got wrong (an unknown tool, arguments the
  * schema rejects), nor a write tool, which never runs before the owner's confirmation
- * (`toSdkTools` refuses it to the model).
+ * (`toSdkTools` refuses it to the model), nor a call of a tool without bubble (`bubble: false`).
  */
 function toolBubbles(definitions: readonly ToolDefinition[], random: () => number) {
   const byName = new Map(definitions.map((definition) => [definition.name, definition]));
@@ -263,7 +266,9 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
   return {
     start(part: StreamPart<'tool-call'>): LlmChunk | undefined {
       const definition = byName.get(part.toolName);
-      if (part.invalid === true || definition?.kind !== 'read') return undefined;
+      if (part.invalid === true || definition?.kind !== 'read' || definition.bubble === false) {
+        return undefined;
+      }
       const parsed = validate(definition, part.input);
       if (parsed === undefined) return undefined;
       // Built on the validated arguments only, as `execute` gets them.
@@ -326,6 +331,7 @@ function toolLoop(tools: ChatTools, signal: AbortSignal) {
     conversationId: tools.conversationId,
     signal,
     sources: tools.sources,
+    memory: tools.memory,
   });
   return {
     tools: sdkTools,

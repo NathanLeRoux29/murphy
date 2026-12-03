@@ -7,6 +7,7 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ToolDefinition, ToolLabels } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
+import { ReplyMemory } from '../memory/replyMemory.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm } from '../../test/fakeLlm.js';
 import {
   createLlmClient,
@@ -507,6 +508,15 @@ describe('streamChat', () => {
 
 const DB = {} as Db;
 const CONVERSATION_ID = '7c4a5bd6-3f1e-4c9a-9b0e-2d8f6a1e5c33';
+
+/** The memory card of a reply of the tests: empty, its events dropped. */
+function replyMemory(): ReplyMemory {
+  return new ReplyMemory({
+    messageId: '0b9e6f1a-2c3d-4e5f-8a7b-6c5d4e3f2a1b',
+    facts: [],
+    emit: () => undefined,
+  });
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Execute = ToolDefinition['execute'];
@@ -541,13 +551,14 @@ function streamWithTools(
   callSignal: AbortSignal = signal(),
   target: LlmClient = client,
   sources: ReplySources = new ReplySources(),
+  memory: ReplyMemory = replyMemory(),
 ): Promise<{ chunks: LlmChunk[]; error: unknown }> {
   return consume(
     target.streamChat({
       instructions: INSTRUCTIONS,
       messages: HISTORY,
       signal: callSignal,
-      tools: { definitions, db: DB, conversationId: CONVERSATION_ID, sources },
+      tools: { definitions, db: DB, conversationId: CONVERSATION_ID, sources, memory },
     }),
   );
 }
@@ -1039,6 +1050,44 @@ describe('streamChat with tools: rounds and failures', () => {
     });
   });
 
+  it('runs a tool without bubble, shows nothing for it, and gives the model its result', async () => {
+    const execute = found('noté');
+    const wording = vi.fn(() => lookupLabels('x'));
+    const note = lookupTool(execute, { name: 'note', bubble: false, labels: [wording] });
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'note', arguments: '{"key":"x"}' }] },
+      { kind: 'stream', chunks: ['C’est noté.'] },
+    );
+
+    const { chunks, error } = await streamWithTools([note]);
+
+    expect(error).toBeUndefined();
+    expect(chunks).toEqual(text('C’est noté.'));
+    expect(execute).toHaveBeenCalledOnce();
+    expect(wording).not.toHaveBeenCalled();
+    expect(toolTurnOf(1)[1]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_a',
+      content: JSON.stringify({ ok: true, value: { found: 'noté' } }),
+    });
+  });
+
+  it("runs the tools against the reply's memory card", async () => {
+    const execute = found('vert');
+    const memory = replyMemory();
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'stream', chunks: ['Vert.'] },
+    );
+
+    await streamWithTools([lookupTool(execute)], signal(), client, new ReplySources(), memory);
+
+    expect(execute).toHaveBeenCalledWith(
+      { key: 'cle' },
+      expect.objectContaining({ memory, conversationId: CONVERSATION_ID }),
+    );
+  });
+
   it('maps a reply that only called tools, without any text, to empty', async () => {
     fake.enqueueStream(
       { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
@@ -1306,6 +1355,7 @@ describe('streamChat with tools: interruption', () => {
         db: DB,
         conversationId: CONVERSATION_ID,
         sources: new ReplySources(),
+        memory: replyMemory(),
       },
     })) {
       expect(chunk.type).toBe('tool-start');
