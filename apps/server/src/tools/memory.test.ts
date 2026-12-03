@@ -274,7 +274,7 @@ describe('createMemoryTool: remember with replaces', () => {
     fillCard();
     const { context, events } = replyContext();
 
-    for (const replaces of ['f0', `f${String(MAX_MEMORY_FACTS + 1)}`, 'Fait numéro 1', '']) {
+    for (const replaces of ['f0', `f${String(MAX_MEMORY_FACTS + 1)}`, 'Fait numéro 1', 'f 1']) {
       expect(
         await run({ action: 'remember', text: 'A un chat', origin: 'said', replaces }, context),
       ).toEqual({ ok: false, error: UNKNOWN_REF });
@@ -353,6 +353,11 @@ describe('createMemoryTool: update', () => {
     ).toEqual({ ok: false, error: NOT_NOTED_SECRET });
     expect(cardTexts()).toEqual(['Fait numéro 1']);
     expect(events).toEqual([]);
+  });
+
+  it('says neutrally that a fact is no longer on the card: another reply may have forgotten it', () => {
+    expect(NOT_ON_CARD).toContain('no longer on the memory card');
+    expect(NOT_ON_CARD).not.toContain('owner');
   });
 
   it('tells the model a fact the owner deleted during the reply is no longer on the card', async () => {
@@ -470,6 +475,35 @@ describe('createMemoryTool: the arguments', () => {
     expect(await run(args, context)).toEqual({ ok: false, error: `Invalid arguments: ${path}` });
     expect(cardTexts()).toEqual(['Fait numéro 1']);
     expect(events).toEqual([]);
+  });
+
+  it.each(['', '   '])(
+    'takes %j for replaces as no replacement: a card with room saves the fact',
+    async (replaces) => {
+      fillCard(2);
+      const { context } = replyContext();
+      expect(
+        await run({ action: 'remember', text: 'A un chat', origin: 'said', replaces }, context),
+      ).toEqual({ ok: true, value: { saved: 'f3' } });
+      expect(cardTexts()).toEqual(['Fait numéro 1', 'Fait numéro 2', 'A un chat']);
+    },
+  );
+
+  it('takes a blank origin as absent where the action does not need one: forget passes', async () => {
+    fillCard(1);
+    const { context } = replyContext();
+    expect(await run({ action: 'forget', ref: 'f1', origin: '', text: '' }, context)).toEqual({
+      ok: true,
+      value: { forgotten: 'f1' },
+    });
+  });
+
+  it('takes a blank origin as missing where the action needs one', async () => {
+    const { context } = replyContext();
+    expect(await run({ action: 'remember', text: 'A un chat', origin: ' ' }, context)).toEqual({
+      ok: false,
+      error: 'Invalid arguments: origin',
+    });
   });
 
   it('takes a null for an argument the action does not need', async () => {

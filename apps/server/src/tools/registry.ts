@@ -1,6 +1,6 @@
 import { toolNameSchema } from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
-import type { ZodType } from 'zod';
+import type { output, ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
@@ -50,13 +50,13 @@ export type ToolWording = (args: unknown) => ToolLabels;
  * One tool of the agent. `description` is for the model (English, never shown to the user); the
  * labels are French text the server builds for the app's bubbles, so the app never needs to know
  * what tools exist. The arguments come from the model: they are validated by `parameters` before
- * `execute` runs, whatever happens.
+ * `execute` runs, whatever happens, and `execute` gets them as the schema outputs them.
  */
-export interface ToolDefinition {
+export interface ToolDefinition<Parameters extends ZodType = ZodType> {
   name: string;
   description: string;
   /** Zod schema of the arguments, parsed once from what the model sent; the model gets it as JSON Schema. */
-  parameters: ZodType;
+  parameters: Parameters;
   /**
    * A `read` tool runs as soon as the model calls it; a `write` tool only after the owner approved
    * the proposed action. The memory tool is a `read` one although it writes: the owner chose to let
@@ -87,7 +87,7 @@ export interface ToolDefinition {
    * stay free of the owner's data: it goes back to the model, never to a log. `outage` marks a
    * breakdown of the service (see `ToolResult`).
    */
-  execute(args: unknown, context: ToolContext): Promise<ToolResult>;
+  execute(args: output<Parameters>, context: ToolContext): Promise<ToolResult>;
 }
 
 export interface ToolRegistry {

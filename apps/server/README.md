@@ -891,7 +891,10 @@ Chaque écriture passe par les mêmes contrôles que les routes (longueur, forma
 - **secret** ou **texte trop long** (ou vide, ou sur plusieurs lignes) : rien n'est noté, et le message demande à Murphy de te dire qu'il ne l'a pas noté ;
 - **fiche pleine** : `remember` sans `replaces` est refusé, et le message demande au modèle de choisir le fait le moins utile et de rappeler `remember` avec `replaces`, sa référence. Avec `replaces`, l'ancien fait est oublié et le nouveau retenu **en une seule transaction** : deux événements, `forgotten` (`reason: "make_room"`, `replacedBy`) puis `saved`. Si le nouveau fait est refusé, rien n'est oublié. `replaces` est suivi même quand la fiche n'est pas pleine : c'est le même échange ;
 - **référence inconnue** (jamais donnée, ou d'un fait déjà oublié ou remplacé pendant la réponse) : rien ne change ;
-- fait **supprimé par toi pendant la réponse** : rien ne change, et sa référence ne vaut plus.
+- fait **qui n'est plus sur la fiche** (supprimé par toi, ou oublié par une autre réponse, pendant la réponse) : rien ne change, et sa référence ne vaut plus ;
+- **discussion supprimée pendant la réponse** : « Memory unavailable », rien ne change.
+
+Une chaîne vide ou faite d'espaces dans `replaces` ou `origin`, là où l'action n'en a pas besoin, compte comme absente, comme `null`.
 
 Un changement est fait dès que l'outil agit : une réponse qui échoue ensuite, ou que tu arrêtes, le garde avec ses événements, et une reprise de cette réponse aussi. La nouvelle tentative lit la fiche déjà changée.
 

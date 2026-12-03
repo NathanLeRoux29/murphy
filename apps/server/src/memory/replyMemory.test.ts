@@ -1,7 +1,7 @@
 import type { MemoryEvent, MemoryFact } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ReplyMemory } from './replyMemory.js';
+import { normalizedRef, ReplyMemory } from './replyMemory.js';
 
 const MESSAGE_ID = '7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
 
@@ -97,5 +97,12 @@ describe('ReplyMemory', () => {
     reply.emit(event);
     expect(emit).toHaveBeenCalledExactlyOnceWith(event);
     expect(reply.messageId).toBe(MESSAGE_ID);
+  });
+});
+
+describe('normalizedRef', () => {
+  it('writes a ref as the card does: trimmed, in small letters', () => {
+    expect(normalizedRef(' F12 ')).toBe('f12');
+    expect(normalizedRef('f1')).toBe('f1');
   });
 });

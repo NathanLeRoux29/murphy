@@ -102,19 +102,7 @@ async function startWithFake(): Promise<{ fake: FakeLlm; url: string }> {
 async function sendInNewConversation(url: string, content: string) {
   const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
   const { id } = (await created.json()) as { id: string };
-  const events = await readSse(
-    await call(`${url}/conversations/${id}/messages`, { method: 'POST', body: { content } }),
-  );
-  const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
-  return { id, events, text };
-}
-
-/** What the fake model got back from the tool it called, in its request after the call. */
-function toolResult(fake: FakeLlm): unknown {
-  const followUp = fake.requests.filter((request) => request.stream)[1]?.body as {
-    messages: { role: string; content: unknown }[];
-  };
-  return followUp.messages.find((message) => message.role === 'tool')?.content;
+  return { id, ...(await sendIn(url, id, content)) };
 }
 
 /** Sends `content` in the conversation `id` and reads the whole reply. */
@@ -124,6 +112,14 @@ async function sendIn(url: string, id: string, content: string) {
   );
   const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
   return { events, text };
+}
+
+/** What the fake model got back from the tool it called, in its request after the call. */
+function toolResult(fake: FakeLlm): unknown {
+  const followUp = fake.requests.filter((request) => request.stream)[1]?.body as {
+    messages: { role: string; content: unknown }[];
+  };
+  return followUp.messages.find((message) => message.role === 'tool')?.content;
 }
 
 /** The memory events of a stream, in order. */

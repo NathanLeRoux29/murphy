@@ -7,9 +7,6 @@ export interface CardFact {
   text: string;
 }
 
-/** A ref as the card writes it: `f`, then a number without a leading zero. */
-const REF = /^f([1-9]\d*)$/;
-
 /**
  * The memory card during one reply: the facts the model reads, each under a short ref (`f1`,
  * `f2`…) rather than its UUID (fewer tokens, nothing long to copy), and what the reply does to it.
@@ -53,8 +50,7 @@ export class ReplyMemory {
 
   /** The identifier of the fact under `ref`, `undefined` for a ref the reply does not know. */
   factId(ref: string): string | undefined {
-    const key = normalized(ref);
-    return key === undefined ? undefined : this.#ids.get(key);
+    return this.#ids.get(normalizedRef(ref));
   }
 
   /** Gives a fact the next ref, never one given before in the reply, and returns it. */
@@ -67,8 +63,7 @@ export class ReplyMemory {
 
   /** The fact under `ref` left the card: the ref no longer holds. */
   release(ref: string): void {
-    const key = normalized(ref);
-    if (key !== undefined) this.#ids.delete(key);
+    this.#ids.delete(normalizedRef(ref));
   }
 
   /** Passes an event of the reply on to the app. */
@@ -82,8 +77,10 @@ function compare(a: string, b: string): number {
   return a > b ? 1 : 0;
 }
 
-/** The ref as the card writes it, or `undefined` when it is not one. */
-function normalized(ref: string): string | undefined {
-  const key = ref.trim().toLowerCase();
-  return REF.test(key) ? key : undefined;
+/**
+ * A ref as the card writes it, whatever the model made of it: `F2 ` is `f2`. Only the refs the
+ * reply gave are known (`ReplyMemory.factId`): anything else stays unknown.
+ */
+export function normalizedRef(ref: string): string {
+  return ref.trim().toLowerCase();
 }
