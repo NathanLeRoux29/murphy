@@ -14,8 +14,16 @@ function weatherTool(execute: ToolDefinition['execute']): ToolDefinition {
     description: 'Get the current weather of a city.',
     parameters: CITY,
     kind: 'read',
-    label: (args) => `regarde la météo à ${(args as { city: string }).city}`,
-    resultLabel: (args) => `a regardé la météo à ${(args as { city: string }).city}`,
+    labels: [
+      (args) => {
+        const { city } = args as { city: string };
+        return {
+          running: `regarde la météo à ${city}`,
+          done: `a regardé la météo à ${city}`,
+          failed: `n'a pas pu regarder la météo à ${city}`,
+        };
+      },
+    ],
     execute,
   };
 }
@@ -41,6 +49,11 @@ describe('createToolRegistry', () => {
   it('refuses a write tool without a proposal', () => {
     const wipe = { ...weatherTool(vi.fn()), kind: 'write' as const };
     expect(() => createToolRegistry([wipe])).toThrow('proposal');
+  });
+
+  it('refuses a tool without any wording for its bubbles', () => {
+    const mute = { ...weatherTool(vi.fn()), labels: [] };
+    expect(() => createToolRegistry([mute])).toThrow('wording');
   });
 
   it.each([' Weather', 'été', 'x'.repeat(65), 'a b'])('refuses the malformed name %j', (name) => {
@@ -99,6 +112,42 @@ describe('toSdkTools', () => {
     expect(result).toEqual({ ok: false, error: 'Service indisponible.' });
   });
 
+  it('passes the outage of a service through unchanged, for the bubble', async () => {
+    const outage = { ok: false, error: 'Weather service unavailable.', outage: true };
+    const tools = toSdkTools([weatherTool(vi.fn().mockResolvedValue(outage))], CONTEXT);
+    const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
+    expect(result).toEqual(outage);
+  });
+
+  describe('what the model gets of a result', () => {
+    async function forModel(output: unknown): Promise<unknown> {
+      const tools = toSdkTools([weatherTool(vi.fn())], CONTEXT);
+      const convert = tools['weather']?.toModelOutput;
+      if (convert === undefined) throw new Error('No conversion for the model.');
+      return convert({ toolCallId: 'call_a', input: { city: 'Villebidon' }, output });
+    }
+
+    it('is the result as is, in JSON', async () => {
+      await expect(forModel({ ok: true, value: { summary: 'Soleil' } })).resolves.toEqual({
+        type: 'json',
+        value: { ok: true, value: { summary: 'Soleil' } },
+      });
+      await expect(forModel({ ok: false, error: 'City not found.' })).resolves.toEqual({
+        type: 'json',
+        value: { ok: false, error: 'City not found.' },
+      });
+    });
+
+    it('never shows the outage flag, which is for the bubble only', async () => {
+      await expect(
+        forModel({ ok: false, error: 'Weather service unavailable.', outage: true }),
+      ).resolves.toEqual({
+        type: 'json',
+        value: { ok: false, error: 'Weather service unavailable.' },
+      });
+    });
+  });
+
   it('never runs a write tool, which waits for the confirmation, and reports it to the model', async () => {
     const execute = vi.fn().mockResolvedValue({ ok: true, value: 'done' });
     const wipe = {
@@ -112,11 +161,11 @@ describe('toSdkTools', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it('reports a tool that throws as a failure, without its message', async () => {
+  it('reports a tool that throws as a failure, without its message, and a breakdown for the bubble', async () => {
     const execute = vi.fn().mockRejectedValue(new Error('secret du propriétaire'));
     const tools = toSdkTools([weatherTool(execute)], CONTEXT);
     const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
-    expect(result).toEqual({ ok: false, error: 'Tool failed' });
+    expect(result).toEqual({ ok: false, error: 'Tool failed', outage: true });
   });
 
   it('does not run a tool once the reply is aborted', async () => {
@@ -149,7 +198,7 @@ describe('toSdkTools', () => {
     };
     const tools = toSdkTools([fragile], CONTEXT);
     const result: unknown = await tools['weather']?.execute?.({ city: 'Villebidon' }, NO_OPTIONS);
-    expect(result).toEqual({ ok: false, error: 'Tool failed' });
+    expect(result).toEqual({ ok: false, error: 'Tool failed', outage: true });
     expect(execute).not.toHaveBeenCalled();
   });
 

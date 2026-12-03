@@ -1,26 +1,21 @@
-import { MAX_DISPLAY_TEXT_LENGTH, type ActivityEntry } from '@murphy/shared';
+import { MAX_DISPLAY_TEXT_LENGTH, type ActivityEntry, type ToolResultState } from '@murphy/shared';
 
-/** The bubble texts when a tool's builder gives nothing to show. */
+import { shortened } from '../text.js';
+
+/** The bubble texts when a tool's wording gives nothing to show. */
 const FALLBACK_LABEL = 'utilise un outil';
 const FALLBACK_RESULT_LABEL = 'a utilisé un outil';
-const ELLIPSIS = '…';
+const FALLBACK_FAILURE_LABEL = "n'a pas pu utiliser un outil";
 
 /**
  * A label the app can always display, and the stream always encode: trimmed, never blank, at most
  * `MAX_DISPLAY_TEXT_LENGTH` characters (code points, as the shared schemas count them). The tools'
- * builders already keep within these bounds: this only keeps a faulty one from breaking a reply.
+ * `labels` already keep within these bounds: this only keeps a faulty one from breaking a reply.
  */
 function displayLabel(label: string, fallback: string): string {
   const trimmed = label.trim();
   if (trimmed === '') return fallback;
-  const characters = Array.from(trimmed);
-  if (characters.length <= MAX_DISPLAY_TEXT_LENGTH) return trimmed;
-  return (
-    characters
-      .slice(0, MAX_DISPLAY_TEXT_LENGTH - 1)
-      .join('')
-      .trimEnd() + ELLIPSIS
-  );
+  return shortened(trimmed, MAX_DISPLAY_TEXT_LENGTH);
 }
 
 /**
@@ -39,26 +34,37 @@ export class ReplyActivity {
     return this.#running.size;
   }
 
-  /** Adds a running call; returns its label as shown, or `undefined` for a call already started. */
-  start(toolCallId: string, label: string): string | undefined {
+  /**
+   * Adds a running call of the tool named `tool`; returns its label as shown, or `undefined` for a
+   * call already started.
+   */
+  start(toolCallId: string, tool: string, label: string): string | undefined {
     if (this.#started.has(toolCallId)) return undefined;
     this.#started.add(toolCallId);
-    const entry: ActivityEntry = { label: displayLabel(label, FALLBACK_LABEL), state: 'running' };
+    const entry: ActivityEntry = {
+      tool,
+      label: displayLabel(label, FALLBACK_LABEL),
+      state: 'running',
+    };
     this.#entries.push(entry);
     this.#running.set(toolCallId, entry);
     return entry.label;
   }
 
   /**
-   * The call is done, whether the tool succeeded or not: the reply's text tells which. Returns its
-   * result label as shown, or `undefined` for a call that is not running.
+   * The call ended: `done`, or `failed` when the service the tool relies on broke down (a refusal
+   * of the tool itself stays `done`: the reply's text tells it). Returns its result label as
+   * shown, or `undefined` for a call that is not running.
    */
-  finish(toolCallId: string, label: string): string | undefined {
+  finish(toolCallId: string, label: string, state: ToolResultState): string | undefined {
     const entry = this.#running.get(toolCallId);
     if (entry === undefined) return undefined;
     this.#running.delete(toolCallId);
-    entry.label = displayLabel(label, FALLBACK_RESULT_LABEL);
-    entry.state = 'done';
+    entry.label = displayLabel(
+      label,
+      state === 'failed' ? FALLBACK_FAILURE_LABEL : FALLBACK_RESULT_LABEL,
+    );
+    entry.state = state;
     return entry.label;
   }
 

@@ -336,6 +336,14 @@ describe('createSearxngClient', () => {
     expect(cut?.title).toBe(`${emoji.repeat(MAX_TITLE_LENGTH - 1)}…`);
   });
 
+  it('never splits a letter from its combining accent when it cuts', async () => {
+    const accented = 'e\u0301';
+    fake.answer = { json: searxngBody([result({ title: accented.repeat(MAX_TITLE_LENGTH) })]) };
+    const [found] = await client().search(QUERY, SIGNAL);
+    // Whole letters only: the one the limit cuts in half is left out.
+    expect(found?.title).toBe(`${accented.repeat((MAX_TITLE_LENGTH - 2) / 2)}…`);
+  });
+
   it('names a result without title after its site, and leaves its missing snippet empty', async () => {
     fake.answer = {
       json: searxngBody([

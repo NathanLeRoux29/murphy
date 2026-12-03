@@ -1,11 +1,12 @@
-import { MAX_SOURCES, streamEventSchema } from '@murphy/shared';
+import { MAX_SOURCES } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
 import { migrationsFolder } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
-import type { PageReader, PageResult } from '../web/pageReader.js';
+import type { Network } from '../web/network.js';
+import { createPageReader, type PageReader, type PageResult } from '../web/pageReader.js';
 import { createReadPageTool, type StoredSourceUrls } from './readPage.js';
 import { createToolRegistry, toSdkTools, type ToolContext } from './registry.js';
 import { MAX_PAGE_READS_PER_REPLY } from './sources.js';
@@ -47,9 +48,11 @@ const DISCARDED = {
     'with what was already found.',
 };
 
+/** A breakdown of the site or of the read: the bubble shows the failure. */
 const UNREADABLE = {
   ok: false,
   error: 'The page could not be read. Answer with what was already found.',
+  outage: true,
 };
 
 /** A database of its own, closed at the end of the test, and one conversation in it. */
@@ -131,22 +134,22 @@ describe('createReadPageTool: the tool', () => {
     }
   });
 
-  it('labels the bubbles in French with the readable site', () => {
+  it('words the bubbles in French with the readable site', () => {
     const { tool } = setup();
     const url = 'https://www.xn--crpes-isa.exemple.test/page?q=1';
-    expect(tool.label({ url })).toBe('lit la page crêpes.exemple.test');
-    expect(tool.resultLabel({ url })).toBe('a lu la page crêpes.exemple.test');
+    expect(tool.labels[0]?.({ url })).toEqual({
+      running: 'épluche la page crêpes.exemple.test',
+      done: 'a épluché la page crêpes.exemple.test',
+      failed: "n'a pas pu éplucher la page crêpes.exemple.test",
+    });
   });
 
   it('cuts a long site at 60 characters in the bubbles', () => {
     const { tool } = setup();
     const host = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.exemple.test`;
-    const url = `https://${host}/`;
-    expect(tool.label({ url })).toBe(`lit la page ${'a'.repeat(59)}…`);
-    for (const label of [tool.label({ url }), tool.resultLabel({ url })]) {
-      const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
-      expect(streamEventSchema.safeParse(event).success).toBe(true);
-    }
+    expect(tool.labels[0]?.({ url: `https://${host}/` }).running).toBe(
+      `épluche la page ${'a'.repeat(59)}…`,
+    );
   });
 
   it('refuses what is not an http or https address before anything else', async () => {
@@ -433,7 +436,15 @@ describe('createReadPageTool: the page', () => {
     expect(readsLeft(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
   });
 
-  it.each(['unreadable', 'timeout', 'http-error'] as const)(
+  it.each([
+    'unreachable',
+    'timeout',
+    'http-error',
+    'too-many-redirects',
+    'unsupported-type',
+    'too-large',
+    'unreadable',
+  ] as const)(
     'says the page could not be read, without detail, when it is %s, and numbers nothing',
     async (failure) => {
       const url = 'https://proprietaire.exemple.test/';
@@ -441,6 +452,30 @@ describe('createReadPageTool: the page', () => {
       expect(await run(tool, { url }, ctx)).toEqual(UNREADABLE);
       expect(ctx.sources.hasReadPage(url)).toBe(false);
       expect(ctx.sources.list()).toEqual([]);
+    },
+  );
+
+  it('reads a name that resolves to a private address as a refusal, not a breakdown', async () => {
+    const url = 'https://nas.exemple.test/';
+    const network: Network = {
+      resolve: () => Promise.resolve([{ address: '192.168.1.10', family: 4 }]),
+      open: () => {
+        throw new Error('No connection expected.');
+      },
+    };
+    const tool = createReadPageTool({
+      reader: createPageReader({ log: { warn: vi.fn() }, network }),
+    });
+    const { ctx } = setup({ ownerSays: [url] });
+    expect(await run(tool, { url }, ctx)).toStrictEqual({ ok: false, error: UNREADABLE.error });
+  });
+
+  it.each(['refused', 'aborted'] as const)(
+    'says the same when the read is %s, but not as a breakdown: the bubble stays done',
+    async (failure) => {
+      const url = 'https://proprietaire.exemple.test/';
+      const { tool, ctx } = setup({ answer: () => ({ ok: false, failure }), ownerSays: [url] });
+      expect(await run(tool, { url }, ctx)).toStrictEqual({ ok: false, error: UNREADABLE.error });
     },
   );
 

@@ -43,16 +43,31 @@ export const MAX_DISPLAY_TEXT_LENGTH = 200;
 /** French text built by the server for the app to display as is: a tool bubble, a card. */
 export const displayTextSchema = z.string().trim().min(1).max(MAX_DISPLAY_TEXT_LENGTH);
 
+/**
+ * The name of a tool as the server registers it (`web_search`, `read_page`, `weather`…): lets the
+ * app pick an icon. The server always sends it; optional on reading, for the bubbles saved before.
+ */
+export const toolNameSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+
 const toolStartEventSchema = z.object({
   type: z.literal('tool-start'),
   toolCallId: z.uuid(),
+  tool: toolNameSchema.optional(),
   label: displayTextSchema,
 });
+
+/**
+ * How a tool call ended: `failed` when the service it relies on broke down (unreachable, or an
+ * answer it could not read). Absent from an older server's events: read as `done`.
+ */
+const toolResultStateSchema = z.enum(['done', 'failed']);
 
 const toolResultEventSchema = z.object({
   type: z.literal('tool-result'),
   toolCallId: z.uuid(),
+  tool: toolNameSchema.optional(),
   label: displayTextSchema,
+  state: toolResultStateSchema.optional(),
 });
 
 const actionProposedEventSchema = z.object({
@@ -141,6 +156,7 @@ export const streamEventSchema = z.discriminatedUnion('type', [
 
 export type StreamErrorCode = z.infer<typeof streamErrorCodeSchema>;
 export type Source = z.infer<typeof sourceSchema>;
+export type ToolResultState = z.infer<typeof toolResultStateSchema>;
 export type StreamEvent = z.infer<typeof streamEventSchema>;
 
 const KNOWN_TYPES: ReadonlySet<unknown> = new Set(

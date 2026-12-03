@@ -1,11 +1,9 @@
+import { toolNameSchema } from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplySources } from './sources.js';
-
-/** Provider tools are addressed by name: letters, digits, dash and underscore, kept short. */
-const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /**
  * What a tool gets to run: the database and the conversation of the reply, the reply's abort
@@ -19,7 +17,31 @@ export interface ToolContext {
   sources: ReplySources;
 }
 
-type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };
+/**
+ * What a tool gives back. A failure's `outage` says the service the tool relies on broke down
+ * (unreachable, or an answer it could not read): its bubble then shows the failure. Without it, the
+ * tool refused on its own (a limit reached, a page already read, an address not allowed): the
+ * bubble shows it as done, and the model's text tells the rest. The model never sees the flag.
+ */
+export type ToolResult =
+  { ok: true; value: JSONValue } | { ok: false; error: string; outage?: true };
+
+/**
+ * One wording of a call's bubble, French text that follows « Murphy » in the app: a verb in the
+ * third person, without a subject nor a capital. The three go together: a call keeps the wording
+ * it got from its start to its result.
+ */
+export interface ToolLabels {
+  /** While the tool runs, e.g. « lève le nez vers le ciel de Villebidon ». */
+  running: string;
+  /** Once done, e.g. « a levé le nez vers le ciel de Villebidon ». */
+  done: string;
+  /** When its service broke down, e.g. « n'a pas pu lever le nez vers le ciel de Villebidon ». */
+  failed: string;
+}
+
+/** Builds one wording of the bubble for the arguments of a call. */
+export type ToolWording = (args: unknown) => ToolLabels;
 
 /**
  * One tool of the agent. `description` is for the model (English, never shown to the user); the
@@ -34,21 +56,23 @@ export interface ToolDefinition {
   parameters: ZodType;
   /** A `write` tool runs only after the owner approved the proposed action. */
   kind: 'read' | 'write';
-  /** French bubble text while the tool runs, e.g. « regarde la météo à Villebidon ». */
-  label(args: unknown): string;
-  /** French bubble text once done, e.g. « a regardé la météo à Villebidon ». */
-  resultLabel(args: unknown): string;
+  /**
+   * The wordings of the bubble, one at least (checked at registration): each call gets one of
+   * them at random, so that Murphy does not always say the same thing.
+   */
+  labels: readonly ToolWording[];
   /**
    * The confirmation card, for a `write` tool. Required for one, checked at registration.
    *
-   * All three builders only ever run on validated arguments (`execute`'s contract): they go
-   * to the owner's screen as is, so a future tool must keep them free of raw model output.
+   * `labels` and `proposal` only ever run on validated arguments (`execute`'s contract): they go to
+   * the owner's screen as is, so a future tool must keep them free of raw model output.
    */
   proposal?(args: unknown): { title: string; detail: string };
   /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
-   * stay free of the owner's data: it goes back to the model, never to a log.
+   * stay free of the owner's data: it goes back to the model, never to a log. `outage` marks a
+   * breakdown of the service (see `ToolResult`).
    */
   execute(args: unknown, context: ToolContext): Promise<ToolResult>;
 }
@@ -57,15 +81,22 @@ export interface ToolRegistry {
   all(): readonly ToolDefinition[];
 }
 
-/** The tools of production, in one place; names are unique, and a `write` tool proposes its action. */
+/**
+ * The tools of production, in one place; names are unique (letters, digits, dash and underscore,
+ * kept short: provider tools are addressed by name), each tool words its bubble, and a `write`
+ * tool proposes its action.
+ */
 export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
   const names = new Set<string>();
   for (const definition of tools) {
-    if (!NAME_PATTERN.test(definition.name)) {
+    if (!toolNameSchema.safeParse(definition.name).success) {
       throw new Error(`Malformed tool name: ${definition.name}`);
     }
     if (names.has(definition.name)) throw new Error(`Duplicate tool name: ${definition.name}`);
     names.add(definition.name);
+    if (definition.labels.length === 0) {
+      throw new Error(`Tool without any wording: ${definition.name}`);
+    }
     if (definition.kind === 'write' && definition.proposal === undefined) {
       throw new Error(`Write tool without a proposal: ${definition.name}`);
     }
@@ -87,14 +118,24 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
       description: definition.description,
       inputSchema: jsonSchema(() => zodSchema(definition.parameters).jsonSchema),
       execute: (input) => runDefinition(definition, input, context),
+      toModelOutput: ({ output }) => ({ type: 'json', value: forModel(output) }),
     });
   }
   return tools;
 }
 
+/** The result as the model gets it: without the outage flag, which is for the bubble only. */
+function forModel(result: ToolResult): JSONValue {
+  if (result.ok) return result;
+  return { ok: false, error: result.error };
+}
+
 const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' });
-/** The message may carry the owner's data: the model only learns that the tool failed. */
-const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed' });
+/**
+ * The message may carry the owner's data: the model only learns that the tool failed. A tool that
+ * throws broke down: its bubble shows the failure.
+ */
+const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed', outage: true });
 
 /** Validation, then the run: whatever throws in either becomes a failure without its message. */
 async function runDefinition(

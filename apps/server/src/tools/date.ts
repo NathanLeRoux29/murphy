@@ -1,6 +1,6 @@
 import { object } from 'zod';
 
-import type { ToolDefinition } from './registry.js';
+import type { ToolDefinition, ToolLabels, ToolWording } from './registry.js';
 
 interface DateTimeOptions {
   /** The clock; the system's by default. */
@@ -9,7 +9,31 @@ interface DateTimeOptions {
   timeZone?: string;
 }
 
-const LABEL = "la date et l'heure";
+/** The wordings of the bubble: the tool has no argument, nothing to put in them. */
+const WORDINGS: readonly ToolWording[] = (
+  [
+    {
+      running: "jette un œil à l'horloge",
+      done: "a jeté un œil à l'horloge",
+      failed: "n'a pas pu jeter un œil à l'horloge",
+    },
+    {
+      running: 'consulte sa montre',
+      done: 'a consulté sa montre',
+      failed: "n'a pas pu consulter sa montre",
+    },
+    {
+      running: 'feuillette le calendrier',
+      done: 'a feuilleté le calendrier',
+      failed: "n'a pas pu feuilleter le calendrier",
+    },
+    {
+      running: "demande l'heure au clocher du village",
+      done: "a demandé l'heure au clocher du village",
+      failed: "n'a pas pu demander l'heure au clocher du village",
+    },
+  ] satisfies ToolLabels[]
+).map((labels) => () => labels);
 
 /**
  * The process's time zone, when Intl accepts it; UTC otherwise. An empty `TZ` resolves to
@@ -49,8 +73,7 @@ export function createDateTimeTool(options: DateTimeOptions = {}): ToolDefinitio
       'any question about today, the day of the week or the time.',
     parameters: object({}),
     kind: 'read',
-    label: () => `regarde ${LABEL}`,
-    resultLabel: () => `a regardé ${LABEL}`,
+    labels: WORDINGS,
     execute: () => {
       const instant = now();
       return Promise.resolve({

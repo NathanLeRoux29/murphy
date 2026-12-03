@@ -1,4 +1,3 @@
-import { streamEventSchema } from '@murphy/shared';
 import { asSchema } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -60,19 +59,22 @@ describe('createWeatherTool', () => {
     expect(description).toContain('without region, country or postal code');
   });
 
-  it('labels the bubble in French with the city', () => {
+  it('words the bubble in French with the city', () => {
     const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
-    expect(tool.label({ city: 'Villefictive' })).toBe('regarde la météo à Villefictive');
-    expect(tool.resultLabel({ city: 'Villefictive' })).toBe('a regardé la météo à Villefictive');
+    expect(tool.labels[0]?.({ city: 'Villefictive' })).toEqual({
+      running: 'lève le nez vers le ciel de Villefictive',
+      done: 'a levé le nez vers le ciel de Villefictive',
+      failed: "n'a pas pu lever le nez vers le ciel de Villefictive",
+    });
   });
 
-  it('keeps the labels of the longest city within the bounds of a stream event', () => {
+  it('writes « de » and « à » before the city as French does', () => {
     const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
-    const city = 'V'.repeat(100);
-    for (const label of [tool.label({ city }), tool.resultLabel({ city })]) {
-      const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
-      expect(streamEventSchema.safeParse(event).success).toBe(true);
-    }
+    const running = (city: string) => tool.labels.map((wording) => wording({ city }).running);
+    expect(running('Annecy-la-Fictive')).toContain("lève le nez vers le ciel d'Annecy-la-Fictive");
+    expect(running('Annecy-la-Fictive')).toContain('prend la température à Annecy-la-Fictive');
+    expect(running('Le Fictif')).toContain('lève le nez vers le ciel du Fictif');
+    expect(running('Le Fictif')).toContain('prend la température au Fictif');
   });
 
   it('gives the report of the service, asked with the trimmed city and the reply signal', async () => {
@@ -128,18 +130,18 @@ describe('createWeatherTool', () => {
     expect(await runTool(service, { city: 'V'.repeat(100) })).toMatchObject({ ok: true });
   });
 
-  it('reports an unknown city as a tool error', async () => {
+  it('reports an unknown city as a tool error, not a breakdown: the bubble stays done', async () => {
     const { service } = fakeService(() => Promise.resolve(null));
-    expect(await runTool(service, { city: 'Villeinconnue' })).toEqual({
+    expect(await runTool(service, { city: 'Villeinconnue' })).toStrictEqual({
       ok: false,
       error: 'City not found.',
     });
   });
 
-  it("reports a failing service as a tool error, without the failure's own message", async () => {
+  it("reports a failing service as a breakdown, without the failure's own message", async () => {
     const { service } = fakeService(() => Promise.reject(new Error('détail-interne-secret')));
     const result = await runTool(service, { city: 'Villefictive' });
-    expect(result).toEqual({ ok: false, error: 'Weather service unavailable.' });
+    expect(result).toEqual({ ok: false, error: 'Weather service unavailable.', outage: true });
     expect(JSON.stringify(result)).not.toContain('secret');
   });
 });

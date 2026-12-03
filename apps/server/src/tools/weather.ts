@@ -1,5 +1,6 @@
 import { object, string } from 'zod';
 
+import { atPlace, ofPlace, wordingsAround } from './labels.js';
 import type { ToolDefinition } from './registry.js';
 
 /** The current weather of a place, as the model gets it: small, units in the names. */
@@ -43,6 +44,41 @@ function cityOf(args: unknown): string {
   return parameters.parse(args).city;
 }
 
+/** The wordings of the bubble, around the city, with « de » and « à » as French writes them. */
+const WORDINGS = wordingsAround(
+  (args) => {
+    const city = cityOf(args);
+    return { of: ofPlace(city), at: atPlace(city) };
+  },
+  [
+    ({ of }) => ({
+      running: `lève le nez vers le ciel ${of}`,
+      done: `a levé le nez vers le ciel ${of}`,
+      failed: `n'a pas pu lever le nez vers le ciel ${of}`,
+    }),
+    ({ at }) => ({
+      running: `prend la température ${at}`,
+      done: `a pris la température ${at}`,
+      failed: `n'a pas pu prendre la température ${at}`,
+    }),
+    ({ of }) => ({
+      running: `jette un œil au ciel ${of}`,
+      done: `a jeté un œil au ciel ${of}`,
+      failed: `n'a pas pu jeter un œil au ciel ${of}`,
+    }),
+    ({ at }) => ({
+      running: `demande aux nuages le temps qu'il fait ${at}`,
+      done: `a demandé aux nuages le temps qu'il fait ${at}`,
+      failed: `n'a pas pu demander aux nuages le temps qu'il fait ${at}`,
+    }),
+    ({ of }) => ({
+      running: `renifle l'air ${of}`,
+      done: `a reniflé l'air ${of}`,
+      failed: `n'a pas pu renifler l'air ${of}`,
+    }),
+  ],
+);
+
 export function createWeatherTool(service: WeatherService): ToolDefinition {
   return {
     name: 'weather',
@@ -52,16 +88,16 @@ export function createWeatherTool(service: WeatherService): ToolDefinition {
       'the search does not understand them.',
     parameters,
     kind: 'read',
-    label: (args) => `regarde la météo à ${cityOf(args)}`,
-    resultLabel: (args) => `a regardé la météo à ${cityOf(args)}`,
+    labels: WORDINGS,
     async execute(args, { signal }) {
       let report: WeatherReport | null;
       try {
         report = await service.fetchWeather(cityOf(args), signal);
       } catch {
         // The failure's own message can hold a URL or a response: the model gets a fixed one.
-        return { ok: false, error: 'Weather service unavailable.' };
+        return { ok: false, error: 'Weather service unavailable.', outage: true };
       }
+      // The service answered: not a breakdown, the bubble shows it as done.
       if (report === null) return { ok: false, error: 'City not found.' };
       // A spread copy: an interface has no index signature, the SDK's JSON object type needs one.
       return { ok: true, value: { ...report } };

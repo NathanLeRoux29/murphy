@@ -37,10 +37,13 @@ describe('createDateTimeTool', () => {
     );
   });
 
-  it('labels the bubble in French, without arguments', () => {
+  it('words the bubble in French, without arguments', () => {
     const tool = createDateTimeTool();
-    expect(tool.label({})).toBe("regarde la date et l'heure");
-    expect(tool.resultLabel({})).toBe("a regardé la date et l'heure");
+    expect(tool.labels[0]?.({})).toEqual({
+      running: "jette un œil à l'horloge",
+      done: "a jeté un œil à l'horloge",
+      failed: "n'a pas pu jeter un œil à l'horloge",
+    });
   });
 
   it('gives the instant, its readable French form and the time zone', async () => {

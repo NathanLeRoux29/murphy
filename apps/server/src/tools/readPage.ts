@@ -1,21 +1,19 @@
 import { MAX_SOURCES } from '@murphy/shared';
-import type { JSONValue } from 'ai';
 import { object, string } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { PageReader } from '../web/pageReader.js';
 import { readableSite, sameSite } from '../web/site.js';
 import { addressesIn } from './addressesInText.js';
-import type { ToolContext, ToolDefinition } from './registry.js';
+import { shortened } from '../text.js';
+import { LABEL_PART_LENGTH, wordingsAround } from './labels.js';
+import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 import { MAX_URL_LENGTH, webAddress } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, sourceKey } from './sources.js';
 import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
 
 /** The tool's name, as the model calls it: the system instructions name it. */
 export const READ_PAGE_TOOL_NAME = 'read_page';
-
-/** How much of the site the bubbles show: a host name may be far longer than a label. */
-const LABEL_SITE_LENGTH = 60;
 
 /**
  * The addresses of the sources that earlier replies of the conversation stored: `read_page` may
@@ -55,15 +53,37 @@ function canonicalUrl(url: string): string {
   return parsed.href;
 }
 
-/** The site as the bubbles show it: its first characters (code points), with an ellipsis if cut. */
-function shownSite(args: unknown): string {
-  const characters = Array.from(readableSite(urlOf(args)));
-  if (characters.length <= LABEL_SITE_LENGTH) return characters.join('');
-  return `${characters
-    .slice(0, LABEL_SITE_LENGTH - 1)
-    .join('')
-    .trimEnd()}…`;
-}
+/** The wordings of the bubbles, around the readable site, cut as they show it. */
+const WORDINGS = wordingsAround(
+  (args) => shortened(readableSite(urlOf(args)), LABEL_PART_LENGTH),
+  [
+    (site) => ({
+      running: `épluche la page ${site}`,
+      done: `a épluché la page ${site}`,
+      failed: `n'a pas pu éplucher la page ${site}`,
+    }),
+    (site) => ({
+      running: `parcourt la page ${site}`,
+      done: `a parcouru la page ${site}`,
+      failed: `n'a pas pu parcourir la page ${site}`,
+    }),
+    (site) => ({
+      running: `dévore la page ${site}`,
+      done: `a dévoré la page ${site}`,
+      failed: `n'a pas pu dévorer la page ${site}`,
+    }),
+    (site) => ({
+      running: `plonge dans la page ${site}`,
+      done: `a plongé dans la page ${site}`,
+      failed: `n'a pas pu plonger dans la page ${site}`,
+    }),
+    (site) => ({
+      running: `passe la page ${site} à la loupe`,
+      done: `a passé la page ${site} à la loupe`,
+      failed: `n'a pas pu passer la page ${site} à la loupe`,
+    }),
+  ],
+);
 
 // For the model only, in English.
 const TOO_LONG = `Address too long: ${String(MAX_URL_LENGTH)} characters at most.`;
@@ -124,10 +144,10 @@ export function createReadPageTool(services: ReadPageServices): ToolDefinition {
       `${String(MAX_PAGE_READS_PER_REPLY)} pages at most, web_search's included.`,
     parameters,
     kind: 'read',
-    label: (args) => `lit la page ${shownSite(args)}`,
-    resultLabel: (args) => `a lu la page ${shownSite(args)}`,
+    labels: WORDINGS,
     async execute(args, context) {
       const { sources } = context;
+      // The guards below are refusals of the tool, not breakdowns: the bubble shows them as done.
       const url = canonicalUrl(urlOf(args));
       if (url.length > MAX_URL_LENGTH) return { ok: false, error: TOO_LONG };
       if (!isAllowed(url, context, storedSourceUrls)) return { ok: false, error: NOT_ALLOWED };
@@ -151,12 +171,19 @@ async function readInFull(
   reader: PageReader,
   url: string,
   { signal, sources }: ToolContext,
-): Promise<{ ok: true; value: JSONValue } | { ok: false; error: string }> {
+): Promise<ToolResult> {
   const result = await readPageOrFailure(reader, url, signal);
-  // An abort lands here too: the registry has already ended the call as interrupted.
-  if (!result.ok) return { ok: false, error: UNREADABLE };
+  // An abort lands here too: the registry has already ended the call as interrupted. An address
+  // the reader refuses (a local one, say) is a refusal; any other failure, a breakdown of the
+  // site or of the read.
+  if (!result.ok) {
+    return result.failure === 'refused' || result.failure === 'aborted'
+      ? { ok: false, error: UNREADABLE }
+      : { ok: false, error: UNREADABLE, outage: true };
+  }
   const { page } = result;
-  // After redirects to another site, the text is not what the source's site promises.
+  // After redirects to another site, the text is not what the source's site promises: a choice of
+  // the tool, as is a page the app cannot show, not a breakdown.
   if (!sameSite(url, page.site)) {
     sources.markPageDiscarded(url);
     return { ok: false, error: REDIRECTED };

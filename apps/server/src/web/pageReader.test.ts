@@ -378,16 +378,13 @@ describe('readPage: addresses', () => {
   it.each([
     ['a private address among public ones', 'mixed.test'],
     ['a private address', 'private.test'],
-  ])(
-    'fails on a name that resolves to %s as on a name that does not exist, without connecting',
-    async (_case, host) => {
-      route(`http://${host}/`, serve(ARTICLE));
-      expect(failure(await reader.readPage(`http://${host}/`, SIGNAL))).toBe('unreachable');
-      expect(network.resolve.mock.calls[0]?.[0]).toBe(host);
-      expect(network.open).not.toHaveBeenCalled();
-      expect(requests).toHaveLength(0);
-    },
-  );
+  ])('refuses a name that resolves to %s, without connecting', async (_case, host) => {
+    route(`http://${host}/`, serve(ARTICLE));
+    expect(failure(await reader.readPage(`http://${host}/`, SIGNAL))).toBe('refused');
+    expect(network.resolve.mock.calls[0]?.[0]).toBe(host);
+    expect(network.open).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(0);
+  });
 
   it('fails when the name does not resolve', async () => {
     expect(failure(await reader.readPage('http://unknown.test/', SIGNAL))).toBe('unreachable');
@@ -456,10 +453,10 @@ describe('readPage: redirects', () => {
   });
 
   it.each(['http://private.test/', 'http://mixed.test/'])(
-    'does not connect when a redirect goes to %s',
+    'refuses a redirect to %s, without connecting',
     async (location) => {
       route('http://page.test/', redirect(location));
-      expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('unreachable');
+      expect(failure(await reader.readPage('http://page.test/', SIGNAL))).toBe('refused');
       expect(requests).toHaveLength(1);
       expect(network.open).toHaveBeenCalledTimes(1);
     },

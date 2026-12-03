@@ -1,4 +1,4 @@
-import { MAX_SOURCES, streamEventSchema } from '@murphy/shared';
+import { MAX_SOURCES } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
@@ -65,7 +65,8 @@ function setup(
   };
 }
 
-const UNAVAILABLE = { ok: false, error: 'Web search unavailable.' };
+/** A breakdown of SearXNG: the bubble shows the failure. */
+const UNAVAILABLE = { ok: false, error: 'Web search unavailable.', outage: true };
 
 /** The value of a tool run that succeeded, typed loosely for the assertions. */
 interface SearchValue {
@@ -120,28 +121,24 @@ describe('createWebSearchTool: the tool', () => {
     }
   });
 
-  it('labels the bubbles in French with the query', () => {
+  it('words the bubbles in French around the query, in quotes', () => {
     const { tool } = setup();
-    expect(tool.label({ query: 'recette des crêpes' })).toBe(
-      'cherche « recette des crêpes » sur internet',
-    );
-    expect(tool.resultLabel({ query: 'recette des crêpes' })).toBe(
-      'a cherché « recette des crêpes » sur internet',
-    );
+    expect(tool.labels[0]?.({ query: 'recette des crêpes' })).toEqual({
+      running: 'feuillette le web pour « recette des crêpes »',
+      done: 'a feuilleté le web pour « recette des crêpes »',
+      failed: "n'a pas pu feuilleter le web pour « recette des crêpes »",
+    });
   });
 
   it('cuts the query at 60 characters in the bubbles, and keeps their closing quote', () => {
     const { tool } = setup();
     const query = `${'é'.repeat(59)}🥞${'x'.repeat(139)}`;
-    expect(tool.label({ query })).toBe(`cherche « ${'é'.repeat(59)}… » sur internet`);
-    expect(tool.label({ query: 'a'.repeat(60) })).toBe(
-      `cherche « ${'a'.repeat(60)} » sur internet`,
+    expect(tool.labels[0]?.({ query }).running).toBe(
+      `feuillette le web pour « ${'é'.repeat(59)}… »`,
     );
-    for (const label of [tool.label({ query }), tool.resultLabel({ query })]) {
-      const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
-      expect(streamEventSchema.safeParse(event).success).toBe(true);
-      expect(label.endsWith('» sur internet')).toBe(true);
-    }
+    expect(tool.labels[0]?.({ query: 'a'.repeat(60) }).running).toBe(
+      `feuillette le web pour « ${'a'.repeat(60)} »`,
+    );
   });
 
   it('refuses an empty, blank, too long or invisible query before calling the search', async () => {
@@ -496,7 +493,8 @@ describe('createWebSearchTool: one reply', () => {
         ok: true,
       });
     }
-    expect(await run(tool, { query: 'encore' }, ctx)).toEqual({
+    // A refusal of the tool, not a breakdown: no outage, the bubble shows it as done.
+    expect(await run(tool, { query: 'encore' }, ctx)).toStrictEqual({
       ok: false,
       error: 'Search limit reached: 3 searches per reply. Answer with what was already found.',
     });

@@ -109,7 +109,8 @@ export async function startTestServer(
   // Registered first, so closed last: the app aborts its model calls before.
   onTestFinished(() => fake.close());
   const env = { ...appOverrides.env, LLM_BASE_URL: fake.baseUrl };
-  const llm = createLlmClient(testConfig({ ...appOverrides, env }).llm);
+  // Always the first wording of a tool's bubbles: the tests know what they read.
+  const llm = createLlmClient(testConfig({ ...appOverrides, env }).llm, { random: () => 0 });
   const test = await buildTestApp({ ...appOverrides, env, llm });
   await test.app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = test.app.server.address() as AddressInfo;
