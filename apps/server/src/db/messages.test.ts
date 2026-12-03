@@ -90,6 +90,39 @@ describe('MessageStore (in memory)', () => {
     listed.forEach((m) => messageSchema.parse(m));
   });
 
+  it('list gives each reply the memory events it made, and nothing to the others', () => {
+    const bystander = seedBystander();
+    const { id } = db.conversations.create();
+    const append = (role: 'user' | 'assistant') =>
+      db.messages.append({ conversationId: id, role, content: role, status: 'complete' });
+    const question = append('user');
+    const first = append('assistant');
+    const quiet = append('assistant');
+    const second = append('assistant');
+    const { event: saved } = db.memory.remember({
+      messageId: second.id,
+      text: 'Habite à Annecy',
+      origin: 'said',
+    });
+    const { event: earlier } = db.memory.remember({
+      messageId: first.id,
+      text: 'Aime le far',
+      origin: 'inferred',
+    });
+    // Only replies carry a memory line: an event tied to a message of the owner is not shown.
+    db.memory.remember({ messageId: question.id, text: 'Code en TypeScript', origin: 'said' });
+    const listed = db.messages.list(id);
+    expect(listed.map((message) => message.memory)).toEqual([
+      undefined,
+      [earlier],
+      undefined,
+      [saved],
+    ]);
+    expect(listed.map((message) => messageSchema.parse(message))).toEqual(listed);
+    expect(listed[2]).toEqual(quiet);
+    bystander.expectUntouched();
+  });
+
   it('list and last follow seq, not id or date', () => {
     // ids decrease and the clock goes backwards: ordering by id or createdAt would reverse the result.
     const reversed = createDb(':memory:', {

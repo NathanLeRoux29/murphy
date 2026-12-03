@@ -15,6 +15,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl)
 - [Docker](#docker)
 - [Recherche web avec SearXNG](#recherche-web-avec-searxng)
+- [Mémoire](#mémoire)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -179,6 +180,12 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                        | `200`                           |
 | `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…" }`. La réponse arrive en flux SSE.                      | `200`, flux `text/event-stream` |
 | `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE. | `200`, flux `text/event-stream` |
+| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                | `200`                           |
+| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                  | `201`, le fait                  |
+| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                           | `200`, le fait                  |
+| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                    | `204`, sans corps               |
+| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                       | `204`, sans corps               |
+| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                              | `200`, `{ "events": [...] }`    |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -188,6 +195,7 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 - `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec) ;
 - `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "tool", "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `tool` est le nom de l'outil (`web_search`, `read_page`, `datetime`, ou `weather` dans les réponses enregistrées avant le retrait de l'outil météo), toujours présent pour une bulle enregistrée par ce serveur, absent pour une bulle plus ancienne ; `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé), `failed` (le service de l'outil est en panne, `label` dit ce que Murphy n'a pas pu faire) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
 - `sources` (facultatif) : les pages web que la réponse cite, sous la forme `[{ "number", "url", "title", "site" }]`, numérotées 1, 2, 3… dans leur ordre d'apparition, comme les `[n]` de `content` (voir [Recherche web avec SearXNG](#recherche-web-avec-searxng)). **Absent** pour une réponse qui ne cite aucune source.
+- `memory` (facultatif) : ce que Murphy a fait à la fiche mémoire pendant la réponse, dans l'ordre, sous la forme `[{ "id", "kind", "factId", "text", "undone", … }]` (voir [Mémoire](#mémoire)). **Absent** pour une réponse qui n'a rien changé, et pour les messages de l'utilisateur.
 
 ```json
 {
@@ -233,6 +241,8 @@ Toutes les erreurs JSON ont la même forme :
 | `500`  | `internal`        | `Erreur interne du serveur.`                            | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
 
 Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
+
+Les erreurs propres à la fiche mémoire sont décrites dans [Mémoire](#erreurs-de-la-mémoire).
 
 Une erreur détectée **avant** l'ouverture du flux (corps invalide, conversation inconnue, `409`…) est toujours une réponse JSON. Une fois le flux ouvert, les problèmes arrivent sous forme d'événement `error`.
 
@@ -839,6 +849,89 @@ Si un moteur apparaît dans `bloques` (captcha, accès refusé), la recherche ma
 
 Dans `docker logs searxng`, l'avertissement `missing config file: /etc/searxng/limiter.toml` et, à chaque recherche, `X-Forwarded-For nor X-Real-IP header is set!` sont normaux : le limiteur est coupé.
 
+## Mémoire
+
+Murphy garde une **fiche** de faits courts sur toi (« Habite à Annecy »), qu'il lira à chaque message. La fiche est dans la base SQLite, avec les conversations (tables `memory_facts` et `memory_events`) : elle ne part vers aucun autre service que le modèle.
+
+Les fonctions du serveur qui permettent à Murphy de retenir, mettre à jour, oublier ou remplacer un fait pendant une réponse sont en place ; l'outil qui les lui donne arrive avec la suite de l'étape 4. Les routes ci-dessous servent à l'appli pour montrer et corriger la fiche.
+
+### Un fait
+
+Un **fait** a la forme `{ "id", "text", "origin", "createdAt", "updatedAt", "conversationId", "conversationTitle" }` :
+
+- `text` : une phrase courte, de 1 à 120 caractères après retrait des espaces au début et à la fin, sur une seule ligne, sans caractère invisible ;
+- `origin` : `said` (« Dit par toi »), `inferred` (« Déduit par Murphy ») ou `manual` (« Ajouté par toi ») ; un fait que tu corriges devient `said` ;
+- `conversationId` et `conversationTitle` : la discussion où Murphy l'a appris, et son titre. Les deux valent `null` pour un fait ajouté à la main ; `conversationTitle` vaut aussi `null` pour une discussion sans titre. **Supprimer une discussion garde ses faits** : ils perdent seulement le lien (`conversationId` à `null`).
+
+La fiche garde **100 faits au plus**. `GET /memory` les rend du plus récemment appris au plus ancien ; une correction ne change pas la place d'un fait.
+
+### Ce que Murphy a fait pendant une réponse
+
+Chaque changement que Murphy fait à la fiche est enregistré avec sa réponse : c'est la ligne « Murphy a retenu : … » sous la réponse, qui reste après rechargement (`memory` dans `GET /conversations/:id/messages`). Un **événement** a la forme `{ "id", "kind", "factId", "text", "undone" }`, plus :
+
+- `kind` : `saved` (retenu), `updated` (mis à jour, avec `previous`, l'ancien texte) ou `forgotten` (oublié) ;
+- `reason: "make_room"` et `replacedBy` (l'`id` du nouveau fait) pour un fait oublié parce que la fiche était pleine : Murphy oublie un fait et en retient un autre **en une seule fois**, ou pas du tout si le nouveau fait est refusé ;
+- `undone` : `true` une fois l'événement annulé.
+
+Les événements disparaissent avec la discussion. « Tout effacer » (`DELETE /memory`) vide la fiche mais garde les événements : la ligne sous chaque réponse reste lisible.
+
+### Annuler
+
+`POST /memory/events/:id/undo` annule un événement **seulement si aucun fait touché n'a changé depuis** (corrigé, supprimé, ou modifié par un autre événement, même pour revenir au même texte) :
+
+| Événement                              | Annuler                                                                                                                                 |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `saved`                                | supprime le fait                                                                                                                        |
+| `updated`                              | remet l'ancien texte et l'ancienne origine                                                                                              |
+| `forgotten`                            | remet le fait tel qu'il était (même `id`, même date, même discussion si elle existe encore) ; refusé si la fiche est pleine entre-temps |
+| `forgotten` avec `reason: "make_room"` | échange toujours, fiche pleine ou non : l'ancien fait revient, le fait `replacedBy` part                                                |
+
+La réponse est la liste des événements annulés, avec `undone: true` : l'événement, et pour un échange, aussi l'événement `saved` du nouveau fait, annulé avec lui.
+
+### Faits refusés
+
+Le serveur refuse un fait (ajout à la main, correction, ou écriture par Murphy) qui ressemble à un secret, en plus des consignes données au modèle :
+
+- un **numéro de carte** : 13 à 19 chiffres, d'un bloc ou en groupes séparés par une espace ou un tiret, qui passent le contrôle de Luhn. Un numéro de téléphone (10 ou 11 chiffres) passe ;
+- une **clé ou un jeton** reconnaissable à son préfixe (`sk-`, `ghp_`, `github_pat_`, `glpat-`, `xoxb-`, `AKIA`, `AIza`, `hf_`, `npm_`, `tskey-`, jeton JWT, en-tête de clé privée…) ;
+- une **longue suite aléatoire** : au moins 20 lettres et chiffres d'un bloc, avec un chiffre, ou avec majuscules et minuscules mêlées comme en base64. Un mot long, un nombre long, une adresse web ou e-mail passent ;
+- un fait qui **donne un mot de passe** : « mot de passe », « mdp », « password », « passphrase », « phrase secrète » suivi, à quelques mots près, de « : », « = », « est » ou « c'est » et d'une valeur. « Utilise un gestionnaire de mots de passe » passe ;
+- un fait qui **donne un code** : un code toujours secret (digicode, code PIN, PUK, CVV, cryptogramme, code de la porte, de l'alarme, du wifi…) suivi d'une valeur ou d'un mot d'au moins trois chiffres ; n'importe quel « code » suivi de « : » ou « est » et d'une valeur avec un chiffre, ou directement d'un nombre ; « PIN » suivi de 4 chiffres ou plus. « Code en TypeScript », « Code postal : 38000 », « code de la route » passent.
+
+Les adresses, les dates et les numéros de téléphone ne sont pas des secrets : ils passent. Le filtre réduit le risque sans le supprimer : un secret écrit en toutes lettres peut passer, et la ligne sous la réponse le montre alors, pour le supprimer.
+
+### Erreurs de la mémoire
+
+| Statut | `code`            | Message                                                                                                  | Quand                                                                                                 |
+| ------ | ----------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de fait invalide.` ou `Identifiant d'événement invalide.`                                   | `:id` n'est pas un UUID. Vérifié avant le corps.                                                      |
+| `400`  | `invalid_request` | `Le fait doit tenir sur une ligne, entre 1 et 120 caractères.`                                           | Corps absent, sans `text` texte, vide, trop long, sur plusieurs lignes ou avec un caractère invisible |
+| `400`  | `invalid_request` | `Ce fait ressemble à un mot de passe, un code, un numéro de carte ou une clé : il n'est pas enregistré.` | Fait refusé par le filtre des secrets                                                                 |
+| `404`  | `not_found`       | `Fait introuvable.` ou `Événement introuvable.`                                                          | Aucun fait, ou aucun événement, avec cet identifiant                                                  |
+| `409`  | `conflict`        | `Ta fiche est pleine. Pour ajouter un fait à la main, supprime d'abord un fait.`                         | Ajout à la main dans une fiche de 100 faits                                                           |
+| `409`  | `conflict`        | `Ce fait a changé depuis : l'annulation n'est plus possible.`                                            | Annulation alors qu'un fait touché a changé depuis                                                    |
+| `409`  | `conflict`        | `Ta fiche est pleine : supprime d'abord un fait pour remettre celui-ci.`                                 | Annulation d'un oubli ordinaire dans une fiche redevenue pleine                                       |
+| `409`  | `conflict`        | `Déjà annulé.`                                                                                           | Annulation d'un événement déjà annulé                                                                 |
+
+### Exemples avec `curl`
+
+Avec `MURPHY_URL` et `ACCESS_TOKEN` définis comme dans [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl) :
+
+```bash
+# La fiche
+curl -s "$MURPHY_URL/memory" -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# Ajouter un fait à la main
+curl -s -X POST "$MURPHY_URL/memory" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "text": "Habite à Annecy" }'
+
+# Annuler ce que Murphy a fait : l'identifiant de l'événement se lit dans `memory` d'un message
+curl -s -X POST "$MURPHY_URL/memory/events/<id de l'événement>/undo" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
 ## Données et sauvegarde
 
 Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
@@ -850,7 +943,7 @@ Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mo
 
 Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits.
 
-À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`).
+À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`), et la fiche mémoire d'une base plus ancienne commence vide.
 
 ### Sauvegarder pendant que le serveur tourne
 

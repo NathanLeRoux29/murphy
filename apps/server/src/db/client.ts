@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createConversationStore, type ConversationStore } from './conversations';
+import { createMemoryStore, type MemoryStore } from './memory';
 import { createMessageStore, type MessageStore } from './messages';
 import * as schema from './schema';
 import { createSettingStore, type SettingStore } from './settings';
@@ -14,6 +15,8 @@ export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 export interface Db {
   conversations: ConversationStore;
   messages: MessageStore;
+  /** The memory card, and what Murphy did to it during each reply. */
+  memory: MemoryStore;
   settings: SettingStore;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
@@ -58,12 +61,14 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     // No `cause`: driver errors can embed SQL. The folder belongs to the deployment.
     throw new MigrationsError(options.migrationsFolder);
   }
-  const messages = createMessageStore(db, now, newId);
+  const memory = createMemoryStore(db, now, newId);
+  const messages = createMessageStore(db, now, newId, memory);
   // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server.
   messages.cancelRunningActivity();
   return {
     conversations: createConversationStore(db, now, newId),
     messages,
+    memory,
     settings: createSettingStore(db),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),

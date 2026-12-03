@@ -12,6 +12,7 @@ import {
 } from '@murphy/shared';
 import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
+import type { MemoryStore } from './memory';
 import { conversations, messages } from './schema';
 
 export interface MessageStore {
@@ -44,6 +45,7 @@ export interface MessageStore {
    * a bubble still running then was left by a server stopped hard during a tool.
    */
   cancelRunningActivity(): void;
+  /** The messages of a conversation, in order, each reply with what it did to the memory. */
   list(conversationId: string): Message[];
   /** The texts of the owner's messages of the conversation, in order: nothing else is read. */
   userContents(conversationId: string): string[];
@@ -110,6 +112,7 @@ export function createMessageStore(
   db: DrizzleDb,
   now: () => number,
   newId: () => string,
+  memory: Pick<MemoryStore, 'eventsByMessage'>,
 ): MessageStore {
   return {
     append(input) {
@@ -172,13 +175,18 @@ export function createMessageStore(
         .run();
     },
     list(conversationId) {
+      const events = memory.eventsByMessage(conversationId);
       return db
         .select()
         .from(messages)
         .where(eq(messages.conversationId, conversationId))
         .orderBy(asc(messages.seq))
         .all()
-        .map(toMessage);
+        .map((row) => {
+          const message = toMessage(row);
+          const memoryEvents = row.role === 'assistant' ? events.get(row.id) : undefined;
+          return memoryEvents === undefined ? message : { ...message, memory: memoryEvents };
+        });
     },
     userContents(conversationId) {
       return db

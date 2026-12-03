@@ -45,6 +45,46 @@ describe('createDb', () => {
     raw.close();
   });
 
+  it('enforces the origins, kinds and reasons of the memory, and its links', () => {
+    const file = path.join(dir, 'memory.sqlite');
+    const db = createDb(file, { migrationsFolder, now: () => 1_000, newId: makeIds() });
+    const { id: conversationId } = db.conversations.create();
+    const { id: messageId } = db.messages.append({
+      conversationId,
+      role: 'assistant',
+      content: 'Noté.',
+      status: 'complete',
+    });
+    db.close();
+    const raw = new Database(file);
+    raw.pragma('foreign_keys = ON');
+    const fact = (id: string, origin: string, conversation: string | null = null) =>
+      raw
+        .prepare(
+          "INSERT INTO memory_facts (id, text, origin, conversation_id, revision, created_at, updated_at) VALUES (?, 'Un fait', ?, ?, 1, 0, 0)",
+        )
+        .run(id, origin, conversation);
+    const event = (id: string, kind: string, reason: string | null, message = messageId) =>
+      raw
+        .prepare(
+          "INSERT INTO memory_events (id, message_id, seq, kind, fact_id, text, origin, reason, fact_revision, created_at) VALUES (?, ?, ?, ?, 'f', 'Un fait', 'said', ?, 1, 0)",
+        )
+        .run(id, message, Number(id.slice(1)), kind, reason);
+    expect(() => fact('f1', 'guessed')).toThrow(/CHECK/);
+    expect(() => fact('f2', 'said', 'no-such-conversation')).toThrow(/FOREIGN KEY/);
+    expect(() => fact('f3', 'inferred', conversationId)).not.toThrow();
+    expect(() => event('e1', 'moved', null)).toThrow(/CHECK/);
+    expect(() => event('e2', 'forgotten', 'tired')).toThrow(/CHECK/);
+    expect(() => event('e3', 'saved', null, 'no-such-message')).toThrow(/FOREIGN KEY/);
+    expect(() => event('e4', 'forgotten', 'make_room')).not.toThrow();
+    raw.prepare('DELETE FROM conversations WHERE id = ?').run(conversationId);
+    expect(raw.prepare('SELECT conversation_id FROM memory_facts').all()).toEqual([
+      { conversation_id: null },
+    ]);
+    expect(raw.prepare('SELECT id FROM memory_events').all()).toEqual([]);
+    raw.close();
+  });
+
   it('uses WAL journaling on a file database', () => {
     const file = path.join(dir, 'wal.sqlite');
     createDb(file, { migrationsFolder }).close();

@@ -22,6 +22,12 @@ describe('parseId', () => {
       );
     },
   );
+
+  it('refuses with the message given for another kind of identifier', () => {
+    expect(() => parseId({ id: 'nope' }, 'Identifiant de fait invalide.')).toThrow(
+      'Identifiant de fait invalide.',
+    );
+  });
 });
 
 describe('requireConversation', () => {

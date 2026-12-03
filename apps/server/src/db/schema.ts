@@ -39,6 +39,82 @@ export const messages = sqliteTable(
   ],
 );
 
+/** The facts of the memory card, which Murphy reads with every message. */
+export const memoryFacts = sqliteTable(
+  'memory_facts',
+  {
+    id: text('id').primaryKey(),
+    text: text('text').notNull(),
+    origin: text('origin', { enum: ['said', 'inferred', 'manual'] }).notNull(),
+    /** The conversation the fact was learned in; null for a fact added by hand, or once deleted. */
+    conversationId: text('conversation_id').references(() => conversations.id, {
+      onDelete: 'set null',
+    }),
+    /**
+     * Grows with every write of the fact: an event keeps the revision it left, so that an undo
+     * knows whether the fact changed since.
+     */
+    revision: integer('revision').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('memory_facts_created_at_idx').on(table.createdAt),
+    check('memory_facts_origin_check', sql`${table.origin} IN ('said', 'inferred', 'manual')`),
+  ],
+);
+
+/**
+ * What Murphy did to the memory card during a reply: the line under the reply, shown again on
+ * reload, and what an undo needs. Gone with the reply.
+ */
+export const memoryEvents = sqliteTable(
+  'memory_events',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    /** The order of the events of a reply. */
+    seq: integer('seq').notNull(),
+    kind: text('kind', { enum: ['saved', 'updated', 'forgotten'] }).notNull(),
+    /** No foreign key: the fact may be gone, forgotten or removed since. */
+    factId: text('fact_id').notNull(),
+    /** The fact as saved, updated to, or forgotten. */
+    text: text('text').notNull(),
+    /** Its origin as saved, updated to, or forgotten. */
+    origin: text('origin', { enum: ['said', 'inferred', 'manual'] }).notNull(),
+    /** For an update: the text and the origin before. */
+    previous: text('previous'),
+    previousOrigin: text('previous_origin', { enum: ['said', 'inferred', 'manual'] }),
+    /** For a fact forgotten to make room for a new one: `make_room`, and the new fact. */
+    reason: text('reason', { enum: ['make_room'] }),
+    replacedBy: text('replaced_by'),
+    /** The revision of the fact the event left (saved, updated) or found (forgotten). */
+    factRevision: integer('fact_revision').notNull(),
+    /** For a forgotten fact, to put it back as it was: when and where it was learned. */
+    factCreatedAt: integer('fact_created_at'),
+    factConversationId: text('fact_conversation_id').references(() => conversations.id, {
+      onDelete: 'set null',
+    }),
+    undone: integer('undone', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    unique('memory_events_message_id_seq_unique').on(table.messageId, table.seq),
+    index('memory_events_fact_id_idx').on(table.factId),
+    check('memory_events_kind_check', sql`${table.kind} IN ('saved', 'updated', 'forgotten')`),
+    check(
+      'memory_events_origin_check',
+      sql`${table.origin} IN ('said', 'inferred', 'manual') AND (${table.previousOrigin} IS NULL OR ${table.previousOrigin} IN ('said', 'inferred', 'manual'))`,
+    ),
+    check(
+      'memory_events_reason_check',
+      sql`${table.reason} IS NULL OR ${table.reason} = 'make_room'`,
+    ),
+  ],
+);
+
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

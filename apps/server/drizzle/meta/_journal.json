@@ -29,6 +29,13 @@
       "when": 1796242443603,
       "tag": "0003_messages_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796334081481,
+      "tag": "0004_memory",
+      "breakpoints": true
     }
   ]
 }
