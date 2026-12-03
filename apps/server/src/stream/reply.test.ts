@@ -1384,7 +1384,7 @@ describe('streamAssistantReply, relaying the tools', () => {
         text('Je regarde. '),
         toolStart(CALL_A, SEARCH),
         toolResult(CALL_A, SEARCH_DONE),
-        text('Il fait doux.'),
+        text('La pâte repose une heure.'),
       ]),
     );
     await streamAssistantReply(t.context);
@@ -1400,12 +1400,12 @@ describe('streamAssistantReply, relaying the tools', () => {
         label: SEARCH_DONE,
         state: 'done',
       },
-      { type: 'delta', text: 'Il fait doux.' },
+      { type: 'delta', text: 'La pâte repose une heure.' },
       { type: 'done', messageId: t.assistant.id },
     ]);
     expect(t.reply()).toEqual({
       ...t.assistant,
-      content: 'Je regarde. Il fait doux.',
+      content: 'Je regarde. La pâte repose une heure.',
       status: 'complete',
       activity: [{ tool: 'web_search', label: SEARCH_DONE, state: 'done' }],
     });
@@ -1437,13 +1437,13 @@ describe('streamAssistantReply, relaying the tools', () => {
       { tool: 'web_search', label: SEARCH_DONE, state: 'done' },
     ]);
 
-    push(text('Il fait doux.'), 'end');
+    push(text('La pâte repose une heure.'), 'end');
     await finished;
     expect(saved).toEqual([
       [{ tool: 'web_search', label: SEARCH, state: 'running' }],
       [{ tool: 'web_search', label: SEARCH_DONE, state: 'done' }],
     ]);
-    expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
+    expect(t.reply()).toMatchObject({ content: 'La pâte repose une heure.', status: 'complete' });
   });
 
   it('relays two calls of one round as start, start, result, result, and keeps their order', async () => {
@@ -1453,7 +1453,7 @@ describe('streamAssistantReply, relaying the tools', () => {
         toolStart(CALL_B, CLOCK),
         toolResult(CALL_A, SEARCH_DONE),
         toolResult(CALL_B, CLOCK_DONE),
-        text('Il fait doux, et il est midi.'),
+        text('La pâte repose une heure, et il est midi.'),
       ]),
     );
     await streamAssistantReply(t.context);
@@ -1711,10 +1711,10 @@ describe('streamAssistantReply, relaying the tools', () => {
       await sent(t, 3);
       t.timers.advance(IDLE_TIMEOUT_MS - 1);
       expect(t.controller.signal.aborted).toBe(false);
-      push(text('Il fait doux.'), 'end');
+      push(text('La pâte repose une heure.'), 'end');
       await finished;
 
-      expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
+      expect(t.reply()).toMatchObject({ content: 'La pâte repose une heure.', status: 'complete' });
       t.expectAllReleased();
     });
 
@@ -1779,13 +1779,17 @@ describe('streamAssistantReply, relaying the tools', () => {
         activity: PREVIOUS_ACTIVITY,
       } as const;
       const t = await setupRetry(
-        scriptedLlm([toolStart(CALL_A, SEARCH), toolResult(CALL_A, SEARCH_DONE), text('Doux.')]),
+        scriptedLlm([
+          toolStart(CALL_A, SEARCH),
+          toolResult(CALL_A, SEARCH_DONE),
+          text('La pâte repose une heure.'),
+        ]),
         previous,
       );
       await streamAssistantReply(t.context);
 
       expect(t.reply()).toMatchObject({
-        content: 'Doux.',
+        content: 'La pâte repose une heure.',
         status: 'complete',
         activity: [{ tool: 'web_search', label: SEARCH_DONE, state: 'done' }],
       });

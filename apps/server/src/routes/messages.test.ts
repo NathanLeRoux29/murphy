@@ -927,8 +927,9 @@ describe("Murphy's tools", () => {
   });
 
   it('shows a tool that refused on its own as done: a forbidden address is no breakdown', async () => {
+    const pages = fakePageReader();
     const server = await startTestServer({
-      web: { search: fakeSearxng().service, reader: fakePageReader().reader },
+      web: { search: fakeSearxng().service, reader: pages.reader },
     });
     server.fake.enqueueStream(
       {
@@ -950,6 +951,12 @@ describe("Murphy's tools", () => {
     expect(answer?.activity).toEqual([
       { tool: 'read_page', label: 'a épluché la page inconnu.exemple.test', state: 'done' },
     ]);
+    // A refusal, not a read: the page was never asked for.
+    expect(pages.urls).toEqual([]);
+    expect(lastToolResult(server, 1)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Address not allowed') as unknown,
+    });
   });
 
   it('reads back the bubbles saved before they named their tool', async () => {
