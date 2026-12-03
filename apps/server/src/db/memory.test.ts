@@ -110,7 +110,7 @@ describe('MemoryStore', () => {
       const second = db.memory.add('Deuxième');
       const third = db.memory.add('Troisième');
       // A correction does not move a fact: the list follows when it was learned.
-      db.memory.correct(first.id, 'Premier, corrigé', 'said');
+      db.memory.correct(first.id, 'Premier, corrigé');
       expect(db.memory.list().map((fact) => fact.id)).toEqual([third.id, second.id, first.id]);
     });
 
@@ -146,7 +146,7 @@ describe('MemoryStore', () => {
     it('corrects a fact: its text, `said` origin and date change, the rest stays', () => {
       const { messageId, conversationId } = seedReply();
       const { fact } = db.memory.remember({ messageId, text: 'Habite à Lyon', origin: 'inferred' });
-      const corrected = db.memory.correct(fact.id, ' Habite à Annecy ', 'said');
+      const corrected = db.memory.correct(fact.id, ' Habite à Annecy ');
       expect(corrected).toEqual({
         ...fact,
         text: 'Habite à Annecy',
@@ -158,19 +158,36 @@ describe('MemoryStore', () => {
       expect(db.memory.get(fact.id)).toEqual(corrected);
     });
 
+    it('keeps a fact added by hand `manual` when it is corrected', () => {
+      const fact = db.memory.add('Préfère le tutoiement');
+      const corrected = db.memory.correct(fact.id, 'Préfère le vouvoiement');
+      expect(corrected).toMatchObject({
+        text: 'Préfère le vouvoiement',
+        origin: 'manual',
+        conversationId: null,
+      });
+      expect(db.memory.get(fact.id)?.origin).toBe('manual');
+    });
+
+    it('makes a fact Murphy said or inferred `said` when it is corrected', () => {
+      const { messageId } = seedReply();
+      for (const origin of ['said', 'inferred'] as const) {
+        const { fact } = db.memory.remember({ messageId, text: `Fait ${origin}`, origin });
+        expect(db.memory.correct(fact.id, `Corrigé ${origin}`).origin).toBe('said');
+      }
+    });
+
     it('refuses to correct an unknown fact, or with a refused text', () => {
       const fact = db.memory.add('Habite à Annecy');
-      expect(refusal(() => db.memory.correct(UNKNOWN_ID, 'Habite à Lyon', 'said'))).toBe(
-        'fact_not_found',
-      );
-      expect(refusal(() => db.memory.correct(fact.id, '', 'said'))).toBe('invalid');
-      expect(refusal(() => db.memory.correct(fact.id, 'Code : 1234', 'said'))).toBe('secret');
+      expect(refusal(() => db.memory.correct(UNKNOWN_ID, 'Habite à Lyon'))).toBe('fact_not_found');
+      expect(refusal(() => db.memory.correct(fact.id, ''))).toBe('invalid');
+      expect(refusal(() => db.memory.correct(fact.id, 'Code : 1234'))).toBe('secret');
       expect(db.memory.get(fact.id)).toEqual(fact);
     });
 
     it('corrects a fact even when the card is full', () => {
       const fact = nth(fill(MAX_MEMORY_FACTS), 0);
-      expect(db.memory.correct(fact.id, 'Corrigé', 'said').text).toBe('Corrigé');
+      expect(db.memory.correct(fact.id, 'Corrigé').text).toBe('Corrigé');
     });
 
     it('removes one fact, and tells whether there was one', () => {
@@ -527,6 +544,23 @@ describe('MemoryStore', () => {
       });
     });
 
+    it('puts `manual` back when undoing an update of a corrected fact added by hand', () => {
+      const { messageId } = seedReply();
+      const fact = db.memory.add('Habite à Lyon');
+      db.memory.correct(fact.id, 'Habite à Grenoble');
+      const { event } = db.memory.update({
+        messageId,
+        factId: fact.id,
+        text: 'Habite à Annecy',
+        origin: 'said',
+      });
+      db.memory.undo(event.id);
+      expect(db.memory.get(fact.id)).toMatchObject({
+        text: 'Habite à Grenoble',
+        origin: 'manual',
+      });
+    });
+
     it('undoes a forgotten fact by putting it back as it was', () => {
       const { messageId, conversationId } = seedReply('Musique');
       const { fact } = db.memory.remember({ messageId, text: 'Aime le jazz', origin: 'inferred' });
@@ -622,7 +656,7 @@ describe('MemoryStore', () => {
           text: 'Nouveau',
           origin: 'said',
         });
-        if (change === 'corrected') db.memory.correct(fact.id, 'Corrigé', 'said');
+        if (change === 'corrected') db.memory.correct(fact.id, 'Corrigé');
         else db.memory.remove(fact.id);
         const before = db.memory.list();
         expect(refusal(() => db.memory.undo(nth(events, index).id))).toBe(reason);
@@ -687,7 +721,7 @@ describe('MemoryStore', () => {
     ] as const)('refuses to undo a saved fact %s since', (change, reason) => {
       const { messageId } = seedReply();
       const { fact, event } = db.memory.remember({ messageId, text: 'Retenu', origin: 'said' });
-      if (change === 'corrected') db.memory.correct(fact.id, 'Corrigé', 'said');
+      if (change === 'corrected') db.memory.correct(fact.id, 'Corrigé');
       else db.memory.remove(fact.id);
       const before = db.memory.list();
       expect(refusal(() => db.memory.undo(event.id))).toBe(reason);

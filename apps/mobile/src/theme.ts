@@ -29,6 +29,13 @@ export const colors = Object.freeze({
   onPrimaryButton: '#000000',
   /** Voile qui assombrit l'écran sous le panneau du bas : noir à 70 %. */
   backdrop: '#000000B3',
+  /** Jaune d'attention : jauge de la mémoire presque pleine, et son message, sur `warningBackground`. */
+  warning: '#FCD34D',
+  warningBackground: '#2A2206',
+  /** Fond rouge sombre d'un message de danger (fiche mémoire pleine), écrit en `danger`. */
+  dangerBackground: '#2A0F0F',
+  /** Rail de la jauge de la mémoire, sous sa partie remplie. */
+  gaugeTrack: '#1A1A1A',
 } as const);
 
 /** Couleurs de la mascotte (spec §3.1), provisoire comme elle. */

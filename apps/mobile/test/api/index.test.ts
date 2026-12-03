@@ -1,4 +1,4 @@
-import { api, currentSettings, streamDeps } from '../../src/api';
+import { api, currentSettings, memoryApi, streamDeps } from '../../src/api';
 import { ApiError } from '../../src/api/errors';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { sendMessage, type StreamHandlers } from '../../src/api/stream';
@@ -85,6 +85,30 @@ describe('client API de l’appli', () => {
     const error: unknown = await api.listConversations().catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).failure).toEqual({ kind: 'offline' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('client de la mémoire de l’appli', () => {
+  it('appelle le serveur des réglages avec le code d’accès, par le fetch de l’appli', async () => {
+    fetchMock.mockResolvedValueOnce(json({ facts: [] }));
+
+    await expect(memoryApi.listFacts()).resolves.toEqual([]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe(`${TEST_SETTINGS.serverUrl}/memory`);
+    expect(init?.headers).toMatchObject({
+      authorization: `Bearer ${TEST_SETTINGS.accessToken}`,
+    });
+  });
+
+  it('échoue en « offline » sans appeler le serveur quand les réglages manquent', async () => {
+    useSettingsStore.setState({ settings: null });
+
+    const error: unknown = await memoryApi.listFacts().catch((caught: unknown) => caught);
+
     expect((error as ApiError).failure).toEqual({ kind: 'offline' });
     expect(fetchMock).not.toHaveBeenCalled();
   });

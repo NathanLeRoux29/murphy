@@ -85,6 +85,7 @@ export interface ApiClientDeps {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/** A route of the server's contract, with what its answer must be. */
 interface Endpoint extends Route {
   /** The only success status the contract allows for this route. */
   status: number;
@@ -134,18 +135,24 @@ export function conversationPath(id: string): string {
   return `/conversations/${encodeURIComponent(id)}`;
 }
 
-function validate<T>(schema: Schema<T>, data: unknown): T {
+/** The data, read by `schema`; anything it cannot read fails as `invalid-response`. */
+export function validate<T>(schema: Schema<T>, data: unknown): T {
   const result = schema.safeParse(data);
   if (!result.success) throw new ApiError({ kind: 'invalid-response' });
   return result.data;
 }
 
-export function createApiClient(deps: ApiClientDeps): ApiClient {
+/**
+ * Sends a request to an endpoint and gives the parsed JSON body of a success (`undefined` for a
+ * 204); throws an `ApiError` otherwise. Shared by the API client and the memory client.
+ */
+export type Requester = (endpoint: Endpoint) => Promise<unknown>;
+
+export function createRequester(deps: ApiClientDeps): Requester {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const timers = deps.timers ?? systemTimers;
 
-  /** Sends the request and returns the parsed JSON body of a success (`undefined` for a 204). */
-  async function request(endpoint: Endpoint): Promise<unknown> {
+  return async function request(endpoint) {
     let settings: Settings;
     try {
       settings = deps.getSettings();
@@ -184,7 +191,11 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     const data = parseJsonBody(response, text);
     if (data === undefined) throw new ApiError({ kind: 'invalid-response' });
     return data;
-  }
+  };
+}
+
+export function createApiClient(deps: ApiClientDeps): ApiClient {
+  const request = createRequester(deps);
 
   return {
     async health() {

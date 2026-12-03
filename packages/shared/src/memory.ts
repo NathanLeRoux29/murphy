@@ -21,7 +21,7 @@ export const memoryFactTextSchema = z
 /**
  * Where a fact comes from: `said` by the owner (« Dit par toi »), a fact the owner corrected
  * included; `inferred` by Murphy (« Déduit par Murphy »); added by hand, `manual` (« Ajouté par
- * toi »).
+ * toi »), even once corrected.
  */
 export const memoryOriginSchema = z.enum(['said', 'inferred', 'manual']);
 

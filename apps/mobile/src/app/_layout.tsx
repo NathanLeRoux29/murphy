@@ -124,6 +124,14 @@ export default function RootLayout() {
             unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
           }}
         />
+        <Stack.Screen
+          name="memory"
+          options={{
+            title: 'Mémoire',
+            // Same reason as the settings screen.
+            unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+          }}
+        />
       </Stack>
     </ThemeProvider>
   );

@@ -111,6 +111,12 @@ describe('écran Personnalité', () => {
       screen.getByText(`${String(PERSONALITY_MAX_LENGTH - 1)} caractères restants`),
     ).toBeOnTheScreen();
 
+    // Comme le serveur, sans les espaces du début et de la fin.
+    await type('  Tu es joueur.  ');
+    expect(
+      screen.getByText(`${String(PERSONALITY_MAX_LENGTH - 13)} caractères restants`),
+    ).toBeOnTheScreen();
+
     // Et le pluriel disparaît au dernier caractère.
     await type('a'.repeat(PERSONALITY_MAX_LENGTH - 1));
     expect(screen.getByText('1 caractère restant')).toBeOnTheScreen();

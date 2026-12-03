@@ -905,7 +905,7 @@ Le serveur de bout en bout (`pnpm e2e:serve`) le joue aussi, sans jamais joindre
 Un **fait** a la forme `{ "id", "text", "origin", "createdAt", "updatedAt", "conversationId", "conversationTitle" }` :
 
 - `text` : une phrase courte, de 1 à 120 caractères après retrait des espaces au début et à la fin, sur une seule ligne, sans caractère invisible ;
-- `origin` : `said` (« Dit par toi »), `inferred` (« Déduit par Murphy ») ou `manual` (« Ajouté par toi ») ; un fait que tu corriges devient `said` ;
+- `origin` : `said` (« Dit par toi »), `inferred` (« Déduit par Murphy ») ou `manual` (« Ajouté par toi ») ; un fait que tu corriges devient `said`, sauf un fait ajouté à la main, qui reste `manual` (annuler ensuite une mise à jour de Murphy remet l'origine d'avant, `manual` comprise) ;
 - `conversationId` et `conversationTitle` : la discussion où Murphy l'a appris, et son titre. Les deux valent `null` pour un fait ajouté à la main ; `conversationTitle` vaut aussi `null` pour une discussion sans titre. **Supprimer une discussion garde ses faits** : ils perdent seulement le lien (`conversationId` à `null`).
 
 La fiche garde **100 faits au plus**. `GET /memory` les rend du plus récemment appris au plus ancien ; une correction ne change pas la place d'un fait.

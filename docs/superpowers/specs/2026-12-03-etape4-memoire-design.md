@@ -28,7 +28,7 @@ Murphy se souvient de ce qui compte sur le propriétaire d'une discussion à l'a
 | Couleurs | Style visuel d'origine de la maquette : jauge **violette**, **jaune** à partir de 90 faits, **rouge** à 100 ; message coloré assorti (« Plus que N places… » en jaune, « Ta fiche est pleine… » en rouge) ; bouton « Ajouter un fait » neutre. | Le propriétaire voit d'un coup d'œil que la fiche se remplit ; Murphy fait quand même de la place lui-même quand elle est pleine. |
 | Bulles d'outils | Pas de bulle pour l'outil `memory` (la ligne mémoire la remplace) ; la recherche dans les discussions a des bulles aux libellés variés, comme les autres outils. | Ne pas dire deux fois la même chose sous une réponse. |
 
-Détails tranchés : la ligne mémoire reste après rechargement ; une ligne par fait jusqu'à 2, une ligne groupée au-delà ; un fait corrigé par le propriétaire devient « Dit par toi » ; trois origines, « Dit par toi », « Déduit par Murphy », « Ajouté par toi » ; une discussion citée s'ouvre au message cité, mis en évidence un instant ; rien d'automatique pour les faits datés (« part en vacances en juillet ») ; l'appli tutoie.
+Détails tranchés : la ligne mémoire reste après rechargement ; une ligne par fait jusqu'à 2, une ligne groupée au-delà ; un fait corrigé par le propriétaire devient « Dit par toi », sauf un fait ajouté à la main, qui reste « Ajouté par toi » ; trois origines, « Dit par toi », « Déduit par Murphy », « Ajouté par toi » ; une discussion citée s'ouvre au message cité, mis en évidence un instant ; rien d'automatique pour les faits datés (« part en vacances en juillet ») ; l'appli tutoie.
 
 Options écartées : la puce (ligne B, trop proche de la pastille des sources) ; la Mémoire dans le menu (accès B) ; le lien dans le texte pour une discussion (B, le modèle devrait écrire un identifiant) ; une « carte question » à réponses toutes faites ; le refus quand la fiche est pleine ; l'oubli automatique du fait le plus ancien (perte silencieuse) ; une recherche par sens (embeddings), qui demanderait un modèle de plus.
 
@@ -71,7 +71,7 @@ Un bloc fixe du serveur (#161), comme celui de la recherche web :
 
 - **Depuis la ligne** (#163) : un panneau propose de corriger (120 caractères, compteur), de supprimer (avec confirmation) ou d'annuler. Après l'action, la ligne garde la trace (« Tu as supprimé : … », « Mise à jour annulée : … ») jusqu'au rechargement ; une suppression faite par le propriétaire ne s'annule pas, et elle emporte les lignes qui nomment le fait : au rechargement, elles ont disparu des anciennes réponses.
 - **Depuis l'écran Mémoire** (#164) : jauge, liste du plus récent au plus ancien avec l'origine et la date, panneau d'un fait (discussion d'origine touchable, ou « Appris dans une discussion supprimée »), ajout à la main, tout effacer avec confirmation (« Tes discussions ne sont pas touchées »). À partir de 90 faits : « Plus que N places… » ; à 100 : « Ta fiche est pleine… » ; l'ajout à la main est alors désactivé avec l'explication « Pour ajouter un fait à la main, supprime d'abord un fait. », et la route le refuse (409).
-- Un fait corrigé par le propriétaire passe à `origin: said`.
+- Un fait corrigé par le propriétaire passe à `origin: said`, sauf un fait ajouté à la main, qui garde `origin: manual` (décision du propriétaire du 2026-12-03).
 
 ### Annulation
 

@@ -174,7 +174,7 @@ describe('memory routes', () => {
   });
 
   describe('PATCH /memory/:id', () => {
-    it('corrects a fact, which becomes `said`', async () => {
+    it('corrects a fact Murphy inferred, which becomes `said`', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const { messageId } = seedReply(db);
       const { fact } = db.memory.remember({ messageId, text: 'Habite à Lyon', origin: 'inferred' });
@@ -194,6 +194,24 @@ describe('memory routes', () => {
         conversationTitle: 'Vacances',
       });
       expect(db.memory.get(fact.id)).toEqual(corrected);
+    });
+
+    it('keeps a fact added by hand `manual`', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const fact = db.memory.add('Préfère le tutoiement');
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/memory/${fact.id}`,
+        headers: authHeaders,
+        payload: { text: 'Préfère le vouvoiement' },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(memoryFactSchema.parse(response.json())).toMatchObject({
+        id: fact.id,
+        text: 'Préfère le vouvoiement',
+        origin: 'manual',
+        conversationId: null,
+      });
     });
 
     it('refuses an unknown fact (404)', async () => {
@@ -381,7 +399,7 @@ describe('memory routes', () => {
         text: 'Retenu',
         origin: 'said',
       });
-      test.db.memory.correct(fact.id, 'Corrigé', 'said');
+      test.db.memory.correct(fact.id, 'Corrigé');
       const response = await undo(test, event.id);
       expect(response.statusCode).toBe(409);
       expectError(response.json(), 'conflict', CHANGED);

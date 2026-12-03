@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 
 import * as apiClient from '../../src/api/client';
@@ -8,6 +8,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { colors, MIN_TOUCH } from '../../src/theme';
+import { memoryCard } from '../memoryFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import {
   TEST_SETTINGS,
@@ -42,6 +43,20 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
+}
+
+/**
+ * With saved settings, Réglages read the memory card as they open (« Mémoire  N / 100 »): the
+ * server answers each route, whatever the order of the requests.
+ */
+function serveHealthAndMemory(): void {
+  fetchMock.mockImplementation((input) =>
+    Promise.resolve(
+      (input as string).endsWith('/memory')
+        ? json({ facts: [] })
+        : json({ status: 'ok', model: 'glm-5' }),
+    ),
+  );
 }
 
 function renderedText(): string {
@@ -155,6 +170,91 @@ describe('navigation des réglages', () => {
     await press('Personnalité');
 
     await screen.findByLabelText('Texte de la personnalité');
+  });
+
+  it('montre « Mémoire  N / 100 » sous Personnalité', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(23) })));
+    await openSettings();
+
+    const memory = await screen.findByRole('button', { name: 'Mémoire, 23 faits sur 100' });
+    expect(within(memory).getByText('Mémoire')).toBeOnTheScreen();
+    expect(within(memory).getByText('23 / 100')).toBeOnTheScreen();
+    const names = screen
+      .getAllByRole('button')
+      .map((element) => element.props['accessibilityLabel'] as string);
+    expect(names.indexOf('Mémoire, 23 faits sur 100')).toBe(names.indexOf('Personnalité') + 1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${URL}/memory`);
+    expect(flatStyle(memory).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+  });
+
+  it('montre « Mémoire » sans compteur tant que la fiche n’a pas pu être lue', async () => {
+    seedSettings();
+    let fail: (error: Error) => void = () => {
+      // Remplacé par la promesse ci-dessous.
+    };
+    fetchMock.mockImplementation(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    await openSettings();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${URL}/memory`);
+
+    await act(async () => {
+      fail(new TypeError('Network request failed'));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('button', { name: 'Mémoire' })).toBeOnTheScreen();
+    expect(screen.queryByText(/\/ 100/)).toBeNull();
+  });
+
+  it('retire le compteur quand une relecture échoue au retour sur les Réglages', async () => {
+    seedSettings();
+    let memoryReads = 0;
+    fetchMock.mockImplementation((input) => {
+      if (!(input as string).endsWith('/memory')) {
+        return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
+      }
+      memoryReads += 1;
+      return memoryReads === 1
+        ? Promise.resolve(json({ facts: memoryCard(23) }))
+        : Promise.reject(new TypeError('Network request failed'));
+    });
+    await openSettings();
+    await screen.findByRole('button', { name: 'Mémoire, 23 faits sur 100' });
+    await press('Personnalité');
+    await screen.findByLabelText('Texte de la personnalité');
+
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+
+    expect(memoryReads).toBe(2);
+    expect(await screen.findByRole('button', { name: 'Mémoire' })).toBeOnTheScreen();
+    expect(screen.queryByText('23 / 100')).toBeNull();
+  });
+
+  it('ne lit pas la fiche au premier lancement, sans réglages', async () => {
+    await openSettings();
+
+    expect(screen.getByRole('button', { name: 'Mémoire' })).toBeOnTheScreen();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('ouvre l’écran Mémoire depuis sa ligne', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(23) })));
+    await openSettings();
+
+    await press('Mémoire, 23 faits sur 100');
+
+    expect(screen).toHavePathname('/memory');
+    await screen.findByRole('progressbar');
   });
 
   it('ouvre les Réglages au premier lancement depuis un lien vers une autre route', async () => {
@@ -471,7 +571,7 @@ describe('écran Réglages', () => {
 
   it('efface l’ancien résultat du test quand on annule la modification du code', async () => {
     seedSettings();
-    fetchMock.mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5' }));
+    serveHealthAndMemory();
     await openSettings();
     await press("Modifier le code d'accès");
     await typeCode(OTHER_TOKEN);
@@ -634,13 +734,14 @@ describe('« Tester la connexion »', () => {
 
   it('teste avec le code enregistré quand il n’a pas été modifié', async () => {
     seedSettings();
-    fetchMock.mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5' }));
+    serveHealthAndMemory();
     await openSettings();
 
     await press('Tester la connexion');
 
     await screen.findByText('Murphy est en ligne · modèle glm-5');
-    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
+    const health = fetchMock.mock.calls.find(([url]) => (url as string).endsWith('/health'));
+    expect(health?.[1]?.headers).toMatchObject({
       authorization: `Bearer ${TOKEN}`,
     });
   });
@@ -866,7 +967,7 @@ describe('« Tester la connexion »', () => {
 
   it('efface l’ancien résultat quand on choisit de modifier le code', async () => {
     seedSettings();
-    fetchMock.mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5' }));
+    serveHealthAndMemory();
     await openSettings();
     await press('Tester la connexion');
     await screen.findByText('Murphy est en ligne · modèle glm-5');

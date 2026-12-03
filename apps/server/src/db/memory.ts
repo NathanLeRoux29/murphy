@@ -54,8 +54,11 @@ export interface MemoryStore {
   count(): number;
   /** A fact added by hand (`manual`); refused once the card is full. */
   add(text: string): MemoryFact;
-  /** A fact corrected by the owner, with the origin given (`said` from the app). */
-  correct(id: string, text: string, origin: MemoryOrigin): MemoryFact;
+  /**
+   * A fact corrected by the owner: a fact Murphy said or inferred becomes `said`, a fact added by
+   * hand stays `manual`.
+   */
+  correct(id: string, text: string): MemoryFact;
   /**
    * Removes a fact, and every event that names it (the memory lines that would still show its
    * text): `false` when there was none.
@@ -406,9 +409,12 @@ export function createMemoryStore(
         return toFact(insertFact({ text: checked, origin: 'manual', conversationId: null }));
       });
     },
-    correct(id, text, origin) {
+    correct(id, text) {
       const checked = checkedText(text);
-      return db.transaction(() => toFact(rewriteFact(requireRow(id), checked, origin)));
+      return db.transaction(() => {
+        const row = requireRow(id);
+        return toFact(rewriteFact(row, checked, row.origin === 'manual' ? 'manual' : 'said'));
+      });
     },
     remove(id) {
       const removed = db.transaction(() => {

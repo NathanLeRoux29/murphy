@@ -28,7 +28,7 @@ export interface CalendarDate {
 export type CalendarDayOf = (instant: Date) => CalendarDate;
 
 /** The calendar date of an instant in the phone's time zone (local time). */
-const phoneCalendarDay: CalendarDayOf = (instant) => ({
+export const phoneCalendarDay: CalendarDayOf = (instant) => ({
   year: instant.getFullYear(),
   monthIndex: instant.getMonth(),
   day: instant.getDate(),
