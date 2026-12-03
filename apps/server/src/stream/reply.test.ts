@@ -1313,15 +1313,15 @@ describe('streamAssistantReply', () => {
 describe('streamAssistantReply, relaying the tools', () => {
   const CALL_A = '0b6c9f5e-2f4c-4d8a-9a51-3c1f2e7d8b90';
   const CALL_B = '5d0e3b8a-6c1f-4f2e-8a7d-9b4c2e1f0a36';
-  const WEATHER = 'regarde la météo à Villefictive';
-  const WEATHER_DONE = 'a regardé la météo à Villefictive';
+  const SEARCH = 'cherche « crêpes » sur internet';
+  const SEARCH_DONE = 'a cherché « crêpes » sur internet';
   const CLOCK = "regarde la date et l'heure";
   const CLOCK_DONE = "a regardé la date et l'heure";
-  const WEATHER_FAILED = "n'a pas pu regarder la météo à Villefictive";
+  const SEARCH_FAILED = "n'a pas pu chercher « crêpes » sur internet";
 
-  /** The tool of a bubble of these tests: the clock is the datetime tool, the rest the weather. */
+  /** The tool of a bubble of these tests: the clock is the datetime tool, the rest web search. */
   function toolOf(label: string): string {
-    return label === CLOCK || label === CLOCK_DONE ? 'datetime' : 'weather';
+    return label === CLOCK || label === CLOCK_DONE ? 'datetime' : 'web_search';
   }
 
   function toolStart(toolCallId: string, label: string): LlmChunk {
@@ -1382,9 +1382,9 @@ describe('streamAssistantReply, relaying the tools', () => {
     const t = await setup(
       scriptedLlm([
         text('Je regarde. '),
-        toolStart(CALL_A, WEATHER),
-        toolResult(CALL_A, WEATHER_DONE),
-        text('Il fait doux.'),
+        toolStart(CALL_A, SEARCH),
+        toolResult(CALL_A, SEARCH_DONE),
+        text('La pâte repose une heure.'),
       ]),
     );
     await streamAssistantReply(t.context);
@@ -1392,22 +1392,22 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events).toEqual([
       t.start,
       { type: 'delta', text: 'Je regarde. ' },
-      { type: 'tool-start', toolCallId: CALL_A, tool: 'weather', label: WEATHER },
+      { type: 'tool-start', toolCallId: CALL_A, tool: 'web_search', label: SEARCH },
       {
         type: 'tool-result',
         toolCallId: CALL_A,
-        tool: 'weather',
-        label: WEATHER_DONE,
+        tool: 'web_search',
+        label: SEARCH_DONE,
         state: 'done',
       },
-      { type: 'delta', text: 'Il fait doux.' },
+      { type: 'delta', text: 'La pâte repose une heure.' },
       { type: 'done', messageId: t.assistant.id },
     ]);
     expect(t.reply()).toEqual({
       ...t.assistant,
-      content: 'Je regarde. Il fait doux.',
+      content: 'Je regarde. La pâte repose une heure.',
       status: 'complete',
-      activity: [{ tool: 'weather', label: WEATHER_DONE, state: 'done' }],
+      activity: [{ tool: 'web_search', label: SEARCH_DONE, state: 'done' }],
     });
     expect(t.ended()).toMatchObject({ outcome: 'complete' });
     t.expectAllReleased();
@@ -1424,46 +1424,48 @@ describe('streamAssistantReply, relaying the tools', () => {
     });
     const finished = streamAssistantReply(t.context);
 
-    push(toolStart(CALL_A, WEATHER));
+    push(toolStart(CALL_A, SEARCH));
     await sent(t, 2);
     expect(t.reply()).toEqual({
       ...t.assistant,
-      activity: [{ tool: 'weather', label: WEATHER, state: 'running' }],
+      activity: [{ tool: 'web_search', label: SEARCH, state: 'running' }],
     });
 
-    push(toolResult(CALL_A, WEATHER_DONE));
+    push(toolResult(CALL_A, SEARCH_DONE));
     await sent(t, 3);
-    expect(t.reply()?.activity).toEqual([{ tool: 'weather', label: WEATHER_DONE, state: 'done' }]);
+    expect(t.reply()?.activity).toEqual([
+      { tool: 'web_search', label: SEARCH_DONE, state: 'done' },
+    ]);
 
-    push(text('Il fait doux.'), 'end');
+    push(text('La pâte repose une heure.'), 'end');
     await finished;
     expect(saved).toEqual([
-      [{ tool: 'weather', label: WEATHER, state: 'running' }],
-      [{ tool: 'weather', label: WEATHER_DONE, state: 'done' }],
+      [{ tool: 'web_search', label: SEARCH, state: 'running' }],
+      [{ tool: 'web_search', label: SEARCH_DONE, state: 'done' }],
     ]);
-    expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
+    expect(t.reply()).toMatchObject({ content: 'La pâte repose une heure.', status: 'complete' });
   });
 
   it('relays two calls of one round as start, start, result, result, and keeps their order', async () => {
     const t = await setup(
       scriptedLlm([
-        toolStart(CALL_A, WEATHER),
+        toolStart(CALL_A, SEARCH),
         toolStart(CALL_B, CLOCK),
-        toolResult(CALL_A, WEATHER_DONE),
+        toolResult(CALL_A, SEARCH_DONE),
         toolResult(CALL_B, CLOCK_DONE),
-        text('Il fait doux, et il est midi.'),
+        text('La pâte repose une heure, et il est midi.'),
       ]),
     );
     await streamAssistantReply(t.context);
 
     expect(t.events.slice(1, 5)).toEqual([
-      { type: 'tool-start', toolCallId: CALL_A, tool: 'weather', label: WEATHER },
+      { type: 'tool-start', toolCallId: CALL_A, tool: 'web_search', label: SEARCH },
       { type: 'tool-start', toolCallId: CALL_B, tool: 'datetime', label: CLOCK },
       {
         type: 'tool-result',
         toolCallId: CALL_A,
-        tool: 'weather',
-        label: WEATHER_DONE,
+        tool: 'web_search',
+        label: SEARCH_DONE,
         state: 'done',
       },
       {
@@ -1475,7 +1477,7 @@ describe('streamAssistantReply, relaying the tools', () => {
       },
     ]);
     expect(t.reply()?.activity).toEqual([
-      { tool: 'weather', label: WEATHER_DONE, state: 'done' },
+      { tool: 'web_search', label: SEARCH_DONE, state: 'done' },
       { tool: 'datetime', label: CLOCK_DONE, state: 'done' },
     ]);
   });
@@ -1483,9 +1485,9 @@ describe('streamAssistantReply, relaying the tools', () => {
   it('relays a call whose service broke down as failed, under its failure label, and saves it so', async () => {
     const t = await setup(
       scriptedLlm([
-        toolStart(CALL_A, WEATHER),
-        toolResult(CALL_A, WEATHER_FAILED, 'failed'),
-        text('Le service météo ne répond pas.'),
+        toolStart(CALL_A, SEARCH),
+        toolResult(CALL_A, SEARCH_FAILED, 'failed'),
+        text('La recherche ne répond pas.'),
       ]),
     );
     await streamAssistantReply(t.context);
@@ -1493,8 +1495,8 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events[2]).toEqual({
       type: 'tool-result',
       toolCallId: CALL_A,
-      tool: 'weather',
-      label: WEATHER_FAILED,
+      tool: 'web_search',
+      label: SEARCH_FAILED,
       state: 'failed',
     });
     // What the real stream sends: every event must pass its schema.
@@ -1502,15 +1504,15 @@ describe('streamAssistantReply, relaying the tools', () => {
     // The end of the reply cancels only the calls still running.
     expect(t.reply()).toMatchObject({
       status: 'complete',
-      activity: [{ tool: 'weather', label: WEATHER_FAILED, state: 'failed' }],
+      activity: [{ tool: 'web_search', label: SEARCH_FAILED, state: 'failed' }],
     });
   });
 
   it('keeps a failed call failed when the reply fails afterwards', async () => {
     const t = await setup(
       scriptedLlm([
-        toolStart(CALL_A, WEATHER),
-        toolResult(CALL_A, WEATHER_FAILED, 'failed'),
+        toolStart(CALL_A, SEARCH),
+        toolResult(CALL_A, SEARCH_FAILED, 'failed'),
         toolStart(CALL_B, CLOCK),
         new LlmError('network'),
       ]),
@@ -1518,7 +1520,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     await streamAssistantReply(t.context);
 
     expect(t.reply()?.activity).toEqual([
-      { tool: 'weather', label: WEATHER_FAILED, state: 'failed' },
+      { tool: 'web_search', label: SEARCH_FAILED, state: 'failed' },
       { tool: 'datetime', label: CLOCK, state: 'cancelled' },
     ]);
   });
@@ -1531,13 +1533,13 @@ describe('streamAssistantReply, relaying the tools', () => {
   });
 
   it('cancels a bubble still running when the reply completes without its result', async () => {
-    const t = await setup(scriptedLlm([toolStart(CALL_A, WEATHER), text('Midi.')]));
+    const t = await setup(scriptedLlm([toolStart(CALL_A, SEARCH), text('Midi.')]));
     await streamAssistantReply(t.context);
 
     expect(t.events.map((event) => event.type)).toEqual(['start', 'tool-start', 'delta', 'done']);
     expect(t.reply()).toMatchObject({
       status: 'complete',
-      activity: [{ tool: 'weather', label: WEATHER, state: 'cancelled' }],
+      activity: [{ tool: 'web_search', label: SEARCH, state: 'cancelled' }],
     });
   });
 
@@ -1581,7 +1583,7 @@ describe('streamAssistantReply, relaying the tools', () => {
       const { llm, push } = pushedLlm();
       const t = await setup(llm);
       const finished = streamAssistantReply(t.context);
-      push(toolStart(CALL_A, WEATHER), toolStart(CALL_B, CLOCK), toolResult(CALL_A, WEATHER_DONE));
+      push(toolStart(CALL_A, SEARCH), toolStart(CALL_B, CLOCK), toolResult(CALL_A, SEARCH_DONE));
       await sent(t, 4);
       stop(t, push);
       await finished;
@@ -1591,7 +1593,7 @@ describe('streamAssistantReply, relaying the tools', () => {
         content: '',
         ...row,
         activity: [
-          { tool: 'weather', label: WEATHER_DONE, state: 'done' },
+          { tool: 'web_search', label: SEARCH_DONE, state: 'done' },
           { tool: 'datetime', label: CLOCK, state: 'cancelled' },
         ],
       });
@@ -1604,7 +1606,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     const { llm, push } = pushedLlm();
     const t = await setup(llm);
     const finished = streamAssistantReply(t.context);
-    push(toolStart(CALL_A, WEATHER));
+    push(toolStart(CALL_A, SEARCH));
     await sent(t, 2);
     push(new Error('bug'));
     await finished;
@@ -1612,13 +1614,13 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events.at(-1)).toEqual(INTERNAL_ERROR);
     expect(t.reply()).toMatchObject({
       status: 'error',
-      activity: [{ tool: 'weather', label: WEATHER, state: 'cancelled' }],
+      activity: [{ tool: 'web_search', label: SEARCH, state: 'cancelled' }],
     });
     t.expectAllReleased();
   });
 
   it('reports a failure to save a bubble as an internal error, and still saves the reply', async () => {
-    const t = await setup(scriptedLlm([text('Je regarde. '), toolStart(CALL_A, WEATHER)]));
+    const t = await setup(scriptedLlm([text('Je regarde. '), toolStart(CALL_A, SEARCH)]));
     const failure = new Error('disk full');
     vi.spyOn(t.db.messages, 'setActivity').mockImplementationOnce(() => {
       throw failure;
@@ -1629,7 +1631,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.reply()).toMatchObject({
       content: 'Je regarde. ',
       status: 'error',
-      activity: [{ tool: 'weather', label: WEATHER, state: 'cancelled' }],
+      activity: [{ tool: 'web_search', label: SEARCH, state: 'cancelled' }],
     });
     expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({
       err: failure,
@@ -1646,11 +1648,11 @@ describe('streamAssistantReply, relaying the tools', () => {
 
     const shortened = `${'x'.repeat(199)}…`;
     expect(t.events.slice(1, 3)).toEqual([
-      { type: 'tool-start', toolCallId: CALL_A, tool: 'weather', label: shortened },
+      { type: 'tool-start', toolCallId: CALL_A, tool: 'web_search', label: shortened },
       {
         type: 'tool-result',
         toolCallId: CALL_A,
-        tool: 'weather',
+        tool: 'web_search',
         label: 'a utilisé un outil',
         state: 'done',
       },
@@ -1659,12 +1661,12 @@ describe('streamAssistantReply, relaying the tools', () => {
     for (const event of t.events) expect(() => encodeStreamEvent(event)).not.toThrow();
     expect(t.reply()).toMatchObject({
       status: 'complete',
-      activity: [{ tool: 'weather', label: 'a utilisé un outil', state: 'done' }],
+      activity: [{ tool: 'web_search', label: 'a utilisé un outil', state: 'done' }],
     });
   });
 
   it('relays nothing for a result without a start', async () => {
-    const t = await setup(scriptedLlm([toolResult(CALL_A, WEATHER_DONE), text('Midi.')]));
+    const t = await setup(scriptedLlm([toolResult(CALL_A, SEARCH_DONE), text('Midi.')]));
     await streamAssistantReply(t.context);
 
     expect(t.events.map((event) => event.type)).toEqual(['start', 'delta', 'done']);
@@ -1674,9 +1676,9 @@ describe('streamAssistantReply, relaying the tools', () => {
   it('relays a call once, even when it is started twice', async () => {
     const t = await setup(
       scriptedLlm([
-        toolStart(CALL_A, WEATHER),
-        toolStart(CALL_A, WEATHER),
-        toolResult(CALL_A, WEATHER_DONE),
+        toolStart(CALL_A, SEARCH),
+        toolStart(CALL_A, SEARCH),
+        toolResult(CALL_A, SEARCH_DONE),
         text('Midi.'),
       ]),
     );
@@ -1689,7 +1691,9 @@ describe('streamAssistantReply, relaying the tools', () => {
       'delta',
       'done',
     ]);
-    expect(t.reply()?.activity).toEqual([{ tool: 'weather', label: WEATHER_DONE, state: 'done' }]);
+    expect(t.reply()?.activity).toEqual([
+      { tool: 'web_search', label: SEARCH_DONE, state: 'done' },
+    ]);
   });
 
   describe('the idle timeout', () => {
@@ -1697,20 +1701,20 @@ describe('streamAssistantReply, relaying the tools', () => {
       const { llm, push } = pushedLlm();
       const t = await setup(llm);
       const finished = streamAssistantReply(t.context);
-      push(toolStart(CALL_A, WEATHER));
+      push(toolStart(CALL_A, SEARCH));
       await sent(t, 2);
 
       t.timers.advance(IDLE_TIMEOUT_MS * 10);
       expect(t.controller.signal.aborted).toBe(false);
 
-      push(toolResult(CALL_A, WEATHER_DONE));
+      push(toolResult(CALL_A, SEARCH_DONE));
       await sent(t, 3);
       t.timers.advance(IDLE_TIMEOUT_MS - 1);
       expect(t.controller.signal.aborted).toBe(false);
-      push(text('Il fait doux.'), 'end');
+      push(text('La pâte repose une heure.'), 'end');
       await finished;
 
-      expect(t.reply()).toMatchObject({ content: 'Il fait doux.', status: 'complete' });
+      expect(t.reply()).toMatchObject({ content: 'La pâte repose une heure.', status: 'complete' });
       t.expectAllReleased();
     });
 
@@ -1718,7 +1722,7 @@ describe('streamAssistantReply, relaying the tools', () => {
       const { llm, push } = pushedLlm();
       const t = await setup(llm);
       const finished = streamAssistantReply(t.context);
-      push(toolStart(CALL_A, WEATHER), toolStart(CALL_B, CLOCK), toolResult(CALL_A, WEATHER_DONE));
+      push(toolStart(CALL_A, SEARCH), toolStart(CALL_B, CLOCK), toolResult(CALL_A, SEARCH_DONE));
       await sent(t, 4);
       // One tool still runs.
       t.timers.advance(IDLE_TIMEOUT_MS * 5);
@@ -1737,7 +1741,7 @@ describe('streamAssistantReply, relaying the tools', () => {
         content: '',
         status: 'error',
         activity: [
-          { tool: 'weather', label: WEATHER_DONE, state: 'done' },
+          { tool: 'web_search', label: SEARCH_DONE, state: 'done' },
           { tool: 'datetime', label: CLOCK_DONE, state: 'done' },
         ],
       });
@@ -1775,15 +1779,19 @@ describe('streamAssistantReply, relaying the tools', () => {
         activity: PREVIOUS_ACTIVITY,
       } as const;
       const t = await setupRetry(
-        scriptedLlm([toolStart(CALL_A, WEATHER), toolResult(CALL_A, WEATHER_DONE), text('Doux.')]),
+        scriptedLlm([
+          toolStart(CALL_A, SEARCH),
+          toolResult(CALL_A, SEARCH_DONE),
+          text('La pâte repose une heure.'),
+        ]),
         previous,
       );
       await streamAssistantReply(t.context);
 
       expect(t.reply()).toMatchObject({
-        content: 'Doux.',
+        content: 'La pâte repose une heure.',
         status: 'complete',
-        activity: [{ tool: 'weather', label: WEATHER_DONE, state: 'done' }],
+        activity: [{ tool: 'web_search', label: SEARCH_DONE, state: 'done' }],
       });
     });
 
@@ -1812,8 +1820,8 @@ describe('streamAssistantReply, relaying the tools', () => {
         };
         const t = await setupRetry(
           scriptedLlm([
-            toolStart(CALL_A, WEATHER),
-            toolResult(CALL_A, WEATHER_DONE),
+            toolStart(CALL_A, SEARCH),
+            toolResult(CALL_A, SEARCH_DONE),
             new LlmError('http', 500),
           ]),
           previous,

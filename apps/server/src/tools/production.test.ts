@@ -4,18 +4,6 @@ import { fakePageReader } from '../../test/fakePageReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createProductionTools } from './production.js';
-import type { WeatherReport, WeatherService } from './weather.js';
-
-const REPORT: WeatherReport = {
-  place: 'Villefictive',
-  temperatureC: 12.5,
-  feelsLikeC: 10.1,
-  humidityPercent: 80,
-  windKmh: 15.2,
-  weatherCode: 0,
-};
-
-const WEATHER: WeatherService = { fetchWeather: () => Promise.resolve(REPORT) };
 
 const fetchStub = vi.fn();
 
@@ -30,24 +18,12 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers exactly the date and time tool and the weather tool, without web tools', () => {
-    const names = createProductionTools({ weather: WEATHER })
+  it('registers only the date and time tool without web tools: no weather tool', () => {
+    // The weather comes from web search (`WEB_SEARCH_INSTRUCTIONS`).
+    const names = createProductionTools({})
       .all()
       .map((tool) => tool.name);
-    expect(names).toEqual(['datetime', 'weather']);
-  });
-
-  it('gives the weather tool the injected service', async () => {
-    const fetchWeather = vi.fn<WeatherService['fetchWeather']>(() => Promise.resolve(REPORT));
-    const weather = createProductionTools({ weather: { fetchWeather } })
-      .all()
-      .find((tool) => tool.name === 'weather');
-    const context = toolContext();
-    expect(await weather?.execute({ city: 'Villefictive' }, context)).toEqual({
-      ok: true,
-      value: REPORT,
-    });
-    expect(fetchWeather).toHaveBeenCalledWith('Villefictive', context.signal);
+    expect(names).toEqual(['datetime']);
   });
 
   it('adds the web tools when they are given their services, and runs them on them', async () => {
@@ -55,15 +31,9 @@ describe('createProductionTools', () => {
     const searxng = fakeSearxng([...FAKE_SEARCH_RESULTS, third]);
     const pages = fakePageReader();
     const tools = createProductionTools({
-      weather: WEATHER,
       web: { search: searxng.service, reader: pages.reader },
     }).all();
-    expect(tools.map((tool) => tool.name)).toEqual([
-      'datetime',
-      'weather',
-      'web_search',
-      'read_page',
-    ]);
+    expect(tools.map((tool) => tool.name)).toEqual(['datetime', 'web_search', 'read_page']);
 
     const context = toolContext();
     const webSearch = tools.find((tool) => tool.name === 'web_search');

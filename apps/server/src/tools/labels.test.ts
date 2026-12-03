@@ -4,35 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { fakePageReader } from '../../test/fakePageReader.js';
 import { fakeSearxng } from '../../test/fakeSearxng.js';
 import { createDateTimeTool } from './date.js';
-import { atPlace, LABEL_PART_LENGTH, ofPlace, wordingsAround } from './labels.js';
+import { LABEL_PART_LENGTH, wordingsAround } from './labels.js';
 import { createReadPageTool } from './readPage.js';
 import type { ToolDefinition, ToolLabels } from './registry.js';
-import { createWeatherTool } from './weather.js';
 import { createWebSearchTool } from './webSearch.js';
-
-describe('place prepositions', () => {
-  it.each([
-    ['Villefictive', 'de Villefictive', 'à Villefictive'],
-    ['Annecy-la-Fictive', "d'Annecy-la-Fictive", 'à Annecy-la-Fictive'],
-    ['Évian-Fictif', "d'Évian-Fictif", 'à Évian-Fictif'],
-    ['Œting', "d'Œting", 'à Œting'],
-    ['Ys', "d'Ys", 'à Ys'],
-    ['Yvetot', "d'Yvetot", 'à Yvetot'],
-    // A « y » before a vowel is a consonant: no elision.
-    ['Yaoundé', 'de Yaoundé', 'à Yaoundé'],
-    ['Yokohama', 'de Yokohama', 'à Yokohama'],
-    ['Hautville', 'de Hautville', 'à Hautville'],
-    ['Le Fictif-sur-Mer', 'du Fictif-sur-Mer', 'au Fictif-sur-Mer'],
-    ['les Sables-Fictifs', 'des Sables-Fictifs', 'aux Sables-Fictifs'],
-    ['La Fictive', 'de La Fictive', 'à La Fictive'],
-    ["L'Isle-Fictive", "de L'Isle-Fictive", "à L'Isle-Fictive"],
-    ['Lens', 'de Lens', 'à Lens'],
-    ['Lesneven', 'de Lesneven', 'à Lesneven'],
-  ])('%s: %s, %s', (city, of, at) => {
-    expect(ofPlace(city)).toBe(of);
-    expect(atPlace(city)).toBe(at);
-  });
-});
 
 describe('wordingsAround', () => {
   it('builds each wording around what it takes from the arguments, only when asked', () => {
@@ -56,11 +31,9 @@ describe('wordingsAround', () => {
 /** Every tool, by name, with services that never run: only the labels matter here. */
 function allTools(): Map<string, ToolDefinition> {
   const { reader } = fakePageReader();
-  const weather = { fetchWeather: () => Promise.resolve(null) };
   const tools = [
     createWebSearchTool({ search: fakeSearxng().service, reader }),
     createReadPageTool({ reader }),
-    createWeatherTool(weather),
     createDateTimeTool(),
   ];
   return new Map(tools.map((tool) => [tool.name, tool]));
@@ -79,7 +52,6 @@ const LONGEST: Readonly<Record<string, readonly unknown[]>> = {
     { url: `https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.exemple.test/` },
     { url: `https://www.${'a'.repeat(60)}.test/` },
   ],
-  weather: [{ city: 'V'.repeat(100) }, { city: `Le ${'V'.repeat(97)}` }, { city: 'É'.repeat(100) }],
   datetime: [{}],
 };
 

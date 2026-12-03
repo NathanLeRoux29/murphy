@@ -9,10 +9,8 @@ import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
 import { createLlmClient, type LlmClient } from '../src/llm/client.js';
 import type { Timers } from '../src/timers.js';
 import { createProductionTools } from '../src/tools/production.js';
-import type { WeatherService } from '../src/tools/weather.js';
 import type { WebSearchServices } from '../src/tools/webSearch.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
-import { fakeWeather } from './fakeWeather.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
 export const MODEL = 'test-model';
@@ -30,8 +28,6 @@ export interface TestAppOverrides {
   /** Environment variables merged into the test config before `loadConfig`. */
   env?: Record<string, string>;
   timers?: Timers;
-  /** The weather service of Murphy's tools; a fake one by default: tests never reach Open-Meteo. */
-  weather?: WeatherService;
   /** The services of web search, fakes only: given, the model is offered `web_search`. */
   web?: WebSearchServices;
 }
@@ -78,10 +74,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     config,
     db,
     llm: overrides.llm ?? stubLlm(),
-    tools: createProductionTools({
-      weather: overrides.weather ?? fakeWeather().service,
-      web: overrides.web,
-    }),
+    tools: createProductionTools({ web: overrides.web }),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),

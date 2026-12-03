@@ -32,11 +32,11 @@ export type ToolResult =
  * it got from its start to its result.
  */
 export interface ToolLabels {
-  /** While the tool runs, e.g. « lève le nez vers le ciel de Villebidon ». */
+  /** While the tool runs, e.g. « feuillette le web pour “crêpes” ». */
   running: string;
-  /** Once done, e.g. « a levé le nez vers le ciel de Villebidon ». */
+  /** Once done, e.g. « a feuilleté le web pour “crêpes” ». */
   done: string;
-  /** When its service broke down, e.g. « n'a pas pu lever le nez vers le ciel de Villebidon ». */
+  /** When its service broke down, e.g. « n'a pas pu feuilleter le web pour “crêpes” ». */
   failed: string;
 }
 

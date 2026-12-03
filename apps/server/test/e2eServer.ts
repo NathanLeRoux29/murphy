@@ -7,7 +7,6 @@ import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmOptions, type StreamScenario } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
-import { fakeWeather } from './fakeWeather.js';
 
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
@@ -111,8 +110,8 @@ export interface E2eServer extends RunningServer {
 /**
  * The real server, wired to an in-process fake model that answers every message with
  * `E2E_REPLY` (a message holding `E2E_SEARCH_TRIGGER` searches the web first, then gets
- * `E2E_SEARCH_REPLY`) and titles each conversation, to a fake weather service, and to a fake
- * SearXNG and a fake page reader. Its environment is built here, never read from `process.env`:
+ * `E2E_SEARCH_REPLY`) and titles each conversation, and to a fake SearXNG and a fake page
+ * reader. Its environment is built here, never read from `process.env`:
  * no real model address or key can reach it, nor `SEARXNG_URL`, and no page is fetched from the
  * web. The database lives in a temporary folder, removed on `stop`, or at once if the server
  * cannot start.
@@ -144,19 +143,14 @@ export async function startE2eServer({
         LLM_BASE_URL: fake.baseUrl,
         LLM_API_KEY: 'faux-modele-sans-cle',
         LLM_MODEL: 'faux-modele',
-        // Unused (the weather service is a fake), and closed all the same.
-        WEATHER_GEOCODING_URL: 'http://127.0.0.1:9',
-        WEATHER_FORECAST_URL: 'http://127.0.0.1:9',
         ACCESS_TOKEN: E2E_ACCESS_TOKEN,
         PORT: String(port),
         HOST: host,
         DB_PATH: join(dataDir, 'murphy.sqlite'),
         LOG_LEVEL: 'warn',
       },
-      // The weather and the web come from fakes too: the flows never reach Open-Meteo, SearXNG
-      // nor any web page.
+      // The web comes from fakes too: the flows never reach SearXNG nor any web page.
       {
-        weather: fakeWeather().service,
         web: { search: fakeSearxng().service, reader: fakePageReader().reader },
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },

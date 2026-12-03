@@ -13,7 +13,6 @@ import {
 } from './e2eServer.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
-import { FAKE_WEATHER_REPORT } from './fakeWeather.js';
 import { readSse } from './helpers.js';
 
 const silent = { write: () => undefined };
@@ -152,19 +151,6 @@ describe('startE2eServer', () => {
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
   });
 
-  it('answers the weather from a fake service, never from Open-Meteo', async () => {
-    const { fake, url } = await startWithFake();
-    fake.enqueueStream({
-      kind: 'toolCalls',
-      calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }],
-    });
-
-    const { text } = await sendInNewConversation(url, 'Quel temps fait-il ?');
-
-    expect(text).toBe(E2E_REPLY);
-    expect(toolResult(fake)).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
-  });
-
   it('offers the model the web search and the page reading tools', async () => {
     const { fake, url } = await startWithFake();
 
@@ -175,7 +161,6 @@ describe('startE2eServer', () => {
     };
     expect(first.tools.map((tool) => tool.function.name)).toEqual([
       'datetime',
-      'weather',
       'web_search',
       'read_page',
     ]);

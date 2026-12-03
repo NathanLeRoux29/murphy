@@ -23,10 +23,9 @@ import {
   type TestServer,
 } from '../../test/helpers.js';
 import type { FakeLlm } from '../../test/fakeLlm.js';
-import { FAKE_WEATHER_REPORT, fakeWeather } from '../../test/fakeWeather.js';
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
-import type { SearchService } from '../tools/searxng.js';
+import { SearchError, type SearchService } from '../tools/searxng.js';
 import { readableSite } from '../web/site.js';
 import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/timers.js';
 import Fastify from 'fastify';
@@ -838,16 +837,15 @@ describe("Murphy's tools", () => {
     };
   }
 
-  it('lets the model call the weather tool, sends it the result, and completes the reply', async () => {
-    const weather = fakeWeather();
-    const server = await startTestServer({ weather: weather.service });
+  it('lets the model call a tool, sends it the result, and completes the reply', async () => {
+    const server = await startTestServer();
     server.fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
-      { kind: 'stream', chunks: ['Il fait ', 'doux.'] },
+      { kind: 'toolCalls', calls: [{ name: 'datetime', arguments: '{}' }] },
+      { kind: 'stream', chunks: ['Il est ', 'midi.'] },
     );
     const { id } = server.db.conversations.create();
 
-    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+    const events = await readSse(await send(server, id, QUESTION));
 
     const types = events.filter((event) => event.type !== 'title').map((event) => event.type);
     expect(types).toEqual(['start', 'tool-start', 'tool-result', 'delta', 'delta', 'done']);
@@ -856,104 +854,109 @@ describe("Murphy's tools", () => {
     expect(toolStart).toEqual({
       type: 'tool-start',
       toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
-      tool: 'weather',
-      label: 'lève le nez vers le ciel de Villefictive',
+      tool: 'datetime',
+      label: "jette un œil à l'horloge",
     });
     expect(toolResult).toEqual({
       type: 'tool-result',
       toolCallId: (toolStart as { toolCallId: string }).toolCallId,
-      tool: 'weather',
-      label: 'a levé le nez vers le ciel de Villefictive',
+      tool: 'datetime',
+      label: "a jeté un œil à l'horloge",
       state: 'done',
     });
     const [question, answer] = server.db.messages.list(id);
     expect(answer).toMatchObject({
-      content: 'Il fait doux.',
+      content: 'Il est midi.',
       status: 'complete',
-      activity: [
-        { tool: 'weather', label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
-      ],
+      activity: [{ tool: 'datetime', label: "a jeté un œil à l'horloge", state: 'done' }],
     });
     // Read back, the conversation shows what Murphy did: the bubbles come with the reply only.
     expect(await getMessages(server, id)).toEqual([question, answer]);
     expect(question).not.toHaveProperty('activity');
-    expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
-      'datetime',
-      'weather',
-    ]);
-    expect(weather.cities).toEqual(['Villefictive']);
+    expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual(['datetime']);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
-    expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
+    expect(JSON.parse(result?.content as string)).toMatchObject({ ok: true });
   });
 
   it('shows a tool whose service broke down as failed, in the stream and read back', async () => {
     const server = await startTestServer({
-      weather: { fetchWeather: () => Promise.reject(new Error('service injoignable')) },
+      web: {
+        search: fakeSearxng(new SearchError('unavailable')).service,
+        reader: fakePageReader().reader,
+      },
     });
     server.fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
-      { kind: 'stream', chunks: ['Le ciel ne répond pas.'] },
+      { kind: 'toolCalls', calls: [{ name: 'web_search', arguments: '{"query":"crêpes"}' }] },
+      { kind: 'stream', chunks: ['La recherche ne répond pas.'] },
     );
     const { id } = server.db.conversations.create();
 
-    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+    const events = await readSse(await send(server, id, 'Comment faire des crêpes ?'));
 
     expectCompleted(events);
     expect(events.filter((event) => event.type.startsWith('tool-'))).toEqual([
       {
         type: 'tool-start',
         toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
-        tool: 'weather',
-        label: 'lève le nez vers le ciel de Villefictive',
+        tool: 'web_search',
+        label: 'feuillette le web pour « crêpes »',
       },
       {
         type: 'tool-result',
         toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
-        tool: 'weather',
-        label: "n'a pas pu lever le nez vers le ciel de Villefictive",
+        tool: 'web_search',
+        label: "n'a pas pu feuilleter le web pour « crêpes »",
         state: 'failed',
       },
     ]);
     const [, answer] = await getMessages(server, id);
     expect(answer).toMatchObject({
-      content: 'Le ciel ne répond pas.',
+      content: 'La recherche ne répond pas.',
       status: 'complete',
       activity: [
         {
-          tool: 'weather',
-          label: "n'a pas pu lever le nez vers le ciel de Villefictive",
+          tool: 'web_search',
+          label: "n'a pas pu feuilleter le web pour « crêpes »",
           state: 'failed',
         },
       ],
     });
     // The model learns the service failed, never the flag of the bubble.
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
-    expect(result?.content).toBe(
-      JSON.stringify({ ok: false, error: 'Weather service unavailable.' }),
-    );
+    expect(result?.content).toBe(JSON.stringify({ ok: false, error: 'Web search unavailable.' }));
   });
 
-  it('shows a tool that refused on its own as done: an unknown city is no breakdown', async () => {
+  it('shows a tool that refused on its own as done: a forbidden address is no breakdown', async () => {
+    const pages = fakePageReader();
     const server = await startTestServer({
-      weather: { fetchWeather: () => Promise.resolve(null) },
+      web: { search: fakeSearxng().service, reader: pages.reader },
     });
     server.fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
-      { kind: 'stream', chunks: ['Je ne connais pas cette ville.'] },
+      {
+        kind: 'toolCalls',
+        calls: [{ name: 'read_page', arguments: '{"url":"https://inconnu.exemple.test/"}' }],
+      },
+      { kind: 'stream', chunks: ['Je ne peux pas ouvrir cette page.'] },
     );
     const { id } = server.db.conversations.create();
 
-    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+    const events = await readSse(await send(server, id, 'Ouvre une page.'));
 
     expect(events.find((event) => event.type === 'tool-result')).toMatchObject({
-      tool: 'weather',
-      label: 'a levé le nez vers le ciel de Villefictive',
+      tool: 'read_page',
+      label: 'a épluché la page inconnu.exemple.test',
       state: 'done',
     });
     const [, answer] = await getMessages(server, id);
     expect(answer?.activity).toEqual([
-      { tool: 'weather', label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
+      { tool: 'read_page', label: 'a épluché la page inconnu.exemple.test', state: 'done' },
     ]);
+    // A refusal, not a read: the page was never asked for.
+    expect(pages.urls).toEqual([]);
+    expect(lastToolResult(server, 1)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Address not allowed') as unknown,
+    });
   });
 
   it('reads back the bubbles saved before they named their tool', async () => {
@@ -983,11 +986,11 @@ describe("Murphy's tools", () => {
   it('reads back the bubbles of a reply that failed after its tool, the tool done', async () => {
     const server = await startTestServer();
     server.fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
+      { kind: 'toolCalls', calls: [{ name: 'datetime', arguments: '{}' }] },
       { kind: 'error', status: 500 },
     );
     const { id } = server.db.conversations.create();
-    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+    const events = await readSse(await send(server, id, QUESTION));
     expect(events.map((event) => event.type)).toEqual([
       'start',
       'tool-start',
@@ -999,9 +1002,7 @@ describe("Murphy's tools", () => {
     expect(answer).toMatchObject({
       content: '',
       status: 'error',
-      activity: [
-        { tool: 'weather', label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
-      ],
+      activity: [{ tool: 'datetime', label: "a jeté un œil à l'horloge", state: 'done' }],
     });
   });
 
@@ -1058,7 +1059,6 @@ describe("Murphy's tools", () => {
     });
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
-      'weather',
       'web_search',
       'read_page',
     ]);
@@ -1402,7 +1402,7 @@ describe('POST /conversations/:id/messages/retry', () => {
   it('keeps the bubbles of the reply it regenerates when the new one ends without text', async () => {
     const server = await startTestServer();
     server.fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
+      { kind: 'toolCalls', calls: [{ name: 'datetime', arguments: '{}' }] },
       { kind: 'error', status: 500 },
     );
     const id = conversationWith(server, [user(), PARTIAL]);
