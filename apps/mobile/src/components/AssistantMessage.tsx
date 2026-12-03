@@ -1,6 +1,13 @@
 import type { Source } from '@murphy/shared';
-import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useMemo } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
+} from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import type { ChatMessageStatus } from '../state/messages';
@@ -22,6 +29,13 @@ export interface AssistantMessageProps {
   sourcesExpanded?: boolean | undefined;
   /** Called when the pill is touched: shows or hides the list of the sources. */
   onToggleSources?: (() => void) | undefined;
+  /**
+   * The source whose number was touched in the text, highlighted in the list for a moment. Held by
+   * the list's cell, like `sourcesExpanded`.
+   */
+  highlightedSource?: number | undefined;
+  /** Called with the number of a source touched in the text: shows it in the list. */
+  onShowSource?: ((number: number) => void) | undefined;
   /** Called with the raw text on a long press. */
   onCopy: (content: string) => void;
   /** Given for the reply the server can generate again: « Réessayer » shows under it. */
@@ -55,13 +69,25 @@ function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
 const NO_SOURCES: readonly Source[] = [];
 
 function ignore(): void {
-  // No list to show or hide: the pill does nothing.
+  // No list to show or hide: the pill and the numbers do nothing.
+}
+
+/** The accessibility action that shows source n: the name it goes by, and what it says. */
+function sourceAction({ number }: Source): AccessibilityActionInfo {
+  return { name: `source-${String(number)}`, label: `Afficher la source ${String(number)}` };
+}
+
+/** The number of the source an action shows, if it is one of them. */
+function actionSource(actionName: string): number | undefined {
+  const match = /^source-(\d+)$/.exec(actionName);
+  return match === null ? undefined : Number(match[1]);
 }
 
 /**
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
- * Markdown, rendered in the cell itself (`useMarkdown`). Under it, the pill of the sources it
- * cites, which shows or hides their list.
+ * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number.
+ * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
+ * shows the list and highlights its source.
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
@@ -69,11 +95,32 @@ export const AssistantMessage = memo(function AssistantMessage({
   sources = NO_SOURCES,
   sourcesExpanded = false,
   onToggleSources = ignore,
+  highlightedSource,
+  onShowSource = ignore,
   onCopy,
   onRetry,
 }: AssistantMessageProps) {
+  const copy = useCallback(() => {
+    if (content !== '') onCopy(content);
+  }, [content, onCopy]);
   // One renderer per text: see `replyMarkdown`.
-  const markdown = useMemo(() => replyMarkdown(content), [content]);
+  const markdown = useMemo(
+    () => replyMarkdown(content, sources, onShowSource, copy),
+    [content, sources, onShowSource, copy],
+  );
+  // The cell is one element for screen readers, which do not reach the numbers in it: it shows
+  // each source through an action of its own.
+  const sourceActions = useMemo(
+    () => (sources.length > 0 ? sources.map(sourceAction) : undefined),
+    [sources],
+  );
+  const onAccessibilityAction = useCallback(
+    ({ nativeEvent }: AccessibilityActionEvent) => {
+      const number = actionSource(nativeEvent.actionName);
+      if (number !== undefined) onShowSource(number);
+    },
+    [onShowSource],
+  );
   const elements = useMarkdown(markdown.text, {
     renderer: markdown.renderer,
     styles: markdownStyles,
@@ -96,9 +143,9 @@ export const AssistantMessage = memo(function AssistantMessage({
         // text yet to read.
         {...(mood === 'reflechit' && { accessibilityLabel: MURPHY_LABELS.reflechit })}
         accessibilityHint="Appui long pour copier le message"
-        onLongPress={() => {
-          if (content !== '') onCopy(content);
-        }}
+        accessibilityActions={sourceActions}
+        onAccessibilityAction={onAccessibilityAction}
+        onLongPress={copy}
       >
         <View style={styles.header}>
           <Murphy mood={mood} size={AVATAR_SIZE} accessible={false} />
@@ -118,7 +165,12 @@ export const AssistantMessage = memo(function AssistantMessage({
         {note !== null && <Text style={styles.secondary}>{note}</Text>}
       </Pressable>
       {/* Outside the cell, like « Réessayer »: a screen reader reaches the pill and each source. */}
-      <CitedSources sources={sources} expanded={sourcesExpanded} onToggle={onToggleSources} />
+      <CitedSources
+        sources={sources}
+        expanded={sourcesExpanded}
+        highlighted={highlightedSource}
+        onToggle={onToggleSources}
+      />
       {onRetry !== undefined && (
         // Outside the cell: a screen reader reaches it on its own.
         <Pressable

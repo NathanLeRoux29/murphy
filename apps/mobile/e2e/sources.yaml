@@ -1,8 +1,8 @@
-# Une réponse qui cite une source : la pastille « 1 source » s'affiche sous la réponse et déplie
-# la liste. « cherche sur internet » fait chercher le faux modèle (E2E_SEARCH_TRIGGER, dans
-# apps/server/test/e2eServer.ts) : la recherche passe par le faux SearXNG et le faux lecteur de
-# pages du serveur de bout en bout, jamais par Internet. Aucune source n'est ouverte : elle
-# quitterait l'appli pour le navigateur.
+# Une réponse qui cite une source : le numéro 1 s'affiche dans le texte, la pastille « 1 source »
+# sous la réponse ; la pastille et le numéro déplient la liste. « cherche sur internet » fait
+# chercher le faux modèle (E2E_SEARCH_TRIGGER, dans apps/server/test/e2eServer.ts) : la recherche
+# passe par le faux SearXNG et le faux lecteur de pages du serveur de bout en bout, jamais par
+# Internet. Aucune source n'est ouverte : elle quitterait l'appli pour le navigateur.
 appId: dev.murphy.app
 name: Sources d'une réponse
 env:
@@ -24,6 +24,9 @@ env:
       id: sources-pill
     timeout: 15000
 - assertVisible: 1 source
+# Le numéro de la source est dans le texte, renuméroté comme la pastille.
+- assertVisible:
+    id: citation-1
 - assertNotVisible: Recette fictive des crêpes
 - tapOn:
     id: sources-pill
@@ -43,3 +46,11 @@ env:
     id: sources-pill
 - assertNotVisible:
     id: source-1
+# Le numéro déplie aussi la liste, sans ouvrir la source.
+- tapOn:
+    id: citation-1
+- extendedWaitUntil:
+    visible:
+      id: source-1
+    timeout: 15000
+- assertVisible: '.*Recette fictive des crêpes.*'

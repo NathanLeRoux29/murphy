@@ -175,7 +175,7 @@ Les parcours de `e2e/` pilotent l'appli construite sur un émulateur Android, av
 | `message.yaml`      | Un message envoyé depuis « Nouvelle discussion », la réponse du faux modèle et le titre automatique.   |
 | `conversation.yaml` | Création d'une conversation, puis renommage et suppression par l'appui long dans le menu de côté.      |
 | `hors-ligne.yaml`   | Adresse vers un port où rien n'écoute : le bandeau « Murphy fait dodo » s'affiche.                     |
-| `sources.yaml`      | Une réponse qui cite une source après une recherche : la pastille « 1 source » s'affiche et se déplie. |
+| `sources.yaml`      | Réponse qui cite une source : le numéro et la pastille « 1 source » s'affichent et déplient la liste.  |
 
 Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.yaml`, qui porte aussi le code d'accès de test) : ils sont indépendants. Le serveur, lui, garde les conversations des parcours précédents tant qu'il tourne.
 

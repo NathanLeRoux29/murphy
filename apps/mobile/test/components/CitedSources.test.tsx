@@ -1,7 +1,15 @@
 import type { Source } from '@murphy/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { useState } from 'react';
-import { Alert, Linking, StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
+import {
+  AccessibilityInfo,
+  Alert,
+  Animated,
+  Linking,
+  StyleSheet,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 
 import { CitedSources } from '../../src/components/CitedSources';
 import { colors, fontFamily, MIN_TOUCH, sourceColors } from '../../src/theme';
@@ -45,6 +53,15 @@ function pill() {
 
 async function expand() {
   await fireEvent.press(pill());
+}
+
+/** The background that highlights source n, hidden from screen readers. */
+function highlight(n: number) {
+  return screen.getByTestId(`source-${String(n)}-highlight`, { includeHiddenElements: true });
+}
+
+function highlightStyle(n: number): ViewStyle {
+  return StyleSheet.flatten(highlight(n).props['style'] as ViewStyle) ?? {};
 }
 
 describe('pastille des sources', () => {
@@ -114,6 +131,107 @@ describe('pastille des sources', () => {
       }),
     ).toBe(second);
     expect(second.props['accessibilityHint']).toBe('Ouvre la source dans le navigateur');
+  });
+
+  it('met en évidence la source demandée, et elle seule', async () => {
+    await render(
+      <CitedSources sources={[recettes, ville]} expanded highlighted={2} onToggle={jest.fn()} />,
+    );
+
+    expect(screen.getByTestId('source-2').props['accessibilityState']).toMatchObject({
+      selected: true,
+    });
+    expect(screen.getByTestId('source-1').props['accessibilityState']).not.toMatchObject({
+      selected: true,
+    });
+    // Le fond de mise en évidence est pour l'œil seulement.
+    expect(highlight(2).props).toMatchObject({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
+    expect(highlightStyle(2).backgroundColor).toBe(colors.accentDim);
+  });
+
+  describe('fond de la source mise en évidence', () => {
+    // Already a mock of React Native's Jest preset: restoring it would leave it without an answer.
+    const reduceMotion = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled');
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+      reduceMotion.mockResolvedValue(false);
+    });
+
+    function Sources({
+      highlighted,
+      expanded = true,
+    }: {
+      highlighted?: number;
+      expanded?: boolean;
+    }) {
+      return (
+        <CitedSources
+          sources={[recettes, ville]}
+          expanded={expanded}
+          highlighted={highlighted}
+          onToggle={jest.fn()}
+        />
+      );
+    }
+
+    it('apparaît puis disparaît en fondu, en 250 ms', async () => {
+      await render(<Sources />);
+      await screen.rerender(<Sources highlighted={2} />);
+      expect(highlightStyle(2).opacity).toBe(0);
+
+      await act(() => {
+        jest.advanceTimersByTime(250);
+      });
+      expect(highlightStyle(2).opacity).toBe(1);
+      expect(highlightStyle(1).opacity).toBe(0);
+
+      await screen.rerender(<Sources />);
+      expect(highlightStyle(2).opacity).toBe(1);
+      await act(() => {
+        jest.advanceTimersByTime(250);
+      });
+      expect(highlightStyle(2).opacity).toBe(0);
+    });
+
+    it('change d’un coup quand le système demande moins d’animations', async () => {
+      reduceMotion.mockResolvedValue(true);
+      await render(<Sources />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      await screen.rerender(<Sources highlighted={2} />);
+      expect(highlightStyle(2).opacity).toBe(1);
+
+      await screen.rerender(<Sources />);
+      expect(highlightStyle(2).opacity).toBe(0);
+    });
+
+    it('le sait déjà quand un numéro déplie la liste', async () => {
+      reduceMotion.mockResolvedValue(true);
+      // La liste repliée : la pastille seule, comme avant le toucher d'un numéro.
+      await render(<Sources expanded={false} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const timing = jest.spyOn(Animated, 'timing');
+
+      await screen.rerender(<Sources highlighted={2} />);
+
+      // Aucun fondu commencé en attendant le réglage : le fond est là d'un coup.
+      expect(timing).not.toHaveBeenCalled();
+      expect(highlightStyle(2).opacity).toBe(1);
+      timing.mockRestore();
+    });
   });
 
   it('garde des zones tactiles d’au moins 44 px', async () => {
@@ -264,8 +382,12 @@ describe('pastille des sources', () => {
         <CitedSources sources={[recettes, ville]} expanded highlighted={2} onToggle={jest.fn()} />,
       );
 
-      expect(flat(screen.getByTestId('source-2')).backgroundColor).toBe(colors.accentDim);
-      expect(flat(screen.getByTestId('source-1')).backgroundColor).toBeUndefined();
+      // Le fond est derrière la ligne, qu'il remplit : il apparaît en fondu (voir plus haut).
+      expect(highlightStyle(2)).toMatchObject({
+        backgroundColor: colors.accentDim,
+        borderRadius: flat(screen.getByTestId('source-2')).borderRadius,
+      });
+      expect(flat(screen.getByTestId('source-2')).backgroundColor).toBeUndefined();
     });
   });
 });

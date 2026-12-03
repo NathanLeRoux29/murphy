@@ -460,7 +460,10 @@ describe('envoi', () => {
     );
     stream.close();
 
-    expect(await screen.findByText(/au beurre salé \[1\]/)).toBeOnTheScreen();
+    // Le `[2]` du modèle s'affiche 1, le numéro de la seule source citée.
+    expect(
+      await screen.findByRole('button', { name: 'Source 1 : villefictive.exemple.test' }),
+    ).toHaveTextContent('1', { exact: true });
     await fireEvent.press(await screen.findByRole('button', { name: '1 source' }));
     expect(screen.getByText('Les crêpes de Villefictive')).toBeOnTheScreen();
     expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();

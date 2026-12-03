@@ -121,7 +121,7 @@ describe('sources sous une réponse', () => {
     await render(<MessageList onCopy={jest.fn()} />);
 
     // Toutes les cellules rendues (FlashList part du bas) avant de compter les pastilles.
-    expect(await screen.findByText('Pâte [1].')).toBeOnTheScreen();
+    expect(await screen.findByText(/^Pâte /)).toBeOnTheScreen();
     expect(await screen.findByText('Sans source.')).toBeOnTheScreen();
     expect(screen.getAllByTestId('sources-pill')).toHaveLength(1);
     expect(screen.getByRole('button', { name: '1 source' })).toBeOnTheScreen();
@@ -144,11 +144,144 @@ describe('sources sous une réponse', () => {
       });
     });
 
-    expect(await screen.findByText('Autre [1].')).toBeOnTheScreen();
+    expect(await screen.findByText(/^Autre /)).toBeOnTheScreen();
     expect(screen.getByTestId('sources-pill')).toBeOnTheScreen();
     expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();
     // La cellule est recyclée, pas recréée.
     expect(screen.getByTestId('assistant-message')).toBe(cell);
+  });
+
+  describe('numéros dans le texte', () => {
+    const cited = [
+      source(1, 'recettes.exemple.test', 'Recette fictive des crêpes'),
+      source(2, 'villefictive.exemple.test', 'Les crêpes de Villefictive'),
+    ];
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    async function renderCited() {
+      showMessages(chat('u1', 'user', 'Question'), {
+        ...chat('a1', 'assistant', 'Pâte [1], beurre [2].'),
+        sources: cited,
+      });
+      await render(<MessageList onCopy={jest.fn()} />);
+    }
+
+    function number(n: number) {
+      return screen.getByRole('button', { name: new RegExp(`^Source ${String(n)} : `) });
+    }
+
+    function selected(n: number): boolean {
+      const state = screen.getByTestId(`source-${String(n)}`).props['accessibilityState'] as
+        { selected?: boolean } | undefined;
+      return state?.selected === true;
+    }
+
+    async function advance(ms: number) {
+      await act(() => {
+        jest.advanceTimersByTime(ms);
+      });
+    }
+
+    it('toucher un numéro déplie la liste et met sa source en évidence', async () => {
+      await renderCited();
+      expect(await screen.findByTestId('sources-pill')).toBeOnTheScreen();
+      expect(screen.queryByTestId('source-1')).toBeNull();
+
+      await fireEvent.press(number(2));
+
+      expect(screen.getByTestId('source-1')).toBeOnTheScreen();
+      expect(selected(2)).toBe(true);
+      expect(selected(1)).toBe(false);
+    });
+
+    it('la mise en évidence s’efface au bout de 1,6 s, la liste restant dépliée', async () => {
+      await renderCited();
+      await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+
+      await advance(1599);
+      expect(selected(2)).toBe(true);
+      await advance(1);
+
+      expect(selected(2)).toBe(false);
+      expect(screen.getByTestId('source-2')).toBeOnTheScreen();
+    });
+
+    it('un autre numéro déplace la mise en évidence et relance les 1,6 s', async () => {
+      await renderCited();
+      await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+      await advance(1000);
+
+      await fireEvent.press(number(1));
+      expect(selected(1)).toBe(true);
+      expect(selected(2)).toBe(false);
+      await advance(1000);
+      expect(selected(1)).toBe(true);
+      await advance(600);
+
+      expect(selected(1)).toBe(false);
+    });
+
+    it('toucher de nouveau le même numéro relance les 1,6 s', async () => {
+      await renderCited();
+      await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+      await advance(1000);
+
+      await fireEvent.press(number(2));
+      await advance(1000);
+      expect(selected(2)).toBe(true);
+      await advance(600);
+
+      expect(selected(2)).toBe(false);
+    });
+
+    it('une source mise en évidence ne passe pas à un autre message qui reprend la cellule', async () => {
+      await renderCited();
+      await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+      const cell = screen.getByTestId('assistant-message');
+
+      await act(() => {
+        showMessages(chat('u1', 'user', 'Question'), {
+          ...chat('a9', 'assistant', 'Autre [1], encore [2].'),
+          sources: cited,
+        });
+      });
+      expect(await screen.findByText(/^Autre /)).toBeOnTheScreen();
+      // La cellule est recyclée : sa liste repart repliée, et la pastille la déplie sans rien
+      // mettre en évidence.
+      expect(screen.getByTestId('assistant-message')).toBe(cell);
+      expect(screen.queryByTestId('source-2')).toBeNull();
+      await fireEvent.press(screen.getByTestId('sources-pill'));
+
+      expect(selected(2)).toBe(false);
+    });
+
+    it('démontée, la cellule ne laisse aucun minuteur derrière elle', async () => {
+      await renderCited();
+      await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+      expect(jest.getTimerCount()).toBeGreaterThan(0);
+
+      await screen.unmount();
+
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('replier la pastille efface la mise en évidence', async () => {
+      await renderCited();
+      await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+
+      await fireEvent.press(screen.getByTestId('sources-pill'));
+      expect(screen.queryByTestId('source-2')).toBeNull();
+      await fireEvent.press(screen.getByTestId('sources-pill'));
+
+      expect(selected(2)).toBe(false);
+    });
   });
 });
 

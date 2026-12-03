@@ -1,10 +1,11 @@
 import type { Source } from '@murphy/shared';
-import { memo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useEffect, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
+import { useReducedMotion } from './useReducedMotion';
 
 export interface CitedSourcesProps {
   /** The sources the reply cites, numbered 1, 2, 3… as its text shows them. */
@@ -13,7 +14,10 @@ export interface CitedSourcesProps {
   expanded: boolean;
   /** Called when the pill is touched: shows or hides the list. */
   onToggle: () => void;
-  /** The number of the source to show out in the list (a number touched in the text). */
+  /**
+   * The number of the source to show out in the list (a number touched in the text). Its
+   * background fades in and out, at once when the system asks for fewer animations.
+   */
   highlighted?: number | undefined;
 }
 
@@ -43,6 +47,101 @@ function discColor(number: number): string {
   return discs[(number - 1) % discs.length] ?? colors.accent;
 }
 
+/** How long the highlight of a source takes to show or to fade, in ms (mockup C). */
+const HIGHLIGHT_FADE_MS = 250;
+
+interface SourceRowProps {
+  source: Source;
+  /** Whether its number was touched in the text: a background shows it out. */
+  selected: boolean;
+  /** Whether the background changes at once, the system asking for fewer animations. */
+  reduceMotion: boolean;
+}
+
+/** A source of the list: number, initial, site and title. Touching it opens it. */
+function SourceRow({ source, selected, reduceMotion }: SourceRowProps) {
+  const [opacity] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const target = selected ? 1 : 0;
+    if (reduceMotion) {
+      opacity.setValue(target);
+      return undefined;
+    }
+    const fade = Animated.timing(opacity, {
+      toValue: target,
+      duration: HIGHLIGHT_FADE_MS,
+      // The JS driver: the fade runs once, on a touch, while the list stands still, so the JS
+      // thread is free; a quarter of a second on one small view costs nothing there. The opacity
+      // then stays in step in JS, where the jump of reduced motion (`setValue`) starts from it.
+      useNativeDriver: false,
+    });
+    fade.start();
+    return () => {
+      fade.stop();
+    };
+  }, [opacity, selected, reduceMotion]);
+  return (
+    <Pressable
+      testID={`source-${String(source.number)}`}
+      accessibilityRole="link"
+      accessibilityLabel={`Source ${String(source.number)} : ${source.site}, ${source.title}`}
+      accessibilityHint="Ouvre la source dans le navigateur"
+      accessibilityState={{ selected }}
+      style={styles.row}
+      onPress={() => {
+        openWebLink(source.url);
+      }}
+    >
+      <Animated.View
+        testID={`source-${String(source.number)}-highlight`}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[styles.highlight, { opacity }]}
+      />
+      <Text style={styles.number}>{source.number}</Text>
+      <View
+        testID={`source-${String(source.number)}-initial`}
+        style={[styles.rowInitial, { backgroundColor: discColor(source.number) }]}
+      >
+        <Text style={[styles.initialText, styles.rowInitialText]}>{siteInitial(source.site)}</Text>
+      </View>
+      <View style={styles.rowText}>
+        <Text style={styles.site} numberOfLines={1}>
+          {source.site}
+        </Text>
+        <Text style={styles.title} numberOfLines={1}>
+          {source.title}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/** The list under the pill, the source whose number was touched shown out. */
+function SourceList({
+  sources,
+  highlighted,
+  reduceMotion,
+}: {
+  sources: readonly Source[];
+  highlighted: number | undefined;
+  reduceMotion: boolean;
+}) {
+  return (
+    <View testID="sources-list" style={styles.list}>
+      {sources.map((item) => (
+        <SourceRow
+          key={item.number}
+          source={item}
+          selected={item.number === highlighted}
+          reduceMotion={reduceMotion}
+        />
+      ))}
+    </View>
+  );
+}
+
 /**
  * Under a reply of Murphy that cites sources: a pill with the initials of the first sites and
  * « N sources », which shows or hides the list (number, initial, site, title). Nothing without
@@ -54,6 +153,8 @@ export const CitedSources = memo(function CitedSources({
   onToggle,
   highlighted,
 }: CitedSourcesProps) {
+  // Read while the list is folded: the first highlight after a number unfolds it knows already.
+  const reduceMotion = useReducedMotion();
   if (sources.length === 0) return null;
   const label = countLabel(sources.length);
   return (
@@ -102,39 +203,7 @@ export const CitedSources = memo(function CitedSources({
         </Text>
       </Pressable>
       {expanded && (
-        <View testID="sources-list" style={styles.list}>
-          {sources.map((item) => (
-            <Pressable
-              key={item.number}
-              testID={`source-${String(item.number)}`}
-              accessibilityRole="link"
-              accessibilityLabel={`Source ${String(item.number)} : ${item.site}, ${item.title}`}
-              accessibilityHint="Ouvre la source dans le navigateur"
-              style={[styles.row, item.number === highlighted && styles.highlighted]}
-              onPress={() => {
-                openWebLink(item.url);
-              }}
-            >
-              <Text style={styles.number}>{item.number}</Text>
-              <View
-                testID={`source-${String(item.number)}-initial`}
-                style={[styles.rowInitial, { backgroundColor: discColor(item.number) }]}
-              >
-                <Text style={[styles.initialText, styles.rowInitialText]}>
-                  {siteInitial(item.site)}
-                </Text>
-              </View>
-              <View style={styles.rowText}>
-                <Text style={styles.site} numberOfLines={1}>
-                  {item.site}
-                </Text>
-                <Text style={styles.title} numberOfLines={1}>
-                  {item.title}
-                </Text>
-              </View>
-            </Pressable>
-          ))}
-        </View>
+        <SourceList sources={sources} highlighted={highlighted} reduceMotion={reduceMotion} />
       )}
     </View>
   );
@@ -187,7 +256,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[2],
     borderRadius: radii.control,
   },
-  highlighted: { backgroundColor: colors.accentDim },
+  /** Behind the row, with its shape: the background of a source shown out. */
+  highlight: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    borderRadius: radii.control,
+    backgroundColor: colors.accentDim,
+  },
   number: {
     width: NUMBER_WIDTH,
     color: colors.accent,

@@ -1,8 +1,16 @@
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { Alert, Linking, StyleSheet, type TextStyle } from 'react-native';
+import type { Source } from '@murphy/shared';
+import { fireEvent, render, screen, userEvent, within } from '@testing-library/react-native';
+import {
+  Alert,
+  Linking,
+  StyleSheet,
+  type Insets,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 
 import { AssistantMessage } from '../../src/components/AssistantMessage';
-import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
 
 const openURL = jest.spyOn(Linking, 'openURL');
@@ -15,6 +23,9 @@ beforeEach(() => {
 function renderedTree(): string {
   return JSON.stringify(screen.toJSON());
 }
+
+/** The accent colour, as it shows in the rendered tree. */
+const ACCENT_COLOR = `"color":"${colors.accent}"`;
 
 type Mood = 'content' | 'reflechit' | 'oups';
 
@@ -523,5 +534,349 @@ describe('sources de la réponse', () => {
     expect(screen.getByText('Les crêpes de Villefictive')).toBeOnTheScreen();
     await fireEvent.press(screen.getByTestId('source-2'));
     expect(openURL).toHaveBeenCalledWith('https://villefictive.exemple.test/page');
+  });
+});
+
+describe('numéros des sources dans le texte', () => {
+  const sources = [
+    source(1, 'recettes.exemple.test', 'Recette fictive des crêpes'),
+    source(2, 'villefictive.exemple.test', 'Les crêpes de Villefictive'),
+    source(3, 'blog.exemple.test', 'Un blog de cuisine'),
+  ];
+
+  async function renderCited(content: string, cited: readonly Source[] = sources) {
+    await render(
+      <AssistantMessage content={content} status="complete" sources={cited} onCopy={jest.fn()} />,
+    );
+  }
+
+  /** The numbers drawn in the text, as screen readers announce them. */
+  function numbers(): string[] {
+    return screen
+      .queryAllByRole('button', { name: /^Source \d+ : / })
+      .map((element) => String(element.props['accessibilityLabel']));
+  }
+
+  function number(n: number) {
+    return screen.getByRole('button', { name: new RegExp(`^Source ${String(n)} : `) });
+  }
+
+  it('dessine chaque citation en numéro, lu « Source n : site »', async () => {
+    await renderCited('Pâte [1], beurre [2].');
+
+    expect(numbers()).toEqual([
+      'Source 1 : recettes.exemple.test',
+      'Source 2 : villefictive.exemple.test',
+    ]);
+    expect(number(1).props['accessibilityHint']).toBe(
+      'Affiche la source dans la liste des sources',
+    );
+    // Le chiffre seul, sans crochets ; le texte autour reste du texte.
+    expect(number(1)).toHaveTextContent('1', { exact: true });
+    // Le parcours Maestro le vise par cet identifiant.
+    expect(screen.getByTestId('citation-2')).toBe(number(2));
+    expect(screen.getByTestId('assistant-message')).toHaveTextContent(/Pâte 1, beurre 2\.$/);
+  });
+
+  it('dessine le numéro en petite étiquette violette, comme la maquette', async () => {
+    await renderCited('Pâte [1].');
+
+    const badge = StyleSheet.flatten(number(1).props['style'] as ViewStyle) ?? {};
+    expect(badge).toMatchObject({
+      minWidth: 18,
+      height: 18,
+      paddingHorizontal: 4,
+      marginLeft: 2,
+      borderRadius: 5,
+      backgroundColor: colors.accentDim,
+    });
+    // Un peu au-dessus de la ligne.
+    expect(badge.transform).toEqual([{ translateY: -2 }]);
+    const digit = StyleSheet.flatten(within(number(1)).getByText('1').props['style'] as TextStyle);
+    expect(digit).toMatchObject({
+      color: colors.accent,
+      fontSize: 11,
+      fontFamily: fontFamily.bold,
+    });
+  });
+
+  it('étend la zone tactile du numéro sans empiéter sur la ligne voisine ni sur son voisin', async () => {
+    await renderCited('Pâte [1][2].');
+
+    // Les lignes sont espacées de 24 px : (24 - 18) / 2 au-dessus et au-dessous, pas plus, pour
+    // qu'un numéro juste en dessous ne prenne jamais le toucher.
+    // Les deux étiquettes sont séparées de 2 px : chacune n'en prend que la moitié.
+    expect(number(1).props['hitSlop'] as Insets).toEqual({ top: 3, bottom: 3, left: 1, right: 1 });
+  });
+
+  it('un appui long sur un numéro copie le message, comme ailleurs dans la réponse', async () => {
+    const onCopy = jest.fn();
+    const onShowSource = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1]."
+        status="complete"
+        sources={sources}
+        onShowSource={onShowSource}
+        onCopy={onCopy}
+      />,
+    );
+
+    // Un vrai appui long, relâché ensuite : il ne doit pas aussi ouvrir la liste au relâcher.
+    await userEvent.longPress(number(1));
+
+    expect(onCopy).toHaveBeenCalledWith('Pâte [1].');
+    expect(onShowSource).not.toHaveBeenCalled();
+  });
+
+  it('lit le site tel que le serveur l’envoie, en punycode s’il mélange les écritures', async () => {
+    await renderCited('Pâte [1].', [source(1, 'xn--pple-43d.com', 'Une pomme')]);
+
+    expect(numbers()).toEqual(['Source 1 : xn--pple-43d.com']);
+  });
+
+  it.each([
+    ['côte à côte', 'Pâte [1][2].'],
+    // `renumberCitations` réécrit un groupe en `[1][2]` ; le rendu le lit quand même en deux.
+    ['en groupe', 'Pâte [1, 2].'],
+  ])('dessine deux numéros pour deux sources %s', async (_case, content) => {
+    await renderCited(content);
+
+    expect(numbers()).toEqual([
+      'Source 1 : recettes.exemple.test',
+      'Source 2 : villefictive.exemple.test',
+    ]);
+  });
+
+  it.each([
+    ['en gras', 'Du **beurre [1]** fondu.'],
+    ['en gras, seul', 'Du beurre **[1]**.'],
+    ['en italique', 'Du *beurre [1]* fondu.'],
+    ['barré', 'Du ~~beurre [1]~~ fondu.'],
+    ['dans un titre', '# Crêpes [1]'],
+    ['dans une liste', '- Pâte [1]'],
+    ['dans une citation', '> Pâte [1]'],
+  ])('dessine une citation %s', async (_case, content) => {
+    await renderCited(content);
+
+    expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
+  });
+
+  it.each([
+    ['du code en ligne', 'Écrire `tableau[1]` puis [2].', 'tableau[1]'],
+    ['un bloc de code', '```\nconst a = b[1];\n```\n\nVoir [2].', 'const a = b[1];'],
+  ])('laisse un numéro dans %s en code', async (_case, content, code) => {
+    await renderCited(content);
+
+    expect(numbers()).toEqual(['Source 2 : villefictive.exemple.test']);
+    expect(screen.getByText(code)).toBeOnTheScreen();
+  });
+
+  it('laisse en texte un numéro neutralisé `\\[3]`', async () => {
+    await renderCited('Pâte [1], année \\[3].');
+
+    expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
+    expect(screen.getByTestId('assistant-message')).toHaveTextContent(/Pâte 1, année \[3\]\.$/);
+  });
+
+  it('laisse en texte un numéro sans source', async () => {
+    await renderCited('Pâte [1], beurre [4], lait [1, 4].');
+
+    expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
+    expect(screen.getByTestId('assistant-message')).toHaveTextContent(
+      /Pâte 1, beurre \[4\], lait \[1, 4\]\.$/,
+    );
+  });
+
+  it('sans source, aucun numéro', async () => {
+    await renderCited('Pâte [1].', []);
+
+    expect(numbers()).toEqual([]);
+    expect(screen.getByText('Pâte [1].')).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['un lien', 'Voir [la recette [1]](https://evil.example).', 'la recette [1]'],
+    ['un lien mis en forme', 'Voir [la **recette** [1]](https://evil.example).', 'la recette [1]'],
+    ['un lien automatique', 'Voir <https://evil.example/a[1]>.', 'https://evil.example/a[1]'],
+    ['une adresse nue', 'Voir https://evil.example/a[1] ici.', 'https://evil.example/a[1]'],
+  ])('ne dessine aucun numéro dans %s, rendu en texte simple', async (_case, content, shown) => {
+    await renderCited(content);
+
+    expect(numbers()).toEqual([]);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(renderedTree()).not.toContain(ACCENT_COLOR);
+    await fireEvent.press(screen.getByText(shown));
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['un numéro', '[1](https://evil.example)', '1'],
+    ['un numéro entre crochets', '[[1]](https://evil.example)', '[1]'],
+    ['un numéro en gras', '[**2**](https://evil.example)', '2'],
+    ['un numéro entre parenthèses', '[(3)](https://evil.example)', '(3)'],
+  ])(
+    'rend en texte simple, sans adresse ni couleur, un lien qui montre %s',
+    async (_case, content, shown) => {
+      await renderCited(content);
+
+      expect(numbers()).toEqual([]);
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(renderedTree()).not.toContain('evil.example');
+      expect(renderedTree()).not.toContain(ACCENT_COLOR);
+      await fireEvent.press(screen.getByText(shown));
+      expect(openURL).not.toHaveBeenCalled();
+    },
+  );
+
+  it('garde un lien ordinaire à côté des numéros', async () => {
+    await renderCited('Voir [la recette](https://example.com/crepes) [1].');
+
+    expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
+    await fireEvent.press(screen.getByRole('link', { name: 'la recette' }));
+    expect(openURL).toHaveBeenCalledWith('https://example.com/crepes');
+  });
+
+  it.each([
+    ['dans du gras neutralisé', 'Du beurre **\\[3]**, pâte [2].'],
+    ['dans un bloc HTML', 'Pâte [2].\n\n<div>[1]</div>'],
+  ])('ne dessine aucun numéro %s', async (_case, content) => {
+    await renderCited(content);
+
+    expect(numbers()).toEqual(['Source 2 : villefictive.exemple.test']);
+  });
+
+  it('dessine un numéro entre deux balises HTML en ligne, comme renumberCitations le compte', async () => {
+    // Le texte entre `<span>` et `</span>` est un jeton de texte : la pastille compte la source,
+    // le texte montre son numéro. Les balises restent du texte.
+    await renderCited('Voir <span>[1]</span>.');
+
+    expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
+  });
+
+  it.each([
+    ['du gras', 'Du **[1](https://evil.example)** fondu.', { fontFamily: fontFamily.bold }],
+    ['un titre', '# Crêpes [2](https://evil.example)', { fontSize: fontSize.title }],
+  ])(
+    'garde le style de %s autour d’un lien rendu en texte simple',
+    async (_case, content, kept) => {
+      await renderCited(content);
+
+      const shown =
+        StyleSheet.flatten(screen.getByText(/^[12]$/).props['style'] as TextStyle) ?? {};
+      expect(shown).toMatchObject({ ...kept, color: colors.text });
+      expect(shown.textDecorationLine).not.toBe('underline');
+    },
+  );
+
+  it('propose au lecteur d’écran d’afficher chaque source depuis la cellule', async () => {
+    const onShowSource = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources.slice(0, 2)}
+        onShowSource={onShowSource}
+        onCopy={jest.fn()}
+      />,
+    );
+    const cell = screen.getByTestId('assistant-message');
+
+    // VoiceOver n'atteint pas les numéros dans la cellule groupée : elle porte une action par source.
+    expect(cell.props['accessibilityActions']).toEqual([
+      { name: 'source-1', label: 'Afficher la source 1' },
+      { name: 'source-2', label: 'Afficher la source 2' },
+    ]);
+    await fireEvent(cell, 'accessibilityAction', { nativeEvent: { actionName: 'source-2' } });
+
+    expect(onShowSource).toHaveBeenCalledWith(2);
+    // Une autre action (celle du système, par exemple) n'affiche aucune source.
+    await fireEvent(cell, 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
+    expect(onShowSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('sans source, la cellule ne propose aucune action de source', async () => {
+    await renderCited('Pâte [1].', []);
+
+    expect(screen.getByTestId('assistant-message').props['accessibilityActions']).toBeUndefined();
+  });
+
+  it('ne dessine aucun numéro dans le texte d’une image', async () => {
+    await renderCited('![[1]](https://example.com/a.png) Pâte [2].');
+
+    expect(numbers()).toEqual(['Source 2 : villefictive.exemple.test']);
+  });
+
+  it('toucher un numéro donne son numéro, sans ouvrir de page', async () => {
+    const onShowSource = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources}
+        onShowSource={onShowSource}
+        onCopy={jest.fn()}
+      />,
+    );
+
+    await fireEvent.press(number(2));
+
+    // La cellule de la liste déplie les sources et met la 2 en évidence (MessageList).
+    expect(onShowSource).toHaveBeenCalledWith(2);
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('passe à la liste la source à mettre en évidence', async () => {
+    await render(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]."
+        status="complete"
+        sources={sources}
+        sourcesExpanded
+        highlightedSource={2}
+        onCopy={jest.fn()}
+      />,
+    );
+
+    // Le style de la mise en évidence est vérifié avec CitedSources.
+    expect(screen.getByTestId('source-2').props['accessibilityState']).toMatchObject({
+      selected: true,
+    });
+  });
+
+  it('sans cellule pour le tenir, toucher un numéro ne fait rien', async () => {
+    await renderCited('Pâte [1].');
+
+    await fireEvent.press(number(1));
+
+    expect(screen.queryByTestId('source-1')).toBeNull();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('suit le texte pendant la réponse : un numéro arrivé plus tard est dessiné', async () => {
+    const onCopy = jest.fn();
+    await render(
+      <AssistantMessage
+        content="Pâte [1]"
+        status="streaming"
+        sources={sources.slice(0, 1)}
+        onCopy={onCopy}
+      />,
+    );
+    expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
+
+    await screen.rerender(
+      <AssistantMessage
+        content="Pâte [1], beurre [2]"
+        status="streaming"
+        sources={sources.slice(0, 2)}
+        onCopy={onCopy}
+      />,
+    );
+
+    expect(numbers()).toEqual([
+      'Source 1 : recettes.exemple.test',
+      'Source 2 : villefictive.exemple.test',
+    ]);
   });
 });
