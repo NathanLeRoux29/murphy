@@ -15,17 +15,17 @@ Murphy se souvient de ce qui compte sur le propriétaire d'une discussion à l'a
 | --- | --- | --- |
 | Forme | Une fiche de faits courts et un outil de recherche dans les anciennes discussions. | La fiche couvre ce qui sert souvent ; la recherche retrouve le détail sans tout garder dans la fiche. |
 | Qui écrit | Murphy écrit les faits **seul** ; l'appli montre « Murphy a retenu : … » sous la réponse, corrigeable. | Pas de friction à chaque fait, mais rien de caché : chaque changement se voit et s'annule. |
-| Taille | **Toute la fiche** part avec chaque message : 100 faits au plus, de 120 caractères au plus (environ 3 000 jetons). | Pas de recherche à faire pour la fiche, pas de fait oublié faute d'avoir été retrouvé ; coût et latence acceptés. |
+| Taille | **Toute la fiche** part avec chaque message : 100 faits au plus, de 120 caractères au plus (environ 3 500 jetons avec les références courtes). | Pas de recherche à faire pour la fiche, pas de fait oublié faute d'avoir été retrouvé ; coût et latence acceptés. |
 | Questions | Seulement quand une information manque pour bien répondre, **au plus une par réponse**, jamais pour remplir la fiche. | Murphy reste un assistant, pas un questionnaire. |
 | Exclusions | Mots de passe, codes, numéros de carte, clés ; rien d'autre. Filtre **côté serveur** en plus des consignes ; Murphy dit quand il refuse un fait. | Le modèle peut se tromper ; le serveur ne laisse pas passer ce qui est reconnaissable. |
 | Discussion supprimée | Ses faits restent (« Appris dans une discussion supprimée ») ; elle n'est plus cherchable. | Un fait appartient à la fiche, pas à la discussion ; supprimer une discussion, c'est ne plus pouvoir la relire. |
 | Recherche | Par **mots-clés**, SQLite **FTS5**, tout en local. Toutes les discussions existantes sont indexées (sans en tirer de faits) ; la discussion en cours est exclue ; **5 extraits** au plus. | Open source, rien de plus à héberger, aucun envoi à un service ; la discussion en cours est déjà dans le contexte. |
 | Mise à jour et oubli | Murphy peut mettre à jour ou oublier un fait et le signale (« a mis à jour », « a oublié »), avec **annulation tant que le fait n'a pas changé depuis**. | Mettre à jour plutôt que dupliquer ; l'annulation ne doit jamais écraser une correction plus récente. |
 | Départ | Fiche **vide** ; pas d'extraction des anciennes discussions. | Pas de faits tirés en masse sans que le propriétaire les voie passer un par un. |
-| Fiche pleine | Murphy **oublie lui-même le fait le moins utile**, le signale, et l'annulation fait revenir l'ancien fait à la place du nouveau. | Pas de blocage en pleine discussion, et pas de perte silencieuse. |
+| Fiche pleine | Murphy **remplace lui-même le fait le moins utile** (oubli et ajout en une seule fois), le signale, et l'annulation fait revenir l'ancien fait à la place du nouveau. | Pas de blocage en pleine discussion, et pas de perte silencieuse. |
 | Ajout à la main | Dès cette étape (« Ajouté par toi »). | Le propriétaire peut dire à Murphy ce qu'il veut sans passer par une discussion. |
 | Interface | Ligne discrète (option A) ; écran Mémoire dans **Réglages, sous Personnalité** (option A), avec « Voir toute la mémoire » dans chaque panneau ; discussion retrouvée = **source numérotée** dans la pastille des sources (option B) ; question de Murphy en texte normal. | Voir la maquette : la réponse reste au premier plan, le menu reste aux discussions, et les discussions citées reprennent le mécanisme des sources déjà codé. |
-| Couleurs | La jauge reste **violette** (accent) à tout niveau de remplissage, sans jaune ni rouge ; « Ajouter un fait » est violet aussi. | Une fiche pleine n'est pas une erreur : Murphy fait de la place lui-même. |
+| Couleurs | Style visuel d'origine de la maquette : jauge **violette**, **jaune** à partir de 90 faits, **rouge** à 100 ; message coloré assorti (« Plus que N places… » en jaune, « Ta fiche est pleine… » en rouge) ; bouton « Ajouter un fait » neutre. | Le propriétaire voit d'un coup d'œil que la fiche se remplit ; Murphy fait quand même de la place lui-même quand elle est pleine. |
 | Bulles d'outils | Pas de bulle pour l'outil `memory` (la ligne mémoire la remplace) ; la recherche dans les discussions a des bulles aux libellés variés, comme les autres outils. | Ne pas dire deux fois la même chose sous une réponse. |
 
 Détails tranchés : la ligne mémoire reste après rechargement ; une ligne par fait jusqu'à 2, une ligne groupée au-delà ; un fait corrigé par le propriétaire devient « Dit par toi » ; trois origines, « Dit par toi », « Déduit par Murphy », « Ajouté par toi » ; une discussion citée s'ouvre au message cité, mis en évidence un instant ; rien d'automatique pour les faits datés (« part en vacances en juillet ») ; l'appli tutoie.
@@ -37,25 +37,25 @@ Options écartées : la puce (ligne B, trop proche de la pastille des sources) ;
 Formats partagés dans `@murphy/shared` (#159) ; le serveur et l'appli valident avec les mêmes schémas.
 
 - **Fait** : `id`, `text`, `origin`, `createdAt`, `updatedAt`, `conversationId` et `conversationTitle` (tous deux `null` pour un ajout à la main ou une discussion supprimée). `text` : une phrase courte, 120 caractères au plus (`MAX_MEMORY_FACT_LENGTH`), sans retour à la ligne ni caractère invisible ou d'inversion du sens d'écriture, comme les titres des sources. `origin` : `said`, `inferred`, `manual`. 100 faits au plus (`MAX_MEMORY_FACTS`).
-- **Événement mémoire** : `id`, `kind` (`saved`, `updated`, `forgotten`), `factId`, `text`, `previous` (ancienne valeur, pour `updated`), `undone`. Un message de Murphy porte la liste de ses événements (`memory`), comme `sources` et `activity`. Lecture tolérante : un `kind` inconnu est ignoré, jamais la conversation entière.
+- **Événement mémoire** : `id`, `kind` (`saved`, `updated`, `forgotten`), `factId`, `text`, `previous` (ancienne valeur, pour `updated`), `undone`, et pour un oubli fait pour libérer de la place `reason: 'make_room'` et `replacedBy` (`id` du fait retenu à sa place). Un message de Murphy porte la liste de ses événements (`memory`), comme `sources` et `activity`. Lecture tolérante : un `kind` inconnu est ignoré, jamais la conversation entière.
 - **Flux** : événement SSE `memory`, un par changement, envoyé au moment où l'outil agit.
 - **Source de type discussion** : `{ kind: 'conversation', conversationId, messageId, title, date }`, dans la même liste que les sources web et sous le même plafond (`MAX_SOURCES`). Une source web sans `kind` reste valide (lignes déjà enregistrées). `renumberCitations` traite les deux.
-- **Stockage** (#160) : table `memory_facts` (`conversation_id` en `ON DELETE SET NULL`) ; table `memory_events` liée au message de Murphy (`message_id` en cascade), qui garde de quoi réafficher la ligne et annuler. Un oubli fait pour libérer de la place est marqué comme tel et relié au fait retenu à sa place.
-- **Index** (#162) : table virtuelle FTS5 sur le texte des messages (propriétaire et Murphy), avec la discussion et la date, tokenizer `unicode61 remove_diacritics 2` (accents et casse ignorés), tenue à jour par des déclencheurs ; la migration indexe tous les messages existants.
+- **Stockage** (#160) : table `memory_facts` (`conversation_id` en `ON DELETE SET NULL`) ; table `memory_events` liée au message de Murphy (`message_id` en cascade), qui garde de quoi réafficher la ligne et annuler, dont `reason` et `replacedBy`.
+- **Index** (#162) : table FTS5 ordinaire (sans contenu externe) sur le texte des messages (propriétaire et Murphy), avec `message_id`, `conversation_id` et la date en colonnes `UNINDEXED`, tokenizer `unicode61 remove_diacritics 2` (accents et casse ignorés). Des déclencheurs la tiennent à jour : ajout et suppression de message, et `AFTER UPDATE OF content ON messages` seulement, car `setActivity` réécrit la ligne du message pendant le flux. La migration indexe tous les messages existants.
 - **Routes** (même authentification que le reste) : `GET /memory`, `POST /memory`, `PATCH /memory/:id`, `DELETE /memory/:id`, `DELETE /memory`, `POST /memory/events/:id/undo`. `GET /messages` rend `memory` pour chaque message de Murphy.
 
 ## Flux
 
 ### Murphy retient, met à jour, oublie
 
-1. À chaque message, le serveur ajoute après la personnalité une section délimitée qui contient **toute la fiche**, avec les `id`, traitée comme des données (même neutralisation que les notes d'historique). Le propriétaire ne peut pas l'effacer en modifiant la personnalité.
-2. Le modèle appelle l'outil `memory` : `remember { text }`, `update { id, text }` ou `forget { id }`.
+1. À chaque message, le serveur ajoute après la personnalité une section délimitée qui contient **toute la fiche**, traitée comme des données (même neutralisation que les notes d'historique). Le propriétaire ne peut pas l'effacer en modifiant la personnalité. Chaque fait y porte une **référence courte** (`f1`, `f2`…) plutôt que son UUID : moins de jetons, et pas d'identifiant long à recopier. Le serveur garde la correspondance pour la durée de la réponse et la traduit dans l'outil.
+2. Le modèle appelle l'outil `memory` : `remember { text, replaces? }`, `update { ref, text }` ou `forget { ref }`.
 3. Le serveur vérifie (longueur, format, filtre des secrets, plafond), écrit le fait, crée l'événement lié au message en cours et l'envoie dans le flux (`memory`).
 4. L'appli affiche la ligne sous la réponse, après la pastille des sources et « N étapes » ; une annonce polie la lit une fois la réponse finie.
 
 Un fait refusé (secret, trop long) revient au modèle avec un message clair : Murphy dit au propriétaire qu'il ne l'a pas noté.
 
-**Fiche pleine** : `remember` est refusé avec un message qui demande au modèle d'oublier d'abord le fait le moins utile (`forget`), puis de retenir. La réponse porte donc deux lignes, « a oublié » et « a retenu ».
+**Fiche pleine** : `remember` sans `replaces` est refusé avec un message qui demande au modèle de choisir le fait le moins utile et de rappeler `remember` avec `replaces` (sa référence). Avec `replaces`, le serveur oublie l'ancien fait et retient le nouveau **en une seule transaction** ; l'événement `forgotten` porte `reason: 'make_room'` et `replacedBy`. Si le nouveau fait est refusé (secret, trop long), rien n'est oublié. La réponse porte deux lignes, « a oublié » et « a retenu ».
 
 ### Consignes
 
@@ -69,22 +69,22 @@ Un bloc fixe du serveur (#161), comme celui de la recherche web :
 
 ### Le propriétaire corrige
 
-- **Depuis la ligne** (#163) : un panneau propose de corriger (120 caractères, compteur), de supprimer (avec confirmation) ou d'annuler. Après l'action, la ligne garde la trace (« Tu as supprimé : … », « Mise à jour annulée : … »).
-- **Depuis l'écran Mémoire** (#164) : jauge, liste du plus récent au plus ancien avec l'origine et la date, panneau d'un fait (discussion d'origine touchable, ou « Appris dans une discussion supprimée »), ajout à la main, tout effacer avec confirmation (« Tes discussions ne sont pas touchées »). À partir de 90 faits : « Plus que N places… » ; à 100, l'ajout à la main est désactivé avec une explication, et la route le refuse (409).
+- **Depuis la ligne** (#163) : un panneau propose de corriger (120 caractères, compteur), de supprimer (avec confirmation) ou d'annuler. Après l'action, la ligne garde la trace (« Tu as supprimé : … », « Mise à jour annulée : … ») ; une suppression faite par le propriétaire ne s'annule pas.
+- **Depuis l'écran Mémoire** (#164) : jauge, liste du plus récent au plus ancien avec l'origine et la date, panneau d'un fait (discussion d'origine touchable, ou « Appris dans une discussion supprimée »), ajout à la main, tout effacer avec confirmation (« Tes discussions ne sont pas touchées »). À partir de 90 faits : « Plus que N places… » ; à 100 : « Ta fiche est pleine… » ; l'ajout à la main est alors désactivé avec l'explication « Pour ajouter un fait à la main, supprime d'abord un fait. », et la route le refuse (409).
 - Un fait corrigé par le propriétaire passe à `origin: said`.
 
 ### Annulation
 
-`POST /memory/events/:id/undo` n'agit que **si le fait n'a pas changé depuis l'événement** ; sinon 409 et l'appli l'explique.
+`POST /memory/events/:id/undo` n'agit que **si aucun fait touché par l'annulation n'a changé depuis l'événement** ; sinon 409 et l'appli l'explique.
 
 | Événement | Annuler |
 | --- | --- |
 | `saved` | supprime le fait |
 | `updated` | remet l'ancienne valeur |
 | `forgotten` | remet le fait |
-| `forgotten` pour faire de la place | remet l'ancien fait et retire celui retenu à sa place |
+| `forgotten` avec `reason: 'make_room'` | échange toujours : remet l'ancien fait et retire celui retenu à sa place (`replacedBy`), que la fiche soit pleine ou non ; 409 si l'ancien **ou** le nouveau a changé depuis |
 
-Au rechargement, la ligne montre l'événement tel que Murphy l'a fait, marqué s'il a été annulé ; le panneau lit l'état actuel du fait dans la fiche (corrigé, supprimé). Remettre un fait oublié dans une fiche redevenue pleine est refusé (409) : le propriétaire fait d'abord de la place.
+Au rechargement, la ligne montre l'événement tel que Murphy l'a fait, marqué s'il a été annulé ; le panneau lit l'état actuel du fait dans la fiche (corrigé, supprimé). Remettre un fait oublié (oubli ordinaire) dans une fiche redevenue pleine est refusé (409) : le propriétaire fait d'abord de la place.
 
 ### Recherche dans les anciennes discussions
 
@@ -92,7 +92,7 @@ Au rechargement, la ligne montre l'événement tel que Murphy l'a fait, marqué 
 2. Le serveur construit la requête FTS5 lui-même à partir des mots : chaque mot est échappé, aucun opérateur ni syntaxe brute du modèle ne passe.
 3. La discussion en cours est exclue. Au plus 5 extraits, triés par pertinence, chacun avec quelques phrases autour du passage trouvé, la date et le titre de la discussion.
 4. Chaque extrait devient une source de type `conversation` : Murphy cite `[n]` comme pour le web, et le serveur sait à quel message renvoie le numéro. Le modèle n'écrit jamais d'identifiant.
-5. Dans l'appli (#165), la ligne de source montre une bulle, « Tes discussions · 12 nov. » et le titre ; la toucher ouvre la discussion **au message cité**, mis en évidence un instant, avec retour à la discussion de départ. Si la discussion a été supprimée depuis, la ligne est grise (« Discussion supprimée ») et ne se touche pas ; si seul le message cité a disparu (réessai), la discussion s'ouvre en haut.
+5. Dans l'appli (#165), la ligne de source montre une bulle, « Tes discussions · 12 nov. » et le titre ; la toucher ouvre la discussion **au message cité**, mis en évidence un instant, avec retour à la discussion de départ. Si la discussion a été supprimée depuis, la ligne est grise (« Discussion supprimée ») et ne se touche pas ; la discussion s'ouvre au message cité, même si son texte a changé depuis.
 
 Bulles aux libellés variés, comme les autres outils : « fouille tes vieilles discussions pour “…” », « remonte le fil de vos échanges sur “…” ».
 
@@ -116,12 +116,12 @@ Bulles aux libellés variés, comme les autres outils : « fouille tes vieilles 
 
 ## Risques et limites connues
 
-- **Coût** : environ 3 000 jetons de plus par message quand la fiche est pleine.
+- **Coût** : environ 3 500 jetons de plus par message quand la fiche est pleine (100 faits avec leurs références courtes).
 - **Faits de travers** : le modèle peut retenir une déduction fausse ou un fait inutile malgré les consignes ; la ligne sous la réponse et l'annulation sont là pour ça. Le choix du « fait le moins utile » quand la fiche est pleine est celui du modèle.
 - **Mots-clés seulement** : « gâteau » ne trouve pas « far breton ». Murphy peut reformuler et relancer la recherche, dans la limite des tours d'outils d'une réponse.
 - **Faits datés** : rien ne les fait expirer ; le propriétaire ou Murphy les met à jour.
 - **Filtre des secrets** imparfait (voir plus haut).
-- La maquette garde par endroits un état antérieur aux décisions (carte « Mémoire pleine » avec « Faire de la place », lignes d'outil à l'ancienne) : ce design et les issues font foi.
+- La maquette garde des lignes d'outil dessinées à l'ancienne et présente encore les options écartées : ce design et les issues font foi.
 
 ## Hors de l'étape
 

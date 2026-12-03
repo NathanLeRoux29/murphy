@@ -15,7 +15,7 @@ Design : [`../specs/2026-12-03-etape4-memoire-design.md`](../specs/2026-12-03-et
 | 7 | #165 | Appli : ouvrir une discussion citée | #162 |
 | 8 | #166 | Parcours Maestro (test automatique de l'appli sur l'émulateur) de la mémoire | toutes |
 
-#162 ne dépend que des formats : elle peut avancer en parallèle de #160 et #161. De même, #164 peut commencer dès #160, sans attendre l'outil. Le lien « Voir toute la mémoire » de #163 reste caché derrière une fonction testée tant que #164 n'est pas fusionnée.
+#162 ne dépend que des formats : elle peut avancer en parallèle de #160 et #161. #160 et #162 ajoutent chacune une migration Drizzle : la seconde fusionnée régénère la sienne après la première, pour garder une suite de migrations sans trou ni doublon. De même, #164 peut commencer dès #160, sans attendre l'outil. Le lien « Voir toute la mémoire » de #163 reste caché derrière une fonction testée tant que #164 n'est pas fusionnée.
 
 Chaque issue serveur ajoute ses scénarios au faux modèle (`apps/server/test/fakeLlm.ts`) et complète le README du serveur ; #166 s'appuie sur ces scénarios pour que le parcours ne joigne jamais le vrai modèle.
 

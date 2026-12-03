@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Murphy mémoire</title>
-<!-- Maquette validée le 2026-12-03 : ligne A, accès A, discussion B ; jauge et ajout en violet ; fiche pleine = oubli automatique.
+<!-- Maquette validée le 2026-12-03 : ligne A, accès A, discussion B ; style visuel d'origine (jauge jaune puis rouge) ; fiche pleine = oubli automatique.
      Aucune requête externe : police du système. Prénom, villes, faits, sites et discussions sont inventés.
      Les lignes d'outil sont dessinées à l'ancienne : elles suivent l'option B des bulles d'outils (#157).
      En cas d'écart, le design et les issues #159 à #166 font foi. -->
@@ -93,7 +93,6 @@ section.part>.intro b{color:var(--ink)}
 .mem.B b{color:var(--accent)}
 .mem.B.gone{border-color:var(--line2);background:var(--surface)}
 .mem.B.gone b{color:var(--muted)}
-.mem.full .mi{color:var(--warn)}
 .under{display:flex;flex-direction:column;gap:6px}
 
 /* Panneau du bas (comme ConversationActions) */
@@ -125,12 +124,14 @@ section.part>.intro b{color:var(--ink)}
 .gl b{color:var(--strong)}
 .bar{height:6px;border-radius:3px;background:var(--bubble);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.bar.warn i{background:var(--warn)}
+.bar.full i{background:var(--bad)}
 .hint{margin:0;font-size:13px;color:var(--muted)}
 .callout{border-radius:8px;padding:10px 12px;font-size:14px}
-.callout.warn,.callout.full{background:var(--bubble);color:var(--ink)}
-.addbtn{min-height:44px;border:1px solid var(--accent-dim);border-radius:8px;background:var(--accent-dim);color:var(--accent);font:600 15px system-ui,sans-serif;text-align:left;padding:0 12px;cursor:pointer}
+.callout.warn{background:#2a2206;color:var(--warn)}
+.callout.full{background:#2a0f0f;color:#FCA5A5}
+.addbtn{min-height:44px;border:1px solid var(--line2);border-radius:8px;background:none;color:var(--strong);font:600 15px system-ui,sans-serif;text-align:left;padding:0 12px;cursor:pointer}
 .addbtn[disabled]{opacity:.4;cursor:not-allowed}
-.optional{outline:1px dashed var(--warn);outline-offset:3px}
 .new{outline:1px dashed var(--accent);outline-offset:3px}
 .facts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .fact{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:8px 4px;background:none;border:0;border-bottom:1px solid var(--line);color:inherit;text-align:left;font:inherit;cursor:pointer}
@@ -226,7 +227,7 @@ section.part>.intro b{color:var(--ink)}
 <!-- 2 -->
 <section class="part" id="memoire">
 <h2>2 · L'écran « Mémoire »</h2>
-<p class="intro">Il s'ouvre depuis <b>Réglages</b>, sous « Personnalité » (option A), ou depuis le <b>menu</b> (option B), et depuis le lien « Voir toute la mémoire » de chaque panneau. En pointillés violets : ce qui est nouveau. La jauge et « Ajouter un fait » restent violets à tout niveau de remplissage.</p>
+<p class="intro">Il s'ouvre depuis <b>Réglages</b>, sous « Personnalité » (option A), ou depuis le <b>menu</b> (option B), et depuis le lien « Voir toute la mémoire » de chaque panneau. En pointillés violets : ce qui est nouveau. La jauge passe au jaune à partir de 90 faits et au rouge à 100.</p>
 <div class="row">
   <article class="opt">
     <h3>Où on le trouve</h3>
@@ -254,7 +255,7 @@ section.part>.intro b{color:var(--ink)}
       <h4>Quand la fiche est pleine (100 faits)</h4>
       <p>Décision du propriétaire : Murphy oublie de lui-même le fait le moins utile, le signale (« Murphy a oublié »), et l'annulation fait revenir l'ancien fait à la place du nouveau.</p>
       <div class="mini">
-        <button type="button" class="mem A gone" id="fullLine" aria-label="Murphy a oublié : Lit surtout le soir, pour faire de la place. Murphy a retenu : Joue au tennis le jeudi."><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="mt"><b>Murphy a oublié :</b> <s>Lit surtout le soir</s> <span class="prev">(pour faire de la place)</span></span><span class="chev" aria-hidden="true">›</span></button><button type="button" class="mem A" aria-label="Murphy a retenu : Joue au tennis le jeudi"><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="mt"><b>Murphy a retenu :</b> Joue au tennis le jeudi</span><span class="chev" aria-hidden="true">›</span></button>
+        <button type="button" class="mem A gone" id="fullLine" aria-label="Murphy a oublié : Lit surtout le soir, pour faire de la place"><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="mt"><b>Murphy a oublié :</b> <s>Lit surtout le soir</s> <span class="prev">(pour faire de la place)</span></span><span class="chev" aria-hidden="true">›</span></button><button type="button" class="mem A" aria-label="Murphy a retenu : Joue au tennis le jeudi"><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="mt"><b>Murphy a retenu :</b> Joue au tennis le jeudi</span><span class="chev" aria-hidden="true">›</span></button>
       </div>
       <p style="margin-top:10px">À 90 faits, l'écran prévient (« Plus que 10 places »). Annuler l'oubli fait revenir « Lit surtout le soir » et retire « Joue au tennis le jeudi ».</p>
     </div>
@@ -286,7 +287,7 @@ section.part>.intro b{color:var(--ink)}
 <section class="note">
 <h3>Ma recommandation : B, la discussion comme une source numérotée</h3>
 <p>C'est le mécanisme de la maquette C, déjà validé et codé : le modèle écrit <b>[1]</b>, le serveur sait à quelle discussion ce numéro renvoie, et l'appli ouvre la discussion à l'endroit cité, mis en évidence un instant. Le modèle n'écrit jamais d'identifiant lui-même, donc pas de lien inventé. Une même réponse peut mêler web et discussions dans une seule liste. Une discussion supprimée depuis n'est plus cherchable ; si elle était déjà citée, sa ligne devient grise : « Discussion supprimée ».</p>
-<p>Les lignes d'outil sont dessinées ici à l'ancienne ; dans l'appli, elles suivront l'option B des bulles d'outils (#103, en cours) : « Murphy fouille tes vieilles discussions… » pendant la recherche, puis dans « N étapes ».</p>
+<p>Les lignes d'outil sont dessinées ici à l'ancienne ; dans l'appli, elles suivront l'option B des bulles d'outils (#157, fusionnée) : « Murphy fouille tes vieilles discussions… » pendant la recherche, puis dans « N étapes ».</p>
 </section>
 </section>
 
@@ -346,7 +347,7 @@ section.part>.intro b{color:var(--ink)}
 <h4>Mouvement et contraste</h4>
 <ul>
 <li>Mise en évidence du message cité : fondu de 250 ms, immédiat si le système demande moins d'animations.</li>
-<li>Gris #A1A1A1 sur noir : 8 pour 1 ; violet #A78BFA sur noir : 7 pour 1 ; jaune et rouge d'alerte au-dessus de 4,5 pour 1 sur leurs fonds.</li>
+<li>Gris #A1A1A1 sur noir : 8 pour 1 ; violet #A78BFA sur noir : 7 pour 1 ; jaune et rouge de la jauge, des messages d'alerte et des actions de suppression au-dessus de 4,5 pour 1 sur leurs fonds.</li>
 </ul>
 </div>
 </div>
@@ -417,14 +418,14 @@ function memInner(m) {
   const k = KIND[m.kind];
   const fact = isGone(m) ? `<s>${esc(m.fact)}</s>` : esc(m.fact);
   const prev = m.kind === 'maj' ? ` <span class="prev">(avant : ${esc(m.prevShort)})</span>` : '';
-  const fixed = m.fixed && !isGone(m) ? ' <span class="prev">· corrigé par toi</span>' : '';
-  if (m.style === 'B') return `${ICON_MEM}<span class="ct"><b>${k.chip}</b> · ${fact}${m.fixed && !isGone(m) ? ' · corrigé' : ''}</span>`;
+  const fixed = m.fixed && !isGone(m) ? ' <span class="prev">· Dit par toi</span>' : '';
+  if (m.style === 'B') return `${ICON_MEM}<span class="ct"><b>${k.chip}</b> · ${fact}${m.fixed && !isGone(m) ? ' · Dit par toi' : ''}</span>`;
   return `${ICON_MEM}<span class="mt"><b>${k.lead} :</b> ${fact}${prev}${fixed}</span><span class="chev" aria-hidden="true">›</span>`;
 }
 function memLabel(m) {
   let s = `${KIND[m.kind].lead} : ${m.fact}`;
   if (m.kind === 'maj') s += `, avant : ${m.prev}`;
-  if (m.fixed && !isGone(m)) s += ', corrigé par toi';
+  if (m.fixed && !isGone(m)) s += ', dit par toi';
   return s;
 }
 function memLine(id, m) {
@@ -448,11 +449,10 @@ function memSheet(id, opener) {
       if (m.kind === 'retenu' || m.kind === 'remis' || m.kind === 'annule') acts = btn('fix', 'Corriger') + btn('del', 'Supprimer', 'danger');
       if (m.kind === 'maj') acts = btn('fix', 'Corriger') + btn('undo', `Annuler : revenir à « ${m.prev} »`) + btn('del', 'Supprimer', 'danger');
       if (m.kind === 'oublie') acts = btn('restore', 'Annuler : s’en souvenir de nouveau');
-      if (m.kind === 'supprime') acts = btn('restore', 'Annuler la suppression');
       s.show(`<h3 class="sh">${KIND[m.kind].title}</h3>
         <div class="factbox${isGone(m) ? ' struck' : ''}">${esc(m.fact)}</div>
         ${m.kind === 'maj' ? `<p class="meta">Avant : ${esc(m.prev)}</p>` : ''}
-        <p class="meta">${esc(m.fixed ? 'Corrigé par toi' : m.origin)} · ${esc(m.when)} · dans cette discussion</p>
+        <p class="meta">${esc(m.fixed ? 'Dit par toi' : m.origin)} · ${esc(m.when)} · dans cette discussion</p>
         <div class="acts">${acts}</div>
         <a class="seeall" href="#memoire" data-act="all">Voir toute la mémoire ›</a>`, {
         fix: edit,
@@ -608,16 +608,16 @@ function originHtml(o) { return o === 'murphy' ? '<span class="o-mur">✦ Dédui
 function renderMem(focusSel) {
   const n = total();
   const state = n === 0 ? 'empty' : n >= CAP ? 'full' : n >= 90 ? 'warn' : 'ok';
-  const addBtn = `<button type="button" class="addbtn" data-madd${state === 'full' ? ' disabled aria-disabled="true"' : ''}>＋ Ajouter un fait</button>`;
+  const addBtn = `<button type="button" class="addbtn" data-madd${state === 'full' ? ' disabled aria-disabled="true" aria-describedby="addFullHint"' : ''}>＋ Ajouter un fait</button>${state === 'full' ? '<p class="hint" id="addFullHint">Pour ajouter un fait à la main, supprime d’abord un fait.</p>' : ''}`;
   let body;
   if (state === 'empty') {
     body = `<div class="empty">${MASCOT}<h4>Murphy ne sait encore rien de toi</h4>
-      <p>Quand tu lui dis quelque chose d’utile à retenir, comme ta ville ou ta façon de préférer les réponses, il le note ici et te le signale sous sa réponse.</p>
+      <p>Quand tu lui dis quelque chose d’utile à retenir, comme ta ville ou ton goût pour les réponses courtes, il le note ici et te le signale sous sa réponse.</p>
       <p>Il ne note jamais de mot de passe, de code, de numéro de carte ni de clé.</p></div>${addBtn}`;
   } else {
     const callout = state === 'full'
-      ? '<div class="callout full" role="status">Fiche pleine. Pour retenir quelque chose de nouveau, Murphy oubliera de lui-même le fait le moins utile, et te le signalera.</div>'
-      : state === 'warn' ? `<div class="callout warn" role="status">Plus que ${CAP - n} places. Quand la fiche sera pleine, Murphy oubliera de lui-même le fait le moins utile.</div>` : '';
+      ? '<div class="callout full" role="status">Ta fiche est pleine. Pour retenir quelque chose de nouveau, Murphy oubliera le fait le moins utile et te le signalera. Tu pourras toujours annuler.</div>'
+      : state === 'warn' ? `<div class="callout warn" role="status">Plus que ${CAP - n} places. Ensuite, Murphy fera lui-même de la place en oubliant le fait le moins utile. Tu peux aussi faire le tri dès maintenant.</div>` : '';
     const rows = mem.facts.map((f, i) => `<li><button type="button" class="fact" data-fi="${i}" aria-haspopup="dialog" aria-label="${esc(`${f.t}. ${ORIGIN[f.o]}, le ${f.dl}.`)}"><span class="fx"><span class="ft">${esc(f.t)}</span><span class="fm">${originHtml(f.o)} · ${f.d}</span></span><span class="chev" aria-hidden="true">›</span></button></li>`).join('');
     body = `<div class="gauge">
         <div class="gl"><span>Remplissage</span><b>${n} / ${CAP}</b></div>
