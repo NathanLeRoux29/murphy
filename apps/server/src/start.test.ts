@@ -191,12 +191,13 @@ describe('startServer', () => {
       };
     }
 
-    it('offers the model the date and time tool, and no weather tool', async () => {
+    it('offers the model the date and time tool and the search in the conversations, and no weather tool', async () => {
       const { llm, inputs } = recordingLlm();
       await chat(await start({}, { llm }));
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
+        'search_conversations',
       ]);
     });
 
@@ -227,6 +228,7 @@ describe('startServer', () => {
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
+        'search_conversations',
         'web_search',
         'read_page',
       ]);
@@ -249,6 +251,7 @@ describe('startServer', () => {
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
+        'search_conversations',
       ]);
       expect(createPageReader).not.toHaveBeenCalled();
     });

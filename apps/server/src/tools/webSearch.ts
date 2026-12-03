@@ -1,18 +1,13 @@
 import { MAX_SOURCES, sourceSchema } from '@murphy/shared';
 import type { JSONValue } from 'ai';
-import { object, string } from 'zod';
-
 import type { PageReader, PageResult } from '../web/pageReader.js';
 import { readableSite, sameSite } from '../web/site.js';
-import { shortened } from '../text.js';
-import { LABEL_PART_LENGTH, wordingsAround } from './labels.js';
+import { wordingsAround } from './labels.js';
 import type { ToolDefinition } from './registry.js';
+import { queryOf, quotedQuery, searchQueryParameters } from './searchQuery.js';
 import { MAX_RESULTS, type SearchResult, type SearchService } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, MAX_SEARCHES_PER_REPLY } from './sources.js';
 import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
-
-/** The longest query, in characters, once trimmed. */
-const MAX_QUERY_LENGTH = 200;
 
 /** How many of the best results each search reads in full, side by side. */
 const PAGES_READ_PER_SEARCH = 2;
@@ -26,57 +21,34 @@ export interface WebSearchServices {
   reader: PageReader;
 }
 
-/**
- * Every "other" character (control, format such as bidi overrides or zero-width, lone surrogate,
- * private use, unassigned), and the line and paragraph separators.
- */
-const INVISIBLE = /[\p{C}\p{Zl}\p{Zp}]/u;
-
-// One line of visible text: the query ends up in the bubble labels. A refinement, not a regex: a
-// regex would reach the model's JSON Schema as a `pattern` some providers reject.
-const parameters = object({
-  query: string()
-    .trim()
-    .min(1)
-    .max(MAX_QUERY_LENGTH)
-    .refine((query) => !INVISIBLE.test(query)),
-});
-
-function queryOf(args: unknown): string {
-  return parameters.parse(args).query;
-}
-
 /** The wordings of the bubbles, around the query as they show it: « crêpes ». */
-const WORDINGS = wordingsAround(
-  (args) => `« ${shortened(queryOf(args), LABEL_PART_LENGTH)} »`,
-  [
-    (q) => ({
-      running: `feuillette le web pour ${q}`,
-      done: `a feuilleté le web pour ${q}`,
-      failed: `n'a pas pu feuilleter le web pour ${q}`,
-    }),
-    (q) => ({
-      running: `fouille Internet à la recherche de ${q}`,
-      done: `a fouillé Internet à la recherche de ${q}`,
-      failed: `n'a pas pu fouiller Internet à la recherche de ${q}`,
-    }),
-    (q) => ({
-      running: `part à la chasse aux infos sur ${q}`,
-      done: `est revenu de la chasse aux infos sur ${q}`,
-      failed: `n'a pas pu partir à la chasse aux infos sur ${q}`,
-    }),
-    (q) => ({
-      running: `furète sur le web pour ${q}`,
-      done: `a fureté sur le web pour ${q}`,
-      failed: `n'a pas pu fureter sur le web pour ${q}`,
-    }),
-    (q) => ({
-      running: `mène l'enquête en ligne sur ${q}`,
-      done: `a mené l'enquête en ligne sur ${q}`,
-      failed: `n'a pas pu mener l'enquête en ligne sur ${q}`,
-    }),
-  ],
-);
+const WORDINGS = wordingsAround(quotedQuery, [
+  (q) => ({
+    running: `feuillette le web pour ${q}`,
+    done: `a feuilleté le web pour ${q}`,
+    failed: `n'a pas pu feuilleter le web pour ${q}`,
+  }),
+  (q) => ({
+    running: `fouille Internet à la recherche de ${q}`,
+    done: `a fouillé Internet à la recherche de ${q}`,
+    failed: `n'a pas pu fouiller Internet à la recherche de ${q}`,
+  }),
+  (q) => ({
+    running: `part à la chasse aux infos sur ${q}`,
+    done: `est revenu de la chasse aux infos sur ${q}`,
+    failed: `n'a pas pu partir à la chasse aux infos sur ${q}`,
+  }),
+  (q) => ({
+    running: `furète sur le web pour ${q}`,
+    done: `a fureté sur le web pour ${q}`,
+    failed: `n'a pas pu fureter sur le web pour ${q}`,
+  }),
+  (q) => ({
+    running: `mène l'enquête en ligne sur ${q}`,
+    done: `a mené l'enquête en ligne sur ${q}`,
+    failed: `n'a pas pu mener l'enquête en ligne sur ${q}`,
+  }),
+]);
 
 // For the model, which may relay them: fixed, without any detail of the failure.
 const UNAVAILABLE = 'Web search unavailable.';
@@ -139,7 +111,7 @@ export function createWebSearchTool(services: WebSearchServices): ToolDefinition
       'readEarlier marks a page whose text an earlier search of this reply already gave. ' +
       `${UNTRUSTED} One reply may search ${String(MAX_SEARCHES_PER_REPLY)} times and read ` +
       `${String(MAX_PAGE_READS_PER_REPLY)} pages at most.`,
-    parameters,
+    parameters: searchQueryParameters,
     kind: 'read',
     labels: WORDINGS,
     async execute(args, { signal, sources }) {

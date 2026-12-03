@@ -14,6 +14,7 @@ import { generateTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import type { Timers } from '../timers.js';
 import type { ToolDefinition } from '../tools/registry.js';
+import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import { ReplyActivity } from './activity.js';
@@ -355,8 +356,8 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
  * The tool bubbles are saved in the reply row as they change; a bubble still
  * running when the reply ends is saved as cancelled.
  *
- * The web pages the tools number are sent in full, in a `sources` event, whenever
- * their list grows. The text streams as the model writes it; when the reply stops,
+ * The sources the tools number, web pages and messages of earlier conversations, are
+ * sent in full, in a `sources` event, whenever their list grows. The text streams as the model writes it; when the reply stops,
  * whatever the way, its row gets the text renumbered and the sources it cites
  * (`renumberCitations`): those the owner sees, and the model on the next turns.
  *
@@ -381,7 +382,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   let idleTimer: unknown;
   let firstQuestion: string | undefined;
   const activity = new ReplyActivity();
-  // The web pages this reply sees, numbered for it alone: the next reply starts from 1 again.
+  // The sources this reply sees, numbered for it alone: the next reply starts from 1 again.
   const sources = new ReplySources();
   // How many sources the app has: the list is sent again whenever it grows.
   let sourcesSent = 0;
@@ -417,6 +418,9 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         // the whole reply: every round of the tool loop sends it as its single system message.
         instructions: chatInstructions(db, {
           webSearch: context.tools.some((tool) => tool.name === WEB_SEARCH_TOOL_NAME),
+          conversationSearch: context.tools.some(
+            (tool) => tool.name === SEARCH_CONVERSATIONS_TOOL_NAME,
+          ),
         }),
         messages,
         signal: controller.signal,
@@ -444,7 +448,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             stream.send({ type: 'tool-result', toolCallId, tool, label, state });
           }
         }
-        // A tool numbers its pages while it runs: they follow its result.
+        // A tool numbers its sources while it runs: they follow the chunk during which it did.
         if (sources.size > sourcesSent) {
           sourcesSent = sources.size;
           stream.send({ type: 'sources', sources: sources.list() });

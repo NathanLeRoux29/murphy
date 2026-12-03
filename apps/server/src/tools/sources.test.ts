@@ -2,11 +2,23 @@ import { MAX_SOURCES } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 
 import {
+  MAX_CONVERSATION_SEARCHES_PER_REPLY,
   MAX_PAGE_READS_PER_REPLY,
   MAX_SEARCHES_PER_REPLY,
   ReplySources,
   sourceKey,
 } from './sources.js';
+
+/** A message of an earlier conversation, as `search_conversations` finds it. */
+function message(index: number, title: string | null = `Discussion ${String(index)}`) {
+  const id = String(index).padStart(12, '0');
+  return {
+    conversationId: `00000000-0000-4000-8000-${id}`,
+    messageId: `11111111-1111-4111-8111-${id}`,
+    title,
+    date: '2026-11-12T09:30:00.000Z',
+  };
+}
 
 function page(path: string) {
   return { url: `https://exemple.test/${path}`, title: `Titre ${path}`, site: 'exemple.test' };
@@ -222,5 +234,84 @@ describe('ReplySources', () => {
     const second = new ReplySources();
     expect(second.addSearchResult(page('b'))).toBe(1);
     expect(second.takeSearch()).toBe(true);
+  });
+});
+
+describe('ReplySources: messages of earlier conversations', () => {
+  it('numbers them in the same series as the web pages', () => {
+    const sources = new ReplySources();
+    expect(sources.addSearchResult(page('a'))).toBe(1);
+    expect(sources.addConversation(message(1))).toBe(2);
+    expect(sources.addPage(page('b'))).toBe(3);
+    expect(sources.list()).toEqual([
+      { number: 1, ...page('a') },
+      { kind: 'conversation', number: 2, ...message(1) },
+      { number: 3, ...page('b') },
+    ]);
+    expect(sources.size).toBe(3);
+  });
+
+  it('gives a message already numbered its number again, and keeps the first entry', () => {
+    const sources = new ReplySources();
+    sources.addConversation(message(1));
+    sources.addConversation(message(2));
+    expect(sources.addConversation({ ...message(1), title: 'Renommée entre-temps' })).toBe(1);
+    expect(sources.list()).toEqual([
+      { kind: 'conversation', number: 1, ...message(1) },
+      { kind: 'conversation', number: 2, ...message(2) },
+    ]);
+  });
+
+  it('numbers two messages of the same conversation apart', () => {
+    const sources = new ReplySources();
+    const other = { ...message(1), messageId: '22222222-2222-4222-8222-000000000001' };
+    expect(sources.addConversation(message(1))).toBe(1);
+    expect(sources.addConversation(other)).toBe(2);
+  });
+
+  it('shares MAX_SOURCES with the web, and the places kept by the reads of pages', () => {
+    const sources = new ReplySources();
+    for (let index = 1; index < MAX_SOURCES; index += 1) sources.addPage(page(String(index)));
+    expect(sources.startPageRead('https://exemple.test/lue')).toBe(true);
+    expect(sources.addConversation(message(1))).toBeUndefined();
+    sources.endPageRead('https://exemple.test/lue');
+    expect(sources.addConversation(message(1))).toBe(MAX_SOURCES);
+    expect(sources.addConversation(message(2))).toBeUndefined();
+    expect(sources.addSearchResult(page('de-trop'))).toBeUndefined();
+  });
+
+  it('turns a title the app cannot show into none: a hidden character, too long, blank', () => {
+    const sources = new ReplySources();
+    expect(sources.addConversation(message(1, 'Recette\u202e secrète'))).toBe(1);
+    expect(sources.addConversation(message(2, 'a'.repeat(201)))).toBe(2);
+    expect(sources.addConversation(message(3, '   '))).toBe(3);
+    expect(sources.addConversation(message(4, '  Far breton  '))).toBe(4);
+    expect(sources.list().map((source) => source.title)).toEqual([null, null, null, 'Far breton']);
+  });
+
+  it('numbers only what the app can show: an identifier or a date the schema refuses', () => {
+    const sources = new ReplySources();
+    expect(sources.addConversation({ ...message(1), messageId: 'pas-un-uuid' })).toBeUndefined();
+    expect(sources.addConversation({ ...message(1), date: 'hier' })).toBeUndefined();
+    expect(sources.size).toBe(0);
+  });
+
+  it('never mixes them with the web pages: a page cannot take the number of a message', () => {
+    const sources = new ReplySources();
+    const { messageId } = message(1);
+    sources.addConversation(message(1));
+    expect(sources.numberOf(`conversation:${messageId}`)).toBeUndefined();
+    expect(sources.numberOf(`conversation ${messageId}`)).toBeUndefined();
+    expect(sources.isSearchResult(`conversation ${messageId}`)).toBe(false);
+  });
+
+  it('allows MAX_CONVERSATION_SEARCHES_PER_REPLY searches, apart from those of the web', () => {
+    const sources = new ReplySources();
+    expect(MAX_CONVERSATION_SEARCHES_PER_REPLY).toBe(3);
+    for (let index = 0; index < MAX_CONVERSATION_SEARCHES_PER_REPLY; index += 1) {
+      expect(sources.takeConversationSearch()).toBe(true);
+    }
+    expect(sources.takeConversationSearch()).toBe(false);
+    expect(sources.takeSearch()).toBe(true);
   });
 });

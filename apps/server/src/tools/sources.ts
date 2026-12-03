@@ -1,7 +1,17 @@
-import { MAX_SOURCES, sourceSchema, type Source } from '@murphy/shared';
+import {
+  conversationSourceSchema,
+  MAX_SOURCES,
+  sourceSchema,
+  type ConversationSource,
+  type ReplySource,
+  type Source,
+} from '@murphy/shared';
 
 /** The most web searches one reply makes. */
 export const MAX_SEARCHES_PER_REPLY = 3;
+
+/** The most searches in the earlier conversations one reply makes, apart from those of the web. */
+export const MAX_CONVERSATION_SEARCHES_PER_REPLY = 3;
 
 /** The most pages one reply reads, those `web_search` reads and those `read_page` reads alike. */
 export const MAX_PAGE_READS_PER_REPLY = 6;
@@ -18,13 +28,31 @@ export function sourceKey(url: string): string | null {
 }
 
 /**
- * The pages one reply has seen, and what it may still do. One per reply, in the tools' context:
- * every tool of the reply numbers its pages here, so a page keeps its number whichever tool saw
- * it, and the budget is shared.
+ * The key of a message of an earlier conversation among the sources: a space, which no address
+ * the URL parser writes holds, keeps it apart from every page.
+ */
+function conversationKey(messageId: string): string {
+  return `conversation ${messageId}`;
+}
+
+/**
+ * The title of a conversation as a source shows it, trimmed: `null` when the app could not show it
+ * (a hidden character, too long, blank), rather than a source the app would refuse.
+ */
+export function showableTitle(title: string | null): string | null {
+  if (title === null) return null;
+  const parsed = conversationSourceSchema.shape.title.safeParse(title);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The pages and the messages of earlier conversations one reply has seen, and what it may still
+ * do. One per reply, in the tools' context: every tool of the reply numbers its sources here, in
+ * one series, so a source keeps its number whichever tool saw it, and the budget is shared.
  */
 export class ReplySources {
   /** Key → source, in the order of their numbers. */
-  readonly #sources = new Map<string, Source>();
+  readonly #sources = new Map<string, ReplySource>();
   /** Keys of the search results: the addresses `read_page` may open. Not bounded by the sources. */
   readonly #searchResults = new Set<string>();
   /** Keys of the pages read in full: their text is already in the reply. */
@@ -39,6 +67,7 @@ export class ReplySources {
    */
   readonly #placesKept = new Set<string>();
   #searches = 0;
+  #conversationSearches = 0;
   #pageReads = 0;
 
   /**
@@ -59,22 +88,46 @@ export class ReplySources {
   }
 
   /**
-   * Numbers a source the shared schema accepts, as it parses it (`sourceSchema`): the list is
+   * A message of an earlier conversation, found by `search_conversations`: numbered in the same
+   * series as the pages. A title the app could not show (a hidden character, too long) becomes
+   * none. Returns its number: the one it already had, or `undefined` once `MAX_SOURCES` are
+   * numbered.
+   */
+  addConversation(source: Omit<ConversationSource, 'number' | 'kind'>): number | undefined {
+    return this.#numbered(conversationKey(source.messageId), (number) =>
+      conversationSourceSchema.safeParse({
+        kind: 'conversation',
+        number,
+        conversationId: source.conversationId,
+        messageId: source.messageId,
+        title: showableTitle(source.title),
+        date: source.date,
+      }),
+    );
+  }
+
+  /**
+   * Numbers a page the shared schema accepts, as it parses it (`sourceSchema`): the list is
    * streamed to the app as is, so an entry it would refuse gets no number.
    */
   #number(key: string, source: Omit<Source, 'number'>): number | undefined {
+    return this.#numbered(key, (number) =>
+      sourceSchema.safeParse({ number, url: source.url, title: source.title, site: source.site }),
+    );
+  }
+
+  /** The number of the source under `key`: the one it has, or the next one if `parse` accepts it. */
+  #numbered(
+    key: string,
+    parse: (number: number) => { success: true; data: ReplySource } | { success: false },
+  ): number | undefined {
     const known = this.#sources.get(key);
     if (known !== undefined) return known.number;
     // The places kept by the reads of other pages are not free.
     const keptForOthers = this.#placesKept.size - (this.#placesKept.has(key) ? 1 : 0);
     if (this.#sources.size + keptForOthers >= MAX_SOURCES) return undefined;
     const number = this.#sources.size + 1;
-    const parsed = sourceSchema.safeParse({
-      number,
-      url: source.url,
-      title: source.title,
-      site: source.site,
-    });
+    const parsed = parse(number);
     if (!parsed.success) return undefined;
     this.#sources.set(key, parsed.data);
     this.#placesKept.delete(key);
@@ -156,7 +209,7 @@ export class ReplySources {
   }
 
   /** Copies of the sources, by number. */
-  list(): Source[] {
+  list(): ReplySource[] {
     return [...this.#sources.values()].map((source) => ({ ...source }));
   }
 
@@ -164,6 +217,16 @@ export class ReplySources {
   takeSearch(): boolean {
     if (this.#searches === MAX_SEARCHES_PER_REPLY) return false;
     this.#searches += 1;
+    return true;
+  }
+
+  /**
+   * Counts one search in the earlier conversations; `false`, without counting it, once the reply
+   * has made all of them.
+   */
+  takeConversationSearch(): boolean {
+    if (this.#conversationSearches === MAX_CONVERSATION_SEARCHES_PER_REPLY) return false;
+    this.#conversationSearches += 1;
     return true;
   }
 

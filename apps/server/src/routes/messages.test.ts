@@ -32,7 +32,10 @@ import Fastify from 'fastify';
 import { registerCore } from '../core.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
-import { WEB_SEARCH_INSTRUCTIONS } from '../llm/chatInstructions.js';
+import {
+  CONVERSATION_SEARCH_INSTRUCTIONS,
+  WEB_SEARCH_INSTRUCTIONS,
+} from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
 import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { messageRoutes } from './messages.js';
@@ -784,7 +787,10 @@ describe('POST /conversations/:id/messages', () => {
 
     const [request] = server.fake.requests;
     const body = request?.body as { messages: { role: string; content: string }[] };
-    expect(body.messages[0]).toEqual({ role: 'system', content: 'Tu es direct et efficace.' });
+    expect(body.messages[0]).toEqual({
+      role: 'system',
+      content: `Tu es direct et efficace.\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+    });
   });
 
   it('sends the default personality when nothing is stored', async () => {
@@ -795,7 +801,10 @@ describe('POST /conversations/:id/messages', () => {
     await readSse(await send(server, id, QUESTION));
 
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
-    expect(body.messages[0]).toEqual({ role: 'system', content: DEFAULT_PERSONALITY });
+    expect(body.messages[0]).toEqual({
+      role: 'system',
+      content: `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+    });
   });
 
   it('lets a reply in progress finish with its own personality, then applies the change', async () => {
@@ -810,7 +819,10 @@ describe('POST /conversations/:id/messages', () => {
       expect(server.fake.requests).toHaveLength(1);
     });
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
-    expect(body.messages[0]).toEqual({ role: 'system', content: DEFAULT_PERSONALITY });
+    expect(body.messages[0]).toEqual({
+      role: 'system',
+      content: `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+    });
 
     // The change during the reply is accepted and does not abort it: the reply
     // still ends on its own idle timeout, not interrupted.
@@ -823,7 +835,10 @@ describe('POST /conversations/:id/messages', () => {
     expect(events.map((event) => event.type)).toContain('done');
 
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
-    expect(next.messages[0]).toEqual({ role: 'system', content: 'Tu es direct et efficace.' });
+    expect(next.messages[0]).toEqual({
+      role: 'system',
+      content: `Tu es direct et efficace.\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+    });
   });
 });
 
@@ -873,7 +888,10 @@ describe("Murphy's tools", () => {
     // Read back, the conversation shows what Murphy did: the bubbles come with the reply only.
     expect(await getMessages(server, id)).toEqual([question, answer]);
     expect(question).not.toHaveProperty('activity');
-    expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual(['datetime']);
+    expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
+      'datetime',
+      'search_conversations',
+    ]);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(JSON.parse(result?.content as string)).toMatchObject({ ok: true });
   });
@@ -1059,6 +1077,7 @@ describe("Murphy's tools", () => {
     });
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
+      'search_conversations',
       'web_search',
       'read_page',
     ]);
@@ -1081,6 +1100,102 @@ describe("Murphy's tools", () => {
     });
     // Read back, the reply comes with the sources it cites.
     expect((await getMessages(server, id))[1]).toEqual(answer);
+  });
+
+  it('lets the model search the earlier conversations, and keeps the one it cites among the sources', async () => {
+    const server = await startTestServer();
+    const earlier = server.db.conversations.create();
+    server.db.conversations.rename(earlier.id, 'Recette du far breton');
+    server.db.messages.append({
+      conversationId: earlier.id,
+      role: 'user',
+      content: 'Une idée de dessert ?',
+      status: 'complete',
+    });
+    const found = server.db.messages.append({
+      conversationId: earlier.id,
+      role: 'assistant',
+      content: 'Le far breton se fait avec des pruneaux.',
+      status: 'complete',
+    });
+    server.fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [{ name: 'search_conversations', arguments: '{"query":"far breton"}' }],
+      },
+      { kind: 'stream', chunks: ['Avec des ', 'pruneaux [1].'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(
+      await send(server, id, 'Tu te souviens du far breton dont on avait parlé ?'),
+    );
+
+    // The search is local and quick: its sources may come before or after its result.
+    const types = events
+      .filter((event) => event.type !== 'title' && event.type !== 'sources')
+      .map((event) => event.type);
+    expect(types).toEqual(['start', 'tool-start', 'tool-result', 'delta', 'delta', 'done']);
+    const sourcesAt = events.findIndex((event) => event.type === 'sources');
+    expect(sourcesAt).toBeGreaterThan(events.findIndex((event) => event.type === 'tool-start'));
+    expect(sourcesAt).toBeLessThan(events.findIndex((event) => event.type === 'delta'));
+    expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
+      {
+        tool: 'search_conversations',
+        label: 'fouille tes vieilles discussions pour « far breton »',
+      },
+      {
+        tool: 'search_conversations',
+        label: 'a fouillé tes vieilles discussions pour « far breton »',
+        state: 'done',
+      },
+    ]);
+    const source = {
+      kind: 'conversation',
+      number: 1,
+      conversationId: earlier.id,
+      messageId: found.id,
+      title: 'Recette du far breton',
+      date: found.createdAt,
+    };
+    expect(events.find((event) => event.type === 'sources')).toEqual({
+      type: 'sources',
+      sources: [source],
+    });
+    // The model gets the excerpt, never an identifier to write.
+    const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
+    expect(JSON.parse(result?.content as string)).toMatchObject({
+      ok: true,
+      value: {
+        excerpts: [
+          {
+            number: 1,
+            author: 'murphy',
+            untrustedContent: {
+              conversationTitle: 'Recette du far breton',
+              excerpt: 'Le far breton se fait avec des pruneaux.',
+            },
+          },
+        ],
+      },
+    });
+    expect(result?.content).not.toContain(earlier.id);
+    expect(result?.content).not.toContain(found.id);
+    const [, answer] = server.db.messages.list(id);
+    expect(answer).toMatchObject({ content: 'Avec des pruneaux [1].', sources: [source] });
+    expect((await getMessages(server, id))[1]).toEqual(answer);
+
+    // On the next turn, the model reads which conversation the [1] of that reply was.
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Oui.'] });
+    expectCompleted(await readSse(await send(server, id, 'Merci !')));
+    const history = streamedBody(server, 2).messages.filter(
+      (message) => message.role === 'assistant',
+    );
+    expect(history.at(-1)?.content).toContain(
+      '"earlierConversation":{"day":"' +
+        found.createdAt.slice(0, 10) +
+        '","untrustedTitle":"Recette du far breton"}',
+    );
   });
 
   it('reads back the cited sources renumbered as the text shows them, and no others', async () => {
@@ -1118,7 +1233,7 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+      content: `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
@@ -1127,7 +1242,7 @@ describe("Murphy's tools", () => {
     }
   });
 
-  it('sends the personality alone when web search is off', async () => {
+  it('sends the personality without the web search rules when web search is off', async () => {
     const server = await startTestServer();
     server.fake.enqueueStream({ kind: 'stream', chunks: ['Midi.'] });
     const { id } = server.db.conversations.create();
@@ -1137,7 +1252,7 @@ describe("Murphy's tools", () => {
     const { messages, tools } = streamedBody(server, 0);
     expect(tools?.map((tool) => tool.function.name)).not.toContain('web_search');
     expect(messages.filter((message) => message.role === 'system')).toEqual([
-      { role: 'system', content: DEFAULT_PERSONALITY },
+      { role: 'system', content: `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}` },
     ]);
   });
 

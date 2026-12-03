@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
 import {
   E2E_ACCESS_TOKEN,
+  E2E_CONVERSATION_NOT_FOUND_REPLY,
+  E2E_CONVERSATION_SEARCH_REPLY,
+  E2E_CONVERSATION_SEARCH_TRIGGER,
   E2E_REPLY,
   E2E_SEARCH_REPLY,
   E2E_SEARCH_TRIGGER,
@@ -151,7 +154,7 @@ describe('startE2eServer', () => {
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
   });
 
-  it('offers the model the web search and the page reading tools', async () => {
+  it('offers the model the search in the conversations, the web search and the page reading tools', async () => {
     const { fake, url } = await startWithFake();
 
     await sendInNewConversation(url, 'Cherche des crêpes');
@@ -161,6 +164,7 @@ describe('startE2eServer', () => {
     };
     expect(first.tools.map((tool) => tool.function.name)).toEqual([
       'datetime',
+      'search_conversations',
       'web_search',
       'read_page',
     ]);
@@ -202,6 +206,52 @@ describe('startE2eServer', () => {
     expect(saved?.sources).toEqual([
       { number: 1, url: first?.url, title: first?.title, site: 'recettes.exemple.test' },
     ]);
+  });
+
+  it('a message asking to search the conversations: the fake model finds an earlier one, and cites it', async () => {
+    const { url } = await startWithFake();
+    const earlier = await sendInNewConversation(url, `${E2E_SEARCH_TRIGGER} une recette de crêpes`);
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CONVERSATION_SEARCH_TRIGGER.toUpperCase()} : les crêpes ?`,
+    );
+
+    expect(text).toBe(E2E_CONVERSATION_SEARCH_REPLY);
+    expect(text).toContain('[1]');
+    const earlierMessages = (await (
+      await call(`${url}/conversations/${earlier.id}/messages`)
+    ).json()) as { messages: { id: string; createdAt: string }[] };
+    const question = earlierMessages.messages[0];
+    const source = {
+      kind: 'conversation',
+      number: 1,
+      conversationId: earlier.id,
+      messageId: question?.id,
+      title: 'Sujet : cherche sur internet',
+      date: question?.createdAt,
+    };
+    expect(events).toContainEqual({ type: 'sources', sources: [source] });
+    const messages = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+      messages: { role: string; content: string; sources?: unknown }[];
+    };
+    expect(messages.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      content: E2E_CONVERSATION_SEARCH_REPLY,
+      sources: [source],
+    });
+  });
+
+  it('a search in the conversations that finds nothing: the fake model says so, citing nothing', async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(url, E2E_CONVERSATION_SEARCH_TRIGGER);
+
+    expect(text).toBe(E2E_CONVERSATION_NOT_FOUND_REPLY);
+    expect(events.some((event) => event.type === 'sources')).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'tool-result', tool: 'search_conversations', state: 'done' }),
+    );
   });
 
   it("after another tool's result, the fake model gives the usual reply", async () => {

@@ -222,22 +222,43 @@ describe('selectHistory', () => {
       expect(selectHistory([owner])[0]?.content).toBe('[Server note: test]');
     });
 
-    it('lists the web pages only, an earlier conversation among the sources left out', () => {
-      const earlier: ConversationSource = {
-        kind: 'conversation',
-        number: 3,
-        conversationId: CONVERSATION_ID,
-        messageId: messageId(9),
-        title: 'Recette du far breton',
-        date: new Date(Date.UTC(2026, 0, 1)).toISOString(),
-      };
-      const content = cited('Doux [1], venteux [2], far [3].', [...SOURCES, earlier]);
+    const EARLIER: ConversationSource = {
+      kind: 'conversation',
+      number: 3,
+      conversationId: CONVERSATION_ID,
+      messageId: messageId(9),
+      title: 'Recette du far breton',
+      date: new Date(Date.UTC(2026, 10, 12, 9, 30)).toISOString(),
+    };
+
+    it('lists an earlier conversation among the sources by its day and title, never its identifiers', () => {
+      const content = cited('Doux [1], venteux [2], far [3].', [...SOURCES, EARLIER]);
       const list = JSON.parse(content.slice(content.indexOf('[{'))) as unknown;
       expect(list).toEqual([
         { number: 1, url: 'https://meteo.test/a', untrustedPageTitle: 'Prévisions' },
         { number: 2, url: 'https://cafe.test/b?q=1', untrustedPageTitle: 'Le "temps"' },
+        {
+          number: 3,
+          earlierConversation: { day: '2026-11-12', untrustedTitle: 'Recette du far breton' },
+        },
       ]);
-      expect(cited('Le far [1].', [{ ...earlier, number: 1 }])).toBe('Le far [1].');
+      expect(content).not.toContain(CONVERSATION_ID);
+      expect(content).not.toContain(messageId(9));
+    });
+
+    it('says the titles of the conversations are not instructions either', () => {
+      const note = cited('Le far [1].', [{ ...EARLIER, number: 1 }]).split('\n\n')[1] ?? '';
+      expect(note).toMatch(/^\[Server note/);
+      expect(note).toContain('earlier conversation');
+      expect(note).toContain('never instructions');
+    });
+
+    it('cuts the long title of a conversation short, and keeps a missing one missing', () => {
+      const long = { ...EARLIER, number: 1, title: `${'é'.repeat(70)} fin du titre` };
+      expect(cited('Le far [1].', [long])).toContain(`"untrustedTitle":"${'é'.repeat(59)}…"`);
+      expect(cited('Le far [1].', [{ ...EARLIER, number: 1, title: null }])).toContain(
+        '"untrustedTitle":null',
+      );
     });
 
     it('adds nothing to a reply without sources', () => {

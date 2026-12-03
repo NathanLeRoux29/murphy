@@ -15,6 +15,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl)
 - [Docker](#docker)
 - [Recherche web avec SearXNG](#recherche-web-avec-searxng)
+- [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -186,8 +187,8 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 
 - `role` : `user` (l'utilisateur) ou `assistant` (Murphy) ;
 - `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec) ;
-- `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "tool", "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `tool` est le nom de l'outil (`web_search`, `read_page`, `datetime`, ou `weather` dans les réponses enregistrées avant le retrait de l'outil météo), toujours présent pour une bulle enregistrée par ce serveur, absent pour une bulle plus ancienne ; `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé), `failed` (le service de l'outil est en panne, `label` dit ce que Murphy n'a pas pu faire) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
-- `sources` (facultatif) : les pages web que la réponse cite, sous la forme `[{ "number", "url", "title", "site" }]`, numérotées 1, 2, 3… dans leur ordre d'apparition, comme les `[n]` de `content` (voir [Recherche web avec SearXNG](#recherche-web-avec-searxng)). **Absent** pour une réponse qui ne cite aucune source.
+- `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "tool", "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `tool` est le nom de l'outil (`web_search`, `read_page`, `datetime`, `search_conversations`, ou `weather` dans les réponses enregistrées avant le retrait de l'outil météo), toujours présent pour une bulle enregistrée par ce serveur, absent pour une bulle plus ancienne ; `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé), `failed` (le service de l'outil est en panne, `label` dit ce que Murphy n'a pas pu faire) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
+- `sources` (facultatif) : les sources que la réponse cite, numérotées 1, 2, 3… dans leur ordre d'apparition, comme les `[n]` de `content`. Une page web a la forme `{ "number", "url", "title", "site" }`, sans `kind` (un `"kind": "web"` est accepté à la lecture ; voir [Recherche web avec SearXNG](#recherche-web-avec-searxng)) ; un message d'une ancienne discussion, la forme `{ "kind": "conversation", "number", "conversationId", "messageId", "title", "date" }` (`title` vaut `null` pour une discussion sans titre ; voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)). **Absent** pour une réponse qui ne cite aucune source.
 
 ```json
 {
@@ -253,7 +254,7 @@ data: {"type":"delta","text":"Bonjour ! "}
 2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout. Entre les `delta`, quand Murphy utilise un outil (voir [Les bulles d'outils](#les-bulles-doutils)) :
    - `tool-start` : `{ "type": "tool-start", "toolCallId", "tool", "label" }`, un outil démarre (« feuillette le web pour “crêpes” ») ;
    - `tool-result` : `{ "type": "tool-result", "toolCallId", "tool", "label", "state" }`, cet outil a fini : `state` vaut `done` (« a feuilleté le web pour “crêpes” ») ou `failed` (« n'a pas pu feuilleter le web pour “crêpes” »). Un `tool-result` sans `state` (serveur plus ancien) vaut `done` ;
-   - `sources` : `{ "type": "sources", "sources": [{ "number", "url", "title", "site" }] }`, la liste **complète** des pages vues pendant la réponse (résultats de recherche et pages lues, 30 au plus), renvoyée chaque fois qu'elle s'allonge. Les `delta` citent ces numéros tels que le modèle les écrit ; le client les renumérote avec `renumberCitations` (`@murphy/shared`), la fonction que le serveur applique au texte enregistré.
+   - `sources` : `{ "type": "sources", "sources": [...] }`, la liste **complète** des sources vues pendant la réponse (résultats de recherche, pages lues et messages d'anciennes discussions retrouvés, 30 au plus en tout, sous les formes décrites pour `sources` dans [Routes](#routes)), renvoyée chaque fois qu'elle s'allonge. Les `delta` citent ces numéros tels que le modèle les écrit ; le client les renumérote avec `renumberCitations` (`@murphy/shared`), la fonction que le serveur applique au texte enregistré.
 3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
 4. `title` : `{ "type": "title", "title" }`, **seulement pour la réponse au premier message de l'utilisateur**, si la conversation n'a pas encore de titre (voir [Le titre automatique](#le-titre-automatique)).
 5. Le serveur ferme le flux.
@@ -327,9 +328,9 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 À chaque réponse, le modèle reçoit la personnalité de Murphy (celle modifiée depuis l'appli, sinon celle par défaut) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
 
-Il peut aussi appeler trois outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
+Il peut aussi appeler des outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
 
-Quand `web_search` est proposé, des consignes fixes du serveur suivent la personnalité : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste (numéro, adresse, titre coupé à 60 caractères), avec les numéros affichés dans l'appli.
+Quand `web_search` est proposé, des consignes fixes du serveur suivent la personnalité : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité et le titre de la discussion coupé de même, jamais ses identifiants.
 
 ## Une discussion complète avec `curl`
 
@@ -839,6 +840,18 @@ Si un moteur apparaît dans `bloques` (captcha, accès refusé), la recherche ma
 
 Dans `docker logs searxng`, l'avertissement `missing config file: /etc/searxng/limiter.toml` et, à chaque recherche, `X-Forwarded-For nor X-Real-IP header is set!` sont normaux : le limiteur est coupé.
 
+## Recherche dans les anciennes discussions
+
+Quand tu évoques un échange passé (« la recette dont on avait parlé »), Murphy cherche dans tes anciennes discussions avec l'outil `search_conversations` (bulle « fouille tes vieilles discussions pour « … » », « remonte le fil de vos échanges sur « … » »…). Tout se passe dans la base SQLite du serveur : rien n'est envoyé à un autre service.
+
+- **Index.** Une table SQLite FTS5 (`messages_fts`) garde une copie du texte de chaque message, les tiens comme ceux de Murphy, avec l'identifiant du message, celui de sa discussion et sa date. Accents et majuscules n'y comptent pas (« pate » trouve « Pâte »). Des déclencheurs la tiennent à jour : un message ajouté y entre dès qu'il a un texte, un texte modifié (fin d'une réponse, reprise) y est remplacé, un message ou une discussion supprimés en sortent. Une discussion supprimée n'est donc plus cherchable. La migration qui crée l'index y met tous les messages déjà écrits.
+- **Recherche.** Par mots-clés : le serveur construit lui-même la requête FTS5, chaque mot entre guillemets, si bien qu'aucun opérateur ni aucune syntaxe écrite par le modèle n'est interprété. Un mot de 3 lettres ou plus trouve aussi les mots qu'il commence (« crêpe » trouve « crêpes »). Les messages qui ont tous les mots passent d'abord ; s'il n'y en a aucun, ceux qui en ont au moins un. Une recherche vide ou faite seulement de signes ne trouve rien, sans erreur. Les mots seuls comptent : « gâteau » ne trouve pas « far breton », et Murphy peut relancer la recherche avec d'autres mots.
+- **Résultat.** La discussion en cours est exclue (elle est déjà sous les yeux du modèle). Au plus **5 extraits** par recherche, les plus pertinents d'abord, chacun avec quelques phrases autour du passage trouvé (64 mots environ), la date du message, son auteur et le titre de la discussion. Le modèle les reçoit comme des données, jamais comme des consignes, débarrassés des caractères invisibles comme le texte d'une page. Par réponse, Murphy fait 3 recherches dans les discussions au plus, en plus de ses recherches web.
+- **Sources.** Chaque extrait devient une source de la réponse (`{ "kind": "conversation", … }`, voir [Routes](#routes)), numérotée avec les pages web et sous le même plafond de 30 : Murphy la cite `[n]` comme une page, et le serveur sait à quel message renvoie le numéro, sans que le modèle écrive jamais d'identifiant. Un titre de discussion que l'appli ne pourrait pas afficher (caractère invisible, plus de 200 caractères) est remplacé par `null`.
+- **Échec.** La bulle ne montre un échec que si SQLite tombe en panne ; une recherche qui ne trouve rien est une recherche réussie.
+
+Le serveur de bout en bout (`pnpm e2e:serve`) le joue aussi : un message qui contient « cherche dans nos discussions » fait chercher « crêpes » au faux modèle, qui répond « On en avait parlé : une recette de crêpes [1]. » s'il trouve un extrait, « Je ne retrouve pas cette discussion. » sinon.
+
 ## Données et sauvegarde
 
 Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
@@ -850,7 +863,7 @@ Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mo
 
 Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits.
 
-À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`).
+À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`). L'index de la recherche dans les anciennes discussions est dans le même fichier : la migration qui le crée y range tous les messages existants, ce qui peut prendre quelques secondes au premier démarrage sur une grosse base.
 
 ### Sauvegarder pendant que le serveur tourne
 
