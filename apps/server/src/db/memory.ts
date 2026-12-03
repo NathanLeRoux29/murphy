@@ -156,10 +156,15 @@ const factColumns = {
   conversationTitle: conversations.title,
 };
 
+/**
+ * `afterErase` runs once a fact's text is erased (a fact removed, the card cleared), outside any
+ * transaction: it takes the text out of the write-ahead log too.
+ */
 export function createMemoryStore(
   db: DrizzleDb,
   now: () => number,
   newId: () => string,
+  afterErase: () => void,
 ): MemoryStore {
   /** The facts with the title of their conversation, to be narrowed and ordered. */
   function selectFacts() {
@@ -398,20 +403,26 @@ export function createMemoryStore(
       return db.transaction(() => toFact(rewriteFact(requireRow(id), checked, origin)));
     },
     remove(id) {
-      return db.transaction(() => {
+      const removed = db.transaction(() => {
+        // A fact not on the card (unknown, or forgotten by Murphy) keeps its events: they may
+        // still be undone.
+        if (!deleteFact(id)) return false;
         // The lines that name the fact go with it: its own events, and the one that forgot a fact
         // to make room for it.
         db.delete(memoryEvents)
           .where(or(eq(memoryEvents.factId, id), eq(memoryEvents.replacedBy, id)))
           .run();
-        return deleteFact(id);
+        return true;
       });
+      if (removed) afterErase();
+      return removed;
     },
     clear() {
       db.transaction(() => {
         db.delete(memoryEvents).run();
         db.delete(memoryFacts).run();
       });
+      afterErase();
     },
     remember({ messageId, text, origin }) {
       const checked = checkedText(text);

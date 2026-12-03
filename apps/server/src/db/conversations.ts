@@ -23,10 +23,15 @@ function toConversation(row: Row): Conversation {
   };
 }
 
+/**
+ * `afterErase` runs once a conversation is deleted, outside any transaction: it takes its messages
+ * out of the write-ahead log too.
+ */
 export function createConversationStore(
   db: DrizzleDb,
   now: () => number,
   newId: () => string,
+  afterErase: () => void,
 ): ConversationStore {
   return {
     create() {
@@ -72,7 +77,9 @@ export function createConversationStore(
       return result.changes > 0;
     },
     remove(id) {
-      return db.delete(conversations).where(eq(conversations.id, id)).run().changes > 0;
+      const removed = db.delete(conversations).where(eq(conversations.id, id)).run().changes > 0;
+      if (removed) afterErase();
+      return removed;
     },
   };
 }

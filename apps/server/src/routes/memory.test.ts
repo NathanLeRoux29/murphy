@@ -275,6 +275,20 @@ describe('memory routes', () => {
       expectError(undo.json(), 'not_found', 'Événement introuvable.');
     });
 
+    it('answers 404 for a fact already forgotten, keeping its memory line', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const { conversationId, messageId } = seedReply(db);
+      const fact = db.memory.add('Oublié');
+      const { event } = db.memory.forget({ messageId, factId: fact.id });
+      const response = await app.inject({
+        method: 'DELETE',
+        url: `/memory/${fact.id}`,
+        headers: authHeaders,
+      });
+      expect(response.statusCode).toBe(404);
+      expect(db.messages.list(conversationId)[0]?.memory).toEqual([event]);
+    });
+
     it('refuses an invalid identifier (400)', async () => {
       const { app, authHeaders } = await buildTestApp();
       const response = await app.inject({

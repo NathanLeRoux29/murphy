@@ -63,12 +63,20 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     // No `cause`: driver errors can embed SQL. The folder belongs to the deployment.
     throw new MigrationsError(options.migrationsFolder);
   }
-  const memory = createMemoryStore(db, now, newId);
+  /**
+   * Once text is erased: the deleted pages, overwritten by `secure_delete`, are copied into the
+   * file and the write-ahead log is emptied, so that the text stays in neither while the server
+   * runs. Inside a transaction it waits: nothing is committed yet.
+   */
+  const afterErase = () => {
+    if (!sqlite.inTransaction) sqlite.pragma('wal_checkpoint(TRUNCATE)');
+  };
+  const memory = createMemoryStore(db, now, newId, afterErase);
   const messages = createMessageStore(db, now, newId, memory);
   // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server.
   messages.cancelRunningActivity();
   return {
-    conversations: createConversationStore(db, now, newId),
+    conversations: createConversationStore(db, now, newId, afterErase),
     messages,
     memory,
     settings: createSettingStore(db),

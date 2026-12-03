@@ -33,8 +33,6 @@ describe('findSecret', () => {
       ['after other digits', 'Le 12 4111 1111 1111 1111'],
       ['with dots', 'Carte 4111.1111.1111.1111'],
       ['with slashes', 'Carte 4111/1111/1111/1111'],
-      ['with underscores', 'Carte 4111_1111_1111_1111'],
-      ['with several spaces', 'Carte 4111  1111 - 1111  1111'],
       ['with no-break spaces', ['Carte 4111', '1111', '1111', '1111'].join(NO_BREAK_SPACE)],
       [
         'with narrow no-break spaces',
@@ -53,7 +51,30 @@ describe('findSecret', () => {
       ['twelve digits', 'Client 1234 5678 9012'],
       ['twenty digits in one block', 'Référence 12345678901234567890'],
       ['a date', 'Né le 12/03/1990'],
+      ['a SIRET number', 'SIRET 732 829 320 00074'],
+      ['a SIREN number after a colon', 'SIREN : 732 829 320 00074'],
     ])('lets %s through', (_name, text) => {
+      expect(findSecret(text)).toBeUndefined();
+    });
+
+    // Each of these would pass the Luhn checksum if its numbers were welded into one.
+    it.each([
+      ['two phone numbers', 'Tél : 07 46 76 70 81 / 04 42 81 60 37'],
+      ['two phone numbers', 'Tél : 01 64 27 04 11 / 04 53 08 30 11'],
+      ['two phone numbers', 'Tél : 05 54 07 72 15 / 02 80 80 74 07'],
+      ['two phone numbers', 'Tél : 05 74 50 06 28 / 01 71 17 37 53'],
+      ['two phone numbers with dots', '05.35.06.98.57 - 03.89.00.61.05'],
+      ['two phone numbers with dots', '02.69.15.73.39 - 05.87.23.13.74'],
+      ['two phone numbers with dots', '05.81.24.47.12 - 05.91.08.72.07'],
+      ['opening hours', 'Ouvert 9.30-12.30 / 14.00-18.00'],
+      ['opening hours', 'Ouvert 10.30-12.00 / 15.00-19.45'],
+      ['opening hours', 'Ouvert 9.45-13.45 / 14.00-20.00'],
+      ['opening hours', 'Ouvert 10.15-11.15 / 13.45-18.45'],
+      ['two dates', 'Du 12/03/1990 - 15/06/2024'],
+      ['two dates', 'Du 20/11/1956 - 15/11/2021'],
+      ['two dates', 'Du 05/11/1982 - 12/10/1996'],
+      ['two dates', 'Du 17/01/1976 - 17/06/1968'],
+    ])('lets %s through: « %s »', (_name, text) => {
       expect(findSecret(text)).toBeUndefined();
     });
   });
@@ -99,6 +120,7 @@ describe('findSecret', () => {
       ['a token', 'Token GitHub = abc123def'],
       ['a jeton', "Le jeton d'accès c'est x9y8z7"],
       ['a licence', 'Licence Windows : ABCD-1234'],
+      ['a long number as a key', 'Clé du coffre : 48213377'],
       ['a wi-fi', 'Wi-Fi du bureau : bureau2024'],
     ])('refuses %s', (_name, text) => {
       expect(findSecret(text)).toBe('key');
@@ -109,6 +131,14 @@ describe('findSecret', () => {
       ['a wifi without a digit', 'Le wifi de la maison est lent'],
       ['a wifi problem with a number', 'Le wifi coupe 2 fois par jour'],
       ['a key put away', 'La clé est sous le pot de fleurs'],
+      ['a wifi speed', 'Wifi : 100 Mb/s'],
+      ['a wifi subscription', 'Abonnement wifi : 29,99 € par mois'],
+      ['a wifi in 4G', 'Le wifi est 4G'],
+      ['a law degree', 'Licence de droit : 2012'],
+      ['a judo licence', 'Licence de judo : 2e dan'],
+      ['an Office licence', 'La licence Office est 2021'],
+      ['a USB key', 'Ma clé USB : 64 Go'],
+      ['sets of keys', 'Clés : 2 jeux chez la voisine'],
     ])('lets %s through', (_name, text) => {
       expect(findSecret(text)).toBeUndefined();
     });

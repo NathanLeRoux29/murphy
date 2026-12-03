@@ -85,19 +85,67 @@ describe('createDb', () => {
     raw.close();
   });
 
-  it('overwrites deleted content, so that an erased fact does not stay in the file', () => {
-    const file = path.join(dir, 'secure.sqlite');
-    const db = createDb(file, { migrationsFolder });
-    const marker = 'Fait effacé zqxjkv';
-    const fact = db.memory.add(marker);
-    db.memory.remove(fact.id);
-    db.close();
-    const bytes = Buffer.concat(
-      [file, `${file}-wal`]
+  describe('erased content, while the server runs', () => {
+    /** Whether the database file or its write-ahead log holds `marker`, read with the base open. */
+    function stored(file: string, marker: string): boolean {
+      return [file, `${file}-wal`]
         .filter((candidate) => fs.existsSync(candidate))
-        .map((candidate) => fs.readFileSync(candidate)),
-    );
-    expect(bytes.includes(Buffer.from(marker))).toBe(false);
+        .some((candidate) => fs.readFileSync(candidate).includes(Buffer.from(marker)));
+    }
+
+    it('leaves no trace of a removed fact, in the file nor in the log', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      const marker = 'Fait effacé zqxjkv';
+      const fact = db.memory.add(marker);
+      expect(stored(file, marker)).toBe(true);
+      db.memory.remove(fact.id);
+      expect(stored(file, marker)).toBe(false);
+      db.close();
+    });
+
+    it('leaves no trace of a cleared card, nor of the lines under the replies', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      const { id: conversationId } = db.conversations.create();
+      const { id: messageId } = db.messages.append({
+        conversationId,
+        role: 'assistant',
+        content: 'Noté.',
+        status: 'complete',
+      });
+      const marker = 'Retenu wqpzlk';
+      db.memory.remember({ messageId, text: marker, origin: 'said' });
+      expect(stored(file, marker)).toBe(true);
+      db.memory.clear();
+      expect(stored(file, marker)).toBe(false);
+      db.close();
+    });
+
+    it('leaves no trace of a deleted conversation', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      const { id: conversationId } = db.conversations.create();
+      const marker = 'Message effacé vkqzjw';
+      db.messages.append({ conversationId, role: 'user', content: marker, status: 'complete' });
+      expect(stored(file, marker)).toBe(true);
+      db.conversations.remove(conversationId);
+      expect(stored(file, marker)).toBe(false);
+      db.close();
+    });
+
+    it('removes inside a transaction without emptying the log, which the next erase does', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      const marker = 'Fait effacé jqvzkx';
+      const fact = db.memory.add(marker);
+      expect(db.transaction(() => db.memory.remove(fact.id))).toBe(true);
+      expect(db.memory.count()).toBe(0);
+      // The log is emptied at the next erase outside a transaction.
+      db.memory.clear();
+      expect(stored(file, marker)).toBe(false);
+      db.close();
+    });
   });
 
   it('uses WAL journaling on a file database', () => {

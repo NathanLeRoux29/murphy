@@ -36,11 +36,18 @@ const KEY_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * Digits in groups, as a card number is written: split by spaces (no-break ones included once
- * normalized), dots, slashes, underscores or dashes.
+ * Digits in groups, as a card number is written: split by one space (a no-break one included once
+ * normalized), dot, dash or slash. A longer separator (« / », « - ») ends the run: it joins two
+ * numbers, never the groups of one.
  */
-const DIGIT_GROUPS = /\d+(?:[\s./_-]+\d+)*/g;
-const GROUP_SEPARATOR = /[\s./_-]+/;
+const DIGIT_GROUPS = /\d+(?:[ ./-]\d+)*/g;
+const GROUP_SEPARATOR = /[ ./-]/;
+
+/** A card number has groups of three digits at least: shorter ones are a phone, a time, a date. */
+const CARD_MIN_GROUP = 3;
+
+/** A SIRET or SIREN number, which passes the Luhn checksum too, is named before it. */
+const COMPANY_NUMBER = /\bsire[nt]\s*:?\s*$/i;
 
 const CARD_MIN_DIGITS = 13;
 const CARD_MAX_DIGITS = 19;
@@ -60,15 +67,18 @@ function passesLuhn(digits: string): boolean {
 }
 
 /**
- * Whether the text holds a card number: whole groups of digits in a row, 13 to 19 digits in all,
- * passing the Luhn checksum. A phone number (10 or 11 digits) is too short to be one.
+ * Whether the text holds a card number: whole groups of three digits at least in a row, or one
+ * block, 13 to 19 digits in all, passing the Luhn checksum. A phone number, a time or a date has
+ * shorter groups; a number named SIRET or SIREN is a company's.
  */
 function hasCardNumber(text: string): boolean {
-  for (const [run] of text.matchAll(DIGIT_GROUPS)) {
-    const groups = run.split(GROUP_SEPARATOR);
+  for (const match of text.matchAll(DIGIT_GROUPS)) {
+    if (COMPANY_NUMBER.test(text.slice(0, match.index))) continue;
+    const groups = match[0].split(GROUP_SEPARATOR);
     for (let first = 0; first < groups.length; first += 1) {
       let digits = '';
       for (const group of groups.slice(first)) {
+        if (group.length < CARD_MIN_GROUP) break;
         digits += group;
         if (digits.length > CARD_MAX_DIGITS) break;
         if (digits.length >= CARD_MIN_DIGITS && passesLuhn(digits)) return true;
@@ -149,8 +159,11 @@ function introducedValue(count: number, value = ''): string {
 /** A word with three digits at least: « 4512 », « 45B12 ». */
 const THREE_DIGITS = String.raw`(?=\S*\d\S*\d\S*\d)`;
 
-/** A word with a digit: « hunter2 », « a8f3k29 ». */
-const A_DIGIT = String.raw`(?=\S*\d)`;
+/**
+ * A value that looks like a key: letters and digits mixed, five characters at least (« hunter2 »,
+ * « abcd-1234 »), or eight digits at least. « 4G », « 2012 », « 64 » or « 29,99 » are none.
+ */
+const KEY_VALUE = String.raw`(?=(?=\S*\p{L})(?=\S*\d)\S{5}|\d{8})`;
 
 const PASSWORD_NAME = String.raw`\b(?:mots?[\s-]+de[\s-]+passe|mdp|password|passwd|pwd|passcode|passphrase|phrase\s+secrete)\b`;
 
@@ -201,11 +214,12 @@ const CODE_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * A key, a token, a licence or a wifi given with a value that holds a digit: « Sa clé API est
- * a8f3k29 », « Le wifi de la maison : soleil42 ».
+ * A key, a token, a licence or a wifi given with a value that looks like a key: « Sa clé API est
+ * a8f3k29 », « Le wifi de la maison : soleil42 », but not « Wifi : 100 Mb/s ».
  */
 const NAMED_KEY = new RegExp(
-  String.raw`\b(?:cles?|tokens?|jetons?|licences?|wi-?fi)\b` + introducedValue(4, A_DIGIT),
+  String.raw`\b(?:cles?|tokens?|jetons?|licences?|wi-?fi)\b` + introducedValue(4, KEY_VALUE),
+  'u',
 );
 
 /** What kind of secret the fact holds, `undefined` when the filter finds none. */

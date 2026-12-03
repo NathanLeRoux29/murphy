@@ -181,6 +181,23 @@ describe('MemoryStore', () => {
       expect(db.memory.list()).toEqual([kept]);
     });
 
+    it('touches no event when the fact to remove is not on the card', () => {
+      const { messageId, conversationId } = seedReply();
+      const old = db.memory.add('Ancien');
+      const { fact, events } = db.memory.replace({
+        messageId,
+        factId: old.id,
+        text: 'Nouveau',
+        origin: 'said',
+      });
+      // The old fact is already forgotten: removing it finds nothing, and keeps the pair whole.
+      expect(db.memory.remove(old.id)).toBe(false);
+      expect(db.messages.list(conversationId)[0]?.memory).toEqual(events);
+      db.memory.undo(events[0].id);
+      expect(db.memory.get(old.id)).toMatchObject({ text: 'Ancien' });
+      expect(db.memory.get(fact.id)).toBeUndefined();
+    });
+
     it('removes with a fact every event that names it, and nothing else', () => {
       const { messageId, conversationId } = seedReply();
       const old = db.memory.add('Ancien secret');
