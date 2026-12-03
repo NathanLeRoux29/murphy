@@ -1,4 +1,4 @@
-import type { Message } from '@murphy/shared';
+import { isWebSource, type Message } from '@murphy/shared';
 import type { ChatMessage } from './client.js';
 
 /** How much of a source's title the history keeps, in characters: enough to tell the pages apart. */
@@ -96,14 +96,16 @@ function shortTitle(title: string): string {
 
 /**
  * A message as the model gets it back. A reply: its text, any server note in it neutralized,
- * then the sources it cites, so that "source 2" means the same page to the owner and to the
- * model on the next turns. The owner's words stay as written.
+ * then the web pages it cites, so that "source 2" means the same page to the owner and to the
+ * model on the next turns (an earlier conversation among its sources is not listed). The owner's
+ * words stay as written.
  */
 function contentOf({ role, content, sources }: Message): string {
   if (role === 'user') return content;
   const own = withoutServerNotes(content);
-  if (sources === undefined) return own;
-  const list = sources.map(({ number, url, title }) => ({
+  const pages = sources?.filter(isWebSource) ?? [];
+  if (pages.length === 0) return own;
+  const list = pages.map(({ number, url, title }) => ({
     number,
     url,
     untrustedPageTitle: shortTitle(title),

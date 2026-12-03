@@ -2280,6 +2280,30 @@ describe('sources citées', () => {
     });
   });
 
+  it('relit une conversation : une discussion citée est laissée de côté, les pages web gardées', async () => {
+    const discussion = {
+      kind: 'conversation' as const,
+      number: 1,
+      conversationId: OTHER_CONVERSATION_ID,
+      messageId: OTHER_CONVERSATION_ID,
+      title: 'Recette du far breton',
+      date: '2026-11-12T18:30:00.000Z',
+    };
+    const saved = {
+      ...message('assistant', 'Le far [1], beurre salé [2].'),
+      sources: [discussion, blog],
+    };
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'Le far ?'), saved] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    expect(harness.store.getState().messages[saved.id]?.sources).toEqual([blog]);
+  });
+
   it('une réponse enregistrée sans source n’en porte aucune', async () => {
     const harness = setup();
 

@@ -1,4 +1,5 @@
 import {
+  isWebSource,
   messageActivitySchema,
   sourceListSchema,
   type ActivityEntry,
@@ -6,6 +7,7 @@ import {
   type MessageActivity,
   type MessageRole,
   type MessageStatus,
+  type ReplySource,
   type Source,
 } from '@murphy/shared';
 import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
@@ -29,7 +31,7 @@ export interface MessageStore {
       content: string;
       status: MessageStatus;
       activity?: readonly ActivityEntry[];
-      sources?: readonly Source[];
+      sources?: readonly ReplySource[];
     },
   ): Message | undefined;
   /**
@@ -47,7 +49,7 @@ export interface MessageStore {
   userContents(conversationId: string): string[];
   last(conversationId: string): Message | undefined;
   /**
-   * Every source the replies of a conversation cite, reply by reply in the conversation's order,
+   * Every web page the replies of a conversation cite, reply by reply in the conversation's order,
    * each as its reply numbers it: the pages the owner may ask Murphy to open again.
    */
   listSources(conversationId: string): Source[];
@@ -90,7 +92,7 @@ function readActivity(value: string | null): MessageActivity | undefined {
 }
 
 /** The saved sources, read like the activity: anything but a valid non-empty list is none. */
-function readSources(value: string | null): Source[] | undefined {
+function readSources(value: string | null): ReplySource[] | undefined {
   if (value === null) return undefined;
   const parsed = sourceListSchema.safeParse(readJson(value));
   return parsed.success && parsed.data.length > 0 ? parsed.data : undefined;
@@ -204,7 +206,7 @@ export function createMessageStore(
         .where(and(eq(messages.conversationId, conversationId), isNotNull(messages.sources)))
         .orderBy(asc(messages.seq))
         .all()
-        .flatMap((row) => readSources(row.sources) ?? []);
+        .flatMap((row) => (readSources(row.sources) ?? []).filter(isWebSource));
     },
   };
 }

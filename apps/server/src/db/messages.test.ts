@@ -313,6 +313,26 @@ describe('MessageStore (in memory)', () => {
       expect(db.messages.listSources(UNKNOWN_ID)).toEqual([]);
       bystander.expectUntouched();
     });
+
+    it('saves an earlier conversation among the sources, which listSources leaves out: it is no page', () => {
+      const earlier = {
+        kind: 'conversation' as const,
+        number: 3,
+        conversationId: UNKNOWN_ID,
+        messageId: UNKNOWN_ID,
+        title: 'Recette du far breton',
+        date: '2026-11-12T18:30:00.000Z',
+      };
+      const { conversationId, message } = reply();
+      const saved = db.messages.update(message.id, {
+        content: 'Doux [1], venteux [2], far [3].',
+        status: 'complete',
+        sources: [...SOURCES, earlier],
+      });
+      expect(saved?.sources).toEqual([...SOURCES, earlier]);
+      expect(db.messages.list(conversationId)[0]?.sources).toEqual([...SOURCES, earlier]);
+      expect(db.messages.listSources(conversationId)).toEqual(SOURCES);
+    });
   });
 
   it('last returns the latest message, or undefined on an empty conversation', () => {

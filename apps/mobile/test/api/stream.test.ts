@@ -486,6 +486,48 @@ describe('découpage du flux', () => {
     ]);
   });
 
+  it('passe l’événement mémoire sans erreur, tant que l’appli ne l’affiche pas', async () => {
+    const memory: StreamEvent = {
+      type: 'memory',
+      event: { id: ID, kind: 'saved', factId: ID, text: 'Habite à Annecy', undone: false },
+    };
+    const text = sse(start, memory, delta('Noté.'), done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Noté.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('ne transmet que les pages web : une discussion citée est laissée de côté', async () => {
+    const page = { number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' };
+    const discussion = {
+      kind: 'conversation' as const,
+      number: 2,
+      conversationId: ID,
+      messageId: ID,
+      title: 'Recette du far breton',
+      date: '2026-11-12T18:30:00.000Z',
+    };
+    const text = sse(start, { type: 'sources', sources: [page, discussion] }, done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onSources = (list) => {
+      rec.events.push(['sources', list]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['sources', [page]],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
   it('transmet le nom de l’outil et l’issue de son résultat', async () => {
     const SECOND = '5e1f0c2a-7b3d-4c8e-9a6f-000000000002';
     const text = sse(

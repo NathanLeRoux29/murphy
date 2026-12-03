@@ -1,5 +1,6 @@
 import {
   decodeStreamEvent,
+  isWebSource,
   splitSseBlocks,
   type Source,
   type StreamErrorCode,
@@ -260,7 +261,11 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
         handlers.onActionDecided?.({ actionId: event.actionId, approved: event.approved });
         break;
       case 'sources':
-        handlers.onSources?.(event.sources);
+        // An earlier conversation among the sources waits until the app can show it.
+        handlers.onSources?.(event.sources.filter(isWebSource));
+        break;
+      case 'memory':
+        // Not shown yet: the line under the reply comes with its own handler.
         break;
     }
   }

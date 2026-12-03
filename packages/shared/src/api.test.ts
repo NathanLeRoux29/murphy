@@ -172,6 +172,59 @@ describe('message sources', () => {
     expect(() => messageSchema.parse({ ...message, sources: javascript })).toThrow(ZodError);
     expect(() => messageSchema.parse({ ...message, sources: null })).toThrow(ZodError);
   });
+
+  it('accepts an earlier conversation among the sources', () => {
+    const cited = [
+      ...sources,
+      {
+        kind: 'conversation',
+        number: 2,
+        conversationId: OTHER_ID,
+        messageId: ID,
+        title: 'Recette du far breton',
+        date: DATE,
+      },
+    ];
+    expect(messageSchema.parse({ ...message, sources: cited })).toEqual({
+      ...message,
+      sources: cited,
+    });
+  });
+});
+
+describe('message memory', () => {
+  const message = {
+    id: ID,
+    conversationId: OTHER_ID,
+    role: 'assistant',
+    content: 'Noté.',
+    status: 'complete',
+    createdAt: DATE,
+  };
+  const saved = { id: ID, kind: 'saved', factId: OTHER_ID, text: 'Habite à Annecy', undone: false };
+
+  it('accepts a message without memory, as before', () => {
+    expect(messageSchema.parse(message)).not.toHaveProperty('memory');
+  });
+
+  it('accepts what Murphy retained during a reply', () => {
+    expect(messageSchema.parse({ ...message, memory: [saved] })).toEqual({
+      ...message,
+      memory: [saved],
+    });
+  });
+
+  it('leaves out an event it cannot read, and never rejects the conversation for it', () => {
+    const list = {
+      messages: [
+        { ...message, memory: [{ ...saved, kind: 'merged' }, saved] },
+        { ...message, memory: 'abîmé' },
+      ],
+    };
+    const { messages } = messageListResponseSchema.parse(list);
+    expect(messages[0]?.memory).toEqual([saved]);
+    expect(messages[1]?.memory).toBeUndefined();
+  });
 });
 
 describe.each([

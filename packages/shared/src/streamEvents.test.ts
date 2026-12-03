@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import {
+  conversationSourceSchema,
   decodeStreamEvent,
   encodeStreamEvent,
+  isWebSource,
   MAX_SOURCE_SITE_LENGTH,
   MAX_SOURCE_URL_LENGTH,
   MAX_SOURCES,
+  replySourceSchema,
   sourceListSchema,
   sourceSchema,
   splitSseBlocks,
@@ -24,6 +27,12 @@ describe('sourceSchema', () => {
     expect(sourceSchema.parse(source)).toEqual(source);
     const unicode = { ...source, url: 'http://xn--caf-dma.test/', site: 'café.test' };
     expect(sourceSchema.parse(unicode)).toEqual(unicode);
+  });
+
+  it('says it is a web page, or says nothing as the sources saved before did', () => {
+    expect(sourceSchema.parse({ ...source, kind: 'web' })).toEqual({ ...source, kind: 'web' });
+    expect(sourceSchema.parse(source)).not.toHaveProperty('kind');
+    expect(() => sourceSchema.parse({ ...source, kind: 'conversation' })).toThrow(ZodError);
   });
 
   it('numbers from 1 to MAX_SOURCES, in whole numbers', () => {
@@ -121,6 +130,114 @@ describe('sourceListSchema', () => {
   it('refuses two sources under one number', () => {
     expect(() => sourceListSchema.parse([page(1), page(1)])).toThrow(ZodError);
   });
+
+  it('holds conversations beside web pages, older web pages without a kind still read', () => {
+    const list = [
+      page(1),
+      { ...page(2), kind: 'web' },
+      { ...conversation, number: 3 },
+      { ...conversation, number: 4, title: null },
+    ];
+    expect(sourceListSchema.parse(list)).toEqual(list);
+  });
+
+  it('numbers conversations and web pages in one series', () => {
+    expect(() => sourceListSchema.parse([page(1), { ...conversation, number: 1 }])).toThrow(
+      ZodError,
+    );
+    const full = Array.from({ length: MAX_SOURCES }, (_, index) => ({
+      ...conversation,
+      number: index + 1,
+    }));
+    expect(sourceListSchema.parse(full)).toHaveLength(MAX_SOURCES);
+    expect(() => sourceListSchema.parse([...full, page(31)])).toThrow(ZodError);
+  });
+
+  it('refuses a source of a kind this version does not know', () => {
+    expect(() => sourceListSchema.parse([{ ...page(1), kind: 'video' }])).toThrow(ZodError);
+  });
+});
+
+const conversation = {
+  kind: 'conversation',
+  number: 1,
+  conversationId: '00000000-0000-4000-8000-0000000000c1',
+  messageId: '00000000-0000-4000-8000-0000000000a1',
+  title: 'Recette du far breton',
+  date: '2026-11-12T18:30:00.000Z',
+};
+
+describe('replySourceSchema', () => {
+  it('accepts a web page with or without its kind, and a conversation', () => {
+    const page = { number: 1, url: 'https://exemple.test/a', title: 'A', site: 'exemple.test' };
+    expect(replySourceSchema.parse(page)).toEqual(page);
+    expect(replySourceSchema.parse({ ...page, kind: 'web' })).toEqual({ ...page, kind: 'web' });
+    expect(replySourceSchema.parse(conversation)).toEqual(conversation);
+  });
+
+  it('never reads a conversation as a web page, nor the reverse', () => {
+    const page = { number: 1, url: 'https://exemple.test/a', title: 'A', site: 'exemple.test' };
+    expect(() => replySourceSchema.parse({ ...page, kind: 'conversation' })).toThrow(ZodError);
+    const withoutKind = Object.fromEntries(
+      Object.entries(conversation).filter(([key]) => key !== 'kind'),
+    );
+    expect(() => replySourceSchema.parse(withoutKind)).toThrow(ZodError);
+    expect(() => replySourceSchema.parse({ ...conversation, kind: 'web' })).toThrow(ZodError);
+  });
+});
+
+describe('isWebSource', () => {
+  it('tells a web page, with or without its kind, from a conversation', () => {
+    const page = { number: 1, url: 'https://exemple.test/a', title: 'A', site: 'exemple.test' };
+    expect(isWebSource(page)).toBe(true);
+    expect(isWebSource({ ...page, kind: 'web' })).toBe(true);
+    expect(isWebSource(conversationSourceSchema.parse(conversation))).toBe(false);
+  });
+});
+
+describe('conversationSourceSchema', () => {
+  it('accepts a cited message of an earlier conversation, its title null when it has none', () => {
+    expect(conversationSourceSchema.parse(conversation)).toEqual(conversation);
+    const untitled = { ...conversation, title: null };
+    expect(conversationSourceSchema.parse(untitled)).toEqual(untitled);
+  });
+
+  it('numbers from 1 to MAX_SOURCES, like a web page', () => {
+    expect(conversationSourceSchema.parse({ ...conversation, number: 30 })).toMatchObject({
+      number: 30,
+    });
+    for (const number of [0, 31, 1.5]) {
+      expect(() => conversationSourceSchema.parse({ ...conversation, number })).toThrow(ZodError);
+    }
+  });
+
+  it('refuses ids that are not uuids and a date that is not ISO', () => {
+    for (const field of ['conversationId', 'messageId', 'date']) {
+      expect(() => conversationSourceSchema.parse({ ...conversation, [field]: '42' })).toThrow(
+        ZodError,
+      );
+    }
+  });
+
+  it('bounds the title like the title of a web page', () => {
+    expect(conversationSourceSchema.parse({ ...conversation, title: ' Far ' })).toMatchObject({
+      title: 'Far',
+    });
+    expect(() => conversationSourceSchema.parse({ ...conversation, title: ' ' })).toThrow(ZodError);
+    expect(() =>
+      conversationSourceSchema.parse({ ...conversation, title: 'a'.repeat(201) }),
+    ).toThrow(ZodError);
+  });
+
+  it.each([
+    ['a control character', '\u0007'],
+    ['a bidi override', '\u202E'],
+    ['a zero-width space', '\u200B'],
+  ])('refuses %s in the title', (_name, hidden) => {
+    expect(() =>
+      conversationSourceSchema.parse({ ...conversation, title: `Far${hidden}breton` }),
+    ).toThrow(ZodError);
+  });
 });
 
 const MESSAGE_ID = '0b7e4c1e-6f1a-4c55-9a43-2f0f2d7f8a10';
@@ -201,7 +318,51 @@ describe('decodeStreamEvent', () => {
       sources: [
         { number: 1, url: 'https://exemple.test/a', title: 'Page A', site: 'exemple.test' },
         { number: 2, url: 'http://café.test/b?q=1', title: 'Page B', site: 'café.test' },
+        { ...conversation, kind: 'conversation', number: 3 },
       ],
+    },
+    {
+      type: 'memory',
+      event: {
+        id: ACTION_ID,
+        kind: 'saved',
+        factId: MESSAGE_ID,
+        text: 'Habite à Annecy',
+        undone: false,
+      },
+    },
+    {
+      type: 'memory',
+      event: {
+        id: ACTION_ID,
+        kind: 'updated',
+        factId: MESSAGE_ID,
+        text: 'Habite à Lyon',
+        previous: 'Habite à Annecy',
+        undone: false,
+      },
+    },
+    {
+      type: 'memory',
+      event: {
+        id: ACTION_ID,
+        kind: 'forgotten',
+        factId: MESSAGE_ID,
+        text: 'Aime le far',
+        undone: false,
+      },
+    },
+    {
+      type: 'memory',
+      event: {
+        id: ACTION_ID,
+        kind: 'forgotten',
+        factId: MESSAGE_ID,
+        text: 'Aime le far',
+        undone: false,
+        reason: 'make_room',
+        replacedBy: USER_MESSAGE_ID,
+      },
     },
   ];
 
@@ -386,6 +547,33 @@ describe('decodeStreamEvent', () => {
         `data: {"type":"start","userMessageId":"${USER_MESSAGE_ID}","assistantMessageId":"nope"}\n\n`,
       ),
     ).toThrow(ZodError);
+  });
+
+  it('returns null for a memory event of a kind this version does not know', () => {
+    const data = JSON.stringify({
+      type: 'memory',
+      event: { id: ACTION_ID, kind: 'merged', factId: MESSAGE_ID, text: 'a', undone: false },
+    });
+    expect(decodeStreamEvent(`data: ${data}\n\n`)).toBeNull();
+  });
+
+  it.each([
+    ['without its event', {}],
+    ['whose event is not an object', { event: 'saved' }],
+    ['whose event is null', { event: null }],
+    ['whose event is a list', { event: [{ kind: 'merged' }] }],
+    ['whose event has no kind', { event: { id: ACTION_ID, factId: MESSAGE_ID, text: 'a' } }],
+    [
+      'whose fact breaks the rules of a fact',
+      { event: { id: ACTION_ID, kind: 'saved', factId: MESSAGE_ID, text: 'a\nb', undone: false } },
+    ],
+    [
+      'updating a fact without its former text',
+      { event: { id: ACTION_ID, kind: 'updated', factId: MESSAGE_ID, text: 'a', undone: false } },
+    ],
+  ])('rejects a memory event %s', (_name, fields) => {
+    const data = JSON.stringify({ type: 'memory', ...fields });
+    expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
   });
 
   it('rejects an empty title', () => {

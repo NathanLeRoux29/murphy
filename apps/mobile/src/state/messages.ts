@@ -1,5 +1,6 @@
 import {
   createMessageRequestSchema,
+  isWebSource,
   renumberCitations,
   type ActivityEntry,
   type MessageRole,
@@ -203,7 +204,8 @@ function fromServer(message: ServerMessage): ChatMessage {
         status: message.status,
       },
       message.content,
-      message.sources ?? [],
+      // An earlier conversation among the sources waits until the app can show it.
+      (message.sources ?? []).filter(isWebSource),
     ),
     message.activity ?? [],
   );
