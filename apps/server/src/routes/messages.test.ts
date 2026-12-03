@@ -35,6 +35,8 @@ import type { LlmClient } from '../llm/client.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
+  MEMORY_INSTRUCTIONS,
+  memoryCardSection,
   WEB_SEARCH_INSTRUCTIONS,
 } from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
@@ -42,6 +44,8 @@ import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { messageRoutes } from './messages.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
+/** The memory rules and an empty card: what follows the personality before any fact is known. */
+const EMPTY_MEMORY = `${MEMORY_INSTRUCTIONS}\n\n${memoryCardSection([])}`;
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
 const QUESTION = 'Quelle heure est-il ?';
 const JSON_TYPE = 'application/json; charset=utf-8';
@@ -790,7 +794,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = request?.body as { messages: { role: string; content: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     });
   });
 
@@ -804,7 +808,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     });
   });
 
@@ -822,7 +826,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     });
 
     // The change during the reply is accepted and does not abort it: the reply
@@ -838,7 +842,7 @@ describe('POST /conversations/:id/messages', () => {
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
     expect(next.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     });
   });
 });
@@ -892,6 +896,7 @@ describe("Murphy's tools", () => {
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
       'search_conversations',
+      'memory',
     ]);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(JSON.parse(result?.content as string)).toMatchObject({ ok: true });
@@ -1079,6 +1084,7 @@ describe("Murphy's tools", () => {
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
       'search_conversations',
+      'memory',
       'web_search',
       'read_page',
     ]);
@@ -1243,7 +1249,7 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
@@ -1262,7 +1268,10 @@ describe("Murphy's tools", () => {
     const { messages, tools } = streamedBody(server, 0);
     expect(tools?.map((tool) => tool.function.name)).not.toContain('web_search');
     expect(messages.filter((message) => message.role === 'system')).toEqual([
-      { role: 'system', content: `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}` },
+      {
+        role: 'system',
+        content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      },
     ]);
   });
 

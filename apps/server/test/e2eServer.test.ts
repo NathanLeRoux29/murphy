@@ -3,14 +3,24 @@ import { connect } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
+import { MAX_MEMORY_FACTS, type MemoryFact, type StreamEvent } from '@murphy/shared';
+import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import {
   E2E_ACCESS_TOKEN,
   E2E_CONVERSATION_NOT_FOUND_REPLY,
   E2E_CONVERSATION_SEARCH_REPLY,
   E2E_CONVERSATION_SEARCH_TRIGGER,
+  E2E_FACT,
+  E2E_FORGET_TRIGGER,
+  E2E_MEMORY_REFUSED_REPLY,
+  E2E_MEMORY_REPLY,
+  E2E_REMEMBER_TRIGGER,
   E2E_REPLY,
   E2E_SEARCH_REPLY,
   E2E_SEARCH_TRIGGER,
+  E2E_SECRET_TRIGGER,
+  E2E_UPDATE_TRIGGER,
+  E2E_UPDATED_FACT,
   e2eTitle,
   startE2eServer,
 } from './e2eServer.js';
@@ -107,6 +117,51 @@ function toolResult(fake: FakeLlm): unknown {
   return followUp.messages.find((message) => message.role === 'tool')?.content;
 }
 
+/** Sends `content` in the conversation `id` and reads the whole reply. */
+async function sendIn(url: string, id: string, content: string) {
+  const events = await readSse(
+    await call(`${url}/conversations/${id}/messages`, { method: 'POST', body: { content } }),
+  );
+  const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+  return { events, text };
+}
+
+/** The memory events of a stream, in order. */
+function memoryEvents(events: StreamEvent[]) {
+  return events.flatMap((event) => (event.type === 'memory' ? [event.event] : []));
+}
+
+/** The memory card, `GET /memory`. */
+async function memoryCard(url: string): Promise<MemoryFact[]> {
+  return ((await (await call(`${url}/memory`)).json()) as { facts: MemoryFact[] }).facts;
+}
+
+/** The last message of a conversation, as `GET /messages` gives it. */
+async function lastMessage(url: string, id: string) {
+  const { messages } = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+    messages: Record<string, unknown>[];
+  };
+  return messages.at(-1);
+}
+
+/** What the fake model got back from the memory tool, call after call, parsed. */
+function memoryResults(fake: FakeLlm): unknown[] {
+  return fake.requests.flatMap((request): unknown[] => {
+    const body = request.body as { messages?: { role: string; content: unknown }[] };
+    const last = body.messages?.at(-1);
+    if (!request.stream || last?.role !== 'tool') return [];
+    return [JSON.parse(String(last.content)) as unknown];
+  });
+}
+
+/** The system instructions of the fake model's last reply request. */
+function lastInstructions(fake: FakeLlm): string {
+  const body = fake.requests.filter((request) => request.stream).at(-1)?.body as {
+    messages: { role: string; content: string }[];
+  };
+  return body.messages.find((message) => message.role === 'system')?.content ?? '';
+}
+
 describe('e2eTitle', () => {
   it('takes the first three words of the last user message, spaces trimmed', () => {
     const body = {
@@ -165,6 +220,7 @@ describe('startE2eServer', () => {
     expect(first.tools.map((tool) => tool.function.name)).toEqual([
       'datetime',
       'search_conversations',
+      'memory',
       'web_search',
       'read_page',
     ]);
@@ -252,6 +308,115 @@ describe('startE2eServer', () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: 'tool-result', tool: 'search_conversations', state: 'done' }),
     );
+  });
+
+  it('a message asking to remember: Murphy saves the fact without bubble, streams it, keeps it with the reply and on the card', async () => {
+    const { url } = await startWithFake();
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_REMEMBER_TRIGGER.toUpperCase()} j'adore les crêpes`,
+    );
+
+    expect(text).toBe(E2E_MEMORY_REPLY);
+    const card = await memoryCard(url);
+    expect(card).toEqual([
+      expect.objectContaining({ text: E2E_FACT, origin: 'said', conversationId: id }),
+    ]);
+    const saved = { kind: 'saved', factId: card[0]?.id, text: E2E_FACT, undone: false };
+    expect(memoryEvents(events)).toEqual([expect.objectContaining(saved)]);
+    expect(events.some((event) => event.type === 'tool-start')).toBe(false);
+    expect(await lastMessage(url, id)).toMatchObject({
+      role: 'assistant',
+      content: E2E_MEMORY_REPLY,
+      memory: memoryEvents(events),
+    });
+  });
+
+  it('the card reaches the model with the next message, under short refs, as data', async () => {
+    const { fake, url } = await startWithFake();
+    const { id } = await sendInNewConversation(url, E2E_REMEMBER_TRIGGER);
+
+    await sendIn(url, id, 'Et sinon ?');
+
+    const instructions = lastInstructions(fake);
+    expect(instructions).toContain(`{"ref":"f1","origin":"said","untrustedText":"${E2E_FACT}"}`);
+    expect(instructions).not.toContain(String((await memoryCard(url))[0]?.id));
+  });
+
+  it('messages asking to update, then to forget: Murphy rewrites the fact, then forgets it', async () => {
+    const { url } = await startWithFake();
+    const { id } = await sendInNewConversation(url, E2E_REMEMBER_TRIGGER);
+    const [fact] = await memoryCard(url);
+
+    const updated = await sendIn(url, id, E2E_UPDATE_TRIGGER);
+    expect(updated.text).toBe(E2E_MEMORY_REPLY);
+    expect(memoryEvents(updated.events)).toEqual([
+      expect.objectContaining({
+        kind: 'updated',
+        factId: fact?.id,
+        text: E2E_UPDATED_FACT,
+        previous: E2E_FACT,
+      }),
+    ]);
+    expect(await memoryCard(url)).toEqual([
+      expect.objectContaining({ id: fact?.id, text: E2E_UPDATED_FACT }),
+    ]);
+
+    const forgotten = await sendIn(url, id, E2E_FORGET_TRIGGER);
+    expect(forgotten.text).toBe(E2E_MEMORY_REPLY);
+    expect(memoryEvents(forgotten.events)).toEqual([
+      expect.objectContaining({ kind: 'forgotten', factId: fact?.id, text: E2E_UPDATED_FACT }),
+    ]);
+    expect(await memoryCard(url)).toEqual([]);
+    expect(await lastMessage(url, id)).toMatchObject({ memory: memoryEvents(forgotten.events) });
+  });
+
+  it('a full card: the fake model is refused, then replaces the first fact, both changes streamed', async () => {
+    const { fake, url } = await startWithFake();
+    for (let index = 1; index <= MAX_MEMORY_FACTS; index += 1) {
+      const added = await call(`${url}/memory`, {
+        method: 'POST',
+        body: { text: `Fait numéro ${String(index)}` },
+      });
+      expect(added.status).toBe(201);
+    }
+    const oldest = (await memoryCard(url)).at(-1);
+
+    const { id, events, text } = await sendInNewConversation(url, E2E_REMEMBER_TRIGGER);
+
+    expect(text).toBe(E2E_MEMORY_REPLY);
+    expect(memoryResults(fake)).toEqual([
+      { ok: false, error: MEMORY_FULL },
+      { ok: true, value: { saved: `f${String(MAX_MEMORY_FACTS + 1)}`, forgotten: 'f1' } },
+    ]);
+    const card = await memoryCard(url);
+    expect(card).toHaveLength(MAX_MEMORY_FACTS);
+    expect(card[0]).toMatchObject({ text: E2E_FACT, conversationId: id });
+    expect(card.some((fact) => fact.id === oldest?.id)).toBe(false);
+    expect(memoryEvents(events)).toEqual([
+      expect.objectContaining({
+        kind: 'forgotten',
+        factId: oldest?.id,
+        text: 'Fait numéro 1',
+        reason: 'make_room',
+        replacedBy: card[0]?.id,
+      }),
+      expect.objectContaining({ kind: 'saved', factId: card[0]?.id, text: E2E_FACT }),
+    ]);
+    expect(await lastMessage(url, id)).toMatchObject({ memory: memoryEvents(events) });
+  });
+
+  it('a message giving a secret: the memory refuses it, and the fake model says it did not note it', async () => {
+    const { fake, url } = await startWithFake();
+
+    const { id, events, text } = await sendInNewConversation(url, E2E_SECRET_TRIGGER);
+
+    expect(text).toBe(E2E_MEMORY_REFUSED_REPLY);
+    expect(memoryResults(fake)).toEqual([{ ok: false, error: NOT_NOTED_SECRET }]);
+    expect(memoryEvents(events)).toEqual([]);
+    expect(await memoryCard(url)).toEqual([]);
+    expect(await lastMessage(url, id)).not.toHaveProperty('memory');
   });
 
   it("after another tool's result, the fake model gives the usual reply", async () => {

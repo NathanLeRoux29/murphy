@@ -3,18 +3,21 @@ import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
+import type { ReplyMemory } from '../memory/replyMemory.js';
 import type { ReplySources } from './sources.js';
 
 /**
  * What a tool gets to run: the database and the conversation of the reply, the reply's abort
- * signal, and the reply's sources (the web pages it has seen, and how many searches and page reads
- * it has left).
+ * signal, the reply's sources (the web pages it has seen, and how many searches and page reads
+ * it has left) and its memory card (the short refs of the facts, and the reply its writes belong
+ * to).
  */
 export interface ToolContext {
   db: Db;
   conversationId: string;
   signal: AbortSignal;
   sources: ReplySources;
+  memory: ReplyMemory;
 }
 
 /**
@@ -54,13 +57,23 @@ export interface ToolDefinition {
   description: string;
   /** Zod schema of the arguments, parsed once from what the model sent; the model gets it as JSON Schema. */
   parameters: ZodType;
-  /** A `write` tool runs only after the owner approved the proposed action. */
+  /**
+   * A `read` tool runs as soon as the model calls it; a `write` tool only after the owner approved
+   * the proposed action. The memory tool is a `read` one although it writes: the owner chose to let
+   * Murphy keep the card alone, every change shown under the reply and undoable.
+   */
   kind: 'read' | 'write';
   /**
-   * The wordings of the bubble, one at least (checked at registration): each call gets one of
-   * them at random, so that Murphy does not always say the same thing.
+   * The wordings of the bubble, one at least (checked at registration) unless the tool shows no
+   * bubble: each call gets one of them at random, so that Murphy does not always say the same
+   * thing.
    */
   labels: readonly ToolWording[];
+  /**
+   * `false` for a tool whose calls show no bubble, because the app shows what they did otherwise
+   * (the memory line under the reply).
+   */
+  bubble?: false;
   /**
    * The confirmation card, for a `write` tool. Required for one, checked at registration.
    *
@@ -94,7 +107,7 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
     }
     if (names.has(definition.name)) throw new Error(`Duplicate tool name: ${definition.name}`);
     names.add(definition.name);
-    if (definition.labels.length === 0) {
+    if (definition.labels.length === 0 && definition.bubble !== false) {
       throw new Error(`Tool without any wording: ${definition.name}`);
     }
     if (definition.kind === 'write' && definition.proposal === undefined) {

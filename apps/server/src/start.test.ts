@@ -184,10 +184,10 @@ describe('startServer', () => {
     function toolOf(input: StreamChatInput | undefined, name: string) {
       const tool = input?.tools?.definitions.find((definition) => definition.name === name);
       if (tool === undefined || input?.tools === undefined) throw new Error(`no ${name} tool`);
-      const { db, conversationId, sources } = input.tools;
+      const { db, conversationId, sources, memory } = input.tools;
       return {
         tool,
-        context: { db, conversationId, sources, signal: new AbortController().signal },
+        context: { db, conversationId, sources, memory, signal: new AbortController().signal },
       };
     }
 
@@ -198,6 +198,7 @@ describe('startServer', () => {
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
         'search_conversations',
+        'memory',
       ]);
     });
 
@@ -229,6 +230,7 @@ describe('startServer', () => {
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
         'search_conversations',
+        'memory',
         'web_search',
         'read_page',
       ]);
@@ -252,6 +254,7 @@ describe('startServer', () => {
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
         'search_conversations',
+        'memory',
       ]);
       expect(createPageReader).not.toHaveBeenCalled();
     });

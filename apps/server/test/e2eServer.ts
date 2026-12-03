@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LogStream } from '../src/app.js';
 import { startServer, type RunningServer } from '../src/start.js';
+import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../src/tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmOptions, type StreamScenario } from './fakeLlm.js';
@@ -43,6 +44,35 @@ const CONVERSATION_SEARCH_REPLY_CHUNKS = ['On en avait parlé : ', 'une recette 
 export const E2E_CONVERSATION_SEARCH_REPLY = CONVERSATION_SEARCH_REPLY_CHUNKS.join('');
 /** Murphy's reply when the search found nothing: it cites nothing. */
 export const E2E_CONVERSATION_NOT_FOUND_REPLY = 'Je ne retrouve pas cette discussion.';
+
+/**
+ * Words that make the fake model remember `E2E_FACT`, wherever they stand in the message, whatever
+ * their case: ASCII only, typed as is by the flows. On a full card, the memory refuses it: the
+ * fake model then replaces the first fact of the card (`f1`) with it.
+ */
+export const E2E_REMEMBER_TRIGGER = 'retiens que';
+/** The fact the fake model remembers. */
+export const E2E_FACT = 'Aime les crêpes';
+/** Words that make the fake model update the first fact of the card (`f1`) to `E2E_UPDATED_FACT`. */
+export const E2E_UPDATE_TRIGGER = 'mets a jour';
+export const E2E_UPDATED_FACT = 'Aime les crêpes au sucre';
+/** Words that make the fake model forget the first fact of the card (`f1`). */
+export const E2E_FORGET_TRIGGER = 'oublie ca';
+/** Words that make the fake model try to remember a door code, which the memory refuses. */
+export const E2E_SECRET_TRIGGER = 'retiens mon code';
+const SECRET_FACT = 'Code de la porte : 4821';
+/** Murphy's reply once the memory took the change. */
+export const E2E_MEMORY_REPLY = "C'est noté.";
+/** Murphy's reply when the memory refused the fact. */
+export const E2E_MEMORY_REFUSED_REPLY = "Je ne l'ai pas noté : je ne garde jamais de code.";
+
+/** A call of the memory tool, its arguments as the model writes them. */
+function memoryCall(args: Record<string, string>): StreamScenario {
+  return {
+    kind: 'toolCalls',
+    calls: [{ name: MEMORY_TOOL_NAME, arguments: JSON.stringify(args) }],
+  };
+}
 
 /** The messages of a chat completion request, `[]` if there are none. */
 function messagesOf(body: unknown): unknown[] {
@@ -95,6 +125,37 @@ function foundExcerpts(result: unknown): boolean {
   return Array.isArray(value?.excerpts) && value.excerpts.length > 0;
 }
 
+/**
+ * The answer after a result of the memory tool: the change taken, a full card (replace the first
+ * fact), or a refusal.
+ */
+function afterMemory(result: unknown): StreamScenario {
+  const { ok, error } = (typeof result === 'object' && result !== null ? result : {}) as {
+    ok?: unknown;
+    error?: unknown;
+  };
+  if (ok === true) return { kind: 'stream', chunks: [E2E_MEMORY_REPLY] };
+  if (error === MEMORY_FULL) {
+    return memoryCall({ action: 'remember', text: E2E_FACT, origin: 'said', replaces: 'f1' });
+  }
+  return { kind: 'stream', chunks: [E2E_MEMORY_REFUSED_REPLY] };
+}
+
+/** The call of the memory tool a message asks for, if any. */
+function memoryRequest(body: unknown): StreamScenario | undefined {
+  if (asksFor(body, E2E_SECRET_TRIGGER)) {
+    return memoryCall({ action: 'remember', text: SECRET_FACT, origin: 'said' });
+  }
+  if (asksFor(body, E2E_REMEMBER_TRIGGER)) {
+    return memoryCall({ action: 'remember', text: E2E_FACT, origin: 'said' });
+  }
+  if (asksFor(body, E2E_UPDATE_TRIGGER)) {
+    return memoryCall({ action: 'update', ref: 'f1', text: E2E_UPDATED_FACT, origin: 'said' });
+  }
+  if (asksFor(body, E2E_FORGET_TRIGGER)) return memoryCall({ action: 'forget', ref: 'f1' });
+  return undefined;
+}
+
 /** Whether the last message is the owner's, and holds `trigger`, whatever its case. */
 function asksFor(body: unknown, trigger: string): boolean {
   return (
@@ -105,10 +166,13 @@ function asksFor(body: unknown, trigger: string): boolean {
 /**
  * The answer of the fake model to a reply's request: after the results of a web search, a text
  * citing the first source; after a search in the conversations, a text citing the first excerpt,
- * or saying nothing was found; to a message asking for a search, a call to `web_search` or to
- * `search_conversations`; otherwise `E2E_REPLY`.
+ * or saying nothing was found; after a result of the memory tool, `afterMemory`; to a message
+ * asking for a search, a call to `web_search` or to `search_conversations`; to one asking to
+ * remember, update or forget, a call to `memory`; otherwise `E2E_REPLY`.
  */
 function e2eReply(body: unknown): StreamScenario {
+  const memory = endingResultOf(body, MEMORY_TOOL_NAME);
+  if (memory !== undefined) return afterMemory(memory);
   if (endingResultOf(body, WEB_SEARCH_TOOL_NAME) !== undefined) {
     return { kind: 'stream', chunks: SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS };
   }
@@ -130,7 +194,9 @@ function e2eReply(body: unknown): StreamScenario {
       calls: [{ name: SEARCH_CONVERSATIONS_TOOL_NAME, arguments: CONVERSATION_SEARCH_ARGUMENTS }],
     };
   }
-  return { kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS };
+  return (
+    memoryRequest(body) ?? { kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
+  );
 }
 
 /** « Sujet : » and the first words of the message: a title each flow can find in the menu. */
@@ -158,7 +224,8 @@ export interface E2eServer extends RunningServer {
  * `E2E_REPLY` (a message holding `E2E_SEARCH_TRIGGER` searches the web first, then gets
  * `E2E_SEARCH_REPLY`; one holding `E2E_CONVERSATION_SEARCH_TRIGGER` searches the earlier
  * conversations for « crêpes », then gets `E2E_CONVERSATION_SEARCH_REPLY`, or
- * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found) and titles each conversation,
+ * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found; one holding a memory trigger makes
+ * it remember, update or forget a fact, see `memoryRequest`) and titles each conversation,
  * and to a fake SearXNG and a fake page reader. Its environment is built here, never read from
  * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, and no page is
  * fetched from the web. The database lives in a temporary folder, removed on `stop`, or at once if the server
