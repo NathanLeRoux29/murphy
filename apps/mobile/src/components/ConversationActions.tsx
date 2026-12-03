@@ -1,19 +1,10 @@
 import type { Conversation } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
-import {
-  AccessibilityInfo,
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AccessibilityInfo, Text, TextInput, View } from 'react-native';
 
 import { displayTitle, type ActionResult } from '../state/conversations';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { useKeyboardShown } from './useKeyboardShown';
+import { colors } from '../theme';
+import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
 
 /** An action a screen reader may ask for directly, from the menu row: the panel opens on it. */
 export type ConversationAction = 'rename' | 'delete';
@@ -63,8 +54,6 @@ function Panel({
   onClose,
   onDeleted,
 }: PanelProps) {
-  const insets = useSafeAreaInsets();
-  const keyboardShown = useKeyboardShown();
   const [step, setStep] = useState<Step>(initialStep ?? 'actions');
   const [title, setTitle] = useState(conversation.title ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -117,190 +106,61 @@ function Panel({
   }, [step, question]);
 
   return (
-    <Modal
-      testID="conversation-actions"
-      visible
-      transparent
-      animationType="slide"
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={close}
-    >
-      {/* Dims the whole screen, the corners beside the rounded panel too. The panel comes first,
-          for screen readers; at the bottom, the reversed direction draws it there. */}
-      <View
-        testID="conversation-actions-veil"
-        style={[styles.veil, atTop ? styles.veilTop : styles.veilBottom]}
-      >
-        <View
-          testID="conversation-actions-sheet"
-          accessibilityViewIsModal
-          onAccessibilityEscape={close}
-          style={[
-            styles.sheet,
-            atTop
-              ? [styles.sheetTop, { paddingTop: insets.top + spacing[4] }]
-              : [
-                  styles.sheetBottom,
-                  // With the keyboard open, the gesture bar is under it.
-                  { paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[4] },
-                ],
-          ]}
-        >
-          <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
-            {name}
-          </Text>
+    <BottomSheet testID="conversation-actions" title={name} atTop={atTop} onClose={close}>
+      {step === 'actions' && (
+        <>
+          <SheetAction
+            label="Renommer"
+            onPress={() => {
+              setStep('rename');
+            }}
+          />
+          <SheetAction
+            label="Supprimer"
+            danger
+            onPress={() => {
+              setStep('delete');
+            }}
+          />
+        </>
+      )}
 
-          {step === 'actions' && (
-            <>
-              <Action
-                label="Renommer"
-                onPress={() => {
-                  setStep('rename');
-                }}
-              />
-              <Action
-                label="Supprimer"
-                danger
-                onPress={() => {
-                  setStep('delete');
-                }}
-              />
-            </>
-          )}
+      {step === 'rename' && (
+        <>
+          <TextInput
+            accessibilityLabel="Nouveau titre"
+            style={sheetStyles.input}
+            value={title}
+            onChangeText={(text) => {
+              setTitle(text);
+              setError(null);
+            }}
+            onSubmitEditing={saveTitle}
+            editable={!busy}
+            autoFocus
+            selectTextOnFocus
+            returnKeyType="done"
+            placeholder="Titre de la discussion"
+            placeholderTextColor={colors.textSecondary}
+          />
+          <SheetError message={error} />
+          <View style={sheetStyles.choices}>
+            <SheetAction label="Annuler" disabled={busy} onPress={close} />
+            <SheetAction label="Enregistrer" busy={busy} onPress={saveTitle} />
+          </View>
+        </>
+      )}
 
-          {step === 'rename' && (
-            <>
-              <TextInput
-                accessibilityLabel="Nouveau titre"
-                style={styles.input}
-                value={title}
-                onChangeText={(text) => {
-                  setTitle(text);
-                  setError(null);
-                }}
-                onSubmitEditing={saveTitle}
-                editable={!busy}
-                autoFocus
-                selectTextOnFocus
-                returnKeyType="done"
-                placeholder="Titre de la discussion"
-                placeholderTextColor={colors.textSecondary}
-              />
-              <ErrorText message={error} />
-              <View style={styles.choices}>
-                <Action label="Annuler" disabled={busy} onPress={close} />
-                <Action label="Enregistrer" busy={busy} onPress={saveTitle} />
-              </View>
-            </>
-          )}
-
-          {step === 'delete' && (
-            <>
-              <Text style={styles.body}>{question}</Text>
-              <ErrorText message={error} />
-              <View style={styles.choices}>
-                <Action label="Annuler" disabled={busy} onPress={close} />
-                <Action label="Supprimer" danger busy={busy} onPress={confirmDelete} />
-              </View>
-            </>
-          )}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Fermer le panneau"
-          style={styles.backdrop}
-          onPress={close}
-        />
-      </View>
-    </Modal>
+      {step === 'delete' && (
+        <>
+          <Text style={sheetStyles.body}>{question}</Text>
+          <SheetError message={error} />
+          <View style={sheetStyles.choices}>
+            <SheetAction label="Annuler" disabled={busy} onPress={close} />
+            <SheetAction label="Supprimer" danger busy={busy} onPress={confirmDelete} />
+          </View>
+        </>
+      )}
+    </BottomSheet>
   );
 }
-
-interface ActionProps {
-  label: string;
-  onPress: () => void;
-  danger?: boolean;
-  /** Waiting for the server: disabled, and said so to screen readers. */
-  busy?: boolean;
-  disabled?: boolean;
-}
-
-function Action({ label, onPress, danger = false, busy = false, disabled = false }: ActionProps) {
-  const off = busy || disabled;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ busy, disabled: off }}
-      disabled={off}
-      style={[styles.action, off && styles.off]}
-      onPress={onPress}
-    >
-      <Text style={[styles.actionText, danger && styles.danger]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-/** The failure of the last try, read out by screen readers as it appears. */
-function ErrorText({ message }: { message: string | null }) {
-  if (message === null) return null;
-  return (
-    <Text accessibilityLiveRegion="polite" style={styles.error}>
-      {message}
-    </Text>
-  );
-}
-
-const styles = StyleSheet.create({
-  veil: { flex: 1, backgroundColor: colors.backdrop },
-  veilTop: { flexDirection: 'column' },
-  veilBottom: { flexDirection: 'column-reverse' },
-  backdrop: { flex: 1 },
-  sheet: {
-    gap: spacing[2],
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[4],
-    paddingBottom: spacing[4],
-    backgroundColor: colors.surface,
-    borderColor: colors.borderStrong,
-  },
-  sheetTop: {
-    borderBottomWidth: 1,
-    borderBottomLeftRadius: radii.sheet,
-    borderBottomRightRadius: radii.sheet,
-  },
-  sheetBottom: {
-    borderTopWidth: 1,
-    borderTopLeftRadius: radii.sheet,
-    borderTopRightRadius: radii.sheet,
-  },
-  title: {
-    paddingBottom: spacing[2],
-    color: colors.textStrong,
-    fontFamily: fontFamily.bold,
-    fontSize: fontSize.body,
-  },
-  body: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.body },
-  input: {
-    minHeight: MIN_TOUCH,
-    paddingHorizontal: spacing[3],
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.control,
-    color: colors.text,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.body,
-  },
-  error: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
-  choices: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing[2] },
-  action: {
-    minHeight: MIN_TOUCH,
-    justifyContent: 'center',
-    paddingHorizontal: spacing[3],
-    borderRadius: radii.control,
-  },
-  off: { opacity: 0.4 },
-  actionText: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
-  danger: { color: colors.danger },
-});

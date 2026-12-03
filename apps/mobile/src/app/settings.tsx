@@ -1,11 +1,15 @@
+import { MAX_MEMORY_FACTS } from '@murphy/shared';
 import Constants from 'expo-constants';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
+import { factsOutOf } from '../format/memory';
+import { openMemory } from '../navigation/openMemory';
 import { defaultServerUrl } from '../settings/defaultServerUrl';
 import { useSettingsStore } from '../settings/store';
 import { validateSettings } from '../settings/validation';
@@ -25,6 +29,32 @@ function initialResult(error: string | string[] | undefined): Result {
 
 const SAVE_FAILED_MESSAGE = "Impossible d'enregistrer les réglages sur ce téléphone.";
 
+/**
+ * How many facts the memory card holds, read each time Réglages come on screen (back from the
+ * Mémoire screen included); `null` until read, and when it cannot be: the line then shows
+ * « Mémoire » alone. Without saved settings, nothing is sent.
+ */
+function useMemoryCount(): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      let current = true;
+      memoryApi.listFacts().then(
+        (facts) => {
+          if (current) setCount(facts.length);
+        },
+        () => {
+          // Réglages stay usable: the count is only left out.
+        },
+      );
+      return () => {
+        current = false;
+      };
+    }, []),
+  );
+  return count;
+}
+
 export default function SettingsScreen() {
   const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
@@ -37,6 +67,7 @@ export default function SettingsScreen() {
   const [testing, setTesting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const memoryCount = useMemoryCount();
   // Bumped on every edit: a test answer that arrives afterwards is stale and ignored.
   const attempt = useRef(0);
   // The saved code is never put back in a field: only "•••• enregistré" is shown, until "Modifier".
@@ -225,6 +256,21 @@ export default function SettingsScreen() {
       >
         <Text style={styles.linkButtonText}>Personnalité</Text>
       </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          memoryCount === null ? 'Mémoire' : `Mémoire, ${factsOutOf(memoryCount)}`
+        }
+        style={[styles.linkButton, styles.memoryRow]}
+        onPress={openMemory}
+      >
+        <Text style={styles.linkButtonText}>Mémoire</Text>
+        {memoryCount !== null && (
+          <Text style={styles.memoryCount}>
+            {`${String(memoryCount)} / ${String(MAX_MEMORY_FACTS)}`}
+          </Text>
+        )}
+      </Pressable>
 
       <Text style={styles.version}>Version {version}</Text>
     </ScrollView>
@@ -270,6 +316,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[3],
   },
   cancelButton: { alignSelf: 'flex-end' },
+  memoryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  memoryCount: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.caption,
+  },
   linkButtonText: {
     color: colors.accent,
     fontFamily: fontFamily.semiBold,

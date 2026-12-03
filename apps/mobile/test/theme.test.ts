@@ -62,6 +62,10 @@ describe('couleurs du thème (spec §3.2)', () => {
       primaryButton: '#FFFFFF',
       onPrimaryButton: '#000000',
       backdrop: '#000000B3',
+      warning: '#FCD34D',
+      warningBackground: '#2A2206',
+      dangerBackground: '#2A0F0F',
+      gaugeTrack: '#1A1A1A',
     });
   });
 
@@ -86,6 +90,17 @@ describe('couleurs du thème (spec §3.2)', () => {
   it('l’accent, le texte et le texte secondaire atteignent 4.5:1 sur le fond violet sombre', () => {
     for (const text of [colors.accent, colors.text, colors.textSecondary]) {
       expect(contrastRatio(text, colors.accentDim)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('les messages d’attention et de danger atteignent 4.5:1 sur leur fond sombre', () => {
+    expect(contrastRatio(colors.warning, colors.warningBackground)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(colors.danger, colors.dangerBackground)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('la jauge, violette, jaune ou rouge, se voit sur son rail (3:1)', () => {
+    for (const fill of [colors.accent, colors.warning, colors.danger]) {
+      expect(contrastRatio(fill, colors.gaugeTrack)).toBeGreaterThanOrEqual(3);
     }
   });
 

@@ -1,6 +1,7 @@
 import { useSettingsStore } from '../settings/store';
 import { createApiClient, type Settings } from './client';
 import { fetch } from './fetch';
+import { createMemoryClient } from './memory';
 import type { StreamDeps } from './stream';
 import { systemSleep, systemTimers } from './timers';
 
@@ -16,6 +17,9 @@ export function currentSettings(): Settings {
 
 /** The app's API client: the only one the screens use. */
 export const api = createApiClient({ getSettings: currentSettings, fetch });
+
+/** The app's client of the memory card (`/memory`): the Mémoire screen and the memory line use it. */
+export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetch });
 
 /** What the app's reply streams need (`sendMessage`, `retryLastReply`). */
 export const streamDeps: StreamDeps = {
