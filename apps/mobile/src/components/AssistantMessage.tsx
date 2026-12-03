@@ -1,6 +1,7 @@
 import type { Source } from '@murphy/shared';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
+  AccessibilityInfo,
   Pressable,
   StyleSheet,
   Text,
@@ -10,11 +11,13 @@ import {
 } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
-import type { ChatMessageStatus } from '../state/messages';
+import { currentStep, pickAccessory, workingStep } from '../format/activity';
+import type { ActivityStep, ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { CitedSources } from './CitedSources';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
+import { StepList, StepsButton } from './ToolSteps';
 
 export interface AssistantMessageProps {
   /** The text, its citations numbered as `sources` numbers them. */
@@ -40,6 +43,22 @@ export interface AssistantMessageProps {
   onCopy: (content: string) => void;
   /** Given for the reply the server can generate again: « Réessayer » shows under it. */
   onRetry?: (() => void) | undefined;
+  /** The tools Murphy used, in order: the status line while one works, then « N étapes ». */
+  activity?: readonly ActivityStep[] | undefined;
+  /** Whether « Ce que Murphy a fait » shows. Held by the list's cell, like `sourcesExpanded`. */
+  stepsExpanded?: boolean | undefined;
+  /** Called when « N étapes » is touched: shows or hides what Murphy did. */
+  onToggleSteps?: (() => void) | undefined;
+  /**
+   * The draw in [0, 1[ that picks the accessory of the mascot (`pickAccessory`). Held by the
+   * list's cell (`useRecyclingState`): one per message, drawn again when the cell is recycled.
+   */
+  draw?: number | undefined;
+  /**
+   * The message the cell shows. When it changes (a recycled cell), what the new message shows is
+   * not announced, as if the cell had just mounted.
+   */
+  messageKey?: string | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -57,16 +76,86 @@ function isWaiting(content: string, status: ChatMessageStatus): boolean {
   return status === 'retrying' || (status === 'streaming' && content === '');
 }
 
+/** Whether the reply is coming: a send or a retry. Only then can a tool be at work. */
+function isLive(status: ChatMessageStatus): boolean {
+  return status === 'streaming' || status === 'retrying';
+}
+
 /**
- * Murphy thinks until the first text of the reply, then is happy; a reply in error (the model
- * failed or timed out) makes him `oups`.
+ * Murphy works while a tool runs, thinks until the first text of the reply (and between two
+ * tools), then is happy; a reply in error (the model failed or timed out) makes him `oups`.
  */
-function moodOf(content: string, status: ChatMessageStatus): MurphyMood {
+function moodOf(content: string, status: ChatMessageStatus, working: boolean): MurphyMood {
   if (status === 'error') return 'oups';
+  if (working) return 'travaille';
   return isWaiting(content, status) ? 'reflechit' : 'content';
 }
 
 const NO_SOURCES: readonly Source[] = [];
+const NO_STEPS: readonly ActivityStep[] = [];
+
+/** Said politely, after what is being said: an announcement never cuts another one. */
+function announce(text: string): void {
+  AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
+}
+
+/**
+ * A name for a step that holds when the reply is read again: its tool call, or else its place and
+ * its label (a step read from the server has no call). A retry's own steps have calls of their own.
+ */
+function stepKey(step: ActivityStep, index: number): string {
+  return step.toolCallId ?? `${String(index)}:${step.label}`;
+}
+
+/** What a cell has said, or shown without saying it, of the steps of its message. */
+interface Announced {
+  messageKey: string | undefined;
+  /** The step whose start was said last, `null` once no step runs or the reply stopped. */
+  started: string | null;
+  /** The failed steps said, or already shown. */
+  failures: Set<string>;
+}
+
+/**
+ * While the reply is coming, says the start of each tool and each failure, once: the cell itself
+ * says the tool at work only when a screen reader reaches it. What the cell shows when it mounts,
+ * or when it is recycled for another message, is not said; nor what a reply read again shows.
+ */
+function useStepAnnouncements(
+  steps: readonly ActivityStep[],
+  live: boolean,
+  current: ReturnType<typeof currentStep>,
+  messageKey: string | undefined,
+): void {
+  const announced = useRef<Announced | null>(null);
+  const startedKey = current === undefined ? null : stepKey(current.step, current.number - 1);
+  const label = current?.step.label;
+  useEffect(() => {
+    const failed = steps.flatMap((step, index) =>
+      step.state === 'failed' ? [{ key: stepKey(step, index), label: step.label }] : [],
+    );
+    const memory = announced.current;
+    if (memory === null || memory.messageKey !== messageKey) {
+      announced.current = {
+        messageKey,
+        started: startedKey,
+        failures: new Set(failed.map(({ key }) => key)),
+      };
+      return;
+    }
+    if (live && startedKey !== null && label !== undefined && memory.started !== startedKey) {
+      announce(`Murphy ${label}`);
+    }
+    // Once the reply stops, the first tool of a retry is said, whatever its place.
+    memory.started = live ? startedKey : null;
+    for (const failure of failed) {
+      if (memory.failures.has(failure.key)) continue;
+      memory.failures.add(failure.key);
+      // A failure shown while the reply is not coming (read again) is only kept, not said.
+      if (live) announce(`Murphy ${failure.label}`);
+    }
+  }, [steps, live, startedKey, label, messageKey]);
+}
 
 function ignore(): void {
   // No list to show or hide: the pill and the numbers do nothing.
@@ -87,7 +176,9 @@ function actionSource(actionName: string): number | undefined {
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
  * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number.
  * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
- * shows the list and highlights its source.
+ * shows the list and highlights its source. While a tool works, the name reads « Murphy cherche
+ * « … » sur internet… · étape 2 » (mockup B of #103); once none runs and the text has come,
+ * « N étapes » next to the pill shows or hides what Murphy did.
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
@@ -99,7 +190,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   onShowSource = ignore,
   onCopy,
   onRetry,
+  activity = NO_STEPS,
+  stepsExpanded = false,
+  onToggleSteps = ignore,
+  draw = 0,
+  messageKey,
 }: AssistantMessageProps) {
+  const live = isLive(status);
+  // The step of the status line, and the step the mascot works for: the date and the time are
+  // too quick for the line, not for the mascot.
+  const current = live ? currentStep(activity) : undefined;
+  const working = live ? workingStep(activity) : undefined;
+  useStepAnnouncements(activity, live, current, messageKey);
   const copy = useCallback(() => {
     if (content !== '') onCopy(content);
   }, [content, onCopy]);
@@ -128,31 +230,60 @@ export const AssistantMessage = memo(function AssistantMessage({
     colorScheme: 'dark',
   });
   const note = noteOf(content, status);
-  const mood = moodOf(content, status);
+  const mood = moodOf(content, status, working !== undefined);
   const waiting = isWaiting(content, status);
+  const accessory =
+    working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
+  // While there is no new text to read: the tool at work, or the mood of Murphy (he thinks, or
+  // works for a tool too quick to name). Once the text has come, the cell reads what it holds: the
+  // header, tool at work included, then the text, which a label would hide.
+  const cellLabel = !waiting
+    ? undefined
+    : current !== undefined
+      ? `Murphy ${current.step.label}`
+      : MURPHY_LABELS[mood];
+  // « N étapes » once no tool runs any more and the text has come (or the reply ended).
+  const showSteps = activity.length > 0 && working === undefined && !waiting;
+  // The same element while nothing in it changes: the row of the sources (`memo`) is not drawn
+  // again at each piece of text.
+  const stepsButton = useMemo(
+    () =>
+      showSteps ? (
+        <StepsButton steps={activity} expanded={stepsExpanded} onToggle={onToggleSteps} />
+      ) : undefined,
+    [showSteps, activity, stepsExpanded, onToggleSteps],
+  );
 
   return (
     <>
       <Pressable
         // Android never drops the accessibility description of an already mounted view: when the
-        // wait ends, the cell is unmounted and remounted without its label.
-        key={waiting ? 'attente' : 'reponse'}
+        // wait or the tool ends, the cell is unmounted and remounted without its label.
+        key={cellLabel === undefined ? 'reponse' : 'attente'}
         testID="assistant-message"
         style={styles.message}
-        // « Murphy » is already said: the mood is said only while Murphy thinks, when there is no
-        // text yet to read.
-        {...(mood === 'reflechit' && { accessibilityLabel: MURPHY_LABELS.reflechit })}
+        {...(cellLabel !== undefined && { accessibilityLabel: cellLabel })}
         accessibilityHint="Appui long pour copier le message"
         accessibilityActions={sourceActions}
         onAccessibilityAction={onAccessibilityAction}
         onLongPress={copy}
       >
         <View style={styles.header}>
-          <Murphy mood={mood} size={AVATAR_SIZE} accessible={false} />
-          <Text style={styles.name}>Murphy</Text>
+          <Murphy mood={mood} accessory={accessory} size={AVATAR_SIZE} accessible={false} />
+          <Text style={styles.name} numberOfLines={2}>
+            Murphy
+            {current !== undefined && (
+              <>
+                <Text style={styles.status}>{` ${current.step.label}…`}</Text>
+                {current.number > 1 && (
+                  <Text style={styles.count}>{` · étape ${String(current.number)}`}</Text>
+                )}
+              </>
+            )}
+          </Text>
         </View>
         {content !== '' && elements}
-        {waiting && (
+        {waiting && current === undefined && (
           // The cell already says that Murphy thinks: the dots are for the eye only.
           <Text
             accessibilityElementsHidden
@@ -170,7 +301,9 @@ export const AssistantMessage = memo(function AssistantMessage({
         expanded={sourcesExpanded}
         highlighted={highlightedSource}
         onToggle={onToggleSources}
+        beside={stepsButton}
       />
+      {showSteps && stepsExpanded && <StepList steps={activity} />}
       {onRetry !== undefined && (
         // Outside the cell: a screen reader reaches it on its own.
         <Pressable
@@ -189,7 +322,16 @@ export const AssistantMessage = memo(function AssistantMessage({
 const styles = StyleSheet.create({
   message: { paddingHorizontal: spacing[4], paddingVertical: spacing[2] },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] },
-  name: { color: colors.textStrong, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  name: {
+    flexShrink: 1,
+    color: colors.textStrong,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
+  /** The tool at work, after « Murphy » (mockup B). */
+  status: { color: colors.textSecondary, fontFamily: fontFamily.medium },
+  /** « · étape 2 »: quieter still. */
+  count: { color: colors.textSecondary, fontFamily: fontFamily.regular },
   secondary: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,

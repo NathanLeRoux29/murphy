@@ -40,6 +40,10 @@ export const mascotColors = Object.freeze({
   cheek: '#F9A8D4',
   /** Le « z » du dodo, posé sur le fond de l'écran. */
   sleep: colors.textSecondary,
+  /** Les accessoires de « travaille » (loupe, livre…) : leur trait clair, posé sur le fond. */
+  tool: colors.text,
+  /** L'intérieur sombre d'un accessoire (verre, page), qui se détache sur la bulle. */
+  toolFill: colors.background,
 } as const);
 
 /**

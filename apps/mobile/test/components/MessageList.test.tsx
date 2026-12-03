@@ -1,9 +1,10 @@
 import type { FlashListProps } from '@shopify/flash-list';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { Ref } from 'react';
+import { AccessibilityInfo } from 'react-native';
 
 import { MessageList } from '../../src/components/MessageList';
-import { useMessageStore, type ChatMessage } from '../../src/state/messages';
+import { useMessageStore, type ActivityStep, type ChatMessage } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
 
@@ -149,6 +150,114 @@ describe('sources sous une réponse', () => {
     expect(screen.queryByText('Recette fictive des crêpes')).toBeNull();
     // La cellule est recyclée, pas recréée.
     expect(screen.getByTestId('assistant-message')).toBe(cell);
+  });
+
+  describe('étapes de Murphy', () => {
+    const activity = [{ label: 'a cherché « crêpes » sur internet', state: 'done' }] as const;
+
+    it('le bouton d’une réponse avec outils déplie « Ce que Murphy a fait »', async () => {
+      showMessages(chat('u1', 'user', 'Question'), {
+        ...chat('a1', 'assistant', 'Voici.'),
+        activity,
+      });
+      await render(<MessageList onCopy={jest.fn()} />);
+
+      await fireEvent.press(await screen.findByRole('button', { name: '1 étape de Murphy' }));
+
+      expect(screen.getByText('A cherché « crêpes » sur internet')).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: '1 étape de Murphy' }).props).toMatchObject({
+        accessibilityState: { expanded: true },
+      });
+    });
+
+    it('une liste dépliée ne passe pas à un autre message qui reprend la même cellule, recyclée', async () => {
+      showMessages(chat('u1', 'user', 'Question'), {
+        ...chat('a1', 'assistant', 'Voici.'),
+        activity,
+      });
+      await render(<MessageList onCopy={jest.fn()} />);
+      await fireEvent.press(await screen.findByTestId('steps-button'));
+      expect(screen.getByText('Ce que Murphy a fait')).toBeOnTheScreen();
+      const cell = screen.getByTestId('assistant-message');
+
+      await act(() => {
+        showMessages(chat('u1', 'user', 'Question'), {
+          ...chat('a9', 'assistant', 'Autre.'),
+          activity,
+        });
+      });
+
+      expect(await screen.findByText('Autre.')).toBeOnTheScreen();
+      expect(screen.getByTestId('steps-button')).toBeOnTheScreen();
+      expect(screen.queryByText('Ce que Murphy a fait')).toBeNull();
+      expect(screen.getByTestId('assistant-message')).toBe(cell);
+    });
+
+    describe('cellule recyclée pendant une réponse', () => {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+      const random = jest.spyOn(Math, 'random');
+
+      beforeEach(() => {
+        announce.mockReset();
+        announce.mockImplementation(() => undefined);
+        random.mockReturnValue(0);
+      });
+
+      afterAll(() => {
+        announce.mockRestore();
+        random.mockRestore();
+      });
+
+      function accessory(): unknown {
+        return screen.getByTestId(/^murphy-accessory-/, { includeHiddenElements: true }).props[
+          'testID'
+        ];
+      }
+
+      async function recycle(activity: ActivityStep[]) {
+        await act(() => {
+          showMessages(chat('u1', 'user', 'Question'), {
+            ...chat('a9', 'assistant', '', 'streaming'),
+            activity,
+          });
+        });
+      }
+
+      it('ne dit pas ce que montre déjà l’autre message', async () => {
+        showMessages(chat('u1', 'user', 'Question'), {
+          ...chat('a1', 'assistant', '', 'streaming'),
+          activity: [{ label: 'cherche « crêpes »', state: 'running', toolCallId: 'appel-1' }],
+        });
+        await render(<MessageList onCopy={jest.fn()} />);
+        const cell = await screen.findByTestId('assistant-message');
+        announce.mockClear();
+
+        await recycle([
+          { label: 'n’a pas pu lire la page', state: 'failed', toolCallId: 'appel-2' },
+          { label: 'cherche « galettes »', state: 'running', toolCallId: 'appel-3' },
+        ]);
+
+        expect(await screen.findByText(/galettes/)).toBeOnTheScreen();
+        expect(screen.getByTestId('assistant-message')).toBe(cell);
+        expect(announce).not.toHaveBeenCalled();
+      });
+
+      it('tire un nouvel accessoire pour l’autre message', async () => {
+        const searching: ActivityStep = { label: 'cherche', state: 'running', tool: 'web_search' };
+        showMessages(chat('u1', 'user', 'Question'), {
+          ...chat('a1', 'assistant', '', 'streaming'),
+          activity: [searching],
+        });
+        await render(<MessageList onCopy={jest.fn()} />);
+        await screen.findByTestId('assistant-message');
+        const first = accessory();
+        random.mockReturnValue(0.6);
+
+        await recycle([searching]);
+
+        expect(accessory()).not.toBe(first);
+      });
+    });
   });
 
   describe('numéros dans le texte', () => {

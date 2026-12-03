@@ -1,7 +1,7 @@
 import {
   createMessageRequestSchema,
   renumberCitations,
-  type Message,
+  type ActivityEntry,
   type MessageRole,
   type MessageStatus,
   type Source,
@@ -10,7 +10,7 @@ import {
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 import { api, streamDeps } from '../api';
-import type { ApiClient, Timers } from '../api/client';
+import { MAX_ACTIVITY_STEPS, type ApiClient, type ServerMessage, type Timers } from '../api/client';
 import { failureMessage, failureOf, type ApiFailure } from '../api/errors';
 import {
   retryLastReply,
@@ -29,6 +29,13 @@ import { useConversationStore } from './conversations';
  */
 export type ChatMessageStatus = MessageStatus | 'streaming' | 'retrying' | 'unsent';
 
+/**
+ * A tool Murphy used during a reply: a tool bubble of the server (its label is ready to show after
+ * « Murphy »; without `tool`, saved before the server kept it, it shows as an unknown tool), and
+ * the tool call, given by the stream only.
+ */
+export type ActivityStep = ActivityEntry & { toolCallId?: string };
+
 export interface ChatMessage {
   /** Stable list key: the server id for loaded messages, a local key for the ones sent here. */
   key: string;
@@ -46,6 +53,8 @@ export interface ChatMessage {
    * server, or renumbered here while the reply streams. Absent when it cites none.
    */
   sources?: readonly Source[];
+  /** The tools Murphy used during the reply, in order. Absent when it used none. */
+  activity?: readonly ActivityStep[];
 }
 
 interface MessagesState {
@@ -175,17 +184,28 @@ function sameSources(a: readonly Source[], b: readonly Source[]): boolean {
   );
 }
 
-function fromServer(message: Message): ChatMessage {
-  return withSources(
-    {
-      key: message.id,
-      id: message.id,
-      role: message.role,
-      content: message.content,
-      status: message.status,
-    },
-    message.content,
-    message.sources ?? [],
+/** The message with these tool steps: `activity` is left out when there are none. */
+function withActivity(message: ChatMessage, steps: readonly ActivityStep[]): ChatMessage {
+  if (steps.length > 0) return { ...message, activity: steps };
+  const next = { ...message };
+  delete next.activity;
+  return next;
+}
+
+function fromServer(message: ServerMessage): ChatMessage {
+  return withActivity(
+    withSources(
+      {
+        key: message.id,
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        status: message.status,
+      },
+      message.content,
+      message.sources ?? [],
+    ),
+    message.activity ?? [],
   );
 }
 
@@ -197,7 +217,7 @@ interface PendingCheck {
 }
 
 /** Whether the server saved it: its last message of the user is this text, and a new one. */
-function isSaved(messages: Message[], check: PendingCheck): boolean {
+function isSaved(messages: ServerMessage[], check: PendingCheck): boolean {
   const lastUser = messages.findLast((message) => message.role === 'user');
   return lastUser?.content === check.text && !check.knownIds.has(lastUser.id);
 }
@@ -225,7 +245,8 @@ export function retryableReply({
 
 /** The answer of a read still current: the messages, or a failure and the conversation read. */
 type ReadResult =
-  { ok: true; messages: Message[] } | { ok: false; failure: ApiFailure; conversationId: string };
+  | { ok: true; messages: ServerMessage[] }
+  | { ok: false; failure: ApiFailure; conversationId: string };
 
 /** The bubble a reply stream writes to. */
 interface ReplyTarget {
@@ -309,7 +330,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     /** Shows the messages the server holds; the unsent ones stay after them, in their order. */
-    function showMessages(messages: Message[], extra: Partial<MessagesState> = {}): void {
+    function showMessages(messages: ServerMessage[], extra: Partial<MessagesState> = {}): void {
       // A fresh list settles the messages awaiting their check: the server shows its own copy,
       // or they are unsent.
       for (const [key, check] of checking) {
@@ -400,6 +421,13 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       let received = '';
       /** Every source of the reply so far, numbered as the model cites them (`sources` event). */
       let sources: readonly Source[] = [];
+      /**
+       * The tool steps of this reply. `null` for a retry until its first step or its first visible
+       * text: the steps of the old reply stay until then, like its text.
+       */
+      let steps: readonly ActivityStep[] | null = previousStatus === null ? [] : null;
+      /** A retry: the steps of the old reply, which come back with its text if it ends before. */
+      const previousSteps = get().messages[replyKey]?.activity ?? [];
       let flushTimer: unknown = null;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
@@ -424,8 +452,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         if (reply === undefined) return;
         const cited =
           sources.length > 0 ? renumberCitations(received, sources) : { text: received, sources };
-        // A retry: its first visible text replaces the old one, and the reply is streaming.
+        // A retry: its first visible text replaces the old one, its steps too, and the reply is
+        // streaming.
         const retrying = reply.status === 'retrying';
+        if (retrying) steps ??= [];
         const shownSources = reply.sources ?? [];
         const unchangedSources = sameSources(shownSources, cited.sources);
         if (!retrying && unchangedSources && reply.content === cited.text) return;
@@ -438,9 +468,27 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         set({
           messages: {
             ...get().messages,
-            [replyKey]: retrying ? { ...next, status: 'streaming' } : next,
+            [replyKey]: retrying
+              ? { ...withActivity(next, steps ?? []), status: 'streaming' }
+              : next,
           },
         });
+      }
+
+      /** Shows the steps of this reply: called once it owns them (`steps` is not `null`). */
+      function showSteps(next: readonly ActivityStep[]): void {
+        steps = next;
+        const reply = get().messages[replyKey];
+        if (reply === undefined) return;
+        set({ messages: { ...get().messages, [replyKey]: withActivity(reply, next) } });
+      }
+
+      /** At the end of the stream, a step without its result was cut short. */
+      function cancelRunning(): void {
+        if (steps?.some((step) => step.state === 'running') !== true) return;
+        showSteps(
+          steps.map((step) => (step.state === 'running' ? { ...step, state: 'cancelled' } : step)),
+        );
       }
 
       /** The reply is over for the user: the send button comes back. */
@@ -468,8 +516,27 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           sources = list;
           scheduleFlush();
         },
+        onToolStart({ toolCallId, tool, label }) {
+          const known = steps ?? [];
+          if (known.length >= MAX_ACTIVITY_STEPS) return;
+          if (known.some((step) => step.toolCallId === toolCallId)) return;
+          showSteps([
+            ...known,
+            { toolCallId, ...(tool !== undefined && { tool }), label, state: 'running' },
+          ]);
+        },
+        onToolResult({ toolCallId, label, state = 'done' }) {
+          const index =
+            steps?.findIndex(
+              (step) => step.toolCallId === toolCallId && step.state === 'running',
+            ) ?? -1;
+          const step = steps?.[index];
+          if (steps === null || step === undefined) return;
+          showSteps(steps.with(index, { ...step, label, state }));
+        },
         onDone() {
           flush();
+          cancelRunning();
           patch(replyKey, { status: 'complete' });
           release();
           if (staleRead) {
@@ -494,11 +561,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             return;
           }
           flush();
+          cancelRunning();
           release();
           if (reason === 'done' || failed) return;
           if (previousStatus !== null && !visible()) {
-            // A retry with no visible text yet: the server kept the reply as it was.
-            patch(replyKey, { status: previousStatus });
+            // A retry with no visible text yet: the server kept the reply as it was, its steps
+            // included, even after a tool of the retry started.
+            const reply = get().messages[replyKey];
+            if (reply !== undefined) {
+              set({
+                messages: {
+                  ...get().messages,
+                  [replyKey]: { ...withActivity(reply, previousSteps), status: previousStatus },
+                },
+              });
+            }
           } else if (reason === 'stopped' && !started) {
             remove(replyKey);
           } else {
@@ -648,7 +725,22 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const last = key === null ? undefined : messages[key];
         if (conversationId === null || !canSend() || last === undefined) return false;
         const previousStatus = last.status;
-        patch(last.key, { status: 'retrying' });
+        // A step of the old reply still running (read while it was coming) ran for nothing: it
+        // must not show as the tool at work of the retry.
+        set({
+          messages: {
+            ...messages,
+            [last.key]: {
+              ...withActivity(
+                last,
+                (last.activity ?? []).map((step) =>
+                  step.state === 'running' ? { ...step, state: 'cancelled' } : step,
+                ),
+              ),
+              status: 'retrying',
+            },
+          },
+        });
         follow(
           {
             conversationId,

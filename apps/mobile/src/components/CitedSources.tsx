@@ -1,10 +1,11 @@
 import type { Source } from '@murphy/shared';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
+import { Chevron } from './Chevron';
 import { useReducedMotion } from './useReducedMotion';
 
 export interface CitedSourcesProps {
@@ -19,6 +20,8 @@ export interface CitedSourcesProps {
    * background fades in and out, at once when the system asks for fewer animations.
    */
   highlighted?: number | undefined;
+  /** Shown next to the pill, on its line (the button of the steps), even without sources. */
+  beside?: ReactNode;
 }
 
 // Sizes of mockup C (step 3), validated by the owner.
@@ -142,67 +145,77 @@ function SourceList({
   );
 }
 
+/** The pill: the initials of the first sites and « N sources ». */
+function SourcesPill({
+  sources,
+  expanded,
+  onToggle,
+}: Pick<CitedSourcesProps, 'sources' | 'expanded' | 'onToggle'>) {
+  const label = countLabel(sources.length);
+  return (
+    <Pressable
+      testID="sources-pill"
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={expanded ? 'Masque la liste des sources' : 'Affiche la liste des sources'}
+      accessibilityState={{ expanded }}
+      style={styles.pill}
+      onPress={onToggle}
+    >
+      {/* The pill already says how many: the initials and the chevron are for the eye only. */}
+      <View
+        style={styles.initials}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        {sources.slice(0, INITIALS_SHOWN).map((item, index) => (
+          <View
+            key={item.number}
+            testID="source-initial-circle"
+            style={[
+              styles.pillInitial,
+              index > 0 && styles.overlap,
+              { backgroundColor: discColor(item.number) },
+            ]}
+          >
+            <Text testID="source-initial" style={[styles.initialText, styles.pillInitialText]}>
+              {siteInitial(item.site)}
+            </Text>
+          </View>
+        ))}
+      </View>
+      <Text style={styles.pillText}>{label}</Text>
+      <Chevron testID="sources-chevron" expanded={expanded} />
+    </Pressable>
+  );
+}
+
 /**
  * Under a reply of Murphy that cites sources: a pill with the initials of the first sites and
- * « N sources », which shows or hides the list (number, initial, site, title). Nothing without
- * sources. The server writes a site whose name mixes scripts in punycode: it is shown as it comes.
+ * « N sources », which shows or hides the list (number, initial, site, title), and `beside` next
+ * to it. Nothing without sources but `beside`. The server writes a site whose name mixes scripts
+ * in punycode: it is shown as it comes.
  */
 export const CitedSources = memo(function CitedSources({
   sources,
   expanded,
   onToggle,
   highlighted,
+  beside,
 }: CitedSourcesProps) {
   // Read while the list is folded: the first highlight after a number unfolds it knows already.
   const reduceMotion = useReducedMotion();
-  if (sources.length === 0) return null;
-  const label = countLabel(sources.length);
+  if (sources.length === 0 && beside === undefined) return null;
   return (
     <View style={styles.container}>
-      <Pressable
-        testID="sources-pill"
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityHint={
-          expanded ? 'Masque la liste des sources' : 'Affiche la liste des sources'
-        }
-        accessibilityState={{ expanded }}
-        style={styles.pill}
-        onPress={onToggle}
-      >
-        {/* The pill already says how many: the initials and the chevron are for the eye only. */}
-        <View
-          style={styles.initials}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-        >
-          {sources.slice(0, INITIALS_SHOWN).map((item, index) => (
-            <View
-              key={item.number}
-              testID="source-initial-circle"
-              style={[
-                styles.pillInitial,
-                index > 0 && styles.overlap,
-                { backgroundColor: discColor(item.number) },
-              ]}
-            >
-              <Text testID="source-initial" style={[styles.initialText, styles.pillInitialText]}>
-                {siteInitial(item.site)}
-              </Text>
-            </View>
-          ))}
-        </View>
-        <Text style={styles.pillText}>{label}</Text>
-        <Text
-          testID="sources-chevron"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[styles.chevron, expanded && styles.chevronExpanded]}
-        >
-          {'\u2304'}
-        </Text>
-      </Pressable>
-      {expanded && (
+      {/* On a line, even alone: `beside` keeps its own width. */}
+      <View testID="sources-row" style={styles.pillRow}>
+        {sources.length > 0 && (
+          <SourcesPill sources={sources} expanded={expanded} onToggle={onToggle} />
+        )}
+        {beside}
+      </View>
+      {expanded && sources.length > 0 && (
         <SourceList sources={sources} highlighted={highlighted} reduceMotion={reduceMotion} />
       )}
     </View>
@@ -211,6 +224,7 @@ export const CitedSources = memo(function CitedSources({
 
 const styles = StyleSheet.create({
   container: { paddingHorizontal: spacing[4], paddingBottom: spacing[2] },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing[2] },
   pill: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
@@ -238,8 +252,6 @@ const styles = StyleSheet.create({
   initialText: { color: sourceColors.letter, fontFamily: fontFamily.extraBold },
   pillInitialText: { fontSize: PILL_INITIAL_TEXT },
   pillText: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
-  chevron: { color: colors.textSecondary, fontSize: fontSize.caption },
-  chevronExpanded: { transform: [{ rotate: '180deg' }] },
   list: {
     marginTop: spacing[2],
     paddingTop: spacing[2],

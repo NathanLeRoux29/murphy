@@ -7,6 +7,7 @@ import {
   Animated,
   Linking,
   StyleSheet,
+  Text,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
@@ -96,6 +97,47 @@ describe('pastille des sources', () => {
 
     expect(screen.queryByTestId('sources-pill')).toBeNull();
     expect(screen.toJSON()).toBeNull();
+  });
+
+  it('pose à côté de la pastille, sur sa ligne, ce qu’on lui donne (le bouton des étapes)', async () => {
+    await render(
+      <CitedSources
+        sources={[recettes]}
+        expanded
+        onToggle={jest.fn()}
+        beside={<Text testID="beside">3 étapes</Text>}
+      />,
+    );
+
+    const row = screen.getByTestId('sources-row');
+    expect(within(row).getByTestId('sources-pill')).toBeOnTheScreen();
+    expect(within(row).getByTestId('beside')).toBeOnTheScreen();
+    expect(StyleSheet.flatten(row.props['style'] as ViewStyle)).toMatchObject({
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    });
+    // La liste des sources passe sous la ligne, pas entre la pastille et son voisin.
+    expect(within(row).queryByTestId('sources-list')).toBeNull();
+    expect(screen.getByTestId('sources-list')).toBeOnTheScreen();
+  });
+
+  it('sans source, montre seulement ce qu’on lui donne, sur la même ligne, sans l’étirer', async () => {
+    await render(
+      <CitedSources
+        sources={[]}
+        expanded={false}
+        onToggle={jest.fn()}
+        beside={<Text testID="beside">1 étape</Text>}
+      />,
+    );
+
+    expect(screen.queryByTestId('sources-pill')).toBeNull();
+    // Dans la ligne de la pastille : le bouton garde sa largeur au lieu de prendre toute la ligne.
+    const row = screen.getByTestId('sources-row');
+    expect(within(row).getByTestId('beside')).toBeOnTheScreen();
+    expect(StyleSheet.flatten(row.props['style'] as ViewStyle)).toMatchObject({
+      flexDirection: 'row',
+    });
   });
 
   it('est repliée au départ, et se déplie au toucher', async () => {

@@ -1,0 +1,120 @@
+import type { ActivityStep } from '../state/messages';
+
+/** What a tool does, for the accessory of the mascot. */
+export type ToolKind = 'search' | 'page' | 'weather' | 'time' | 'other';
+
+/** What the mascot holds while it works (`travaille`): it depends on the tool, and varies. */
+export type MurphyAccessory =
+  | 'magnifier'
+  | 'binoculars'
+  | 'book'
+  | 'newspaper'
+  | 'glasses'
+  | 'umbrella'
+  | 'cloud'
+  | 'sunglasses'
+  | 'watch'
+  | 'hourglass'
+  | 'wrench'
+  | 'gear';
+
+/** The tools of the server (`apps/server/src/tools/`), by name. */
+const KINDS: ReadonlyMap<string, ToolKind> = new Map([
+  ['web_search', 'search'],
+  ['read_page', 'page'],
+  ['weather', 'weather'],
+  ['datetime', 'time'],
+]);
+
+/** The kind of the tool of a step: `other` for a tool this app does not know, or no name. */
+export function toolKindOf(step: Pick<ActivityStep, 'tool'>): ToolKind {
+  return (step.tool === undefined ? undefined : KINDS.get(step.tool)) ?? 'other';
+}
+
+/**
+ * A tool too quick to show in the status line (the date and the time, owner's decision): it
+ * still counts in « N étapes ».
+ */
+export function isQuietStep(step: Pick<ActivityStep, 'tool'>): boolean {
+  return toolKindOf(step) === 'time';
+}
+
+/**
+ * The step the status line shows: the oldest one running, quiet ones aside, and its number among
+ * all the steps (from 1). `undefined` when none runs.
+ */
+export function currentStep(
+  steps: readonly ActivityStep[],
+): { step: ActivityStep; number: number } | undefined {
+  const index = steps.findIndex((step) => step.state === 'running' && !isQuietStep(step));
+  const step = steps[index];
+  return step === undefined ? undefined : { step, number: index + 1 };
+}
+
+/**
+ * The step the mascot works for: the oldest one running, quiet ones included (it holds a watch
+ * for the time, which the status line leaves out). `rank` counts the steps of its kind so far,
+ * itself included: two searches of a reply get two different accessories (`pickAccessory`).
+ */
+export function workingStep(
+  steps: readonly ActivityStep[],
+): { step: ActivityStep; kind: ToolKind; rank: number } | undefined {
+  const index = steps.findIndex((step) => step.state === 'running');
+  const step = steps[index];
+  if (step === undefined) return undefined;
+  const kind = toolKindOf(step);
+  const rank = steps.slice(0, index + 1).filter((other) => toolKindOf(other) === kind).length;
+  return { step, kind, rank };
+}
+
+/** The label with a capital, for the list where it does not follow « Murphy ». */
+export function capitalize(label: string): string {
+  const [first = ''] = label;
+  return first.toLocaleUpperCase('fr-FR') + label.slice(first.length);
+}
+
+function plural(count: number, word: string): string {
+  return `${String(count)} ${word}${count > 1 ? 's' : ''}`;
+}
+
+function failures(steps: readonly ActivityStep[]): number {
+  return steps.filter((step) => step.state === 'failed').length;
+}
+
+/** « 3 étapes », « 1 étape · 1 échec »: what the button under a reply says. */
+export function stepsSummary(steps: readonly ActivityStep[]): string {
+  const failed = failures(steps);
+  const summary = plural(steps.length, 'étape');
+  return failed > 0 ? `${summary} · ${plural(failed, 'échec')}` : summary;
+}
+
+/** « 3 étapes de Murphy, dont 1 en échec »: what a screen reader says of that button. */
+export function stepsAccessibilityLabel(steps: readonly ActivityStep[]): string {
+  const failed = failures(steps);
+  const label = `${plural(steps.length, 'étape')} de Murphy`;
+  return failed > 0 ? `${label}, dont ${String(failed)} en échec` : label;
+}
+
+/**
+ * What the mascot holds while a tool works, by kind (owner's decision: not always the same one).
+ */
+export const ACCESSORIES: Readonly<Record<ToolKind, readonly MurphyAccessory[]>> = Object.freeze({
+  search: Object.freeze(['magnifier', 'binoculars'] as const),
+  page: Object.freeze(['book', 'newspaper', 'glasses'] as const),
+  weather: Object.freeze(['umbrella', 'cloud', 'sunglasses'] as const),
+  time: Object.freeze(['watch', 'hourglass'] as const),
+  other: Object.freeze(['wrench', 'gear'] as const),
+});
+
+/**
+ * The accessory of the step of rank `number` among the steps of its kind in a reply
+ * (`workingStep`), for a draw in [0, 1[ made once per reply: two steps of the same kind get two
+ * different accessories, in turn.
+ */
+export function pickAccessory(kind: ToolKind, draw: number, number: number): MurphyAccessory {
+  const options = ACCESSORIES[kind];
+  // A draw out of [0, 1[ (a bad random source) still lands in the list.
+  const clamped = Number.isFinite(draw) ? Math.min(Math.max(draw, 0), 1 - Number.EPSILON) : 0;
+  const index = (Math.floor(clamped * options.length) + Math.max(number, 0)) % options.length;
+  return options[index] ?? 'gear';
+}

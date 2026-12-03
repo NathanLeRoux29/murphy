@@ -1,4 +1,9 @@
-import { createApiClient, type ApiClient, type Settings } from '../../src/api/client';
+import {
+  createApiClient,
+  MAX_ACTIVITY_STEPS,
+  type ApiClient,
+  type Settings,
+} from '../../src/api/client';
 import { ApiError, type ApiFailure } from '../../src/api/errors';
 import { manualTimers, type ManualTimers } from '../timers';
 
@@ -387,6 +392,100 @@ describe('réponses du serveur', () => {
 
     await expect(client.listMessages(ID)).resolves.toEqual([withActivity, message]);
   });
+
+  it('garde le nom de l’outil d’une bulle', async () => {
+    const withTool = {
+      ...message,
+      activity: [{ tool: 'datetime', label: 'a regardé l’heure', state: 'done' }],
+    };
+    const { client } = setup(() => json({ messages: [withTool] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withTool]);
+  });
+
+  it.each([
+    ['vide', ''],
+    ['avec une espace', 'web search'],
+    ['qui n’est pas un texte', 7],
+  ])(
+    'ignore un nom d’outil illisible (%s) et garde la bulle, sans rejeter la liste',
+    async (_case, tool) => {
+      const { client } = setup(() =>
+        json({ messages: [{ ...message, activity: [{ tool, label: 'a fait', state: 'done' }] }] }),
+      );
+
+      const [read] = await client.listMessages(ID);
+
+      expect(read?.activity).toEqual([{ label: 'a fait', state: 'done' }]);
+      expect(read?.activity?.[0]).not.toHaveProperty('tool');
+    },
+  );
+
+  it('ignore une liste de plus de MAX_ACTIVITY_STEPS bulles, comme une liste illisible', async () => {
+    const step = { tool: 'web_search', label: 'a cherché', state: 'done' };
+    const atLimit = {
+      ...message,
+      activity: Array.from({ length: MAX_ACTIVITY_STEPS }, () => step),
+    };
+    const over = { ...atLimit, activity: [...atLimit.activity, step] };
+    const { client } = setup(() => json({ messages: [atLimit, over] }));
+
+    const [kept, dropped] = await client.listMessages(ID);
+
+    expect(MAX_ACTIVITY_STEPS).toBe(50);
+    expect(kept?.activity).toHaveLength(MAX_ACTIVITY_STEPS);
+    expect(dropped?.activity).toBeUndefined();
+    expect(dropped?.content).toBe(message.content);
+  });
+
+  it('lit une bulle d’outil en échec', async () => {
+    const withFailure = {
+      ...message,
+      activity: [{ label: 'n’a pas pu regarder la météo', state: 'failed' }],
+    };
+    const { client } = setup(() => json({ messages: [withFailure] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withFailure]);
+  });
+
+  it.each([
+    ['inconnu', 'en-pause'],
+    ['absent', undefined],
+    ['qui n’est pas un texte', 3],
+  ])(
+    'lit un état de bulle %s comme terminé, sans rejeter la liste (serveur plus récent)',
+    async (_case, state) => {
+      const { client } = setup(() =>
+        json({
+          messages: [
+            { ...message, activity: [{ label: 'fait une chose nouvelle', state }] },
+            message,
+          ],
+        }),
+      );
+
+      await expect(client.listMessages(ID)).resolves.toEqual([
+        { ...message, activity: [{ label: 'fait une chose nouvelle', state: 'done' }] },
+        message,
+      ]);
+    },
+  );
+
+  it.each([
+    ['une liste illisible', 'pas une liste'],
+    ['un libellé vide', [{ label: ' ', state: 'done' }]],
+    ['une bulle sans libellé', [{ state: 'done' }]],
+  ])(
+    'lit le message sans ses bulles quand elles sont illisibles (%s), sans rejeter la liste',
+    async (_case, activity) => {
+      const { client } = setup(() => json({ messages: [{ ...message, activity }, message] }));
+
+      const messages = await client.listMessages(ID);
+
+      expect(messages).toEqual([message, message]);
+      expect(messages[0]?.activity).toBeUndefined();
+    },
+  );
 
   it('lit un message avec les sources qu’il cite', async () => {
     const withSources = {

@@ -1,14 +1,17 @@
 import {
+  activityStateSchema,
   conversationListResponseSchema,
   conversationSchema,
+  displayTextSchema,
   healthResponseSchema,
-  messageListResponseSchema,
+  messageSchema,
   personalityResponseSchema,
+  toolNameSchema,
   type Conversation,
   type HealthResponse,
-  type Message,
   type PersonalityResponse,
 } from '@murphy/shared';
+import { z } from 'zod';
 
 import { ApiError, failureFromResponse, parseJsonBody } from './errors';
 import { systemTimers } from './timers';
@@ -23,13 +26,51 @@ export interface Timers {
   clearTimeout(handle: unknown): void;
 }
 
+/**
+ * A tool step of a message, read more loosely than the shared schema (`activityEntrySchema`): a
+ * server newer than the app may send a state it does not know, read as `done`, and a tool name
+ * the app cannot read is left out, the step kept.
+ */
+const activityStepSchema = z
+  .object({
+    tool: z.unknown().optional(),
+    label: displayTextSchema,
+    state: activityStateSchema.catch('done'),
+  })
+  .transform(({ tool, label, state }) => {
+    const name = toolNameSchema.safeParse(tool);
+    return name.success ? { tool: name.data, label, state } : { label, state };
+  });
+
+/**
+ * The most tool steps the app keeps for one reply, read or streamed: far more than a reply needs,
+ * so that a faulty server cannot make a cell grow without end.
+ */
+export const MAX_ACTIVITY_STEPS = 50;
+
+/**
+ * The tool steps of a message: a list it cannot read, or a longer one than `MAX_ACTIVITY_STEPS`, is
+ * dropped with its message kept. Either way the conversation stays readable.
+ */
+const activitySchema = z
+  .array(activityStepSchema)
+  .max(MAX_ACTIVITY_STEPS)
+  .optional()
+  .catch(undefined);
+
+const serverMessageSchema = messageSchema.extend({ activity: activitySchema });
+const serverMessageListSchema = z.object({ messages: z.array(serverMessageSchema) });
+
+/** A message as the app reads it from the server. */
+export type ServerMessage = z.infer<typeof serverMessageSchema>;
+
 export interface ApiClient {
   health(): Promise<HealthResponse>;
   listConversations(): Promise<Conversation[]>;
   createConversation(): Promise<Conversation>;
   renameConversation(id: string, title: string): Promise<Conversation>;
   deleteConversation(id: string): Promise<void>;
-  listMessages(id: string): Promise<Message[]>;
+  listMessages(id: string): Promise<ServerMessage[]>;
   getPersonality(): Promise<PersonalityResponse>;
   putPersonality(text: string): Promise<PersonalityResponse>;
 }
@@ -198,7 +239,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         status: 200,
         conversationRoute: true,
       });
-      return validate(messageListResponseSchema, data).messages;
+      return validate(serverMessageListSchema, data).messages;
     },
     async getPersonality() {
       const data = await request({
