@@ -158,10 +158,10 @@ export interface E2eServer extends RunningServer {
  * `E2E_REPLY` (a message holding `E2E_SEARCH_TRIGGER` searches the web first, then gets
  * `E2E_SEARCH_REPLY`; one holding `E2E_CONVERSATION_SEARCH_TRIGGER` searches the earlier
  * conversations for « crêpes », then gets `E2E_CONVERSATION_SEARCH_REPLY`, or
- * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found) and titles each conversation, and to a fake SearXNG and a fake page
- * reader. Its environment is built here, never read from `process.env`:
- * no real model address or key can reach it, nor `SEARXNG_URL`, and no page is fetched from the
- * web. The database lives in a temporary folder, removed on `stop`, or at once if the server
+ * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found) and titles each conversation,
+ * and to a fake SearXNG and a fake page reader. Its environment is built here, never read from
+ * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, and no page is
+ * fetched from the web. The database lives in a temporary folder, removed on `stop`, or at once if the server
  * cannot start.
  */
 export async function startE2eServer({

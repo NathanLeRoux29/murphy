@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toolContext } from '../../test/toolContext.js';
-import { createDateTimeTool } from './date.js';
+import { createDateTimeTool, localDateTime, serverTimeZone } from './date.js';
 import { createToolRegistry, toSdkTools } from './registry.js';
 
 const CONTEXT = toolContext();
@@ -113,5 +113,30 @@ describe('createDateTimeTool', () => {
     const tools = toSdkTools([createDateTimeTool({ now: () => NOW, timeZone: 'UTC' })], CONTEXT);
     const result: unknown = await tools['datetime']?.execute?.({}, NO_OPTIONS);
     expect(result).toMatchObject({ ok: true, value: { iso: '2026-03-04T05:06:07.000Z' } });
+  });
+});
+
+describe('localDateTime', () => {
+  it('gives the day and the time of an instant in a time zone, which can change the day', () => {
+    const late = new Date(Date.UTC(2026, 10, 12, 23, 30));
+    expect(localDateTime(late, 'UTC')).toEqual({ day: '2026-11-12', time: '23:30' });
+    expect(localDateTime(late, 'Europe/Paris')).toEqual({ day: '2026-11-13', time: '00:30' });
+    expect(localDateTime(new Date(Date.UTC(2026, 0, 1, 0, 5)), 'UTC')).toEqual({
+      day: '2026-01-01',
+      time: '00:05',
+    });
+  });
+});
+
+describe('serverTimeZone', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('is the zone of the process, UTC when Intl refuses it', () => {
+    vi.stubEnv('TZ', 'Europe/Paris');
+    expect(serverTimeZone()).toBe('Europe/Paris');
+    vi.stubEnv('TZ', 'Zone/Inconnue');
+    expect(serverTimeZone()).toBe('UTC');
   });
 });

@@ -32,8 +32,16 @@ describe('ftsQuery', () => {
     expect(ftsQuery('recette far breton', 'all')).toBe('"recette"* "far"* "breton"*');
   });
 
-  it('keeps short words whole, and any word is enough in the « any » mode', () => {
-    expect(ftsQuery('de la pâte', 'any')).toBe('"de" OR "la" OR "pâte"*');
+  it('keeps short words whole when every word is required', () => {
+    expect(ftsQuery('de la pâte', 'all')).toBe('"de" "la" "pâte"*');
+  });
+
+  it('makes any word of three letters or more enough in the « any » mode, the short ones left out', () => {
+    expect(ftsQuery('de la pâte au far', 'any')).toBe('"pâte"* OR "far"*');
+  });
+
+  it('gives nothing in the « any » mode when only short words are left', () => {
+    expect(ftsQuery('de la', 'any')).toBeUndefined();
   });
 
   it('doubles the quotes inside a word', () => {
@@ -177,6 +185,38 @@ describe('MessageStore.search', () => {
     expect(any.map((match) => match.messageId)).toEqual([messages[0]?.id]);
   });
 
+  it('never lets a short word alone bring back an unrelated message', () => {
+    const { messages } = conversationWith('Le far', [
+      'assistant',
+      'Le far breton se fait avec des pruneaux.',
+    ]);
+    const unrelated = [
+      'Il fait beau de ce côté de la ville.',
+      'La réunion de demain est annulée.',
+      'Le train part à huit heures.',
+      'Je cherche un livre de science-fiction.',
+      'La météo annonce de la pluie.',
+      'Le chat dort sur le canapé.',
+      'Un rendez-vous chez le dentiste mardi.',
+      'La voiture est au garage de mamie.',
+      'Le marché du dimanche est ouvert.',
+      'De la musique pour le trajet.',
+    ];
+    for (const content of unrelated) conversationWith(null, ['user', content]);
+    const ids = (query: string) =>
+      db.messages
+        .search(query, { excludeConversationId: current(), limit: 5 })
+        .map((match) => match.messageId);
+
+    for (const query of ['recette de far', 'le far', 'far breton de la grand-mère']) {
+      expect(ids(query)).toEqual([messages[0]?.id]);
+    }
+    expect(ids('gâteau au chocolat de la')).toEqual([]);
+    // Short words only: a message must hold them all, there is no fallback.
+    expect(ids('du un le')).toEqual([]);
+    expect(ids('de la le')).toHaveLength(1);
+  });
+
   it('gives a few sentences around the passage of a long message, not the whole message', () => {
     const filler = 'Une phrase sans rapport avec le sujet du jour. '.repeat(40);
     conversationWith(null, [
@@ -264,6 +304,46 @@ describe('MessageStore.search', () => {
     expect(rowid()).toEqual(before);
   });
 
+  it('keeps the map of the index in step: one row per indexed message, under its rowid', () => {
+    const { conversation, messages } = conversationWith(
+      null,
+      ['user', 'Du far breton'],
+      ['assistant', 'Avec des pruneaux'],
+    );
+    const { messages: others } = conversationWith(null, ['user', 'Un far aux pommes']);
+    const empty = db.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: '',
+      status: 'complete',
+    });
+    const raw = rawHandle();
+    const pairs = () =>
+      raw
+        .prepare(
+          `SELECT f.message_id AS fts, m.message_id AS map, m.conversation_id AS conversation
+           FROM messages_fts f FULL JOIN messages_fts_map m ON m.fts_rowid = f.rowid
+           ORDER BY coalesce(f.message_id, m.message_id)`,
+        )
+        .all() as { fts: string | null; map: string | null; conversation: string | null }[];
+    const inStep = () => {
+      for (const { fts, map } of pairs()) expect(fts).toBe(map);
+      return pairs().map((pair) => pair.fts);
+    };
+
+    expect(inStep()).toEqual([messages[0]?.id, messages[1]?.id, others[0]?.id].sort());
+    db.messages.update(messages[0]?.id ?? '', { content: 'Des crêpes', status: 'complete' });
+    db.messages.update(empty.id, { content: 'Enfin un texte', status: 'complete' });
+    db.messages.update(messages[1]?.id ?? '', { content: '', status: 'complete' });
+    expect(inStep()).toEqual([messages[0]?.id, empty.id, others[0]?.id].sort());
+    expect(pairs().find((pair) => pair.fts === empty.id)?.conversation).toBe(conversation.id);
+
+    db.conversations.remove(conversation.id);
+    expect(inStep()).toEqual([others[0]?.id]);
+    raw.prepare('DELETE FROM messages WHERE id = ?').run(others[0]?.id);
+    expect(inStep()).toEqual([]);
+  });
+
   it('forgets the messages of a deleted conversation, and a deleted message', () => {
     const { conversation } = conversationWith(
       null,
@@ -297,13 +377,15 @@ describe('the migration of the index', () => {
   });
 
   it('indexes every message the database already holds', () => {
-    // The migrations as they were before the index: the first four only.
+    // The migrations as they were before the index.
     const previous = path.join(dir, 'previous-drizzle');
     fs.mkdirSync(path.join(previous, 'meta'), { recursive: true });
     const journal = JSON.parse(
       fs.readFileSync(path.join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
     ) as { entries: { tag: string }[] };
-    journal.entries = journal.entries.slice(0, 4);
+    const index = journal.entries.findIndex(({ tag }) => tag.endsWith('_messages_search'));
+    expect(index).toBeGreaterThan(0);
+    journal.entries = journal.entries.slice(0, index);
     fs.writeFileSync(path.join(previous, 'meta', '_journal.json'), JSON.stringify(journal));
     for (const { tag } of journal.entries) {
       fs.copyFileSync(path.join(migrationsFolder, `${tag}.sql`), path.join(previous, `${tag}.sql`));
@@ -357,6 +439,13 @@ describe('the migration of the index', () => {
     after.close();
     const reopened = new Database(file);
     expect(reopened.prepare('SELECT count(*) AS n FROM messages_fts').get()).toEqual({ n: 2 });
+    expect(
+      reopened
+        .prepare(
+          'SELECT count(*) AS n FROM messages_fts f JOIN messages_fts_map m ON m.fts_rowid = f.rowid AND m.message_id = f.message_id',
+        )
+        .get(),
+    ).toEqual({ n: 2 });
     reopened.close();
   });
 });

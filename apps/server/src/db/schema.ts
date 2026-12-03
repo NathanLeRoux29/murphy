@@ -12,6 +12,13 @@ export const conversations = sqliteTable(
   (table) => [index('conversations_updated_at_idx').on(table.updatedAt)],
 );
 
+/**
+ * The messages of the conversations. The index of the search in the earlier conversations, the
+ * FTS5 table `messages_fts`, its map `messages_fts_map` and the triggers that keep them in step,
+ * live in the SQL migration `drizzle/0004_messages_search.sql`, out of this schema: they read
+ * `messages.content`, `id`, `conversation_id` and `created_at`, and a change to these columns
+ * must change them too.
+ */
 export const messages = sqliteTable(
   'messages',
   {

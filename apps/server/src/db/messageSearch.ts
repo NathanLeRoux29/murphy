@@ -22,7 +22,8 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/gu;
  * a quoted string, its quotes doubled, so that no operator (`OR`, `NEAR`, `-`, `^`, `*`, `col:`,
  * parentheses) of the model is read as one; FTS5 splits it into tokens as it splits the messages.
  * A word of `PREFIX_FROM` letters or more also matches the words it starts. `all`: every word is
- * required; `any`: one is enough. `undefined` when no word holds a letter or a digit.
+ * required; `any`: one of `PREFIX_FROM` letters or more is enough, the shorter ones left out.
+ * `undefined` when no word is left.
  */
 export function ftsQuery(text: string, mode: 'all' | 'any'): string | undefined {
   const words = text
@@ -32,8 +33,10 @@ export function ftsQuery(text: string, mode: 'all' | 'any'): string | undefined 
       return letters === null ? [] : [{ word, letters: letters.length }];
     })
     .slice(0, MAX_SEARCH_WORDS);
-  if (words.length === 0) return undefined;
-  const phrases = words.map(({ word, letters }) => {
+  // One short word (« de », « le ») is enough for half the messages: never alone.
+  const kept = mode === 'all' ? words : words.filter(({ letters }) => letters >= PREFIX_FROM);
+  if (kept.length === 0) return undefined;
+  const phrases = kept.map(({ word, letters }) => {
     const quoted = `"${word.replaceAll('"', '""')}"`;
     return letters >= PREFIX_FROM ? `${quoted}*` : quoted;
   });
@@ -84,7 +87,8 @@ function run(db: DrizzleDb, query: string, { excludeConversationId, limit }: Sea
 
 /**
  * The messages of the other conversations that match the words of `text`, the most relevant
- * first (bm25), `limit` at most: those holding every word, or, when none does, those holding any.
+ * first (bm25), `limit` at most: those holding every word, or, when none does, those holding any
+ * word that is not a short one.
  * Nothing for a text without any word to look for. A failure of SQLite throws.
  */
 export function searchMessages(

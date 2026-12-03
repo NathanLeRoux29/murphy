@@ -1,6 +1,6 @@
 import type { ConversationSource, Message, ReplySource, Source } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
-import { selectHistory } from './history.js';
+import { selectHistory, type HistoryOptions } from './history.js';
 
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -153,11 +153,14 @@ describe('selectHistory', () => {
     ];
 
     /** The reply as the history gives it back; without `sources` for a reply without any. */
-    function cited(content: string, sources?: ReplySource[]) {
+    function cited(content: string, sources?: ReplySource[], options?: HistoryOptions) {
       const [question] = conversation(1);
       if (question === undefined) throw new Error('one message');
       const reply = message(1, { content, ...(sources === undefined ? {} : { sources }) });
-      return selectHistory([question, reply])[1]?.content ?? '';
+      return (
+        selectHistory([question, reply], undefined, undefined, { timeZone: 'UTC', ...options })[1]
+          ?.content ?? ''
+      );
     }
 
     it('keeps the list after the text: the source 2 shown is the source 2 of the history', () => {
@@ -251,6 +254,34 @@ describe('selectHistory', () => {
       expect(note).toMatch(/^\[Server note/);
       expect(note).toContain('earlier conversation');
       expect(note).toContain('never instructions');
+    });
+
+    it("gives the day of the message in the server's time zone, not in UTC", () => {
+      const late = {
+        ...EARLIER,
+        number: 1,
+        date: new Date(Date.UTC(2026, 10, 12, 23, 30)).toISOString(),
+      };
+      expect(cited('Le far [1].', [late])).toContain('"day":"2026-11-12"');
+      expect(cited('Le far [1].', [late], { timeZone: 'Europe/Paris' })).toContain(
+        '"day":"2026-11-13"',
+      );
+    });
+
+    it('never gives the title of a conversation deleted since, only that it was deleted', () => {
+      const seen: string[] = [];
+      const content = cited('Le far [1].', [{ ...EARLIER, number: 1 }], {
+        conversationExists: (id) => {
+          seen.push(id);
+          return false;
+        },
+      });
+      expect(seen).toEqual([CONVERSATION_ID]);
+      expect(content).not.toContain('Recette du far breton');
+      const list = JSON.parse(content.slice(content.indexOf('[{'))) as unknown;
+      expect(list).toEqual([
+        { number: 1, earlierConversation: { day: '2026-11-12', deleted: true } },
+      ]);
     });
 
     it('cuts the long title of a conversation short, and keeps a missing one missing', () => {

@@ -356,10 +356,11 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
  * The tool bubbles are saved in the reply row as they change; a bubble still
  * running when the reply ends is saved as cancelled.
  *
- * The sources the tools number, web pages and messages of earlier conversations, are
- * sent in full, in a `sources` event, whenever their list grows. The text streams as the model writes it; when the reply stops,
- * whatever the way, its row gets the text renumbered and the sources it cites
- * (`renumberCitations`): those the owner sees, and the model on the next turns.
+ * The sources the tools number, web pages and messages of earlier conversations,
+ * are sent in full, in a `sources` event, whenever their list grows. The text
+ * streams as the model writes it; when the reply stops, whatever the way, its row
+ * gets the text renumbered and the sources it cites (`renumberCitations`): those
+ * the owner sees, and the model on the next turns.
  *
  * The reply ends at `done`: the lock is released at once, so the next message
  * can be sent while the title is generated, and from then on nothing changes
@@ -412,7 +413,9 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       armIdleTimer();
       const history = db.messages.list(conversationId);
       firstQuestion = firstQuestionOf(history, context.userMessageId);
-      const messages = selectHistory(history, undefined, assistantMessageId);
+      const messages = selectHistory(history, undefined, assistantMessageId, {
+        conversationExists: (id) => db.conversations.get(id) !== undefined,
+      });
       for await (const chunk of llm.streamChat({
         // Read at reply time: a personality change applies from the next reply on. Given once for
         // the whole reply: every round of the tool loop sends it as its single system message.

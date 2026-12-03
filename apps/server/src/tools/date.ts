@@ -40,7 +40,7 @@ const WORDINGS: readonly ToolWording[] = (
  * `Etc/Unknown`, which Intl then refuses, and an unknown one to no zone at all: neither must keep
  * the server from starting, nor reach the model.
  */
-function serverTimeZone(): string {
+export function serverTimeZone(): string {
   const resolved: unknown = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (typeof resolved !== 'string') return 'UTC';
   try {
@@ -49,6 +49,29 @@ function serverTimeZone(): string {
   } catch {
     return 'UTC';
   }
+}
+
+/**
+ * The day (`2026-11-12`) and the time (`10:30`) of an instant in `timeZone`: what the model gets
+ * of the dates of the earlier conversations, in the server's time zone like the date and time
+ * tool.
+ */
+export function localDateTime(instant: Date, timeZone: string): { day: string; time: string } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((candidate) => candidate.type === type)?.value ?? '';
+  return {
+    day: `${part('year')}-${part('month')}-${part('day')}`,
+    time: `${part('hour')}:${part('minute')}`,
+  };
 }
 
 /** The tool's name, as the model calls it: the web search rules point to it for today's date. */

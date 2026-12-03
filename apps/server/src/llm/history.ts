@@ -1,4 +1,5 @@
 import { isWebSource, type Message, type ReplySource } from '@murphy/shared';
+import { localDateTime, serverTimeZone } from '../tools/date.js';
 import type { ChatMessage } from './client.js';
 
 /**
@@ -102,18 +103,20 @@ function shortTitle(title: string): string {
  * A source as the history lists it: a web page by its address and title; an earlier conversation
  * by its day and title, never by its identifiers, which the model never writes.
  */
-function listed(source: ReplySource) {
+function listed(source: ReplySource, { timeZone, conversationExists }: Required<HistoryOptions>) {
   if (isWebSource(source)) {
     const { number, url, title } = source;
     return { number, url, untrustedPageTitle: shortTitle(title) };
   }
-  const { number, date, title } = source;
+  const { number, date, title, conversationId } = source;
+  const { day } = localDateTime(new Date(date), timeZone);
+  // A conversation deleted since is no longer readable: its title no longer goes to the model.
+  if (!conversationExists(conversationId)) {
+    return { number, earlierConversation: { day, deleted: true } };
+  }
   return {
     number,
-    earlierConversation: {
-      day: date.slice(0, 10),
-      untrustedTitle: title === null ? null : shortTitle(title),
-    },
+    earlierConversation: { day, untrustedTitle: title === null ? null : shortTitle(title) },
   };
 }
 
@@ -123,11 +126,23 @@ function listed(source: ReplySource) {
  * same thing to the owner and to the model on the next turns (to search it again, say). The
  * owner's words stay as written.
  */
-function contentOf({ role, content, sources }: Message): string {
+function contentOf({ role, content, sources }: Message, options: Required<HistoryOptions>): string {
   if (role === 'user') return content;
   const own = withoutServerNotes(content);
   if (sources === undefined || sources.length === 0) return own;
-  return `${own}\n\n${SOURCES_NOTE} ${JSON.stringify(sources.map(listed))}`;
+  const list = sources.map((source) => listed(source, options));
+  return `${own}\n\n${SOURCES_NOTE} ${JSON.stringify(list)}`;
+}
+
+/** How the history lists the earlier conversations its replies cite. */
+export interface HistoryOptions {
+  /** The zone of their days: the server's by default, as for the date and time tool. */
+  timeZone?: string;
+  /**
+   * Whether a conversation still exists: the title of one deleted since is left out. All exist
+   * by default; the reply reads the database.
+   */
+  conversationExists?: (conversationId: string) => boolean;
 }
 
 /**
@@ -138,6 +153,7 @@ export function selectHistory(
   messages: readonly Message[],
   limit = 50,
   excludeId?: string,
+  { timeZone = serverTimeZone(), conversationExists = () => true }: HistoryOptions = {},
 ): ChatMessage[] {
   const usable = messages.filter((message) => message.id !== excludeId && message.content !== '');
   // Not `slice(-limit)`: `slice(-0)` would keep everything.
@@ -146,6 +162,6 @@ export function selectHistory(
   if (firstUser === -1) return [];
   return recent.slice(firstUser).map((message) => ({
     role: message.role,
-    content: contentOf(message),
+    content: contentOf(message, { timeZone, conversationExists }),
   }));
 }

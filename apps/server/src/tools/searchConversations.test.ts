@@ -54,7 +54,8 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
   return toolContext({ db, conversationId: current, ...overrides });
 }
 
-const tool = createSearchConversationsTool();
+/** In Paris, an hour ahead of UTC in November: the dates the model reads are the server's. */
+const tool = createSearchConversationsTool({ timeZone: 'Europe/Paris' });
 
 /** Runs the tool as the agent loop does: its arguments validated first. */
 function run(args: unknown, ctx: ToolContext = context()): Promise<unknown> {
@@ -136,7 +137,7 @@ describe('createSearchConversationsTool: the excerpts', () => {
     expect(value.excerpts).toEqual([
       {
         number: 1,
-        date: new Date(WRITTEN_AT).toISOString(),
+        date: '2026-11-12 10:30',
         author: 'murphy',
         untrustedContent: {
           conversationTitle: 'Recette du far breton',
@@ -155,6 +156,17 @@ describe('createSearchConversationsTool: the excerpts', () => {
       },
     ]);
     expect(value.note).toBeUndefined();
+  });
+
+  it("gives the model the date in the server's time zone, which can change the day", async () => {
+    conversationWith(null, 'Du far breton');
+    const late = createSearchConversationsTool({ timeZone: 'Pacific/Auckland' });
+    const value = (await toSdkTools([late], context())[SEARCH_CONVERSATIONS_TOOL_NAME]?.execute?.(
+      { query: 'far' },
+      NO_OPTIONS,
+    )) as { value: SearchValue };
+    // 9:30 UTC is 22:30 in Auckland (UTC+13 in November).
+    expect(value.value.excerpts[0]?.['date']).toBe('2026-11-12 22:30');
   });
 
   it("marks the owner's own messages as such", async () => {
@@ -233,6 +245,25 @@ describe('createSearchConversationsTool: the excerpts', () => {
     expect(value.note).toBe(
       `This reply has all its ${String(MAX_SOURCES)} sources. Excerpts left out: 2.`,
     );
+  });
+
+  it('leaves out an excerpt without a place among the sources, and says so without saying they are full', async () => {
+    conversationWith(null, 'Du far breton', 'Encore du far');
+    const ctx = context();
+    for (let index = 1; index < MAX_SOURCES; index += 1) {
+      ctx.sources.addPage({
+        url: `https://exemple.test/${String(index)}`,
+        title: 'Une page',
+        site: 'exemple.test',
+      });
+    }
+    // The last place is kept by a page being read.
+    ctx.sources.startPageRead('https://exemple.test/en-cours');
+
+    const value = await valueOf(run({ query: 'far' }, ctx));
+
+    expect(value.excerpts).toEqual([]);
+    expect(value.note).toBe('Excerpts left out: 2.');
   });
 
   it('gives a title the app cannot show as none, to the app and to the model', async () => {

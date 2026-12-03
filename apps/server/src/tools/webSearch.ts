@@ -1,4 +1,4 @@
-import { MAX_SOURCES, sourceSchema } from '@murphy/shared';
+import { sourceSchema } from '@murphy/shared';
 import type { JSONValue } from 'ai';
 import type { PageReader, PageResult } from '../web/pageReader.js';
 import { readableSite, sameSite } from '../web/site.js';
@@ -7,7 +7,8 @@ import type { ToolDefinition } from './registry.js';
 import { queryOf, quotedQuery, searchQueryParameters } from './searchQuery.js';
 import { MAX_RESULTS, type SearchResult, type SearchService } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, MAX_SEARCHES_PER_REPLY } from './sources.js';
-import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
+import { ANSWER_WITH_WHAT_WAS_FOUND, sourcesFull } from './sourceNotes.js';
+import { readPageOrFailure, UNTRUSTED } from './webOutput.js';
 
 /** How many of the best results each search reads in full, side by side. */
 const PAGES_READ_PER_SEARCH = 2;
@@ -58,10 +59,6 @@ const SEARCH_LIMIT =
 const NO_PAGE_READS_LEFT =
   `This reply has used up its ${String(MAX_PAGE_READS_PER_REPLY)} page reads: ` +
   'the sources not read only have their snippet.';
-
-function sourcesFull(dropped: number): string {
-  return `This reply has all its ${String(MAX_SOURCES)} sources. Results left out: ${String(dropped)}.`;
-}
 
 function notShowable(dropped: number): string {
   return (
@@ -176,7 +173,7 @@ export function createWebSearchTool(services: WebSearchServices): ToolDefinition
       }
       const notes = [
         ...(outOfReads ? [NO_PAGE_READS_LEFT] : []),
-        ...(full > 0 ? [sourcesFull(full)] : []),
+        ...(full > 0 ? [sourcesFull(full, 'Results')] : []),
         ...(unshowable > 0 ? [notShowable(unshowable)] : []),
       ];
       return {

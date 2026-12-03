@@ -78,13 +78,13 @@ export class ReplySources {
     const key = sourceKey(source.url);
     if (key === null) return undefined;
     this.#searchResults.add(key);
-    return this.#number(key, source);
+    return this.#numberPage(key, source);
   }
 
   /** A page read by another way than a search (`read_page`): numbered only. */
   addPage(source: Omit<Source, 'number'>): number | undefined {
     const key = sourceKey(source.url);
-    return key === null ? undefined : this.#number(key, source);
+    return key === null ? undefined : this.#numberPage(key, source);
   }
 
   /**
@@ -110,7 +110,7 @@ export class ReplySources {
    * Numbers a page the shared schema accepts, as it parses it (`sourceSchema`): the list is
    * streamed to the app as is, so an entry it would refuse gets no number.
    */
-  #number(key: string, source: Omit<Source, 'number'>): number | undefined {
+  #numberPage(key: string, source: Omit<Source, 'number'>): number | undefined {
     return this.#numbered(key, (number) =>
       sourceSchema.safeParse({ number, url: source.url, title: source.title, site: source.site }),
     );

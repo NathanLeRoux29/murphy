@@ -32,6 +32,7 @@ import Fastify from 'fastify';
 import { registerCore } from '../core.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
+import { localDateTime, serverTimeZone } from '../tools/date.js';
 import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
   WEB_SEARCH_INSTRUCTIONS,
@@ -1191,11 +1192,20 @@ describe("Murphy's tools", () => {
     const history = streamedBody(server, 2).messages.filter(
       (message) => message.role === 'assistant',
     );
+    const { day } = localDateTime(new Date(found.createdAt), serverTimeZone());
     expect(history.at(-1)?.content).toContain(
-      '"earlierConversation":{"day":"' +
-        found.createdAt.slice(0, 10) +
-        '","untrustedTitle":"Recette du far breton"}',
+      `"earlierConversation":{"day":"${day}","untrustedTitle":"Recette du far breton"}`,
     );
+
+    // Once that conversation is deleted, its title no longer goes to the model.
+    server.db.conversations.remove(earlier.id);
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Bien.'] });
+    expectCompleted(await readSse(await send(server, id, 'Et maintenant ?')));
+    const later = streamedBody(server, 3).messages.filter(
+      (message) => message.role === 'assistant',
+    );
+    expect(later[0]?.content).toContain(`"earlierConversation":{"day":"${day}","deleted":true}`);
+    expect(JSON.stringify(streamedBody(server, 3).messages)).not.toContain('Recette du far breton');
   });
 
   it('reads back the cited sources renumbered as the text shows them, and no others', async () => {
