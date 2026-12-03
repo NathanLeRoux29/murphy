@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createConversationStore, type ConversationStore } from './conversations';
+import { createMemoryStore, type MemoryStore } from './memory';
 import { createMessageStore, type MessageStore } from './messages';
 import * as schema from './schema';
 import { createSettingStore, type SettingStore } from './settings';
@@ -14,6 +15,8 @@ export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 export interface Db {
   conversations: ConversationStore;
   messages: MessageStore;
+  /** The memory card, and what Murphy did to it during each reply. */
+  memory: MemoryStore;
   settings: SettingStore;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
@@ -50,6 +53,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   }
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
+  // Deleted content is overwritten: an erased fact or conversation does not stay in the file.
+  sqlite.pragma('secure_delete = ON');
   const db = drizzle(sqlite, { schema });
   try {
     migrate(db, { migrationsFolder: options.migrationsFolder });
@@ -58,12 +63,22 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     // No `cause`: driver errors can embed SQL. The folder belongs to the deployment.
     throw new MigrationsError(options.migrationsFolder);
   }
-  const messages = createMessageStore(db, now, newId);
+  /**
+   * Once text is erased: the deleted pages, overwritten by `secure_delete`, are copied into the
+   * file and the write-ahead log is emptied, so that the text stays in neither while the server
+   * runs. Inside a transaction it waits: nothing is committed yet.
+   */
+  const afterErase = () => {
+    if (!sqlite.inTransaction) sqlite.pragma('wal_checkpoint(TRUNCATE)');
+  };
+  const memory = createMemoryStore(db, now, newId, afterErase);
+  const messages = createMessageStore(db, now, newId, memory);
   // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server.
   messages.cancelRunningActivity();
   return {
-    conversations: createConversationStore(db, now, newId),
+    conversations: createConversationStore(db, now, newId, afterErase),
     messages,
+    memory,
     settings: createSettingStore(db),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),

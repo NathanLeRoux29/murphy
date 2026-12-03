@@ -5,10 +5,13 @@ import { invalidRequest, notFound } from '../errors.js';
 
 const idSchema = z.uuid();
 
-/** The `:id` route parameter, or a French 400. */
-export function parseId(params: unknown): string {
+/** The `:id` route parameter, or a French 400 with `message` (a conversation's by default). */
+export function parseId(
+  params: unknown,
+  message = 'Identifiant de conversation invalide.',
+): string {
   const id = idSchema.safeParse((params as { id?: unknown }).id);
-  if (!id.success) throw invalidRequest('Identifiant de conversation invalide.');
+  if (!id.success) throw invalidRequest(message);
   return id.data;
 }
 

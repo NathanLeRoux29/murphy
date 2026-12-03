@@ -16,6 +16,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Docker](#docker)
 - [Recherche web avec SearXNG](#recherche-web-avec-searxng)
 - [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
+- [Mémoire](#mémoire)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -181,6 +182,12 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                        | `200`                           |
 | `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…" }`. La réponse arrive en flux SSE.                      | `200`, flux `text/event-stream` |
 | `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE. | `200`, flux `text/event-stream` |
+| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                | `200`                           |
+| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                  | `201`, le fait                  |
+| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                           | `200`, le fait                  |
+| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                    | `204`, sans corps               |
+| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                       | `204`, sans corps               |
+| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                              | `200`, `{ "events": [...] }`    |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -190,6 +197,7 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 - `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec) ;
 - `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "tool", "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `tool` est le nom de l'outil (`web_search`, `read_page`, `datetime`, `search_conversations`, ou `weather` dans les réponses enregistrées avant le retrait de l'outil météo), toujours présent pour une bulle enregistrée par ce serveur, absent pour une bulle plus ancienne ; `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé), `failed` (le service de l'outil est en panne, `label` dit ce que Murphy n'a pas pu faire) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
 - `sources` (facultatif) : les sources que la réponse cite, numérotées 1, 2, 3… dans leur ordre d'apparition, comme les `[n]` de `content`. Une page web a la forme `{ "number", "url", "title", "site" }`, sans `kind` (un `"kind": "web"` est accepté à la lecture ; voir [Recherche web avec SearXNG](#recherche-web-avec-searxng)) ; un message d'une ancienne discussion, la forme `{ "kind": "conversation", "number", "conversationId", "messageId", "title", "date" }` (`title` vaut `null` pour une discussion sans titre ; voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)). **Absent** pour une réponse qui ne cite aucune source.
+- `memory` (facultatif) : ce que Murphy a fait à la fiche mémoire pendant la réponse, dans l'ordre, sous la forme `[{ "id", "kind", "factId", "text", "undone", … }]` (voir [Mémoire](#mémoire)). **Absent** pour une réponse qui n'a rien changé, et pour les messages de l'utilisateur.
 
 ```json
 {
@@ -235,6 +243,8 @@ Toutes les erreurs JSON ont la même forme :
 | `500`  | `internal`        | `Erreur interne du serveur.`                            | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
 
 Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
+
+Les erreurs propres à la fiche mémoire sont décrites dans [Mémoire](#erreurs-de-la-mémoire).
 
 Une erreur détectée **avant** l'ouverture du flux (corps invalide, conversation inconnue, `409`…) est toujours une réponse JSON. Une fois le flux ouvert, les problèmes arrivent sous forme d'événement `error`.
 
@@ -853,6 +863,96 @@ Quand tu évoques un échange passé (« la recette dont on avait parlé »), Mu
 
 Le serveur de bout en bout (`pnpm e2e:serve`) le joue aussi : un message qui contient « cherche dans nos discussions » fait chercher « crêpes » au faux modèle, qui répond « On en avait parlé : une recette de crêpes [1]. » s'il trouve un extrait, « Je ne retrouve pas cette discussion. » sinon.
 
+## Mémoire
+
+Murphy garde une **fiche** de faits courts sur toi (« Habite à Annecy »), qu'il lira à chaque message. La fiche est dans la base SQLite, avec les conversations (tables `memory_facts` et `memory_events`) : elle ne part vers aucun autre service que le modèle.
+
+Les fonctions du serveur qui permettent à Murphy de retenir, mettre à jour, oublier ou remplacer un fait pendant une réponse sont en place ; l'outil qui les lui donne arrive avec la suite de l'étape 4. Ces écritures ne se font que pour une réponse de Murphy, jamais pour un message de l'utilisateur, et une mise à jour reçoit toujours son origine (`said`, `inferred` ou `manual`) : elle ne garde jamais l'ancienne par défaut. Les routes ci-dessous servent à l'appli pour montrer et corriger la fiche.
+
+### Un fait
+
+Un **fait** a la forme `{ "id", "text", "origin", "createdAt", "updatedAt", "conversationId", "conversationTitle" }` :
+
+- `text` : une phrase courte, de 1 à 120 caractères après retrait des espaces au début et à la fin, sur une seule ligne, sans caractère invisible ;
+- `origin` : `said` (« Dit par toi »), `inferred` (« Déduit par Murphy ») ou `manual` (« Ajouté par toi ») ; un fait que tu corriges devient `said` ;
+- `conversationId` et `conversationTitle` : la discussion où Murphy l'a appris, et son titre. Les deux valent `null` pour un fait ajouté à la main ; `conversationTitle` vaut aussi `null` pour une discussion sans titre. **Supprimer une discussion garde ses faits** : ils perdent seulement le lien (`conversationId` à `null`).
+
+La fiche garde **100 faits au plus**. `GET /memory` les rend du plus récemment appris au plus ancien ; une correction ne change pas la place d'un fait.
+
+### Ce que Murphy a fait pendant une réponse
+
+Chaque changement que Murphy fait à la fiche est enregistré avec sa réponse : c'est la ligne « Murphy a retenu : … » sous la réponse, qui reste après rechargement (`memory` dans `GET /conversations/:id/messages`). Un **événement** a la forme `{ "id", "kind", "factId", "text", "undone" }`, plus :
+
+- `kind` : `saved` (retenu), `updated` (mis à jour, avec `previous`, l'ancien texte) ou `forgotten` (oublié) ;
+- `reason: "make_room"` et `replacedBy` (l'`id` du nouveau fait) pour un fait oublié parce que la fiche était pleine : Murphy oublie un fait et en retient un autre **en une seule fois**, ou pas du tout si le nouveau fait est refusé ;
+- `undone` : `true` une fois l'événement annulé.
+
+Les événements disparaissent avec la discussion. Pour que le texte d'un fait effacé ne reste nulle part :
+
+- supprimer un fait (`DELETE /memory/:id`) supprime aussi les événements qui le nomment : les siens, et celui qui a oublié un fait pour lui faire de la place. Ces lignes disparaissent des anciennes réponses et ne s'annulent plus (`404`) ;
+- « Tout effacer » (`DELETE /memory`) vide la fiche **et** supprime tous les événements, en une seule fois : plus aucune ligne « Murphy a retenu » sous les anciennes réponses, plus rien à annuler. Les discussions ne sont pas touchées ;
+- la base écrase le contenu supprimé (`secure_delete`) et, juste après la suppression d'un fait, « Tout effacer » ou la suppression d'une discussion, vide son journal (`wal_checkpoint(TRUNCATE)`) : le texte effacé ne reste ni dans le fichier SQLite ni dans le journal WAL (`murphy.sqlite-wal`), même pendant que le serveur tourne. L'index de recherche des discussions (FTS5) efface lui aussi pour de bon les mots d'un message supprimé (option `secure-delete`). Les sauvegardes faites avant gardent bien sûr ce qu'elles contenaient.
+
+Supprimer un fait qui n'est plus sur la fiche (déjà oublié par Murphy) répond `404` et ne touche à aucun événement : son oubli reste annulable.
+
+### Annuler
+
+`POST /memory/events/:id/undo` annule un événement **seulement si aucun fait touché n'a changé depuis** (corrigé, ou modifié par un autre événement, même pour revenir au même texte) ; un fait supprimé emporte ses événements, qui répondent alors `404` :
+
+| Événement                              | Annuler                                                                                                                                                                                   |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `saved`                                | supprime le fait ; pour le nouveau fait d'un remplacement, fait le même échange que la ligne `make_room` ci-dessous                                                                       |
+| `updated`                              | remet l'ancien texte et l'ancienne origine                                                                                                                                                |
+| `forgotten`                            | remet le fait tel qu'il était (même `id`, même date, même discussion si elle existe encore, et même état pour les annulations plus anciennes) ; refusé si la fiche est pleine entre-temps |
+| `forgotten` avec `reason: "make_room"` | échange toujours, fiche pleine ou non : l'ancien fait revient, le fait `replacedBy` part                                                                                                  |
+
+Un remplacement s'annule ainsi depuis l'un ou l'autre de ses deux événements, et les deux sont alors annulés ; refusé (`409`) si l'ancien ou le nouveau fait a changé depuis. Une chaîne de remplacements (A remplacé par B, puis B par C) s'annule en partant de la dernière réponse : C part et B revient, puis B part et A revient. La réponse est la liste des événements annulés, avec `undone: true` : l'événement demandé, puis, pour un échange, l'autre événement, annulé avec lui.
+
+### Faits refusés
+
+Le serveur refuse un fait (ajout à la main, correction, ou écriture par Murphy) qui ressemble à un secret, en plus des consignes données au modèle. Le texte est d'abord ramené à sa forme simple (NFKC : caractères pleine largeur, espaces insécables), puis lu sans accents ni majuscules pour les mots. Dans les règles ci-dessous, une **introduction** est « : », « = », « est », « c'est », « vaut » ou « is », à quelques mots près du nom (jusqu'à 6 mots pour un mot de passe, 4 pour un code ou une clé, 3 pour un « code » quelconque).
+
+- un **numéro de carte** : 13 à 19 chiffres, d'un bloc ou en groupes d'au moins 3 chiffres séparés par un seul caractère (une espace, insécable comprise, un point, un tiret ou une barre oblique), qui passent le contrôle de Luhn. Un numéro de téléphone, des horaires ou des dates (groupes de 1 ou 2 chiffres) passent, même à la suite (« 05.35.06.98.57 - 03.89.00.61.05 ») ; un numéro nommé « SIRET » ou « SIREN » quelques mots avant, dans la même phrase et sans autre nombre entre les deux (« Son SIRET est 732 829 320 00074 »), aussi ;
+- une **clé ou un jeton** reconnaissable à son préfixe (`sk-`, `sk_live_`, `ghp_`, `github_pat_`, `glpat-`, `xoxb-`, `AKIA`, `AIza`, `hf_`, `npm_`, `tskey-`, jeton JWT, en-tête de clé privée PEM) ;
+- une **clé, un jeton, une licence ou un wifi donné avec sa valeur** : « clé », « token », « jeton », « licence », « wifi » ou « wi-fi », puis une introduction et une valeur qui ressemble à une clé : lettres et chiffres mêlés sur au moins 5 caractères, ou au moins 8 chiffres (« Sa clé API est a8f3k29… », « Le wifi de la maison : soleil42 »). « Wifi : 100 Mb/s », « Licence de droit : 2012 », « Ma clé USB : 64 Go » passent ;
+- une **longue suite aléatoire** : au moins 20 lettres et chiffres d'un bloc, avec un chiffre, ou avec majuscules et minuscules mêlées comme en base64. Un mot long, un nombre long (même avec une lettre isolée, il n'en a pas assez), une adresse web ou e-mail passent ;
+- un fait qui **donne un mot de passe** : « mot de passe » (aussi « mot-de-passe », avec n'importe quels espaces), « mdp », « password », « passwd », « pwd » ou « passcode », suivi d'une introduction et d'une valeur qui ressemble à un mot de passe : un mot avec un chiffre (sauf un petit nombre, « 4 chiffres »), un symbole ou des majuscules à l'intérieur (« soleil42 », « Chaton!2024 »), ou un dernier mot qui n'est pas un mot courant (« soleil », mais pas « oublié », « perdu », « dans »…). Aussi : suivi de « 's » (« my password's hunter2 »), d'un mot de lettres et de chiffres à quelques mots près (« mot de passe wifi hunter2 ») ou directement d'un nombre de 4 chiffres ou plus. « passphrase » ou « phrase secrète » suivi d'une introduction et de n'importe quelle valeur. « Utilise un gestionnaire de mots de passe », « Son mot de passe est oublié », « Le mot de passe est dans Bitwarden », « Mot de passe : 4 chiffres » et « A changé son mot de passe hier » passent ;
+- un fait qui **donne un code** : un code toujours secret (digicode, code PIN, PUK, CVV, CVC, cryptogramme, code secret, code de la porte, du portail, de l'alarme, code ou clé du wifi, de la wifi, de mon wifi…) suivi d'une introduction et d'une valeur, ou d'un mot d'au moins trois chiffres ; n'importe quel « code » suivi d'une introduction et d'une valeur d'au moins trois chiffres, ou directement d'un nombre d'au moins trois chiffres ; « PIN » suivi de 4 chiffres ou plus. « Code en TypeScript », « Code 8 heures par jour », « Code en Go : 10 ans », « le film Code 46 », « Code postal : 38000 » et « code de la route » passent.
+
+Les adresses, les dates et les numéros de téléphone ne sont pas des secrets : ils passent. Le filtre réduit le risque sans le supprimer : un secret écrit en toutes lettres peut passer, et la ligne sous la réponse le montre alors, pour le supprimer.
+
+### Erreurs de la mémoire
+
+| Statut | `code`            | Message                                                                                                  | Quand                                                                                                                       |
+| ------ | ----------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de fait invalide.` ou `Identifiant d'événement invalide.`                                   | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                            |
+| `400`  | `invalid_request` | `Le fait doit tenir sur une ligne, entre 1 et 120 caractères.`                                           | Corps absent, `text` absent ou qui n'est pas du texte, vide, trop long, sur plusieurs lignes ou avec un caractère invisible |
+| `400`  | `invalid_request` | `Ce fait ressemble à un mot de passe, un code, un numéro de carte ou une clé : il n'est pas enregistré.` | Fait refusé par le filtre des secrets                                                                                       |
+| `404`  | `not_found`       | `Fait introuvable.` ou `Événement introuvable.`                                                          | Aucun fait, ou aucun événement, avec cet identifiant                                                                        |
+| `409`  | `conflict`        | `Ta fiche est pleine. Pour ajouter un fait à la main, supprime d'abord un fait.`                         | Ajout à la main dans une fiche de 100 faits                                                                                 |
+| `409`  | `conflict`        | `Ce fait a changé depuis : l'annulation n'est plus possible.`                                            | Annulation alors qu'un fait touché a changé depuis                                                                          |
+| `409`  | `conflict`        | `Ta fiche est pleine : supprime d'abord un fait pour remettre celui-ci.`                                 | Annulation d'un oubli ordinaire dans une fiche redevenue pleine                                                             |
+| `409`  | `conflict`        | `Déjà annulé.`                                                                                           | Annulation d'un événement déjà annulé                                                                                       |
+
+### Exemples avec `curl`
+
+Avec `MURPHY_URL` et `ACCESS_TOKEN` définis comme dans [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl) :
+
+```bash
+# La fiche
+curl -s "$MURPHY_URL/memory" -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# Ajouter un fait à la main
+curl -s -X POST "$MURPHY_URL/memory" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "text": "Habite à Annecy" }'
+
+# Annuler ce que Murphy a fait : l'identifiant de l'événement se lit dans `memory` d'un message
+curl -s -X POST "$MURPHY_URL/memory/events/<id de l'événement>/undo" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
 ## Données et sauvegarde
 
 Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
@@ -864,7 +964,7 @@ Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mo
 
 Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits.
 
-À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`). L'index de la recherche dans les anciennes discussions est dans le même fichier : la migration qui le crée y range tous les messages existants, ce qui peut prendre quelques secondes au premier démarrage sur une grosse base.
+À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`). L'index de la recherche dans les anciennes discussions est dans le même fichier : la migration qui le crée y range tous les messages existants, ce qui peut prendre quelques secondes au premier démarrage sur une grosse base. La fiche mémoire d'une base plus ancienne commence vide.
 
 ### Sauvegarder pendant que le serveur tourne
 
