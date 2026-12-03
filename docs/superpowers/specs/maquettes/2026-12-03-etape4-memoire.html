@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murphy mémoire</title>
+<!-- Maquette validée le 2026-12-03 : ligne A, accès A, discussion B ; jauge et ajout en violet ; fiche pleine = oubli automatique.
+     Aucune requête externe : police du système. Prénom, villes, faits, sites et discussions sont inventés.
+     Les lignes d'outil sont dessinées à l'ancienne : elles suivent l'option B des bulles d'outils (#157).
+     En cas d'écart, le design et les issues #159 à #166 font foi. -->
+<style>
+/* Maquette de l'étape 4 « Mémoire ». Même style que la maquette C de l'étape 3 :
+   fond noir, texte #EDEDED, violet #A78BFA, bulles #1A1A1A. Police du système (aucune requête externe). */
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--good:#86EFAC;--good-bg:#052E16;--bad:#F87171;--warn:#FCD34D}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:70ch}
+.lead b{color:var(--ink);font-weight:600}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.toc a:hover{background:var(--bubble)}
+section.part{margin-top:56px;scroll-margin-top:16px}
+section.part>h2{font-size:clamp(24px,3vw,32px);margin:0 0 6px;color:var(--strong);letter-spacing:-.01em}
+section.part>.intro{margin:0;color:var(--muted);max-width:72ch;font-size:15px}
+section.part>.intro b{color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:28px;margin-top:24px}
+.opt h3{font-size:19px;margin:0 0 4px;color:var(--strong);font-weight:700}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:390px}
+.tabs{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap;max-width:390px}
+.tabs button{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 13px system-ui,sans-serif;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+
+/* Téléphone */
+.phone{position:relative;background:var(--bg);border:1px solid var(--line2);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;height:720px;max-width:390px;box-shadow:0 0 0 6px #0d0d0d}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex:none}
+.burger{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);background:none;border:0;font:inherit;font-size:20px;margin:-10px;cursor:pointer;border-radius:8px}
+.top .t{font-weight:600;color:var(--strong);font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scroll{flex:1;overflow-y:auto}
+.chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:10px 12px;max-width:82%;color:var(--ink);font-size:15px}
+.who{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:var(--strong);margin-top:4px}
+.who svg{width:22px;height:22px;flex:none}
+.tool{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;align-self:flex-start}
+.tool i{width:7px;height:7px;border-radius:50%;background:var(--good);flex:none}
+.ans{font-size:15px;color:var(--ink)}
+.ans p{margin:0 0 8px}
+.ans p:last-child{margin-bottom:0}
+.ans ul,.ans ol{margin:0 0 8px;padding-left:20px}
+.day{align-self:center;font-size:12px;color:var(--muted);font-weight:600;padding:2px 10px;border:1px solid var(--line2);border-radius:999px}
+.composer{margin:10px 12px 14px;border:1px solid var(--line2);border-radius:12px;padding:12px 14px;color:var(--muted);font-size:15px;display:flex;justify-content:space-between;align-items:center;flex:none}
+.composer span:last-child{width:30px;height:30px;border-radius:8px;background:#fff;color:#000;display:grid;place-items:center;font-weight:800}
+
+/* Sources (maquette C validée) */
+.ref{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;margin-left:2px;border-radius:5px;background:var(--accent-dim);color:var(--accent);font-size:11px;font-weight:700;vertical-align:2px;border:0;font-family:inherit;cursor:pointer}
+.srcs{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:2px}
+.src{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 8px;border-radius:8px;color:inherit;text-decoration:none;transition:background .25s;background:none;border:0;font:inherit;text-align:left;cursor:pointer;width:100%}
+.src.on{background:var(--accent-dim)}
+.ico{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font-size:12px;font-weight:800;color:#000;flex:none}
+.ico svg{width:15px;height:15px}
+.src .n{font-size:12px;font-weight:700;color:var(--accent);width:14px;text-align:center;flex:none}
+.src .tx{display:flex;flex-direction:column;line-height:1.3;overflow:hidden}
+.src .site{font-size:12px;color:var(--muted)}
+.src .ttl{font-size:14px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:4px 12px 4px 6px;border:1px solid var(--line2);border-radius:999px;background:var(--surface);color:var(--ink);font:600 13px system-ui,sans-serif;cursor:pointer;align-self:flex-start}
+.pill .stack{display:flex}
+.pill .stack .ico{width:22px;height:22px;border-radius:50%;font-size:10px;border:2px solid var(--surface);margin-left:-6px}
+.pill .stack .ico svg{width:11px;height:11px}
+.pill .stack .ico:first-child{margin-left:0}
+.pill .chev{color:var(--muted);transition:transform .2s}
+.pill[aria-expanded=true] .chev{transform:rotate(180deg)}
+.fold[hidden]{display:none}
+
+/* Ligne mémoire : option A (ligne discrète) */
+.mem{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;font:13px/1.4 system-ui,sans-serif;text-align:left;color:var(--muted)}
+.mem .mi{width:16px;height:16px;color:var(--accent);flex:none}
+.mem b{color:var(--ink);font-weight:600}
+.mem .prev{color:var(--muted)}
+.mem.gone .mi{color:var(--muted)}
+.mem.gone s{color:var(--muted)}
+.mem.A{align-self:stretch;background:none;border:0;padding:4px 8px;margin:-4px -8px;border-radius:8px}
+.mem.A:hover{background:var(--bubble)}
+.mem.A .mt{flex:1}
+.mem.A .chev{color:var(--muted);font-size:18px;line-height:1;flex:none}
+/* option B (puce) */
+.mem.B{align-self:flex-start;max-width:100%;border:1px solid var(--accent-dim);background:#120e1c;border-radius:999px;padding:4px 14px 4px 10px;color:var(--ink)}
+.mem.B .ct{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mem.B b{color:var(--accent)}
+.mem.B.gone{border-color:var(--line2);background:var(--surface)}
+.mem.B.gone b{color:var(--muted)}
+.mem.full .mi{color:var(--warn)}
+.under{display:flex;flex-direction:column;gap:6px}
+
+/* Panneau du bas (comme ConversationActions) */
+.veil{position:absolute;inset:0;background:#000000B3;display:flex;flex-direction:column;z-index:20}
+.backdrop{flex:1;background:none;border:0;cursor:default}
+.sheet{background:var(--surface);border-top:1px solid var(--line2);border-radius:14px 14px 0 0;padding:16px 16px 20px;display:flex;flex-direction:column;gap:8px;max-height:85%;overflow-y:auto}
+.sheet .sh{margin:0 0 4px;font-size:16px;font-weight:700;color:var(--strong);outline:none}
+.factbox{background:var(--bubble);border-radius:10px;padding:10px 12px;font-size:15px;color:var(--strong)}
+.factbox.struck{text-decoration:line-through;color:var(--muted)}
+.meta{margin:0;font-size:13px;color:var(--muted)}
+.meta a{color:var(--accent)}
+.body{margin:0;font-size:15px;color:var(--ink)}
+.acts{display:flex;flex-direction:column;margin-top:4px}
+.act{min-height:44px;display:flex;align-items:center;padding:0 12px;border-radius:8px;background:none;border:0;color:var(--ink);font:600 15px system-ui,sans-serif;text-align:left;cursor:pointer}
+.act:hover{background:var(--bubble)}
+.act.danger{color:var(--bad)}
+.act.primary{background:#fff;color:#000}
+.act[disabled]{opacity:.4;cursor:not-allowed}
+.choices{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.seeall{display:flex;align-items:center;min-height:44px;padding:0 12px;color:var(--accent);text-decoration:none;font-size:14px;font-weight:600;border-top:1px solid var(--line);margin-top:4px}
+.lab{font-size:13px;font-weight:600;color:var(--muted)}
+.field{min-height:44px;width:100%;padding:8px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+.count{font-size:12px;color:var(--muted);text-align:right}
+
+/* Écran Mémoire */
+.screen{padding:16px;display:flex;flex-direction:column;gap:12px}
+.gauge{display:flex;flex-direction:column;gap:6px}
+.gl{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);font-weight:600}
+.gl b{color:var(--strong)}
+.bar{height:6px;border-radius:3px;background:var(--bubble);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.hint{margin:0;font-size:13px;color:var(--muted)}
+.callout{border-radius:8px;padding:10px 12px;font-size:14px}
+.callout.warn,.callout.full{background:var(--bubble);color:var(--ink)}
+.addbtn{min-height:44px;border:1px solid var(--accent-dim);border-radius:8px;background:var(--accent-dim);color:var(--accent);font:600 15px system-ui,sans-serif;text-align:left;padding:0 12px;cursor:pointer}
+.addbtn[disabled]{opacity:.4;cursor:not-allowed}
+.optional{outline:1px dashed var(--warn);outline-offset:3px}
+.new{outline:1px dashed var(--accent);outline-offset:3px}
+.facts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.fact{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:8px 4px;background:none;border:0;border-bottom:1px solid var(--line);color:inherit;text-align:left;font:inherit;cursor:pointer}
+.fact:hover{background:var(--surface)}
+.fact .fx{flex:1;display:flex;flex-direction:column;line-height:1.35}
+.fact .ft{font-size:15px;color:var(--ink)}
+.fact .fm{font-size:12px;color:var(--muted)}
+.fact .chev{color:var(--muted)}
+.o-mur{color:var(--accent)}
+.more{padding:12px 4px;font-size:13px;color:var(--muted)}
+.wipe{min-height:44px;border:1px solid var(--line2);border-radius:8px;background:none;color:var(--bad);font:600 15px system-ui,sans-serif;cursor:pointer;margin-top:8px}
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:40px 16px 16px}
+.empty svg{width:72px;height:72px}
+.empty h4{margin:0;font-size:17px;color:var(--strong)}
+.empty p{margin:0;font-size:14px;color:var(--muted)}
+
+/* Réglages et menu */
+.flabel{font-size:13px;font-weight:600;color:var(--muted);margin-top:8px}
+.finput{min-height:44px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);color:var(--ink);padding:0 12px;display:flex;align-items:center;justify-content:space-between;font-size:15px}
+.finput span:last-child{color:var(--accent);font-weight:600}
+.btn2{min-height:44px;border-radius:8px;border:1px solid var(--line2);display:grid;place-items:center;font-weight:600;color:var(--strong);margin-top:8px;font-size:15px}
+.btn1{min-height:44px;border-radius:8px;background:#fff;color:#000;display:grid;place-items:center;font-weight:700;margin-top:8px;font-size:15px}
+.linkb{min-height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;background:none;border:0;color:var(--accent);font:600 16px system-ui,sans-serif;text-align:left;cursor:pointer;border-radius:8px;width:100%}
+.linkb small{color:var(--muted);font-weight:500;font-size:13px}
+.version{text-align:center;color:var(--muted);font-size:13px;margin-top:20px}
+.drawer{flex:1;display:flex;flex-direction:column;background:var(--surface);width:86%;border-right:1px solid var(--line2)}
+.drawer-wrap{flex:1;display:flex;background:#050505}
+.drawer-wrap .peek{flex:1;background:#000;opacity:.35}
+.dh{display:flex;align-items:center;gap:12px;padding:16px}
+.dh svg{width:32px;height:32px}
+.dh b{font-size:22px;font-weight:800;color:var(--strong)}
+.newb{min-height:44px;margin:4px 12px 8px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;display:flex;align-items:center;font-weight:600;color:var(--strong)}
+.grp{padding:12px 24px 4px;font-size:13px;font-weight:600;color:var(--muted)}
+.dr{min-height:44px;display:flex;align-items:center;padding:0 12px;margin:0 12px;border-radius:8px;color:var(--ink);font-weight:500}
+.dr.act{background:var(--bubble);color:var(--strong)}
+.dfoot{margin-top:auto;border-top:1px solid var(--line)}
+.dlink{min-height:44px;display:flex;align-items:center;gap:10px;width:100%;padding:0 24px;background:none;border:0;color:var(--ink);font:600 16px system-ui,sans-serif;text-align:left;cursor:pointer}
+.dlink svg{width:16px;height:16px;color:var(--accent)}
+
+/* Discussion passée ouverte */
+.convov{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;z-index:15}
+.hl{border-radius:8px;transition:background .6s;margin:-6px -8px;padding:6px 8px}
+.hl.on{background:var(--accent-dim)}
+.clink{color:var(--accent);text-decoration:underline;text-underline-offset:2px;cursor:pointer;background:none;border:0;padding:0;font:inherit}
+.clink svg{width:13px;height:13px;vertical-align:-1px;margin-right:3px}
+
+/* Notes autour des écrans */
+.verdict{list-style:none;margin:14px 0 0;padding:0;font-size:14px;max-width:390px}
+.verdict li{padding-left:22px;position:relative;margin-bottom:4px;color:var(--ink)}
+.verdict li::before{position:absolute;left:0;font-weight:800}
+.verdict .p::before{content:"+";color:var(--good)}
+.verdict .m::before{content:"–";color:var(--bad)}
+.note{margin-top:28px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:1240px}
+.note h3{margin:0 0 6px;font-size:17px;color:var(--strong)}
+.note p,.note li{margin:0 0 6px;color:var(--ink);font-size:15px}
+.note ul{margin:0;padding-left:20px}
+.side{display:flex;flex-direction:column;gap:16px;max-width:390px}
+.card{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:14px 16px}
+.card h4{margin:0 0 8px;font-size:15px;color:var(--strong)}
+.card p,.card li{font-size:14px;color:var(--ink);margin:0 0 6px}
+.card ul{margin:0;padding-left:18px}
+.card .mini{background:var(--bg);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.small{margin-top:28px;font-size:13px;color:var(--muted);max-width:90ch}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:is(button,a,.ref):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.src,.pill .chev,.hl{transition:none}}
+</style>
+</head>
+<body>
+<main class="band">
+<h1>La mémoire de Murphy</h1>
+<p class="lead">Maquette de l'étape 4. Murphy tient une <b>fiche</b> de faits courts sur toi, qu'il remplit seul et que tu corriges quand tu veux, et il peut <b>chercher dans tes anciennes discussions</b>. Tous les écrans sont interactifs : touche les lignes « Murphy a retenu », les faits, les numéros, les onglets.</p>
+<ul class="toc">
+<li><a href="#ligne">1 · La ligne sous la réponse</a></li>
+<li><a href="#memoire">2 · L'écran Mémoire</a></li>
+<li><a href="#recherche">3 · Chercher dans les discussions</a></li>
+<li><a href="#question">4 · Une question de Murphy</a></li>
+<li><a href="#a11y">Accessibilité</a></li>
+</ul>
+
+<!-- 1 -->
+<section class="part" id="ligne">
+<h2>1 · « Murphy a retenu » sous la réponse</h2>
+<p class="intro">Trois cas dans la même discussion : un fait <b>retenu</b>, un fait <b>mis à jour</b>, un fait <b>oublié</b>. La ligne se place après la pastille des sources, en dernier sous la réponse. La toucher ouvre un panneau : <b>corriger</b>, <b>supprimer</b> ou <b>annuler</b>.</p>
+<div class="row" id="row1"></div>
+<section class="note">
+<h3>Ma recommandation : A, la ligne discrète</h3>
+<p>La réponse reste le contenu principal ; la pastille des sources est déjà une « puce » touchable, et deux puces empilées se ressemblent trop. La ligne discrète se lit en entier (deux lignes au plus), le chevron › montre qu'elle s'ouvre, et sa zone tactile fait 44 px de haut comme le reste de l'appli.</p>
+<p>Dans le panneau : un fait retenu se <b>corrige</b> ou se <b>supprime</b> (avec confirmation, comme une discussion) ; une mise à jour s'<b>annule</b> (retour à l'ancienne valeur) ; un oubli s'<b>annule</b> (le fait revient). Après ton action, la ligne change de texte pour garder la trace (« Tu as supprimé : … », « Mise à jour annulée : … »).</p>
+</section>
+</section>
+
+<!-- 2 -->
+<section class="part" id="memoire">
+<h2>2 · L'écran « Mémoire »</h2>
+<p class="intro">Il s'ouvre depuis <b>Réglages</b>, sous « Personnalité » (option A), ou depuis le <b>menu</b> (option B), et depuis le lien « Voir toute la mémoire » de chaque panneau. En pointillés violets : ce qui est nouveau. La jauge et « Ajouter un fait » restent violets à tout niveau de remplissage.</p>
+<div class="row">
+  <article class="opt">
+    <h3>Où on le trouve</h3>
+    <p>Touche « Mémoire » pour aller à l'écran.</p>
+    <div class="tabs" role="group" aria-label="Accès à l'écran Mémoire">
+      <button type="button" data-acc="A" aria-pressed="true">A · Réglages</button>
+      <button type="button" data-acc="B" aria-pressed="false">B · Menu</button>
+    </div>
+    <div class="phone" id="accPhone"></div>
+    <ul class="verdict" id="accVerdict"></ul>
+  </article>
+  <article class="opt">
+    <h3>L'écran Mémoire</h3>
+    <p>Touche un fait pour le corriger ou le supprimer ; « Tout effacer » demande confirmation.</p>
+    <div class="tabs" role="group" aria-label="État de la fiche">
+      <button type="button" data-st="list" aria-pressed="true">23 faits</button>
+      <button type="button" data-st="warn" aria-pressed="false">Presque pleine</button>
+      <button type="button" data-st="full" aria-pressed="false">Pleine</button>
+      <button type="button" data-st="empty" aria-pressed="false">Vide</button>
+    </div>
+    <div class="phone" id="memPhone"></div>
+  </article>
+  <div class="side">
+    <div class="card">
+      <h4>Quand la fiche est pleine (100 faits)</h4>
+      <p>Décision du propriétaire : Murphy oublie de lui-même le fait le moins utile, le signale (« Murphy a oublié »), et l'annulation fait revenir l'ancien fait à la place du nouveau.</p>
+      <div class="mini">
+        <button type="button" class="mem A gone" id="fullLine" aria-label="Murphy a oublié : Lit surtout le soir, pour faire de la place. Murphy a retenu : Joue au tennis le jeudi."><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="mt"><b>Murphy a oublié :</b> <s>Lit surtout le soir</s> <span class="prev">(pour faire de la place)</span></span><span class="chev" aria-hidden="true">›</span></button><button type="button" class="mem A" aria-label="Murphy a retenu : Joue au tennis le jeudi"><svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span class="mt"><b>Murphy a retenu :</b> Joue au tennis le jeudi</span><span class="chev" aria-hidden="true">›</span></button>
+      </div>
+      <p style="margin-top:10px">À 90 faits, l'écran prévient (« Plus que 10 places »). Annuler l'oubli fait revenir « Lit surtout le soir » et retire « Joue au tennis le jeudi ».</p>
+    </div>
+    <div class="card">
+      <h4>Ce qu'affiche chaque fait</h4>
+      <ul>
+        <li>Le fait, en une phrase courte.</li>
+        <li>Son origine : <b>Dit par toi</b>, <span class="o-mur">✦ Déduit par Murphy</span> ou <b>Ajouté par toi</b> (à la main).</li>
+        <li>Sa date. Dans le panneau : la discussion d'où il vient, à toucher pour l'ouvrir, ou « une discussion supprimée ».</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Ce qui n'est jamais noté</h4>
+      <p>Mots de passe, codes, numéros de carte, clés. L'écran le rappelle en haut de la fiche ; le serveur les refuse aussi, en plus des consignes données au modèle.</p>
+    </div>
+  </div>
+</div>
+<section class="note">
+<h3>Ma recommandation : A, depuis Réglages</h3>
+<p>« Personnalité » est déjà dans Réglages : la Mémoire, qui règle elle aussi ce que Murphy sait de toi, va à côté. Le menu reste consacré aux discussions. Le chemin plus long (menu → Réglages → Mémoire) est compensé par le lien « Voir toute la mémoire » de chaque panneau, là où on en a besoin. La liste est triée du plus récent au plus ancien, sans filtre : à 100 faits au plus, elle se parcourt.</p>
+</section>
+</section>
+
+<!-- 3 -->
+<section class="part" id="recherche">
+<h2>3 · Chercher dans les anciennes discussions</h2>
+<p class="intro">Murphy cherche par mots-clés (SQLite FTS5, tout reste sur le serveur). La ligne d'outil le dit : « cherche « far breton » dans tes conversations ». Ensuite, deux façons de mener à la discussion trouvée. Touche le lien ou le numéro <b>1</b>, puis la ligne de la discussion.</p>
+<div class="row" id="row3"></div>
+<section class="note">
+<h3>Ma recommandation : B, la discussion comme une source numérotée</h3>
+<p>C'est le mécanisme de la maquette C, déjà validé et codé : le modèle écrit <b>[1]</b>, le serveur sait à quelle discussion ce numéro renvoie, et l'appli ouvre la discussion à l'endroit cité, mis en évidence un instant. Le modèle n'écrit jamais d'identifiant lui-même, donc pas de lien inventé. Une même réponse peut mêler web et discussions dans une seule liste. Une discussion supprimée depuis n'est plus cherchable ; si elle était déjà citée, sa ligne devient grise : « Discussion supprimée ».</p>
+<p>Les lignes d'outil sont dessinées ici à l'ancienne ; dans l'appli, elles suivront l'option B des bulles d'outils (#103, en cours) : « Murphy fouille tes vieilles discussions… » pendant la recherche, puis dans « N étapes ».</p>
+</section>
+</section>
+
+<!-- 4 -->
+<section class="part" id="question">
+<h2>4 · Une question de Murphy</h2>
+<p class="intro">Murphy ne pose une question que si une information lui manque pour bien répondre, <b>une seule par réponse</b>, et jamais pour remplir la fiche. La question est du texte normal, sans bouton spécial. La réponse du propriétaire donne un fait « Dit par toi » ; le lendemain, Murphy n'a plus besoin de demander.</p>
+<div class="row">
+  <article class="opt">
+    <h3>Il manque la ville pour la météo</h3>
+    <p>La fiche est vide au départ. Touche la ligne « Murphy a retenu ».</p>
+    <div class="phone" id="qPhone"></div>
+  </article>
+  <div class="side">
+    <div class="card">
+      <h4>Les règles, dans les consignes du serveur</h4>
+      <ul>
+        <li>Une question seulement si la réponse en dépend (la ville pour la météo, la date pour un rappel).</li>
+        <li>Au plus une question par réponse, en fin de réponse.</li>
+        <li>Jamais une question « pour mieux te connaître ».</li>
+        <li>Si un fait de la fiche répond déjà, Murphy s'en sert sans redemander.</li>
+        <li>Murphy note ce qui est <b>dit</b> (« c'est là que j'habite ») ; il ne déduit pas « habite à Grenoble » d'une simple demande de météo pour Grenoble.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Pas d'option ici</h4>
+      <p>J'ai écarté une « carte question » avec des réponses toutes faites : pour une ville ou une date, on ne peut pas deviner les choix, et une carte ferait de chaque question un formulaire. Le texte suffit, et le champ de saisie reste la seule façon de répondre.</p>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- A11y -->
+<section class="part" id="a11y">
+<h2>Accessibilité</h2>
+<div class="row">
+<div class="card">
+<h4>Zones tactiles (44 px au moins)</h4>
+<ul>
+<li>Ligne mémoire, puce, pastille des sources, lignes de source, faits, boutons des panneaux, onglets : 44 px de haut au moins (<code>MIN_TOUCH</code>).</li>
+<li>Les numéros de source dans le texte restent petits (18 px), comme à l'étape 3 : les lecteurs d'écran les atteignent par les actions du message, et la pastille dessous les ouvre aussi.</li>
+<li>Un fait de la liste fait 56 px de haut (deux lignes de texte).</li>
+</ul>
+</div>
+<div class="card">
+<h4>Lecteurs d'écran</h4>
+<ul>
+<li>Ligne mémoire : hors de la cellule du message (comme « Réessayer »), rôle bouton, étiquette « Murphy a retenu : Habite à Annecy », indice « Ouvre le panneau pour corriger ou supprimer ». Le barré de « oublié » n'est pas lu : le verbe porte le sens.</li>
+<li>Annonce polie (<code>announceForAccessibility</code>) une fois la réponse finie : « Murphy a retenu : … », pas pendant le flux.</li>
+<li>Panneau : <code>accessibilityViewIsModal</code>, titre en rôle en-tête, retour système et geste d'échappement qui ferment ; la question de suppression est annoncée, comme pour une discussion.</li>
+<li>Fait : étiquette « Habite à Grenoble. Dit par toi, le 3 décembre. », actions « Corriger » et « Supprimer » proposées au lecteur d'écran comme pour les discussions du menu.</li>
+<li>Jauge : rôle barre de progression, valeur « 23 faits sur 100 ». L'origine est écrite en toutes lettres, pas seulement en couleur.</li>
+<li>Discussion citée : ligne de rôle lien, étiquette « Source 1 : tes discussions, 12 novembre, Recette du far breton », indice « Ouvre la discussion ».</li>
+</ul>
+</div>
+<div class="card">
+<h4>Mouvement et contraste</h4>
+<ul>
+<li>Mise en évidence du message cité : fondu de 250 ms, immédiat si le système demande moins d'animations.</li>
+<li>Gris #A1A1A1 sur noir : 8 pour 1 ; violet #A78BFA sur noir : 7 pour 1 ; jaune et rouge d'alerte au-dessus de 4,5 pour 1 sur leurs fonds.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<p class="small">Contenu d'exemple : prénom, villes, faits, sites et discussions sont inventés pour la maquette. La police est celle du système pour ne rien charger ; l'appli garde Plus Jakarta Sans.</p>
+</main>
+
+<script>
+{
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const MASCOT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c5.2 0 9.5 3.7 9.5 8.3S17.2 19 12 19c-1 0-2-.1-2.9-.4L4.5 21l1.2-3.8C3.7 15.7 2.5 13.4 2.5 10.8 2.5 6.2 6.8 2.5 12 2.5z" fill="#A78BFA"/><circle cx="9" cy="10.5" r="1.3" fill="#2E1065"/><circle cx="15" cy="10.5" r="1.3" fill="#2E1065"/><path d="M9.5 13.5c1.4 1.2 3.6 1.2 5 0" stroke="#2E1065" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>`;
+const WHO = `<div class="who">${MASCOT}Murphy</div>`;
+const ICON_MEM = `<svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+const ICON_CONV = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>`;
+const tool = (t) => `<div class="tool"><i></i>${t}</div>`;
+const composer = `<div class="composer"><span>Écris à Murphy…</span><span aria-hidden="true">↑</span></div>`;
+const top = (title, back) => `<div class="top"><button class="burger" type="button" aria-label="${back ? 'Retour' : 'Ouvrir le menu'}">${back ? '←' : '☰'}</button><span class="t">${title}</span></div>`;
+const btn = (act, label, cls = '', dis = false) => `<button type="button" class="act ${cls}" data-act="${act}"${dis ? ' disabled' : ''}>${esc(label)}</button>`;
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- Panneau du bas ---------- */
+function openSheet(phone, opener, render) {
+  closeSheet(phone, false);
+  const veil = document.createElement('div');
+  veil.className = 'veil';
+  veil.innerHTML = '<div class="sheet" role="dialog" aria-modal="true"></div><button class="backdrop" type="button" aria-label="Fermer le panneau"></button>';
+  veil.style.flexDirection = 'column-reverse';
+  phone.appendChild(veil);
+  phone._opener = opener;
+  const sheet = veil.querySelector('.sheet');
+  const api = {
+    sheet,
+    show(html, handlers = {}) {
+      sheet.innerHTML = html;
+      sheet.querySelectorAll('[data-act]').forEach((b) => { b.onclick = () => handlers[b.dataset.act]?.(); });
+      const h = sheet.querySelector('.sh');
+      if (h) { h.tabIndex = -1; sheet.setAttribute('aria-label', h.textContent); }
+      const input = sheet.querySelector('input');
+      (input || h)?.focus();
+      if (input) input.setSelectionRange(input.value.length, input.value.length);
+    },
+    close: () => closeSheet(phone, true),
+  };
+  veil.querySelector('.backdrop').onclick = api.close;
+  veil.addEventListener('keydown', (e) => { if (e.key === 'Escape') api.close(); });
+  render(api);
+  return api;
+}
+function closeSheet(phone, restore) {
+  phone.querySelector(':scope > .veil')?.remove();
+  if (restore && phone._opener?.isConnected) phone._opener.focus();
+}
+const say = (phone, text) => { const live = phone.querySelector('.sr'); if (live) { live.textContent = ''; setTimeout(() => { live.textContent = text; }, 50); } };
+
+/* ---------- Ligne mémoire ---------- */
+const MEMS = {};
+const KIND = {
+  retenu: { lead: 'Murphy a retenu', chip: 'Retenu', title: 'Murphy a retenu' },
+  maj: { lead: 'Murphy a mis à jour', chip: 'Mis à jour', title: 'Murphy a mis à jour' },
+  oublie: { lead: 'Murphy a oublié', chip: 'Oublié', title: 'Murphy a oublié' },
+  supprime: { lead: 'Tu as supprimé', chip: 'Supprimé', title: 'Fait supprimé' },
+  remis: { lead: 'Remis en mémoire', chip: 'Remis', title: 'Remis en mémoire' },
+  annule: { lead: 'Mise à jour annulée', chip: 'Annulé', title: 'Mise à jour annulée' },
+};
+const isGone = (m) => m.kind === 'oublie' || m.kind === 'supprime';
+function memInner(m) {
+  const k = KIND[m.kind];
+  const fact = isGone(m) ? `<s>${esc(m.fact)}</s>` : esc(m.fact);
+  const prev = m.kind === 'maj' ? ` <span class="prev">(avant : ${esc(m.prevShort)})</span>` : '';
+  const fixed = m.fixed && !isGone(m) ? ' <span class="prev">· corrigé par toi</span>' : '';
+  if (m.style === 'B') return `${ICON_MEM}<span class="ct"><b>${k.chip}</b> · ${fact}${m.fixed && !isGone(m) ? ' · corrigé' : ''}</span>`;
+  return `${ICON_MEM}<span class="mt"><b>${k.lead} :</b> ${fact}${prev}${fixed}</span><span class="chev" aria-hidden="true">›</span>`;
+}
+function memLabel(m) {
+  let s = `${KIND[m.kind].lead} : ${m.fact}`;
+  if (m.kind === 'maj') s += `, avant : ${m.prev}`;
+  if (m.fixed && !isGone(m)) s += ', corrigé par toi';
+  return s;
+}
+function memLine(id, m) {
+  MEMS[id] = m;
+  return `<button type="button" class="mem ${m.style}${isGone(m) ? ' gone' : ''}" data-mem="${id}" aria-haspopup="dialog" aria-label="${esc(memLabel(m))}">${memInner(m)}</button>`;
+}
+function refreshMem(id) {
+  const m = MEMS[id];
+  const el = document.querySelector(`[data-mem="${id}"]`);
+  el.innerHTML = memInner(m);
+  el.setAttribute('aria-label', memLabel(m));
+  el.classList.toggle('gone', isGone(m));
+}
+function memSheet(id, opener) {
+  const m = MEMS[id];
+  const phone = opener.closest('.phone');
+  openSheet(phone, opener, (s) => {
+    const done = (msg) => { refreshMem(id); s.close(); say(phone, msg); };
+    const main = () => {
+      let acts = '';
+      if (m.kind === 'retenu' || m.kind === 'remis' || m.kind === 'annule') acts = btn('fix', 'Corriger') + btn('del', 'Supprimer', 'danger');
+      if (m.kind === 'maj') acts = btn('fix', 'Corriger') + btn('undo', `Annuler : revenir à « ${m.prev} »`) + btn('del', 'Supprimer', 'danger');
+      if (m.kind === 'oublie') acts = btn('restore', 'Annuler : s’en souvenir de nouveau');
+      if (m.kind === 'supprime') acts = btn('restore', 'Annuler la suppression');
+      s.show(`<h3 class="sh">${KIND[m.kind].title}</h3>
+        <div class="factbox${isGone(m) ? ' struck' : ''}">${esc(m.fact)}</div>
+        ${m.kind === 'maj' ? `<p class="meta">Avant : ${esc(m.prev)}</p>` : ''}
+        <p class="meta">${esc(m.fixed ? 'Corrigé par toi' : m.origin)} · ${esc(m.when)} · dans cette discussion</p>
+        <div class="acts">${acts}</div>
+        <a class="seeall" href="#memoire" data-act="all">Voir toute la mémoire ›</a>`, {
+        fix: edit,
+        del: confirmDel,
+        undo: () => { m.fact = m.prev; m.kind = 'annule'; m.fixed = false; done(`Mise à jour annulée : ${m.fact}`); },
+        restore: () => { m.kind = 'remis'; done(`Remis en mémoire : ${m.fact}`); },
+        all: () => closeSheet(phone, false),
+      });
+    };
+    const edit = () => {
+      s.show(`<h3 class="sh">Corriger ce que Murphy retient</h3>
+        <label class="lab" for="fix-${id}">Le fait</label>
+        <input class="field" id="fix-${id}" value="${esc(m.fact)}" maxlength="120">
+        <div class="count" aria-live="polite"><span>${m.fact.length}</span> / 120</div>
+        <div class="choices">${btn('cancel', 'Annuler')}${btn('save', 'Enregistrer', 'primary')}</div>`, {
+        cancel: main,
+        save: () => {
+          const v = s.sheet.querySelector('input').value.trim();
+          if (!v) return;
+          if (v !== m.fact) { m.fact = v; m.fixed = true; }
+          done(`Corrigé : ${m.fact}`);
+        },
+      });
+      const input = s.sheet.querySelector('input');
+      input.oninput = () => { s.sheet.querySelector('.count span').textContent = input.value.length; };
+      input.onkeydown = (e) => { if (e.key === 'Enter') s.sheet.querySelector('[data-act=save]').click(); };
+    };
+    const confirmDel = () => s.show(`<h3 class="sh">Supprimer ce fait ?</h3>
+      <p class="body">« ${esc(m.fact)} » sera effacé de la mémoire. Murphy ne s'en souviendra plus.</p>
+      <div class="choices">${btn('cancel', 'Annuler')}${btn('ok', 'Supprimer', 'danger')}</div>`, {
+      cancel: main,
+      ok: () => { m.kind = 'supprime'; m.fixed = false; done(`Supprimé : ${m.fact}`); },
+    });
+    main();
+  });
+}
+
+/* ---------- Sources (maquette C) ---------- */
+const disc = (s) => `<span class="ico" style="background:${s.c}" aria-hidden="true">${s.conv ? ICON_CONV : esc(s.site[0].toUpperCase())}</span>`;
+const ref = (v, n) => `<button class="ref" type="button" data-v="${v}" data-n="${n}" aria-label="Source ${n}">${n}</button>`;
+function pillAndList(v, sources) {
+  const rows = sources.map((s, i) => {
+    const label = s.conv ? `Source ${i + 1} : tes discussions, ${s.dateLong}, ${s.title}` : `Source ${i + 1} : ${s.site}, ${s.title}`;
+    return `<button type="button" class="src" data-v="${v}" data-i="${i + 1}"${s.conv ? ' data-conv="1"' : ''} aria-label="${esc(label)}"><span class="n">${i + 1}</span>${disc(s)}<span class="tx"><span class="site">${esc(s.site)}</span><span class="ttl">${esc(s.title)}</span></span></button>`;
+  }).join('');
+  const n = sources.length;
+  return `<button class="pill" type="button" data-pill="${v}" aria-expanded="false" aria-controls="fold${v}"><span class="stack">${sources.slice(0, 3).map(disc).join('')}</span>${n} ${n > 1 ? 'sources' : 'source'}<span class="chev" aria-hidden="true">⌄</span></button>
+  <div class="srcs fold" id="fold${v}" hidden>${rows}</div>`;
+}
+const openFold = (v, open) => {
+  const pill = document.querySelector(`[data-pill="${v}"]`);
+  const fold = document.getElementById(`fold${v}`);
+  pill.setAttribute('aria-expanded', String(open));
+  fold.hidden = !open;
+};
+let flashTimer = 0;
+const flash = (v, n) => {
+  document.querySelectorAll(`.src[data-v="${v}"]`).forEach((el) => el.classList.toggle('on', el.dataset.i === String(n)));
+  document.querySelector(`.src[data-v="${v}"][data-i="${n}"]`)?.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => document.querySelectorAll('.src.on').forEach((e) => e.classList.remove('on')), 1600);
+};
+
+/* ---------- 1 · La ligne sous la réponse ---------- */
+const MARKET = [
+  { site: 'ville-pratique.fr', title: 'Les marchés de la semaine, jour par jour', c: '#A78BFA' },
+  { site: 'producteurs-du-coin.fr', title: 'Où trouver un marché de producteurs le samedi', c: '#86EFAC' },
+];
+const OPT1 = [
+  { v: 'A', name: 'Ligne discrète', rec: true, desc: 'Une ligne grise, l’icône et le verbe, un chevron. Elle se lit en entier.',
+    pro: ['Calme : la réponse reste au premier plan', 'Ne se confond pas avec la pastille des sources', 'Le fait se lit en entier, avec l’ancienne valeur'],
+    con: ['Moins évident au premier coup d’œil qu’elle se touche (le chevron l’indique)'] },
+  { v: 'B', name: 'Puce', rec: false, desc: 'Une puce violette sous la pastille des sources.',
+    pro: ['Se voit tout de suite', 'Clairement touchable'],
+    con: ['Deux puces empilées se ressemblent et se disputent l’attention', 'Texte coupé dès que le fait est long, ancienne valeur masquée', 'Attire l’œil plus que la réponse elle-même'] },
+];
+document.getElementById('row1').innerHTML = OPT1.map((o) => {
+  const v = `L${o.v}`;
+  const base = { style: o.v };
+  return `<article class="opt">
+<h3>${o.v} · ${o.name}${o.rec ? '<span class="tag">Recommandé</span>' : ''}</h3>
+<p>${o.desc}</p>
+<div class="phone">
+  ${top('Marchés du samedi')}
+  <div class="chat">
+    <div class="me">Je viens d’emménager à Annecy. Il y a un marché le samedi matin ?</div>
+    ${WHO}
+    ${tool('cherche « marché samedi Annecy » sur internet')}
+    <div class="ans"><p>Oui : un marché en centre-ville le samedi matin${ref(v, 1)}, et un marché de producteurs un peu plus loin${ref(v, 2)}.</p></div>
+    <div class="under">
+      ${pillAndList(v, MARKET)}
+      ${memLine(`${v}1`, { ...base, kind: 'retenu', fact: 'Habite à Annecy', origin: 'Dit par toi', when: 'aujourd’hui, 9 h 12' })}
+    </div>
+    <div class="me">Ah non, erreur de ma part : j’habite à Grenoble, Annecy c’est pour le travail.</div>
+    ${WHO}
+    <div class="ans"><p>Compris, je corrige.</p></div>
+    <div class="under">
+      ${memLine(`${v}2`, { ...base, kind: 'maj', fact: 'Habite à Grenoble', prev: 'Habite à Annecy', prevShort: 'Annecy', origin: 'Dit par toi', when: 'aujourd’hui, 9 h 14' })}
+    </div>
+    <div class="me">Et oublie que je n’aime pas le poisson, j’ai changé d’avis.</div>
+    ${WHO}
+    <div class="ans"><p>C’est oublié.</p></div>
+    <div class="under">
+      ${memLine(`${v}3`, { ...base, kind: 'oublie', fact: 'N’aime pas le poisson', origin: 'Oublié à ta demande', when: 'aujourd’hui, 9 h 15' })}
+    </div>
+  </div>
+  ${composer}
+  <div class="sr" aria-live="polite"></div>
+</div>
+<ul class="verdict">${o.pro.map((t) => `<li class="p">${t}</li>`).join('')}${o.con.map((t) => `<li class="m">${t}</li>`).join('')}</ul>
+</article>`;
+}).join('');
+
+/* ---------- 2 · Écran Mémoire ---------- */
+const ORIGIN = { toi: 'Dit par toi', murphy: 'Déduit par Murphy', main: 'Ajouté par toi' };
+const FACTS = [
+  ['Habite à Grenoble', 'toi', '3 déc.', '3 décembre', 'Marchés du samedi'],
+  ['Préfère les réponses courtes', 'toi', '3 déc.', '3 décembre', 'Marchés du samedi'],
+  ['Va courir le dimanche matin', 'murphy', '1er déc.', '1er décembre', 'Sortie du dimanche'],
+  ['Travaille dans l’informatique', 'murphy', '30 nov.', '30 novembre', null],
+  ['Prénom : Alex', 'toi', '28 nov.', '28 novembre', 'Premiers pas'],
+  ['A un chat, Biscotte', 'toi', '27 nov.', '27 novembre', 'Premiers pas'],
+  ['Ne mange pas de champignons', 'toi', '26 nov.', '26 novembre', 'Idées de repas'],
+  ['Se lève vers 7 h en semaine', 'murphy', '25 nov.', '25 novembre', 'Réveil du lundi'],
+  ['Préfère le tutoiement', 'main', '24 nov.', '24 novembre', 'main'],
+  ['Apprend l’espagnol', 'toi', '22 nov.', '22 novembre', 'Vocabulaire espagnol'],
+  ['Va au travail à vélo', 'murphy', '21 nov.', '21 novembre', 'Météo du matin'],
+  ['Allergique aux arachides', 'toi', '20 nov.', '20 novembre', 'Idées de repas'],
+  ['Joue de la guitare', 'toi', '19 nov.', '19 novembre', 'Accords faciles'],
+  ['Aime les films de science-fiction', 'murphy', '18 nov.', '18 novembre', null],
+  ['Part en vacances en Espagne en juillet', 'murphy', '17 nov.', '17 novembre', 'Vocabulaire espagnol'],
+  ['Fait de la musculation trois fois par semaine', 'toi', '15 nov.', '15 novembre', 'Programme de muscu'],
+  ['Ne boit pas de café', 'toi', '14 nov.', '14 novembre', 'Idées de repas'],
+  ['Aime la cuisine bretonne', 'murphy', '12 nov.', '12 novembre', 'Recette du far breton'],
+  ['Lit surtout le soir', 'murphy', '10 nov.', '10 novembre', 'Livres à lire'],
+  ['Aime les réponses en listes', 'murphy', '9 nov.', '9 novembre', 'Livres à lire'],
+  ['Anniversaire : 14 mars', 'toi', '8 nov.', '8 novembre', 'Premiers pas'],
+  ['Cuisine surtout le week-end', 'murphy', '7 nov.', '7 novembre', 'Idées de repas'],
+  ['Utilise un téléphone Android', 'murphy', '6 nov.', '6 novembre', 'Premiers pas'],
+].map(([t, o, d, dl, from]) => ({ t, o, d, dl, from }));
+const CAP = 100;
+const memPhone = document.getElementById('memPhone');
+const mem = { facts: [], extra: 0 };
+let refreshAcc = () => {};
+function setMemState(st) {
+  mem.facts = st === 'empty' ? [] : FACTS.map((f) => ({ ...f }));
+  mem.extra = st === 'full' ? CAP - FACTS.length : st === 'warn' ? 93 - FACTS.length : 0;
+  document.querySelectorAll('[data-st]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.st === st)));
+  renderMem();
+}
+const total = () => mem.facts.length + mem.extra;
+function originHtml(o) { return o === 'murphy' ? '<span class="o-mur">✦ Déduit par Murphy</span>' : ORIGIN[o]; }
+function renderMem(focusSel) {
+  const n = total();
+  const state = n === 0 ? 'empty' : n >= CAP ? 'full' : n >= 90 ? 'warn' : 'ok';
+  const addBtn = `<button type="button" class="addbtn" data-madd${state === 'full' ? ' disabled aria-disabled="true"' : ''}>＋ Ajouter un fait</button>`;
+  let body;
+  if (state === 'empty') {
+    body = `<div class="empty">${MASCOT}<h4>Murphy ne sait encore rien de toi</h4>
+      <p>Quand tu lui dis quelque chose d’utile à retenir, comme ta ville ou ta façon de préférer les réponses, il le note ici et te le signale sous sa réponse.</p>
+      <p>Il ne note jamais de mot de passe, de code, de numéro de carte ni de clé.</p></div>${addBtn}`;
+  } else {
+    const callout = state === 'full'
+      ? '<div class="callout full" role="status">Fiche pleine. Pour retenir quelque chose de nouveau, Murphy oubliera de lui-même le fait le moins utile, et te le signalera.</div>'
+      : state === 'warn' ? `<div class="callout warn" role="status">Plus que ${CAP - n} places. Quand la fiche sera pleine, Murphy oubliera de lui-même le fait le moins utile.</div>` : '';
+    const rows = mem.facts.map((f, i) => `<li><button type="button" class="fact" data-fi="${i}" aria-haspopup="dialog" aria-label="${esc(`${f.t}. ${ORIGIN[f.o]}, le ${f.dl}.`)}"><span class="fx"><span class="ft">${esc(f.t)}</span><span class="fm">${originHtml(f.o)} · ${f.d}</span></span><span class="chev" aria-hidden="true">›</span></button></li>`).join('');
+    body = `<div class="gauge">
+        <div class="gl"><span>Remplissage</span><b>${n} / ${CAP}</b></div>
+        <div class="bar ${state === 'full' ? 'full' : state === 'warn' ? 'warn' : ''}" role="progressbar" aria-label="Remplissage de la mémoire" aria-valuemin="0" aria-valuemax="${CAP}" aria-valuenow="${n}" aria-valuetext="${n} faits sur ${CAP}"><i style="width:${Math.min(100, (n / CAP) * 100)}%"></i></div>
+      </div>
+      ${callout}
+      <p class="hint">Murphy lit toute cette fiche à chaque message. Il n’y note jamais de mot de passe, de code, de numéro de carte ni de clé.</p>
+      ${addBtn}
+      <ul class="facts">${rows}</ul>
+      ${mem.extra ? `<div class="more">… et ${mem.extra} autres faits plus anciens</div>` : ''}
+      <button type="button" class="wipe" data-mwipe>Tout effacer</button>`;
+  }
+  memPhone.innerHTML = `${top('Mémoire', true)}<div class="scroll"><div class="screen">${body}</div></div><div class="sr" aria-live="polite"></div>`;
+  if (focusSel) memPhone.querySelector(focusSel)?.focus();
+  refreshAcc();
+}
+function factSheet(i, opener) {
+  const f = mem.facts[i];
+  openSheet(memPhone, opener, (s) => {
+    const from = f.from === 'main' ? 'Ajouté à la main' : f.from ? `Appris dans <a href="#" data-act="open">« ${esc(f.from)} »</a>` : 'Appris dans une discussion supprimée';
+    const main = () => s.show(`<h3 class="sh">${esc(f.t)}</h3>
+      <p class="meta">${ORIGIN[f.o]}, le ${f.dl}</p>
+      <p class="meta">${from}</p>
+      <div class="acts">${btn('fix', 'Corriger')}${btn('del', 'Supprimer', 'danger')}</div>`, {
+      fix: edit, del: confirmDel, open: () => { s.close(); say(memPhone, `Ouverture de la discussion « ${f.from} »`); },
+    });
+    const edit = () => {
+      s.show(`<h3 class="sh">Corriger le fait</h3>
+        <label class="lab" for="mfix">Le fait</label>
+        <input class="field" id="mfix" value="${esc(f.t)}" maxlength="120">
+        <div class="count"><span>${f.t.length}</span> / 120</div>
+        <div class="choices">${btn('cancel', 'Annuler')}${btn('save', 'Enregistrer', 'primary')}</div>`, {
+        cancel: main,
+        save: () => {
+          const v = s.sheet.querySelector('input').value.trim();
+          if (!v) return;
+          if (v !== f.t) { f.t = v; f.o = 'toi'; f.d = '3 déc.'; f.dl = '3 décembre'; }
+          s.close(); renderMem(`[data-fi="${i}"]`); say(memPhone, `Corrigé : ${f.t}`);
+        },
+      });
+      const input = s.sheet.querySelector('input');
+      input.oninput = () => { s.sheet.querySelector('.count span').textContent = input.value.length; };
+      input.onkeydown = (e) => { if (e.key === 'Enter') s.sheet.querySelector('[data-act=save]').click(); };
+    };
+    const confirmDel = () => s.show(`<h3 class="sh">Supprimer ce fait ?</h3>
+      <p class="body">« ${esc(f.t)} » sera effacé. Murphy ne s’en souviendra plus.</p>
+      <div class="choices">${btn('cancel', 'Annuler')}${btn('ok', 'Supprimer', 'danger')}</div>`, {
+      cancel: main,
+      ok: () => { mem.facts.splice(i, 1); s.close(); renderMem('.fact, .addbtn'); say(memPhone, `Supprimé : ${f.t}`); },
+    });
+    main();
+  });
+}
+function addSheet(opener) {
+  openSheet(memPhone, opener, (s) => {
+    s.show(`<h3 class="sh">Ajouter un fait</h3>
+      <label class="lab" for="madd">Ce que Murphy doit savoir</label>
+      <input class="field" id="madd" placeholder="Ex. : Préfère les réponses courtes" maxlength="120">
+      <div class="count"><span>0</span> / 120</div>
+      <p class="meta">Une phrase courte. Murphy le lira dès le prochain message.</p>
+      <div class="choices">${btn('cancel', 'Annuler')}${btn('save', 'Ajouter', 'primary')}</div>`, {
+      cancel: s.close,
+      save: () => {
+        const v = s.sheet.querySelector('input').value.trim();
+        if (!v) return;
+        mem.facts.unshift({ t: v, o: 'main', d: '3 déc.', dl: '3 décembre', from: 'main' });
+        s.close(); renderMem('[data-fi="0"]'); say(memPhone, `Ajouté : ${v}`);
+      },
+    });
+    const input = s.sheet.querySelector('input');
+    input.oninput = () => { s.sheet.querySelector('.count span').textContent = input.value.length; };
+    input.onkeydown = (e) => { if (e.key === 'Enter') s.sheet.querySelector('[data-act=save]').click(); };
+  });
+}
+function wipeSheet(opener) {
+  openSheet(memPhone, opener, (s) => s.show(`<h3 class="sh">Tout effacer ?</h3>
+    <p class="body">Les ${total()} faits seront effacés. Murphy ne se souviendra plus de rien sur toi.</p>
+    <p class="meta">Tes discussions ne sont pas touchées : Murphy pourra toujours y chercher.</p>
+    <div class="choices">${btn('cancel', 'Annuler')}${btn('ok', 'Tout effacer', 'danger')}</div>`, {
+    cancel: s.close,
+    ok: () => { mem.facts = []; mem.extra = 0; s.close(); renderMem('.addbtn'); say(memPhone, 'Mémoire effacée'); },
+  }));
+}
+document.querySelectorAll('[data-st]').forEach((b) => { b.onclick = () => setMemState(b.dataset.st); });
+setMemState('list');
+
+/* Accès */
+const accPhone = document.getElementById('accPhone');
+const MEM_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+const ACC = {
+  A: {
+    html: () => `${top('Réglages', true)}<div class="scroll"><div class="screen" style="gap:6px">
+      <div class="flabel">Adresse du serveur</div><div class="finput"><span>http://192.168.1.10:3000</span><span></span></div>
+      <div class="flabel">Code d’accès</div><div class="finput"><span>•••• enregistré</span><span>Modifier</span></div>
+      <div class="btn2">Tester la connexion</div>
+      <div class="btn1">Enregistrer</div>
+      <button type="button" class="linkb" style="margin-top:6px">Personnalité</button>
+      <button type="button" class="linkb new" data-goto-mem aria-label="Mémoire, ${total()} faits sur ${CAP}">Mémoire <small>${total()} / ${CAP}</small></button>
+      <div class="version">Version 0.4.0</div></div></div>`,
+    pro: ['Suit la navigation actuelle : Personnalité y est déjà', 'Le menu reste consacré aux discussions', 'Le compteur se voit avant d’ouvrir'],
+    con: ['Deux touchers depuis une discussion (compensé par « Voir toute la mémoire » dans chaque panneau)'],
+  },
+  B: {
+    html: () => `<div class="drawer-wrap"><div class="drawer">
+      <div class="dh">${MASCOT}<b>Murphy</b></div>
+      <div class="newb">＋ Nouvelle discussion</div>
+      <div class="grp">Aujourd’hui</div><div class="dr act">Marchés du samedi</div><div class="dr">Météo de demain</div>
+      <div class="grp">Plus tôt</div><div class="dr">Sortie du dimanche</div><div class="dr">Recette du far breton</div><div class="dr">Premiers pas</div>
+      <div class="dfoot"><button type="button" class="dlink new" data-goto-mem>${MEM_ICON}Mémoire</button><button type="button" class="dlink">⚙ Réglages</button></div>
+    </div><div class="peek"></div></div>`,
+    pro: ['Un seul toucher depuis n’importe quelle discussion'],
+    con: ['Le menu mélange discussions et réglages', 'Personnalité reste dans Réglages : deux réglages proches à deux endroits'],
+  },
+};
+function setAcc(k) {
+  accPhone.innerHTML = ACC[k].html();
+  document.getElementById('accVerdict').innerHTML = ACC[k].pro.map((t) => `<li class="p">${t}</li>`).join('') + ACC[k].con.map((t) => `<li class="m">${t}</li>`).join('');
+  document.querySelectorAll('[data-acc]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.acc === k)));
+}
+document.querySelectorAll('[data-acc]').forEach((b) => { b.onclick = () => setAcc(b.dataset.acc); });
+setAcc('A');
+refreshAcc = () => { if (document.querySelector('[data-acc="A"]').getAttribute('aria-pressed') === 'true') setAcc('A'); };
+
+/* ---------- 3 · Recherche dans les discussions ---------- */
+const CONV = { site: 'Tes discussions · 12 nov.', title: 'Recette du far breton', dateLong: '12 novembre', c: '#A78BFA', conv: true };
+const WEB = { site: 'recettes-du-terroir.fr', title: 'Far breton moelleux : le secret de la cuisson', c: '#86EFAC' };
+const OPT3 = [
+  { v: 'A', name: 'Lien dans le texte', rec: false, desc: 'Murphy écrit « la discussion du 12 novembre » comme un lien qui l’ouvre.',
+    pro: ['Naturel : se lit comme une phrase', 'Aucun élément en plus sous la réponse'],
+    con: ['Le modèle doit écrire le lien avec le bon identifiant : risque de lien inventé, à vérifier côté serveur', 'Si le modèle oublie le lien, rien ne mène à la discussion', 'Un deuxième système à côté des numéros des sources web'] },
+  { v: 'B', name: 'Source numérotée', rec: true, desc: 'La discussion trouvée est une source comme les autres : numéro dans le texte, ligne dans la pastille.',
+    pro: ['Même mécanisme que la maquette C, déjà validé et codé', 'Le serveur fait le lien : le modèle n’écrit que [1]', 'Web et discussions dans une seule liste'],
+    con: ['« 2 sources » pour une discussion passée est moins parlant', 'Un toucher de plus pour ouvrir la discussion'] },
+];
+document.getElementById('row3').innerHTML = OPT3.map((o) => {
+  const v = `R${o.v}`;
+  const answer = o.v === 'A'
+    ? `<div class="ans"><p>On en avait parlé dans la <button type="button" class="clink" data-conv="1" aria-label="Discussion du 12 novembre, Recette du far breton">${ICON_CONV}discussion du 12 novembre</button>. Ta recette :</p>
+       <ul><li>250 g de farine, 150 g de sucre, 4 œufs</li><li>1 litre de lait, 50 g de beurre</li><li>Des pruneaux, 1 h à 180 °C</li></ul></div>`
+    : `<div class="ans"><p>Voici la recette que tu avais gardée${ref(v, 1)} :</p>
+       <ul><li>250 g de farine, 150 g de sucre, 4 œufs</li><li>1 litre de lait, 50 g de beurre</li><li>Des pruneaux, 1 h à 180 °C</li></ul>
+       <p>Pour qu’il reste moelleux, sors-le quand le centre tremble encore un peu${ref(v, 2)}.</p></div>
+       ${pillAndList(v, [CONV, WEB])}`;
+  return `<article class="opt">
+<h3>${o.v} · ${o.name}${o.rec ? '<span class="tag">Recommandé</span>' : ''}</h3>
+<p>${o.desc}</p>
+<div class="phone">
+  ${top('Far breton pour dimanche')}
+  <div class="chat">
+    <div class="me">C’était quoi déjà la recette de far breton dont on avait parlé ?${o.v === 'B' ? ' Et comment le garder moelleux ?' : ''}</div>
+    ${WHO}
+    ${tool('cherche « far breton » dans tes conversations')}
+    ${o.v === 'B' ? tool('cherche « far breton moelleux » sur internet') : ''}
+    ${answer}
+  </div>
+  ${composer}
+  <div class="sr" aria-live="polite"></div>
+</div>
+<ul class="verdict">${o.pro.map((t) => `<li class="p">${t}</li>`).join('')}${o.con.map((t) => `<li class="m">${t}</li>`).join('')}</ul>
+</article>`;
+}).join('');
+function openConv(phone, opener) {
+  phone.querySelector(':scope > .convov')?.remove();
+  const ov = document.createElement('div');
+  ov.className = 'convov';
+  ov.setAttribute('role', 'dialog');
+  ov.setAttribute('aria-label', 'Discussion « Recette du far breton »');
+  ov.innerHTML = `<div class="top"><button class="burger" type="button" data-back aria-label="Retour à la discussion">←</button><span class="t">Recette du far breton</span></div>
+    <div class="chat">
+      <div class="day">12 novembre</div>
+      <div class="me">Tu as une recette de far breton simple ? J’ai des pruneaux.</div>
+      ${WHO}
+      <div class="ans hl"><p>Bien sûr, la version classique :</p><ul><li>250 g de farine, 150 g de sucre, 4 œufs</li><li>1 litre de lait, 50 g de beurre fondu</li><li>Des pruneaux au fond du plat</li></ul><p>Cuisson : 1 h à 180 °C.</p></div>
+      <div class="me">Parfait, je le fais dimanche.</div>
+      ${WHO}
+      <div class="ans"><p>Bonne dégustation !</p></div>
+    </div>${composer}`;
+  phone.appendChild(ov);
+  const back = ov.querySelector('[data-back]');
+  back.onclick = () => { ov.remove(); opener.focus(); };
+  ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') back.click(); });
+  back.focus();
+  const hl = ov.querySelector('.hl');
+  requestAnimationFrame(() => {
+    hl.classList.add('on');
+    hl.scrollIntoView({ block: 'center' });
+    setTimeout(() => hl.classList.remove('on'), 1600);
+  });
+}
+
+/* ---------- 4 · Question ---------- */
+document.getElementById('qPhone').innerHTML = `${top('Météo de demain')}
+  <div class="chat">
+    <div class="me">Il va pleuvoir demain ?</div>
+    ${WHO}
+    <div class="ans"><p>Je n’ai pas ta ville. Pour quelle ville veux-tu la météo ?</p></div>
+    <div class="me">Grenoble, c’est là que j’habite.</div>
+    ${WHO}
+    ${tool('regarde la météo à Grenoble')}
+    <div class="ans"><p>Oui : des averses demain après-midi, 9 °C au plus. Prends un parapluie.</p></div>
+    <div class="under">${memLine('Q1', { style: 'A', kind: 'retenu', fact: 'Habite à Grenoble', origin: 'Dit par toi', when: 'hier, 18 h 40' })}</div>
+    <div class="day">Aujourd’hui</div>
+    <div class="me">Et pour ce week-end ?</div>
+    ${WHO}
+    ${tool('regarde la météo à Grenoble')}
+    <div class="ans"><p>Samedi ensoleillé, 12 °C ; dimanche nuageux, sans pluie.</p></div>
+  </div>
+  ${composer}
+  <div class="sr" aria-live="polite"></div>`;
+
+/* ---------- Clics ---------- */
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  const memBtn = t.closest('[data-mem]');
+  if (memBtn) { memSheet(memBtn.dataset.mem, memBtn); return; }
+  if (t.closest('#fullLine')) { setMemState('full'); document.getElementById('memoire').scrollIntoView(); memPhone.querySelector('.fact')?.focus(); return; }
+  const r = t.closest('.ref');
+  if (r) { openFold(r.dataset.v, true); flash(r.dataset.v, r.dataset.n); return; }
+  const p = t.closest('[data-pill]');
+  if (p) { openFold(p.dataset.pill, p.getAttribute('aria-expanded') !== 'true'); return; }
+  const conv = t.closest('[data-conv]');
+  if (conv) { openConv(conv.closest('.phone'), conv); return; }
+  const fi = t.closest('[data-fi]');
+  if (fi) { factSheet(Number(fi.dataset.fi), fi); return; }
+  const add = t.closest('[data-madd]');
+  if (add && !add.disabled) { addSheet(add); return; }
+  const wipe = t.closest('[data-mwipe]');
+  if (wipe) { wipeSheet(wipe); return; }
+  if (t.closest('[data-goto-mem]')) {
+    memPhone.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+    memPhone.querySelector('.burger')?.focus({ preventScroll: true });
+    return;
+  }
+  if (t.closest('a[href="#"]')) e.preventDefault();
+});
+}
+</script>
+</body>
+</html>
