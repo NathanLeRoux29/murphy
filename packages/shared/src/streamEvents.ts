@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { isKnownMemoryEventKind, memoryEventSchema } from './memory';
+import { isVisibleText } from './text';
 
 const streamErrorCodeSchema = z.enum([
   'llm_error',
@@ -92,53 +94,119 @@ export const MAX_SOURCE_URL_LENGTH = 2048;
 /** The longest site of a source: a host name has 253 characters at most. */
 export const MAX_SOURCE_SITE_LENGTH = 253;
 
+/** The number a reply's text cites a source with, as `[n]`. */
+const sourceNumberSchema = z.int().min(1).max(MAX_SOURCES);
+
+/** The title of a source, shown as plain text: without any hidden character. */
+const sourceTitleSchema = displayTextSchema.refine(isVisibleText, {
+  error: 'A hidden character in the title.',
+});
+
 /** Credentials in an address: `user:password@` before the host. */
 const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
-
-/**
- * Control, format (bidi overrides, zero-width…), private use, surrogate and
- * unassigned characters, except the zero-width non-joiner and joiner that
- * Persian, Indic scripts and emoji need: the page reader keeps them too.
- */
-const HIDDEN_CHARACTER = /[^\P{C}\u200c\u200d]/u;
-
-function visible(value: string): boolean {
-  return !HIDDEN_CHARACTER.test(value);
-}
 
 /**
  * A web page Murphy saw during a reply: what the app shows of it, never its text. The title and
  * the site come from the web: plain text, displayed as such, without any hidden character.
  */
 export const sourceSchema = z.object({
+  /** Absent from the sources saved before a reply could cite a conversation. */
+  kind: z.literal('web').optional(),
   /** The number the text cites as `[n]`. */
-  number: z.int().min(1).max(MAX_SOURCES),
+  number: sourceNumberSchema,
   url: z
     .url({ protocol: /^https?$/ })
     .max(MAX_SOURCE_URL_LENGTH)
     .refine((url) => !CREDENTIALS.test(url), { error: 'An address with credentials.' }),
-  title: displayTextSchema.refine(visible, { error: 'A hidden character in the title.' }),
+  title: sourceTitleSchema,
   /** The host name in Unicode, without `www.`: display only, the page opens from `url`. */
   site: z
     .string()
     .trim()
     .min(1)
     .max(MAX_SOURCE_SITE_LENGTH)
-    .refine(visible, { error: 'A hidden character in the site.' }),
+    .refine(isVisibleText, { error: 'A hidden character in the site.' }),
 });
 
-/** The sources of a reply: one per number, `MAX_SOURCES` at most. */
-export const sourceListSchema = z
-  .array(sourceSchema)
+/**
+ * A message of an earlier conversation, found by searching the conversations: what the app shows
+ * of it, and where to open it. The title is the conversation's, `null` when it has none.
+ */
+export const conversationSourceSchema = z.object({
+  kind: z.literal('conversation'),
+  number: sourceNumberSchema,
+  conversationId: z.uuid(),
+  messageId: z.uuid(),
+  title: sourceTitleSchema.nullable(),
+  /** When the message cited was written. */
+  date: z.iso.datetime(),
+});
+
+/** A source a reply cites: a web page, or a message of an earlier conversation. */
+export const replySourceSchema = z.discriminatedUnion('kind', [
+  sourceSchema,
+  conversationSourceSchema,
+]);
+
+/** Whether a source of a reply is a web page, saved before sources had a kind or not. */
+export function isWebSource(source: ReplySource): source is Source {
+  return source.kind !== 'conversation';
+}
+
+/**
+ * The sources of a reply as written: web pages and conversations numbered in one series, one per
+ * number, `MAX_SOURCES` at most.
+ */
+const writtenSourceListSchema = z
+  .array(replySourceSchema)
   .max(MAX_SOURCES)
   .refine((sources) => new Set(sources.map(({ number }) => number)).size === sources.length, {
     error: 'Two sources share a number.',
   });
 
+const KNOWN_SOURCE_KINDS: ReadonlySet<unknown> = new Set([
+  sourceSchema.shape.kind.unwrap().value,
+  conversationSourceSchema.shape.kind.value,
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A list of sources without those of a kind this version does not know; anything else as is. */
+function withoutUnknownSources(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.filter(
+    (source) =>
+      !isRecord(source) || source['kind'] === undefined || KNOWN_SOURCE_KINDS.has(source['kind']),
+  );
+}
+
+/**
+ * The sources of a reply as read (`writtenSourceListSchema`), one by one: a source it cannot
+ * read, of a kind a newer server saved or saved before a rule grew stricter, is left out, the
+ * others kept. Anything but a list, or two sources under one number, still refuse the list.
+ */
+export const sourceListSchema = z
+  .array(z.unknown())
+  .transform((sources) =>
+    sources.flatMap((source) => {
+      const parsed = replySourceSchema.safeParse(source);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  )
+  .pipe(writtenSourceListSchema);
+
 /** Every source of the reply so far, sent whenever the list grows. */
 const sourcesEventSchema = z.object({
   type: z.literal('sources'),
-  sources: sourceListSchema,
+  sources: writtenSourceListSchema,
+});
+
+/** What Murphy just did to the memory card. */
+const memoryStreamEventSchema = z.object({
+  type: z.literal('memory'),
+  event: memoryEventSchema,
 });
 
 export const streamEventSchema = z.discriminatedUnion('type', [
@@ -152,16 +220,35 @@ export const streamEventSchema = z.discriminatedUnion('type', [
   actionProposedEventSchema,
   actionDecidedEventSchema,
   sourcesEventSchema,
+  memoryStreamEventSchema,
 ]);
 
 export type StreamErrorCode = z.infer<typeof streamErrorCodeSchema>;
+/** A web page among the sources of a reply. */
 export type Source = z.infer<typeof sourceSchema>;
+export type ConversationSource = z.infer<typeof conversationSourceSchema>;
+export type ReplySource = z.infer<typeof replySourceSchema>;
 export type ToolResultState = z.infer<typeof toolResultStateSchema>;
 export type StreamEvent = z.infer<typeof streamEventSchema>;
 
 const KNOWN_TYPES: ReadonlySet<unknown> = new Set(
   streamEventSchema.options.map((option) => option.shape.type.value),
 );
+
+/**
+ * Whether a payload is one this version does not know: an event type, or a kind of memory event,
+ * that a newer server sends.
+ */
+function isUnknownEvent(payload: Record<string, unknown>): boolean {
+  if (!KNOWN_TYPES.has(payload['type'])) return true;
+  const { event } = payload;
+  return (
+    payload['type'] === 'memory' &&
+    isRecord(event) &&
+    event['kind'] !== undefined &&
+    !isKnownMemoryEventKind(event['kind'])
+  );
+}
 
 const DATA_FIELD = 'data:';
 
@@ -176,9 +263,9 @@ export function encodeStreamEvent(event: StreamEvent): string {
 }
 
 /**
- * Parses one SSE block. Returns null when the block carries no data (keep-alive, comments)
- * or an event type this version does not know. Throws on invalid JSON or an invalid payload
- * of a known type.
+ * Parses one SSE block. Returns null when the block carries no data (keep-alive, comments),
+ * an event type or a kind of memory event this version does not know; leaves out a source of a
+ * kind it does not know. Throws on invalid JSON or an invalid payload of a known type.
  */
 export function decodeStreamEvent(block: string): StreamEvent | null {
   const dataLines = block
@@ -194,13 +281,11 @@ export function decodeStreamEvent(block: string): StreamEvent | null {
   } catch (cause) {
     throw new Error('SSE data line is not valid JSON', { cause });
   }
-  if (
-    typeof payload === 'object' &&
-    payload !== null &&
-    !Array.isArray(payload) &&
-    !KNOWN_TYPES.has((payload as { type?: unknown }).type)
-  ) {
+  if (isRecord(payload) && isUnknownEvent(payload)) {
     return null;
+  }
+  if (isRecord(payload) && payload['type'] === 'sources') {
+    payload = { ...payload, sources: withoutUnknownSources(payload['sources']) };
   }
   return streamEventSchema.parse(payload);
 }

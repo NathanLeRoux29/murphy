@@ -1,3 +1,4 @@
+import { isVisibleText } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -107,6 +108,21 @@ describe('cleanTitle', () => {
     expect(
       cleanTitle(' \u202eevil\u202c \u2066x\u2069\u200f \u0000a\u0007\nb\u2028c\u00ad\ufeff '),
     ).toBe('evil x a b c');
+  });
+
+  it('removes every character the sources refuse, blank fillers becoming spaces', () => {
+    expect(
+      cleanTitle('Coeur\uFE0E \u2800\u2800Paris\u3164x \u034Fy \u180Bz\uFE00 \u2764\uFE0F'),
+    ).toBe('Coeur Paris x y z \u2764\uFE0F');
+  });
+
+  it('gives a title the sources accept, whatever the page holds', () => {
+    const refused: string[] = [];
+    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint += 1) {
+      const title = cleanTitle(`Page ${String.fromCodePoint(codePoint)} fictive`);
+      if (!isVisibleText(title)) refused.push(codePoint.toString(16));
+    }
+    expect(refused).toEqual([]);
   });
 
   it('keeps the zero-width joiner and non-joiner, which some scripts and emoji need', () => {

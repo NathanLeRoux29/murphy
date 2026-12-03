@@ -14,7 +14,7 @@ import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { ACCESSORIES } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
-import { source } from '../fakeServer';
+import { conversationSource, source } from '../fakeServer';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
 const mockCitedSourcesRender = jest.fn();
@@ -507,6 +507,30 @@ describe('sources de la réponse', () => {
     expect(
       within(screen.getByTestId('assistant-message')).queryByTestId('sources-pill'),
     ).toBeNull();
+  });
+
+  it('montre les pages web seules : une discussion citée attend de savoir s’afficher', async () => {
+    await render(
+      <AssistantMessage
+        content="Le far [1], la pâte [2]."
+        status="complete"
+        sources={[
+          conversationSource(1),
+          source(2, 'recettes.exemple.test', 'Recette fictive des crêpes'),
+        ]}
+        sourcesExpanded
+        onCopy={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '1 source' })).toBeOnTheScreen();
+    expect(screen.queryByText('Recette du far breton')).toBeNull();
+    expect(screen.getByText('Recette fictive des crêpes')).toBeOnTheScreen();
+    expect(
+      screen
+        .queryAllByRole('button', { name: /^Source \d+ : / })
+        .map((element) => String(element.props['accessibilityLabel'])),
+    ).toEqual(['Source 2 : recettes.exemple.test']);
   });
 
   it('visible dès que le texte en cours cite une source, et avant « Réessayer »', async () => {

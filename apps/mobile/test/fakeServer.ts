@@ -1,7 +1,9 @@
 import {
   encodeStreamEvent,
   type Conversation,
+  type ConversationSource,
   type Message,
+  type ReplySource,
   type Source,
   type StreamEvent,
   type ToolResultState,
@@ -74,8 +76,23 @@ export function source(number: number, site: string, title = `Page de ${site}`):
   return { number, url: `https://${site}/page`, title, site };
 }
 
+/** A message of an earlier conversation, cited as source `number`. */
+export function conversationSource(
+  number: number,
+  title = 'Recette du far breton',
+): ConversationSource {
+  return {
+    kind: 'conversation',
+    number,
+    conversationId: '00000000-0000-4000-8000-0000000000c1',
+    messageId: '00000000-0000-4000-8000-0000000000a1',
+    title,
+    date: '2026-11-12T18:30:00.000Z',
+  };
+}
+
 /** Every source of the reply so far, as the server sends them. */
-export function sourcesEvent(...sources: Source[]): StreamEvent {
+export function sourcesEvent(...sources: ReplySource[]): StreamEvent {
   return { type: 'sources', sources };
 }
 

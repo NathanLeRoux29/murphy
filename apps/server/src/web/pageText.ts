@@ -1,3 +1,5 @@
+import { withoutHiddenCharacters } from '@murphy/shared';
+
 /** The longest title kept, in UTF-16 code units. */
 export const MAX_TITLE_LENGTH = 200;
 
@@ -69,14 +71,13 @@ function cut(text: string, max: number): string {
 }
 
 /**
- * One line of visible text: control characters and line breaks become spaces; format characters
- * (bidi overrides such as U+202E, zero-width space…), private use and unassigned ones are
- * removed, except the zero-width joiner and non-joiner, which scripts and emoji need.
+ * One line of visible text, as a source's title must be (`isVisibleText`): control characters
+ * and line breaks become spaces, and so do the blank fillers; the other hidden characters (bidi
+ * overrides such as U+202E, zero-width space, variation selectors but the emoji one…) are
+ * removed (`withoutHiddenCharacters`).
  */
 export function cleanTitle(title: string): string {
-  const visible = title
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
-    .replace(/[^\P{C}\u200c\u200d]/gu, '')
+  const visible = withoutHiddenCharacters(title.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' '))
     .replace(/\s+/g, ' ')
     .trim();
   return cut(visible, MAX_TITLE_LENGTH).trimEnd();

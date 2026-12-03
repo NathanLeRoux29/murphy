@@ -2,7 +2,7 @@ import { Marked, type MarkedToken, type Token } from 'marked';
 import { describe, expect, it } from 'vitest';
 
 import { findCitations, looksLikeCitation, renumberCitations, type CitedText } from './citations';
-import type { Source } from './streamEvents';
+import type { ConversationSource, ReplySource, Source } from './streamEvents';
 
 /** The app's renderer cuts the text with these options. */
 const renderer = new Marked({ gfm: true });
@@ -194,6 +194,23 @@ describe('renumberCitations', () => {
     expect(result).toEqual({
       text: 'Doux [1], venteux [2], doux encore [1].',
       sources: [shown(3, 1), shown(1, 2)],
+    });
+  });
+
+  it('renumbers earlier conversations and web pages in one series, each kept as it is', () => {
+    const conversation = (number: number): ConversationSource => ({
+      kind: 'conversation',
+      number,
+      conversationId: '00000000-0000-4000-8000-0000000000c1',
+      messageId: '00000000-0000-4000-8000-0000000000a1',
+      title: 'Recette du far breton',
+      date: '2026-11-12T18:30:00.000Z',
+    });
+    const list: ReplySource[] = [source(1), conversation(2), { ...source(3), kind: 'web' }];
+    const result = renumberCitations('Le far [2], la farine [3], puis [2].', list);
+    expect(result).toEqual({
+      text: 'Le far [1], la farine [2], puis [1].',
+      sources: [conversation(1), { ...source(3), kind: 'web', number: 2 }],
     });
   });
 

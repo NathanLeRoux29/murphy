@@ -313,6 +313,26 @@ describe('MessageStore (in memory)', () => {
       expect(db.messages.listSources(UNKNOWN_ID)).toEqual([]);
       bystander.expectUntouched();
     });
+
+    it('saves an earlier conversation among the sources, which listSources leaves out: it is no page', () => {
+      const earlier = {
+        kind: 'conversation' as const,
+        number: 3,
+        conversationId: UNKNOWN_ID,
+        messageId: UNKNOWN_ID,
+        title: 'Recette du far breton',
+        date: '2026-11-12T18:30:00.000Z',
+      };
+      const { conversationId, message } = reply();
+      const saved = db.messages.update(message.id, {
+        content: 'Doux [1], venteux [2], far [3].',
+        status: 'complete',
+        sources: [...SOURCES, earlier],
+      });
+      expect(saved?.sources).toEqual([...SOURCES, earlier]);
+      expect(db.messages.list(conversationId)[0]?.sources).toEqual([...SOURCES, earlier]);
+      expect(db.messages.listSources(conversationId)).toEqual(SOURCES);
+    });
   });
 
   it('last returns the latest message, or undefined on an empty conversation', () => {
@@ -457,6 +477,52 @@ describe('MessageStore (file database)', () => {
     raw.close();
     expect(db.messages.list(id)).toEqual([message]);
     expect(db.messages.listSources(id)).toEqual([]);
+    db.close();
+  });
+
+  it('leaves out a saved source of a kind this version does not know, the others kept', () => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: 'Il fait doux [1], vu en vidéo [2].',
+      status: 'complete',
+    });
+    const page = { number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' };
+    const raw = new Database(file);
+    raw
+      .prepare('UPDATE messages SET sources = ? WHERE id = ?')
+      .run(JSON.stringify([page, { kind: 'video', number: 2 }]), message.id);
+    raw.close();
+    expect(db.messages.list(id)[0]?.sources).toEqual([page]);
+    expect(db.messages.listSources(id)).toEqual([page]);
+    db.close();
+  });
+
+  it('leaves out a saved source the stricter rule of titles refuses, the others kept', () => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: 'Il fait doux [1], dit un réseau social [2].',
+      status: 'complete',
+    });
+    const page = { number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' };
+    const social = {
+      number: 2,
+      url: 'https://social.test/',
+      title: '\u2800 Doux',
+      site: 'social.test',
+    };
+    const raw = new Database(file);
+    raw
+      .prepare('UPDATE messages SET sources = ? WHERE id = ?')
+      .run(JSON.stringify([page, social]), message.id);
+    raw.close();
+    expect(db.messages.list(id)[0]?.sources).toEqual([page]);
+    expect(db.messages.listSources(id)).toEqual([page]);
     db.close();
   });
 

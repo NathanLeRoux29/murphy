@@ -1,4 +1,4 @@
-import { encodeStreamEvent, type Source, type StreamEvent } from '@murphy/shared';
+import { encodeStreamEvent, type ReplySource, type StreamEvent } from '@murphy/shared';
 import type { fetch as expoFetch } from 'expo/fetch';
 
 import type { Settings } from '../../src/api/client';
@@ -53,7 +53,7 @@ type Recorded =
   | ['tool-result', { toolCallId: string; tool?: string; label: string; state?: string }]
   | ['action-proposed', { actionId: string; title: string; detail: string }]
   | ['action-decided', { actionId: string; approved: boolean }]
-  | ['sources', Source[]]
+  | ['sources', ReplySource[]]
   | ['failure', ApiFailure]
   | ['end', StreamEndReason];
 
@@ -481,6 +481,48 @@ describe('découpage du flux', () => {
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['sources', [first]],
       ['sources', [first, second]],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('passe l’événement mémoire sans erreur, tant que l’appli ne l’affiche pas', async () => {
+    const memory: StreamEvent = {
+      type: 'memory',
+      event: { id: ID, kind: 'saved', factId: ID, text: 'Habite à Annecy', undone: false },
+    };
+    const text = sse(start, memory, delta('Noté.'), done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Noté.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet toutes les sources, une discussion citée comprise', async () => {
+    const page = { number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' };
+    const discussion = {
+      kind: 'conversation' as const,
+      number: 2,
+      conversationId: ID,
+      messageId: ID,
+      title: 'Recette du far breton',
+      date: '2026-11-12T18:30:00.000Z',
+    };
+    const text = sse(start, { type: 'sources', sources: [page, discussion] }, done);
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onSources = (list) => {
+      rec.events.push(['sources', list]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['sources', [page, discussion]],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);

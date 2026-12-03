@@ -1,12 +1,12 @@
 import { Marked, type MarkedToken, type Token } from 'marked';
 
-import type { Source } from './streamEvents';
+import type { ReplySource } from './streamEvents';
 
 /** A reply's text, and the sources it cites, both with the numbers the owner sees. */
-export interface CitedText {
+export interface CitedText<S extends ReplySource = ReplySource> {
   text: string;
   /** The cited sources only, numbered 1, 2, 3… in the order the text first cites them. */
-  sources: Source[];
+  sources: S[];
 }
 
 /** A citation in a piece of text: `[n]`, or a group `[n, m…]`. */
@@ -122,9 +122,9 @@ interface Edit {
 }
 
 /** The text rewritten, the sources it cites, and the numbers of its citations in order. */
-interface Rewritten {
+interface Rewritten<S extends ReplySource> {
   text: string;
-  sources: Source[];
+  sources: S[];
   written: number[];
 }
 
@@ -393,7 +393,10 @@ function definitionEdit(text: string, lineStart: number, raw: string): Edit | un
  * The text rewritten with its citations renumbered, `undefined` if it cannot be read safely: a
  * link or a definition whose place is lost, a text holding all 6 400 private use characters.
  */
-function rewrite(text: string, sources: readonly Source[]): Rewritten | undefined {
+function rewrite<S extends ReplySource>(
+  text: string,
+  sources: readonly S[],
+): Rewritten<S> | undefined {
   const marker = freeMarker(text);
   if (marker === undefined) return undefined;
   const marked = markCitations(text, marker);
@@ -401,7 +404,7 @@ function rewrite(text: string, sources: readonly Source[]): Rewritten | undefine
 
   const byNumber = new Map(sources.map((source) => [source.number, source]));
   const renumbered = new Map<number, number>();
-  const cited: Source[] = [];
+  const cited: S[] = [];
   const cite = (number: number): number | undefined => {
     const source = byNumber.get(number);
     if (source === undefined) return undefined;
@@ -569,9 +572,9 @@ function inert(text: string): string {
 }
 
 /**
- * Keeps the sources the text cites, renumbered 1, 2, 3… in the order the text first cites them,
- * and rewrites the text with those numbers. The server applies it when a reply stops, the app
- * while it streams; applying it again changes nothing.
+ * Keeps the sources the text cites, web pages and conversations alike, renumbered 1, 2, 3… in the
+ * order the text first cites them, and rewrites the text with those numbers. The server applies it
+ * when a reply stops, the app while it streams; applying it again changes nothing.
  *
  * The text is read as the app's Markdown renderer reads it (marked), so that the server and the
  * app find the same citations:
@@ -592,7 +595,10 @@ function inert(text: string): string {
  * write), or if the text cannot be read at all (nested too deeply), every bracket of the text is
  * escaped instead, and it cites nothing.
  */
-export function renumberCitations(text: string, sources: readonly Source[]): CitedText {
+export function renumberCitations<S extends ReplySource>(
+  text: string,
+  sources: readonly S[],
+): CitedText<S> {
   const normalized = text.replace(LINE_END, '\n');
   try {
     const rewritten = rewrite(normalized, sources);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { messageMemorySchema } from './memory';
 import { displayTextSchema, sourceListSchema, toolNameSchema } from './streamEvents';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
@@ -41,6 +42,11 @@ export const messageSchema = z.object({
    * for a reply that cites none.
    */
   sources: sourceListSchema.optional(),
+  /**
+   * What Murphy did to the memory card during the reply, in order (`messageMemorySchema`): read
+   * loosely, never keeping the conversation from being read. Absent for a reply that did nothing.
+   */
+  memory: messageMemorySchema,
 });
 
 // Length limits are counted in Unicode code points (zod 4), not UTF-16 code units, after trimming.

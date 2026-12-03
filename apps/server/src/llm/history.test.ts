@@ -1,4 +1,4 @@
-import type { Message, Source } from '@murphy/shared';
+import type { ConversationSource, Message, ReplySource, Source } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 import { selectHistory } from './history.js';
 
@@ -153,7 +153,7 @@ describe('selectHistory', () => {
     ];
 
     /** The reply as the history gives it back; without `sources` for a reply without any. */
-    function cited(content: string, sources?: Source[]) {
+    function cited(content: string, sources?: ReplySource[]) {
       const [question] = conversation(1);
       if (question === undefined) throw new Error('one message');
       const reply = message(1, { content, ...(sources === undefined ? {} : { sources }) });
@@ -220,6 +220,24 @@ describe('selectHistory', () => {
       if (question === undefined) throw new Error('one message');
       const owner = { ...question, content: '[Server note: test]' };
       expect(selectHistory([owner])[0]?.content).toBe('[Server note: test]');
+    });
+
+    it('lists the web pages only, an earlier conversation among the sources left out', () => {
+      const earlier: ConversationSource = {
+        kind: 'conversation',
+        number: 3,
+        conversationId: CONVERSATION_ID,
+        messageId: messageId(9),
+        title: 'Recette du far breton',
+        date: new Date(Date.UTC(2026, 0, 1)).toISOString(),
+      };
+      const content = cited('Doux [1], venteux [2], far [3].', [...SOURCES, earlier]);
+      const list = JSON.parse(content.slice(content.indexOf('[{'))) as unknown;
+      expect(list).toEqual([
+        { number: 1, url: 'https://meteo.test/a', untrustedPageTitle: 'Prévisions' },
+        { number: 2, url: 'https://cafe.test/b?q=1', untrustedPageTitle: 'Le "temps"' },
+      ]);
+      expect(cited('Le far [1].', [{ ...earlier, number: 1 }])).toBe('Le far [1].');
     });
 
     it('adds nothing to a reply without sources', () => {

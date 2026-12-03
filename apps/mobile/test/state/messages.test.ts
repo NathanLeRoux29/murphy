@@ -24,6 +24,7 @@ import {
   json,
   message,
   serve,
+  conversationSource,
   source,
   sourcesEvent,
   start,
@@ -2278,6 +2279,45 @@ describe('sources citées', () => {
       content: 'Pâte [1], beurre salé [2].',
       sources: [ville, blog],
     });
+  });
+
+  it('relit une conversation : une discussion citée est gardée avec les pages web, telle quelle', async () => {
+    const discussion = conversationSource(1);
+    const saved = {
+      ...message('assistant', 'Le far [1], beurre salé [2].'),
+      sources: [discussion, blog],
+    };
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'Le far ?'), saved] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    expect(harness.store.getState().messages[saved.id]?.sources).toEqual([discussion, blog]);
+  });
+
+  it('en direct comme au rechargement : une discussion citée est numérotée avec les pages web', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(
+      stream,
+      start,
+      sourcesEvent(recettes, blog, conversationSource(3)),
+      delta('Le far [3], la pâte [1].'),
+    );
+    harness.timers.advance(SOURCES_FLUSH_MS);
+
+    // What the server saves when the reply stops, and the app reads back on reload.
+    expect(shown(harness.store).at(-1)).toEqual([
+      'assistant',
+      'Le far [1], la pâte [2].',
+      'streaming',
+    ]);
+    expect(lastSources(harness)).toEqual([conversationSource(1), { ...recettes, number: 2 }]);
   });
 
   it('une réponse enregistrée sans source n’en porte aucune', async () => {
