@@ -44,6 +44,21 @@ describe('ftsQuery', () => {
     expect(ftsQuery('de la', 'any')).toBeUndefined();
   });
 
+  it('cuts the words as FTS5 does in the « any » mode: an elided word is two short ones', () => {
+    expect(ftsQuery("recette d'un gâteau", 'any')).toBe('"recette"* OR "gâteau"*');
+    expect(ftsQuery('far grand-mère', 'any')).toBe('"far"* OR "grand"* OR "mère"*');
+    expect(ftsQuery("d'un c'est j'ai qu'il", 'any')).toBeUndefined();
+  });
+
+  it('leaves out the common French words in the « any » mode, whatever their case and accents', () => {
+    expect(ftsQuery('des pizzas pour les amis', 'any')).toBe('"pizzas"* OR "amis"*');
+    expect(ftsQuery('Des LES Été très', 'any')).toBeUndefined();
+  });
+
+  it('keeps every word whole when every word is required', () => {
+    expect(ftsQuery("recette d'un gâteau des", 'all')).toBe('"recette"* "d\'un"* "gâteau"* "des"*');
+  });
+
   it('doubles the quotes inside a word', () => {
     expect(ftsQuery('dit "bonjour', 'all')).toBe('"dit"* """bonjour"*');
   });
@@ -200,7 +215,9 @@ describe('MessageStore.search', () => {
       'Un rendez-vous chez le dentiste mardi.',
       'La voiture est au garage de mamie.',
       'Le marché du dimanche est ouvert.',
-      'De la musique pour le trajet.',
+      "J'ai mis de la musique pour le trajet, des chansons.",
+      "Le prix d'un billet de train.",
+      "C'est l'heure du goûter.",
     ];
     for (const content of unrelated) conversationWith(null, ['user', content]);
     const ids = (query: string) =>
@@ -212,6 +229,13 @@ describe('MessageStore.search', () => {
       expect(ids(query)).toEqual([messages[0]?.id]);
     }
     expect(ids('gâteau au chocolat de la')).toEqual([]);
+    // Elided and common words are not keywords either.
+    for (const query of ["recette d'un far", "far d'un", 'far des']) {
+      expect(ids(query)).toEqual([messages[0]?.id]);
+    }
+    for (const query of ["gâteau d'un", "gâteau c'est", "j'ai pizza", 'des pizzas']) {
+      expect(ids(query)).toEqual([]);
+    }
     // Short words only: a message must hold them all, there is no fallback.
     expect(ids('du un le')).toEqual([]);
     expect(ids('de la le')).toHaveLength(1);

@@ -98,6 +98,20 @@ describe('decodeBody', () => {
   });
 });
 
+/**
+ * How many characters a batch of the check of all of Unicode holds: 60 characters of two UTF-16
+ * units at most, with their spaces and « Page … fictive », stay under `MAX_TITLE_LENGTH`.
+ */
+const TITLE_BATCH = 60;
+
+/** Every code point of Unicode, surrogates included, by batches of `size`. */
+function* unicodeBatches(size: number): Generator<number[]> {
+  for (let start = 0; start <= 0x10ffff; start += size) {
+    const end = Math.min(start + size, 0x110000);
+    yield Array.from({ length: end - start }, (_, index) => start + index);
+  }
+}
+
 describe('cleanTitle', () => {
   it('bounds the title to MAX_TITLE_LENGTH characters', () => {
     expect(MAX_TITLE_LENGTH).toBe(200);
@@ -117,11 +131,24 @@ describe('cleanTitle', () => {
   });
 
   it('gives a title the sources accept, whatever the page holds', () => {
+    // All of Unicode, by batches: each character between spaces, as in « Page X fictive », a
+    // batch short enough never to be cut, so that every character reaches the check. The
+    // spaces keep each surrogate alone. A batch refused is checked again character by character.
+    const titleOf = (codePoints: readonly number[]): string =>
+      cleanTitle(
+        `Page ${codePoints.map((codePoint) => String.fromCodePoint(codePoint)).join(' ')} fictive`,
+      );
     const refused: string[] = [];
-    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint += 1) {
-      const title = cleanTitle(`Page ${String.fromCodePoint(codePoint)} fictive`);
-      if (!isVisibleText(title)) refused.push(codePoint.toString(16));
+    let cut = 0;
+    for (const batch of unicodeBatches(TITLE_BATCH)) {
+      const title = titleOf(batch);
+      if (!title.endsWith(' fictive')) cut += 1;
+      if (isVisibleText(title)) continue;
+      for (const codePoint of batch) {
+        if (!isVisibleText(titleOf([codePoint]))) refused.push(codePoint.toString(16));
+      }
     }
+    expect(cut).toBe(0);
     expect(refused).toEqual([]);
   });
 

@@ -17,13 +17,99 @@ const EXCERPT_TOKENS = 64;
 /** A letter or a digit: a word without any gives FTS5 no token, and would match nothing. */
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/gu;
 
+/** What separates the tokens of a word for FTS5's `unicode61`: anything but letters and digits. */
+const TOKEN_SEPARATOR = /[^\p{L}\p{N}]+/u;
+
+/**
+ * Common French words, folded (lower case, no accents): too frequent to be keywords. Only the
+ * « any » mode leaves them out, where one of them alone would bring back unrelated messages.
+ */
+const COMMON_WORDS: ReadonlySet<string> = new Set([
+  'aux',
+  'avec',
+  'aussi',
+  'avait',
+  'avoir',
+  'car',
+  'ces',
+  'cette',
+  'comme',
+  'dans',
+  'des',
+  'donc',
+  'elle',
+  'elles',
+  'est',
+  'etait',
+  'ete',
+  'etre',
+  'eux',
+  'fait',
+  'ils',
+  'les',
+  'leur',
+  'leurs',
+  'lui',
+  'mais',
+  'mes',
+  'moi',
+  'mon',
+  'meme',
+  'nos',
+  'notre',
+  'nous',
+  'ont',
+  'par',
+  'pas',
+  'peu',
+  'plus',
+  'pour',
+  'quand',
+  'que',
+  'quel',
+  'quelle',
+  'qui',
+  'quoi',
+  'sans',
+  'ses',
+  'son',
+  'sont',
+  'sous',
+  'sur',
+  'tes',
+  'toi',
+  'ton',
+  'tous',
+  'tout',
+  'toute',
+  'tres',
+  'une',
+  'vos',
+  'votre',
+  'vous',
+]);
+
+/** A token as the index compares it: lower case, accents removed (`remove_diacritics`). */
+function folded(token: string): string {
+  return token.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+/** A quoted string of FTS5, its quotes doubled; a prefix from `PREFIX_FROM` letters on. */
+function phrase(text: string, letters: number): string {
+  const quoted = `"${text.replaceAll('"', '""')}"`;
+  return letters >= PREFIX_FROM ? `${quoted}*` : quoted;
+}
+
 /**
  * The FTS5 query of a search, built here word by word: never the model's text as is. Each word is
  * a quoted string, its quotes doubled, so that no operator (`OR`, `NEAR`, `-`, `^`, `*`, `col:`,
  * parentheses) of the model is read as one; FTS5 splits it into tokens as it splits the messages.
- * A word of `PREFIX_FROM` letters or more also matches the words it starts. `all`: every word is
- * required; `any`: one of `PREFIX_FROM` letters or more is enough, the shorter ones left out.
- * `undefined` when no word is left.
+ * A word of `PREFIX_FROM` letters or more also matches the words it starts.
+ *
+ * `all`: every word is required, as written. `any`: one keyword is enough. The words are cut into
+ * tokens as FTS5 cuts them (« d'un » is « d » and « un »), and only the tokens of `PREFIX_FROM`
+ * letters or more that are not common words (`COMMON_WORDS`) are kept: one of those alone would
+ * bring back half the messages. `undefined` when no word, or no keyword, is left.
  */
 export function ftsQuery(text: string, mode: 'all' | 'any'): string | undefined {
   const words = text
@@ -33,14 +119,15 @@ export function ftsQuery(text: string, mode: 'all' | 'any'): string | undefined 
       return letters === null ? [] : [{ word, letters: letters.length }];
     })
     .slice(0, MAX_SEARCH_WORDS);
-  // One short word (« de », « le ») is enough for half the messages: never alone.
-  const kept = mode === 'all' ? words : words.filter(({ letters }) => letters >= PREFIX_FROM);
-  if (kept.length === 0) return undefined;
-  const phrases = kept.map(({ word, letters }) => {
-    const quoted = `"${word.replaceAll('"', '""')}"`;
-    return letters >= PREFIX_FROM ? `${quoted}*` : quoted;
-  });
-  return phrases.join(mode === 'all' ? ' ' : ' OR ');
+  if (mode === 'all') {
+    if (words.length === 0) return undefined;
+    return words.map(({ word, letters }) => phrase(word, letters)).join(' ');
+  }
+  const keywords = words
+    .flatMap(({ word }) => word.split(TOKEN_SEPARATOR))
+    .filter((token) => Array.from(token).length >= PREFIX_FROM && !COMMON_WORDS.has(folded(token)));
+  if (keywords.length === 0) return undefined;
+  return keywords.map((token) => phrase(token, PREFIX_FROM)).join(' OR ');
 }
 
 /** A message found by a search, with the conversation it belongs to. */
