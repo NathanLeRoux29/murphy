@@ -174,7 +174,7 @@ describe('sourceListSchema', () => {
       number: index + 1,
     }));
     expect(sourceListSchema.parse(full)).toHaveLength(MAX_SOURCES);
-    expect(() => sourceListSchema.parse([...full, page(31)])).toThrow(ZodError);
+    expect(() => sourceListSchema.parse([...full, page(30)])).toThrow(ZodError);
   });
 
   it('leaves out a source of a kind this version does not know, the others kept', () => {
@@ -186,12 +186,18 @@ describe('sourceListSchema', () => {
     expect(sourceListSchema.parse([{ kind: 42 }])).toEqual([]);
   });
 
-  it('still refuses a damaged source of a kind it knows, and anything but a list', () => {
-    expect(() => sourceListSchema.parse([{ ...page(1), url: 'javascript:alert(1)' }])).toThrow(
+  it('leaves out a damaged source, saved before a rule grew stricter, the others kept', () => {
+    const javascript = { ...page(2), url: 'javascript:alert(1)' };
+    const blank = { ...page(3), title: 'Coeur\uFE0E \u2800' };
+    expect(sourceListSchema.parse([page(1), javascript, blank, 42, null])).toEqual([page(1)]);
+  });
+
+  it('still refuses anything but a list, and two sources under one number', () => {
+    expect(() => sourceListSchema.parse({ kind: 'video' })).toThrow(ZodError);
+    expect(() => sourceListSchema.parse(null)).toThrow(ZodError);
+    expect(() => sourceListSchema.parse([page(1), { ...conversation, number: 1 }])).toThrow(
       ZodError,
     );
-    expect(() => sourceListSchema.parse([42])).toThrow(ZodError);
-    expect(() => sourceListSchema.parse({ kind: 'video' })).toThrow(ZodError);
   });
 });
 
@@ -590,6 +596,11 @@ describe('decodeStreamEvent', () => {
       type: 'sources',
       sources: [page(1), { ...conversation, number: 3 }],
     });
+  });
+
+  it('still rejects sources that are no list', () => {
+    const data = JSON.stringify({ type: 'sources', sources: { kind: 'video' } });
+    expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
   });
 
   it('still rejects a damaged source of a kind it knows', () => {

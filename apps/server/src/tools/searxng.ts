@@ -1,3 +1,4 @@
+import { withoutHiddenCharacters } from '@murphy/shared';
 import { array, object, string, unknown } from 'zod';
 
 import { shortened } from '../text.js';
@@ -71,14 +72,17 @@ const resultSchema = object({
   content: string().catch(''),
 });
 
-/** Format characters (bidi overrides, zero-width, BOM), private use, unassigned, lone surrogates. */
-const INVISIBLE = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}]/gu;
 /** Control characters and every separator (spaces, line and paragraph separators). */
 const SPACING = /[\p{Cc}\p{Z}]+/gu;
 
-/** One line of visible text, cut to `max` characters (`shortened`). */
+/**
+ * One line of visible text, as a source's title must be (`isVisibleText`), cut to `max`
+ * characters (`shortened`): controls and separators become spaces, and so do the blank fillers;
+ * the other hidden characters are removed (`withoutHiddenCharacters`).
+ */
 function cleanText(text: string, max: number): string {
-  return shortened(text.replace(INVISIBLE, '').replace(SPACING, ' ').trim(), max);
+  const visible = withoutHiddenCharacters(text.replace(SPACING, ' ')).replace(SPACING, ' ');
+  return shortened(visible.trim(), max);
 }
 
 /**

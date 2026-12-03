@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isVisibleText } from './text';
+import { isVisibleText, withoutHiddenCharacters } from './text';
 
 /** Kept: the joiners of Persian, Indic scripts and emoji, and the emoji variation selector. */
 const KEPT = new Set([0x200c, 0x200d, 0xfe0f]);
@@ -33,5 +33,30 @@ describe('isVisibleText', () => {
       if (isVisibleText(text) !== expected) mismatches.push(codePoint.toString(16));
     }
     expect(mismatches).toEqual([]);
+  });
+});
+
+describe('withoutHiddenCharacters', () => {
+  it('removes what a reader cannot see, the joiners and VS16 kept', () => {
+    expect(
+      withoutHiddenCharacters(
+        '\u202Ea\u202C b\u200Bc\u00AD d\uFE0E e\u034F f\u{E0041}g\u0007h\u2028i',
+      ),
+    ).toBe('a bc d e fghi');
+    const kept = '\u{1F468}\u200D\u{1F469} \u2764\uFE0F \u0645\u06CC\u200C\u062E';
+    expect(withoutHiddenCharacters(kept)).toBe(kept);
+  });
+
+  it('turns the blank fillers into spaces: they stand between words', () => {
+    expect(withoutHiddenCharacters('a\u2800b\u3164c\uFFA0d\u115Fe\u1160f')).toBe('a b c d e f');
+  });
+
+  it('leaves only visible text, all of Unicode checked', () => {
+    const left: string[] = [];
+    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint += 1) {
+      const cleaned = withoutHiddenCharacters(`a${String.fromCodePoint(codePoint)}b`);
+      if (!isVisibleText(cleaned)) left.push(codePoint.toString(16));
+    }
+    expect(left).toEqual([]);
   });
 });

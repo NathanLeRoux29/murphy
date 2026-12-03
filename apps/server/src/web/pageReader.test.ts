@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 
 import { articlePage, nestedPage, PARAGRAPH } from '../../test/pages.js';
 import { manualTimers } from '../../test/timers.js';
+import { ReplySources } from '../tools/sources.js';
 import { withCredentials } from '../../test/urls.js';
 import type { ResolvedAddress } from './address.js';
 import { type Network, systemNetwork } from './network.js';
@@ -187,6 +188,20 @@ describe('readPage', () => {
       },
     });
     expect(result.ok && result.page.text).not.toContain('Accueil');
+  });
+
+  it('reads a page whose title holds VS15 or blank Braille: the reply numbers it', async () => {
+    route(
+      'http://page.test/',
+      serve(
+        `<!doctype html><title>\u2800\u2800 Coeur \u2764\uFE0E de Paris</title><p>${PARAGRAPH.repeat(8)}</p>`,
+      ),
+    );
+    const result = await reader.readPage('http://page.test/', SIGNAL);
+    expect(result.ok && result.page.title).toBe('Coeur \u2764 de Paris');
+    const sources = new ReplySources();
+    const title = result.ok ? result.page.title : '';
+    expect(sources.addPage({ url: 'http://page.test/', title, site: 'page.test' })).toBe(1);
   });
 
   it('reads a page without <html> nor <body>, as a browser would', async () => {

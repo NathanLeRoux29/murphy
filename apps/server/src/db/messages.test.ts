@@ -500,6 +500,32 @@ describe('MessageStore (file database)', () => {
     db.close();
   });
 
+  it('leaves out a saved source the stricter rule of titles refuses, the others kept', () => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: 'Il fait doux [1], dit un réseau social [2].',
+      status: 'complete',
+    });
+    const page = { number: 1, url: 'https://meteo.test/', title: 'Prévisions', site: 'meteo.test' };
+    const social = {
+      number: 2,
+      url: 'https://social.test/',
+      title: '\u2800 Doux',
+      site: 'social.test',
+    };
+    const raw = new Database(file);
+    raw
+      .prepare('UPDATE messages SET sources = ? WHERE id = ?')
+      .run(JSON.stringify([page, social]), message.id);
+    raw.close();
+    expect(db.messages.list(id)[0]?.sources).toEqual([page]);
+    expect(db.messages.listSources(id)).toEqual([page]);
+    db.close();
+  });
+
   it('reads a saved activity through its schema: labels come back trimmed', () => {
     const db = createDb(file, { migrationsFolder, newId: makeIds() });
     const { id } = db.conversations.create();

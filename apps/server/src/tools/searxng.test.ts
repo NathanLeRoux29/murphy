@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { closedPortUrl } from '../../test/fakeLlm.js';
 import { manualTimers } from '../../test/timers.js';
+import { ReplySources } from './sources.js';
 import { loadConfig } from '../config.js';
 import {
   createSearxngClient,
@@ -293,7 +294,7 @@ describe('createSearxngClient', () => {
     fake.answer = {
       json: searxngBody([
         result({
-          title: '  Titre\u202e inversé\u200b\u0007\n\tsur deux   lignes ',
+          title: '  Titre\u202e inversé\u200b\u0007\n\tsur\u2028deux   lignes ',
           content: 'Extrait\r\navec\u2066 isolat\u2069\u0000 et espace\ufeff ',
         }),
       ]),
@@ -305,6 +306,22 @@ describe('createSearxngClient', () => {
         snippet: 'Extrait avec isolat et espace',
       },
     ]);
+  });
+
+  it('removes every character the sources refuse: a result whose title holds them stays numbered', async () => {
+    fake.answer = {
+      json: searxngBody([
+        result({
+          title: '\u2800\u2800 Coeur\uFE0E de \u3164Paris\u{E0100}',
+          content: 'Extrait\u2800fictif\u034F',
+        }),
+      ]),
+    };
+    const [found] = await client().search(QUERY, SIGNAL);
+    expect(found).toEqual({ title: 'Coeur de Paris', url: RESULT.url, snippet: 'Extrait fictif' });
+    const sources = new ReplySources();
+    const site = 'exemple.test';
+    expect(sources.addSearchResult({ url: RESULT.url, title: found?.title ?? '', site })).toBe(1);
   });
 
   it('cuts the long title and snippet, with an ellipsis', async () => {

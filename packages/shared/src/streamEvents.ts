@@ -183,11 +183,19 @@ function withoutUnknownSources(value: unknown): unknown {
 }
 
 /**
- * The sources of a reply as read (`writtenSourceListSchema`): a source of a kind this version
- * does not know, that a newer server saved, is left out, the others kept; a damaged source of a
- * kind it knows still refuses the list.
+ * The sources of a reply as read (`writtenSourceListSchema`), one by one: a source it cannot
+ * read, of a kind a newer server saved or saved before a rule grew stricter, is left out, the
+ * others kept. Anything but a list, or two sources under one number, still refuse the list.
  */
-export const sourceListSchema = z.preprocess(withoutUnknownSources, writtenSourceListSchema);
+export const sourceListSchema = z
+  .array(z.unknown())
+  .transform((sources) =>
+    sources.flatMap((source) => {
+      const parsed = replySourceSchema.safeParse(source);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  )
+  .pipe(writtenSourceListSchema);
 
 /** Every source of the reply so far, sent whenever the list grows. */
 const sourcesEventSchema = z.object({

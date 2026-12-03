@@ -167,9 +167,9 @@ describe('message sources', () => {
     expect(messageSchema.parse({ ...message, sources })).toEqual({ ...message, sources });
   });
 
-  it('rejects malformed sources', () => {
-    const javascript = [{ ...sources[0], url: 'javascript:alert(1)' }];
-    expect(() => messageSchema.parse({ ...message, sources: javascript })).toThrow(ZodError);
+  it('leaves out a malformed source, never reading its address, and rejects sources that are no list', () => {
+    const javascript = [...sources, { ...sources[0], number: 2, url: 'javascript:alert(1)' }];
+    expect(messageSchema.parse({ ...message, sources: javascript }).sources).toEqual(sources);
     expect(() => messageSchema.parse({ ...message, sources: null })).toThrow(ZodError);
   });
 
