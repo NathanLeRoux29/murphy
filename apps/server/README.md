@@ -193,6 +193,7 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 - `role` : `user` (l'utilisateur) ou `assistant` (Murphy) ;
 - `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec) ;
 - `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
+- `sources` (facultatif) : les pages web que la réponse cite, sous la forme `[{ "number", "url", "title", "site" }]`, numérotées 1, 2, 3… dans leur ordre d'apparition, comme les `[n]` de `content` (voir [Recherche web avec SearXNG](#recherche-web-avec-searxng)). **Absent** pour une réponse qui ne cite aucune source.
 
 ```json
 {
@@ -257,7 +258,8 @@ data: {"type":"delta","text":"Bonjour ! "}
 1. `start` : `{ "type": "start", "userMessageId", "assistantMessageId" }`, envoyé dès l'ouverture du flux. L'appli connaît ainsi les deux identifiants, même si la suite échoue.
 2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout. Entre les `delta`, quand Murphy utilise un outil (voir [Les bulles d'outils](#les-bulles-doutils)) :
    - `tool-start` : `{ "type": "tool-start", "toolCallId", "label" }`, un outil démarre (« regarde la météo à Villefictive ») ;
-   - `tool-result` : `{ "type": "tool-result", "toolCallId", "label" }`, cet outil a fini (« a regardé la météo à Villefictive »).
+   - `tool-result` : `{ "type": "tool-result", "toolCallId", "label" }`, cet outil a fini (« a regardé la météo à Villefictive ») ;
+   - `sources` : `{ "type": "sources", "sources": [{ "number", "url", "title", "site" }] }`, la liste **complète** des pages vues pendant la réponse (résultats de recherche et pages lues, 30 au plus), renvoyée chaque fois qu'elle s'allonge. Les `delta` citent ces numéros tels que le modèle les écrit ; le client les renumérote avec `renumberCitations` (`@murphy/shared`), la fonction que le serveur applique au texte enregistré.
 3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
 4. `title` : `{ "type": "title", "title" }`, **seulement pour la réponse au premier message de l'utilisateur**, si la conversation n'a pas encore de titre (voir [Le titre automatique](#le-titre-automatique)).
 5. Le serveur ferme le flux.
@@ -328,9 +330,11 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 ### Ce que reçoit le modèle
 
-À chaque réponse, le modèle reçoit des instructions fixes (Murphy, assistant personnel, en français, clair et concis) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
+À chaque réponse, le modèle reçoit la personnalité de Murphy (celle modifiée depuis l'appli, sinon celle par défaut) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
 
 Il peut aussi appeler quatre outils de lecture : `datetime` (la date et l'heure, dans le fuseau du serveur), `weather` (la météo actuelle d'une ville, voir [Service météo et confidentialité](#service-météo-et-confidentialité)) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
+
+Quand `web_search` est proposé, des consignes fixes du serveur suivent la personnalité : quand chercher, citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste (numéro, adresse, titre coupé à 60 caractères), avec les numéros affichés dans l'appli.
 
 ## Une discussion complète avec `curl`
 
@@ -688,7 +692,7 @@ Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les co
 
 Murphy cherche sur Internet avec [SearXNG](https://docs.searxng.org), un métamoteur libre qui tourne sur le PC dans Docker. SearXNG interroge **Yahoo et Yandex** et fusionne leurs résultats ; Google n'est pas utilisé (captchas). Le serveur Murphy le joint à l'adresse `SEARXNG_URL`. Sans cette variable, Murphy ne cherche pas sur Internet.
 
-Quand `SEARXNG_URL` est réglée, Murphy peut chercher sur Internet (bulle « cherche « … » sur internet ») : il reçoit jusqu'à 8 résultats, lit le texte des 2 meilleures pages et garde l'extrait du moteur pour les autres. Par réponse, il fait 3 recherches et lit 6 pages au plus. L'outil a ses propres limites : 10 s pour la recherche, puis 10 s pour les pages, lues en même temps, soit 20 s environ au plus. Pendant ce temps, le délai d'inactivité du modèle (`LLM_IDLE_TIMEOUT_MS`) est suspendu. L'affichage des sources dans l'appli arrive avec les prochaines évolutions de l'étape 3.
+Quand `SEARXNG_URL` est réglée, Murphy peut chercher sur Internet (bulle « cherche « … » sur internet ») : il reçoit jusqu'à 8 résultats, lit le texte des 2 meilleures pages et garde l'extrait du moteur pour les autres. Par réponse, il fait 3 recherches et lit 6 pages au plus. L'outil a ses propres limites : 10 s pour la recherche, puis 10 s pour les pages, lues en même temps, soit 20 s environ au plus. Pendant ce temps, le délai d'inactivité du modèle (`LLM_IDLE_TIMEOUT_MS`) est suspendu. Les bulles partent dans le flux, mais l'appli ne les montre pas encore (#103). Dans l'appli, chaque information tirée du web porte le numéro violet de sa source, et la pastille « N sources » sous la réponse déplie la liste : seules les sources citées y figurent, renumérotées 1, 2, 3… dans leur ordre d'apparition.
 
 Quand les résultats ne suffisent pas, Murphy lit une page précise en entier avec l'outil `read_page` (bulle « lit la page … »), par le même lecteur sécurisé et dans la même limite de 10 s. Il n'ouvre que :
 
@@ -696,7 +700,9 @@ Quand les résultats ne suffisent pas, Murphy lit une page précise en entier av
 - une source d'une réponse précédente de la conversation ;
 - une adresse que tu as écrite toi-même dans un message de la conversation (la ponctuation qui la suit est ignorée : `https://exemple.fr/page.` ouvre `https://exemple.fr/page`).
 
-Toute autre adresse est refusée, en particulier un lien trouvé dans une page : une page piégée ne peut pas envoyer Murphy à l'adresse de son choix. Une adresse avec identifiants (`nom:mot-de-passe@`) ou de plus de 2048 caractères est refusée aussi. Deux adresses sont comparées sous leur forme normalisée (nom de domaine en minuscules), la partie après `#` mise à part ; le reste doit être identique. La page est lue, et gardée parmi les sources, sans la partie après `#`. Ces lectures comptent dans les 6 pages par réponse, et une page déjà lue, ou en cours de lecture, dans la réponse n'est pas relue. Une page redirigée vers un autre site n'est pas gardée : seuls comptent comme le même site le même nom de domaine, avec ou sans `www.`, un de ses sous-domaines (`fr.`, `m.`, `amp.`…) ou le domaine dont il est le sous-domaine. `www.` ne fait que s'ajouter ou se retirer : `www.exemple.fr` et `m.exemple.fr` sont deux sites.
+Toute autre adresse est refusée, en particulier un lien trouvé dans une page : une page piégée ne peut pas envoyer Murphy à l'adresse de son choix. Une adresse avec identifiants (`nom:mot-de-passe@`) ou de plus de 2048 caractères est refusée aussi. Deux adresses sont comparées sous leur forme normalisée (nom de domaine en minuscules), la partie après `#` mise à part ; le reste doit être identique. La page est lue, et gardée parmi les sources, sans la partie après `#`. Ces lectures comptent dans les 6 pages par réponse, et une page déjà lue, ou en cours de lecture, dans la réponse n'est pas relue. Une page redirigée vers un autre site n'est pas gardée : seuls comptent comme le même site le même nom de domaine, avec ou sans `www.`, un de ses sous-domaines (`fr.`, `m.`, `amp.`…) ou le domaine dont il est le sous-domaine. `www.` ne fait que s'ajouter ou se retirer : `www.exemple.fr` et `m.exemple.fr` sont deux sites, comme deux sous-domaines voisins (`alice.exemple.fr` et `bob.exemple.fr`).
+
+Le site affiché dans les bulles et les sources est le nom de domaine de l'adresse, en Unicode et sans `www.`. Un nom qui mêle plusieurs écritures (une lettre cyrillique dans un nom latin, ou un nom cyrillique sous `.com`) ou qui contient une lettre latine trompeuse (un `ı` sans point, par exemple) est montré en punycode (`xn--…`), comme le fait Chrome : il ne peut pas se faire passer pour un site connu. L'adresse ouverte reste toujours celle de la source.
 
 Il faut **Docker 28 ou plus** (`docker version`, ligne `Version` sous `Server`) : les versions plus anciennes laissaient une machine du réseau local joindre un conteneur même sans port publié.
 

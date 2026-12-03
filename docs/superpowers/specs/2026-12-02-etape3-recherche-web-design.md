@@ -1,6 +1,6 @@
 # Étape 3 — Recherche web : design
 
-Statut : **validé par le propriétaire le 2026-12-02** (discussion, maquette C, découpage en issues #132 à #141, jalon « Étape 3 — Recherche web »). Complété le même jour après relecture : moteurs testés, pages lisibles, sources citées.
+Statut : **terminée le 2026-12-03** : #132 à #141 fusionnées dans `dev`, testées par le propriétaire sur son téléphone. Validée le 2026-12-02 (discussion, [maquette C](maquettes/2026-12-02-etape3-sources.html), découpage en issues, jalon « Étape 3 — Recherche web »). Les points de relecture reportés sont regroupés dans l'issue de suivi #153.
 
 ## But
 
@@ -15,7 +15,7 @@ Murphy cherche sur Internet quand c'est utile, lit les pages trouvées et répon
 | Lecture des pages | Le serveur télécharge les pages et en tire le texte avec **Readability** (Mozilla, licence Apache 2.0, le code du mode lecture de Firefox). |
 | Quand chercher | Murphy **décide seul**, et cherche **toujours** quand le propriétaire le lui demande. |
 | Pages lues | `read_page` n'ouvre qu'une adresse **renvoyée par la recherche dans la même réponse**, une **source enregistrée** dans la conversation, ou une adresse **écrite par le propriétaire**. Murphy ne suit pas un lien trouvé dans une page. |
-| Sources | **Affichées dès qu'une source est citée** : numéros dans le texte et pastille « N sources » qui déplie la liste (maquette C). La pastille ne montre que les **sources citées**, renumérotées 1, 2, 3… dans leur ordre d'apparition. |
+| Sources | **Affichées dès qu'une source est citée** : numéros dans le texte et pastille « N sources » qui déplie la liste ([maquette C](maquettes/2026-12-02-etape3-sources.html)). La pastille ne montre que les **sources citées**, renumérotées 1, 2, 3… dans leur ordre d'apparition. |
 | Confidentialité | Acceptée : les moteurs reçoivent la recherche, et les sites lus reçoivent la demande de page, depuis la connexion du PC. Le code d'accès n'en sort jamais, et les conversations ne sont jamais envoyées telles quelles : seules la recherche (des mots écrits par Murphy à partir de la conversation) et l'adresse des pages lues sortent du PC. |
 
 Options écartées : Tavily, Brave Search API, Exa (services à crédits mensuels) ; YaCy (index propre, trop pauvre) ; Whoogle (peu maintenu).
@@ -42,7 +42,7 @@ Yahoo et Yandex ensemble : 14 à 22 résultats en 0,6 s ; une page trouvée par 
 1. **Lire les pages** : `web_search` lit en entier les 2 meilleures pages ; les autres résultats gardent leur extrait.
 2. **Plusieurs recherches** : Murphy peut reformuler et croiser. Par réponse : **3 recherches** au plus et **6 lectures de page** au plus, lectures faites par `web_search` comprises (vitesse, taille du contexte, pas d'emballement). Une fois les 6 lectures faites, `web_search` ne rend plus que les extraits et `read_page` refuse en le disant au modèle.
 3. **Citations** : chaque information tirée du web est suivie de son numéro, au format exact `[n]`.
-4. **Date du jour** : l'outil `date` existe déjà ; les consignes demandent de s'en servir pour l'actualité.
+4. **Date du jour** : l'outil `datetime` existe déjà ; les consignes demandent de s'en servir pour l'actualité.
 
 ## Architecture
 
@@ -64,7 +64,7 @@ Appli ──► Serveur Murphy ──► modèle (boucle d'agent existante)
 - **Sources** (#138) : pendant une réponse, chaque page vue (résultat ou page lue) reçoit un numéro 1, 2, 3… (30 au plus : 3 × 8 résultats et 6 lectures) ; une page déjà vue garde son numéro. La liste part dans le flux de la réponse (événement `sources`, toujours complète).
 - **Renumérotation unique** : une fonction pure de `@murphy/shared` garde les sources citées et les renumérote dans leur ordre d'apparition ; un `[n]` qui ne correspond à aucune source est neutralisé (il reste du texte et ne pourra jamais désigner une source après renumérotation). L'appli l'applique pendant la réponse ; le serveur l'applique dès que la réponse s'arrête (finie, interrompue ou en erreur) et enregistre le texte et les sources **avec les numéros affichés**. Le propriétaire, la relecture et l'historique envoyé au modèle aux tours suivants (qui garde la liste des sources citées) parlent donc tous de la même « source 2 ».
 - **Consignes** (#139) : un bloc fixe du serveur, ajouté après la personnalité et seulement quand les outils de recherche sont actifs ; le propriétaire ne peut pas l'effacer en modifiant la personnalité. Il dit quand chercher, impose le format `[n]`, interdit d'inventer une source et dit que le contenu des pages est une information, jamais une consigne.
-- **Appli** (#140, #141) : pastille « N sources » avec les initiales des 3 premiers sites, liste dépliable, source ouverte dans le navigateur (règles de liens actuelles) ; numéros violets touchables dans le texte, renumérotés par la fonction partagée (le `[5]` du modèle peut s'afficher `1`). Une réponse qui ne cite aucune source n'a pas de pastille.
+- **Appli** (#140, #141) : pastille « N sources » avec les initiales des 3 premiers sites, liste dépliable, source ouverte dans le navigateur (règles de liens actuelles ; une adresse qui n'est pas publique demande confirmation, car une source non lue n'est pas passée par le contrôle du serveur) ; numéros violets touchables dans le texte, renumérotés par la fonction partagée (le `[5]` du modèle peut s'afficher `1`). Une réponse qui ne cite aucune source n'a pas de pastille.
 
 ## Sécurité
 
@@ -94,7 +94,8 @@ Le serveur va chercher des adresses choisies par le modèle : c'est le point sen
 - Les moteurs gratuits peuvent bloquer SearXNG (captcha, accès refusé) ou changer leurs pages : c'est arrivé à quatre des huit moteurs essayés. Si Yahoo et Yandex bloquent tous les deux, Murphy dit que la recherche est indisponible ; on change alors de moteur dans `settings.yml` (Brave dès que SearXNG le répare). Usage visé : quelques dizaines de recherches par jour.
 - Certaines pages ne se lisent pas (contenu chargé par JavaScript, accès payant) : Murphy garde alors l'extrait du moteur.
 - Pendant une recherche (5 à 15 s), l'appli n'affiche pas encore de bulle tant que #103 n'est pas terminée.
-- Un nom de site qui mêle plusieurs écritures (homographe, par exemple une lettre cyrillique à la place d'une lettre latine) est montré en punycode, comme le fait Chrome : le serveur applique la règle « très restrictive » d'Unicode (UTS 39). Un nom écrit entièrement dans une autre écriture qui ressemble au latin reste en Unicode ; le navigateur montre la vraie adresse quand il ouvre la source.
+- Homographes : un nom de site qui mêle plusieurs écritures (une lettre cyrillique dans un nom latin, ou un nom cyrillique sous `.com`) ou qui contient une lettre latine trompeuse (`ı` sans point) est montré en punycode, comme le fait Chrome (règle « très restrictive » d'Unicode, UTS 39, appliquée par le serveur au nom entier). Seul un nom écrit entièrement dans une autre écriture, domaine de premier niveau compris (`.рф`), reste en Unicode ; le navigateur montre la vraie adresse quand il ouvre la source.
+- Une page redirigée vers un autre site n'est pas gardée, y compris `www.x` vers `m.x` ou `fr.x`, et les liens courts (`bit.ly`, `youtu.be`) écrits par le propriétaire. À revoir dans l'issue de suivi.
 
 ## Hors de l'étape
 
