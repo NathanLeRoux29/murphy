@@ -33,8 +33,15 @@
     {
       "idx": 4,
       "version": "6",
-      "when": 1796334081481,
-      "tag": "0004_memory",
+      "when": 1796333934573,
+      "tag": "0004_messages_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796336434396,
+      "tag": "0005_memory",
       "breakpoints": true
     }
   ]

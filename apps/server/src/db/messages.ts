@@ -13,6 +13,7 @@ import {
 import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
 import type { MemoryStore } from './memory';
+import { searchMessages, type MessageMatch, type SearchOptions } from './messageSearch';
 import { conversations, messages } from './schema';
 
 export interface MessageStore {
@@ -55,6 +56,11 @@ export interface MessageStore {
    * each as its reply numbers it: the pages the owner may ask Murphy to open again.
    */
   listSources(conversationId: string): Source[];
+  /**
+   * The messages of the other conversations that match the words of `text` (`searchMessages`):
+   * what `search_conversations` gives the model. A failure of SQLite throws.
+   */
+  search(text: string, options: SearchOptions): MessageMatch[];
 }
 
 type Row = typeof messages.$inferSelect;
@@ -215,6 +221,9 @@ export function createMessageStore(
         .orderBy(asc(messages.seq))
         .all()
         .flatMap((row) => (readSources(row.sources) ?? []).filter(isWebSource));
+    },
+    search(text, options) {
+      return searchMessages(db, text, options);
     },
   };
 }
