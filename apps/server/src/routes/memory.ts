@@ -60,7 +60,7 @@ export const memoryRoutes: FastifyPluginCallback<MemoryRoutesOptions> = (app, { 
 
   app.patch('/memory/:id', (request): MemoryFact => {
     const id = parseId(request.params, INVALID_FACT_ID);
-    return write(() => db.memory.correct(id, bodyText(request.body), 'said'));
+    return write(() => db.memory.correct(id, bodyText(request.body)));
   });
 
   app.delete('/memory/:id', (request, reply) => {

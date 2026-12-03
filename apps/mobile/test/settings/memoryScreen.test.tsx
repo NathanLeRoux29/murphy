@@ -84,7 +84,10 @@ function memoryServer(
     }
     if (id !== undefined && method === 'PATCH') {
       card = card.map((f) =>
-        f.id === id ? { ...f, text: text.trim(), origin: 'said', updatedAt: f.updatedAt } : f,
+        // Like the server: a fact added by hand stays `manual`, any other becomes `said`.
+        f.id === id
+          ? { ...f, text: text.trim(), origin: f.origin === 'manual' ? 'manual' : 'said' }
+          : f,
       );
       return Promise.resolve(json(card.find((f) => f.id === id)));
     }
@@ -528,6 +531,24 @@ describe('corriger un fait', () => {
 
     await screen.findByText('Habite à Annecy');
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('un fait ajouté à la main et corrigé reste « Ajouté par toi », sans discussion', async () => {
+    memoryServer(CARD);
+    await openScreen();
+    await awaitCard();
+    await openFact('Préfère le tutoiement');
+    await press('Corriger');
+    await fireEvent.changeText(screen.getByLabelText('Le fait'), 'Préfère le vouvoiement');
+    await press('Enregistrer');
+    await screen.findByText('Préfère le vouvoiement');
+
+    await openFact('Préfère le vouvoiement');
+
+    expect(screen.getByText('Ajouté par toi, le 24 novembre')).toBeOnTheScreen();
+    expect(screen.getByText('Ajouté à la main')).toBeOnTheScreen();
+    expect(screen.queryByText('Appris dans une discussion supprimée')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
   });
 
   it('refuse un fait vide, trop long ou inchangé', async () => {
