@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native
 
 import { api } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
+import { countedLength } from '../format/textLength';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 
 const SAVED_MESSAGE = 'Personnalité enregistrée.';
@@ -44,8 +45,8 @@ export default function PersonalityScreen() {
       });
   }, []);
 
-  // Counted in code points, like the server's schema, not in UTF-16 units (an emoji is one).
-  const length = Array.from(text).length;
+  // Counted like the server's schema (`countedLength`).
+  const length = countedLength(text);
   // The shared schema is the only rule: same trim, same bounds as the server accepts.
   const valid = personalitySchema.safeParse(text).success;
   const unchanged = load.stage === 'ready' && text === load.stored;

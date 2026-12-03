@@ -6,6 +6,7 @@ import {
   factDate,
   factSource,
   factsOutOf,
+  fillRatio,
   memoryFill,
   originLabel,
 } from '../../src/format/memory';
@@ -135,5 +136,15 @@ describe('nombre de faits', () => {
     [23, '23 faits sur 100'],
   ])('%i : « %s »', (count, text) => {
     expect(factsOutOf(count)).toBe(text);
+  });
+});
+
+describe('remplissage en chiffres', () => {
+  it.each([
+    [0, '0 / 100'],
+    [23, '23 / 100'],
+    [100, '100 / 100'],
+  ])('%i : « %s »', (count, text) => {
+    expect(fillRatio(count)).toBe(text);
   });
 });

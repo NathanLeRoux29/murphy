@@ -299,6 +299,9 @@ describe('écran Mémoire', () => {
     await awaitCard();
 
     expect(screen.getByText('Murphy ne sait encore rien de toi')).toBeOnTheScreen();
+    expect(
+      screen.getByText('Il ne note jamais de mot de passe, de code, de numéro de carte ni de clé.'),
+    ).toBeOnTheScreen();
     expect(button('Ajouter un fait')).toBeEnabled();
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tout effacer' })).toBeNull();
@@ -492,6 +495,10 @@ describe('corriger un fait', () => {
 
     await fireEvent.changeText(input, 'Habite à Annecy 😀');
     expect(screen.getByText('17 / 120')).toBeOnTheScreen();
+
+    // Comme le serveur, sans les espaces du début et de la fin.
+    await fireEvent.changeText(input, '  Habite à Annecy  ');
+    expect(screen.getByText('15 / 120')).toBeOnTheScreen();
   });
 
   it('envoie la correction, met la liste à jour et l’annonce', async () => {
@@ -586,6 +593,24 @@ describe('corriger un fait', () => {
     expect(screen.getByLabelText('Le fait')).toHaveDisplayValue('Mot de passe : soleil42');
   });
 
+  it('retire de la liste un fait que le serveur ne connaît plus (404), avec le message', async () => {
+    memoryServer(CARD, (call) =>
+      call.method === 'PATCH' ? envelope(404, 'not_found', 'Fait introuvable.') : undefined,
+    );
+    await openScreen();
+    await awaitCard();
+    await openFact('Habite à Grenoble');
+    await press('Corriger');
+    await fireEvent.changeText(screen.getByLabelText('Le fait'), 'Habite à Annecy');
+
+    await press('Enregistrer');
+
+    await screen.findByText('Fait introuvable.');
+    await fireEvent(panel(), 'requestClose');
+    expect(screen.queryByRole('button', { name: /^Habite à Grenoble\. / })).toBeNull();
+    expect(screen.getByText('3 / 100')).toBeOnTheScreen();
+  });
+
   it('« Annuler » revient au panneau du fait sans rien envoyer', async () => {
     const { calls } = memoryServer(CARD);
     await openScreen();
@@ -671,7 +696,26 @@ describe('supprimer un fait', () => {
     expect(within(panel()).getByRole('header')).toHaveTextContent('Supprimer ce fait ?');
   });
 
-  it('garde le panneau avec le message en cas d’échec', async () => {
+  it('garde le panneau avec le message en cas d’échec, et le fait', async () => {
+    memoryServer(CARD, (call) =>
+      call.method === 'DELETE'
+        ? envelope(500, 'internal', 'Erreur interne du serveur.')
+        : undefined,
+    );
+    await openScreen();
+    await awaitCard();
+    await openFact('Habite à Grenoble');
+    await press('Supprimer');
+
+    await fireEvent.press(within(panel()).getByRole('button', { name: 'Supprimer' }));
+
+    await screen.findByText('Erreur interne du serveur.');
+    expect(panel()).toBeOnTheScreen();
+    await fireEvent(panel(), 'requestClose');
+    expect(factRow('Habite à Grenoble')).toBeOnTheScreen();
+  });
+
+  it('retire de la liste un fait que le serveur ne connaît plus (404), avec le message', async () => {
     memoryServer(CARD, (call) =>
       call.method === 'DELETE' ? envelope(404, 'not_found', 'Fait introuvable.') : undefined,
     );
@@ -684,6 +728,9 @@ describe('supprimer un fait', () => {
 
     await screen.findByText('Fait introuvable.');
     expect(panel()).toBeOnTheScreen();
+    await fireEvent(panel(), 'requestClose');
+    expect(screen.queryByRole('button', { name: /^Habite à Grenoble\. / })).toBeNull();
+    expect(screen.getByText('3 / 100')).toBeOnTheScreen();
   });
 
   it('pendant l’envoi, le panneau ne se ferme pas et « Supprimer » est occupé', async () => {

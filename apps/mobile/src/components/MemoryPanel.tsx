@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { factDate, factSource, originLabel } from '../format/memory';
+import { countedLength } from '../format/textLength';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
 
@@ -283,8 +284,8 @@ interface FactFieldProps {
 
 /** The text of a fact, with its counter: 120 characters at most, counted like the server. */
 function FactField({ label, value, placeholder, editable, onChange, onSubmit }: FactFieldProps) {
-  // Counted in code points, like the server's schema, not in UTF-16 units (an emoji is one).
-  const length = Array.from(value).length;
+  // Counted like the server's schema (`countedLength`).
+  const length = countedLength(value);
   return (
     <>
       <Text style={styles.label}>{label}</Text>

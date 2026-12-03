@@ -16,7 +16,9 @@ import {
   factAccessibilityLabel,
   factDate,
   factsOutOf,
+  fillRatio,
   memoryFill,
+  NEVER_NOTED,
   originLabel,
   type MemoryFill,
 } from '../format/memory';
@@ -46,20 +48,28 @@ function isFactAction(name: string): name is Exclude<FactStep, 'actions'> {
   return FACT_ACTIONS.some((action) => action.name === name);
 }
 
-/** A change sent to the server: its failure becomes the panel's message. */
-async function attempt(change: () => Promise<void>): Promise<MemoryOutcome> {
+/**
+ * A change sent to the server: its failure becomes the panel's message. A 404 (« Fait
+ * introuvable. ») means the fact is gone from the card: `onNotFound` is called too.
+ */
+async function attempt(
+  change: () => Promise<void>,
+  onNotFound?: () => void,
+): Promise<MemoryOutcome> {
   try {
     await change();
     return { ok: true };
   } catch (error) {
     // ApiError carries no request detail; anything else is reported as unreachable.
-    return { ok: false, message: failureMessage(failureOf(error)) };
+    const failure = failureOf(error);
+    if (failure.kind === 'server' && failure.status === 404) onNotFound?.();
+    return { ok: false, message: failureMessage(failure) };
   }
 }
 
 /**
- * The memory card, opened from Réglages (« Mémoire  N / 100 ») or from the line « Murphy a
- * retenu » (`openMemory`): how full it is, the facts from the most recently learned on, and what
+ * The memory card, opened from Réglages (« Mémoire  N / 100 »), and later from the line « Murphy
+ * a retenu » under a reply (#163, through `openMemory`): how full it is, the facts from the most recently learned on, and what
  * the owner can do with them (correct, delete, add by hand, erase everything). Read once when the
  * screen opens; each change waits for the server.
  */
@@ -86,6 +96,11 @@ export default function MemoryScreen() {
 
   const facts = load.stage === 'ready' ? load.facts : [];
 
+  /** Takes a fact the server no longer knows off the list; its panel stays, with the message. */
+  function forget(id: string) {
+    setLoad({ stage: 'ready', facts: facts.filter((f) => f.id !== id) });
+  }
+
   /** Shows the card changed by the server, closes the panel, and says what changed. */
   function changed(next: MemoryFact[], announcement: string) {
     setLoad({ stage: 'ready', facts: next });
@@ -98,23 +113,33 @@ export default function MemoryScreen() {
       request={request}
       now={now}
       correct={(id, text) =>
-        attempt(async () => {
-          const fact = await memoryApi.correctFact(id, text);
-          changed(
-            facts.map((f) => (f.id === id ? fact : f)),
-            `Corrigé : ${fact.text}`,
-          );
-        })
+        attempt(
+          async () => {
+            const fact = await memoryApi.correctFact(id, text);
+            changed(
+              facts.map((f) => (f.id === id ? fact : f)),
+              `Corrigé : ${fact.text}`,
+            );
+          },
+          () => {
+            forget(id);
+          },
+        )
       }
       remove={(id) =>
-        attempt(async () => {
-          await memoryApi.deleteFact(id);
-          const gone = facts.find((f) => f.id === id);
-          changed(
-            facts.filter((f) => f.id !== id),
-            `Supprimé : ${gone?.text ?? ''}`,
-          );
-        })
+        attempt(
+          async () => {
+            await memoryApi.deleteFact(id);
+            const gone = facts.find((f) => f.id === id);
+            changed(
+              facts.filter((f) => f.id !== id),
+              `Supprimé : ${gone?.text ?? ''}`,
+            );
+          },
+          () => {
+            forget(id);
+          },
+        )
       }
       add={(text) =>
         attempt(async () => {
@@ -162,8 +187,7 @@ export default function MemoryScreen() {
               <Gauge count={facts.length} />
               <Callout count={facts.length} />
               <Text style={styles.hint}>
-                Murphy lit toute cette fiche à chaque message. Il n&apos;y note jamais de mot de
-                passe, de code, de numéro de carte ni de clé.
+                {`Murphy lit toute cette fiche à chaque message. Il n'y note jamais ${NEVER_NOTED}.`}
               </Text>
               <AddButton
                 full={facts.length >= MAX_MEMORY_FACTS}
@@ -208,7 +232,7 @@ function Gauge({ count }: { count: number }) {
     <View style={styles.gauge}>
       <View style={styles.gaugeLabels}>
         <Text style={styles.gaugeLabel}>Remplissage</Text>
-        <Text style={styles.gaugeValue}>{`${String(count)} / ${String(MAX_MEMORY_FACTS)}`}</Text>
+        <Text style={styles.gaugeValue}>{fillRatio(count)}</Text>
       </View>
       <View
         accessible
@@ -320,9 +344,7 @@ function EmptyCard() {
         Quand tu lui dis quelque chose d&apos;utile à retenir, comme ta ville ou ton goût pour les
         réponses courtes, il le note ici et te le signale sous sa réponse.
       </Text>
-      <Text style={styles.emptyText}>
-        Il ne note jamais de mot de passe, de code, de numéro de carte ni de clé.
-      </Text>
+      <Text style={styles.emptyText}>{`Il ne note jamais ${NEVER_NOTED}.`}</Text>
     </View>
   );
 }

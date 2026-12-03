@@ -1,4 +1,3 @@
-import { MAX_MEMORY_FACTS } from '@murphy/shared';
 import Constants from 'expo-constants';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -8,7 +7,7 @@ import { memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
-import { factsOutOf } from '../format/memory';
+import { factsOutOf, fillRatio } from '../format/memory';
 import { openMemory } from '../navigation/openMemory';
 import { defaultServerUrl } from '../settings/defaultServerUrl';
 import { useSettingsStore } from '../settings/store';
@@ -44,7 +43,8 @@ function useMemoryCount(): number | null {
           if (current) setCount(facts.length);
         },
         () => {
-          // Réglages stay usable: the count is only left out.
+          // Réglages stay usable: the count is only left out, not kept from an earlier read.
+          if (current) setCount(null);
         },
       );
       return () => {
@@ -265,11 +265,7 @@ export default function SettingsScreen() {
         onPress={openMemory}
       >
         <Text style={styles.linkButtonText}>Mémoire</Text>
-        {memoryCount !== null && (
-          <Text style={styles.memoryCount}>
-            {`${String(memoryCount)} / ${String(MAX_MEMORY_FACTS)}`}
-          </Text>
-        )}
+        {memoryCount !== null && <Text style={styles.memoryCount}>{fillRatio(memoryCount)}</Text>}
       </Pressable>
 
       <Text style={styles.version}>Version {version}</Text>

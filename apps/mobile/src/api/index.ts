@@ -18,7 +18,10 @@ export function currentSettings(): Settings {
 /** The app's API client: the only one the screens use. */
 export const api = createApiClient({ getSettings: currentSettings, fetch });
 
-/** The app's client of the memory card (`/memory`): the Mémoire screen and the memory line use it. */
+/**
+ * The app's client of the memory card (`/memory`): the Mémoire screen uses it, and the line
+ * « Murphy a retenu » under a reply will too (#163).
+ */
 export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetch });
 
 /** What the app's reply streams need (`sendMessage`, `retryLastReply`). */

@@ -94,6 +94,14 @@ export function factSource(fact: MemoryFact): FactSource {
   return fact.origin === 'manual' ? { kind: 'manual' } : { kind: 'deleted' };
 }
 
+/** « 23 / 100 »: how full the card is, in Réglages and above the gauge. */
+export function fillRatio(count: number): string {
+  return `${String(count)} / ${String(MAX_MEMORY_FACTS)}`;
+}
+
+/** What Murphy never writes on the card, said on the Mémoire screen. */
+export const NEVER_NOTED = 'de mot de passe, de code, de numéro de carte ni de clé';
+
 /** « 23 faits sur 100 »: the gauge's value and the Réglages line, for screen readers. */
 export function factsOutOf(count: number): string {
   return `${String(count)} ${count <= 1 ? 'fait' : 'faits'} sur ${String(MAX_MEMORY_FACTS)}`;

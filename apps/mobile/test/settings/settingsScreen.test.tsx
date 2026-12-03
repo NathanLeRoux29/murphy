@@ -190,15 +190,53 @@ describe('navigation des réglages', () => {
 
   it('montre « Mémoire » sans compteur tant que la fiche n’a pas pu être lue', async () => {
     seedSettings();
-    fetchMock.mockImplementation(() => Promise.reject(new TypeError('Network request failed')));
+    let fail: (error: Error) => void = () => {
+      // Remplacé par la promesse ci-dessous.
+    };
+    fetchMock.mockImplementation(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
     await openSettings();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${URL}/memory`);
 
-    const memory = screen.getByRole('button', { name: 'Mémoire' });
     await act(async () => {
+      fail(new TypeError('Network request failed'));
       await Promise.resolve();
     });
-    expect(memory).toBeOnTheScreen();
+
+    expect(screen.getByRole('button', { name: 'Mémoire' })).toBeOnTheScreen();
     expect(screen.queryByText(/\/ 100/)).toBeNull();
+  });
+
+  it('retire le compteur quand une relecture échoue au retour sur les Réglages', async () => {
+    seedSettings();
+    let memoryReads = 0;
+    fetchMock.mockImplementation((input) => {
+      if (!(input as string).endsWith('/memory')) {
+        return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
+      }
+      memoryReads += 1;
+      return memoryReads === 1
+        ? Promise.resolve(json({ facts: memoryCard(23) }))
+        : Promise.reject(new TypeError('Network request failed'));
+    });
+    await openSettings();
+    await screen.findByRole('button', { name: 'Mémoire, 23 faits sur 100' });
+    await press('Personnalité');
+    await screen.findByLabelText('Texte de la personnalité');
+
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+
+    expect(memoryReads).toBe(2);
+    expect(await screen.findByRole('button', { name: 'Mémoire' })).toBeOnTheScreen();
+    expect(screen.queryByText('23 / 100')).toBeNull();
   });
 
   it('ne lit pas la fiche au premier lancement, sans réglages', async () => {
