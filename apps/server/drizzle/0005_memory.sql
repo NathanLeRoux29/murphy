@@ -36,4 +36,6 @@ CREATE TABLE `memory_facts` (
 	CONSTRAINT "memory_facts_origin_check" CHECK("memory_facts"."origin" IN ('said', 'inferred', 'manual'))
 );
 --> statement-breakpoint
-CREATE INDEX `memory_facts_created_at_idx` ON `memory_facts` (`created_at`);
+CREATE INDEX `memory_facts_created_at_idx` ON `memory_facts` (`created_at`);--> statement-breakpoint
+-- The search index forgets for good: a deleted message leaves none of its words in the file.
+INSERT INTO `messages_fts`(`messages_fts`, `rank`) VALUES('secure-delete', 1);

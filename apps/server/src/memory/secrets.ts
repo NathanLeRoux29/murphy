@@ -46,8 +46,11 @@ const GROUP_SEPARATOR = /[ ./-]/;
 /** A card number has groups of three digits at least: shorter ones are a phone, a time, a date. */
 const CARD_MIN_GROUP = 3;
 
-/** A SIRET or SIREN number, which passes the Luhn checksum too, is named before it. */
-const COMPANY_NUMBER = /\bsire[nt]\s*:?\s*$/i;
+/**
+ * A SIRET or SIREN number, which passes the Luhn checksum too, is named before it: a few words
+ * earlier in the same sentence, without another number in between (« Son SIRET est … »).
+ */
+const COMPANY_NUMBER = /\bsire[nt]\b[^\d.!?]{0,40}$/i;
 
 const CARD_MIN_DIGITS = 13;
 const CARD_MAX_DIGITS = 19;
@@ -113,14 +116,13 @@ function hasRandomString(text: string): boolean {
 }
 
 /**
- * The text as the password and code rules read it: small letters, without accents, with straight
- * apostrophes.
+ * The text as the password and code rules read it: without accents, with straight apostrophes. The
+ * case stays, for the value of a password; the rules themselves ignore it.
  */
 function normalized(text: string): string {
   return text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
-    .toLowerCase()
     .replace(/[\u2018\u2019\u02bc]/g, "'");
 }
 
@@ -137,7 +139,7 @@ const HARMLESS = new RegExp(
       String.raw`code\s+insee`,
     ].join('|') +
     String.raw`)\b`,
-  'g',
+  'gi',
 );
 
 /** What introduces a value: a colon, an equals sign, « est », « c'est », « vaut », « is ». */
@@ -165,16 +167,90 @@ const THREE_DIGITS = String.raw`(?=\S*\d\S*\d\S*\d)`;
  */
 const KEY_VALUE = String.raw`(?=(?=\S*\p{L})(?=\S*\d)\S{5}|\d{8})`;
 
-const PASSWORD_NAME = String.raw`\b(?:mots?[\s-]+de[\s-]+passe|mdp|password|passwd|pwd|passcode|passphrase|phrase\s+secrete)\b`;
+const PASSWORD_NAME = String.raw`\b(?:mots?[\s-]+de[\s-]+passe|mdp|password|passwd|pwd|passcode)\b`;
 
 const PASSWORD_PATTERNS: readonly RegExp[] = [
-  // « mot de passe du wifi : maison », « my password's hunter2 ».
-  new RegExp(PASSWORD_NAME + String.raw`(?:'s\s*\S|` + introducedValue(6) + ')'),
+  // A passphrase is words: any value given counts.
+  new RegExp(String.raw`\b(?:passphrase|phrase\s+secrete)\b` + introducedValue(6)),
+  // « my password's hunter2 ».
+  new RegExp(PASSWORD_NAME + String.raw`'s\s*\S`),
   // « mot de passe wifi hunter2 »: a word of letters and digits a few words later.
   new RegExp(PASSWORD_NAME + wordsBetween(3) + String.raw`[\s,]+(?=\S*[a-z])(?=\S*\d)`),
   // « mot de passe 4821 ».
   new RegExp(PASSWORD_NAME + String.raw`\s+\d{4,}`),
 ];
+
+/** A password given after an introduction: its first word, and what follows it. */
+const PASSWORD_VALUE = new RegExp(
+  PASSWORD_NAME + wordsBetween(6) + String.raw`[\s,]*` + VALUE_INTRO + String.raw`\s*(\S+)(.*)$`,
+  'i',
+);
+
+/** Words that say something of a password without giving it, when they end the fact. */
+const NOT_A_PASSWORD: ReadonlySet<string> = new Set([
+  'oublie',
+  'oubliee',
+  'perdu',
+  'perdue',
+  'change',
+  'changee',
+  'note',
+  'notee',
+  'enregistre',
+  'enregistree',
+  'dans',
+  'sur',
+  'chez',
+  'ici',
+  'ailleurs',
+  'simple',
+  'complique',
+  'faible',
+  'fort',
+  'solide',
+  'long',
+  'court',
+  'secret',
+  'securise',
+  'inconnu',
+  'partage',
+  'expire',
+  'bloque',
+  'nouveau',
+  'ancien',
+  'identique',
+  'pareil',
+  'different',
+  'introuvable',
+  'vide',
+  'faux',
+  'correct',
+  'bon',
+  'mauvais',
+]);
+
+/** Punctuation that ends a word or a fact without being part of a password. */
+const TRAILING_PUNCTUATION = /[.,;:!?)\]»"']+$/;
+
+/**
+ * Whether the value given after « mot de passe : » looks like one: a word with a digit (not a
+ * short number, « 4 chiffres »), a symbol, or capitals inside; or a last word that is not a
+ * common one (« soleil », not « oublié »).
+ */
+function looksLikePassword(word: string, rest: string): boolean {
+  const value = word.replace(TRAILING_PUNCTUATION, '');
+  if (/\d/.test(value)) return !/^\d{1,3}$/.test(value);
+  if (/[^\p{L}\p{N}'-]/u.test(value)) return true;
+  if (/\p{Lu}/u.test(value.slice(1)) && /\p{Ll}/u.test(value)) return true;
+  if (rest.replace(/[\s.,;:!?)\]»"']/g, '') !== '') return false;
+  return value !== '' && !NOT_A_PASSWORD.has(value.toLowerCase());
+}
+
+/** Whether the text gives a password after an introduction (`looksLikePassword`). */
+function givesPassword(text: string): boolean {
+  const match = PASSWORD_VALUE.exec(text);
+  return match !== null && looksLikePassword(match[1] ?? '', match[2] ?? '');
+}
 
 /** The names of a code that is always secret. */
 const SECRET_CODE = String.raw`(?:${[
@@ -190,8 +266,8 @@ const SECRET_CODE = String.raw`(?:${[
   String.raw`code\s+d'acces`,
   String.raw`code\s+d'entree`,
   String.raw`code\s+(?:de\s+(?:la\s+|l')?|du\s+)?(?:porte|immeuble|portail|garage|alarme|coffre|cadenas|carte|telephone|deverrouillage|securite)`,
-  String.raw`code\s+(?:wifi|wi-fi)`,
-  String.raw`cle\s+(?:wifi|wi-fi|wpa)`,
+  String.raw`code\s+(?:du\s+|de\s+(?:la\s+|l'|mon\s+|ma\s+)?)?(?:wifi|wi-fi)`,
+  String.raw`cle\s+(?:du\s+|de\s+(?:la\s+|l'|mon\s+|ma\s+)?)?(?:wifi|wi-fi|wpa)`,
 ].join('|')})`;
 
 const CODE_PATTERNS: readonly RegExp[] = [
@@ -228,8 +304,11 @@ export function findSecret(text: string): SecretKind | undefined {
   const plain = text.normalize('NFKC');
   if (KEY_PATTERNS.some((pattern) => pattern.test(plain))) return 'key';
   if (hasCardNumber(plain)) return 'card';
-  const words = normalized(plain).replace(HARMLESS, ' _ ');
-  if (PASSWORD_PATTERNS.some((pattern) => pattern.test(words))) return 'password';
+  const cased = normalized(plain).replace(HARMLESS, ' _ ');
+  const words = cased.toLowerCase();
+  if (PASSWORD_PATTERNS.some((pattern) => pattern.test(words)) || givesPassword(cased)) {
+    return 'password';
+  }
   if (CODE_PATTERNS.some((pattern) => pattern.test(words))) return 'code';
   if (NAMED_KEY.test(words)) return 'key';
   if (hasRandomString(plain)) return 'random';

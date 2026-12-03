@@ -39,6 +39,8 @@ describe('findSecret', () => {
         ['Carte 4111', '1111', '1111', '1111'].join(NARROW_NO_BREAK_SPACE),
       ],
       ['in full-width digits', fullWidth('4111 1111 1111 1111')],
+      ['after a SIREN followed by another number', 'SIREN 12 et carte 4111 1111 1111 1111'],
+      ['in another sentence than a SIRET', 'Mon SIRET. Ma carte : 4111 1111 1111 1111'],
     ])('refuses a card number %s', (_name, text) => {
       expect(findSecret(text)).toBe('card');
     });
@@ -53,6 +55,8 @@ describe('findSecret', () => {
       ['a date', 'Né le 12/03/1990'],
       ['a SIRET number', 'SIRET 732 829 320 00074'],
       ['a SIREN number after a colon', 'SIREN : 732 829 320 00074'],
+      ['a SIRET number a few words later', 'SIRET de son entreprise : 732 829 320 00074'],
+      ['a SIRET number after « est »', 'Son SIRET est 732 829 320 00074'],
     ])('lets %s through', (_name, text) => {
       expect(findSecret(text)).toBeUndefined();
     });
@@ -116,7 +120,6 @@ describe('findSecret', () => {
       ['an API key', 'Sa clé API est a8f3k29dk3l2m4n5'],
       ['a licence key', 'Clé de licence : 1a2b-3c4d-5e6f'],
       ['a wifi', 'Le wifi de la maison : soleil42'],
-      ['the key of the wifi', 'Clé du wifi : hunter2'],
       ['a token', 'Token GitHub = abc123def'],
       ['a jeton', "Le jeton d'accès c'est x9y8z7"],
       ['a licence', 'Licence Windows : ABCD-1234'],
@@ -185,8 +188,11 @@ describe('findSecret', () => {
       ['a number right after', 'Mot de passe 4821'],
       ['many words before the value', 'Le mot de passe du compte de la box internet est soleil'],
       ['full-width characters', fullWidth('password: hunter2')],
-      // Prudence: « est » may give a value, so a remark on a password is refused too.
-      ['a remark kept refused', 'Son mot de passe est trop simple selon lui'],
+      ['a value with a digit', 'Le mot de passe est soleil42'],
+      ['a value with a symbol and mixed case', 'mdp : Chaton!2024'],
+      ['a value with a symbol', 'Mot de passe : chat#noir'],
+      ['a value in mixed case', 'Mot de passe : soLEil'],
+      ['a value of four digits', 'Mot de passe : 1234'],
     ])('refuses %s', (_name, text) => {
       expect(findSecret(text)).toBe('password');
     });
@@ -196,6 +202,11 @@ describe('findSecret', () => {
       ['a forgotten password', 'A souvent oublié son mot de passe'],
       ['a password manager before a colon', 'Gestionnaire de mots de passe préféré : Bitwarden'],
       ['a password changed a year', 'A changé son mot de passe en 2023'],
+      ['a forgotten password, with « est »', 'Son mot de passe est oublié'],
+      ['where the password is kept', 'Le mot de passe est dans Bitwarden'],
+      ['how long the password is', 'Mot de passe : 4 chiffres'],
+      ['when the password changed', 'A changé son mot de passe hier'],
+      ['a remark on a password', 'Son mot de passe est trop simple selon lui'],
     ])('lets %s through', (_name, text) => {
       expect(findSecret(text)).toBeUndefined();
     });
@@ -211,6 +222,12 @@ describe('findSecret', () => {
       ['PIN alone', 'PIN 9876'],
       ['code followed by a number', 'Le code 2580 du garage'],
       ['code wifi', 'Code wifi : maison-bleue'],
+      ['code wifi est', 'Le code wifi est soleil'],
+      ['code du wifi', 'Le code du wifi est soleil'],
+      ['code de mon wifi', 'Code de mon wifi : soleil'],
+      ['clé du wifi', 'La clé du wifi est maisonbleue'],
+      ['clé de la wi-fi', 'Clé de la wi-fi : maisonbleue'],
+      ['clé du wifi with digits', 'Clé du wifi : hunter2'],
       ['CVV', 'CVV 123'],
       ['cryptogramme', 'Cryptogramme : 456'],
       ['PUK', 'Code PUK 12345678'],

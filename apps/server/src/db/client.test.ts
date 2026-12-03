@@ -134,6 +134,22 @@ describe('createDb', () => {
       db.close();
     });
 
+    it('leaves no word of a deleted conversation in the search index', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      const { id: conversationId } = db.conversations.create();
+      const word = 'zorglubiquement';
+      db.messages.append({
+        conversationId,
+        role: 'user',
+        content: `Un mot rare : ${word}`,
+        status: 'complete',
+      });
+      db.conversations.remove(conversationId);
+      db.close();
+      expect(fs.readFileSync(file).includes(Buffer.from(word))).toBe(false);
+    });
+
     it('removes inside a transaction without emptying the log, which the next erase does', () => {
       const file = path.join(dir, 'secure.sqlite');
       const db = createDb(file, { migrationsFolder });
