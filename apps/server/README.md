@@ -192,7 +192,7 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 
 - `role` : `user` (l'utilisateur) ou `assistant` (Murphy) ;
 - `status` : `complete`, `interrupted` (réponse coupée, le texte partiel est gardé) ou `error` (réponse en échec) ;
-- `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
+- `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé), `failed` (le service de l'outil est en panne, `label` dit ce que Murphy n'a pas pu faire) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
 - `sources` (facultatif) : les pages web que la réponse cite, sous la forme `[{ "number", "url", "title", "site" }]`, numérotées 1, 2, 3… dans leur ordre d'apparition, comme les `[n]` de `content` (voir [Recherche web avec SearXNG](#recherche-web-avec-searxng)). **Absent** pour une réponse qui ne cite aucune source.
 
 ```json
@@ -200,7 +200,7 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
   "role": "assistant",
   "content": "Il fait doux à Villefictive.",
   "status": "complete",
-  "activity": [{ "label": "a regardé la météo à Villefictive", "state": "done" }]
+  "activity": [{ "label": "a levé le nez vers le ciel de Villefictive", "state": "done" }]
 }
 ```
 
@@ -257,8 +257,8 @@ data: {"type":"delta","text":"Bonjour ! "}
 
 1. `start` : `{ "type": "start", "userMessageId", "assistantMessageId" }`, envoyé dès l'ouverture du flux. L'appli connaît ainsi les deux identifiants, même si la suite échoue.
 2. `delta` : `{ "type": "delta", "text" }`, un morceau de texte, autant de fois que nécessaire. La réponse complète est la suite des `text` mis bout à bout. Entre les `delta`, quand Murphy utilise un outil (voir [Les bulles d'outils](#les-bulles-doutils)) :
-   - `tool-start` : `{ "type": "tool-start", "toolCallId", "label" }`, un outil démarre (« regarde la météo à Villefictive ») ;
-   - `tool-result` : `{ "type": "tool-result", "toolCallId", "label" }`, cet outil a fini (« a regardé la météo à Villefictive ») ;
+   - `tool-start` : `{ "type": "tool-start", "toolCallId", "label" }`, un outil démarre (« lève le nez vers le ciel de Villefictive ») ;
+   - `tool-result` : `{ "type": "tool-result", "toolCallId", "label", "state" }`, cet outil a fini : `state` vaut `done` (« a levé le nez vers le ciel de Villefictive ») ou `failed` (« n'a pas pu lever le nez vers le ciel de Villefictive »). Un `tool-result` sans `state` (serveur plus ancien) vaut `done` ;
    - `sources` : `{ "type": "sources", "sources": [{ "number", "url", "title", "site" }] }`, la liste **complète** des pages vues pendant la réponse (résultats de recherche et pages lues, 30 au plus), renvoyée chaque fois qu'elle s'allonge. Les `delta` citent ces numéros tels que le modèle les écrit ; le client les renumérote avec `renumberCitations` (`@murphy/shared`), la fonction que le serveur applique au texte enregistré.
 3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
 4. `title` : `{ "type": "title", "title" }`, **seulement pour la réponse au premier message de l'utilisateur**, si la conversation n'a pas encore de titre (voir [Le titre automatique](#le-titre-automatique)).
@@ -270,7 +270,8 @@ Dès `done`, la réponse est finie : on peut envoyer le message suivant sans att
 
 Chaque appel d'outil a un `toolCallId` (un UUID du serveur, propre à la réponse) : son `tool-result` porte le même. Le `label` est un texte français prêt à afficher (1 à 200 caractères) : l'appli n'a pas besoin de connaître les outils. Plusieurs appels d'un même tour arrivent sous la forme `tool-start`, `tool-start`, `tool-result`, `tool-result` : les outils s'exécutent l'un après l'autre, dans l'ordre de leurs `tool-start`.
 
-- **Outil en échec** (service météo injoignable, ville inconnue) : `tool-result` arrive quand même, avec le même texte au passé. Le texte de la réponse dit ce qui n'a pas marché.
+- **Libellés** : un verbe à la 3ᵉ personne, sans sujet ni majuscule, écrit pour suivre « Murphy » (« Murphy feuillette le web pour « crêpes » »). Chaque outil a plusieurs tournures (« feuillette le web », « fouille internet », « part à la chasse aux infos »…), chacune avec ses trois textes : pendant, après et échec. Le serveur en tire une au hasard **à chaque appel**, et l'appel la garde du `tool-start` au `tool-result` et dans `activity`. La recherche et le site sont coupés à 60 caractères (59, puis « … »). Les tournures sont dans le fichier de chaque outil (`src/tools/webSearch.ts`, `readPage.ts`, `weather.ts`, `date.ts`). Un libellé vide est remplacé par « utilise un outil », « a utilisé un outil » ou « n'a pas pu utiliser un outil ».
+- **Outil en échec** : seule une vraie panne donne `state: "failed"`, avec le libellé d'échec : SearXNG ou le service météo injoignable ou illisible, une page injoignable ou illisible (délai dépassé, erreur HTTP, trop de redirections, type non pris en charge, trop grande, sans texte), un outil qui plante. Un refus de l'outil lui-même reste `done`, avec le libellé au passé : limite de recherches ou de lectures atteinte, page déjà lue ou en cours de lecture, adresse non autorisée ou trop longue, page redirigée vers un autre site, sources pleines, ville inconnue. Dans tous les cas, le texte de la réponse dit ce qui n'a pas marché. Le modèle reçoit le même message d'erreur que la panne soit réelle ou non.
 - **Réponse arrêtée pendant un outil** (stop, erreur, inactivité, suppression, arrêt du serveur) : aucun événement ne ferme la bulle. Le client considère comme annulée toute bulle sans `tool-result` à la fin du flux (`done`, `error` ou fermeture), et la relecture des messages la montre `cancelled`.
 - **Enregistrement** : la colonne `activity` du message est écrite à chaque `tool-start` et `tool-result`, avant l'envoi de l'événement. Un `GET` des messages pendant la réponse voit donc les bulles en cours (`running`) ; à la fin, les bulles encore en cours deviennent `cancelled`. Ces écritures ne font pas remonter la conversation dans la liste. Si le serveur est arrêté brutalement pendant un outil (processus tué, coupure de courant), les bulles restées `running` deviennent `cancelled` au démarrage suivant.
 - **Reprise** : les bulles de la nouvelle réponse remplacent les anciennes. Si la reprise s'arrête avant tout nouveau texte visible, la ligne reprend son contenu, son statut **et ses bulles** d'avant. Pendant la reprise, un `GET` peut donc montrer un court instant l'ancien texte avec les bulles de la nouvelle tentative.

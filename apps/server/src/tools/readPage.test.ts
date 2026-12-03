@@ -47,9 +47,11 @@ const DISCARDED = {
     'with what was already found.',
 };
 
+/** A breakdown of the site or of the read: the bubble shows the failure. */
 const UNREADABLE = {
   ok: false,
   error: 'The page could not be read. Answer with what was already found.',
+  outage: true,
 };
 
 /** A database of its own, closed at the end of the test, and one conversation in it. */
@@ -131,19 +133,47 @@ describe('createReadPageTool: the tool', () => {
     }
   });
 
-  it('labels the bubbles in French with the readable site', () => {
+  it('words the bubbles in French with the readable site, in several ways', () => {
     const { tool } = setup();
     const url = 'https://www.xn--crpes-isa.exemple.test/page?q=1';
-    expect(tool.label({ url })).toBe('lit la page crêpes.exemple.test');
-    expect(tool.resultLabel({ url })).toBe('a lu la page crêpes.exemple.test');
+    const site = 'crêpes.exemple.test';
+    expect(tool.labels({ url })).toEqual([
+      {
+        running: `épluche la page ${site}`,
+        done: `a épluché la page ${site}`,
+        failed: `n'a pas pu éplucher la page ${site}`,
+      },
+      {
+        running: `parcourt la page ${site}`,
+        done: `a parcouru la page ${site}`,
+        failed: `n'a pas pu parcourir la page ${site}`,
+      },
+      {
+        running: `dévore la page ${site}`,
+        done: `a dévoré la page ${site}`,
+        failed: `n'a pas pu dévorer la page ${site}`,
+      },
+      {
+        running: `plonge dans la page ${site}`,
+        done: `a plongé dans la page ${site}`,
+        failed: `n'a pas pu plonger dans la page ${site}`,
+      },
+      {
+        running: `passe la page ${site} à la loupe`,
+        done: `a passé la page ${site} à la loupe`,
+        failed: `n'a pas pu passer la page ${site} à la loupe`,
+      },
+    ]);
   });
 
   it('cuts a long site at 60 characters in the bubbles', () => {
     const { tool } = setup();
     const host = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.exemple.test`;
     const url = `https://${host}/`;
-    expect(tool.label({ url })).toBe(`lit la page ${'a'.repeat(59)}…`);
-    for (const label of [tool.label({ url }), tool.resultLabel({ url })]) {
+    expect(tool.labels({ url })[0]?.running).toBe(`épluche la page ${'a'.repeat(59)}…`);
+    for (const label of tool
+      .labels({ url })
+      .flatMap(({ running, done, failed }) => [running, done, failed])) {
       const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
       expect(streamEventSchema.safeParse(event).success).toBe(true);
     }
@@ -433,7 +463,15 @@ describe('createReadPageTool: the page', () => {
     expect(readsLeft(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
   });
 
-  it.each(['unreadable', 'timeout', 'http-error'] as const)(
+  it.each([
+    'unreachable',
+    'timeout',
+    'http-error',
+    'too-many-redirects',
+    'unsupported-type',
+    'too-large',
+    'unreadable',
+  ] as const)(
     'says the page could not be read, without detail, when it is %s, and numbers nothing',
     async (failure) => {
       const url = 'https://proprietaire.exemple.test/';
@@ -441,6 +479,15 @@ describe('createReadPageTool: the page', () => {
       expect(await run(tool, { url }, ctx)).toEqual(UNREADABLE);
       expect(ctx.sources.hasReadPage(url)).toBe(false);
       expect(ctx.sources.list()).toEqual([]);
+    },
+  );
+
+  it.each(['refused', 'aborted'] as const)(
+    'says the same when the read is %s, but not as a breakdown: the bubble stays done',
+    async (failure) => {
+      const url = 'https://proprietaire.exemple.test/';
+      const { tool, ctx } = setup({ answer: () => ({ ok: false, failure }), ownerSays: [url] });
+      expect(await run(tool, { url }, ctx)).toStrictEqual({ ok: false, error: UNREADABLE.error });
     },
   );
 

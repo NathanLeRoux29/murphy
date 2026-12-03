@@ -11,7 +11,12 @@ import {
 } from 'ai';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import { toSdkTools, type ToolDefinition } from '../tools/registry.js';
+import {
+  toSdkTools,
+  type ToolDefinition,
+  type ToolLabels,
+  type ToolResult,
+} from '../tools/registry.js';
 import type { ReplySources } from '../tools/sources.js';
 
 export type LlmErrorKind = 'http' | 'network' | 'aborted' | 'empty';
@@ -36,8 +41,8 @@ export class LlmError extends Error {
  * Its own error is dropped (no `cause`): it may carry the arguments, the owner's data.
  */
 export class ToolLabelError extends Error {
-  constructor(builder: 'label' | 'resultLabel', toolName: string) {
-    super(`Tool ${builder} failed: ${toolName}`);
+  constructor(toolName: string) {
+    super(`Tool labels failed: ${toolName}`);
     this.name = 'ToolLabelError';
   }
 }
@@ -49,13 +54,14 @@ export interface ChatMessage {
 
 /**
  * `tool-start` and `tool-result` frame one tool run, under an id of the server (a UUID, never the
- * model's): their labels are the French bubble texts the tool's definition builds.
+ * model's): their labels are the French bubble texts the tool's definition builds, in the one
+ * wording the call got. `failed` when the service the tool relies on broke down.
  */
 export type LlmChunk =
   | { type: 'text'; text: string }
   | { type: 'activity' }
   | { type: 'tool-start'; toolCallId: string; label: string }
-  | { type: 'tool-result'; toolCallId: string; label: string; ok: boolean };
+  | { type: 'tool-result'; toolCallId: string; label: string; state: 'done' | 'failed' };
 
 /** The tools the model may call during one reply, and what they run against. */
 interface ChatTools {
@@ -128,8 +134,17 @@ export function createChatModel(config: Config['llm']) {
   return provider(config.model);
 }
 
-export function createLlmClient(config: Config['llm']): LlmClient {
+interface LlmClientOptions {
+  /**
+   * Draws the wording of each tool call's bubble, in [0, 1): `Math.random` by default. The tests
+   * give their own, to know the wording.
+   */
+  random?: () => number;
+}
+
+export function createLlmClient(config: Config['llm'], options: LlmClientOptions = {}): LlmClient {
   const model = createChatModel(config);
+  const random = options.random ?? (() => Math.random());
 
   return {
     async *streamChat({ instructions, messages, signal, tools }) {
@@ -137,7 +152,7 @@ export function createLlmClient(config: Config['llm']): LlmClient {
       // the request: this controller does, whatever way the iteration ends.
       const upstream = new AbortController();
       const abortSignal = AbortSignal.any([signal, upstream.signal]);
-      const bubbles = toolBubbles(tools?.definitions ?? []);
+      const bubbles = toolBubbles(tools?.definitions ?? [], random);
       // Built before the call: a malformed tool list is a bug of the server, not an LLM error.
       const loop = tools === undefined ? {} : toolLoop(tools, abortSignal);
       let hasText = false;
@@ -215,9 +230,8 @@ type StreamPart<T extends TextStreamPart<ToolSet>['type']> = Extract<
 interface ToolRun {
   /** The server's id of the call, a UUID: the model's own id never leaves this client. */
   toolCallId: string;
-  definition: ToolDefinition;
-  /** Validated against the definition's schema: the label builders only ever get these. */
-  args: unknown;
+  /** The wording the call got: the same from its start to its result. */
+  labels: ToolLabels;
 }
 
 /**
@@ -231,7 +245,7 @@ interface ToolRun {
  * schema rejects), nor a write tool, which never runs before the owner's confirmation
  * (`toSdkTools` refuses it to the model).
  */
-function toolBubbles(definitions: readonly ToolDefinition[]) {
+function toolBubbles(definitions: readonly ToolDefinition[], random: () => number) {
   const byName = new Map(definitions.map((definition) => [definition.name, definition]));
   // The model's call id → the run.
   const runs = new Map<string, ToolRun>();
@@ -241,32 +255,54 @@ function toolBubbles(definitions: readonly ToolDefinition[]) {
       if (part.invalid === true || definition?.kind !== 'read') return undefined;
       const parsed = validate(definition, part.input);
       if (parsed === undefined) return undefined;
-      const run: ToolRun = { toolCallId: randomUUID(), definition, args: parsed.args };
+      // Built on the validated arguments only, as `execute` gets them.
+      const labels = pickLabels(definition, parsed.args, random);
+      const run: ToolRun = { toolCallId: randomUUID(), labels };
       runs.set(part.toolCallId, run);
-      return { type: 'tool-start', toolCallId: run.toolCallId, label: buildLabel(run, 'label') };
+      return { type: 'tool-start', toolCallId: run.toolCallId, label: labels.running };
     },
     end(part: StreamPart<'tool-result' | 'tool-error'>): LlmChunk | undefined {
       const run = runs.get(part.toolCallId);
       if (run === undefined) return undefined;
-      // Defensive: `toSdkTools` turns every failure, a throwing schema included, into a result,
-      // so an error part for a call that ran would be a failure of the SDK itself.
-      const ok = part.type === 'tool-result' && (part.output as { ok: boolean }).ok;
-      return {
-        type: 'tool-result',
-        toolCallId: run.toolCallId,
-        label: buildLabel(run, 'resultLabel'),
-        ok,
-      };
+      // Only a breakdown of the service fails the bubble: a refusal of the tool is done. Defensive:
+      // `toSdkTools` turns every failure, a throwing schema included, into a result, so an error
+      // part for a call that ran would be a failure of the SDK itself.
+      const failed = part.type === 'tool-error' || isOutage(part.output as ToolResult);
+      return failed
+        ? {
+            type: 'tool-result',
+            toolCallId: run.toolCallId,
+            label: run.labels.failed,
+            state: 'failed',
+          }
+        : {
+            type: 'tool-result',
+            toolCallId: run.toolCallId,
+            label: run.labels.done,
+            state: 'done',
+          };
     },
   };
 }
 
-function buildLabel(run: ToolRun, builder: 'label' | 'resultLabel'): string {
+function isOutage(result: ToolResult): boolean {
+  return !result.ok && result.outage === true;
+}
+
+/** A tool without any wording: blank labels, which whoever shows them replaces. */
+const NO_LABELS: ToolLabels = Object.freeze({ running: '', done: '', failed: '' });
+
+/** One of the tool's wordings for these arguments, drawn at random. */
+function pickLabels(definition: ToolDefinition, args: unknown, random: () => number): ToolLabels {
+  let wordings: readonly ToolLabels[];
   try {
-    return run.definition[builder](run.args);
+    wordings = definition.labels(args);
   } catch {
-    throw new ToolLabelError(builder, run.definition.name);
+    throw new ToolLabelError(definition.name);
   }
+  // A draw out of [0, 1) still lands on a wording.
+  const index = Math.min(Math.max(Math.floor(random() * wordings.length), 0), wordings.length - 1);
+  return wordings[index] ?? NO_LABELS;
 }
 
 /**

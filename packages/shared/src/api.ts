@@ -13,10 +13,11 @@ export const conversationSchema = z.object({
 });
 
 /**
- * A tool bubble: `running` until its result, then `done` (whether the tool succeeded or not: the
+ * A tool bubble: `running` until its result, then `done`, or `failed` when the service the tool
+ * relies on broke down (a refusal of the tool itself, such as a limit reached, stays `done`: the
  * reply's text says so), or `cancelled` when the reply ended before the result.
  */
-export const activityStateSchema = z.enum(['running', 'done', 'cancelled']);
+export const activityStateSchema = z.enum(['running', 'done', 'cancelled', 'failed']);
 export const activityEntrySchema = z.object({
   label: displayTextSchema,
   state: activityStateSchema,

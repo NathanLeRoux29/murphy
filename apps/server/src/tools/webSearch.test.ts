@@ -65,7 +65,8 @@ function setup(
   };
 }
 
-const UNAVAILABLE = { ok: false, error: 'Web search unavailable.' };
+/** A breakdown of SearXNG: the bubble shows the failure. */
+const UNAVAILABLE = { ok: false, error: 'Web search unavailable.', outage: true };
 
 /** The value of a tool run that succeeded, typed loosely for the assertions. */
 interface SearchValue {
@@ -120,27 +121,53 @@ describe('createWebSearchTool: the tool', () => {
     }
   });
 
-  it('labels the bubbles in French with the query', () => {
+  it('words the bubbles in French with the query, in several ways', () => {
     const { tool } = setup();
-    expect(tool.label({ query: 'recette des crêpes' })).toBe(
-      'cherche « recette des crêpes » sur internet',
-    );
-    expect(tool.resultLabel({ query: 'recette des crêpes' })).toBe(
-      'a cherché « recette des crêpes » sur internet',
-    );
+    const q = '« recette des crêpes »';
+    expect(tool.labels({ query: 'recette des crêpes' })).toEqual([
+      {
+        running: `feuillette le web pour ${q}`,
+        done: `a feuilleté le web pour ${q}`,
+        failed: `n'a pas pu feuilleter le web pour ${q}`,
+      },
+      {
+        running: `fouille internet à la recherche de ${q}`,
+        done: `a fouillé internet à la recherche de ${q}`,
+        failed: `n'a pas pu fouiller internet à la recherche de ${q}`,
+      },
+      {
+        running: `part à la chasse aux infos sur ${q}`,
+        done: `est revenu de la chasse aux infos sur ${q}`,
+        failed: `n'a pas pu partir à la chasse aux infos sur ${q}`,
+      },
+      {
+        running: `furète sur le web pour ${q}`,
+        done: `a fureté sur le web pour ${q}`,
+        failed: `n'a pas pu fureter sur le web pour ${q}`,
+      },
+      {
+        running: `mène l'enquête en ligne sur ${q}`,
+        done: `a mené l'enquête en ligne sur ${q}`,
+        failed: `n'a pas pu mener l'enquête en ligne sur ${q}`,
+      },
+    ]);
   });
 
   it('cuts the query at 60 characters in the bubbles, and keeps their closing quote', () => {
     const { tool } = setup();
     const query = `${'é'.repeat(59)}🥞${'x'.repeat(139)}`;
-    expect(tool.label({ query })).toBe(`cherche « ${'é'.repeat(59)}… » sur internet`);
-    expect(tool.label({ query: 'a'.repeat(60) })).toBe(
-      `cherche « ${'a'.repeat(60)} » sur internet`,
+    expect(tool.labels({ query })[0]?.running).toBe(
+      `feuillette le web pour « ${'é'.repeat(59)}… »`,
     );
-    for (const label of [tool.label({ query }), tool.resultLabel({ query })]) {
+    expect(tool.labels({ query: 'a'.repeat(60) })[0]?.running).toBe(
+      `feuillette le web pour « ${'a'.repeat(60)} »`,
+    );
+    for (const label of tool
+      .labels({ query })
+      .flatMap(({ running, done, failed }) => [running, done, failed])) {
       const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
       expect(streamEventSchema.safeParse(event).success).toBe(true);
-      expect(label.endsWith('» sur internet')).toBe(true);
+      expect(label.endsWith('… »')).toBe(true);
     }
   });
 
@@ -496,7 +523,8 @@ describe('createWebSearchTool: one reply', () => {
         ok: true,
       });
     }
-    expect(await run(tool, { query: 'encore' }, ctx)).toEqual({
+    // A refusal of the tool, not a breakdown: no outage, the bubble shows it as done.
+    expect(await run(tool, { query: 'encore' }, ctx)).toStrictEqual({
       ok: false,
       error: 'Search limit reached: 3 searches per reply. Answer with what was already found.',
     });

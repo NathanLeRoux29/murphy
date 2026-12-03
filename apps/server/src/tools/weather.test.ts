@@ -60,16 +60,61 @@ describe('createWeatherTool', () => {
     expect(description).toContain('without region, country or postal code');
   });
 
-  it('labels the bubble in French with the city', () => {
+  it('words the bubble in French with the city, in several ways', () => {
     const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
-    expect(tool.label({ city: 'Villefictive' })).toBe('regarde la météo à Villefictive');
-    expect(tool.resultLabel({ city: 'Villefictive' })).toBe('a regardé la météo à Villefictive');
+    expect(tool.labels({ city: 'Villefictive' })).toEqual([
+      {
+        running: 'lève le nez vers le ciel de Villefictive',
+        done: 'a levé le nez vers le ciel de Villefictive',
+        failed: "n'a pas pu lever le nez vers le ciel de Villefictive",
+      },
+      {
+        running: 'prend la température à Villefictive',
+        done: 'a pris la température à Villefictive',
+        failed: "n'a pas pu prendre la température à Villefictive",
+      },
+      {
+        running: 'jette un œil au ciel de Villefictive',
+        done: 'a jeté un œil au ciel de Villefictive',
+        failed: "n'a pas pu jeter un œil au ciel de Villefictive",
+      },
+      {
+        running: "demande aux nuages le temps qu'il fait à Villefictive",
+        done: "a demandé aux nuages le temps qu'il fait à Villefictive",
+        failed: "n'a pas pu demander aux nuages le temps qu'il fait à Villefictive",
+      },
+      {
+        running: "renifle l'air de Villefictive",
+        done: "a reniflé l'air de Villefictive",
+        failed: "n'a pas pu renifler l'air de Villefictive",
+      },
+    ]);
+  });
+
+  it('writes « de » and « à » before the city as French does', () => {
+    const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
+    expect(tool.labels({ city: 'Annecy-la-Fictive' }).map(({ running }) => running)).toEqual([
+      "lève le nez vers le ciel d'Annecy-la-Fictive",
+      'prend la température à Annecy-la-Fictive',
+      "jette un œil au ciel d'Annecy-la-Fictive",
+      "demande aux nuages le temps qu'il fait à Annecy-la-Fictive",
+      "renifle l'air d'Annecy-la-Fictive",
+    ]);
+    expect(tool.labels({ city: 'Le Fictif' }).map(({ running }) => running)).toEqual([
+      'lève le nez vers le ciel du Fictif',
+      'prend la température au Fictif',
+      'jette un œil au ciel du Fictif',
+      "demande aux nuages le temps qu'il fait au Fictif",
+      "renifle l'air du Fictif",
+    ]);
   });
 
   it('keeps the labels of the longest city within the bounds of a stream event', () => {
     const tool = createWeatherTool(fakeService(() => Promise.resolve(REPORT)).service);
     const city = 'V'.repeat(100);
-    for (const label of [tool.label({ city }), tool.resultLabel({ city })]) {
+    for (const label of tool
+      .labels({ city })
+      .flatMap(({ running, done, failed }) => [running, done, failed])) {
       const event = { type: 'tool-start', toolCallId: crypto.randomUUID(), label };
       expect(streamEventSchema.safeParse(event).success).toBe(true);
     }
@@ -128,18 +173,18 @@ describe('createWeatherTool', () => {
     expect(await runTool(service, { city: 'V'.repeat(100) })).toMatchObject({ ok: true });
   });
 
-  it('reports an unknown city as a tool error', async () => {
+  it('reports an unknown city as a tool error, not a breakdown: the bubble stays done', async () => {
     const { service } = fakeService(() => Promise.resolve(null));
-    expect(await runTool(service, { city: 'Villeinconnue' })).toEqual({
+    expect(await runTool(service, { city: 'Villeinconnue' })).toStrictEqual({
       ok: false,
       error: 'City not found.',
     });
   });
 
-  it("reports a failing service as a tool error, without the failure's own message", async () => {
+  it("reports a failing service as a breakdown, without the failure's own message", async () => {
     const { service } = fakeService(() => Promise.reject(new Error('détail-interne-secret')));
     const result = await runTool(service, { city: 'Villefictive' });
-    expect(result).toEqual({ ok: false, error: 'Weather service unavailable.' });
+    expect(result).toEqual({ ok: false, error: 'Weather service unavailable.', outage: true });
     expect(JSON.stringify(result)).not.toContain('secret');
   });
 });

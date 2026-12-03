@@ -19,7 +19,28 @@ export interface ToolContext {
   sources: ReplySources;
 }
 
-type ToolResult = { ok: true; value: JSONValue } | { ok: false; error: string };
+/**
+ * What a tool gives back. A failure's `outage` says the service the tool relies on broke down
+ * (unreachable, or an answer it could not read): its bubble then shows the failure. Without it, the
+ * tool refused on its own (a limit reached, a page already read, an address not allowed): the
+ * bubble shows it as done, and the model's text tells the rest. The model never sees the flag.
+ */
+export type ToolResult =
+  { ok: true; value: JSONValue } | { ok: false; error: string; outage?: true };
+
+/**
+ * One wording of a call's bubble, French text that follows « Murphy » in the app: a verb in the
+ * third person, without a subject nor a capital. The three go together: a call keeps the wording
+ * it got from its start to its result.
+ */
+export interface ToolLabels {
+  /** While the tool runs, e.g. « lève le nez vers le ciel de Villebidon ». */
+  running: string;
+  /** Once done, e.g. « a levé le nez vers le ciel de Villebidon ». */
+  done: string;
+  /** When its service broke down, e.g. « n'a pas pu lever le nez vers le ciel de Villebidon ». */
+  failed: string;
+}
 
 /**
  * One tool of the agent. `description` is for the model (English, never shown to the user); the
@@ -34,21 +55,23 @@ export interface ToolDefinition {
   parameters: ZodType;
   /** A `write` tool runs only after the owner approved the proposed action. */
   kind: 'read' | 'write';
-  /** French bubble text while the tool runs, e.g. « regarde la météo à Villebidon ». */
-  label(args: unknown): string;
-  /** French bubble text once done, e.g. « a regardé la météo à Villebidon ». */
-  resultLabel(args: unknown): string;
+  /**
+   * Every wording of the bubble for these arguments, one at least: each call gets one of them at
+   * random, so that Murphy does not always say the same thing.
+   */
+  labels(args: unknown): readonly ToolLabels[];
   /**
    * The confirmation card, for a `write` tool. Required for one, checked at registration.
    *
-   * All three builders only ever run on validated arguments (`execute`'s contract): they go
-   * to the owner's screen as is, so a future tool must keep them free of raw model output.
+   * Both builders only ever run on validated arguments (`execute`'s contract): they go to the
+   * owner's screen as is, so a future tool must keep them free of raw model output.
    */
   proposal?(args: unknown): { title: string; detail: string };
   /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
-   * stay free of the owner's data: it goes back to the model, never to a log.
+   * stay free of the owner's data: it goes back to the model, never to a log. `outage` marks a
+   * breakdown of the service (see `ToolResult`).
    */
   execute(args: unknown, context: ToolContext): Promise<ToolResult>;
 }
@@ -87,14 +110,24 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
       description: definition.description,
       inputSchema: jsonSchema(() => zodSchema(definition.parameters).jsonSchema),
       execute: (input) => runDefinition(definition, input, context),
+      toModelOutput: ({ output }) => ({ type: 'json', value: forModel(output) }),
     });
   }
   return tools;
 }
 
+/** The result as the model gets it: without the outage flag, which is for the bubble only. */
+function forModel(result: ToolResult): JSONValue {
+  if (result.ok) return result;
+  return { ok: false, error: result.error };
+}
+
 const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' });
-/** The message may carry the owner's data: the model only learns that the tool failed. */
-const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed' });
+/**
+ * The message may carry the owner's data: the model only learns that the tool failed. A tool that
+ * throws broke down: its bubble shows the failure.
+ */
+const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed', outage: true });
 
 /** Validation, then the run: whatever throws in either becomes a failure without its message. */
 async function runDefinition(

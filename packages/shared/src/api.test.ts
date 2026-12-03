@@ -98,6 +98,7 @@ describe('message activity', () => {
     { label: 'a regardé la météo à Villefictive', state: 'done' },
     { label: "regarde la date et l'heure", state: 'running' },
     { label: 'regarde la météo à Villebidon', state: 'cancelled' },
+    { label: "n'a pas pu regarder la météo à Villebidon", state: 'failed' },
   ];
 
   it('accepts a message without activity, as before', () => {
@@ -109,11 +110,13 @@ describe('message activity', () => {
   });
 
   it('pins the states of a tool bubble', () => {
-    expect(activityStateSchema.options).toEqual(['running', 'done', 'cancelled']);
+    expect(activityStateSchema.options).toEqual(['running', 'done', 'cancelled', 'failed']);
   });
 
   it('rejects an unknown state', () => {
-    expect(() => messageActivitySchema.parse([{ label: 'a', state: 'failed' }])).toThrow(ZodError);
+    expect(() => messageActivitySchema.parse([{ label: 'a', state: 'exploded' }])).toThrow(
+      ZodError,
+    );
   });
 
   it('bounds a label like the tool events: 1 to 200 characters once trimmed', () => {

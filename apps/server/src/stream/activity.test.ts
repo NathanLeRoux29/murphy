@@ -32,6 +32,34 @@ describe('ReplyActivity', () => {
     expect(activity.running).toBe(0);
   });
 
+  it('shows a call whose service broke down as failed, under its failure label', () => {
+    const activity = new ReplyActivity();
+    activity.start(A, 'lève le nez vers le ciel de Villefictive');
+    expect(
+      activity.finish(A, "n'a pas pu lever le nez vers le ciel de Villefictive", 'failed'),
+    ).toBe("n'a pas pu lever le nez vers le ciel de Villefictive");
+    expect(activity.entries()).toEqual([
+      { label: "n'a pas pu lever le nez vers le ciel de Villefictive", state: 'failed' },
+    ]);
+    expect(activity.running).toBe(0);
+  });
+
+  it('shows a call as done when its result says so explicitly', () => {
+    const activity = new ReplyActivity();
+    activity.start(A, 'regarde');
+    activity.finish(A, 'a regardé', 'done');
+    expect(activity.entries()).toEqual([{ label: 'a regardé', state: 'done' }]);
+  });
+
+  it('never cancels a failed call, nor lets a late result change it', () => {
+    const activity = new ReplyActivity();
+    activity.start(A, 'regarde');
+    activity.finish(A, "n'a pas pu regarder", 'failed');
+    activity.cancelRunning();
+    expect(activity.finish(A, 'a regardé')).toBeUndefined();
+    expect(activity.entries()).toEqual([{ label: "n'a pas pu regarder", state: 'failed' }]);
+  });
+
   it('keeps the calls in the order they started, whatever the order of their results', () => {
     const activity = new ReplyActivity();
     activity.start(A, 'regarde la météo à Villefictive');
@@ -106,6 +134,12 @@ describe('ReplyActivity', () => {
       const activity = new ReplyActivity();
       expect(activity.start(A, ' \n ')).toBe('utilise un outil');
       expect(activity.finish(A, '')).toBe('a utilisé un outil');
+    });
+
+    it('replaces a blank failure label with a generic one', () => {
+      const activity = new ReplyActivity();
+      activity.start(A, 'regarde');
+      expect(activity.finish(A, ' ', 'failed')).toBe("n'a pas pu utiliser un outil");
     });
 
     it('shortens a label over the limit with an ellipsis, counting characters, not UTF-16 units', () => {

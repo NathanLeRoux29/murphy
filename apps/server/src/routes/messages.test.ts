@@ -852,21 +852,23 @@ describe("Murphy's tools", () => {
     const types = events.filter((event) => event.type !== 'title').map((event) => event.type);
     expect(types).toEqual(['start', 'tool-start', 'tool-result', 'delta', 'delta', 'done']);
     const [toolStart, toolResult] = events.filter((event) => event.type.startsWith('tool-'));
+    // The test server always draws the first wording of a tool.
     expect(toolStart).toEqual({
       type: 'tool-start',
       toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
-      label: 'regarde la météo à Villefictive',
+      label: 'lève le nez vers le ciel de Villefictive',
     });
     expect(toolResult).toEqual({
       type: 'tool-result',
       toolCallId: (toolStart as { toolCallId: string }).toolCallId,
-      label: 'a regardé la météo à Villefictive',
+      label: 'a levé le nez vers le ciel de Villefictive',
+      state: 'done',
     });
     const [question, answer] = server.db.messages.list(id);
     expect(answer).toMatchObject({
       content: 'Il fait doux.',
       status: 'complete',
-      activity: [{ label: 'a regardé la météo à Villefictive', state: 'done' }],
+      activity: [{ label: 'a levé le nez vers le ciel de Villefictive', state: 'done' }],
     });
     // Read back, the conversation shows what Murphy did: the bubbles come with the reply only.
     expect(await getMessages(server, id)).toEqual([question, answer]);
@@ -878,6 +880,69 @@ describe("Murphy's tools", () => {
     expect(weather.cities).toEqual(['Villefictive']);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(result?.content).toBe(JSON.stringify({ ok: true, value: FAKE_WEATHER_REPORT }));
+  });
+
+  it('shows a tool whose service broke down as failed, in the stream and read back', async () => {
+    const server = await startTestServer({
+      weather: { fetchWeather: () => Promise.reject(new Error('service injoignable')) },
+    });
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
+      { kind: 'stream', chunks: ['Le ciel ne répond pas.'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+
+    expectCompleted(events);
+    expect(events.filter((event) => event.type.startsWith('tool-'))).toEqual([
+      {
+        type: 'tool-start',
+        toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+        label: 'lève le nez vers le ciel de Villefictive',
+      },
+      {
+        type: 'tool-result',
+        toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+        label: "n'a pas pu lever le nez vers le ciel de Villefictive",
+        state: 'failed',
+      },
+    ]);
+    const [, answer] = await getMessages(server, id);
+    expect(answer).toMatchObject({
+      content: 'Le ciel ne répond pas.',
+      status: 'complete',
+      activity: [
+        { label: "n'a pas pu lever le nez vers le ciel de Villefictive", state: 'failed' },
+      ],
+    });
+    // The model learns the service failed, never the flag of the bubble.
+    const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
+    expect(result?.content).toBe(
+      JSON.stringify({ ok: false, error: 'Weather service unavailable.' }),
+    );
+  });
+
+  it('shows a tool that refused on its own as done: an unknown city is no breakdown', async () => {
+    const server = await startTestServer({
+      weather: { fetchWeather: () => Promise.resolve(null) },
+    });
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'weather', arguments: '{"city":"Villefictive"}' }] },
+      { kind: 'stream', chunks: ['Je ne connais pas cette ville.'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, 'Quel temps fait-il ?'));
+
+    expect(events.find((event) => event.type === 'tool-result')).toMatchObject({
+      label: 'a levé le nez vers le ciel de Villefictive',
+      state: 'done',
+    });
+    const [, answer] = await getMessages(server, id);
+    expect(answer?.activity).toEqual([
+      { label: 'a levé le nez vers le ciel de Villefictive', state: 'done' },
+    ]);
   });
 
   it('reads back a reply without any tool call without activity', async () => {
@@ -910,7 +975,7 @@ describe("Murphy's tools", () => {
     expect(answer).toMatchObject({
       content: '',
       status: 'error',
-      activity: [{ label: 'a regardé la météo à Villefictive', state: 'done' }],
+      activity: [{ label: 'a levé le nez vers le ciel de Villefictive', state: 'done' }],
     });
   });
 
@@ -952,8 +1017,8 @@ describe("Murphy's tools", () => {
       'done',
     ]);
     expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
-      { label: 'cherche « crêpes » sur internet' },
-      { label: 'a cherché « crêpes » sur internet' },
+      { label: 'feuillette le web pour « crêpes »' },
+      { label: 'a feuilleté le web pour « crêpes »', state: 'done' },
     ]);
     const found = FAKE_SEARCH_RESULTS.map((result, index) => ({
       number: index + 1,
@@ -1081,10 +1146,10 @@ describe("Murphy's tools", () => {
 
     expectCompleted(events);
     expect(events.filter((event) => event.type.startsWith('tool-'))).toMatchObject([
-      { type: 'tool-start', label: 'cherche « crêpes » sur internet' },
-      { type: 'tool-result', label: 'a cherché « crêpes » sur internet' },
-      { type: 'tool-start', label: 'lit la page forum.exemple.test' },
-      { type: 'tool-result', label: 'a lu la page forum.exemple.test' },
+      { type: 'tool-start', label: 'feuillette le web pour « crêpes »' },
+      { type: 'tool-result', label: 'a feuilleté le web pour « crêpes »', state: 'done' },
+      { type: 'tool-start', label: 'épluche la page forum.exemple.test' },
+      { type: 'tool-result', label: 'a épluché la page forum.exemple.test', state: 'done' },
     ]);
     // The page the search gave without reading it: read now, under the number it already had.
     expect(pages.urls).toEqual([...FAKE_SEARCH_RESULTS.map((found) => found.url), forum.url]);

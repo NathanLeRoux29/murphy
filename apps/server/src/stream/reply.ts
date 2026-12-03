@@ -435,11 +435,12 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             stream.send({ type: 'tool-start', toolCallId: chunk.toolCallId, label });
           }
         } else if (chunk.type === 'tool-result') {
-          const label = activity.finish(chunk.toolCallId, chunk.label);
+          const { toolCallId, state } = chunk;
+          const label = activity.finish(toolCallId, chunk.label, state);
           if (label !== undefined) {
             activitySaved = true;
             db.messages.setActivity(assistantMessageId, activity.entries());
-            stream.send({ type: 'tool-result', toolCallId: chunk.toolCallId, label });
+            stream.send({ type: 'tool-result', toolCallId, label, state });
           }
         }
         // A tool numbers its pages while it runs: they follow its result.

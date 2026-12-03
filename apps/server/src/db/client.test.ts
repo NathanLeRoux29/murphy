@@ -139,6 +139,7 @@ describe('createDb', () => {
     const tricky = 'regarde "state":"running"';
     first.messages.setActivity(crashed.id, [
       { label: 'a regardé la météo à Villefictive', state: 'done' },
+      { label: "n'a pas pu consulter sa montre", state: 'failed' },
       { label: tricky, state: 'running' },
       { label: "regarde la date et l'heure", state: 'running' },
     ]);
@@ -154,6 +155,7 @@ describe('createDb', () => {
         ...crashed,
         activity: [
           { label: 'a regardé la météo à Villefictive', state: 'done' },
+          { label: "n'a pas pu consulter sa montre", state: 'failed' },
           { label: tricky, state: 'cancelled' },
           { label: "regarde la date et l'heure", state: 'cancelled' },
         ],

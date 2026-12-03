@@ -162,6 +162,7 @@ describe('MessageStore (in memory)', () => {
     const DONE = [
       { label: 'a regardé la météo à Villefictive', state: 'done' },
       { label: "regarde la date et l'heure", state: 'cancelled' },
+      { label: "n'a pas pu lever le nez vers le ciel de Villebidon", state: 'failed' },
     ] as const;
 
     function reply() {
@@ -482,7 +483,7 @@ describe('MessageStore (file database)', () => {
   it.each([
     ['not JSON', '[{'],
     ['not a list', '{"label":"regarde","state":"done"}'],
-    ['an unknown state', '[{"label":"regarde","state":"failed"}]'],
+    ['an unknown state', '[{"label":"regarde","state":"exploded"}]'],
     ['an empty label', '[{"label":"  ","state":"done"}]'],
     ['an empty list', '[]'],
   ])('reads a malformed activity (%s) as no activity, without failing', (_name, value) => {

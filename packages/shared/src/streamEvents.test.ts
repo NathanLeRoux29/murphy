@@ -165,6 +165,18 @@ describe('decodeStreamEvent', () => {
     },
     { type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a regardé la météo à Villebidon' },
     {
+      type: 'tool-result',
+      toolCallId: TOOL_CALL_ID,
+      label: 'a regardé la météo à Villebidon',
+      state: 'done',
+    },
+    {
+      type: 'tool-result',
+      toolCallId: TOOL_CALL_ID,
+      label: "n'a pas pu regarder la météo à Villebidon",
+      state: 'failed',
+    },
+    {
       type: 'action-proposed',
       actionId: ACTION_ID,
       title: 'Ajouter un rendez-vous',
@@ -295,6 +307,25 @@ describe('decodeStreamEvent', () => {
     ['action-proposed', `"actionId":"${ACTION_ID}","title":"a","detail":" "`],
   ])('rejects a %s event with a blank text field (%s)', (type, fields) => {
     expect(() => decodeStreamEvent(`data: {"type":"${type}",${fields}}\n\n`)).toThrow(ZodError);
+  });
+
+  it('reads a tool-result without a state as it was sent: a success, for an older server', () => {
+    const event = decodeStreamEvent(
+      `data: {"type":"tool-result","toolCallId":"${TOOL_CALL_ID}","label":"a fini"}\n\n`,
+    );
+    expect(event).toEqual({ type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a fini' });
+  });
+
+  it('rejects a tool-result whose state is neither done nor failed', () => {
+    for (const state of ['running', 'cancelled', 'oups', null]) {
+      const data = JSON.stringify({
+        type: 'tool-result',
+        toolCallId: TOOL_CALL_ID,
+        label: 'a fini',
+        state,
+      });
+      expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
+    }
   });
 
   it('rejects a tool event whose label exceeds 200 characters', () => {

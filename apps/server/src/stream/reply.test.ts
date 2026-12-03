@@ -1316,13 +1316,18 @@ describe('streamAssistantReply, relaying the tools', () => {
   const WEATHER_DONE = 'a regardé la météo à Villefictive';
   const CLOCK = "regarde la date et l'heure";
   const CLOCK_DONE = "a regardé la date et l'heure";
+  const WEATHER_FAILED = "n'a pas pu regarder la météo à Villefictive";
 
   function toolStart(toolCallId: string, label: string): LlmChunk {
     return { type: 'tool-start', toolCallId, label };
   }
 
-  function toolResult(toolCallId: string, label: string, ok = true): LlmChunk {
-    return { type: 'tool-result', toolCallId, label, ok };
+  function toolResult(
+    toolCallId: string,
+    label: string,
+    state: 'done' | 'failed' = 'done',
+  ): LlmChunk {
+    return { type: 'tool-result', toolCallId, label, state };
   }
 
   /**
@@ -1382,7 +1387,7 @@ describe('streamAssistantReply, relaying the tools', () => {
       t.start,
       { type: 'delta', text: 'Je regarde. ' },
       { type: 'tool-start', toolCallId: CALL_A, label: WEATHER },
-      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE },
+      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE, state: 'done' },
       { type: 'delta', text: 'Il fait doux.' },
       { type: 'done', messageId: t.assistant.id },
     ]);
@@ -1439,8 +1444,8 @@ describe('streamAssistantReply, relaying the tools', () => {
     expect(t.events.slice(1, 5)).toEqual([
       { type: 'tool-start', toolCallId: CALL_A, label: WEATHER },
       { type: 'tool-start', toolCallId: CALL_B, label: CLOCK },
-      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE },
-      { type: 'tool-result', toolCallId: CALL_B, label: CLOCK_DONE },
+      { type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE, state: 'done' },
+      { type: 'tool-result', toolCallId: CALL_B, label: CLOCK_DONE, state: 'done' },
     ]);
     expect(t.reply()?.activity).toEqual([
       { label: WEATHER_DONE, state: 'done' },
@@ -1448,18 +1453,46 @@ describe('streamAssistantReply, relaying the tools', () => {
     ]);
   });
 
-  it('shows a failed tool as done, under its result label: the reply says what went wrong', async () => {
+  it('relays a call whose service broke down as failed, under its failure label, and saves it so', async () => {
     const t = await setup(
       scriptedLlm([
         toolStart(CALL_A, WEATHER),
-        toolResult(CALL_A, WEATHER_DONE, false),
+        toolResult(CALL_A, WEATHER_FAILED, 'failed'),
         text('Le service météo ne répond pas.'),
       ]),
     );
     await streamAssistantReply(t.context);
 
-    expect(t.events[2]).toEqual({ type: 'tool-result', toolCallId: CALL_A, label: WEATHER_DONE });
-    expect(t.reply()?.activity).toEqual([{ label: WEATHER_DONE, state: 'done' }]);
+    expect(t.events[2]).toEqual({
+      type: 'tool-result',
+      toolCallId: CALL_A,
+      label: WEATHER_FAILED,
+      state: 'failed',
+    });
+    // What the real stream sends: every event must pass its schema.
+    for (const event of t.events) expect(() => encodeStreamEvent(event)).not.toThrow();
+    // The end of the reply cancels only the calls still running.
+    expect(t.reply()).toMatchObject({
+      status: 'complete',
+      activity: [{ label: WEATHER_FAILED, state: 'failed' }],
+    });
+  });
+
+  it('keeps a failed call failed when the reply fails afterwards', async () => {
+    const t = await setup(
+      scriptedLlm([
+        toolStart(CALL_A, WEATHER),
+        toolResult(CALL_A, WEATHER_FAILED, 'failed'),
+        toolStart(CALL_B, CLOCK),
+        new LlmError('network'),
+      ]),
+    );
+    await streamAssistantReply(t.context);
+
+    expect(t.reply()?.activity).toEqual([
+      { label: WEATHER_FAILED, state: 'failed' },
+      { label: CLOCK, state: 'cancelled' },
+    ]);
   });
 
   it('leaves no activity on a reply without any tool call', async () => {
@@ -1586,7 +1619,7 @@ describe('streamAssistantReply, relaying the tools', () => {
     const shortened = `${'x'.repeat(199)}…`;
     expect(t.events.slice(1, 3)).toEqual([
       { type: 'tool-start', toolCallId: CALL_A, label: shortened },
-      { type: 'tool-result', toolCallId: CALL_A, label: 'a utilisé un outil' },
+      { type: 'tool-result', toolCallId: CALL_A, label: 'a utilisé un outil', state: 'done' },
     ]);
     // What the real stream sends: every event must pass its schema.
     for (const event of t.events) expect(() => encodeStreamEvent(event)).not.toThrow();
@@ -2153,7 +2186,7 @@ describe('streamAssistantReply, citing sources', () => {
     return [
       { type: 'tool-start', toolCallId, label: SEARCHING },
       { search: indexes },
-      { type: 'tool-result', toolCallId, label: SEARCHED, ok: true },
+      { type: 'tool-result', toolCallId, label: SEARCHED, state: 'done' },
     ];
   }
 

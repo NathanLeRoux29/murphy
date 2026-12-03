@@ -49,10 +49,17 @@ const toolStartEventSchema = z.object({
   label: displayTextSchema,
 });
 
+/**
+ * How a tool call ended: `failed` when the service it relies on broke down (unreachable, or an
+ * answer it could not read). Absent from an older server's events: read as `done`.
+ */
+const toolResultStateSchema = z.enum(['done', 'failed']);
+
 const toolResultEventSchema = z.object({
   type: z.literal('tool-result'),
   toolCallId: z.uuid(),
   label: displayTextSchema,
+  state: toolResultStateSchema.optional(),
 });
 
 const actionProposedEventSchema = z.object({
@@ -141,6 +148,7 @@ export const streamEventSchema = z.discriminatedUnion('type', [
 
 export type StreamErrorCode = z.infer<typeof streamErrorCodeSchema>;
 export type Source = z.infer<typeof sourceSchema>;
+export type ToolResultState = z.infer<typeof toolResultStateSchema>;
 export type StreamEvent = z.infer<typeof streamEventSchema>;
 
 const KNOWN_TYPES: ReadonlySet<unknown> = new Set(

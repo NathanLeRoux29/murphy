@@ -1,8 +1,9 @@
-import { MAX_DISPLAY_TEXT_LENGTH, type ActivityEntry } from '@murphy/shared';
+import { MAX_DISPLAY_TEXT_LENGTH, type ActivityEntry, type ToolResultState } from '@murphy/shared';
 
 /** The bubble texts when a tool's builder gives nothing to show. */
 const FALLBACK_LABEL = 'utilise un outil';
 const FALLBACK_RESULT_LABEL = 'a utilisé un outil';
+const FALLBACK_FAILURE_LABEL = "n'a pas pu utiliser un outil";
 const ELLIPSIS = '…';
 
 /**
@@ -50,15 +51,19 @@ export class ReplyActivity {
   }
 
   /**
-   * The call is done, whether the tool succeeded or not: the reply's text tells which. Returns its
-   * result label as shown, or `undefined` for a call that is not running.
+   * The call ended: `done`, or `failed` when the service the tool relies on broke down (a refusal
+   * of the tool itself stays `done`: the reply's text tells it). Returns its result label as
+   * shown, or `undefined` for a call that is not running.
    */
-  finish(toolCallId: string, label: string): string | undefined {
+  finish(toolCallId: string, label: string, state: ToolResultState = 'done'): string | undefined {
     const entry = this.#running.get(toolCallId);
     if (entry === undefined) return undefined;
     this.#running.delete(toolCallId);
-    entry.label = displayLabel(label, FALLBACK_RESULT_LABEL);
-    entry.state = 'done';
+    entry.label = displayLabel(
+      label,
+      state === 'failed' ? FALLBACK_FAILURE_LABEL : FALLBACK_RESULT_LABEL,
+    );
+    entry.state = state;
     return entry.label;
   }
 

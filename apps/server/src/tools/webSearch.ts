@@ -4,7 +4,8 @@ import { object, string } from 'zod';
 
 import type { PageReader, PageResult } from '../web/pageReader.js';
 import { readableSite, sameSite } from '../web/site.js';
-import type { ToolDefinition } from './registry.js';
+import { shortened } from './labels.js';
+import type { ToolDefinition, ToolLabels } from './registry.js';
 import { MAX_RESULTS, type SearchResult, type SearchService } from './searxng.js';
 import { MAX_PAGE_READS_PER_REPLY, MAX_SEARCHES_PER_REPLY } from './sources.js';
 import { ANSWER_WITH_WHAT_WAS_FOUND, readPageOrFailure, UNTRUSTED } from './webOutput.js';
@@ -47,14 +48,36 @@ function queryOf(args: unknown): string {
   return parameters.parse(args).query;
 }
 
-/** The query as the bubbles show it: its first characters (code points), with an ellipsis if cut. */
-function shownQuery(args: unknown): string {
-  const characters = Array.from(queryOf(args));
-  if (characters.length <= LABEL_QUERY_LENGTH) return characters.join('');
-  return `${characters
-    .slice(0, LABEL_QUERY_LENGTH - 1)
-    .join('')
-    .trimEnd()}…`;
+/** The wordings of the bubbles, around the query as they show it: « crêpes ». */
+function searchLabels(args: unknown): ToolLabels[] {
+  const q = `« ${shortened(queryOf(args), LABEL_QUERY_LENGTH)} »`;
+  return [
+    {
+      running: `feuillette le web pour ${q}`,
+      done: `a feuilleté le web pour ${q}`,
+      failed: `n'a pas pu feuilleter le web pour ${q}`,
+    },
+    {
+      running: `fouille internet à la recherche de ${q}`,
+      done: `a fouillé internet à la recherche de ${q}`,
+      failed: `n'a pas pu fouiller internet à la recherche de ${q}`,
+    },
+    {
+      running: `part à la chasse aux infos sur ${q}`,
+      done: `est revenu de la chasse aux infos sur ${q}`,
+      failed: `n'a pas pu partir à la chasse aux infos sur ${q}`,
+    },
+    {
+      running: `furète sur le web pour ${q}`,
+      done: `a fureté sur le web pour ${q}`,
+      failed: `n'a pas pu fureter sur le web pour ${q}`,
+    },
+    {
+      running: `mène l'enquête en ligne sur ${q}`,
+      done: `a mené l'enquête en ligne sur ${q}`,
+      failed: `n'a pas pu mener l'enquête en ligne sur ${q}`,
+    },
+  ];
 }
 
 // For the model, which may relay them: fixed, without any detail of the failure.
@@ -120,16 +143,16 @@ export function createWebSearchTool(services: WebSearchServices): ToolDefinition
       `${String(MAX_PAGE_READS_PER_REPLY)} pages at most.`,
     parameters,
     kind: 'read',
-    label: (args) => `cherche « ${shownQuery(args)} » sur internet`,
-    resultLabel: (args) => `a cherché « ${shownQuery(args)} » sur internet`,
+    labels: searchLabels,
     async execute(args, { signal, sources }) {
+      // A refusal of the tool, not a breakdown: the bubble shows it as done.
       if (!sources.takeSearch()) return { ok: false, error: SEARCH_LIMIT };
       let results: SearchResult[];
       try {
         results = await services.search.search(queryOf(args), signal);
       } catch {
         // An abort lands here too: the registry has already ended the call as interrupted.
-        return { ok: false, error: UNAVAILABLE };
+        return { ok: false, error: UNAVAILABLE, outage: true };
       }
       // A result left without a number could not be cited: the reply has all its sources, or
       // the shared schema refuses it (a title or an address the app cannot show).
