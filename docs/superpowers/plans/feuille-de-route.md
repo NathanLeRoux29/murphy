@@ -37,3 +37,5 @@ Le design et le plan de l'étape sont écrits à l'issue de la discussion, dans 
 
 - Étape 1 : [design](../specs/2026-11-28-etape1-discussion-murphy-design.md), [feuille de route](2026-11-28-etape1-feuille-de-route.md).
 - Ancienne « Étape 2 — Murphy agent » : [design](../specs/2026-11-30-etape2-agent-design.md), [feuille de route](2026-11-30-etape2-feuille-de-route.md). Ses plans A et B forment l'étape 2 actuelle ; ses plans C à F sont redistribués (mémoire → étape 4, photos et documents → 7, recherche web → 3, agenda → 5) et seront rediscutés avec le propriétaire avant de démarrer. Ces documents servent de point de départ à la discussion, pas de décision.
+
+<!-- Essai temporaire du CI (#194) : une PR qui ne touche que docs/. -->
