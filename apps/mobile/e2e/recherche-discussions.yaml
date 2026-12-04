@@ -1,0 +1,71 @@
+# Une recherche dans les anciennes discussions : « cherche dans nos discussions » fait chercher
+# « crêpes » au faux modèle (E2E_CONVERSATION_SEARCH_TRIGGER, dans apps/server/test/e2eServer.ts),
+# qui cite le premier extrait trouvé. La source « Tes discussions » ouvre l'ancienne discussion au
+# message cité, et « Retour à la discussion » ramène à la discussion de départ.
+# Le parcours écrit lui-même l'ancienne discussion. Le serveur classe les extraits par pertinence
+# (bm25) : un message court qui ne parle que de crêpes passe avant ceux, plus longs, d'autres
+# parcours (« Cherche sur internet une recette de crepes », ou la réponse d'un essai précédent).
+appId: dev.murphy.app
+name: Recherche dans une ancienne discussion
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+
+# L'ancienne discussion.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Mes crepes au caramel
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: '.*Ceci est une réponse de test.*'
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Sujet : Mes crepes au'
+    timeout: 20000
+
+# La discussion de départ, où Murphy cherche dans les anciennes.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Cherche dans nos discussions la recette
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: '.*une recette de crêpes.*'
+    timeout: 20000
+# Le titre arrive après la réponse : plus rien n'est en cours, la source peut s'ouvrir.
+- extendedWaitUntil:
+    visible: 'Sujet : Cherche dans nos'
+    timeout: 20000
+- assertVisible: 1 source
+- tapOn:
+    id: sources-pill
+- extendedWaitUntil:
+    visible:
+      id: source-1
+    timeout: 15000
+- assertVisible: 'Source 1 : tes discussions, .*, Sujet : Mes crepes au'
+- takeScreenshot: recherche-discussions
+
+# La source ouvre l'ancienne discussion au message cité, avec un retour à la place du menu.
+- tapOn:
+    id: source-1
+- extendedWaitUntil:
+    visible: Retour à la discussion
+    timeout: 15000
+- assertVisible: 'Sujet : Mes crepes au'
+- assertVisible: Mes crepes au caramel
+- assertNotVisible: Ouvrir le menu
+- assertNotVisible: '.*une recette de crêpes.*'
+- takeScreenshot: discussion-citee
+
+# Le retour ramène à la discussion de départ.
+- tapOn: Retour à la discussion
+- extendedWaitUntil:
+    visible: '.*une recette de crêpes.*'
+    timeout: 15000
+- assertVisible: 'Sujet : Cherche dans nos'
+- assertVisible: Ouvrir le menu
+- assertNotVisible: Retour à la discussion

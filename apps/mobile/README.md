@@ -180,15 +180,18 @@ L'APK se trouve dans `android/app/build/outputs/apk/release/app-release.apk`. L'
 
 Les parcours de `e2e/` pilotent l'appli construite sur un émulateur Android, avec [Maestro](https://maestro.dev), contre le vrai serveur branché sur un faux modèle : le vrai modèle n'est jamais appelé.
 
-| Parcours            | Ce qu'il vérifie                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------ |
-| `reglages.yaml`     | Premier lancement : Réglages, « Tester la connexion » (« Murphy est en ligne »), puis « Enregistrer ». |
-| `message.yaml`      | Un message envoyé depuis « Nouvelle discussion », la réponse du faux modèle et le titre automatique.   |
-| `conversation.yaml` | Création d'une conversation, puis renommage et suppression par l'appui long dans le menu de côté.      |
-| `hors-ligne.yaml`   | Adresse vers un port où rien n'écoute : le bandeau « Murphy fait dodo » s'affiche.                     |
-| `sources.yaml`      | Réponse qui cite une source : le numéro et la pastille « 1 source » s'affichent et déplient la liste.  |
+| Parcours                     | Ce qu'il vérifie                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reglages.yaml`              | Premier lancement : Réglages, « Tester la connexion » (« Murphy est en ligne »), puis « Enregistrer ».                                           |
+| `message.yaml`               | Un message envoyé depuis « Nouvelle discussion », la réponse du faux modèle et le titre automatique.                                             |
+| `conversation.yaml`          | Création d'une conversation, puis renommage et suppression par l'appui long dans le menu de côté.                                                |
+| `hors-ligne.yaml`            | Adresse vers un port où rien n'écoute : le bandeau « Murphy fait dodo » s'affiche.                                                               |
+| `sources.yaml`               | Réponse qui cite une source : le numéro et la pastille « 1 source » s'affichent et déplient la liste.                                            |
+| `memoire-fait-retenu.yaml`   | Ligne « Murphy a retenu » sous la réponse : un fait corrigé depuis son panneau, un autre annulé.                                                 |
+| `memoire-ecran.yaml`         | Écran Mémoire, depuis les Réglages : ajout à la main, suppression, « Tout effacer » et état vide.                                                |
+| `recherche-discussions.yaml` | Recherche dans les anciennes discussions : la source « Tes discussions » s'ouvre au message cité, et le retour ramène à la discussion de départ. |
 
-Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.yaml`, qui porte aussi le code d'accès de test) : ils sont indépendants. Le serveur, lui, garde les conversations des parcours précédents tant qu'il tourne.
+Chaque parcours part d'une appli vide (`clearState`, dans `e2e/common/reglages.yaml`, qui porte aussi le code d'accès de test) : ils sont indépendants. Le serveur, lui, garde les conversations des parcours précédents tant qu'il tourne, et la fiche mémoire : `memoire-ecran.yaml` la vide d'abord s'il y trouve des faits.
 
 **Le serveur de test.** `pnpm --filter @murphy/server e2e:serve` lance le serveur sur le port 3000 de `127.0.0.1`, avec une base SQLite temporaire (effacée à l'arrêt), le code d'accès de test `code-de-test-bout-en-bout` et un faux modèle qui répond « Bonjour, ici Murphy. Ceci est une réponse de test. » et titre chaque conversation « Sujet : » suivi des trois premiers mots du message. Un message qui contient « cherche sur internet » le fait d'abord chercher sur un faux SearXNG (deux résultats fictifs, lus par un faux lecteur de pages), puis répondre « Selon une recette fictive, la pâte repose une heure [1]. » : la recherche et les pages viennent de faux services, jamais d'Internet. Un message qui contient « cherche dans nos discussions » le fait chercher « crêpes » dans les anciennes discussions de la base temporaire, puis répondre « On en avait parlé : une recette de crêpes [1]. » s'il en trouve une, « Je ne retrouve pas cette discussion. » sinon. Un message qui contient « retiens que », « mets a jour », « oublie ca » ou « retiens mon code » lui fait retenir, mettre à jour, oublier un fait de la fiche mémoire, ou tenter de retenir un code refusé (voir la section Mémoire du README du serveur). Il ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement, jamais les réglages du modèle. Depuis l'émulateur, la boucle locale du PC est jointe à l'adresse `http://10.0.2.2:3000`. Pour un téléphone sur le réseau local, `HOST=0.0.0.0` ouvre le serveur à toutes les interfaces.
 

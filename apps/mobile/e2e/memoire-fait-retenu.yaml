@@ -1,0 +1,65 @@
+# La ligne « Murphy a retenu » sous une réponse : un fait retenu, corrigé depuis le panneau de la
+# ligne, puis un second fait retenu et annulé. « retiens que » fait retenir « Aime les crêpes » au
+# faux modèle (E2E_REMEMBER_TRIGGER et E2E_FACT, dans apps/server/test/e2eServer.ts), qui répond
+# « C'est noté. ». Un fait corrigé par le propriétaire ne s'annule plus : l'annulation porte donc
+# sur le second fait. Aucun message ne parle de crêpes : la recherche dans les anciennes
+# discussions (recherche-discussions.yaml) ne doit pas les trouver.
+appId: dev.murphy.app
+name: Fait retenu, corrigé puis annulé
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Retiens que je suis gourmand
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: "C'est noté\\."
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Murphy a retenu : Aime les crêpes'
+    timeout: 15000
+- takeScreenshot: memoire-ligne
+
+# Correction depuis le panneau de la ligne : « Corriger » attend que le panneau ait lu le fait.
+- tapOn: 'Murphy a retenu : Aime les crêpes'
+- extendedWaitUntil:
+    visible: Corriger
+    timeout: 15000
+- tapOn: Corriger
+- extendedWaitUntil:
+    visible: Corriger le fait
+    timeout: 15000
+- tapOn:
+    id: memory-fact-input
+- eraseText: 60
+- inputText: Aime les galettes
+- tapOn: Enregistrer
+# La ligne garde la trace de la correction, avec l'origine du fait.
+- extendedWaitUntil:
+    visible: 'Murphy a retenu : Aime les galettes, .*'
+    timeout: 15000
+- assertNotVisible: 'Murphy a retenu : Aime les crêpes'
+
+# Un second fait, annulé depuis le panneau de sa ligne.
+- tapOn: Message pour Murphy
+- inputText: Retiens que je suis curieux
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: 'Murphy a retenu : Aime les crêpes'
+    timeout: 20000
+- tapOn: 'Murphy a retenu : Aime les crêpes'
+- extendedWaitUntil:
+    visible: 'Annuler : ne pas le retenir'
+    timeout: 15000
+- tapOn: 'Annuler : ne pas le retenir'
+- extendedWaitUntil:
+    visible: 'Tu as annulé : Aime les crêpes'
+    timeout: 15000
+- assertNotVisible: 'Murphy a retenu : Aime les crêpes'
+# La correction du premier fait n'a pas bougé.
+- assertVisible: 'Murphy a retenu : Aime les galettes, .*'
+- takeScreenshot: memoire-ligne-annulee

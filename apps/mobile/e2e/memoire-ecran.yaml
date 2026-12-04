@@ -1,0 +1,105 @@
+# L'écran Mémoire, ouvert depuis les Réglages : ajout à la main, suppression d'un fait, « Tout
+# effacer » et l'état vide. La fiche est sur le serveur, que les parcours partagent : le parcours
+# commence par la vider si un autre y a laissé des faits.
+appId: dev.murphy.app
+name: Écran Mémoire
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+# « Mémoire », suivi du nombre de faits une fois la fiche lue.
+- tapOn: 'Mémoire(, .*)?'
+- extendedWaitUntil:
+    visible:
+      id: memory-content
+    timeout: 15000
+
+# Fiche vide au départ. Avec beaucoup de faits, « Tout effacer » est sous la liste : on y descend.
+- scrollUntilVisible:
+    element: Tout effacer
+    timeout: 5000
+    optional: true
+- runFlow:
+    when:
+      visible: Tout effacer
+    commands:
+      - tapOn: Tout effacer
+      - extendedWaitUntil:
+          visible: 'Tout effacer \?'
+          timeout: 15000
+      - tapOn:
+          text: Tout effacer
+          below: 'Tout effacer \?'
+- extendedWaitUntil:
+    visible: Murphy ne sait encore rien de toi
+    timeout: 15000
+
+# Ajout à la main de deux faits : le plus récent passe en tête.
+- tapOn: Ajouter un fait
+- extendedWaitUntil:
+    visible:
+      id: memory-fact-input
+    timeout: 15000
+- tapOn:
+    id: memory-fact-input
+- inputText: Habite a Annecy
+- tapOn: Ajouter
+- extendedWaitUntil:
+    visible: 'Habite a Annecy\. Ajouté par toi, .*'
+    timeout: 15000
+- assertNotVisible: Murphy ne sait encore rien de toi
+- tapOn: Ajouter un fait
+- extendedWaitUntil:
+    visible:
+      id: memory-fact-input
+    timeout: 15000
+- tapOn:
+    id: memory-fact-input
+- inputText: Prefere les reponses courtes
+- tapOn: Ajouter
+- extendedWaitUntil:
+    visible: 'Prefere les reponses courtes\. Ajouté par toi, .*'
+    timeout: 15000
+- assertVisible: 2 / 100
+- takeScreenshot: memoire-ecran
+
+# Suppression d'un fait, après confirmation.
+- tapOn: 'Habite a Annecy\. .*'
+- extendedWaitUntil:
+    visible: Supprimer
+    timeout: 15000
+- tapOn: Supprimer
+- extendedWaitUntil:
+    visible: 'Supprimer ce fait \?'
+    timeout: 15000
+- tapOn:
+    text: Supprimer
+    below: 'Supprimer ce fait \?'
+- extendedWaitUntil:
+    notVisible: 'Habite a Annecy\. .*'
+    timeout: 15000
+- assertVisible: 'Prefere les reponses courtes\. .*'
+- assertVisible: 1 / 100
+
+# « Tout effacer », après confirmation : retour à l'état vide.
+- tapOn: Tout effacer
+- extendedWaitUntil:
+    visible: 'Tout effacer \?'
+    timeout: 15000
+- assertVisible: '.*Le fait sera effacé\..*'
+- tapOn:
+    text: Tout effacer
+    below: 'Tout effacer \?'
+- extendedWaitUntil:
+    visible: Murphy ne sait encore rien de toi
+    timeout: 15000
+- assertNotVisible: 'Prefere les reponses courtes\. .*'
+- assertNotVisible: Tout effacer
+- takeScreenshot: memoire-vide

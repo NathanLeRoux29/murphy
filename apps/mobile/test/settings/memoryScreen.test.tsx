@@ -215,6 +215,16 @@ describe('écran Mémoire', () => {
     expect(hostProps('RNSScreenStackHeaderConfig')).toMatchObject({ title: 'Mémoire' });
   });
 
+  it('laisse passer le toucher d’un bouton quand le clavier est ouvert', async () => {
+    // Les panneaux sont rendus dans la liste : sans cela, le premier toucher sur « Ajouter » ou
+    // « Enregistrer », clavier ouvert, ne ferait que fermer le clavier (vu sur l'émulateur).
+    memoryServer(CARD);
+    await openScreen();
+    await awaitCard();
+
+    expect(screen.getByTestId('memory-screen')).toHaveProp('keyboardShouldPersistTaps', 'handled');
+  });
+
   it('montre la jauge, en barre de progression, et le rappel', async () => {
     memoryServer(memoryCard(23));
     await openScreen();
@@ -774,6 +784,18 @@ describe('ajouter un fait à la main', () => {
     expect(screen.getByText('0 / 120')).toBeOnTheScreen();
     expect(button('Ajouter')).toBeDisabled();
     expect(screen.getByTestId('memory-panel-veil')).toHaveStyle({ flexDirection: 'column' });
+  });
+
+  it('donne au champ un identifiant stable, distinct de son étiquette (parcours Maestro)', async () => {
+    memoryServer(CARD);
+    await openScreen();
+    await awaitCard();
+
+    await press('Ajouter un fait');
+
+    expect(screen.getByTestId('memory-fact-input')).toBe(
+      screen.getByLabelText('Ce que Murphy doit savoir'),
+    );
   });
 
   it('ajoute le fait en tête de liste et l’annonce', async () => {
