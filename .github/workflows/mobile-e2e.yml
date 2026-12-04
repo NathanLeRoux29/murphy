@@ -54,6 +54,13 @@ env:
   EMULATOR_ARCH: x86_64
   # Un écran de téléphone courant : celui par défaut est si petit que le clavier cache les boutons.
   EMULATOR_PROFILE: pixel_6
+  # Version de l'émulateur, fixée : sans elle, android-emulator-runner prend la dernière, et un
+  # instantané enregistré par une autre version peut devenir illisible (l'émulateur repartirait à
+  # froid sans échouer, et le cache ne serait jamais régénéré). Elle entre dans la clé du cache de
+  # l'AVD. Pour la mettre à jour : lire le numéro « build_id » de la ligne « Android emulator
+  # version » dans le journal d'un run, ou celui d'une version récente de l'émulateur publiée par
+  # Google, et le recopier ici ; le prochain run recrée l'instantané.
+  EMULATOR_BUILD: '16970787'
 
 jobs:
   e2e:
@@ -183,7 +190,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-${{ runner.os }}-${{ env.EMULATOR_API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}-${{ env.EMULATOR_PROFILE }}
+          key: avd-${{ runner.os }}-${{ env.EMULATOR_API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}-${{ env.EMULATOR_PROFILE }}-${{ env.EMULATOR_BUILD }}
       - name: Création de l'AVD et de son instantané
         if: ${{ steps.avd-cache.outputs.cache-hit != 'true' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -192,6 +199,7 @@ jobs:
           target: ${{ env.EMULATOR_TARGET }}
           arch: ${{ env.EMULATOR_ARCH }}
           profile: ${{ env.EMULATOR_PROFILE }}
+          emulator-build: ${{ env.EMULATOR_BUILD }}
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: false
@@ -227,6 +235,7 @@ jobs:
           target: ${{ env.EMULATOR_TARGET }}
           arch: ${{ env.EMULATOR_ARCH }}
           profile: ${{ env.EMULATOR_PROFILE }}
+          emulator-build: ${{ env.EMULATOR_BUILD }}
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
