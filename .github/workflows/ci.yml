@@ -82,11 +82,14 @@ jobs:
             echo 'Paquets touchés et ceux qui en dépendent :'
             pnpm --filter '...[HEAD^1]' --filter '!murphy' ls --depth -1
           fi
+      # Un paquet à la fois : Vitest et Jest prennent déjà chacun tous les processeurs. Lancés
+      # ensemble, ils se les disputaient, et des tests du serveur passaient de 0,1 s à plus de 10 s.
       - name: Tests et couverture
         env:
           FILTER: ${{ steps.scope.outputs.filter }}
         run: |
-          if [ -z "$FILTER" ]; then pnpm test:coverage; else pnpm --filter "$FILTER" --filter '!murphy' run --if-present test:coverage; fi
+          echo "Processeurs : $(nproc)"
+          if [ -z "$FILTER" ]; then pnpm -r --workspace-concurrency=1 test:coverage; else pnpm --filter "$FILTER" --filter '!murphy' --workspace-concurrency=1 run --if-present test:coverage; fi
       - name: Performance du serveur
         env:
           FILTER: ${{ steps.scope.outputs.filter }}
