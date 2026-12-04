@@ -1,0 +1,99 @@
+# Un bug signalé : la carte de l'issue apparaît sous la réponse, « Modifier » corrige son titre
+# (toujours au format du dépôt), puis « Créer l'issue » la crée sur le faux GitHub du serveur de
+# bout en bout. La carte se replie en ligne « Issue #… créée », qui rouvre le détail avec le lien
+# « Voir sur GitHub » (jamais ouvert : il quitterait l'appli pour le navigateur).
+# « signale un bug » fait proposer « fix(mobile): le bouton Envoyer reste grisé » au faux modèle
+# (E2E_BUG_TRIGGER et E2E_BUG, dans apps/server/test/e2eServer.ts). Le numéro de l'issue dépend
+# des parcours joués avant sur le même serveur : il n'est pas vérifié.
+appId: dev.murphy.app
+name: Bug signalé, modifié puis créé
+tags:
+  - signaler
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Signale un bug, le bouton Envoyer reste grise
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 20000
+# Le titre de la carte n'est lu qu'avec son en-tête, qui nomme le type de l'issue.
+- assertVisible: 'Nouvelle issue sur le dépôt : bug, fix\(mobile\): le bouton Envoyer reste grisé'
+- assertVisible:
+    id: action-card-labels
+    text: 'Étiquettes : bug, à discuter, mobile'
+- assertVisible: 'Le dépôt est public : tout le monde pourra lire cette issue\.'
+- assertVisible:
+    id: action-card-edit
+- takeScreenshot: signaler-carte
+
+# « Modifier » : le titre, ouvert avec le clavier et le curseur à la fin, perd « grisé ».
+- tapOn:
+    id: action-card-edit
+- extendedWaitUntil:
+    visible:
+      id: action-edit-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-edit-title
+    text: 'fix\(mobile\): le bouton Envoyer reste grisé'
+- eraseText: 5
+- inputText: bloque
+- assertVisible:
+    id: action-edit-title
+    text: 'fix\(mobile\): le bouton Envoyer reste bloque'
+- assertVisible:
+    id: action-edit-count
+    text: 43 / 100
+- takeScreenshot: signaler-modifier
+- tapOn:
+    id: action-edit-save
+- extendedWaitUntil:
+    notVisible:
+      id: action-edit-sheet
+    timeout: 15000
+# La carte montre le titre que le serveur a repris, toujours en attente de « Créer l'issue ».
+- extendedWaitUntil:
+    visible: 'Nouvelle issue sur le dépôt : bug, fix\(mobile\): le bouton Envoyer reste bloque'
+    timeout: 15000
+- assertNotVisible: '.*reste grisé.*'
+
+# « Créer l'issue » : la carte se replie en ligne.
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Issue \d+ créée : fix\(mobile\): le bouton Envoyer reste bloque.*'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: signaler-ligne
+
+# La ligne rouvre le détail, avec le lien vers l'issue.
+- tapOn:
+    id: action-line
+- extendedWaitUntil:
+    visible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible: 'fix\(mobile\): le bouton Envoyer reste bloque'
+- assertVisible: '✓ Issue #\d+ créée'
+- assertVisible:
+    id: action-detail-link
+    text: 'Voir sur GitHub.*'
+- takeScreenshot: signaler-detail
+- tapOn:
+    id: action-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-line

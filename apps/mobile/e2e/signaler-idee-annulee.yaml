@@ -1,0 +1,54 @@
+# Une idée proposée puis annulée : la carte se replie en ligne « Issue annulée », qui rouvre le
+# détail, sans lien. « propose une idee » fait proposer « feat(server): un rappel le matin » au
+# faux modèle (E2E_IDEA_TRIGGER et E2E_IDEA, dans apps/server/test/e2eServer.ts).
+appId: dev.murphy.app
+name: Idée proposée puis annulée
+tags:
+  - signaler
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Propose une idee, un rappel le matin
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 20000
+- assertVisible: 'Nouvelle issue sur le dépôt : idée, feat\(server\): un rappel le matin'
+- assertVisible:
+    id: action-card-labels
+    text: 'Étiquettes : feature, à discuter, serveur'
+- takeScreenshot: signaler-idee-carte
+
+- tapOn:
+    id: action-card-cancel
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Issue annulée : feat\(server\): un rappel le matin.*'
+    timeout: 15000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: signaler-idee-annulee
+
+# Le détail dit l'annulation ; rien n'a été créé, donc aucun lien.
+- tapOn:
+    id: action-line
+- extendedWaitUntil:
+    visible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible: 'Tu as annulé cette issue\.'
+- assertNotVisible:
+    id: action-detail-link
+- tapOn:
+    id: action-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: action-detail-sheet
+    timeout: 15000
