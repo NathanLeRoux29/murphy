@@ -76,7 +76,7 @@ describe('fallbackTitle', () => {
   });
 
   it('never cuts a ZWJ emoji in half', () => {
-    const family = '👨‍👩‍👧';
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
     expect(Array.from(family)).toHaveLength(5);
     // 36 + 5 = 41 code points: the family no longer fits within 40.
     const title = fallbackTitle(`${'a'.repeat(36)}${family} et la suite`);
@@ -101,7 +101,11 @@ describe('fallbackTitle', () => {
   });
 
   it('always fits the API title length', () => {
-    for (const message of ['😀'.repeat(200), '👨‍👩‍👧'.repeat(30), 'a'.repeat(5000)]) {
+    for (const message of [
+      '😀'.repeat(200),
+      '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'.repeat(30),
+      'a'.repeat(5000),
+    ]) {
       expect(length(fallbackTitle(message))).toBeLessThanOrEqual(MAX_TITLE_LENGTH);
     }
   });
@@ -193,7 +197,9 @@ describe('cleanTitle', () => {
   });
 
   it('keeps the zero width joiner of a family emoji', () => {
-    expect(cleanTitle('Famille 👨‍👩‍👧')).toBe('Famille 👨‍👩‍👧');
+    expect(cleanTitle('Famille \u{1F468}\u200D\u{1F469}\u200D\u{1F467}')).toBe(
+      'Famille \u{1F468}\u200D\u{1F469}\u200D\u{1F467}',
+    );
   });
 
   it('accepts a title made of a symbol only', () => {

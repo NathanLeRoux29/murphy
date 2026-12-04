@@ -1,0 +1,4 @@
+# Faux secrets des tests du filtre des issues (#185), écrits en clair dans un commit de la PR #199
+# puis découpés : ce ne sont pas de vraies clés.
+c3e85c684cf042f538f4d083d05e9c7576d65a2f:apps/server/src/tools/issueSecrets.test.ts:generic-api-key:31
+c3e85c684cf042f538f4d083d05e9c7576d65a2f:apps/server/src/tools/issueSecrets.test.ts:generic-api-key:36

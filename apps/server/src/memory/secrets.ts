@@ -35,6 +35,11 @@ const KEY_PATTERNS: readonly RegExp[] = [
   /BEGIN [A-Z ]*PRIVATE KEY/,
 ];
 
+/** Whether the text holds a key or a token with a known prefix (`KEY_PATTERNS`). */
+function hasKnownKey(plain: string): boolean {
+  return KEY_PATTERNS.some((pattern) => pattern.test(plain));
+}
+
 /**
  * Digits in groups, as a card number is written: split by one space (a no-break one included once
  * normalized), dot, dash or slash. A longer separator (« / », « - ») ends the run: it joins two
@@ -98,28 +103,27 @@ const LONG_RUN = /[A-Za-z0-9]{20,}/g;
 const RANDOM_CAPITALS = 0.25;
 
 /**
- * Whether the text holds a long random string: 20 letters and digits in a row, with a digit, or
- * with capitals and small letters mixed like base64. A long word has no digit; a long number, even
- * with a letter, is no key; dashes, dots and slashes split addresses and identifiers into shorter
+ * The long random strings of the text: 20 letters and digits in a row, with a digit, or with
+ * capitals and small letters mixed like base64. A long word has no digit; a long number, even with
+ * a letter, is no key; dashes, dots and slashes split addresses and identifiers into shorter
  * blocks.
  */
-function hasRandomString(text: string): boolean {
-  for (const [run] of text.matchAll(LONG_RUN)) {
+function randomStrings(text: string): string[] {
+  return [...text.matchAll(LONG_RUN)].flatMap(([run]) => {
     const capitals = run.replace(/[^A-Z]/g, '').length;
     const small = run.replace(/[^a-z]/g, '').length;
     const letters = capitals + small;
-    if (letters < 2) continue;
-    if (/\d/.test(run)) return true;
-    if (small > 0 && capitals / letters >= RANDOM_CAPITALS) return true;
-  }
-  return false;
+    if (letters < 2) return [];
+    if (/\d/.test(run)) return [run];
+    return small > 0 && capitals / letters >= RANDOM_CAPITALS ? [run] : [];
+  });
 }
 
 /**
  * The text as the password and code rules read it: without accents, with straight apostrophes. The
  * case stays, for the value of a password; the rules themselves ignore it.
  */
-function normalized(text: string): string {
+export function normalized(text: string): string {
   return text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
@@ -298,11 +302,42 @@ const NAMED_KEY = new RegExp(
   'u',
 );
 
+/** Whether a run of letters and digits mixes them as a random string does (`randomStrings`). */
+function readsRandom(run: string): boolean {
+  const capitals = run.replace(/[^A-Z]/g, '').length;
+  const small = run.replace(/[^a-z]/g, '').length;
+  const letters = capitals + small;
+  return /\d/.test(run) && small > 0 && capitals / letters >= RANDOM_CAPITALS;
+}
+
+/** Letters, digits, slashes and plus signs in one block, as base64 writes them. */
+const BASE64_RUN = /[A-Za-z0-9+/]{30,}={0,2}/g;
+
+/**
+ * Whether the text holds a long base64 string split by `/` or `+` (an AWS secret key, say): 30
+ * characters at least, with digits, small letters and a quarter of capitals at least. A path or
+ * an address has few capitals; a fraction has no letter.
+ */
+function hasBase64String(text: string): boolean {
+  return [...text.matchAll(BASE64_RUN)].some(
+    ([run]) => /[+/]/.test(run) && readsRandom(run.replace(/[+/=]/g, '')),
+  );
+}
+
+/**
+ * An identifier of a key given a value, as a configuration file writes it, whatever its case:
+ * `API_KEY=…`, `api_key: …`, `apikey=…`, `GITHUB_TOKEN=…`, `Client_Secret: …`, `DB_PASSWORD=…`.
+ * The name holds an underscore before `token`, `secret`, `password` or `key` (or is `apikey`):
+ * plain words never match, nor a name without a value on its line.
+ */
+const KEY_ASSIGNMENT =
+  /(?<![\w-])(?:apikey|[a-z0-9_]*_(?:token|secret|password|passwd|pwd|key))[ \t]*[:=][ \t]*\S/i;
+
 /** What kind of secret the fact holds, `undefined` when the filter finds none. */
 export function findSecret(text: string): SecretKind | undefined {
   // Full-width letters and digits, no-break spaces and the like read as their plain forms.
   const plain = text.normalize('NFKC');
-  if (KEY_PATTERNS.some((pattern) => pattern.test(plain))) return 'key';
+  if (hasKnownKey(plain) || KEY_ASSIGNMENT.test(plain)) return 'key';
   if (hasCardNumber(plain)) return 'card';
   const cased = normalized(plain).replace(HARMLESS, ' _ ');
   const words = cased.toLowerCase();
@@ -311,6 +346,6 @@ export function findSecret(text: string): SecretKind | undefined {
   }
   if (CODE_PATTERNS.some((pattern) => pattern.test(words))) return 'code';
   if (NAMED_KEY.test(words)) return 'key';
-  if (hasRandomString(plain)) return 'random';
+  if (randomStrings(plain).length > 0 || hasBase64String(plain)) return 'random';
   return undefined;
 }

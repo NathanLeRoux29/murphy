@@ -2,6 +2,7 @@ export * from './accessToken';
 export * from './actions';
 export * from './api';
 export * from './citations';
+export * from './clientInfo';
 export * from './display';
 export * from './memory';
 export * from './personality';

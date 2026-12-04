@@ -2,6 +2,7 @@ import {
   DEFAULT_PERSONALITY,
   encodeStreamEvent,
   type Action,
+  type ActivityEntry,
   type MessageActivity,
   type ToolResultState,
   type Source,
@@ -19,8 +20,11 @@ import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
+  REPORT_ISSUE_INSTRUCTIONS,
+  REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
 } from '../llm/chatInstructions.js';
+import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import { createDateTimeTool } from '../tools/date.js';
 import { createMemoryTool } from '../tools/memory.js';
@@ -474,17 +478,34 @@ interface SetupOptions {
   untitled?: boolean;
   /** The tools of the reply settings; none by default. */
   tools?: ReplyContext['tools'];
+  /** The bubbles of earlier replies of Murphy, one per reply, each after a message of the owner. */
+  earlier?: readonly (readonly ActivityEntry[])[];
 }
 
 async function setup(
   llm: LlmClient,
-  { timers = manualTimers(), untitled = false, tools = [] }: SetupOptions = {},
+  { timers = manualTimers(), untitled = false, tools = [], earlier = [] }: SetupOptions = {},
 ) {
   const { db } = await buildTestApp();
   const created = db.conversations.create();
   const conversation = untitled
     ? created
     : (db.conversations.rename(created.id, CONVERSATION_TITLE) ?? created);
+  for (const activity of earlier) {
+    db.messages.append({
+      conversationId: conversation.id,
+      role: 'user',
+      content: 'Avant.',
+      status: 'complete',
+    });
+    const before = db.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: 'Plus tôt.',
+      status: 'complete',
+    });
+    db.messages.update(before.id, { content: 'Plus tôt.', status: 'complete', activity });
+  }
   const user = db.messages.append({
     conversationId: conversation.id,
     role: 'user',
@@ -521,13 +542,14 @@ async function setup(
     conversationId: conversation.id,
     userMessageId: user.id,
     assistantMessageId: assistant.id,
+    client: {},
   };
   const start: StreamEvent = {
     type: 'start',
     userMessageId: user.id,
     assistantMessageId: assistant.id,
   };
-  const reply = () => db.messages.list(conversation.id)[1];
+  const reply = () => db.messages.list(conversation.id).find(({ id }) => id === assistant.id);
   const finish = vi.spyOn(activeReplies, 'finish');
   const lockIsFree = () => {
     // Once shut down, no lock can be taken to probe: the reply must have released its own.
@@ -598,7 +620,9 @@ describe('streamAssistantReply', () => {
     t.db.settings.put('personality', 'Tu es direct et efficace.');
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe('Tu es direct et efficace.');
+    expect(llm.calls[0]?.instructions).toBe(
+      `Tu es direct et efficace.\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+    );
   });
 
   it('adds the web search rules after the personality when web_search is offered', async () => {
@@ -609,7 +633,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+      `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -619,7 +643,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -632,7 +656,7 @@ describe('streamAssistantReply', () => {
 
     const card = memoryCardSection([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${MEMORY_INSTRUCTIONS}\n\n${card}`,
+      `Tu es direct et efficace.\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -745,12 +769,25 @@ describe('streamAssistantReply', () => {
     ]);
   });
 
-  it('sends the default personality alone when web_search is not offered', async () => {
+  it('sends the default personality without the web search rules when web_search is not offered', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const t = await setup(llm, { tools: [createDateTimeTool()] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(DEFAULT_PERSONALITY);
+    expect(llm.calls[0]?.instructions).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+    );
+  });
+
+  it('adds the rules of report_issue when it is offered, instead of the line saying it is not wired', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const tracker = { repo: 'proprietaire/depot', create: vi.fn(), recentIssues: vi.fn() };
+    const t = await setup(llm, { tools: [createReportIssueTool({ tracker })] });
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
+    );
   });
 
   it('logs one line at the end, without any text', async () => {
@@ -867,8 +904,56 @@ describe('streamAssistantReply', () => {
       conversationId: t.context.conversationId,
       sources: expect.any(ReplySources) as unknown,
       memory: expect.any(ReplyMemory) as unknown,
-      actions: { messageId: t.assistant.id, proposed: expect.any(Function) as unknown },
+      actions: {
+        messageId: t.assistant.id,
+        proposed: expect.any(Function) as unknown,
+        client: {},
+        previousTools: [],
+        toolsUsed: expect.any(Function) as unknown,
+      },
     });
+  });
+
+  it("tells a write tool's card what the app said of itself, and the tools of the reply's bubbles", async () => {
+    const start = (toolCallId: string, tool: string): LlmChunk => ({
+      type: 'tool-start',
+      toolCallId,
+      tool,
+      label: 'cherche',
+    });
+    const llm = scriptedLlm([
+      start('a', 'web_search'),
+      start('b', 'datetime'),
+      start('c', 'web_search'),
+      text('Midi.'),
+    ]);
+    const t = await setup(llm, { tools: [createDateTimeTool()] });
+    const client = { appVersion: '0.4.0', platform: 'android 15' };
+    await streamAssistantReply({ ...t.context, client });
+
+    const actions = llm.calls[0]?.tools?.actions;
+    expect(actions?.client).toEqual(client);
+    // By name, each once, in the order of their first bubble.
+    expect(actions?.toolsUsed()).toEqual(['web_search', 'datetime']);
+  });
+
+  it("tells a write tool's card the tools of the bubbles of Murphy's previous reply", async () => {
+    const bubble = (tool: string | undefined): ActivityEntry => ({
+      ...(tool === undefined ? {} : { tool }),
+      label: 'a cherché',
+      state: 'done',
+    });
+    const llm = scriptedLlm([text('Midi.')]);
+    const t = await setup(llm, {
+      earlier: [
+        [bubble('datetime')],
+        [bubble('web_search'), bubble(undefined), bubble('read_page'), bubble('web_search')],
+      ],
+    });
+    await streamAssistantReply(t.context);
+
+    // The last reply only, by name, each once, in order.
+    expect(llm.calls[0]?.tools?.actions.previousTools).toEqual(['web_search', 'read_page']);
   });
 
   it('gives each reply sources of its own, empty at its start', async () => {

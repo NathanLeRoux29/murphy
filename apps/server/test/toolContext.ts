@@ -22,7 +22,13 @@ export function toolContext(overrides: Partial<ToolContext> = {}): ToolContext {
     signal: new AbortController().signal,
     sources: new ReplySources(),
     memory: new ReplyMemory({ messageId: TOOL_MESSAGE_ID, facts: [], emit: () => undefined }),
-    actions: { messageId: TOOL_MESSAGE_ID, proposed: () => undefined },
+    actions: {
+      messageId: TOOL_MESSAGE_ID,
+      proposed: () => undefined,
+      client: {},
+      previousTools: [],
+      toolsUsed: () => [],
+    },
     ...overrides,
   };
 }

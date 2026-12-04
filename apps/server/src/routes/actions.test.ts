@@ -6,6 +6,7 @@ import {
   type StreamEvent,
 } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import {
   buildTestApp,
   sseEvents,
@@ -23,7 +24,8 @@ import {
 } from '../../test/testWriteTool.js';
 import { shownAction } from '../db/actions.js';
 import type { Db } from '../db/client.js';
-import type { ToolContext, ToolResult } from '../tools/registry.js';
+import { ProposalRefusal } from '../tools/proposeAction.js';
+import type { ToolContext, ToolDefinition, ToolResult } from '../tools/registry.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const NOTE: TestNote = { title: 'Courses', body: 'Lait, beurre.' };
@@ -212,6 +214,65 @@ describe('action routes', () => {
         );
       },
     );
+
+    /** The test write tool, its arguments holding a stamp the server fills, its card refusing « secret ». */
+    async function stampedSetup() {
+      const parameters = z.object({
+        title: z.string().min(1),
+        body: z.string(),
+        stamp: z.string(),
+      });
+      const definition: ToolDefinition = {
+        ...createTestWriteTool(),
+        parameters,
+        proposal: (args) => {
+          const { title, body, stamp } = args as z.output<typeof parameters>;
+          if (body.includes('secret')) throw new ProposalRefusal('Not proposed.', 'Texte refusé.');
+          return { title, detail: `${body} (${stamp})` };
+        },
+        serverArgs: { key: 'stamp', collect: () => 'du serveur' },
+      };
+      const test = await buildTestApp({ extraTools: [definition] });
+      const { action } = seedAction(test.db);
+      test.db.actions.edit(action.id, {
+        args: { ...NOTE, stamp: 'du serveur' },
+        proposal: { title: NOTE.title, detail: `${NOTE.body} (du serveur)` },
+      });
+      const edit = (args: object) =>
+        test.app.inject({
+          method: 'PATCH',
+          url: `/actions/${action.id}`,
+          headers: test.authHeaders,
+          payload: { args },
+        });
+      return { ...test, action, edit };
+    }
+
+    it('keeps the arguments the server filled, whatever the edit sends under their key', async () => {
+      const t = await stampedSetup();
+      for (const args of [
+        { title: 'Marché', body: 'Pommes.', stamp: 'modifié' },
+        { title: 'Marché', body: 'Pommes.' },
+      ]) {
+        const response = await t.edit(args);
+        expect(response.statusCode).toBe(200);
+        expect(actionSchema.parse(response.json())).toMatchObject({
+          args: { title: 'Marché', body: 'Pommes.', stamp: 'du serveur' },
+          proposal: { title: 'Marché', detail: 'Pommes. (du serveur)' },
+        });
+      }
+    });
+
+    it('refuses arguments the card refuses, with its French message, changing nothing', async () => {
+      const t = await stampedSetup();
+      expectError(
+        await t.edit({ title: 'Marché', body: 'Un secret.' }),
+        400,
+        'invalid_request',
+        'Texte refusé.',
+      );
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...NOTE, stamp: 'du serveur' });
+    });
 
     it('refuses an action whose tool is no longer offered', async () => {
       const plain = await buildTestApp();

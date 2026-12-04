@@ -257,6 +257,52 @@ describe('findSecret', () => {
     });
   });
 
+  describe('identifiers of a key given a value', () => {
+    it.each([
+      ['API_KEY=', 'API_KEY=a8f3k29x'],
+      ['api_key:', 'api_key: a8f3k29x'],
+      ['apikey=', 'apikey=a8f3k29x'],
+      ['secret_key', 'secret_key = soleil'],
+      ['access_key', 'access_key: soleil'],
+      ['a name ending in _TOKEN', 'GITHUB_TOKEN=abc'],
+      ['a name ending in _SECRET', 'Client_Secret: soleil'],
+      ['a name ending in _PASSWORD', 'DB_PASSWORD=soleil'],
+      ['a name ending in _KEY', 'stripe_key: soleil'],
+      ['an AWS secret access key', `aws_secret_access_key=${PAD.slice(0, 12)}`],
+    ])('refuses %s', (_name, text) => {
+      expect(findSecret(text)).toBe('key');
+    });
+
+    it.each([
+      ['an identifier without a value', 'Renseigne API_KEY dans le fichier .env'],
+      ['an empty value', 'GITHUB_TOKEN='],
+      ['an empty value before the next line', 'GITHUB_TOKEN=\nGITHUB_REPO=proprietaire/depot'],
+      ['a name without underscore', 'Mon trousseau : clés de la maison'],
+      ['an identifier that names no secret', 'MAX_TOKENS_COUNT: 12'],
+    ])('lets %s through', (_name, text) => {
+      expect(findSecret(text)).toBeUndefined();
+    });
+  });
+
+  describe('long base64 strings with slashes or plus signs', () => {
+    const awsLike = ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/');
+
+    it.each([
+      ['with slashes', `Clé ${awsLike}`],
+      ['with plus signs', 'Valeur Zq8vN3kL+p0Xr7TfB2mWy+Hb4Qs9Lk'],
+    ])('refuses one %s', (_name, text) => {
+      expect(findSecret(text)).toBe('random');
+    });
+
+    it.each([
+      ['a path of the repository', 'Voir apps/server/src/tools/reportIssue/registry2024'],
+      ['an address', 'Voir github.com/proprietaire/depot/issues/12345'],
+      ['a fraction', 'Mesure 1/2/3/4/5/6/7/8/9/10/11/12/13/14/15'],
+    ])('lets %s through', (_name, text) => {
+      expect(findSecret(text)).toBeUndefined();
+    });
+  });
+
   describe('ordinary facts', () => {
     it.each([
       'Habite au 12 rue des Lilas',

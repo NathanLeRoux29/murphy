@@ -1,4 +1,11 @@
-import { createMessageRequestSchema, type Message } from '@murphy/shared';
+import {
+  APP_VERSION_HEADER,
+  clientInfoSchema,
+  createMessageRequestSchema,
+  PLATFORM_HEADER,
+  type ClientInfo,
+  type Message,
+} from '@murphy/shared';
 import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
@@ -37,6 +44,30 @@ function appendExchange(db: Db, conversationId: string, content: string): ReplyR
     const user = db.messages.append({ conversationId, role: 'user', content, status: 'complete' });
     return { userMessageId: user.id, assistantMessageId: appendReplyRow(db, conversationId).id };
   });
+}
+
+/**
+ * What the app says of itself in its two headers, each read only when valid: absent, repeated or
+ * invalid, it is ignored, and the message goes on.
+ */
+function clientInfo(request: FastifyRequest): ClientInfo {
+  return clientInfoSchema.parse({
+    appVersion: singleHeader(request, APP_VERSION_HEADER),
+    platform: singleHeader(request, PLATFORM_HEADER),
+  });
+}
+
+/**
+ * The value of a header sent once; `undefined` when it is absent or repeated, for Node joins the
+ * values of a repeated header into one (`0.4.0, 0.4.1`), which could pass for a valid one.
+ */
+function singleHeader(request: FastifyRequest, name: string): string | undefined {
+  const { rawHeaders } = request.raw;
+  const wanted = name.toLowerCase();
+  const values = rawHeaders.filter(
+    (value, index) => index % 2 === 1 && rawHeaders[index - 1]?.toLowerCase() === wanted,
+  );
+  return values.length === 1 ? values[0] : undefined;
 }
 
 /** Created before any text exists: a server stopped mid-reply leaves a coherent row. */
@@ -128,6 +159,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         stream,
         log: request.log,
         conversationId,
+        client: clientInfo(request),
       }),
     );
   }
