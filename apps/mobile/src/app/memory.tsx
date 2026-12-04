@@ -1,3 +1,4 @@
+// Essai temporaire du CI (#194) : une PR qui ne touche que l'écran Mémoire.
 import { MAX_MEMORY_FACTS, type MemoryFact } from '@murphy/shared';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
