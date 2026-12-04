@@ -781,7 +781,7 @@ describe('streamAssistantReply', () => {
 
   it('adds the rules of report_issue when it is offered, instead of the line saying it is not wired', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
-    const tracker = { create: vi.fn(), recentIssues: vi.fn() };
+    const tracker = { repo: 'proprietaire/depot', create: vi.fn(), recentIssues: vi.fn() };
     const t = await setup(llm, { tools: [createReportIssueTool({ tracker })] });
     await streamAssistantReply(t.context);
 

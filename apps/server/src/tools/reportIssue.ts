@@ -104,11 +104,13 @@ const parameters = z.object({
 
 type ReportIssueArgs = z.output<typeof parameters>;
 
-/** The issue as it goes to GitHub, but for the marker of its action: what the card shows. */
-function issueOf({ kind, title, body, scope, context }: ReportIssueArgs) {
+/**
+ * The issue as it goes to `repo` on GitHub, but for the marker of its action: what the card shows.
+ */
+function issueOf({ kind, title, body, scope, context }: ReportIssueArgs, repo: string) {
   return {
-    title: neutralized(title),
-    body: issueBody({ kind, body, context }),
+    title: neutralized(title, repo),
+    body: issueBody({ kind, body, context }, repo),
     labels: issueLabels(kind, scope),
   };
 }
@@ -158,15 +160,17 @@ export function createReportIssueTool({
     labels: [],
     serverArgs: { key: 'context', collect: (context) => collectContext(context, now, timeZone) },
     proposal: (args) => {
-      const issue = issueOf(args as ReportIssueArgs);
-      if ((findIssueSecret(issue.title) ?? findIssueSecret(issue.body)) !== undefined) {
+      const { title, body } = args as ReportIssueArgs;
+      // Read as written, before `neutralized` turns `&` into `&amp;` or `@` into its full width.
+      if ((findIssueSecret(title) ?? findIssueSecret(body)) !== undefined) {
         throw new ProposalRefusal(REPORT_ISSUE_SECRET, REPORT_ISSUE_SECRET_FOR_OWNER);
       }
+      const issue = issueOf(args as ReportIssueArgs, tracker.repo);
       return { title: issue.title, detail: issue.body };
     },
     execute: async (args, { actionId, signal }): Promise<ToolResult> => {
       if (actionId === undefined) return { ok: false, error: NO_ACTION };
-      const issue = issueOf(args);
+      const issue = issueOf(args, tracker.repo);
       try {
         // An earlier attempt may have created it, its answer lost: that one, then.
         const recent = await tracker.recentIssues(signal);

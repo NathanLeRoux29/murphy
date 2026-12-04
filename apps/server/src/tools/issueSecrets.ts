@@ -1,22 +1,80 @@
-import {
-  HARMLESS,
-  hasCardNumber,
-  hasKnownKey,
-  normalized,
-  randomStrings,
-} from '../memory/secrets.js';
+import { findSecret, normalized, type SecretKind } from '../memory/secrets.js';
 
 /**
- * What an issue must never hold, its repository being public: the values of secrets, not their
- * names. A bug report speaks of « mot de passe », « code d'accès », « code 500 » or a commit, and
- * passes; `mot de passe : hunter2`, `code 4829`, a known token, a card number, an IBAN or a long
- * random string is refused. Stricter than the memory's filter (`memory/secrets.ts`) on what a value
- * is, and sharing its rules for tokens, cards and random strings.
+ * The filter of the title and the text of an issue, read as the model or the owner wrote them
+ * (before `neutralized`): the repository is public. It refuses everything the memory's filter
+ * (`findSecret`) refuses, on the whole text and on each of its lines, but for three exceptions,
+ * taken out of the text first:
+ * - the name of a secret followed by a state, never by a value: « est refusé », « sont
+ *   invalides », « reste vide », « n'est pas accepté », « ne marche pas » (`STATE_PHRASE`,
+ *   `NEGATION`); a value after `:` or `=` stays a value;
+ * - `code` or `erreur` followed by a number of three digits, an HTTP or error code (`code 500`);
+ * - a hexadecimal of 7 to 40 characters, a commit, unless a secret is named a few words before it
+ *   on its line or it follows `:` or `=` (`token: <hex>`, `GITHUB_TOKEN=<hex>`).
+ * It also refuses what the memory's filter lets through: an IBAN that passes its check, a
+ * `Bearer` token, and a value given to `secret`, `pass` or `motdepasse` after `:` or `=`.
  */
-export type IssueSecretKind = 'key' | 'card' | 'iban' | 'password' | 'code' | 'random';
+export type IssueSecretKind = SecretKind | 'iban';
 
-/** A commit's SHA, short or full: no secret, however random it looks. */
-const COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
+/** The common states of a secret, with their agreements, without accents. */
+const STATE = String.raw`(?:refuse|masque|incorrect|invalide|expire|oublie|demande|affiche|vide|accepte|perdu)(?:e?s?)`;
+
+/** « est refusé », « sont invalides », « reste bien vide »: a state, no value. */
+const STATE_PHRASE = new RegExp(
+  String.raw`\b(?:est|sont|etait|reste|restent)\s+(?:(?:bien|toujours|encore|deja)\s+)?${STATE}\b`,
+  'giu',
+);
+
+/** « n'est pas accepté », « n'est plus demandé », « ne marche pas »: a closed list. */
+const NEGATION = new RegExp(
+  String.raw`\b(?:n'(?:est|etait|a)|ne\s+(?:marche|fonctionne|passe|marchait|fonctionnait))\s+(?:pas|plus|jamais)\b(?:\s+${STATE}\b)?`,
+  'giu',
+);
+
+/** An HTTP or error code: `code 500`, `erreur 404`, never four digits. */
+const ERROR_CODE = /\b(?:code|erreur)\s+\d{3}(?![\p{L}\p{N}])/giu;
+
+/**
+ * A hexadecimal of 7 to 40 characters, in one case, with a letter and a digit, standing alone (not
+ * the end of `sk-…` nor a piece of base64): a commit's SHA, short or full.
+ */
+const HEXADECIMAL =
+  /(?<![\w+.-])(?:(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}|(?=[0-9A-F]*[A-F])(?=[0-9A-F]*\d)[0-9A-F]{7,40})(?![\w+-])/gu;
+
+/** The name of a secret, a few words before a hexadecimal, makes it a value. */
+const SECRET_WORD = new RegExp(
+  String.raw`\b(?:mots?[\s-]+de[\s-]+passe|motdepasse|mdp|password|passwd|pwd|pass|passcode|passphrase|code|pin|puk|cvv|cvc|digicode|cles?|keys?|tokens?|jetons?|secrets?|licences?|bearer|api|apikey)\b|_(?:key|token|secret|password)\b`,
+  'iu',
+);
+
+/** How many words before a hexadecimal a secret named makes it a value. */
+const HEXADECIMAL_WINDOW = 6;
+
+/** Right after `:` or `=`, quotes allowed: a value. */
+const AFTER_ASSIGNMENT = /[:=]\s*["'“«]?$/u;
+
+/** Whether the hexadecimal at `index` is a value: after `:` or `=`, or a secret named before. */
+function isValue(text: string, index: number): boolean {
+  const line = text.slice(text.lastIndexOf('\n', index - 1) + 1, index);
+  if (AFTER_ASSIGNMENT.test(line.trimEnd())) return true;
+  return SECRET_WORD.test(
+    line
+      .split(/\s+/)
+      .slice(-HEXADECIMAL_WINDOW - 1)
+      .join(' '),
+  );
+}
+
+/** The text without its exceptions: what is left is read as the memory's filter reads a fact. */
+function withoutExceptions(text: string): string {
+  const plain = normalized(text.normalize('NFKC'))
+    .replace(STATE_PHRASE, ' _ ')
+    .replace(NEGATION, ' _ ')
+    .replace(ERROR_CODE, ' _ ');
+  return plain.replace(HEXADECIMAL, (hexadecimal: string, index: number, whole: string) =>
+    isValue(whole, index) ? hexadecimal : ' _ ',
+  );
+}
 
 /** An IBAN as written: a country, two check digits, then letters and digits, spaced or not. */
 const IBAN_CANDIDATE = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}\b/g;
@@ -34,8 +92,8 @@ function passesIbanCheck(iban: string): boolean {
 }
 
 /** Whether the text holds an IBAN that passes its check, the words after it left out. */
-function hasIban(plain: string): boolean {
-  for (const [candidate] of plain.toUpperCase().matchAll(IBAN_CANDIDATE)) {
+function hasIban(text: string): boolean {
+  for (const [candidate] of text.toUpperCase().matchAll(IBAN_CANDIDATE)) {
     const compact = candidate.replace(/ /g, '');
     for (let length = compact.length; length >= IBAN_MIN_LENGTH; length -= 1) {
       if (passesIbanCheck(compact.slice(0, length))) return true;
@@ -44,82 +102,20 @@ function hasIban(plain: string): boolean {
   return false;
 }
 
-const PASSWORD_NAMES = String.raw`mots?[\s-]+de[\s-]+passe|mdp|password|passwd|pwd|passcode|passphrase|phrase\s+secrete`;
-const CODE_NAMES = String.raw`digicode|code|pin|puk|cvv|cvc|cryptogramme`;
-const KEY_NAMES = String.raw`cles?|keys?|tokens?|jetons?|secrets?|licences?|wi-?fi`;
+/** A token sent as an HTTP header writes it. */
+const BEARER = /\bbearer\s+[\w.~+/-]{16,}/i;
 
-/** The name of a secret, on the text without accents, in small letters. */
-const SECRET_NAME = new RegExp(
-  String.raw`\b(?:(${PASSWORD_NAMES})|(${CODE_NAMES})|(${KEY_NAMES}))\b`,
-  'g',
-);
-
-/** Codes a bug report names without any secret in them: « code d'erreur 503 », « code HTTP ». */
-const HARMLESS_CODES =
-  /\bcodes?\s+(?:d'erreur|erreur|http|de\s+retour|de\s+statut|retour|status|statut|source)\b/g;
-
-/** How many words after the name of a secret its value may come. */
-const VALUE_WINDOW = 6;
-
-/** What introduces a value: « : », « = », « est », « c'est », « vaut », « is ». */
-const INTRODUCTION = new Set([':', '=', 'est', "c'est", 'vaut', 'is']);
-
-/**
- * A value as a key is written: five characters at least, letters and digits mixed, but no commit
- * (`abc123` is one, `3f2a9c1` is a commit).
- */
-function looksLikeKey(value: string): boolean {
-  return (
-    /^[\p{L}\p{N}_\-!@#$%^&*+~]{5,}$/u.test(value) &&
-    /\p{L}/u.test(value) &&
-    /\d/.test(value) &&
-    !COMMIT_SHA.test(value)
-  );
-}
-
-/** The words after the name of a secret, up to the end of its sentence or its line. */
-function wordsAfter(text: string, from: number): string[] {
-  const rest = text.slice(from).split(/[.!?](?:\s|$)|\n/, 1)[0] ?? '';
-  return (rest.match(/[:=]|[^\s:=]+/g) ?? [])
-    .slice(0, VALUE_WINDOW)
-    .map((word) => word.replace(/^["'«([]+|[,;!?)\]»"'.]+$/g, ''));
-}
-
-/**
- * Whether a value follows the name: a key-like word a few words later, or four digits at least
- * right after the name or its introduction (`code 4829`, `PIN : 1234`, never `code 500`).
- */
-function givesValue(words: readonly string[]): boolean {
-  return words.some(
-    (word, index) =>
-      looksLikeKey(word) ||
-      (/^\d{4,}$/.test(word) && (index === 0 || INTRODUCTION.has(words[index - 1] ?? ''))),
-  );
-}
-
-/** The kind of the first secret named with its value in the text, if any. */
-function namedSecret(plain: string): IssueSecretKind | undefined {
-  const words = normalized(plain)
-    .toLowerCase()
-    .replace(HARMLESS, ' _ ')
-    .replace(HARMLESS_CODES, ' _ ');
-  for (const match of words.matchAll(SECRET_NAME)) {
-    if (!givesValue(wordsAfter(words, match.index + match[0].length))) continue;
-    if (match[1] !== undefined) return 'password';
-    return match[2] !== undefined ? 'code' : 'key';
-  }
-  return undefined;
-}
+/** A value given to a name the memory's filter does not know: `secret: …`, `pass = …`. */
+const NAMED_VALUE = /\b(?:secrets?|pass|motdepasse)\s*[:=]\s*\S/i;
 
 /** What kind of secret the title or the text of an issue holds, `undefined` when none is found. */
 export function findIssueSecret(text: string): IssueSecretKind | undefined {
-  // Full-width letters and digits, no-break spaces and the like read as their plain forms.
-  const plain = text.normalize('NFKC');
-  if (hasKnownKey(plain)) return 'key';
-  if (hasIban(plain)) return 'iban';
-  if (hasCardNumber(plain)) return 'card';
-  const named = namedSecret(plain);
-  if (named !== undefined) return named;
-  if (randomStrings(plain).some((run) => !COMMIT_SHA.test(run))) return 'random';
+  const rest = withoutExceptions(text);
+  if (hasIban(rest)) return 'iban';
+  for (const part of [rest, ...rest.split('\n')]) {
+    const kind = findSecret(part);
+    if (kind !== undefined) return kind;
+  }
+  if (BEARER.test(rest) || NAMED_VALUE.test(rest)) return 'key';
   return undefined;
 }

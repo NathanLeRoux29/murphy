@@ -38,6 +38,8 @@ interface ListedIssue extends CreatedIssue {
 
 /** The issues of the repository Murphy reports to: injected, so that tests never reach GitHub. */
 export interface IssueTracker {
+  /** The repository, `proprietaire/depot`: its own references stay links in an issue. */
+  readonly repo: string;
   /** Creates the issue. Rejects with a `GithubError`, or the signal's reason once it aborts. */
   create(issue: NewIssue, signal: AbortSignal): Promise<CreatedIssue>;
   /**
@@ -154,6 +156,7 @@ export function createGithubClient({
   }
 
   return {
+    repo,
     async create(issue, signal) {
       const answer = await request(
         issuesUrl,

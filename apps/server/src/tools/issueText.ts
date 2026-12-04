@@ -73,19 +73,39 @@ const FULL_WIDTH_SIGNS: Readonly<Record<string, string>> = {
   '-': '\uFF0D',
 };
 
+/** A reference to an issue of a repository by its name, `autre/depot#12`: up to its `#`. */
+const CROSS_REFERENCE = /(?<![\w./-])([\w.-]+\/[\w.-]+)#(?=\d)/gu;
+
+/** The address of an issue or a pull request, scheme or not: up to the slash before its number. */
+const ISSUE_ADDRESS =
+  /(?<![\w.-])(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(?=\d)/giu;
+
+/** The match with its last sign, the one that makes the reference, full width. */
+function withFullWidthSign(match: string): string {
+  const sign = match.slice(-1);
+  return match.slice(0, -1) + (FULL_WIDTH_SIGNS[sign] ?? sign);
+}
+
 /**
  * The text without anything GitHub acts on: every `@` full width (no mention, an e-mail address
- * included), no HTML entity, and the `#` (or the dash, or the slash) of a closing keyword's
- * reference full width. Still readable, nothing invisible added, and the same text on the card.
+ * included), no HTML entity, the `#` (or the dash, or the slash) of a closing keyword's reference
+ * full width, and so the `#` or the last slash of a reference to an issue of another repository
+ * than `ownRepo` (`proprietaire/depot`, the case aside), which would show a « mentioned » event
+ * there. Still readable, nothing invisible added, and the same text on the card.
  */
-export function neutralized(text: string): string {
+export function neutralized(text: string, ownRepo: string): string {
+  const another = (repository: string): boolean =>
+    repository.toLowerCase() !== ownRepo.toLowerCase();
   return text
     .replace(ENTITY_START, '&amp;')
     .replaceAll('@', FULL_WIDTH_AT)
-    .replace(CLOSING_KEYWORD, (match) => {
-      const sign = match.slice(-1);
-      return match.slice(0, -1) + (FULL_WIDTH_SIGNS[sign] ?? sign);
-    });
+    .replace(CLOSING_KEYWORD, withFullWidthSign)
+    .replace(CROSS_REFERENCE, (match, repository: string) =>
+      another(repository) ? withFullWidthSign(match) : match,
+    )
+    .replace(ISSUE_ADDRESS, (match, repository: string) =>
+      another(repository) ? withFullWidthSign(match) : match,
+    );
 }
 
 /** « Attendu : » at the start of a line, or after the end of a sentence. */
@@ -134,15 +154,16 @@ function contextLines({ appVersion, platform, previousTools, tools, date }: Issu
 
 /**
  * The text of the issue: « Ce qui se passe » and « Ce qui était attendu » for a bug, « L'idée »
- * for an idea, then « Contexte » and `ISSUE_FOOTER`, all of it `neutralized`.
+ * for an idea, then « Contexte » and `ISSUE_FOOTER`, all of it `neutralized` for `ownRepo`.
  */
-export function issueBody({ kind, body, context }: IssueContent): string {
+export function issueBody({ kind, body, context }: IssueContent, ownRepo: string): string {
   return neutralized(
     [
       ...descriptionSections(kind, body),
       section('Contexte', contextLines(context)),
       ISSUE_FOOTER,
     ].join('\n\n'),
+    ownRepo,
   );
 }
 

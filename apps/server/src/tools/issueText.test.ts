@@ -12,6 +12,9 @@ import {
 
 const ACTION_ID = '0b9f6f0e-3a51-4c49-9f0a-6d2f5a1e8c47';
 
+/** The repository Murphy reports to: its own references stay links. */
+const REPO = 'proprietaire/depot';
+
 const CONTEXT = {
   appVersion: '0.4.0',
   platform: 'android 15',
@@ -58,8 +61,19 @@ describe('neutralized', () => {
       'close https://github.com/proprietaire/depot/issues/9',
       `close https://github.com/proprietaire/depot/issues${SLASH}9`,
     ],
+    ['a reference to another repository', 'voir autre/depot#12', 'voir autre/depot\uFF0312'],
+    [
+      'the address of an issue of another repository',
+      'voir https://github.com/autre/depot/issues/5',
+      'voir https://github.com/autre/depot/issues\uFF0F5',
+    ],
+    [
+      'the address of a pull request of another repository, without scheme',
+      'voir www.github.com/autre/depot/pull/6',
+      'voir www.github.com/autre/depot/pull\uFF0F6',
+    ],
   ])('neutralizes %s', (_, text, expected) => {
-    expect(neutralized(text)).toBe(expected);
+    expect(neutralized(text, REPO)).toBe(expected);
   });
 
   it.each([
@@ -68,12 +82,15 @@ describe('neutralized', () => {
     ['a word ending like a keyword', 'prefixes #12'],
     ['an ampersand', 'R&D & co'],
     ['backticks', 'Lance `pnpm check`.'],
+    ['a reference to its own repository', 'voir proprietaire/depot#12'],
+    ['a reference to its own repository, in other case', 'voir Proprietaire/Depot#12'],
+    ['the address of one of its own issues', 'voir https://github.com/proprietaire/depot/issues/5'],
   ])('leaves %s alone', (_, text) => {
-    expect(neutralized(text)).toBe(text);
+    expect(neutralized(text, REPO)).toBe(text);
   });
 
   it('adds no invisible character, and no backtick', () => {
-    const text = neutralized('@octocat fixes #12');
+    const text = neutralized('@octocat fixes #12', REPO);
     expect(text).toBe(`${AT}octocat fixes ${HASH}12`);
     expect(text).not.toMatch(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF`]/);
   });
@@ -81,7 +98,7 @@ describe('neutralized', () => {
 
 describe('issueBody', () => {
   it('splits a bug into what happens and what was expected, then the context and the footer', () => {
-    expect(issueBody(BUG)).toBe(
+    expect(issueBody(BUG, REPO)).toBe(
       [
         '## Ce qui se passe',
         '',
@@ -107,33 +124,42 @@ describe('issueBody', () => {
   });
 
   it('reads « Attendu : » after a sentence on the same line too', () => {
-    const body = issueBody({ ...BUG, body: 'Le bouton reste gris. attendu: il devient blanc.' });
+    const body = issueBody(
+      { ...BUG, body: 'Le bouton reste gris. attendu: il devient blanc.' },
+      REPO,
+    );
     expect(body).toContain('## Ce qui se passe\n\nLe bouton reste gris.\n\n');
     expect(body).toContain('## Ce qui était attendu\n\nIl devient blanc.\n\n');
   });
 
   it('never splits on « attendu » inside a sentence', () => {
-    const body = issueBody({ ...BUG, body: 'Le résultat attendu : rien ne bouge.' });
+    const body = issueBody({ ...BUG, body: 'Le résultat attendu : rien ne bouge.' }, REPO);
     expect(body).toContain('## Ce qui se passe\n\nLe résultat attendu : rien ne bouge.\n\n');
     expect(body).toContain('## Ce qui était attendu\n\nNon précisé.\n\n');
   });
 
   it('says what was expected is not given, rather than make it up', () => {
-    const body = issueBody({ ...BUG, body: 'Le bouton reste gris.' });
+    const body = issueBody({ ...BUG, body: 'Le bouton reste gris.' }, REPO);
     expect(body).toContain('## Ce qui était attendu\n\nNon précisé.\n\n');
   });
 
   it('puts an idea in one section', () => {
-    const body = issueBody({ kind: 'feature', body: 'Un rappel le matin.', context: CONTEXT });
+    const body = issueBody(
+      { kind: 'feature', body: 'Un rappel le matin.', context: CONTEXT },
+      REPO,
+    );
     expect(body.startsWith("## L'idée\n\nUn rappel le matin.\n\n## Contexte\n\n")).toBe(true);
     expect(body).not.toContain('Ce qui se passe');
   });
 
   it('says the version and the system are unknown when the app gave none, and when no tool ran', () => {
-    const body = issueBody({
-      ...BUG,
-      context: { previousTools: [], tools: [], date: '2026-12-04' },
-    });
+    const body = issueBody(
+      {
+        ...BUG,
+        context: { previousTools: [], tools: [], date: '2026-12-04' },
+      },
+      REPO,
+    );
     expect(body).toContain(
       [
         "- Version de l'appli inconnue",
@@ -145,7 +171,7 @@ describe('issueBody', () => {
   });
 
   it('adds the tools of the reply under way, when it used some', () => {
-    const body = issueBody({ ...BUG, context: { ...CONTEXT, tools: ['datetime'] } });
+    const body = issueBody({ ...BUG, context: { ...CONTEXT, tools: ['datetime'] } }, REPO);
     expect(body).toContain(
       [
         '- Outils de la réponse précédente : `web_search`, `read_page`',
@@ -156,11 +182,14 @@ describe('issueBody', () => {
   });
 
   it('neutralizes the whole text, the context included', () => {
-    const body = issueBody({
-      kind: 'feature',
-      body: 'Demander à @octocat, ça fixes #12.',
-      context: { ...CONTEXT, platform: 'android @15' },
-    });
+    const body = issueBody(
+      {
+        kind: 'feature',
+        body: 'Demander à @octocat, ça fixes #12.',
+        context: { ...CONTEXT, platform: 'android @15' },
+      },
+      REPO,
+    );
     expect(body).toContain(`Demander à ${AT}octocat, ça fixes ${HASH}12.`);
     expect(body).toContain(`- Système : android ${AT}15`);
     expect(body).not.toContain('@');

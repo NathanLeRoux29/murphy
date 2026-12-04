@@ -27,7 +27,7 @@ describe('createProductionTools', () => {
   });
 
   it('adds report_issue, last, when it is given the issues of the repository', () => {
-    const tracker = { create: vi.fn(), recentIssues: vi.fn() };
+    const tracker = { repo: 'proprietaire/depot', create: vi.fn(), recentIssues: vi.fn() };
     const names = createProductionTools({ issues: tracker })
       .all()
       .map((tool) => tool.name);

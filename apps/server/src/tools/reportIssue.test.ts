@@ -158,7 +158,7 @@ describe('report_issue', () => {
       expect(saved?.args).toEqual({ ...BUG, context: CONTEXT });
       expect(saved?.proposal).toEqual({
         title: BUG.title,
-        detail: issueBody({ kind: 'bug', body: BUG.body, context: CONTEXT }),
+        detail: issueBody({ kind: 'bug', body: BUG.body, context: CONTEXT }, FAKE_GITHUB_REPO),
       });
       expect(saved?.proposal.detail).toContain('## Ce qui était attendu');
       expect(saved?.proposal.detail.endsWith(ISSUE_FOOTER)).toBe(true);
@@ -184,6 +184,17 @@ describe('report_issue', () => {
       });
       expect(action()?.proposal.title).toBe('feat(server): demander à \uFF20octocat');
       expect(action()?.proposal.detail).toContain('Comme fixes \uFF0312.');
+    });
+
+    it('neutralizes the references to another repository, never those to its own', async () => {
+      await call({
+        ...BUG,
+        kind: 'feature',
+        body: 'Comme autre/depot#3, pas comme proprietaire/depot#4.',
+      });
+      expect(action()?.proposal.detail).toContain(
+        'Comme autre/depot\uFF033, pas comme proprietaire/depot#4.',
+      );
     });
 
     it('reads a blank scope as none', async () => {
@@ -220,6 +231,9 @@ describe('report_issue', () => {
     it.each([
       ['the text', { body: 'Le code de la porte : 4821, il faut le cacher.' }],
       ['the title', { title: 'fix(mobile): mon mot de passe hunter2 apparaît' }],
+      // Read as written: neutralized, `&` would become `&amp;` and hide it.
+      ['the text, an entity in it', { body: 'mdp: Ab&#12cd' }],
+      ['the title, a mention in it', { title: 'fix(mobile): mdp: p@ssword' }],
     ])('proposes nothing when %s looks like a secret, and tells the model', async (_, change) => {
       expect(await call({ ...BUG, ...change })).toEqual({ ok: false, error: REPORT_ISSUE_SECRET });
       expect(action()).toBeUndefined();
@@ -256,7 +270,7 @@ describe('report_issue', () => {
         args,
         proposal: {
           title: BUG.title,
-          detail: issueBody({ kind: 'bug', body: BUG.body, context: CONTEXT }),
+          detail: issueBody({ kind: 'bug', body: BUG.body, context: CONTEXT }, FAKE_GITHUB_REPO),
         },
       });
       const edit = (change: object) =>
@@ -274,7 +288,7 @@ describe('report_issue', () => {
       const response = await t.edit({ kind: 'feature', body: 'Une autre idée.' });
       expect(response.statusCode).toBe(200);
       expect(response.json<Action>().proposal.detail).toBe(
-        issueBody({ kind: 'feature', body: 'Une autre idée.', context: CONTEXT }),
+        issueBody({ kind: 'feature', body: 'Une autre idée.', context: CONTEXT }, FAKE_GITHUB_REPO),
       );
     });
 
@@ -293,7 +307,7 @@ describe('report_issue', () => {
 
   describe('once confirmed', () => {
     const args = { ...BUG, context: CONTEXT };
-    const text = issueBody({ kind: 'bug', body: BUG.body, context: CONTEXT });
+    const text = issueBody({ kind: 'bug', body: BUG.body, context: CONTEXT }, FAKE_GITHUB_REPO);
 
     it('creates the issue as the card shows it, labelled, marked with the action', async () => {
       expect(await run(args)).toEqual({
