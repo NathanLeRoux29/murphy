@@ -150,14 +150,20 @@ const MessageRow = memo(function MessageRow({
     setSourcesExpanded((expanded) => !expanded);
   }, [setSourcesExpanded, setHighlight]);
   // A number in the text shows its source in the list, without leaving the app, and brings the
-  // list into view.
+  // list into view. Whether it opens is read from the current value, not the rendered one: the
+  // callback stays the same when the pill opens the list, and the text is not rendered again.
+  // The setter of `useRecyclingState` runs the update at once.
   const showSource = useCallback(
     (number: number) => {
-      onRevealSources(messageKey, !sourcesExpanded);
-      setSourcesExpanded(true);
+      let opening = false;
+      setSourcesExpanded((expanded) => {
+        opening = !expanded;
+        return true;
+      });
+      onRevealSources(messageKey, opening);
       setHighlight({ number }, true);
     },
-    [onRevealSources, messageKey, sourcesExpanded, setSourcesExpanded, setHighlight],
+    [onRevealSources, messageKey, setSourcesExpanded, setHighlight],
   );
   if (message === undefined) return null;
   const content =

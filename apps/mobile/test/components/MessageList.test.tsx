@@ -8,6 +8,21 @@ import { useMessageStore, type ActivityStep, type ChatMessage } from '../../src/
 import { MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
 
+/** Each time a reply's Markdown is prepared again, to be rendered whole. */
+const mockReplyMarkdown = jest.fn();
+jest.mock('../../src/components/markdown', () => {
+  const actual = jest.requireActual<typeof import('../../src/components/markdown')>(
+    '../../src/components/markdown',
+  );
+  return {
+    ...actual,
+    replyMarkdown: (...args: Parameters<typeof actual.replyMarkdown>) => {
+      mockReplyMarkdown();
+      return actual.replyMarkdown(...args);
+    },
+  };
+});
+
 /** The props of each FlashList render; the real FlashList still renders the cells. */
 const flashListProps: FlashListProps<string>[] = [];
 /** What the list asks of the FlashList it holds through its ref. */
@@ -416,6 +431,17 @@ describe('sources sous une réponse', () => {
       expect(selected(2)).toBe(false);
     });
 
+    it('déplier et replier la pastille ne refait pas le rendu du texte de la réponse', async () => {
+      await renderCited();
+      const pill = await screen.findByTestId('sources-pill');
+      mockReplyMarkdown.mockClear();
+
+      await fireEvent.press(pill);
+      await fireEvent.press(pill);
+
+      expect(mockReplyMarkdown).not.toHaveBeenCalled();
+    });
+
     it('deux touchers sur la pastille avant le rendu suivant comptent pour deux', async () => {
       await renderCited();
       const pill = await screen.findByTestId('sources-pill');
@@ -445,15 +471,16 @@ describe('sources sous une réponse', () => {
 
     describe('défilement jusqu’à la liste des sources', () => {
       /**
-       * The reply, second cell of the list, as FlashList measures it: from 500 px, 200 px tall,
-       * 400 px with its list of sources open. The screen shows 600 px.
+       * The reply, second cell of the list, as FlashList measures it: from 300 px, 200 px tall,
+       * 400 px with its list of sources open. The screen shows 600 px: the cell fits in it
+       * closed (to 500 px), not open (to 700 px).
        */
       beforeEach(() => {
         mockGetLayout.mockImplementation((index) =>
           index === 1
             ? {
                 x: 0,
-                y: 500,
+                y: 300,
                 width: 400,
                 height: screen.queryByTestId('source-1') === null ? 200 : 400,
               }
@@ -485,7 +512,7 @@ describe('sources sous une réponse', () => {
       });
 
       it('ne défile pas quand la liste dépliée est déjà à l’écran', async () => {
-        mockScroll.offset = 300;
+        mockScroll.offset = 100;
         await renderCited();
 
         await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
