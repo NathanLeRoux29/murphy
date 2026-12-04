@@ -1,5 +1,6 @@
 import {
   createMessageRequestSchema,
+  MAX_TOOL_CALLS_PER_REPLY,
   renumberCitations,
   type ActivityEntry,
   type MemoryEvent,
@@ -12,7 +13,7 @@ import {
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 import { api, streamDeps } from '../api';
-import { MAX_ACTIVITY_STEPS, type ApiClient, type ServerMessage, type Timers } from '../api/client';
+import type { ApiClient, ServerMessage, Timers } from '../api/client';
 import { failureMessage, failureOf, type ApiFailure } from '../api/errors';
 import {
   retryLastReply,
@@ -600,7 +601,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         },
         onToolStart({ toolCallId, tool, label }) {
           const known = steps ?? [];
-          if (known.length >= MAX_ACTIVITY_STEPS) return;
+          if (known.length >= MAX_TOOL_CALLS_PER_REPLY) return;
           if (known.some((step) => step.toolCallId === toolCallId)) return;
           showSteps([
             ...known,

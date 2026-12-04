@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murphy signaler un bug ou une idée</title>
+<!-- Maquette validée le 2026-12-04 (#178) : carte A dans la discussion, réduite à une ligne une fois décidée ; panneau « Modifier » A. En cas d'écart, le design et les issues #184 à #187 font foi. Aucune requête externe : police du système.
+     Contenus inventés. Choix déjà faits : carte à valider, tes mots + contexte technique (jamais d'extrait
+     de discussion ni de mémoire), étiquettes bug/feature + « à discuter », réessayer si GitHub ne répond pas,
+     titre au format du dépôt. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--good:#86EFAC;--good-bg:#052E16;--bad:#F87171;--bad-bg:#2a0f0f;--warn:#FCD34D;--warn-bg:#2a2206}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:72ch}
+.lead b{color:var(--ink);font-weight:600}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.toc a:hover{background:var(--bubble)}
+section.part{margin-top:56px;scroll-margin-top:16px}
+section.part>h2{font-size:clamp(24px,3vw,32px);margin:0 0 6px;color:var(--strong);letter-spacing:-.01em}
+section.part>.intro{margin:0;color:var(--muted);max-width:74ch;font-size:15px}
+section.part>.intro b{color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:28px;margin-top:24px}
+.opt h3{font-size:19px;margin:0 0 4px;color:var(--strong);font-weight:700}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:390px}
+.tabs{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap;max-width:390px}
+.tabs button{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 13px system-ui,sans-serif;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+
+/* Téléphone */
+.phone{position:relative;background:var(--bg);border:1px solid var(--line2);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;height:740px;max-width:390px;box-shadow:0 0 0 6px #0d0d0d}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex:none}
+.burger{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);font-size:20px;margin:-10px}
+.top .t{font-weight:600;color:var(--strong);font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:10px 12px;max-width:82%;color:var(--ink);font-size:15px}
+.who{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:var(--strong);margin-top:4px}
+.who svg{width:22px;height:22px;flex:none}
+.ans{font-size:15px;color:var(--ink)}
+.ans p{margin:0}
+.composer{margin:10px 12px 14px;border:1px solid var(--line2);border-radius:12px;padding:12px 14px;color:var(--muted);font-size:15px;display:flex;justify-content:space-between;align-items:center;flex:none}
+.composer span:last-child{width:30px;height:30px;border-radius:8px;background:#fff;color:#000;display:grid;place-items:center;font-weight:800}
+
+/* Carte de proposition */
+.icard{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:12px 14px;display:flex;flex-direction:column;gap:8px;transition:opacity .2s}
+.icard .ih{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--muted);text-transform:none}
+.icard .ih svg{width:16px;height:16px;color:var(--accent);flex:none}
+.icard .ititle{font-size:15px;font-weight:700;color:var(--strong);line-height:1.35;word-break:break-word}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;font-weight:700;border-radius:999px;padding:1px 9px;border:1px solid transparent}
+.chip.bug{background:var(--bad-bg);color:#FCA5A5}
+.chip.feature{background:var(--accent-dim);color:var(--accent)}
+.chip.talk{background:var(--warn-bg);color:var(--warn)}
+.ibody{font-size:14px;color:var(--ink);margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ibody.open{display:block}
+.more{align-self:flex-start;min-height:32px;background:none;border:0;padding:0;color:var(--accent);font:600 13px system-ui,sans-serif;cursor:pointer}
+.ctx{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:8px}
+.ctx b{color:var(--ink);font-weight:600}
+.public{display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--muted)}
+.public svg{width:14px;height:14px;flex:none;margin-top:2px}
+.ibtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.b1,.b2,.b3{min-height:44px;border-radius:8px;font:600 15px system-ui,sans-serif;padding:0 14px;cursor:pointer}
+.b1{background:#fff;color:#000;border:0;flex:1}
+.b2{background:none;color:var(--strong);border:1px solid var(--line2)}
+.b3{background:none;color:var(--muted);border:0}
+.b1[disabled],.b2[disabled],.b3[disabled]{opacity:.45;cursor:not-allowed}
+.status{display:flex;align-items:center;gap:8px;font-size:14px;min-height:44px}
+.status.ok{color:var(--good)}
+.status.ko{color:#FCA5A5}
+.status.off{color:var(--muted)}
+.status a{color:var(--accent);font-weight:600;text-decoration:none}
+.spin{width:16px;height:16px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.icard.frozen{opacity:.6}
+.mini{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;padding:6px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--muted);font:13px/1.35 system-ui,sans-serif;text-align:left;cursor:pointer}
+.mini:hover{background:var(--bubble)}
+.mini .mk{flex:none;font-weight:800}
+.mini.ok .mk{color:var(--good)}
+.mini b{color:var(--ink);font-weight:600;flex:none}
+.mini .mt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini.off .mt{text-decoration:line-through}
+.mini .chev{flex:none;font-size:18px;line-height:1}
+.ghlink{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:8px;background:#fff;color:#000;font-weight:700;text-decoration:none}
+.icard.frozen .ititle{text-decoration:line-through;color:var(--muted)}
+
+/* Panneau du bas */
+.veil{position:absolute;inset:0;background:#000000B3;display:flex;flex-direction:column;z-index:20}
+.backdrop{flex:1;background:none;border:0;cursor:default}
+.sheet{background:var(--surface);border-top:1px solid var(--line2);border-radius:14px 14px 0 0;padding:16px 16px 20px;display:flex;flex-direction:column;gap:8px;max-height:88%;overflow-y:auto}
+.sheet .sh{margin:0 0 4px;font-size:16px;font-weight:700;color:var(--strong);outline:none}
+.lab{font-size:13px;font-weight:600;color:var(--muted);margin-top:4px}
+.field{min-height:44px;width:100%;padding:8px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+textarea.field{min-height:120px;resize:none;line-height:1.45}
+.count{font-size:12px;color:var(--muted);text-align:right}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;min-height:44px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 14px system-ui,sans-serif;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+.choices{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+
+/* Aperçu GitHub */
+.gh{max-width:760px;margin-top:24px;border:1px solid var(--line2);border-radius:12px;background:#0d1117;color:#e6edf3;font:14px/1.5 system-ui,sans-serif;overflow:hidden}
+.gh .gt{padding:16px 20px;border-bottom:1px solid #30363d}
+.gh .gt h4{margin:0 0 8px;font-size:22px;font-weight:600;color:#e6edf3}
+.gh .gt h4 span{color:#8b949e;font-weight:400}
+.gh .gt .st{display:inline-flex;align-items:center;gap:6px;background:#238636;color:#fff;border-radius:999px;padding:3px 12px;font-weight:600;font-size:13px;margin-right:8px}
+.gh .gt small{color:#8b949e}
+.gh .gb{padding:16px 20px}
+.gh .gb h5{font-size:16px;margin:14px 0 6px;padding-bottom:4px;border-bottom:1px solid #30363d}
+.gh .gb h5:first-child{margin-top:0}
+.gh .gb p,.gh .gb li{margin:0 0 6px}
+.gh .gb ul{padding-left:20px;margin:0}
+.gh .gb code{background:#262c36;border-radius:4px;padding:1px 5px;font-size:12px}
+.gh .gl{display:flex;gap:6px;padding:0 20px 16px;flex-wrap:wrap}
+.gh .gl span{font-size:12px;font-weight:600;border-radius:999px;padding:0 9px;line-height:20px}
+.foot{color:#8b949e;font-size:12px;border-top:1px solid #30363d;padding-top:10px;margin-top:12px}
+
+/* Notes */
+.verdict{list-style:none;margin:14px 0 0;padding:0;font-size:14px;max-width:390px}
+.verdict li{padding-left:22px;position:relative;margin-bottom:4px;color:var(--ink)}
+.verdict li::before{position:absolute;left:0;font-weight:800}
+.verdict .p::before{content:"+";color:var(--good)}
+.verdict .m::before{content:"–";color:var(--bad)}
+.note{margin-top:28px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:1240px}
+.note h3{margin:0 0 6px;font-size:17px;color:var(--strong)}
+.note p,.note li{margin:0 0 6px;color:var(--ink);font-size:15px}
+.note ul{margin:0;padding-left:20px}
+.small{margin-top:28px;font-size:13px;color:var(--muted);max-width:90ch}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.spin{animation:none}.icard{transition:none}}
+</style>
+</head>
+<body>
+<main class="band">
+<h1>Signaler un bug ou une idée à Murphy</h1>
+<p class="lead">Maquette de la fonction « signaler » (issue #178). Tu dis à Murphy « il y a un bug » ou « j'ai une idée », il te <b>propose une issue</b> dans une carte, et <b>rien ne part sur GitHub</b> tant que tu n'as pas appuyé sur « Créer ». Les écrans sont interactifs : touche les boutons et les onglets.</p>
+<ul class="toc">
+<li><a href="#carte">1 · La carte</a></li>
+<li><a href="#etats">2 · Après « Créer »</a></li>
+<li><a href="#modifier">3 · Modifier avant d'envoyer</a></li>
+<li><a href="#github">4 · Ce qui part sur GitHub</a></li>
+<li><a href="#a11y">Accessibilité</a></li>
+</ul>
+
+<section class="part" id="carte">
+<h2>1 · Où apparaît la proposition</h2>
+<p class="intro">Même message dans les deux cas : un bug décrit avec tes mots. Murphy reformule, choisit l'étiquette (<b>bug</b> ou <b>feature</b>, plus <b>à discuter</b>) et joint un <b>contexte technique</b>. Jamais d'extrait de la discussion ni de fait de ta mémoire : le dépôt est public.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A · Carte dans la discussion<span class="tag">recommandé</span></h3>
+    <p>La carte suit la réponse de Murphy, comme les sources. Elle reste dans l'historique avec son état (créée, annulée).</p>
+    <div class="tabs" role="group" aria-label="Exemple">
+      <button type="button" aria-pressed="true" data-ex="bug">Un bug</button>
+      <button type="button" aria-pressed="false" data-ex="idea">Une idée</button>
+    </div>
+    <div class="phone" id="pA"></div>
+    <ul class="verdict"><li class="p">Tu relis à ton rythme, la discussion continue autour.</li><li class="p">La trace reste : tu retrouves le lien vers l'issue plus tard.</li><li class="p">C'est la carte de confirmation prévue pour l'Agenda (#104), réutilisée telle quelle.</li><li class="p">Réduite à une ligne une fois décidée : le fil reste léger.</li></ul>
+  </div>
+  <div class="opt">
+    <h3>B · Panneau qui s'ouvre<span class="tag alt">autre option</span></h3>
+    <p>La proposition s'ouvre dans un panneau du bas, par-dessus la discussion. Une fois fermé, il ne reste qu'une ligne.</p>
+    <div class="phone" id="pB"></div>
+    <ul class="verdict"><li class="p">Impossible de rater la question.</li><li class="m">Bloque la discussion tant qu'il est ouvert.</li><li class="m">Deux composants différents à maintenir (Agenda : carte, ici : panneau).</li></ul>
+  </div>
+</div>
+<section class="note">
+<h3>Ma recommandation : A, la carte dans la discussion</h3>
+<p>Elle se lit comme le reste de la réponse et sert ensuite à l'Agenda sans rien refaire. Une fois créée ou annulée, elle se réduit à une seule ligne touchable, comme la ligne « Murphy a retenu », pour ne plus encombrer le fil. Trois boutons : <b>Créer l'issue</b> (blanc, l'action principale), <b>Modifier</b>, <b>Annuler</b>. Une ligne rappelle que l'issue sera publique.</p>
+</section>
+</section>
+
+<section class="part" id="etats">
+<h2>2 · Après « Créer »</h2>
+<p class="intro">Les états de la carte A. Tant que rien n'est décidé, la carte est entière. <b>Une fois créée ou annulée, elle se réduit à une ligne</b> ; la toucher rouvre le détail dans un panneau. Si GitHub ne répond pas, la carte reste entière avec <b>Réessayer</b>.</p>
+<div class="row">
+  <div class="opt">
+    <div class="tabs" role="group" aria-label="État de la carte">
+      <button type="button" aria-pressed="true" data-st="wait">À valider</button>
+      <button type="button" aria-pressed="false" data-st="busy">Envoi…</button>
+      <button type="button" aria-pressed="false" data-st="ok">Créée</button>
+      <button type="button" aria-pressed="false" data-st="ko">GitHub ne répond pas</button>
+      <button type="button" aria-pressed="false" data-st="off">Annulée</button>
+    </div>
+    <div class="phone" id="pS"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Ce que fait chaque état</h3>
+    <ul>
+      <li><b>À valider</b> : rien n'est parti. Murphy attend ton choix, même si tu quittes la discussion et reviens plus tard.</li>
+      <li><b>Envoi…</b> : les boutons sont désactivés, un seul envoi possible.</li>
+      <li><b>Créée</b> : la carte devient une ligne « ✓ Issue #182 créée · titre › ». La toucher ouvre le détail : titre, étiquettes, texte, date, et « Voir sur GitHub ↗ ».</li>
+      <li><b>GitHub ne répond pas</b> : message clair, bouton <b>Réessayer</b>, la proposition n'est pas perdue.</li>
+      <li><b>Annulée</b> : une ligne grise « ⊘ Issue annulée · titre barré › ». La toucher rouvre le détail, sans bouton : rien n'est parti.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="modifier">
+<h2>3 · Modifier avant d'envoyer</h2>
+<p class="intro">Le titre est au format du dépôt (<b>fix(mobile): …</b>, <b>feat(server): …</b>), deviné par Murphy : tu peux le corriger, comme le texte et l'étiquette.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A · Panneau « Modifier »<span class="tag">recommandé</span></h3>
+    <p>« Modifier » ouvre un panneau : titre, bug ou idée, texte. « Enregistrer » met la carte à jour ; elle attend toujours ton « Créer ».</p>
+    <div class="phone" id="pM"></div>
+    <ul class="verdict"><li class="p">Précis : tu changes un mot sans réexpliquer.</li><li class="p">Même panneau que pour corriger un fait de la mémoire.</li></ul>
+  </div>
+  <div class="opt">
+    <h3>B · Le demander à Murphy<span class="tag alt">autre option</span></h3>
+    <p>Pas de formulaire : tu écris « mets plutôt que ça arrive aussi sur la tablette », Murphy refait la carte.</p>
+    <div class="phone" id="pN"></div>
+    <ul class="verdict"><li class="p">Rien de plus à apprendre.</li><li class="m">Un aller-retour avec le modèle pour une virgule.</li><li class="m">Si GLM est en panne, impossible de corriger.</li></ul>
+  </div>
+</div>
+</section>
+
+<section class="part" id="github">
+<h2>4 · Ce qui part sur GitHub</h2>
+<p class="intro">L'issue telle qu'elle apparaîtra dans le dépôt. Ta description, reformulée, et un contexte technique sans donnée personnelle. Une dernière ligne dit qu'elle vient de Murphy et qu'elle est à discuter.</p>
+<div class="gh" aria-label="Aperçu de l'issue sur GitHub">
+  <div class="gt"><h4>fix(mobile): la liste des sources ne défile pas jusqu'à l'écran <span>#182</span></h4><span class="st">● Open</span><small>ouverte par le propriétaire du dépôt, via Murphy</small></div>
+  <div class="gb">
+    <h5>Ce qui se passe</h5>
+    <p>Quand je touche un numéro de source dans une réponse longue, la liste des sources se déplie mais reste hors de l'écran : il faut descendre à la main pour la voir.</p>
+    <h5>Ce qui était attendu</h5>
+    <p>La liste descend toute seule jusqu'à être visible.</p>
+    <h5>Contexte</h5>
+    <ul><li>Appli <code>0.4.0</code>, Android 16</li><li>Écran : discussion</li><li>Outils de la réponse : <code>web_search</code>, <code>read_page</code></li><li>Signalé le 4 décembre 2026</li></ul>
+    <p class="foot">Créée par Murphy depuis l'appli, à discuter avant toute réalisation.</p>
+  </div>
+  <div class="gl"><span style="background:#d73a4a;color:#fff">bug</span><span style="background:#FBCA04;color:#000">à discuter</span><span style="background:#1d76db;color:#fff">mobile</span></div>
+</div>
+<section class="note">
+<h3>Ce qui n'y est jamais</h3>
+<ul>
+<li>Aucun extrait de discussion, aucun fait de la fiche mémoire, aucune adresse de serveur.</li>
+<li>Le filtre des secrets de la mémoire passe aussi sur le titre et le texte : un mot de passe ou une clé bloque l'envoi.</li>
+<li>Le jeton GitHub reste sur le serveur, limité aux issues de ce seul dépôt ; l'appli ne le voit jamais.</li>
+</ul>
+</section>
+</section>
+
+<section class="part" id="a11y">
+<h2>Accessibilité</h2>
+<section class="note" style="margin-top:12px">
+<ul>
+<li>La carte est une région nommée « Proposition d'issue : bug, fix(mobile)… ». Ses boutons font 44 px.</li>
+<li>« Créer l'issue » annonce poliment le résultat : « Issue 182 créée » ou « GitHub ne répond pas, réessaie ».</li>
+<li>La ligne réduite est un bouton de 44 px, étiquette complète (« Issue 182 créée : fix(mobile)…, ouvrir le détail ») ; le détail s'ouvre en panneau modal, fermé par le retour système.</li>
+<li>Le panneau « Modifier » est modal, le retour système le ferme sans rien changer, les compteurs sont lus.</li>
+<li>Les étiquettes ne passent pas que par la couleur : leur nom est toujours écrit.</li>
+</ul>
+</section>
+<p class="small">Maquette proposée le 2026-12-04. Contenus inventés. Elle suit le style des maquettes de la mémoire et des sources : fond noir, violet pour l'accent, police du système.</p>
+</section>
+</main>
+
+<script>
+const MASCOT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c5.2 0 9.5 3.7 9.5 8.3S17.2 19 12 19c-1 0-2-.1-2.9-.4L4.5 21l1.2-3.8C3.7 15.7 2.5 13.4 2.5 10.8 2.5 6.2 6.8 2.5 12 2.5z" fill="#A78BFA"/><circle cx="9" cy="10.5" r="1.3" fill="#2E1065"/><circle cx="15" cy="10.5" r="1.3" fill="#2E1065"/><path d="M9.5 13.5c1.4 1.2 3.6 1.2 5 0" stroke="#2E1065" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>`;
+const ICON_ISSUE = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>`;
+const ICON_GLOBE = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`;
+
+const EX = {
+  bug: {
+    me: "Il y a un bug : quand je touche un numéro de source dans une longue réponse, la liste s'ouvre mais reste en bas, je dois descendre à la main.",
+    ans: "Je te propose cette issue. Rien ne part tant que tu n'as pas appuyé sur « Créer ».",
+    kind: "bug", title: "fix(mobile): la liste des sources ne défile pas jusqu'à l'écran",
+    body: "Quand on touche un numéro de source dans une réponse longue, la liste des sources se déplie mais reste hors de l'écran : il faut descendre à la main pour la voir. Attendu : la liste descend toute seule jusqu'à être visible.",
+    ctx: "Appli 0.4.0 · Android 16 · écran Discussion · outils : web_search, read_page"
+  },
+  idea: {
+    me: "J'ai une idée : ce serait bien que tu me rappelles le matin les choses que j'ai prévues dans la journée.",
+    ans: "Bonne idée, je la note pour qu'on en discute. Voici l'issue que je propose.",
+    kind: "feature", title: "feat(server): rappel du matin avec le programme de la journée",
+    body: "Chaque matin, Murphy envoie un court rappel des choses prévues dans la journée. À discuter : l'heure, la source des choses prévues (agenda, mémoire), le moyen d'envoi (notification).",
+    ctx: "Appli 0.4.0 · Android 16 · écran Discussion"
+  }
+};
+
+function chips(kind){
+  return `<div class="chips"><span class="chip ${kind}">${kind === 'bug' ? 'bug' : 'feature'}</span><span class="chip talk">à discuter</span></div>`;
+}
+
+function mini(ex, state){
+  const ok = state === 'ok';
+  return `<button type="button" class="mini ${ok ? 'ok' : 'off'}" data-do="peek" aria-label="${ok ? 'Issue 182 créée' : 'Issue annulée'} : ${ex.title}. Ouvrir le détail"><span class="mk" aria-hidden="true">${ok ? '✓' : '⊘'}</span><b>${ok ? 'Issue #182 créée' : 'Issue annulée'}</b><span class="mt">· ${ex.title}</span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+function peek(phone, ex, state){
+  const v = document.createElement('div'); v.className = 'veil';
+  v.innerHTML = `<button type="button" class="backdrop" aria-label="Fermer"></button><div class="sheet" role="dialog" aria-modal="true" aria-label="Détail de l'issue">${card(ex, state, true).replace('class="icard', 'style="border:0;padding:0;background:none" class="icard')}<button type="button" class="b3" data-x="1">Fermer</button></div>`;
+  phone.appendChild(v);
+  const close = () => v.remove();
+  v.querySelector('.backdrop').onclick = close; v.querySelector('[data-x]').onclick = close;
+  v.onclick = (e) => { const b = e.target.closest('[data-do=more]'); if (b) { e.stopPropagation(); const p = v.querySelector('.ibody'); p.classList.toggle('open'); b.textContent = p.classList.contains('open') ? 'Réduire' : 'Lire tout ›'; } };
+}
+function card(ex, state, detail){
+  if ((state === 'ok' || state === 'off') && !detail) return mini(ex, state);
+  const lbl = `Proposition d'issue : ${ex.kind === 'bug' ? 'bug' : 'idée'}, ${ex.title}`;
+  let foot = '';
+  if (state === 'wait') foot = `<div class="ibtns"><button type="button" class="b1" data-do="create">Créer l'issue</button><button type="button" class="b2" data-do="edit">Modifier</button><button type="button" class="b3" data-do="cancel">Annuler</button></div>`;
+  if (state === 'busy') foot = `<div class="status off" aria-live="polite"><span class="spin" aria-hidden="true"></span>Création sur GitHub…</div><div class="ibtns"><button type="button" class="b1" disabled>Créer l'issue</button><button type="button" class="b2" disabled>Modifier</button><button type="button" class="b3" disabled>Annuler</button></div>`;
+  if (state === 'ok') foot = `<div class="status ok">✓ Issue #182 créée le 4 déc. à 14:32</div><a class="ghlink" href="#github">Voir sur GitHub ↗</a>`;
+  if (state === 'ko') foot = `<div class="status ko" aria-live="polite">GitHub ne répond pas. Ta proposition est gardée.</div><div class="ibtns"><button type="button" class="b1" data-do="create">Réessayer</button><button type="button" class="b2" data-do="edit">Modifier</button><button type="button" class="b3" data-do="cancel">Annuler</button></div>`;
+  if (state === 'off') foot = `<div class="status off">Tu as annulé cette issue. Rien n'est parti sur GitHub.</div>`;
+  return `<section class="icard${state === 'off' ? ' frozen' : ''}" aria-label="${lbl}">
+    <div class="ih">${ICON_ISSUE}Nouvelle issue sur le dépôt</div>
+    <div class="ititle">${ex.title}</div>
+    ${chips(ex.kind)}
+    <p class="ibody">${ex.body}</p>
+    <button type="button" class="more" data-do="more">Lire tout ›</button>
+    <div class="ctx"><b>Contexte joint :</b> ${ex.ctx}</div>
+    ${state === 'wait' || state === 'ko' ? `<div class="public">${ICON_GLOBE}<span>Le dépôt est public : tout le monde pourra lire cette issue.</span></div>` : ''}
+    ${foot}
+  </section>`;
+}
+
+function chat(ex, inner, top){
+  return `<div class="top"><span class="burger" aria-hidden="true">☰</span><span class="t">${top || 'Sources qui ne défilent pas'}</span></div>
+  <div class="chat"><div class="me">${ex.me}</div><div class="who">${MASCOT}Murphy</div><div class="ans"><p>${ex.ans}</p></div>${inner}</div>
+  <div class="composer"><span>Écris à Murphy…</span><span aria-hidden="true">↑</span></div>`;
+}
+
+function wire(phone, ex, getState, setState, onEdit){
+  phone.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const d = b.dataset.do;
+    if (d === 'more') { const p = phone.querySelector('.ibody'); p.classList.toggle('open'); b.textContent = p.classList.contains('open') ? 'Réduire' : 'Lire tout ›'; }
+    if (d === 'create') { setState('busy'); setTimeout(() => setState(getState() === 'busy' ? 'ok' : getState()), 1400); }
+    if (d === 'cancel') setState('off');
+    if (d === 'edit') onEdit(b);
+    if (d === 'peek') peek(phone, EX[exA], getState());
+  };
+}
+
+/* 1-A */
+let exA = 'bug', stA = 'wait';
+const pA = document.getElementById('pA');
+function renderA(){ pA.innerHTML = chat(EX[exA], card(EX[exA], stA), exA === 'bug' ? 'Sources qui ne défilent pas' : 'Rappel du matin'); }
+wire(pA, null, () => stA, (s) => { stA = s; renderA(); }, (b) => openEdit(pA, EX[exA], () => renderA(), b));
+document.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-ex]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  exA = b.dataset.ex; stA = 'wait'; renderA();
+});
+renderA();
+
+/* 1-B : panneau */
+const pB = document.getElementById('pB');
+let bOpen = true, bState = 'wait';
+function renderB(){
+  const ex = EX.bug;
+  const line = bState === 'wait' ? `<button type="button" class="b2" data-do="reopen" style="align-self:flex-start">Voir la proposition d'issue</button>` : mini(ex, bState);
+  pB.innerHTML = chat(ex, line) + (bOpen ? `<div class="veil"><button type="button" class="backdrop" data-do="close" aria-label="Fermer"></button><div class="sheet" role="dialog" aria-modal="true" aria-label="Proposition d'issue">${card(ex, bState).replace('class="icard', 'style="border:0;padding:0;background:none" class="icard')}</div></div>` : '');
+}
+pB.onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset.do;
+  if (d === 'close') { bOpen = false; renderB(); }
+  if (d === 'reopen') { bOpen = true; renderB(); }
+  if (d === 'create') { bState = 'busy'; renderB(); setTimeout(() => { bState = 'ok'; bOpen = false; renderB(); }, 1200); }
+  if (d === 'cancel') { bState = 'off'; bOpen = false; renderB(); }
+  if (d === 'more') { const p = pB.querySelector('.ibody'); p.classList.toggle('open'); }
+  if (d === 'peek') peek(pB, EX.bug, bState);
+};
+renderB();
+
+/* 2 : états */
+const pS = document.getElementById('pS');
+let stS = 'wait';
+function renderS(){ pS.innerHTML = chat(EX.bug, card(EX.bug, stS)); document.querySelectorAll('[data-st]').forEach(x => x.setAttribute('aria-pressed', x.dataset.st === stS)); }
+document.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { stS = b.dataset.st; renderS(); });
+pS.onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset.do;
+  if (d === 'create') { stS = 'busy'; renderS(); setTimeout(() => { if (stS === 'busy') { stS = 'ok'; renderS(); } }, 1400); }
+  if (d === 'cancel') { stS = 'off'; renderS(); }
+  if (d === 'edit') openEdit(pS, EX.bug, renderS, b);
+  if (d === 'peek') peek(pS, EX.bug, stS);
+  if (d === 'more') { const p = pS.querySelector('.ibody'); p.classList.toggle('open'); }
+};
+renderS();
+
+/* 3-A : panneau Modifier */
+function openEdit(phone, ex, after, opener){
+  const v = document.createElement('div'); v.className = 'veil';
+  v.innerHTML = `<button type="button" class="backdrop" aria-label="Fermer sans modifier"></button>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="eh">
+    <h4 class="sh" id="eh" tabindex="-1">Modifier l'issue</h4>
+    <div class="lab">Type</div>
+    <div class="seg" role="group" aria-label="Type"><button type="button" aria-pressed="${ex.kind === 'bug'}" data-k="bug">Bug</button><button type="button" aria-pressed="${ex.kind !== 'bug'}" data-k="feature">Idée</button></div>
+    <label class="lab" for="et">Titre</label>
+    <input class="field" id="et" maxlength="120" value="${ex.title.replace(/"/g, '&quot;')}">
+    <div class="count" id="ec"></div>
+    <label class="lab" for="eb">Texte</label>
+    <textarea class="field" id="eb">${ex.body}</textarea>
+    <div class="choices"><button type="button" class="b3" data-e="no">Annuler</button><button type="button" class="b1" style="flex:none" data-e="ok">Enregistrer</button></div>
+  </div>`;
+  phone.appendChild(v);
+  const t = v.querySelector('#et'), c = v.querySelector('#ec');
+  const upd = () => { c.textContent = `${[...t.value.trim()].length} / 120`; }; upd(); t.oninput = upd;
+  let kind = ex.kind;
+  v.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { kind = b.dataset.k; v.querySelectorAll('[data-k]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+  v.querySelector('#eh').focus();
+  const close = (save) => { if (save) { ex.title = t.value.trim() || ex.title; ex.body = v.querySelector('#eb').value.trim() || ex.body; ex.kind = kind; } v.remove(); after(); };
+  v.querySelector('.backdrop').onclick = () => close(false);
+  v.querySelector('[data-e=no]').onclick = () => close(false);
+  v.querySelector('[data-e=ok]').onclick = () => close(true);
+  v.onkeydown = (e) => { if (e.key === 'Escape') close(false); };
+}
+const pM = document.getElementById('pM');
+const exM = { ...EX.bug };
+function renderM(){ pM.innerHTML = chat(exM, card(exM, 'wait')); }
+pM.onclick = (e) => { const b = e.target.closest('button'); if (b && b.dataset.do === 'edit') openEdit(pM, exM, renderM, b); };
+renderM();
+openEdit(pM, exM, renderM);
+
+/* 3-B : demander à Murphy */
+const pN = document.getElementById('pN');
+const exN2 = { ...EX.bug, body: EX.bug.body + " Ça arrive aussi sur la tablette." };
+pN.innerHTML = `<div class="top"><span class="burger" aria-hidden="true">☰</span><span class="t">Sources qui ne défilent pas</span></div>
+<div class="chat"><div class="me">${EX.bug.me}</div><div class="who">${MASCOT}Murphy</div><div class="ans"><p>${EX.bug.ans}</p></div>
+<div class="status off">Proposition remplacée ↓</div>
+<div class="me">Mets plutôt que ça arrive aussi sur la tablette.</div><div class="who">${MASCOT}Murphy</div><div class="ans"><p>C'est noté, voici la nouvelle version.</p></div>${card(exN2, 'wait')}</div>
+<div class="composer"><span>Écris à Murphy…</span><span aria-hidden="true">↑</span></div>`;
+</script>
+</body>
+</html>
