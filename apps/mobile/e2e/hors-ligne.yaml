@@ -14,3 +14,5 @@ env:
     timeout: 20000
 - assertVisible: Impossible de joindre le serveur\.
 - takeScreenshot: hors-ligne
+# TEMPORAIRE : vérifie qu'un parcours en échec fait échouer le job e2e.
+- assertVisible: Texte absent essai temporaire
