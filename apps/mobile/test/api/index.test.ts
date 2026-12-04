@@ -1,4 +1,8 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
 import { actionApi, api, currentSettings, memoryApi, streamDeps } from '../../src/api';
+import { clientInfoOf } from '../../src/api/clientInfo';
 import { ApiError } from '../../src/api/errors';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { sendMessage, type StreamHandlers } from '../../src/api/stream';
@@ -136,6 +140,11 @@ describe('dépendances du client de streaming', () => {
     expect(streamDeps.timers).toBe(systemTimers);
     expect(streamDeps.sleep).toBe(systemSleep);
     expect(streamDeps.getSettings).toBe(currentSettings);
+  });
+
+  it('dit la version de l’appli et le système du téléphone', () => {
+    expect(streamDeps.clientInfo).toEqual(clientInfoOf(Constants.expoConfig, Platform));
+    expect(streamDeps.clientInfo?.platform).toMatch(/^(android|ios) /u);
   });
 
   it('échoue en « offline » sans appeler le serveur quand les réglages manquent', async () => {

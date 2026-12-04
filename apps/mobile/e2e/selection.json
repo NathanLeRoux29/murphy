@@ -35,6 +35,23 @@
     "apps/mobile/src/app/personality.tsx": ["reglages"],
     "apps/mobile/src/app/(drawer)/index.tsx": ["discussion", "sources", "recherche", "memoire"],
     "apps/mobile/src/app/(drawer)/c/": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/ActionCard.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/ActionCards.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/common.ts": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/CountedField.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/components/IssueEditPanel.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/components/useSender.ts": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/format/actionCard.ts": ["discussion", "sources", "recherche", "memoire"],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
       "sources",

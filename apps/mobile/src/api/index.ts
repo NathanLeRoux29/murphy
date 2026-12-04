@@ -1,6 +1,10 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
 import { useSettingsStore } from '../settings/store';
 import { createActionClient } from './actions';
 import { createApiClient, type Settings } from './client';
+import { clientInfoOf } from './clientInfo';
 import { fetch } from './fetch';
 import { createMemoryClient } from './memory';
 import type { StreamDeps } from './stream';
@@ -28,10 +32,14 @@ export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetc
 /** The app's client of the actions Murphy proposes: the card under a reply (`actionCardHandlers`). */
 export const actionApi = createActionClient({ getSettings: currentSettings, fetch });
 
-/** What the app's reply streams need (`sendMessage`, `retryLastReply`). */
+/**
+ * What the app's reply streams need (`sendMessage`, `retryLastReply`), with what the app says of
+ * itself: its version and the phone's system.
+ */
 export const streamDeps: StreamDeps = {
   getSettings: currentSettings,
   fetch,
   sleep: systemSleep,
   timers: systemTimers,
+  clientInfo: clientInfoOf(Constants.expoConfig, Platform),
 };

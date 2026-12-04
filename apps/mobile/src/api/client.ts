@@ -100,7 +100,12 @@ export interface Route {
   path: string;
   /** Sent as JSON when present. */
   body?: unknown;
+  /** More headers (`clientHeaders`): they never replace the access code nor the body's type. */
+  headers?: Readonly<Record<string, string>>;
 }
+
+/** The headers `buildRequest` sets itself, whatever the route asks. */
+const RESERVED_HEADERS = new Set(['authorization', 'content-type']);
 
 /**
  * Builds every request sent to the server, so that its rules live in one place: the access code
@@ -111,7 +116,11 @@ export function buildRequest(
   route: Route,
   signal: AbortSignal,
 ): { url: string; init: RequestInit } {
-  const headers: Record<string, string> = { authorization: `Bearer ${settings.accessToken}` };
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(route.headers ?? {})) {
+    if (!RESERVED_HEADERS.has(name.toLowerCase())) headers[name] = value;
+  }
+  headers['authorization'] = `Bearer ${settings.accessToken}`;
   const init: RequestInit = {
     method: route.method,
     headers,

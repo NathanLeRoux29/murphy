@@ -22,6 +22,27 @@ describe('buildRequest', () => {
     expect(init.signal).toBe(signal);
   });
 
+  it('ajoute les en-têtes de la route, sans jamais remplacer le code d’accès ni le type', () => {
+    const { init } = buildRequest(
+      settings,
+      {
+        method: 'POST',
+        path: '/conversations/x/messages',
+        body: { content: 'Bonjour' },
+        headers: {
+          'X-Murphy-Platform': 'android 15',
+          Authorization: 'Bearer autre',
+          'Content-Type': 'text/plain',
+        },
+      },
+      new AbortController().signal,
+    );
+    const headers = new Headers(init.headers);
+    expect(headers.get('x-murphy-platform')).toBe('android 15');
+    expect(headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get('content-type')).toBe('application/json');
+  });
+
   it('sans corps : ni corps, ni type de contenu', () => {
     const { init } = buildRequest(
       settings,

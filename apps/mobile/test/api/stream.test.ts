@@ -1,6 +1,9 @@
 import {
+  APP_VERSION_HEADER,
   encodeStreamEvent,
+  PLATFORM_HEADER,
   type Action,
+  type ClientInfo,
   type MemoryEvent,
   type ReplySource,
   type StreamEvent,
@@ -232,6 +235,7 @@ interface Harness {
 
 interface SetupOptions {
   settings?: () => Settings;
+  clientInfo?: ClientInfo;
   sleep?: (ms: number) => Promise<void>;
   connectTimeoutMs?: number;
   idleTimeoutMs?: number;
@@ -258,6 +262,7 @@ function setup(respond: Responder, options: SetupOptions = {}): Harness {
       return options.sleep === undefined ? Promise.resolve() : options.sleep(ms);
     },
     timers,
+    ...(options.clientInfo === undefined ? {} : { clientInfo: options.clientInfo }),
     ...(options.connectTimeoutMs === undefined
       ? {}
       : { connectTimeoutMs: options.connectTimeoutMs }),
@@ -381,6 +386,53 @@ describe('retryLastReply', () => {
     retryLastReply(harness.deps, 'a/b', rec.handlers);
     await rec.ended;
     expect(harness.calls[0]?.url).toBe(`${BASE}/conversations/a%2Fb/messages/retry`);
+  });
+});
+
+describe('ce que l’appli dit d’elle-même', () => {
+  const ANDROID: ClientInfo = { appVersion: '0.4.0', platform: 'android 15' };
+
+  function headersOf(harness: Harness): Headers {
+    return new Headers(harness.calls[0]?.init.headers);
+  }
+
+  it('envoie sa version et son système avec un message', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call), { clientInfo: ANDROID });
+    const rec = recorder();
+    send(harness, rec);
+    await rec.ended;
+
+    expect(headersOf(harness).get(APP_VERSION_HEADER)).toBe('0.4.0');
+    expect(headersOf(harness).get(PLATFORM_HEADER)).toBe('android 15');
+    expect(headersOf(harness).get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('et avec un nouvel essai de la réponse', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call), { clientInfo: ANDROID });
+    const rec = recorder();
+    retryLastReply(harness.deps, ID, rec.handlers);
+    await rec.ended;
+
+    expect(headersOf(harness).get(APP_VERSION_HEADER)).toBe('0.4.0');
+    expect(headersOf(harness).get(PLATFORM_HEADER)).toBe('android 15');
+  });
+
+  it('n’envoie pas une valeur invalide, ni rien quand elle ne sait rien', async () => {
+    const invalid = setup((call) => sseText(NOMINAL, call), {
+      clientInfo: { appVersion: '0.4\n0', platform: 'android 15' },
+    });
+    const rec = recorder();
+    send(invalid, rec);
+    await rec.ended;
+    expect(headersOf(invalid).has(APP_VERSION_HEADER)).toBe(false);
+    expect(headersOf(invalid).get(PLATFORM_HEADER)).toBe('android 15');
+
+    const silent = setup((call) => sseText(NOMINAL, call));
+    const again = recorder();
+    send(silent, again);
+    await again.ended;
+    expect(headersOf(silent).has(APP_VERSION_HEADER)).toBe(false);
+    expect(headersOf(silent).has(PLATFORM_HEADER)).toBe(false);
   });
 });
 

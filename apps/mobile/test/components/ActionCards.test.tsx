@@ -15,7 +15,7 @@ import { ActionCards } from '../../src/components/ActionCards';
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
 import type { ActionDecision } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
-import { ACTION_ID, createdIssue, issueAction } from '../fakeServer';
+import { ACTION_ID, createdIssue, ISSUE_CONTEXT, issueAction } from '../fakeServer';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -376,6 +376,7 @@ describe('panneau « Modifier »', () => {
       title: 'feat(mobile): défiler',
       body: 'Descendre tout seul.',
       scope: 'mobile',
+      context: ISSUE_CONTEXT,
     });
     expect(screen.queryByTestId('action-edit')).toBeNull();
     // La carte attend toujours « Créer ».

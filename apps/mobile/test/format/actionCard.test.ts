@@ -4,7 +4,7 @@ import {
   issueForm,
   MAX_ISSUE_TITLE_LENGTH,
 } from '../../src/format/actionCard';
-import { createdIssue, issueAction } from '../fakeServer';
+import { createdIssue, ISSUE_CONTEXT, issueAction } from '../fakeServer';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -133,7 +133,7 @@ describe('formulaire « Modifier »', () => {
     expect(actionContent(issueAction({ args: { kind: 'bug' } })).editable).toBe(false);
   });
 
-  it('envoie les nouveaux arguments, nettoyés, et garde les autres (la partie)', () => {
+  it('envoie les nouveaux arguments, nettoyés, et garde les autres (la partie, le contexte)', () => {
     const form = { kind: 'feature' as const, title: '  feat: rappel  ', body: ' Le matin. ' };
 
     expect(issueEdit(issueAction().args, BASE, form)).toEqual({
@@ -142,6 +142,7 @@ describe('formulaire « Modifier »', () => {
         title: 'feat: rappel',
         body: 'Le matin.',
         scope: 'mobile',
+        context: ISSUE_CONTEXT,
       },
       changed: true,
       valid: true,

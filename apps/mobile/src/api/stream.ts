@@ -1,5 +1,6 @@
 import {
   decodeStreamEvent,
+  type ClientInfo,
   splitSseBlocks,
   type Action,
   type MemoryEvent,
@@ -10,6 +11,7 @@ import {
 } from '@murphy/shared';
 
 import { buildRequest, conversationPath, type Route, type Settings, type Timers } from './client';
+import { clientHeaders } from './clientInfo';
 import { failureFromResponse, failureMessage, mediaTypeOf, type ApiFailure } from './errors';
 
 export type StreamEndReason = 'done' | 'error' | 'cut' | 'stopped';
@@ -70,6 +72,11 @@ export interface StreamDeps {
   fetch: typeof fetch;
   sleep: (ms: number) => Promise<void>;
   timers: Timers;
+  /**
+   * What the app says of itself with each message and retry (`clientHeaders`); nothing when
+   * absent.
+   */
+  clientInfo?: ClientInfo;
   /** 15 000 ms by default: without headers by then, the request is aborted as `offline`. */
   connectTimeoutMs?: number;
   /** 45 000 ms by default (the server pings every 15 s): without a byte by then, `cut`. */
@@ -98,7 +105,12 @@ export function sendMessage(
 ): StreamControl {
   return openStream(
     deps,
-    { method: 'POST', path: `${conversationPath(conversationId)}/messages`, body: { content } },
+    {
+      method: 'POST',
+      path: `${conversationPath(conversationId)}/messages`,
+      body: { content },
+      headers: clientHeaders(deps.clientInfo ?? {}),
+    },
     handlers,
   );
 }
@@ -110,7 +122,11 @@ export function retryLastReply(
 ): StreamControl {
   return openStream(
     deps,
-    { method: 'POST', path: `${conversationPath(conversationId)}/messages/retry` },
+    {
+      method: 'POST',
+      path: `${conversationPath(conversationId)}/messages/retry`,
+      headers: clientHeaders(deps.clientInfo ?? {}),
+    },
     handlers,
   );
 }
