@@ -302,7 +302,9 @@ export function FactField({
   return (
     <>
       <Text style={styles.label}>{label}</Text>
+      {/* The label above carries the same words: the end-to-end flows find the field by its id. */}
       <TextInput
+        testID="memory-fact-input"
         accessibilityLabel={label}
         style={sheetStyles.input}
         value={value}

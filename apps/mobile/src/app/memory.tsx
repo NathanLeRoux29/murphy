@@ -148,7 +148,14 @@ export default function MemoryScreen() {
   );
 
   return (
-    <ScrollView testID="memory-screen" style={styles.screen} contentContainerStyle={styles.content}>
+    // The panels are rendered inside the list: with the keyboard open, a touch on their buttons
+    // must reach them, not only close the keyboard.
+    <ScrollView
+      testID="memory-screen"
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
       {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
       {load.stage === 'failed' && (
         <Text accessibilityLiveRegion="polite" style={styles.errorText}>

@@ -336,6 +336,14 @@ describe('panneau d’une ligne', () => {
       expect(announce).toHaveBeenCalledWith('Corrigé : Habite à Lyon');
     });
 
+    it('donne au champ un identifiant stable, distinct de son étiquette (parcours Maestro)', async () => {
+      await renderLines([saved]);
+      await openLine(/Murphy a retenu/);
+      await fireEvent.press(screen.getByRole('button', { name: 'Corriger' }));
+
+      expect(screen.getByTestId('memory-fact-input')).toBe(screen.getByLabelText('Le fait'));
+    });
+
     it('n’envoie pas un fait inchangé ou trop long', async () => {
       const actions = await renderLines([saved]);
       await openLine(/Murphy a retenu/);
