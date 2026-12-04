@@ -11,8 +11,11 @@ import { migrationsFolder } from '../test/helpers.js';
 const CONVERSATIONS = 200;
 const MESSAGES_PER_CONVERSATION = 100;
 const UPDATES = 50;
-/** Far above what the index costs once it finds a message by its key, far below a full scan. */
-const MAX_DELETE_MS = 50;
+/**
+ * Deleting 100 messages with the index's secure delete takes about 35 ms on a laptop and 50 ms on
+ * the CI; rebuilding the index for each of them would take about 30 ms each, seconds in all.
+ */
+const MAX_DELETE_MS = 150;
 const MAX_UPDATE_MEDIAN_MS = 2;
 
 const TEXT =
