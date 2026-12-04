@@ -24,9 +24,10 @@ env:
     timeout: 15000
 
 # Fiche vide au départ. Avec beaucoup de faits, « Tout effacer » est sous la liste : on y descend.
+# Sur une fiche vide, le bouton n'existe pas et la recherche dure tout le délai : il reste court.
 - scrollUntilVisible:
     element: Tout effacer
-    timeout: 5000
+    timeout: 2500
     optional: true
 - runFlow:
     when:

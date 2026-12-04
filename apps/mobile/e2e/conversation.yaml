@@ -30,7 +30,9 @@ env:
     below:
       id: drawer-new-conversation
 - tapOn: Renommer
-- eraseText: 60
+# Le titre à effacer, « Sujet : Conversation a renommer », a 31 lettres : chaque lettre effacée
+# prend du temps sur l'émulateur.
+- eraseText: 40
 - inputText: Titre renomme
 - tapOn: Enregistrer
 - extendedWaitUntil:

@@ -37,7 +37,8 @@ env:
     timeout: 15000
 - tapOn:
     id: memory-fact-input
-- eraseText: 60
+# Le fait à effacer, « Aime les crêpes », a 15 lettres : chaque lettre effacée prend du temps.
+- eraseText: 25
 - inputText: Aime les galettes
 - tapOn: Enregistrer
 # La ligne garde la trace de la correction, avec l'origine du fait.
