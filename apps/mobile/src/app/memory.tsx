@@ -5,12 +5,8 @@ import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from
 
 import { memoryApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
-import {
-  MemoryPanel,
-  type FactStep,
-  type MemoryOutcome,
-  type MemoryPanelRequest,
-} from '../components/MemoryPanel';
+import { attemptMemoryChange, type MemoryOutcome } from '../api/memory';
+import { MemoryPanel, type FactStep, type MemoryPanelRequest } from '../components/MemoryPanel';
 import { Murphy } from '../components/Murphy';
 import {
   factAccessibilityLabel,
@@ -52,24 +48,13 @@ function isFactAction(name: string): name is Exclude<FactStep, 'actions'> {
  * A change sent to the server: its failure becomes the panel's message. A 404 (« Fait
  * introuvable. ») means the fact is gone from the card: `onNotFound` is called too.
  */
-async function attempt(
-  change: () => Promise<void>,
-  onNotFound?: () => void,
-): Promise<MemoryOutcome> {
-  try {
-    await change();
-    return { ok: true };
-  } catch (error) {
-    // ApiError carries no request detail; anything else is reported as unreachable.
-    const failure = failureOf(error);
-    if (failure.kind === 'server' && failure.status === 404) onNotFound?.();
-    return { ok: false, message: failureMessage(failure) };
-  }
+function attempt(change: () => Promise<void>, onNotFound?: () => void): Promise<MemoryOutcome> {
+  return attemptMemoryChange(change, onNotFound === undefined ? {} : { onNotFound });
 }
 
 /**
- * The memory card, opened from Réglages (« Mémoire  N / 100 »), and later from the line « Murphy
- * a retenu » under a reply (#163, through `openMemory`): how full it is, the facts from the most recently learned on, and what
+ * The memory card, opened from Réglages (« Mémoire  N / 100 »), and from the panel of the line
+ * « Murphy a retenu » under a reply (through `openMemory`): how full it is, the facts from the most recently learned on, and what
  * the owner can do with them (correct, delete, add by hand, erase everything). Read once when the
  * screen opens; each change waits for the server.
  */

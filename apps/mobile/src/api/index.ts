@@ -19,8 +19,8 @@ export function currentSettings(): Settings {
 export const api = createApiClient({ getSettings: currentSettings, fetch });
 
 /**
- * The app's client of the memory card (`/memory`): the Mémoire screen uses it, and the line
- * « Murphy a retenu » under a reply will too (#163).
+ * The app's client of the memory card (`/memory`): the Mémoire screen uses it, and the panel of
+ * the line « Murphy a retenu » under a reply (`memoryLineActions`).
  */
 export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetch });
 

@@ -394,6 +394,38 @@ describe('sources sous une réponse', () => {
   });
 });
 
+describe('ligne « Murphy a retenu » sous une réponse', () => {
+  it('montre ce que Murphy a retenu pendant la réponse, pas sous les autres', async () => {
+    showMessages(
+      chat('u1', 'user', 'J’habite à Annecy.'),
+      {
+        ...chat('a1', 'assistant', 'Noté.'),
+        memory: [
+          {
+            id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000001',
+            kind: 'saved',
+            factId: '3f1c2b4a-5d6e-4f70-8a9b-000000000001',
+            text: 'Habite à Annecy',
+            undone: false,
+          },
+        ],
+      },
+      chat('u2', 'user', 'Merci'),
+      chat('a2', 'assistant', 'De rien.'),
+    );
+
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    // Toutes les cellules rendues (FlashList part du bas) avant de compter les lignes.
+    expect(await screen.findByText('Noté.')).toBeOnTheScreen();
+    expect(await screen.findByText('De rien.')).toBeOnTheScreen();
+    expect(screen.getAllByRole('button', { name: /^Murphy a retenu/ })).toHaveLength(1);
+    expect(
+      screen.getByRole('button', { name: 'Murphy a retenu : Habite à Annecy' }),
+    ).toBeOnTheScreen();
+  });
+});
+
 describe('« Réessayer » sous la dernière réponse', () => {
   it.each(['error', 'interrupted'] as const)(
     'la dernière réponse %s propose « Réessayer », qui appelle la reprise, pas un envoi',

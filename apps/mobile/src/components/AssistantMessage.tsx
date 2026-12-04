@@ -1,7 +1,6 @@
 import type { ConversationSource, ReplySource } from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
-  AccessibilityInfo,
   Pressable,
   StyleSheet,
   Text,
@@ -12,10 +11,13 @@ import {
 import { useMarkdown } from 'react-native-marked';
 
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
-import type { ActivityStep, ChatMessageStatus } from '../state/messages';
+import type { MemoryLineActions } from '../state/memoryLine';
+import type { ActivityStep, ChatMemoryEvent, ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
+import { MemoryLines } from './MemoryLines';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 import { StepList, StepsButton } from './ToolSteps';
 
@@ -68,6 +70,10 @@ export interface AssistantMessageProps {
    * not announced, as if the cell had just mounted.
    */
   messageKey?: string | undefined;
+  /** What Murphy did to the memory card during the reply: the line « Murphy a retenu ». */
+  memory?: readonly ChatMemoryEvent[] | undefined;
+  /** What the panel of the line does. The line shows only with them (the list gives the app's). */
+  memoryActions?: MemoryLineActions | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -102,11 +108,7 @@ function moodOf(content: string, status: ChatMessageStatus, working: boolean): M
 
 const NO_SOURCES: readonly ReplySource[] = [];
 const NO_STEPS: readonly ActivityStep[] = [];
-
-/** Said politely, after what is being said: an announcement never cuts another one. */
-function announce(text: string): void {
-  AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-}
+const NO_MEMORY: readonly ChatMemoryEvent[] = [];
 
 /**
  * A name for a step that holds when the reply is read again: its tool call, or else its place and
@@ -153,7 +155,7 @@ function useStepAnnouncements(
       return;
     }
     if (live && startedKey !== null && label !== undefined && memory.started !== startedKey) {
-      announce(`Murphy ${label}`);
+      announcePolitely(`Murphy ${label}`);
     }
     // Once the reply stops, the first tool of a retry is said, whatever its place.
     memory.started = live ? startedKey : null;
@@ -161,7 +163,7 @@ function useStepAnnouncements(
       if (memory.failures.has(failure.key)) continue;
       memory.failures.add(failure.key);
       // A failure shown while the reply is not coming (read again) is only kept, not said.
-      if (live) announce(`Murphy ${failure.label}`);
+      if (live) announcePolitely(`Murphy ${failure.label}`);
     }
   }, [steps, live, startedKey, label, messageKey]);
 }
@@ -187,7 +189,8 @@ function actionSource(actionName: string): number | undefined {
  * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
  * shows the list and highlights its source. While a tool works, the name reads « Murphy cherche
  * « … » sur internet… · étape 2 » (mockup B of #103); once none runs and the text has come,
- * « N étapes » next to the pill shows or hides what Murphy did.
+ * « N étapes » next to the pill shows or hides what Murphy did. Last, the line « Murphy a retenu »
+ * says what he did to the memory card (`MemoryLines`).
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
@@ -207,6 +210,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   onToggleSteps = ignore,
   draw = 0,
   messageKey,
+  memory = NO_MEMORY,
+  memoryActions,
 }: AssistantMessageProps) {
   const live = isLive(status);
   // The step of the status line, and the step the mascot works for: the date and the time are
@@ -319,6 +324,11 @@ export const AssistantMessage = memo(function AssistantMessage({
         conversationsDisabled={conversationsDisabled}
       />
       {showSteps && stepsExpanded && <StepList steps={activity} />}
+      {memoryActions !== undefined && (
+        // Last under the reply, outside the cell. A recycled cell starts afresh: its panel closed,
+        // and nothing of the new message said.
+        <MemoryLines key={messageKey} events={memory} live={live} actions={memoryActions} />
+      )}
       {onRetry !== undefined && (
         // Outside the cell: a screen reader reaches it on its own.
         <Pressable

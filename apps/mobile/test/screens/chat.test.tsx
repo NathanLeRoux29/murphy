@@ -1228,3 +1228,107 @@ describe('bouton « tout en bas »', () => {
     expect(screen.queryByRole('button', { name: 'Défiler tout en bas' })).toBeNull();
   });
 });
+
+describe('ligne « Murphy a retenu »', () => {
+  const FACT_ID = '3f1c2b4a-5d6e-4f70-8a9b-000000000001';
+  const EVENT_ID = '6a7b8c9d-0e1f-4a2b-8c3d-000000000001';
+  const updated = {
+    id: EVENT_ID,
+    kind: 'updated' as const,
+    factId: FACT_ID,
+    text: 'Habite à Grenoble',
+    previous: 'Habite à Annecy',
+    undone: false,
+  };
+  const fact = {
+    id: FACT_ID,
+    text: 'Habite à Grenoble',
+    origin: 'said',
+    createdAt: '2026-12-03T10:00:00.000Z',
+    updatedAt: '2026-12-03T10:00:00.000Z',
+    conversationId: CONVERSATION_ID,
+    conversationTitle: 'Recettes',
+  };
+  const UPDATED_LINE = 'Murphy a mis à jour : Habite à Grenoble, avant : Habite à Annecy';
+
+  /** The conversation, its reply holding `memory`; the memory routes answer like the server. */
+  function memoryServer(memory: object[], undo: () => Response) {
+    return startServer((request) => {
+      if (request.method === 'GET' && request.path === MESSAGES_PATH)
+        return json({
+          messages: [
+            message('user', 'En fait j’habite à Grenoble.'),
+            { ...message('assistant', 'Je corrige.'), memory },
+          ],
+        });
+      if (request.method === 'GET' && request.path === '/memory') return json({ facts: [fact] });
+      if (request.method === 'POST' && request.path === `/memory/events/${EVENT_ID}/undo`)
+        return undo();
+      return undefined;
+    });
+  }
+
+  it('relue au chargement, elle s’annule depuis son panneau et en garde la trace', async () => {
+    const server = memoryServer([updated], () => json({ events: [{ ...updated, undone: true }] }));
+    await openChat();
+
+    await fireEvent.press(await screen.findByRole('button', { name: UPDATED_LINE }));
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Annuler : revenir à « Habite à Annecy »' }),
+    );
+
+    expect(
+      await screen.findByRole('button', { name: 'Mise à jour annulée : Habite à Annecy' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByTestId('memory-line-panel')).toBeNull();
+    expect(countRequests(server, 'POST', `/memory/events/${EVENT_ID}/undo`)).toBe(1);
+  });
+
+  it('une annulation refusée (409) : le message du serveur, la ligne ne change pas', async () => {
+    memoryServer([updated], () =>
+      envelope(409, 'conflict', 'Ce fait a changé depuis : l’annulation n’est plus possible.'),
+    );
+    await openChat();
+
+    await fireEvent.press(await screen.findByRole('button', { name: UPDATED_LINE }));
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Annuler : revenir à « Habite à Annecy »' }),
+    );
+
+    expect(
+      await screen.findByText('Ce fait a changé depuis : l’annulation n’est plus possible.'),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: UPDATED_LINE })).toBeOnTheScreen();
+  });
+
+  it('« Voir toute la mémoire » ouvre l’écran Mémoire', async () => {
+    memoryServer([updated], () => json({ events: [] }));
+    await openChat();
+
+    await fireEvent.press(await screen.findByRole('button', { name: UPDATED_LINE }));
+    await fireEvent.press(screen.getByRole('link', { name: 'Voir toute la mémoire' }));
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/memory');
+    });
+  });
+
+  it('arrive en direct pendant la réponse', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+
+    const stream = await send(server, 'Retiens que j’aime le thé.');
+    stream.push(start, {
+      type: 'memory',
+      event: { id: EVENT_ID, kind: 'saved', factId: FACT_ID, text: 'Aime le thé', undone: false },
+    });
+
+    expect(
+      await screen.findByRole('button', { name: 'Murphy a retenu : Aime le thé' }),
+    ).toBeOnTheScreen();
+    stream.push(delta('C’est noté.'), done);
+    stream.close();
+    expect(await screen.findByText('C’est noté.')).toBeOnTheScreen();
+  });
+});

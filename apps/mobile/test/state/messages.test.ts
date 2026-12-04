@@ -2864,3 +2864,200 @@ describe('bulles d’outils', () => {
     });
   });
 });
+
+describe('ligne mémoire', () => {
+  const FACT = '3f1c2b4a-5d6e-4f70-8a9b-000000000001';
+  const NEW_FACT = '3f1c2b4a-5d6e-4f70-8a9b-000000000002';
+  const remembered = {
+    id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000001',
+    kind: 'saved' as const,
+    factId: FACT,
+    text: 'Habite à Annecy',
+    undone: false,
+  };
+  const madeRoom = {
+    id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000002',
+    kind: 'forgotten' as const,
+    factId: FACT,
+    text: 'Lit surtout le soir',
+    undone: false,
+    reason: 'make_room' as const,
+    replacedBy: NEW_FACT,
+  };
+  const savedInstead = {
+    id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000003',
+    kind: 'saved' as const,
+    factId: NEW_FACT,
+    text: 'Joue au tennis le jeudi',
+    undone: false,
+  };
+
+  function lastMemory(harness: Harness) {
+    return harness.store.getState().messages[keyOfLast(harness.store)]?.memory;
+  }
+
+  async function push(stream: FakeStream, ...events: StreamEvent[]): Promise<void> {
+    stream.push(...events);
+    await tick();
+  }
+
+  /** A conversation whose last reply holds these events, as the server gives them back. */
+  async function openWithMemory(...memory: object[]): Promise<Harness> {
+    const reply = { ...message('assistant', 'C’est noté.'), memory };
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'J’habite à Annecy.'), reply] })
+        : undefined,
+    );
+    await openConversation(harness);
+    return harness;
+  }
+
+  it('relit les événements enregistrés avec une réponse', async () => {
+    const harness = await openWithMemory(remembered, { ...remembered, kind: 'merged' });
+
+    // Un genre inconnu est ignoré, les autres gardés.
+    expect(lastMemory(harness)).toEqual([remembered]);
+  });
+
+  it('une réponse sans événement n’en porte aucun', async () => {
+    const harness = setup();
+
+    await openConversation(harness);
+
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+      'memory',
+    );
+  });
+
+  it('reçoit chaque événement en direct, sans attendre la fin de la réponse', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, { type: 'memory', event: madeRoom });
+    expect(lastMemory(harness)).toEqual([madeRoom]);
+
+    await push(stream, { type: 'memory', event: savedInstead }, delta('Noté.'), done);
+    expect(lastMemory(harness)).toEqual([madeRoom, savedInstead]);
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Noté.', 'complete']);
+  });
+
+  it('un événement reçu deux fois n’est montré qu’une fois', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, { type: 'memory', event: remembered });
+    await push(stream, { type: 'memory', event: { ...remembered, text: 'Habite à Lyon' } });
+
+    expect(lastMemory(harness)).toEqual([{ ...remembered, text: 'Habite à Lyon' }]);
+  });
+
+  it('une reprise garde les événements de la réponse, comme le serveur, et y ajoute les siens', async () => {
+    const old = { ...message('assistant', 'Ancien texte', 'interrupted'), memory: [remembered] };
+    const harness = setupRetry(laterReads([message('user', 'J’habite à Annecy.'), old]));
+    await openConversation(harness);
+    const stream = await retryAndConnect(harness);
+
+    await push(stream, start, delta('Nouveau'), { type: 'memory', event: savedInstead });
+    harness.timers.advance(DELTA_FLUSH_MS);
+
+    expect(lastMemory(harness)).toEqual([remembered, savedInstead]);
+  });
+
+  it('montre les événements qu’une annulation a changés, partout où ils sont', async () => {
+    const harness = await openWithMemory(remembered, madeRoom, savedInstead);
+
+    harness.store.getState().applyMemoryEvents([
+      { ...madeRoom, undone: true },
+      { ...savedInstead, undone: true },
+    ]);
+
+    expect(lastMemory(harness)).toEqual([
+      remembered,
+      { ...madeRoom, undone: true },
+      { ...savedInstead, undone: true },
+    ]);
+  });
+
+  it('un fait corrigé : toutes ses lignes en gardent la trace, plus aucune n’est annulable', async () => {
+    // « retenu : A », puis « mis à jour : B » du même fait : corrigé en C, ni l'une ni l'autre ne
+    // doit proposer une annulation que le serveur refusera (le fait a changé).
+    const update = {
+      id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000009',
+      kind: 'updated' as const,
+      factId: FACT,
+      text: 'Habite à Grenoble',
+      previous: 'Habite à Annecy',
+      undone: false,
+    };
+    const harness = await openWithMemory(remembered, update, savedInstead);
+
+    harness.store.getState().markMemoryCorrected(FACT, { text: 'Habite à Lyon', origin: 'said' });
+
+    const trace = { kind: 'corrected', text: 'Habite à Lyon', origin: 'said' };
+    expect(lastMemory(harness)).toEqual([
+      { ...remembered, trace },
+      { ...update, trace },
+      savedInstead,
+    ]);
+  });
+
+  it('un fait supprimé : ses lignes en gardent la trace, celle de l’oubli fait pour lui disparaît', async () => {
+    const harness = await openWithMemory(remembered, madeRoom, savedInstead);
+
+    harness.store.getState().markMemoryDeleted(NEW_FACT, 'Joue au tennis le samedi');
+
+    // Comme le serveur, qui supprime aussi l'événement qui a oublié un fait pour lui faire de la place.
+    expect(lastMemory(harness)).toEqual([
+      remembered,
+      { ...savedInstead, trace: { kind: 'deleted', text: 'Joue au tennis le samedi' } },
+    ]);
+  });
+
+  it('une réponse dont toutes les lignes sont parties n’en porte plus', async () => {
+    const harness = await openWithMemory(madeRoom);
+
+    harness.store.getState().markMemoryDeleted(NEW_FACT, 'Joue au tennis le jeudi');
+
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+      'memory',
+    );
+  });
+
+  it('ne touche à aucun message quand rien ne correspond', async () => {
+    const harness = await openWithMemory(remembered);
+    const before = harness.store.getState().messages;
+
+    harness.store.getState().applyMemoryEvents([{ ...savedInstead, undone: true }]);
+    harness.store.getState().markMemoryCorrected(NEW_FACT, { text: 'X', origin: 'said' });
+    harness.store.getState().markMemoryDeleted(NEW_FACT, 'X');
+
+    expect(harness.store.getState().messages).toBe(before);
+  });
+
+  it('la relecture remplace les traces par ce que le serveur garde', async () => {
+    const reads = laterReads([
+      message('user', 'J’habite à Annecy.'),
+      { ...message('assistant', 'Noté.'), memory: [remembered] },
+    ]);
+    const harness = setup(reads.handler);
+    await openConversation(harness);
+    harness.store.getState().markMemoryDeleted(FACT, 'Habite à Annecy');
+    expect(lastMemory(harness)?.[0]?.trace).toEqual({ kind: 'deleted', text: 'Habite à Annecy' });
+
+    const reload = harness.store.getState().reload();
+    await waitFor(() => {
+      expect(reads.reads()).toBe(2);
+    });
+    reads.answer(
+      json({ messages: [message('user', 'J’habite à Annecy.'), message('assistant', 'Noté.')] }),
+    );
+    await reload;
+
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+      'memory',
+    );
+  });
+});

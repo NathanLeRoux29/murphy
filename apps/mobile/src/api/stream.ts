@@ -1,6 +1,7 @@
 import {
   decodeStreamEvent,
   splitSseBlocks,
+  type MemoryEvent,
   type ReplySource,
   type StreamErrorCode,
   type StreamEvent,
@@ -51,6 +52,11 @@ export interface StreamHandlers {
    * Optional until the chat screen shows them (#141): without it, the event is dropped.
    */
   onSources?(sources: ReplySource[]): void;
+  /**
+   * What Murphy just did to the memory card, one event per change: the line « Murphy a retenu »
+   * under the reply. Optional: without it, the event is dropped.
+   */
+  onMemory?(event: MemoryEvent): void;
   onFailure(failure: ApiFailure): void;
   onEnd(reason: StreamEndReason): void;
 }
@@ -263,7 +269,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
         handlers.onSources?.(event.sources);
         break;
       case 'memory':
-        // Not shown yet: the line under the reply comes with its own handler.
+        handlers.onMemory?.(event.event);
         break;
     }
   }

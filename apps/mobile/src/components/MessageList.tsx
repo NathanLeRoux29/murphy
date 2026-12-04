@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 
 import { useCitedConversationStore } from '../state/citedConversations';
+import { memoryLineActions } from '../state/memoryLine';
 import { retryableReply, useChatMessage, useMessageStore } from '../state/messages';
 import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AssistantMessage } from './AssistantMessage';
@@ -176,6 +177,8 @@ const MessageRow = memo(function MessageRow({
         onToggleSteps={toggleSteps}
         draw={draw}
         messageKey={messageKey}
+        memory={message.memory}
+        memoryActions={memoryLineActions}
       />
     );
   return (

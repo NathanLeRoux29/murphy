@@ -1,5 +1,5 @@
 import { ApiError, type ApiFailure } from '../../src/api/errors';
-import { createMemoryClient, type MemoryClient } from '../../src/api/memory';
+import { attemptMemoryChange, createMemoryClient, type MemoryClient } from '../../src/api/memory';
 import { manualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -237,5 +237,58 @@ describe('client de la mémoire', () => {
       code: 'conflict',
       message,
     });
+  });
+});
+
+describe('changement envoyé au serveur', () => {
+  const notFound = new ApiError({
+    kind: 'server',
+    status: 404,
+    code: 'not_found',
+    message: 'Fait introuvable.',
+  });
+
+  it('réussi : rien à dire', async () => {
+    await expect(attemptMemoryChange(() => Promise.resolve())).resolves.toEqual({ ok: true });
+  });
+
+  it('refusé : le message du serveur', async () => {
+    const conflict = new ApiError({
+      kind: 'server',
+      status: 409,
+      code: 'conflict',
+      message: 'Ce fait a changé depuis : l’annulation n’est plus possible.',
+    });
+
+    await expect(attemptMemoryChange(() => Promise.reject(conflict))).resolves.toEqual({
+      ok: false,
+      message: 'Ce fait a changé depuis : l’annulation n’est plus possible.',
+    });
+  });
+
+  it('une autre erreur compte comme un serveur injoignable', async () => {
+    await expect(
+      attemptMemoryChange(() => Promise.reject(new TypeError('Network request failed'))),
+    ).resolves.toEqual({
+      ok: false,
+      message: 'Murphy fait dodo : impossible de joindre le serveur.',
+    });
+  });
+
+  it('un 404 garde le message du serveur, et prévient', async () => {
+    const onNotFound = jest.fn();
+
+    await expect(
+      attemptMemoryChange(() => Promise.reject(notFound), { onNotFound }),
+    ).resolves.toEqual({ ok: false, message: 'Fait introuvable.' });
+    expect(onNotFound).toHaveBeenCalledTimes(1);
+  });
+
+  it('un 404 peut être dit autrement', async () => {
+    await expect(
+      attemptMemoryChange(() => Promise.reject(notFound), {
+        notFoundMessage: 'Ce fait n’est plus dans ta mémoire.',
+      }),
+    ).resolves.toEqual({ ok: false, message: 'Ce fait n’est plus dans ta mémoire.' });
   });
 });
