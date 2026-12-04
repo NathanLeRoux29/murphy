@@ -3,6 +3,7 @@ import {
   MAX_TOOL_CALLS_PER_REPLY,
   renumberCitations,
   type Action,
+  type ActionState,
   type ActivityEntry,
   type MemoryEvent,
   type MemoryOrigin,
@@ -49,6 +50,9 @@ type MemoryTrace =
 
 /** What Murphy did to the memory card during a reply, and what the owner did since, if anything. */
 export type ChatMemoryEvent = MemoryEvent & { trace?: MemoryTrace };
+
+/** A decision the owner sends from the card of an action. */
+export type ActionDecision = 'confirm' | 'cancel';
 
 export interface ChatMessage {
   /** Stable list key: the server id for loaded messages, a local key for the ones sent here. */
@@ -157,6 +161,18 @@ interface MessagesState {
    * supprimé : `text` »); the line of a fact forgotten to make room for it goes, as on the server.
    */
   markMemoryDeleted(factId: string, text: string): void;
+  /**
+   * The decisions sent from a card and not answered yet, by action id: the card shows them under
+   * way, whatever cell draws it and however the reply was read since.
+   */
+  sendingActions: Readonly<Record<string, ActionDecision>>;
+  /**
+   * Marks a decision under way for this action. `false`, marking nothing, when one already is: a
+   * second press sends nothing, even in the same frame.
+   */
+  startSending(actionId: string, decision: ActionDecision): boolean;
+  /** The decision was answered (or failed): the card shows the action as it stands. */
+  endSending(actionId: string): void;
   /** Shows an action as the server gave it back (a decision, an edit), wherever it is. */
   applyAction(action: Action): void;
   /**
@@ -165,6 +181,13 @@ interface MessagesState {
    * failed read changes nothing: the card already says why the decision failed.
    */
   refreshActions(): Promise<void>;
+  /** The app went to the background: running actions are no longer read again. */
+  pauseActionWatch(): void;
+  /**
+   * The app came back to the foreground: running actions are read again at intervals, the cap
+   * counted afresh.
+   */
+  resumeActionWatch(): void;
 }
 
 export type MessageStore = UseBoundStore<StoreApi<MessagesState>>;
@@ -198,6 +221,19 @@ export const DELTA_FLUSH_MS = 50;
  * text) at most this often: the text then grows a few times per second instead of twenty.
  */
 export const SOURCES_FLUSH_MS = 250;
+
+/**
+ * While an action of the open conversation runs and no reply streams (whose events would bring its
+ * end), its state is read again this often, in ms, until it ends: a decision taken here, answered
+ * while the app was away, or one read running.
+ */
+export const ACTION_POLL_MS = 2_500;
+
+/**
+ * The most reads in a row for actions that keep running: about a minute. They start again when
+ * the app comes back to the foreground, or when the conversation opens again.
+ */
+export const MAX_ACTION_POLLS = 24;
 
 /** Like the server, a reply counts as written from its first visible character on. */
 const VISIBLE = /\S/;
@@ -252,10 +288,51 @@ function withActions(message: ChatMessage, actions: readonly Action[]): ChatMess
   return next;
 }
 
+/**
+ * How far an action went: it never goes back. Waiting, then running or not confirmed (a retry goes
+ * from one to the other), then done or cancelled, which never change again.
+ */
+const ACTION_PROGRESS: Readonly<Record<ActionState, number>> = {
+  pending: 0,
+  running: 1,
+  failed: 1,
+  done: 2,
+  cancelled: 2,
+};
+const DECIDED = ACTION_PROGRESS.done;
+
+/**
+ * The action to show once `next` comes, when `known` is shown: `next`, unless it would take the
+ * card back (an answer, an event or a read that comes late), then `known`.
+ */
+function laterAction(known: Action | undefined, next: Action): Action {
+  if (known === undefined) return next;
+  const before = ACTION_PROGRESS[known.state];
+  const after = ACTION_PROGRESS[next.state];
+  return after > before || (after === before && before !== DECIDED) ? next : known;
+}
+
 /** The action, added at the end, or in place of the one of the same id already there. */
 function addAction(actions: readonly Action[], action: Action): readonly Action[] {
   const index = actions.findIndex((known) => known.id === action.id);
-  return index === -1 ? [...actions, action] : actions.with(index, action);
+  return index === -1
+    ? [...actions, action]
+    : actions.with(index, laterAction(actions[index], action));
+}
+
+/** The actions a read gives, none of them behind what `known` shows. */
+function laterActions(
+  known: ReadonlyMap<string, Action>,
+  actions: readonly Action[],
+): readonly Action[] {
+  return actions.map((action) => laterAction(known.get(action.id), action));
+}
+
+/** Every action shown, by id. */
+function shownActions(messages: Readonly<Record<string, ChatMessage>>): Map<string, Action> {
+  return new Map(
+    Object.values(messages).flatMap((item) => (item.actions ?? []).map((a) => [a.id, a])),
+  );
 }
 
 /** The event, added at the end, or in place of the one of the same id already there. */
@@ -363,8 +440,41 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * the next `done`, or at the next end of a stream.
    */
   let staleRead = false;
+  /** The next read of the running actions, `null` when none is planned. */
+  let pollTimer: unknown = null;
+  /** The reads in a row for actions that keep running (`MAX_ACTION_POLLS`). */
+  let polls = 0;
+  /** The app is in the background: nothing is read. */
+  let watchPaused = false;
 
   return create<MessagesState>()((set, get) => {
+    function stopPolling(): void {
+      deps.timers.clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+
+    /**
+     * Plans the next read of the actions when one of the open conversation runs and no reply
+     * streams, unless one is planned, the app is in the background, or the cap is reached.
+     */
+    function watchRunning(): void {
+      const { conversationId, replying, messages } = get();
+      if (pollTimer !== null || watchPaused || replying || conversationId === null) return;
+      const running = Object.values(messages).some(
+        (item) => item.actions?.some((action) => action.state === 'running') === true,
+      );
+      if (!running) {
+        polls = 0;
+        return;
+      }
+      if (polls >= MAX_ACTION_POLLS) return;
+      pollTimer = deps.timers.setTimeout(() => {
+        pollTimer = null;
+        polls += 1;
+        void get().refreshActions();
+      }, ACTION_POLL_MS);
+    }
+
     function patch(key: string, change: Partial<ChatMessage>): void {
       const current = get().messages[key];
       if (current === undefined) return;
@@ -397,6 +507,25 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const same =
           events.length === known.length && events.every((event, index) => event === known[index]);
         return same ? [] : [[item.key, withMemory(item, events)]];
+      });
+      if (changed.length > 0) set({ messages: { ...messages, ...Object.fromEntries(changed) } });
+    }
+
+    /**
+     * The actions of a read on the messages shown, and only them, none of them taken back: an
+     * action the server no longer has goes.
+     */
+    function showActions(read: readonly ServerMessage[]): void {
+      const { messages } = get();
+      const known = shownActions(messages);
+      const byId = new Map(
+        read.map((message) => [message.id, laterActions(known, message.actions ?? [])]),
+      );
+      const changed = Object.values(messages).flatMap((item): [string, ChatMessage][] => {
+        const actions = item.id === null ? undefined : byId.get(item.id);
+        if (actions === undefined) return [];
+        if (actions.length === 0 && item.actions === undefined) return [];
+        return [[item.key, withActions(item, actions)]];
       });
       if (changed.length > 0) set({ messages: { ...messages, ...Object.fromEntries(changed) } });
     }
@@ -444,10 +573,18 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const item = local[key];
         return item?.status === 'unsent' ? [item] : [];
       });
+      const known = shownActions(local);
       set({
         keys: [...messages.map((message) => message.id), ...unsent.map((item) => item.key)],
         messages: Object.fromEntries([
-          ...messages.map((message): [string, ChatMessage] => [message.id, fromServer(message)]),
+          ...messages.map((message): [string, ChatMessage] => {
+            const item = fromServer(message);
+            const actions = item.actions;
+            return [
+              message.id,
+              actions === undefined ? item : withActions(item, laterActions(known, actions)),
+            ];
+          }),
           ...unsent.map((item): [string, ChatMessage] => [item.key, item]),
         ]),
         loaded: true,
@@ -456,6 +593,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         errorKind: null,
         ...extra,
       });
+      watchRunning();
     }
 
     /**
@@ -613,6 +751,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         if (active !== control) return;
         active = null;
         set({ replying: false });
+        // The stream no longer brings the decisions: an action still running is read again.
+        watchRunning();
       }
 
       // `open` stops the reply in progress, and a stopped stream reports nothing but `onEnd`;
@@ -743,6 +883,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       generation += 1;
       checking.clear();
       staleRead = false;
+      // The actions of the conversation left are no longer read; those of the next one afresh.
+      stopPolling();
+      polls = 0;
       const previous = active;
       active = null;
       set({
@@ -809,6 +952,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       error: null,
       errorCode: null,
       errorKind: null,
+      sendingActions: {},
 
       open(conversationId) {
         const state = get();
@@ -923,6 +1067,23 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         });
       },
 
+      startSending(actionId, decision) {
+        const { sendingActions } = get();
+        if (sendingActions[actionId] !== undefined) return false;
+        set({ sendingActions: { ...sendingActions, [actionId]: decision } });
+        return true;
+      },
+
+      endSending(actionId) {
+        const { sendingActions } = get();
+        if (sendingActions[actionId] === undefined) return;
+        set({
+          sendingActions: Object.fromEntries(
+            Object.entries(sendingActions).filter(([id]) => id !== actionId),
+          ),
+        });
+      },
+
       applyAction(action) {
         const { messages } = get();
         const item = Object.values(messages).find(
@@ -945,18 +1106,24 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         try {
           read = await deps.api.listMessages(id);
         } catch {
+          // Read again at the next interval, if an action still runs.
+          if (readGeneration === generation) watchRunning();
           return;
         }
         if (readGeneration !== generation) return;
-        const byId = new Map(read.map((message) => [message.id, message.actions ?? []]));
-        const { messages } = get();
-        const changed = Object.values(messages).flatMap((item): [string, ChatMessage][] => {
-          const actions = item.id === null ? undefined : byId.get(item.id);
-          if (actions === undefined) return [];
-          if (actions.length === 0 && item.actions === undefined) return [];
-          return [[item.key, withActions(item, actions)]];
-        });
-        if (changed.length > 0) set({ messages: { ...messages, ...Object.fromEntries(changed) } });
+        showActions(read);
+        watchRunning();
+      },
+
+      pauseActionWatch() {
+        watchPaused = true;
+        stopPolling();
+      },
+
+      resumeActionWatch() {
+        watchPaused = false;
+        polls = 0;
+        watchRunning();
       },
     };
   });

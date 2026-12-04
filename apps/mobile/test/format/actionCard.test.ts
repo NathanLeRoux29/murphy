@@ -14,12 +14,13 @@ describe('contenu de la carte d’une issue', () => {
 
     expect(content).toMatchObject({
       heading: 'Nouvelle issue sur le dépôt',
-      regionLabel: `Proposition d’issue : bug, ${TITLE}`,
+      headerLabel: `Nouvelle issue sur le dépôt : bug, ${TITLE}`,
       notice: 'Le dépôt est public : tout le monde pourra lire cette issue.',
       confirmLabel: 'Créer l’issue',
       runningText: 'Création sur GitHub…',
       failedText: 'GitHub n’a pas confirmé la création. Ta proposition est gardée.',
       linkLabel: 'Voir sur GitHub ↗',
+      linkSpokenLabel: 'Voir sur GitHub',
       cancelledText: 'Tu as annulé cette issue.',
       editable: true,
     });
@@ -39,23 +40,23 @@ describe('contenu de la carte d’une issue', () => {
       { text: 'à discuter', tone: 'talk' },
       { text: 'serveur', tone: 'scope' },
     ]);
-    expect(actionContent(idea).regionLabel).toBe(`Proposition d’issue : idée, ${TITLE}`);
+    expect(actionContent(idea).headerLabel).toBe(`Nouvelle issue sur le dépôt : idée, ${TITLE}`);
   });
 
   it('sans partie ni genre lisibles : « à discuter » seulement', () => {
     const odd = issueAction({ args: { kind: 'question', title: 'x', body: 'y', scope: null } });
 
     expect(actionContent(odd).labels).toEqual([{ text: 'à discuter', tone: 'talk' }]);
-    expect(actionContent(odd).regionLabel).toBe(`Proposition d’issue : ${TITLE}`);
+    expect(actionContent(odd).headerLabel).toBe(`Nouvelle issue sur le dépôt : ${TITLE}`);
   });
 
-  it('la ligne d’une issue créée reprend le libellé du résultat', () => {
+  it('la ligne d’une issue créée reprend le libellé du résultat, sans « # » à voix haute', () => {
     expect(actionContent(createdIssue()).line).toEqual({
       mark: '✓',
       lead: 'Issue #182 créée',
-      label: `Issue #182 créée : ${TITLE}. Ouvrir le détail`,
+      label: `Issue 182 créée : ${TITLE}. Ouvrir le détail`,
     });
-    expect(actionContent(createdIssue()).announcement).toBe('Issue #182 créée');
+    expect(actionContent(createdIssue()).announcement).toBe('Issue 182 créée');
   });
 
   it('une issue créée sans résultat, une issue annulée, une issue en échec', () => {
@@ -87,13 +88,14 @@ describe('contenu générique', () => {
   it('un outil inconnu : titre et détail du serveur, sans étiquette ni modification', () => {
     expect(actionContent(other)).toMatchObject({
       heading: 'Action proposée par Murphy',
-      regionLabel: 'Proposition : Dentiste mardi',
+      headerLabel: 'Action proposée par Murphy : Dentiste mardi',
       labels: [],
       notice: null,
       confirmLabel: 'Confirmer',
       runningText: 'En cours…',
       failedText: 'Le résultat n’est pas confirmé. Ta proposition est gardée.',
       linkLabel: 'Ouvrir ↗',
+      linkSpokenLabel: 'Ouvrir',
       cancelledText: 'Tu as annulé cette action.',
       editable: false,
     });
@@ -115,12 +117,14 @@ describe('contenu générique', () => {
 });
 
 describe('formulaire « Modifier »', () => {
+  const BASE = {
+    kind: 'bug' as const,
+    title: TITLE,
+    body: 'La liste des sources reste hors de l’écran. Attendu : elle descend toute seule.',
+  };
+
   it('reprend le genre, le titre et le texte des arguments', () => {
-    expect(issueForm(issueAction())).toEqual({
-      kind: 'bug',
-      title: TITLE,
-      body: 'La liste des sources reste hors de l’écran. Attendu : elle descend toute seule.',
-    });
+    expect(issueForm(issueAction())).toEqual(BASE);
   });
 
   it('aucun formulaire pour d’autres arguments, ni pour un autre outil', () => {
@@ -132,7 +136,7 @@ describe('formulaire « Modifier »', () => {
   it('envoie les nouveaux arguments, nettoyés, et garde les autres (la partie)', () => {
     const form = { kind: 'feature' as const, title: '  feat: rappel  ', body: ' Le matin. ' };
 
-    expect(issueEdit(issueAction(), form)).toEqual({
+    expect(issueEdit(issueAction().args, BASE, form)).toEqual({
       args: {
         kind: 'feature',
         title: 'feat: rappel',
@@ -145,16 +149,16 @@ describe('formulaire « Modifier »', () => {
   });
 
   it('un titre vide ou trop long, un texte vide : rien à enregistrer', () => {
-    const base = issueForm(issueAction());
-    if (base === null) throw new Error('formulaire absent');
+    const base = BASE;
+    const args = issueAction().args;
     const long = 'é'.repeat(MAX_ISSUE_TITLE_LENGTH + 1);
 
     expect(MAX_ISSUE_TITLE_LENGTH).toBe(100);
-    expect(issueEdit(issueAction(), { ...base, title: ' ' }).valid).toBe(false);
-    expect(issueEdit(issueAction(), { ...base, title: long }).valid).toBe(false);
-    expect(issueEdit(issueAction(), { ...base, title: 'é'.repeat(100) }).valid).toBe(true);
-    expect(issueEdit(issueAction(), { ...base, body: '\n' }).valid).toBe(false);
-    expect(issueEdit(issueAction(), base).changed).toBe(false);
-    expect(issueEdit(issueAction(), { ...base, title: `${base.title} ` }).changed).toBe(false);
+    expect(issueEdit(args, base, { ...base, title: ' ' }).valid).toBe(false);
+    expect(issueEdit(args, base, { ...base, title: long }).valid).toBe(false);
+    expect(issueEdit(args, base, { ...base, title: 'é'.repeat(100) }).valid).toBe(true);
+    expect(issueEdit(args, base, { ...base, body: '\n' }).valid).toBe(false);
+    expect(issueEdit(args, base, base).changed).toBe(false);
+    expect(issueEdit(args, base, { ...base, title: `${base.title} ` }).changed).toBe(false);
   });
 });

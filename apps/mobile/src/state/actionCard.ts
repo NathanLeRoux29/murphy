@@ -3,7 +3,7 @@ import type { Action, ActionArgs } from '@murphy/shared';
 import { actionApi } from '../api';
 import type { ActionClient } from '../api/actions';
 import { failureMessage, failureOf } from '../api/errors';
-import { useMessageStore, type MessageStore } from './messages';
+import { useMessageStore, type ActionDecision, type MessageStore } from './messages';
 
 /** How a decision or an edit sent from the card ended: the card shows the failure's message. */
 export type ActionOutcome = { ok: true } | { ok: false; message: string };
@@ -23,7 +23,7 @@ export interface ActionCardHandlers {
 /** What the handlers change in the message store. */
 export type ActionCardStore = Pick<
   ReturnType<MessageStore['getState']>,
-  'applyAction' | 'refreshActions'
+  'applyAction' | 'refreshActions' | 'startSending' | 'endSending'
 >;
 
 export function createActionCardHandlers(
@@ -32,8 +32,11 @@ export function createActionCardHandlers(
 ): ActionCardHandlers {
   /**
    * Sends a change, then shows the action the server gave back. A refusal keeps the server's own
-   * message, which is clear; after a 409 (decided elsewhere, already running…) or a 404, the card
-   * reads where the action stands. Anything but an `ApiError` is `offline`, without any detail.
+   * message, which is clear. After any failure but a 400 (which changed nothing: a secret,
+   * arguments refused), the card reads where the action stands: a 409 (decided elsewhere, already
+   * running…), a 404, and a failure whose end is unknown (unreachable, too slow, unreadable), the
+   * decision having perhaps gone through. Anything but an `ApiError` is `offline`, without any
+   * detail.
    */
   async function attempt(change: () => Promise<Action>): Promise<ActionOutcome> {
     try {
@@ -41,16 +44,28 @@ export function createActionCardHandlers(
       return { ok: true };
     } catch (error) {
       const failure = failureOf(error);
-      if (failure.kind === 'server' && (failure.status === 409 || failure.status === 404)) {
-        await store().refreshActions();
-      }
+      if (failure.kind !== 'server' || failure.status !== 400) await store().refreshActions();
       return { ok: false, message: failureMessage(failure) };
     }
   }
 
+  /**
+   * One decision at a time per action, marked in the store before the request: the card shows it
+   * under way wherever it is drawn (a recycled cell, a reply read again), and a second press, even
+   * in the same frame, sends nothing. The mark goes once the card shows where the action stands.
+   */
+  async function decide(id: string, decision: ActionDecision): Promise<ActionOutcome> {
+    if (!store().startSending(id, decision)) return { ok: true };
+    try {
+      return await attempt(() => client.decideAction(id, decision));
+    } finally {
+      store().endSending(id);
+    }
+  }
+
   return {
-    confirm: (id) => attempt(() => client.decideAction(id, 'confirm')),
-    cancel: (id) => attempt(() => client.decideAction(id, 'cancel')),
+    confirm: (id) => decide(id, 'confirm'),
+    cancel: (id) => decide(id, 'cancel'),
     edit: (id, args) => attempt(() => client.editAction(id, args)),
   };
 }

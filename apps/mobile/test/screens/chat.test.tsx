@@ -13,7 +13,7 @@ import {
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { useMessageStore } from '../../src/state/messages';
+import { ACTION_POLL_MS, useMessageStore } from '../../src/state/messages';
 import { colors, fontFamily, spacing } from '../../src/theme';
 import {
   ACTION_ID,
@@ -1339,12 +1339,12 @@ describe('ligne « Murphy a retenu »', () => {
 describe('carte de proposition d’issue', () => {
   const DECISION_PATH = `/actions/${ACTION_ID}/decision`;
   const CREATED_LINE =
-    'Issue #182 créée : fix(mobile): la liste des sources ne défile pas. Ouvrir le détail';
+    'Issue 182 créée : fix(mobile): la liste des sources ne défile pas. Ouvrir le détail';
   const asked = message('user', 'Il y a un bug avec les sources.');
   const proposed = message('assistant', 'Je te propose cette issue.');
 
   /** The conversation, its reply holding `action()`; the decision route answers `decide()`. */
-  function actionServer(action: () => object, decide: () => Response) {
+  function actionServer(action: () => object, decide: () => Response | Promise<Response>) {
     return startServer((request) => {
       if (request.method === 'GET' && request.path === MESSAGES_PATH)
         return json({ messages: [asked, { ...proposed, actions: [action()] }] });
@@ -1367,6 +1367,30 @@ describe('carte de proposition d’issue', () => {
     expect(decisions.map((r) => r.body)).toEqual([{ decision: 'confirm' }]);
   });
 
+  it('pendant l’envoi, la carte montre la création et ne renvoie rien', async () => {
+    let answer!: (response: Response) => void;
+    const server = actionServer(
+      issueAction,
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await openChat();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Créer l’issue' }));
+
+    expect(screen.getByTestId('action-card-status')).toHaveTextContent('Création sur GitHub…');
+    expect(screen.getByRole('button', { name: 'Créer l’issue' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Créer l’issue' }));
+    expect(countRequests(server, 'POST', DECISION_PATH)).toBe(1);
+    await act(async () => {
+      answer(json(createdIssue()));
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole('button', { name: CREATED_LINE })).toBeOnTheScreen();
+  });
+
   it('un refus 409 : le message du serveur, puis l’état de l’action relu', async () => {
     let saved = issueAction();
     const server = actionServer(
@@ -1383,6 +1407,44 @@ describe('carte de proposition d’issue', () => {
 
     expect(await screen.findByRole('button', { name: CREATED_LINE })).toBeOnTheScreen();
     expect(countRequests(server, 'GET', MESSAGES_PATH)).toBe(2);
+  });
+
+  it('en cours : relue jusqu’à sa fin, sauf en arrière-plan, et relue au retour', async () => {
+    let saved = issueAction({ state: 'running' });
+    const server = actionServer(
+      () => saved,
+      () => json(saved),
+    );
+    await openChat();
+    expect(await screen.findByText('Création sur GitHub…')).toBeOnTheScreen();
+    const reads = () => countRequests(server, 'GET', MESSAGES_PATH);
+    const wait = async (ms: number) => {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+        await Promise.resolve();
+      });
+    };
+
+    await wait(ACTION_POLL_MS);
+    await waitFor(() => {
+      expect(reads()).toBe(2);
+    });
+
+    await act(async () => {
+      for (const listener of appStateListeners) listener('background');
+      await Promise.resolve();
+    });
+    await wait(ACTION_POLL_MS * 3);
+    expect(reads()).toBe(2);
+
+    saved = createdIssue();
+    await act(async () => {
+      for (const listener of appStateListeners) listener('active');
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByRole('button', { name: CREATED_LINE })).toBeOnTheScreen();
+    expect(reads()).toBe(3);
   });
 
   it('arrive en direct pendant la réponse', async () => {

@@ -4,7 +4,7 @@ import {
   type FlashListRef,
   type ListRenderItem,
 } from '@shopify/flash-list';
-import { isWebSource, type ConversationSource } from '@murphy/shared';
+import { isWebSource, type Action, type ConversationSource } from '@murphy/shared';
 import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Animated,
@@ -15,11 +15,17 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { useShallow } from 'zustand/react/shallow';
 
 import { actionCardHandlers } from '../state/actionCard';
 import { useCitedConversationStore } from '../state/citedConversations';
 import { memoryLineActions } from '../state/memoryLine';
-import { retryableReply, useChatMessage, useMessageStore } from '../state/messages';
+import {
+  retryableReply,
+  useChatMessage,
+  useMessageStore,
+  type ActionDecision,
+} from '../state/messages';
 import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AssistantMessage } from './AssistantMessage';
 import { MessageBubble } from './MessageBubble';
@@ -54,6 +60,19 @@ interface MessageRowProps {
    * once the cell is measured again if `opening` them changes its height.
    */
   onRevealSources: (messageKey: string, opening: boolean) => void;
+}
+
+/** Of the decisions being sent, those for `actions`. */
+function sendingFor(
+  sending: Readonly<Record<string, ActionDecision>>,
+  actions: readonly Action[] | undefined,
+): Record<string, ActionDecision> {
+  const mine: Record<string, ActionDecision> = {};
+  for (const { id } of actions ?? []) {
+    const decision = sending[id];
+    if (decision !== undefined) mine[id] = decision;
+  }
+  return mine;
 }
 
 function retry(): void {
@@ -115,6 +134,10 @@ const MessageRow = memo(function MessageRow({
   const conversationsDisabled = useMessageStore((state) => citesConversation && state.replying);
   // Only the last reply can be generated again. During a reply, `retry` itself refuses.
   const retryable = useMessageStore((state) => retryableReply(state) === messageKey);
+  // The decisions being sent for its actions only: the other cells do not render again.
+  const sendingActions = useMessageStore(
+    useShallow((state) => sendingFor(state.sendingActions, message?.actions)),
+  );
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
@@ -197,6 +220,7 @@ const MessageRow = memo(function MessageRow({
         memoryActions={memoryLineActions}
         actions={message.actions}
         actionHandlers={actionCardHandlers}
+        sendingActions={sendingActions}
       />
     );
   return (

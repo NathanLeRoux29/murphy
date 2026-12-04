@@ -14,7 +14,7 @@ import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { ACCESSORIES } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
-import { conversationSource, issueAction, source } from '../fakeServer';
+import { ACTION_ID, conversationSource, issueAction, source } from '../fakeServer';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
 const mockCitedSourcesRender = jest.fn();
@@ -1625,6 +1625,28 @@ describe('carte d’action', () => {
 
     expect(screen.getByTestId('action-line')).toBeOnTheScreen();
     expect(polite).not.toHaveBeenCalled();
+  });
+
+  it('montre la décision en cours d’envoi tenue par le store, même quand la clé change', async () => {
+    const reply = (messageKey: string) => (
+      <AssistantMessage
+        messageKey={messageKey}
+        content="Je te propose cette issue."
+        status="complete"
+        actions={[issueAction()]}
+        actionHandlers={handlers}
+        sendingActions={{ [ACTION_ID]: 'confirm' }}
+        onCopy={jest.fn()}
+      />
+    );
+    await render(reply('local-reply-1'));
+    expect(screen.getByTestId('action-card-status')).toHaveTextContent('Création sur GitHub…');
+
+    // La réponse reçoit l’identifiant du serveur : la carte est montée de nouveau.
+    await screen.rerender(reply('9f8e7d6c-5b4a-4392-8170-000000000001'));
+
+    expect(screen.getByTestId('action-card-status')).toHaveTextContent('Création sur GitHub…');
+    expect(screen.getByRole('button', { name: 'Créer l’issue' })).toBeDisabled();
   });
 
   it('ne montre aucune carte sans action, ni sans ce qu’elle fait', async () => {

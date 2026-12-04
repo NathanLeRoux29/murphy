@@ -5,6 +5,7 @@ import {
   AccessibilityInfo,
   Linking,
   StyleSheet,
+  TextInput,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
@@ -12,19 +13,11 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ActionCards } from '../../src/components/ActionCards';
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
+import type { ActionDecision } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
 import { ACTION_ID, createdIssue, issueAction } from '../fakeServer';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
-
-/** A promise the test settles by hand. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 function fakeHandlers(outcome: ActionOutcome = { ok: true }) {
   return {
@@ -52,15 +45,22 @@ function Phone({ children }: { children: ReactNode }) {
 
 type Handlers = ReturnType<typeof fakeHandlers>;
 
-async function renderCards(actions: readonly Action[], handlers: Handlers = fakeHandlers()) {
-  const view = await render(<ActionCards actions={actions} handlers={handlers} />, {
-    wrapper: Phone,
-  });
+type Sending = Readonly<Record<string, ActionDecision>>;
+
+async function renderCards(
+  actions: readonly Action[],
+  handlers: Handlers = fakeHandlers(),
+  sending: Sending = {},
+) {
+  const view = await render(
+    <ActionCards actions={actions} handlers={handlers} sending={sending} />,
+    { wrapper: Phone },
+  );
   return {
     handlers,
-    /** Shows the actions as the store would after a change. */
-    update: (next: readonly Action[]) =>
-      view.rerender(<ActionCards actions={next} handlers={handlers} />),
+    /** Shows the actions, and what is being sent, as the store would after a change. */
+    update: (next: readonly Action[], nextSending: Sending = {}) =>
+      view.rerender(<ActionCards actions={next} handlers={handlers} sending={nextSending} />),
   };
 }
 
@@ -94,14 +94,19 @@ describe('carte d’une issue proposée', () => {
     expect(screen.queryByTestId('action-card')).toBeNull();
   });
 
-  it('est une région nommée : en-tête, titre, étiquettes écrites, texte, rappel du dépôt public', async () => {
+  it('est nommée par son en-tête : genre et titre, étiquettes écrites, texte, rappel du dépôt public', async () => {
     await renderCards([issueAction()]);
 
     const card = screen.getByTestId('action-card');
-    expect(card.props['role']).toBe('region');
-    expect(card.props['accessibilityLabel']).toBe(`Proposition d’issue : bug, ${TITLE}`);
-    expect(within(card).getByText('Nouvelle issue sur le dépôt')).toBeOnTheScreen();
-    expect(within(card).getByText(TITLE)).toBeOnTheScreen();
+    // Android ignore le nom d’une région : c’est l’en-tête qui nomme la carte.
+    expect(card.props['role']).toBeUndefined();
+    const header = screen.getByRole('header', {
+      name: `Nouvelle issue sur le dépôt : bug, ${TITLE}`,
+    });
+    expect(within(header).getByText('Nouvelle issue sur le dépôt')).toBeOnTheScreen();
+    // Le titre est dit par l’en-tête, pas une seconde fois.
+    expect(within(card).queryByText(TITLE)).toBeNull();
+    expect(within(card).getByText(TITLE, { includeHiddenElements: true })).toBeOnTheScreen();
     const labels = screen.getByTestId('action-card-labels');
     expect(labels.props['accessibilityLabel']).toBe('Étiquettes : bug, à discuter, mobile');
     for (const text of ['bug', 'à discuter', 'mobile']) {
@@ -141,25 +146,36 @@ describe('carte d’une issue proposée', () => {
 });
 
 describe('créer l’issue', () => {
-  it('envoie la confirmation une seule fois, boutons désactivés pendant l’envoi', async () => {
-    const answer = deferred<ActionOutcome>();
+  it('envoie la confirmation de l’action', async () => {
     const handlers = fakeHandlers();
-    handlers.confirm.mockReturnValue(answer.promise);
     await renderCards([issueAction()], handlers);
 
     await fireEvent.press(button('Créer l’issue'));
-    await fireEvent.press(button('Créer l’issue'));
 
-    expect(handlers.confirm).toHaveBeenCalledTimes(1);
     expect(handlers.confirm).toHaveBeenCalledWith(ACTION_ID);
-    expect(screen.getByTestId('action-card-status')).toHaveTextContent('Création sur GitHub…');
+  });
+
+  it('pendant l’envoi, tenu par le store : « Création sur GitHub… », boutons désactivés', async () => {
+    const handlers = fakeHandlers();
+    const { update } = await renderCards([issueAction()], handlers, { [ACTION_ID]: 'confirm' });
+
+    const status = screen.getByTestId('action-card-status');
+    expect(status).toHaveTextContent('Création sur GitHub…');
+    // Une seule source d’annonce : la ligne d’état n’est pas une région vivante.
+    expect(status.props['accessibilityLiveRegion']).toBeUndefined();
     for (const name of ['Créer l’issue', 'Modifier', 'Annuler']) {
       expect(button(name)).toBeDisabled();
     }
-    await act(async () => {
-      answer.resolve({ ok: true });
-      await Promise.resolve();
-    });
+    await update([issueAction()]);
+    expect(screen.queryByTestId('action-card-status')).toBeNull();
+    expect(button('Créer l’issue')).toBeEnabled();
+  });
+
+  it('pendant l’envoi d’une annulation : boutons désactivés, sans « Création sur GitHub… »', async () => {
+    await renderCards([issueAction()], fakeHandlers(), { [ACTION_ID]: 'cancel' });
+
+    expect(screen.queryByTestId('action-card-status')).toBeNull();
+    expect(button('Annuler')).toBeDisabled();
   });
 
   it('montre une action en cours (reçue du serveur) comme un envoi, boutons désactivés', async () => {
@@ -180,10 +196,11 @@ describe('créer l’issue', () => {
 
     expect(screen.queryByTestId('action-card')).toBeNull();
     const line = screen.getByTestId('action-line');
-    expect(line.props['accessibilityLabel']).toBe(`Issue #182 créée : ${TITLE}. Ouvrir le détail`);
+    // « # » à l’écran, pas à voix haute.
+    expect(line.props['accessibilityLabel']).toBe(`Issue 182 créée : ${TITLE}. Ouvrir le détail`);
     expect(line).toHaveTextContent(`✓Issue #182 créée· ${TITLE}›`);
     expect(flatStyle(line).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
-    expect(announcePolitely).toHaveBeenCalledWith('Issue #182 créée', { queue: true });
+    expect(announcePolitely).toHaveBeenCalledWith('Issue 182 créée', { queue: true });
   });
 
   it('ne dit rien de ce que la carte montrait déjà en arrivant', async () => {
@@ -202,7 +219,8 @@ describe('créer l’issue', () => {
     expect(within(panel).getByText(TITLE)).toBeOnTheScreen();
     expect(within(panel).getByText('✓ Issue #182 créée')).toBeOnTheScreen();
     expect(within(panel).queryByText('Créer l’issue')).toBeNull();
-    await fireEvent.press(within(panel).getByRole('link', { name: 'Voir sur GitHub ↗' }));
+    expect(within(panel).getByText('Voir sur GitHub ↗')).toBeOnTheScreen();
+    await fireEvent.press(within(panel).getByRole('link', { name: 'Voir sur GitHub' }));
     expect(openURL).toHaveBeenCalledWith('https://example.org/depot/issues/182');
   });
 
@@ -233,9 +251,13 @@ describe('créer l’issue', () => {
 
     await update([issueAction({ state: 'failed' })]);
 
-    expect(screen.getByTestId('action-card-status')).toHaveTextContent(
+    const status = screen.getByTestId('action-card-status');
+    expect(status).toHaveTextContent(
       'GitHub n’a pas confirmé la création. Ta proposition est gardée.',
     );
+    // Annoncé une fois : la ligne d’état n’est pas une région vivante.
+    expect(status.props['accessibilityLiveRegion']).toBeUndefined();
+    expect(announcePolitely).toHaveBeenCalledTimes(1);
     expect(announcePolitely).toHaveBeenCalledWith(
       'GitHub n’a pas confirmé la création, réessaie.',
       { queue: true },
@@ -248,20 +270,28 @@ describe('créer l’issue', () => {
   });
 
   it('pendant un nouvel essai : « Réessayer » désactivé, toujours sans « Modifier »', async () => {
-    const answer = deferred<ActionOutcome>();
-    const handlers = fakeHandlers();
-    handlers.confirm.mockReturnValue(answer.promise);
-    await renderCards([issueAction({ state: 'failed' })], handlers);
-
-    await fireEvent.press(button('Réessayer'));
+    await renderCards([issueAction({ state: 'failed' })], fakeHandlers(), {
+      [ACTION_ID]: 'confirm',
+    });
 
     expect(screen.getByTestId('action-card-status')).toHaveTextContent('Création sur GitHub…');
     expect(button('Réessayer')).toBeDisabled();
     expect(screen.queryByTestId('action-card-edit')).toBeNull();
-    await act(async () => {
-      answer.resolve({ ok: true });
-      await Promise.resolve();
-    });
+  });
+
+  it('un nouvel essai qui échoue encore est annoncé de nouveau', async () => {
+    const failed = issueAction({ state: 'failed' });
+    const { update } = await renderCards([failed]);
+    expect(announcePolitely).not.toHaveBeenCalled();
+
+    await update([failed], { [ACTION_ID]: 'confirm' });
+    await update([failed]);
+
+    expect(announcePolitely).toHaveBeenCalledTimes(1);
+    expect(announcePolitely).toHaveBeenCalledWith(
+      'GitHub n’a pas confirmé la création, réessaie.',
+      { queue: true },
+    );
   });
 
   it('un refus (409) : message clair, poliment annoncé, et les boutons reviennent', async () => {
@@ -372,6 +402,48 @@ describe('panneau « Modifier »', () => {
     expect(handlers.edit).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('action-edit-error')).toHaveTextContent(message);
     expect(screen.getByTestId('action-edit')).toBeOnTheScreen();
+    // Dit une fois : par le panneau, pas aussi par la carte derrière lui.
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+
+    // Fermé par la personne, le message s’en va avec le panneau.
+    await fireEvent.press(screen.getByTestId('action-edit-cancel'));
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+  });
+
+  it('un refus 409 (décidée ailleurs) : le panneau se ferme et la carte dit pourquoi', async () => {
+    const message = 'Cette action n’attend plus de décision.';
+    const handlers = fakeHandlers({ ok: false, message });
+    const { update } = await renderCards([issueAction()], handlers);
+    await fireEvent.press(button('Modifier'));
+
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), 'fix: autre');
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+    // Relue après le refus : l’action est en cours.
+    await update([issueAction({ state: 'running' })]);
+
+    expect(screen.queryByTestId('action-edit')).toBeNull();
+    expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
+
+    // Créée ensuite : la ligne garde le message jusqu’à la prochaine décision.
+    await update([createdIssue()]);
+    expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
+  });
+
+  it('« Suivant » sur le titre passe au texte', async () => {
+    await openEdit();
+    // Sous Jest, `TextInput` est une doublure : son `focus` est celui de son prototype.
+    const inputs = (TextInput as unknown as { prototype: { focus: () => void } }).prototype;
+    const focus = jest.spyOn(inputs, 'focus');
+
+    await fireEvent(screen.getByTestId('action-edit-title'), 'submitEditing');
+
+    expect(focus).toHaveBeenCalledTimes(1);
+    const [focused] = focus.mock.contexts as { props: { testID?: string } }[];
+    expect(focused?.props.testID).toBe('action-edit-body');
+    expect(screen.getByTestId('action-edit-title').props['returnKeyType']).toBe('next');
+    expect(screen.getByTestId('action-edit-title').props['submitBehavior']).toBe('submit');
+    focus.mockRestore();
   });
 
   it('le retour système et « Annuler » le ferment sans rien changer', async () => {
@@ -409,9 +481,9 @@ describe('outil inconnu', () => {
     const handlers = fakeHandlers();
     await renderCards([other], handlers);
 
-    expect(screen.getByTestId('action-card').props['accessibilityLabel']).toBe(
-      'Proposition : Dentiste mardi',
-    );
+    expect(
+      screen.getByRole('header', { name: 'Action proposée par Murphy : Dentiste mardi' }),
+    ).toBeOnTheScreen();
     expect(screen.getByText('Action proposée par Murphy')).toBeOnTheScreen();
     expect(screen.queryByTestId('action-card-labels')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Modifier' })).toBeNull();

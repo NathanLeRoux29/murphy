@@ -9,8 +9,10 @@ import type { FactLookup, MemoryLineActions } from '../state/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
-import { MemoryLineButton, memoryStyles } from './MemoryLineButton';
-import { deleteQuestion, FactField, useAnnounce, useSender } from './MemoryPanel';
+import { commonStyles } from './common';
+import { MemoryLineButton } from './MemoryLineButton';
+import { deleteQuestion, FactField, useAnnounce } from './MemoryPanel';
+import { useSender } from './useSender';
 
 const TEST_ID = 'memory-line-panel';
 
@@ -273,7 +275,7 @@ function EventPanel({ event, siblings, actions, onClose, onBack }: EventPanelPro
 
   return (
     <BottomSheet testID={TEST_ID} title={parts.lead} onClose={close}>
-      <Text style={[styles.fact, parts.struck && fact === null && memoryStyles.struck]}>
+      <Text style={[styles.fact, parts.struck && fact === null && commonStyles.struck]}>
         {fact?.text ?? parts.text}
       </Text>
       {pending && event.kind === 'updated' && (

@@ -4,11 +4,7 @@ import Svg, { Circle } from 'react-native-svg';
 
 import type { CardLabel, LabelTone } from '../format/actionCard';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
-
-const HIDDEN = {
-  accessibilityElementsHidden: true,
-  importantForAccessibility: 'no-hide-descendants',
-} as const;
+import { commonStyles, HIDDEN } from './common';
 
 /** How many lines of the detail show before « Lire tout ». */
 const FOLDED_LINES = 3;
@@ -29,17 +25,28 @@ export interface ActionBodyProps {
   title: string;
   /** A cancelled action: its title struck out in grey. Screen readers hear it from the line. */
   struck?: boolean;
+  /** The title is said elsewhere (the heading of the card): screen readers skip it here. */
+  titleHidden?: boolean;
   labels: readonly CardLabel[];
   /** The server's text, on several lines: three, until « Lire tout ». */
   detail: string;
 }
 
 /** What a card says of its action, in the card and in its detail panel: title, labels, text. */
-export function ActionBody({ testID, title, struck = false, labels, detail }: ActionBodyProps) {
+export function ActionBody({
+  testID,
+  title,
+  struck = false,
+  titleHidden = false,
+  labels,
+  detail,
+}: ActionBodyProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Text style={[styles.title, struck && styles.struck]}>{title}</Text>
+      <Text style={[styles.title, struck && commonStyles.struck]} {...(titleHidden && HIDDEN)}>
+        {title}
+      </Text>
       {labels.length > 0 && (
         // Read as one: « Étiquettes : bug, à discuter, mobile ». Their names are always written.
         <View
@@ -93,10 +100,13 @@ export interface CardStatus {
   tone: 'busy' | 'failed';
 }
 
-export interface ActionCardProps extends Omit<ActionBodyProps, 'struck'> {
-  /** The name of the card, a region. */
-  regionLabel: string;
+export interface ActionCardProps extends Omit<ActionBodyProps, 'struck' | 'titleHidden'> {
   heading: string;
+  /**
+   * What screen readers say of the heading, the name of the card: Android ignores the name of a
+   * region, not a heading's.
+   */
+  headerLabel: string;
   /** A reminder before deciding, or `null`. */
   notice: string | null;
   status: CardStatus | null;
@@ -108,13 +118,15 @@ export interface ActionCardProps extends Omit<ActionBodyProps, 'struck'> {
 }
 
 /**
- * The card of an action Murphy proposes, under his reply (mockup A of « signaler »): a named
- * region with its heading, the body (`ActionBody`), a reminder, where it stands and its buttons,
- * each of 44 px. Generic: the content comes from the action's tool (`actionContent`).
+ * The card of an action Murphy proposes, under his reply (mockup A of « signaler »): its heading,
+ * which names it (« Nouvelle issue sur le dépôt : bug, titre »), the body (`ActionBody`), a
+ * reminder, where it stands and its buttons, each of 44 px. Where it stands is not a live region:
+ * the card announces what the action becomes once (`ActionCards`). Generic: the content comes
+ * from the action's tool (`actionContent`).
  */
 export function ActionCard({
   testID,
-  regionLabel,
+  headerLabel,
   heading,
   title,
   labels,
@@ -126,8 +138,13 @@ export function ActionCard({
   disabled,
 }: ActionCardProps) {
   return (
-    <View testID={testID} role="region" accessibilityLabel={regionLabel} style={styles.card}>
-      <View style={styles.heading}>
+    <View testID={testID} style={styles.card}>
+      <View
+        accessible
+        accessibilityRole="header"
+        accessibilityLabel={headerLabel}
+        style={styles.heading}
+      >
         <View {...HIDDEN}>
           <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24">
             <Circle cx={12} cy={12} r={9} fill="none" stroke={colors.accent} strokeWidth={2} />
@@ -136,26 +153,17 @@ export function ActionCard({
         </View>
         <Text style={styles.headingText}>{heading}</Text>
       </View>
-      <ActionBody testID={testID} title={title} labels={labels} detail={detail} />
+      <ActionBody testID={testID} title={title} titleHidden labels={labels} detail={detail} />
       {notice !== null && <Text style={styles.notice}>{notice}</Text>}
       {status !== null && (
-        <View
-          testID={`${testID}-status`}
-          accessible
-          accessibilityLiveRegion="polite"
-          style={styles.status}
-        >
+        <View testID={`${testID}-status`} accessible style={styles.status}>
           {status.tone === 'busy' && <ActivityIndicator size="small" color={colors.accent} />}
           <Text style={[styles.statusText, status.tone === 'failed' && styles.failed]}>
             {status.text}
           </Text>
         </View>
       )}
-      {error !== null && (
-        <Text testID={`${testID}-error`} accessibilityLiveRegion="polite" style={styles.error}>
-          {error}
-        </Text>
-      )}
+      <ActionError testID={`${testID}-error`} message={error} />
       <View style={styles.buttons}>
         {buttons.map((button) => (
           <Pressable
@@ -173,6 +181,27 @@ export function ActionCard({
         ))}
       </View>
     </View>
+  );
+}
+
+export interface ActionErrorProps {
+  testID: string;
+  message: string | null;
+  /** Under the line of a decided action, outside a card: set in like the line. */
+  inset?: boolean;
+}
+
+/** Why the last decision or change failed, read out by screen readers as it appears. */
+export function ActionError({ testID, message, inset = false }: ActionErrorProps) {
+  if (message === null) return null;
+  return (
+    <Text
+      testID={testID}
+      accessibilityLiveRegion="polite"
+      style={[styles.error, inset && styles.errorInset]}
+    >
+      {message}
+    </Text>
   );
 }
 
@@ -214,7 +243,7 @@ export function FoldedActionLine({
         {mark}
       </Text>
       <Text style={styles.lead}>{lead}</Text>
-      <Text style={[styles.lineTitle, cancelled && styles.struck]} numberOfLines={1}>
+      <Text style={[styles.lineTitle, cancelled && commonStyles.struck]} numberOfLines={1}>
         {`· ${title}`}
       </Text>
       <Text style={styles.chevron} {...HIDDEN}>
@@ -223,28 +252,6 @@ export function FoldedActionLine({
     </Pressable>
   );
 }
-
-/** The styles the detail panel shares with the card. */
-export const actionCardStyles = StyleSheet.create({
-  done: { color: colors.success, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
-  quiet: {
-    color: colors.textSecondary,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.caption,
-  },
-  link: {
-    minHeight: MIN_TOUCH,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radii.control,
-    backgroundColor: colors.primaryButton,
-  },
-  linkText: {
-    color: colors.onPrimaryButton,
-    fontFamily: fontFamily.bold,
-    fontSize: fontSize.body,
-  },
-});
 
 const styles = StyleSheet.create({
   card: {
@@ -265,7 +272,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.caption,
   },
   title: { color: colors.textStrong, fontFamily: fontFamily.bold, fontSize: fontSize.body },
-  struck: { color: colors.textSecondary, textDecorationLine: 'line-through' },
   labels: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[1] + 2 },
   label: {
     overflow: 'hidden',
@@ -292,6 +298,7 @@ const styles = StyleSheet.create({
   },
   failed: { color: colors.danger },
   error: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
+  errorInset: { marginHorizontal: spacing[4] },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2] },
   button: {
     minHeight: MIN_TOUCH,

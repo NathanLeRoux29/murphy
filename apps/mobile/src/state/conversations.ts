@@ -268,11 +268,17 @@ export interface ForegroundSource {
 /**
  * Calls `onForeground` each time the app comes back from the background: `active` after
  * `background`, directly or through `inactive`. `inactive` alone (iOS control centre, Face ID)
- * does not count. Returns the function that stops listening.
+ * does not count. `onBackground`, once each time it goes to the background. Returns the function
+ * that stops listening.
  */
-export function listenForeground(source: ForegroundSource, onForeground: () => void): () => void {
+export function listenForeground(
+  source: ForegroundSource,
+  onForeground: () => void,
+  onBackground?: () => void,
+): () => void {
   let wentToBackground = source.currentState === 'background';
   const subscription = source.addEventListener('change', (state) => {
+    if (state === 'background' && !wentToBackground) onBackground?.();
     if (state === 'background') wentToBackground = true;
     if (state !== 'active' || !wentToBackground) return;
     wentToBackground = false;

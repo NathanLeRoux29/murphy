@@ -851,4 +851,22 @@ describe('retour au premier plan', () => {
     expect(appState.remove).toHaveBeenCalledTimes(1);
     expect(onForeground).not.toHaveBeenCalled();
   });
+
+  it('prévient aussi du passage en arrière-plan, une fois par passage', () => {
+    const appState = fakeAppState('active');
+    const onForeground = jest.fn();
+    const onBackground = jest.fn();
+    listenForeground(appState.source, onForeground, onBackground);
+
+    appState.change('inactive');
+    expect(onBackground).not.toHaveBeenCalled();
+    appState.change('background');
+    appState.change('background');
+    expect(onBackground).toHaveBeenCalledTimes(1);
+    appState.change('active');
+    appState.change('background');
+
+    expect(onBackground).toHaveBeenCalledTimes(2);
+    expect(onForeground).toHaveBeenCalledTimes(1);
+  });
 });

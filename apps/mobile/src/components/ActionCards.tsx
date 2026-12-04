@@ -1,14 +1,16 @@
 import type { Action } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Text } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
-import { actionContent, type ActionContent } from '../format/actionCard';
+import { actionContent, issueForm, type ActionContent } from '../format/actionCard';
 import { openWebLink } from '../format/links';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
+import type { ActionDecision } from '../state/messages';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii } from '../theme';
 import {
   ActionBody,
   ActionCard,
-  actionCardStyles,
+  ActionError,
   FoldedActionLine,
   type CardButton,
   type CardStatus,
@@ -17,71 +19,85 @@ import { announcePolitely } from './announcePolitely';
 import { BottomSheet, SheetAction } from './BottomSheet';
 import { IssueEditPanel } from './IssueEditPanel';
 
+const NOT_SENDING: Readonly<Record<string, ActionDecision>> = {};
+
 export interface ActionCardsProps {
   /** The action the reply proposed (one at most), as it stands now. */
   actions: readonly Action[];
   handlers: ActionCardHandlers;
+  /**
+   * The decisions being sent, by action id, as the store holds them (`sendingActions`): they
+   * outlive the cell, recycled or given the server's id meanwhile.
+   */
+  sending?: Readonly<Record<string, ActionDecision>> | undefined;
 }
 
 /**
  * The cards of the actions a reply proposed, under it, after the line « Murphy a retenu »: each
  * one waits for the owner's decision, then folds into a line.
  */
-export function ActionCards({ actions, handlers }: ActionCardsProps) {
+export function ActionCards({ actions, handlers, sending = NOT_SENDING }: ActionCardsProps) {
   return actions.map((action) => (
-    <ProposedAction key={action.id} action={action} handlers={handlers} />
+    <ProposedAction
+      key={action.id}
+      action={action}
+      handlers={handlers}
+      sending={sending[action.id]}
+    />
   ));
 }
 
 /**
- * Says the state an action reaches while its card is on screen (created, not confirmed,
- * cancelled), once; not what the card showed when it mounted.
+ * Says what the action becomes while its card is on screen (created, not confirmed, cancelled),
+ * once per change of what the card shows: a retry that fails again is said again. Not what the
+ * card showed when it mounted. The only voice of the card's state: its status line is no live
+ * region.
  */
-function useResultAnnouncement(action: Action, content: ActionContent): void {
-  const shown = useRef(action.state);
-  const { announcement } = content;
+function useResultAnnouncement(shown: Action['state'], announcement: string | null): void {
+  const said = useRef(shown);
   useEffect(() => {
-    if (shown.current === action.state) return;
-    shown.current = action.state;
+    if (said.current === shown) return;
+    said.current = shown;
     if (announcement !== null) announcePolitely(announcement);
-  }, [action.state, announcement]);
+  }, [shown, announcement]);
 }
-
-/** What the card is sending: one decision at a time. */
-type Sending = 'confirm' | 'cancel' | null;
 
 interface ProposedActionProps {
   action: Action;
   handlers: ActionCardHandlers;
+  /** The decision being sent, or `undefined`. */
+  sending: ActionDecision | undefined;
 }
 
-function ProposedAction({ action, handlers }: ProposedActionProps) {
+function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const content = actionContent(action);
-  const [sending, setSending] = useState<Sending>(null);
-  // Set at once: a second press in the same frame, before the card shows it is busy, does nothing.
-  const busy = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<'detail' | 'edit' | null>(null);
-  useResultAnnouncement(action, content);
+  // A confirmation being sent shows as running, before the server says so.
+  const shown = sending === 'confirm' ? 'running' : action.state;
+  useResultAnnouncement(shown, shown === action.state ? content.announcement : null);
 
-  async function send(decision: Exclude<Sending, null>): Promise<void> {
-    if (busy.current) return;
-    busy.current = true;
-    setSending(decision);
+  async function send(decision: ActionDecision): Promise<void> {
     setError(null);
     const outcome = await (decision === 'confirm'
       ? handlers.confirm(action.id)
       : handlers.cancel(action.id));
-    busy.current = false;
-    setSending(null);
     if (!outcome.ok) setError(outcome.message);
   }
 
+  // Closed by the owner: the failure the panel showed goes with it.
   const closePanel = () => {
     setPanel(null);
+    setError(null);
   };
 
-  const saveEdit = (args: Action['args']): Promise<ActionOutcome> => handlers.edit(action.id, args);
+  // Kept for the card: a panel closed because the action was decided meanwhile (409) leaves its
+  // reason on the card.
+  const saveEdit = async (args: Action['args']): Promise<ActionOutcome> => {
+    const outcome = await handlers.edit(action.id, args);
+    if (!outcome.ok) setError(outcome.message);
+    return outcome;
+  };
 
   if (content.line !== null) {
     const { line } = content;
@@ -98,6 +114,7 @@ function ProposedAction({ action, handlers }: ProposedActionProps) {
             setPanel('detail');
           }}
         />
+        <ActionError testID="action-card-error" message={error} inset />
         {panel === 'detail' && (
           <ActionDetailPanel action={action} content={content} onClose={closePanel} />
         )}
@@ -105,16 +122,16 @@ function ProposedAction({ action, handlers }: ProposedActionProps) {
     );
   }
 
-  const running = action.state === 'running' || sending === 'confirm';
-  const failed = action.state === 'failed' && !running;
+  const running = shown === 'running';
   const status: CardStatus | null = running
     ? { text: content.runningText, tone: 'busy' }
-    : failed
+    : action.state === 'failed'
       ? { text: content.failedText, tone: 'failed' }
       : null;
   // Only a pending action is edited: a failed one's result is not confirmed (the server answers
   // 409), and its retry keeps « Réessayer ».
-  const editable = content.editable && action.state === 'pending';
+  const form = action.state === 'pending' ? issueForm(action) : null;
+  const editing = panel === 'edit' && form !== null && sending === undefined;
   const buttons: CardButton[] = [
     {
       label: action.state === 'failed' ? 'Réessayer' : content.confirmLabel,
@@ -122,7 +139,7 @@ function ProposedAction({ action, handlers }: ProposedActionProps) {
       testID: 'action-card-confirm',
       onPress: () => void send('confirm'),
     },
-    ...(editable
+    ...(form !== null && content.editable
       ? [
           {
             label: 'Modifier',
@@ -147,19 +164,20 @@ function ProposedAction({ action, handlers }: ProposedActionProps) {
     <>
       <ActionCard
         testID="action-card"
-        regionLabel={content.regionLabel}
         heading={content.heading}
+        headerLabel={content.headerLabel}
         title={action.proposal.title}
         labels={content.labels}
         detail={action.proposal.detail}
         notice={running ? null : content.notice}
         status={status}
-        error={error}
+        // While the panel is open, it shows the failure itself: said once.
+        error={editing ? null : error}
         buttons={buttons}
-        disabled={running || sending !== null}
+        disabled={running || sending !== undefined}
       />
-      {panel === 'edit' && action.state === 'pending' && sending === null && (
-        <IssueEditPanel action={action} onSave={saveEdit} onClose={closePanel} />
+      {editing && (
+        <IssueEditPanel form={form} args={action.args} onSave={saveEdit} onClose={closePanel} />
       )}
     </>
   );
@@ -188,24 +206,42 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
         detail={action.proposal.detail}
       />
       {cancelled ? (
-        <Text style={actionCardStyles.quiet}>{content.cancelledText}</Text>
+        <Text style={styles.cancelled}>{content.cancelledText}</Text>
       ) : (
-        <Text style={actionCardStyles.done}>{`✓ ${content.line?.lead ?? ''}`}</Text>
+        <Text style={styles.done}>{`✓ ${content.line?.lead ?? ''}`}</Text>
       )}
       {url?.startsWith('https://') === true && (
         <Pressable
           testID="action-detail-link"
           accessibilityRole="link"
-          accessibilityLabel={content.linkLabel}
-          style={actionCardStyles.link}
+          accessibilityLabel={content.linkSpokenLabel}
+          style={styles.link}
           onPress={() => {
             openWebLink(url);
           }}
         >
-          <Text style={actionCardStyles.linkText}>{content.linkLabel}</Text>
+          <Text style={styles.linkText}>{content.linkLabel}</Text>
         </Pressable>
       )}
       <SheetAction testID="action-detail-close" label="Fermer" onPress={onClose} />
     </BottomSheet>
   );
 }
+
+/** The styles of the detail panel: what became of the action, and the link to its result. */
+const styles = StyleSheet.create({
+  done: { color: colors.success, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  cancelled: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  link: {
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.control,
+    backgroundColor: colors.primaryButton,
+  },
+  linkText: { color: colors.onPrimaryButton, fontFamily: fontFamily.bold, fontSize: fontSize.body },
+});

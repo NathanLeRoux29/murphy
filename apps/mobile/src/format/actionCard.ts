@@ -32,8 +32,11 @@ interface FoldedLine {
  */
 export interface ActionContent {
   heading: string;
-  /** The name of the card, a region. */
-  regionLabel: string;
+  /**
+   * What screen readers say of the heading, the name of the card: the heading, then the kind and
+   * the title (Android ignores the name of a region).
+   */
+  headerLabel: string;
   labels: readonly CardLabel[];
   /** A reminder before deciding, or `null`. */
   notice: string | null;
@@ -42,10 +45,15 @@ export interface ActionContent {
   failedText: string;
   /** The link to the result, once done. */
   linkLabel: string;
+  /** The same link for screen readers: without the arrow, which is for the eye. */
+  linkSpokenLabel: string;
   cancelledText: string;
   /** Once decided (`done`, `cancelled`), the line the card folds into; `null` otherwise. */
   line: FoldedLine | null;
-  /** What screen readers are told when the action reaches its state, `null` for none. */
+  /**
+   * What screen readers are told when the action reaches its state, `null` for none. Spoken, like
+   * the label of the line: « # » is left out, it would be read aloud.
+   */
   announcement: string | null;
   /** Whether « Modifier » shows: only for an issue the app can read the arguments of. */
   editable: boolean;
@@ -54,8 +62,8 @@ export interface ActionContent {
 /** The words of a kind of action: how it is named in each state. */
 interface Words {
   heading: string;
-  /** The name of the card, from its title and its labels. */
-  region(title: string, args: ActionArgs): string;
+  /** What the card is about, before its title: the kind of an issue, or nothing. */
+  about(args: ActionArgs): string;
   labels(args: ActionArgs): CardLabel[];
   notice: string | null;
   confirmLabel: string;
@@ -79,10 +87,10 @@ const SCOPE_LABELS = { mobile: 'mobile', server: 'serveur', shared: 'shared' } a
 
 const ISSUE: Words = {
   heading: 'Nouvelle issue sur le dépôt',
-  region(title, args) {
+  about(args) {
     const { kind } = issueArgsSchema.parse(args);
-    const what = kind === undefined ? '' : `${kind === 'bug' ? 'bug' : 'idée'}, `;
-    return `Proposition d’issue : ${what}${title}`;
+    if (kind === undefined) return '';
+    return `${kind === 'bug' ? 'bug' : 'idée'}, `;
   },
   labels(args) {
     const { kind, scope } = issueArgsSchema.parse(args);
@@ -105,7 +113,7 @@ const ISSUE: Words = {
 
 const GENERIC: Words = {
   heading: 'Action proposée par Murphy',
-  region: (title) => `Proposition : ${title}`,
+  about: () => '',
   labels: () => [],
   notice: null,
   confirmLabel: 'Confirmer',
@@ -118,8 +126,18 @@ const GENERIC: Words = {
   doneLead: (result) => result?.label ?? 'Action faite',
 };
 
+/** Text read aloud: « # » before a number is left out (« Issue 182 », not « Issue dièse 182 »). */
+function spoken(text: string): string {
+  return text.replace(/#(?=\d)/gu, '');
+}
+
+/** The arrow after a link, for the eye only. */
+function withoutArrow(text: string): string {
+  return text.replace(/\s*↗$/u, '');
+}
+
 function foldedLine(mark: string, lead: string, title: string): FoldedLine {
-  return { mark, lead, label: `${lead} : ${title}. Ouvrir le détail` };
+  return { mark, lead, label: spoken(`${lead} : ${title}. Ouvrir le détail`) };
 }
 
 export function actionContent(action: Action): ActionContent {
@@ -131,7 +149,7 @@ export function actionContent(action: Action): ActionContent {
   let announcement: string | null = null;
   if (action.state === 'done') {
     line = foldedLine('✓', doneLead, title);
-    announcement = doneLead;
+    announcement = spoken(doneLead);
   } else if (action.state === 'cancelled') {
     line = foldedLine('⊘', words.cancelledLead, title);
     announcement = words.cancelledLead;
@@ -140,13 +158,14 @@ export function actionContent(action: Action): ActionContent {
   }
   return {
     heading: words.heading,
-    regionLabel: words.region(title, action.args),
+    headerLabel: `${words.heading} : ${words.about(action.args)}${title}`,
     labels: words.labels(action.args),
     notice: words.notice,
     confirmLabel: words.confirmLabel,
     runningText: words.runningText,
     failedText: words.failedText,
     linkLabel: words.linkLabel,
+    linkSpokenLabel: withoutArrow(words.linkLabel),
     cancelledText: words.cancelledText,
     line,
     announcement,
@@ -176,20 +195,19 @@ export function issueForm(action: Action): IssueForm | null {
 
 /**
  * The arguments « Enregistrer » sends: the form, trimmed, over the arguments of the action (its
- * part kept); whether they change anything, and whether the server may take them. The server
- * checks them again, secrets included.
+ * part kept); whether they change anything from the form read `before`, and whether the server
+ * may take them. The server checks them again, secrets included.
  */
 export function issueEdit(
-  action: Action,
+  args: ActionArgs,
+  before: IssueForm,
   form: IssueForm,
 ): { args: ActionArgs; changed: boolean; valid: boolean } {
   const title = form.title.trim();
   const body = form.body.trim();
-  const args = { ...action.args, kind: form.kind, title, body };
-  const before = issueForm(action);
   const changed =
-    before?.kind !== form.kind || before.title.trim() !== title || before.body.trim() !== body;
+    before.kind !== form.kind || before.title.trim() !== title || before.body.trim() !== body;
   const length = countedLength(title);
   const valid = length > 0 && length <= MAX_ISSUE_TITLE_LENGTH && body !== '';
-  return { args, changed, valid };
+  return { args: { ...args, kind: form.kind, title, body }, changed, valid };
 }

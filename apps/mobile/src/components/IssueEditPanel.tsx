@@ -1,14 +1,14 @@
-import type { Action, ActionArgs } from '@murphy/shared';
-import { useState } from 'react';
+import type { ActionArgs } from '@murphy/shared';
+import { useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { issueEdit, issueForm, MAX_ISSUE_TITLE_LENGTH, type IssueForm } from '../format/actionCard';
-import { countedLength } from '../format/textLength';
+import { issueEdit, MAX_ISSUE_TITLE_LENGTH, type IssueForm } from '../format/actionCard';
 import type { ActionOutcome } from '../state/actionCard';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { announcePolitely } from './announcePolitely';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
-import { useSender } from './MemoryPanel';
+import { CountedField } from './CountedField';
+import { useSender } from './useSender';
 
 const KINDS = [
   { kind: 'bug', label: 'Bug' },
@@ -16,8 +16,10 @@ const KINDS = [
 ] as const;
 
 export interface IssueEditPanelProps {
-  /** A `pending` issue. */
-  action: Action;
+  /** What a `pending` issue says now (`issueForm`): where the panel starts. */
+  form: IssueForm;
+  /** All its arguments: the ones the panel does not edit (its part) are sent back as they are. */
+  args: ActionArgs;
   /** Sends the new arguments: the card shows what the server gives back. */
   onSave: (args: ActionArgs) => Promise<ActionOutcome>;
   onClose: () => void;
@@ -29,15 +31,14 @@ export interface IssueEditPanelProps {
  * its message); the card then still waits for « Créer ». Modal, at the top for the keyboard: the
  * system's back closes it without changing anything, except while the server is answering.
  */
-export function IssueEditPanel({ action, onSave, onClose }: IssueEditPanelProps) {
-  const [form, setForm] = useState<IssueForm | null>(() => issueForm(action));
-  const { busy, error, setError, send, close } = useSender(onClose);
-  if (form === null) return null;
-  const edit = issueEdit(action, form);
-  const length = countedLength(form.title);
+export function IssueEditPanel({ form: before, args, onSave, onClose }: IssueEditPanelProps) {
+  const [form, setForm] = useState(before);
+  const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
+  const body = useRef<ComponentRef<typeof TextInput>>(null);
+  const edit = issueEdit(args, before, form);
 
   function change(next: Partial<IssueForm>) {
-    setForm((current) => (current === null ? current : { ...current, ...next }));
+    setForm((current) => ({ ...current, ...next }));
     setError(null);
   }
 
@@ -77,26 +78,25 @@ export function IssueEditPanel({ action, onSave, onClose }: IssueEditPanelProps)
           );
         })}
       </View>
-      <Text style={styles.label}>Titre</Text>
-      <TextInput
+      <CountedField
         testID="action-edit-title"
-        accessibilityLabel="Titre"
-        style={sheetStyles.input}
+        counterTestID="action-edit-count"
+        label="Titre"
         value={form.title}
-        onChangeText={(title) => {
+        max={MAX_ISSUE_TITLE_LENGTH}
+        editable={!busy}
+        returnKeyType="next"
+        onChange={(title) => {
           change({ title });
         }}
-        editable={!busy}
-        autoFocus
-        returnKeyType="next"
+        // « Suivant » goes on to the text, keyboard open.
+        onSubmit={() => {
+          body.current?.focus();
+        }}
       />
-      <Text
-        testID="action-edit-count"
-        accessibilityLabel={`${String(length)} caractères sur ${String(MAX_ISSUE_TITLE_LENGTH)}`}
-        style={[styles.counter, length > MAX_ISSUE_TITLE_LENGTH && styles.counterOver]}
-      >{`${String(length)} / ${String(MAX_ISSUE_TITLE_LENGTH)}`}</Text>
       <Text style={styles.label}>Texte</Text>
       <TextInput
+        ref={body}
         testID="action-edit-body"
         accessibilityLabel="Texte"
         style={[sheetStyles.input, styles.body]}
@@ -148,13 +148,5 @@ const styles = StyleSheet.create({
     fontSize: fontSize.body,
   },
   kindTextChecked: { color: colors.accent },
-  counter: {
-    alignSelf: 'flex-end',
-    marginTop: -spacing[1],
-    color: colors.textSecondary,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.caption,
-  },
-  counterOver: { color: colors.danger },
   body: { minHeight: BODY_MIN_HEIGHT, paddingVertical: spacing[2] },
 });

@@ -13,7 +13,12 @@ import { useMarkdown } from 'react-native-marked';
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
 import type { ActionCardHandlers } from '../state/actionCard';
 import type { MemoryLineActions } from '../state/memoryLine';
-import type { ActivityStep, ChatMemoryEvent, ChatMessageStatus } from '../state/messages';
+import type {
+  ActionDecision,
+  ActivityStep,
+  ChatMemoryEvent,
+  ChatMessageStatus,
+} from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { ActionCards } from './ActionCards';
 import { announcePolitely } from './announcePolitely';
@@ -80,6 +85,8 @@ export interface AssistantMessageProps {
   actions?: readonly Action[] | undefined;
   /** What the card does. The card shows only with them (the list gives the app's). */
   actionHandlers?: ActionCardHandlers | undefined;
+  /** The decisions being sent, by action id, as the store holds them (`sendingActions`). */
+  sendingActions?: Readonly<Record<string, ActionDecision>> | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -222,6 +229,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   memoryActions,
   actions = NO_ACTIONS,
   actionHandlers,
+  sendingActions,
 }: AssistantMessageProps) {
   const live = isLive(status);
   // The step of the status line, and the step the mascot works for: the date and the time are
@@ -346,6 +354,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           key={messageKey === undefined ? undefined : `actions:${messageKey}`}
           actions={actions}
           handlers={actionHandlers}
+          sending={sendingActions}
         />
       )}
       {onRetry !== undefined && (
