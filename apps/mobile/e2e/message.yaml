@@ -1,6 +1,8 @@
 # Envoi d'un message depuis « Nouvelle discussion » et réponse du faux modèle, en flux.
 appId: dev.murphy.app
 name: Envoi d'un message
+tags:
+  - discussion
 env:
   SERVER_URL: http://10.0.2.2:3000
 ---

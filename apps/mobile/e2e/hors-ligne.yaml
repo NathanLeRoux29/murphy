@@ -2,6 +2,8 @@
 # « Murphy fait dodo » s'affiche.
 appId: dev.murphy.app
 name: Serveur injoignable
+tags:
+  - hors-ligne
 env:
   SERVER_URL: http://10.0.2.2:2
 ---

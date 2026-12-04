@@ -5,6 +5,8 @@
 # Internet. Aucune source n'est ouverte : elle quitterait l'appli pour le navigateur.
 appId: dev.murphy.app
 name: Sources d'une réponse
+tags:
+  - sources
 env:
   SERVER_URL: http://10.0.2.2:3000
 ---

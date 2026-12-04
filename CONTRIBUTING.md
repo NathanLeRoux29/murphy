@@ -24,7 +24,7 @@ L'ordre des étapes est dans [`docs/superpowers/plans/feuille-de-route.md`](docs
 3. **TDD obligatoire** : écrire le test, le voir échouer, écrire le code minimal, le voir passer, nettoyer.
 4. `pnpm check` doit passer en local.
 5. Ouvrir une PR vers `dev` qui référence l'issue (`Closes #12`) et remplir le modèle de PR.
-6. **Revue par plusieurs agents indépendants** : bugs, sécurité, propreté. Corriger, relancer une revue jusqu'à ce qu'il ne reste rien. Quand la PR est prête, et si elle touche `apps/mobile`, `apps/server` ou `packages/shared`, poser l'étiquette `e2e` : elle lance les parcours Maestro (voir le [README mobile](apps/mobile/README.md#tests-de-bout-en-bout-maestro)).
+6. **Revue par plusieurs agents indépendants** : bugs, sécurité, propreté. Corriger, relancer une revue jusqu'à ce qu'il ne reste rien. Quand la PR est prête, et si elle touche `apps/mobile`, `apps/server` ou `packages/shared`, poser l'étiquette `e2e` : elle lance les parcours Maestro des écrans touchés, ou rien si la PR ne touche pas l'appli (voir le [README mobile](apps/mobile/README.md#tests-de-bout-en-bout-maestro)).
 7. Fusionner (squash) quand le CI est vert et que les revues n'ont plus de remarque ; le titre de la PR suit le format de commit. L'issue se ferme automatiquement.
 
 ## Commits

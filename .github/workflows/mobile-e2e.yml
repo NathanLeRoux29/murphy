@@ -1,33 +1,39 @@
 name: Mobile E2E
 
-# Parcours Maestro de l'appli (apps/mobile/e2e) sur un émulateur Android, contre le vrai serveur
+# Parcours Maestro de l'appli (apps/mobile/e2e) sur des émulateurs Android, contre le vrai serveur
 # branché sur le faux modèle (`pnpm --filter @murphy/server e2e:serve`). Le vrai modèle n'est
 # jamais appelé : aucun secret n'est utilisé.
 # Ce workflow ne fait pas partie des contrôles obligatoires de dev et main.
 #
 # Quand il tourne :
 # - sur une PR, seulement si elle porte l'étiquette `e2e`, posée quand la PR est prête. La pose
-#   lance le parcours, puis chaque envoi sur la PR le relance. Sans l'étiquette, le job est
-#   ignoré (« skipped »), jamais en échec ;
-# - sur dev, après chaque fusion : ses caches servent ensuite à toutes les PR (un cache enregistré
-#   sur une PR ne sert qu'à cette PR) ;
-# - en lancement manuel.
-# Les filtres de chemins s'appliquent aux PR et à dev.
+#   lance le parcours, puis chaque envoi sur la PR le relance. Sans l'étiquette, le job `e2e` est
+#   ignoré (« skipped »), jamais en échec. Seuls les parcours des écrans touchés tournent (voir
+#   apps/mobile/scripts/e2eSelection.ts et la table apps/mobile/e2e/selection.json) ; si la PR ne
+#   touche pas l'appli, rien ne tourne et le job `e2e` réussit (« rien à jouer ») ;
+# - sur dev, après chaque fusion qui touche l'appli, le serveur ou leurs dépendances : tous les
+#   parcours. Ses caches servent ensuite à toutes les PR (un cache enregistré sur une PR ne sert qu'à
+#   cette PR) ;
+# - en lancement manuel : tous les parcours.
+#
+# Les jobs : `sélection` choisit les parcours et les répartit par durée ; `apk` construit l'APK une
+# fois (ou le reprend du cache si ses sources n'ont pas changé) ; `avd` vérifie l'instantané de
+# l'émulateur ; un à quatre jobs `parcours` jouent chacun leur part sur leur émulateur ; `e2e`
+# réunit les résultats et échoue si un seul morceau échoue ou est annulé.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths:
-      - 'apps/mobile/**'
-      - 'apps/server/**'
-      - 'packages/shared/**'
-      - '.github/workflows/mobile-e2e.yml'
   push:
     branches: [dev]
     paths:
       - 'apps/mobile/**'
       - 'apps/server/**'
       - 'packages/shared/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - '.nvmrc'
       - '.github/workflows/mobile-e2e.yml'
   workflow_dispatch:
 
@@ -47,7 +53,6 @@ env:
   MAESTRO_SHA256: 54dbb0716425626604973cbb374c585ca30272375d9ce15177a1152765ddd9d7
   MAESTRO_CLI_NO_ANALYTICS: '1'
   MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
-  APK: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
   # L'émulateur. Changer l'un de ces réglages change aussi la clé du cache de l'instantané.
   EMULATOR_API_LEVEL: 35
   EMULATOR_TARGET: google_apis
@@ -61,46 +66,96 @@ env:
   # version » dans le journal d'un run, ou celui d'une version récente de l'émulateur publiée par
   # Google, et le recopier ici ; le prochain run recrée l'instantané.
   EMULATOR_BUILD: '16970787'
+  EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
 
 jobs:
-  e2e:
+  selection:
+    name: sélection
     # Sur une PR : l'étiquette `e2e` est requise, et la pose d'une autre étiquette ne relance rien.
     if: >-
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'e2e') &&
       (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      tags: ${{ steps.select.outputs.tags }}
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      # Sur une PR, le commit vérifié est la fusion de la PR dans sa base : son premier parent est la
+      # base, et leur différence est exactement ce que la PR change.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - name: Choix et répartition des parcours
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          changed="$RUNNER_TEMP/fichiers-modifies.txt"
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD > "$changed"
+          else
+            : > "$changed"
+          fi
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON apps/mobile/scripts/e2eSelection.ts \
+            --event "$EVENT" --changed-files "$changed"
+
+  apk:
+    needs: selection
+    if: needs.selection.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APK: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+      # Les caches de Gradle et de ccache ne sont enregistrés que hors PR (dev, lancement manuel) :
+      # chacun pèse plus d'un Go, et une PR lit ceux de dev.
+      SAVE_BUILD_CACHES: ${{ github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # L'APK est gardé en cache, sous une clé qui suit tout ce qui entre dans sa construction :
+      # l'appli hors tests et parcours, packages/shared, les dépendances, la version de Node et ce
+      # workflow. Une PR qui ne change que des parcours, ou dev après une fusion côté serveur,
+      # reprend l'APK sans le reconstruire. Clé calculée avant l'installation des dépendances.
+      - name: Cache de l'APK (lecture)
+        id: apk-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.APK }}
+          key: apk-${{ runner.os }}-${{ hashFiles('apps/mobile/**', 'packages/shared/**', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', '.nvmrc', '.github/workflows/mobile-e2e.yml', '!apps/mobile/test/**', '!apps/mobile/e2e/**', '!apps/mobile/scripts/**', '!apps/mobile/README.md', '!**/node_modules/**') }}
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.apk-cache.outputs.cache-hit != 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.apk-cache.outputs.cache-hit != 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.apk-cache.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: '17'
-      - run: pnpm install --frozen-lockfile
+      - if: steps.apk-cache.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile
 
-      - name: Activer KVM pour l'émulateur
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      # Les caches sont restaurés avant le build et enregistrés juste après : un échec des parcours
-      # ne les perd pas. Ils ne sont enregistrés que si leur clé exacte manquait. La clé suit
-      # pnpm-lock.yaml (les versions d'Expo, de React Native et des modules natifs) et app.json
-      # (le projet Android généré) ; les clés de repli reprennent le dernier cache, même ancien.
-      # Ceux de dev servent à toutes les PR.
+      # Les caches sont restaurés avant le build et enregistrés juste après. Ils ne sont enregistrés
+      # que si leur clé exacte manquait. La clé suit pnpm-lock.yaml (les versions d'Expo, de React
+      # Native et des modules natifs) et app.json (le projet Android généré) ; les clés de repli
+      # reprennent le dernier cache, même ancien.
       # ~/.gradle/caches contient aussi le cache de build de Gradle (build-cache-1), activé par
       # --build-cache : les tâches déjà compilées avec les mêmes entrées ne sont pas refaites.
       - name: Cache Gradle (lecture)
         id: gradle-cache
+        if: steps.apk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -114,6 +169,7 @@ jobs:
       # CMake lit CMAKE_<LANG>_COMPILER_LAUNCHER dans l'environnement. COMPILERCHECK=content : le
       # compilateur du NDK est reconnu à son contenu, pas à sa date d'installation.
       - name: Installation de ccache
+        if: steps.apk-cache.outputs.cache-hit != 'true'
         run: |
           command -v ccache || { sudo apt-get update -q && sudo apt-get install -y -q ccache; }
           {
@@ -126,6 +182,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Cache ccache (lecture)
         id: ccache-cache
+        if: steps.apk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
@@ -135,18 +192,20 @@ jobs:
       # Le dossier android/ est généré, jamais committé. Le build release est signé avec la clé de
       # debug fournie par le modèle d'Expo (signingConfigs.debug) : il ne sert qu'à ces tests.
       - name: Génération du projet Android
+        if: steps.apk-cache.outputs.cache-hit != 'true'
         working-directory: apps/mobile
         env:
           CI: '1'
         run: pnpm exec expo prebuild --platform android --no-install
       # --build-cache en ligne de commande : prebuild régénère android/gradle.properties.
       - name: Build release (x86_64, pour l'émulateur)
+        if: steps.apk-cache.outputs.cache-hit != 'true'
         working-directory: apps/mobile/android
         run: |
           ccache --zero-stats
           ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --build-cache
       - name: Statistiques de ccache dans le résumé
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.apk-cache.outputs.cache-hit != 'true' }}
         run: |
           command -v ccache > /dev/null || exit 0
           {
@@ -157,7 +216,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Cache Gradle (enregistrement)
-        if: ${{ steps.gradle-cache.outputs.cache-hit != 'true' }}
+        if: env.SAVE_BUILD_CACHES == 'true' && steps.apk-cache.outputs.cache-hit != 'true' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -165,11 +224,107 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Cache ccache (enregistrement)
-        if: ${{ steps.ccache-cache.outputs.cache-hit != 'true' }}
+        if: env.SAVE_BUILD_CACHES == 'true' && steps.apk-cache.outputs.cache-hit != 'true' && steps.ccache-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ${{ steps.ccache-cache.outputs.cache-primary-key }}
+      - name: Cache de l'APK (enregistrement)
+        if: steps.apk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.APK }}
+          key: ${{ steps.apk-cache.outputs.cache-primary-key }}
+
+      - name: APK pour les jobs des parcours
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk
+          path: ${{ env.APK }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # Instantané de l'émulateur (AVD), comme le documente android-emulator-runner : l'appareil créé et
+  # démarré une première fois est enregistré dans le cache, puis chaque job des parcours le reprend
+  # à partir de cet instantané au lieu d'un démarrage à froid. Les fichiers adb* gardent la clé qui
+  # autorise adb sur l'appareil. Ce job, lancé pendant la construction de l'APK, ne fait que
+  # vérifier que le cache existe ; sans lui, il crée l'AVD et son instantané.
+  avd:
+    needs: selection
+    if: needs.selection.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Cache de l'AVD (lecture)
+        id: avd-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          lookup-only: true
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ runner.os }}-${{ env.EMULATOR_API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}-${{ env.EMULATOR_PROFILE }}-${{ env.EMULATOR_BUILD }}
+      - name: Activer KVM pour l'émulateur
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Création de l'AVD et de son instantané
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.EMULATOR_API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          profile: ${{ env.EMULATOR_PROFILE }}
+          emulator-build: ${{ env.EMULATOR_BUILD }}
+          force-avd-creation: false
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: false
+          script: echo "AVD et instantané créés."
+      - name: Cache de l'AVD (enregistrement)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: ${{ steps.avd-cache.outputs.cache-primary-key }}
+
+  parcours:
+    name: parcours ${{ matrix.index }}/${{ matrix.total }}
+    needs: [selection, apk, avd]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # Chaque morceau va au bout : un échec ne cache pas les résultats des autres.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.selection.outputs.matrix) }}
+    env:
+      APK: ${{ github.workspace }}/apk/app-release.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Activer KVM pour l'émulateur
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: APK construit par le job apk
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk
+          path: apk
 
       - name: Installation de Maestro ${{ env.MAESTRO_VERSION }}
         run: |
@@ -179,39 +334,15 @@ jobs:
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
 
-      # Instantané de l'émulateur (AVD), comme le documente android-emulator-runner : l'appareil
-      # créé et démarré une première fois est enregistré dans le cache, puis chaque run le reprend
-      # à partir de cet instantané au lieu d'un démarrage à froid. Les fichiers adb* gardent la clé
-      # qui autorise adb sur l'appareil. Sans le cache, une étape crée l'AVD et son instantané.
+      # Le job avd garantit que l'instantané est en cache.
       - name: Cache de l'AVD (lecture)
-        id: avd-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          fail-on-cache-miss: true
           path: |
             ~/.android/avd/*
             ~/.android/adb*
           key: avd-${{ runner.os }}-${{ env.EMULATOR_API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}-${{ env.EMULATOR_PROFILE }}-${{ env.EMULATOR_BUILD }}
-      - name: Création de l'AVD et de son instantané
-        if: ${{ steps.avd-cache.outputs.cache-hit != 'true' }}
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: ${{ env.EMULATOR_API_LEVEL }}
-          target: ${{ env.EMULATOR_TARGET }}
-          arch: ${{ env.EMULATOR_ARCH }}
-          profile: ${{ env.EMULATOR_PROFILE }}
-          emulator-build: ${{ env.EMULATOR_BUILD }}
-          force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: false
-          script: echo "AVD et instantané créés."
-      - name: Cache de l'AVD (enregistrement)
-        if: ${{ steps.avd-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: ${{ steps.avd-cache.outputs.cache-primary-key }}
 
       - name: Démarrage du serveur de bout en bout
         run: |
@@ -220,16 +351,15 @@ jobs:
             || { cat "$RUNNER_TEMP/e2e-server.log"; exit 1; }
           cat "$RUNNER_TEMP/e2e-server.log"
 
-      # Chaque ligne de `script` est lancée à part, avec sh.
-      # Juste après le démarrage, l'émulateur peut afficher « Pixel Launcher isn't responding »
-      # par-dessus l'appli : hide_error_dialogs masque ces fenêtres du système (une appli qui plante
-      # fait toujours échouer les parcours, qui ne trouvent plus leurs éléments).
-      # Démarrage à froid : trois lancements après un arrêt forcé, chacun noté (tee) dans
-      # cold-start.txt, avec 5 s pour que l'appli finisse de s'afficher. Ces durées, sur un émulateur
-      # sans accélération graphique, sont données à titre d'information : elles ne font rien échouer.
       # L'émulateur part de l'instantané en cache ; -no-snapshot-save ne le modifie pas à l'arrêt.
-      - name: Émulateur, démarrage à froid et parcours Maestro
+      # Le premier morceau mesure aussi le démarrage à froid de l'appli, à titre d'information.
+      - name: Émulateur et parcours Maestro
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          E2E_FLOWS: ${{ matrix.flows }}
+          E2E_COUNT: ${{ matrix.count }}
+          E2E_TAGS: ${{ needs.selection.outputs.tags }}
+          E2E_COLD_START: ${{ matrix.index == 1 && '1' || '0' }}
         with:
           api-level: ${{ env.EMULATOR_API_LEVEL }}
           target: ${{ env.EMULATOR_TARGET }}
@@ -237,19 +367,31 @@ jobs:
           profile: ${{ env.EMULATOR_PROFILE }}
           emulator-build: ${{ env.EMULATOR_BUILD }}
           force-avd-creation: false
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-snapshot-save ${{ env.EMULATOR_OPTIONS }}
           disable-animations: true
           disable-spellchecker: true
-          script: |
-            adb wait-for-device
-            adb shell settings put global hide_error_dialogs 1
-            adb install -r "$APK"
-            for run in 1 2 3; do adb shell am force-stop dev.murphy.app; adb shell am start -W -n dev.murphy.app/.MainActivity | tee -a "$RUNNER_TEMP/cold-start.txt"; sleep 5; done
-            adb shell am force-stop dev.murphy.app
-            maestro test --format junit --output "$RUNNER_TEMP/maestro-output/rapport.xml" --test-output-dir "$RUNNER_TEMP/maestro-output" apps/mobile/e2e
+          script: bash apps/mobile/scripts/e2e-shard.sh
+
+      - name: Durée des parcours dans le résumé
+        if: ${{ !cancelled() }}
+        run: |
+          report="$RUNNER_TEMP/maestro-output/rapport.xml"
+          [ -f "$report" ] || exit 0
+          {
+            echo '### Parcours (durée en secondes)'
+            echo
+            echo '| Parcours | Durée | Résultat |'
+            echo '| --- | --- | --- |'
+            grep -o '<testcase [^>]*' "$report" | while read -r line; do
+              name=$(sed -n 's/.* name="\([^"]*\)".*/\1/p' <<< "$line")
+              time=$(sed -n 's/.* time="\([^"]*\)".*/\1/p' <<< "$line")
+              status=$(sed -n 's/.* status="\([^"]*\)".*/\1/p' <<< "$line")
+              echo "| $name | $time | ${status:-?} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Démarrage à froid dans le résumé
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.index == 1 }}
         run: |
           measures="$RUNNER_TEMP/cold-start.txt"
           [ -f "$measures" ] || exit 0
@@ -264,14 +406,38 @@ jobs:
               | awk '{printf "| %d | %s | %s |\n", NR, $1, $2}'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Captures, arbres des écrans et journaux de Maestro, capture de l'écran et arbre de ses
+      # éléments (uiautomator) au moment de l'échec, et journal du serveur.
       - name: Artefacts Maestro en cas d'échec
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: maestro
+          name: maestro-${{ matrix.index }}
           path: |
             ${{ runner.temp }}/maestro-output
             ${{ runner.temp }}/e2e-server.log
             ${{ runner.temp }}/cold-start.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  # Le résultat que lisent les outils du projet : réussi si rien n'est à jouer ou si chaque morceau
+  # a réussi ; en échec si un seul morceau a échoué, a été annulé ou n'a pas tourné. Ignoré, comme
+  # tout le workflow, sur une PR sans l'étiquette `e2e`.
+  e2e:
+    needs: [selection, apk, avd, parcours]
+    if: ${{ always() && needs.selection.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Résultat des parcours
+        env:
+          SELECTION: ${{ needs.selection.result }}
+          RUN: ${{ needs.selection.outputs.run }}
+          APK: ${{ needs.apk.result }}
+          AVD: ${{ needs.avd.result }}
+          PARCOURS: ${{ needs.parcours.result }}
+        run: |
+          if [ "$SELECTION" != success ]; then echo "::error::sélection : $SELECTION"; exit 1; fi
+          if [ "$RUN" != true ]; then echo "Rien à jouer : la PR ne touche aucun écran de l'appli."; exit 0; fi
+          echo "apk : $APK, avd : $AVD, parcours : $PARCOURS"
+          [ "$APK" = success ] && [ "$AVD" = success ] && [ "$PARCOURS" = success ]

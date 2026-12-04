@@ -37,9 +37,38 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test:coverage
+      # Sur une PR, les tests et la couverture ne tournent que pour les paquets touchés et ceux qui
+      # en dépendent (`...[HEAD^1]` : le commit vérifié est la fusion de la PR dans sa base, son
+      # premier parent est la base). Tout tourne sur dev et main, et dès qu'un fichier hors des
+      # paquets et de docs/ change : racine, pnpm-lock.yaml, pnpm-workspace.yaml, configs
+      # partagées, workflows. Les autres contrôles tournent toujours sur tout le dépôt.
+      - name: Paquets à tester
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo 'Tous les paquets.'; exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          printf '%s\n' "$changed"
+          if grep -qvE '^(apps/[^/]+/|packages/[^/]+/|docs/)' <<< "$changed"; then
+            echo 'Un fichier commun change : tous les paquets.'
+          else
+            echo 'filter=...[HEAD^1]' >> "$GITHUB_OUTPUT"
+            echo 'Paquets touchés et ceux qui en dépendent :'
+            pnpm --filter '...[HEAD^1]' --filter '!murphy' ls --depth -1
+          fi
+      - name: Tests et couverture
+        env:
+          FILTER: ${{ steps.scope.outputs.filter }}
+        run: |
+          if [ -z "$FILTER" ]; then pnpm test:coverage; else pnpm --filter "$FILTER" --filter '!murphy' run --if-present test:coverage; fi
       - name: Performance du serveur
-        run: pnpm --filter @murphy/server perf
+        env:
+          FILTER: ${{ steps.scope.outputs.filter }}
+        run: |
+          if [ -z "$FILTER" ]; then pnpm --filter @murphy/server perf; else pnpm --filter "$FILTER" --filter '!murphy' run --if-present perf; fi
       - run: pnpm knip
       - run: pnpm secretlint
       - name: Clés SonarCloud en minuscules

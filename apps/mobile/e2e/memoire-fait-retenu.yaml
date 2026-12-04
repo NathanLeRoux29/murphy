@@ -6,6 +6,8 @@
 # discussions (recherche-discussions.yaml) ne doit pas les trouver.
 appId: dev.murphy.app
 name: Fait retenu, corrigé puis annulé
+tags:
+  - memoire
 env:
   SERVER_URL: http://10.0.2.2:3000
 ---

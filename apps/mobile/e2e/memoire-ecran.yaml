@@ -3,6 +3,8 @@
 # commence par la vider si un autre y a laissé des faits.
 appId: dev.murphy.app
 name: Écran Mémoire
+tags:
+  - memoire
 env:
   SERVER_URL: http://10.0.2.2:3000
 ---

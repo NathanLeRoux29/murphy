@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Un morceau des parcours Maestro, lancé par android-emulator-runner une fois l'émulateur démarré
+# (.github/workflows/mobile-e2e.yml, job « parcours »).
+# Entrées : APK (chemin de l'APK), E2E_FLOWS (parcours séparés par des espaces), E2E_COUNT (leur
+# nombre), E2E_TAGS (tags retenus, vide quand tout tourne) et E2E_COLD_START (1 : mesure du
+# démarrage à froid, à titre d'information, dans cold-start.txt).
+# En cas d'échec, une capture de l'écran et l'arbre de ses éléments (uiautomator) sont ajoutés aux
+# sorties de Maestro, jointes au job.
+set -euo pipefail
+
+out="$RUNNER_TEMP/maestro-output"
+mkdir -p "$out"
+
+# Juste après la reprise de l'instantané, le système peut afficher « Pixel Launcher isn't
+# responding » par-dessus l'appli, et la fenêtre reste ouverte : Maestro ne voit plus l'appli. Le
+# réglage hide_error_dialogs n'est relu qu'au prochain changement de configuration : ces fenêtres
+# sont donc fermées par la diffusion CLOSE_SYSTEM_DIALOGS, à laquelle elles obéissent. Les parcours
+# ferment aussi celle qui apparaîtrait plus tard (e2e/common/reglages.yaml).
+close_system_dialogs() {
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null || true
+}
+
+capture_screen() {
+  adb exec-out screencap -p > "$out/ecran-final.png" || true
+  adb shell uiautomator dump /sdcard/ecran-final.xml > /dev/null && adb pull /sdcard/ecran-final.xml "$out/" > /dev/null || true
+  adb shell dumpsys window | grep -iE "not responding|Application Error" > "$out/fenetres-systeme.txt" || true
+}
+
+adb wait-for-device
+adb shell settings put global hide_error_dialogs 1
+adb install -r "$APK"
+close_system_dialogs
+
+if [ "${E2E_COLD_START:-0}" = 1 ]; then
+  # Trois lancements après un arrêt forcé, avec 3 s pour que l'appli finisse de s'afficher.
+  for run in 1 2 3; do
+    adb shell am force-stop dev.murphy.app
+    adb shell am start -W -n dev.murphy.app/.MainActivity | tee -a "$RUNNER_TEMP/cold-start.txt"
+    sleep 3
+  done
+  adb shell am force-stop dev.murphy.app
+  close_system_dialogs
+fi
+
+read -r -a flows <<< "$E2E_FLOWS"
+tag_args=()
+if [ -n "${E2E_TAGS:-}" ]; then tag_args=(--include-tags "$E2E_TAGS"); fi
+
+status=0
+maestro test --format junit --output "$out/rapport.xml" --test-output-dir "$out" \
+  "${tag_args[@]}" "${flows[@]}" || status=$?
+
+# Aucun parcours ne doit manquer : le rapport en compte autant que le morceau en a reçu.
+played=$(grep -c '<testcase' "$out/rapport.xml" || true)
+if [ "$played" != "$E2E_COUNT" ]; then
+  echo "::error::$played parcours joués sur $E2E_COUNT attendus"
+  status=1
+fi
+
+if [ "$status" != 0 ]; then capture_screen; fi
+exit "$status"
