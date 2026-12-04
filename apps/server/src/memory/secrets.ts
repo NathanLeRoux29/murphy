@@ -6,7 +6,10 @@
  */
 export type SecretKind = 'card' | 'key' | 'random' | 'password' | 'code';
 
-/** Keys and tokens with a known prefix, read on the text as written (once NFKC normalized). */
+/**
+ * Keys and tokens with a known prefix, read on the text as written (once NFKC normalized). The
+ * issues Murphy proposes share them (`tools/issueSecrets.ts`), with the card and random rules.
+ */
 const KEY_PATTERNS: readonly RegExp[] = [
   // OpenAI, Anthropic and the many services that copied their `sk-` keys.
   /\bsk-[A-Za-z0-9_-]{20,}/,
@@ -34,6 +37,11 @@ const KEY_PATTERNS: readonly RegExp[] = [
   // The header of a private key in PEM.
   /BEGIN [A-Z ]*PRIVATE KEY/,
 ];
+
+/** Whether the text holds a key or a token with a known prefix (`KEY_PATTERNS`). */
+export function hasKnownKey(plain: string): boolean {
+  return KEY_PATTERNS.some((pattern) => pattern.test(plain));
+}
 
 /**
  * Digits in groups, as a card number is written: split by one space (a no-break one included once
@@ -74,7 +82,7 @@ function passesLuhn(digits: string): boolean {
  * block, 13 to 19 digits in all, passing the Luhn checksum. A phone number, a time or a date has
  * shorter groups; a number named SIRET or SIREN is a company's.
  */
-function hasCardNumber(text: string): boolean {
+export function hasCardNumber(text: string): boolean {
   for (const match of text.matchAll(DIGIT_GROUPS)) {
     if (COMPANY_NUMBER.test(text.slice(0, match.index))) continue;
     const groups = match[0].split(GROUP_SEPARATOR);
@@ -98,28 +106,27 @@ const LONG_RUN = /[A-Za-z0-9]{20,}/g;
 const RANDOM_CAPITALS = 0.25;
 
 /**
- * Whether the text holds a long random string: 20 letters and digits in a row, with a digit, or
- * with capitals and small letters mixed like base64. A long word has no digit; a long number, even
- * with a letter, is no key; dashes, dots and slashes split addresses and identifiers into shorter
+ * The long random strings of the text: 20 letters and digits in a row, with a digit, or with
+ * capitals and small letters mixed like base64. A long word has no digit; a long number, even with
+ * a letter, is no key; dashes, dots and slashes split addresses and identifiers into shorter
  * blocks.
  */
-function hasRandomString(text: string): boolean {
-  for (const [run] of text.matchAll(LONG_RUN)) {
+export function randomStrings(text: string): string[] {
+  return [...text.matchAll(LONG_RUN)].flatMap(([run]) => {
     const capitals = run.replace(/[^A-Z]/g, '').length;
     const small = run.replace(/[^a-z]/g, '').length;
     const letters = capitals + small;
-    if (letters < 2) continue;
-    if (/\d/.test(run)) return true;
-    if (small > 0 && capitals / letters >= RANDOM_CAPITALS) return true;
-  }
-  return false;
+    if (letters < 2) return [];
+    if (/\d/.test(run)) return [run];
+    return small > 0 && capitals / letters >= RANDOM_CAPITALS ? [run] : [];
+  });
 }
 
 /**
  * The text as the password and code rules read it: without accents, with straight apostrophes. The
  * case stays, for the value of a password; the rules themselves ignore it.
  */
-function normalized(text: string): string {
+export function normalized(text: string): string {
   return text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
@@ -127,7 +134,7 @@ function normalized(text: string): string {
 }
 
 /** Phrases that name a password or a code without giving one: left out before the rules run. */
-const HARMLESS = new RegExp(
+export const HARMLESS = new RegExp(
   String.raw`\b(?:` +
     [
       String.raw`gestionnaires?\s+de\s+mots?[\s-]+de[\s-]+passe`,
@@ -302,7 +309,7 @@ const NAMED_KEY = new RegExp(
 export function findSecret(text: string): SecretKind | undefined {
   // Full-width letters and digits, no-break spaces and the like read as their plain forms.
   const plain = text.normalize('NFKC');
-  if (KEY_PATTERNS.some((pattern) => pattern.test(plain))) return 'key';
+  if (hasKnownKey(plain)) return 'key';
   if (hasCardNumber(plain)) return 'card';
   const cased = normalized(plain).replace(HARMLESS, ' _ ');
   const words = cased.toLowerCase();
@@ -311,6 +318,6 @@ export function findSecret(text: string): SecretKind | undefined {
   }
   if (CODE_PATTERNS.some((pattern) => pattern.test(words))) return 'code';
   if (NAMED_KEY.test(words)) return 'key';
-  if (hasRandomString(plain)) return 'random';
+  if (randomStrings(plain).length > 0) return 'random';
   return undefined;
 }

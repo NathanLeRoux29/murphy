@@ -70,7 +70,7 @@ function runContext(db: Db, action: StoredAction, signal: AbortSignal): ToolCont
     signal,
     sources: new ReplySources(),
     memory: new ReplyMemory({ messageId, facts: [], emit: noop }),
-    actions: { messageId, proposed: noop, client: {}, toolsUsed: () => [] },
+    actions: { messageId, proposed: noop, client: {}, previousTools: [], toolsUsed: () => [] },
     actionId: action.id,
   };
 }

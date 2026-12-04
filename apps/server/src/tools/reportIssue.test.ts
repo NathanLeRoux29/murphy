@@ -44,7 +44,8 @@ const BUG = {
 const CONTEXT = {
   appVersion: '0.4.0',
   platform: 'android 15',
-  tools: ['web_search'],
+  previousTools: ['web_search'],
+  tools: ['datetime'],
   date: '2026-12-04',
 };
 
@@ -82,10 +83,17 @@ describe('report_issue', () => {
     await github.close();
   });
 
-  /** The model calls the tool, in a reply whose app sent `client` and whose bubbles were `tools`. */
+  /**
+   * The model calls the tool, in a reply whose app sent `client`, after a reply of Murphy whose
+   * bubbles were `previousTools`, its own bubbles so far `tools`.
+   */
   function call(
     input: unknown,
-    { client = {}, tools = [] }: { client?: object; tools?: string[] } = {},
+    {
+      client = {},
+      previousTools = [],
+      tools = [],
+    }: { client?: object; previousTools?: string[]; tools?: string[] } = {},
   ): Promise<unknown> {
     const sdk = toSdkTools(
       [tool],
@@ -96,6 +104,7 @@ describe('report_issue', () => {
           messageId,
           proposed: (action) => proposed.push(action),
           client,
+          previousTools,
           toolsUsed: () => tools,
         },
       }),
@@ -133,8 +142,15 @@ describe('report_issue', () => {
   describe('its proposal', () => {
     it('saves the arguments with the context of the reply, and shows the issue as it will go', async () => {
       const result = await call(
-        { ...BUG, context: { appVersion: '9.9.9', tools: [], date: '2000-01-01' } },
-        { client: { appVersion: '0.4.0', platform: 'android 15' }, tools: ['web_search'] },
+        {
+          ...BUG,
+          context: { appVersion: '9.9.9', previousTools: [], tools: [], date: '2000-01-01' },
+        },
+        {
+          client: { appVersion: '0.4.0', platform: 'android 15' },
+          previousTools: ['web_search'],
+          tools: ['datetime'],
+        },
       );
 
       expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
@@ -151,7 +167,11 @@ describe('report_issue', () => {
 
     it('says the version is unknown when the app gave none', async () => {
       await call(BUG);
-      expect(action()?.args['context']).toEqual({ tools: [], date: '2026-12-04' });
+      expect(action()?.args['context']).toEqual({
+        previousTools: [],
+        tools: [],
+        date: '2026-12-04',
+      });
       expect(action()?.proposal.detail).toContain("- Version de l'appli inconnue");
     });
 
@@ -162,8 +182,8 @@ describe('report_issue', () => {
         title: 'feat(server): demander à @octocat',
         body: 'Comme fixes #12.',
       });
-      expect(action()?.proposal.title).toBe('feat(server): demander à `@octocat`');
-      expect(action()?.proposal.detail).toContain('Comme `fixes #12`.');
+      expect(action()?.proposal.title).toBe('feat(server): demander à \uFF20octocat');
+      expect(action()?.proposal.detail).toContain('Comme fixes \uFF0312.');
     });
 
     it('reads a blank scope as none', async () => {
@@ -172,7 +192,7 @@ describe('report_issue', () => {
     });
 
     it('keeps the line breaks of the text, and nothing invisible', async () => {
-      await call({ ...BUG, kind: 'feature', body: 'Un\r\nrappel\tle​ matin.' });
+      await call({ ...BUG, kind: 'feature', body: 'Un\r\nrappel\tle\u200B matin.' });
       expect(action()?.args['body']).toBe('Un\nrappel le matin.');
     });
 
@@ -204,6 +224,18 @@ describe('report_issue', () => {
       expect(await call({ ...BUG, ...change })).toEqual({ ok: false, error: REPORT_ISSUE_SECRET });
       expect(action()).toBeUndefined();
       expect(proposed).toEqual([]);
+    });
+
+    it('tells the model to say what to take out, and to propose it again once at most', () => {
+      expect(REPORT_ISSUE_SECRET).toMatch(/what to take out/);
+      expect(REPORT_ISSUE_SECRET).toMatch(/once at most/);
+    });
+
+    it('proposes a bug that names a password or a code without giving it', async () => {
+      const body =
+        "Le code d'accès est refusé. Erreur code 500 depuis 3f2a9c1e8b7d6f5a4c3b2a1e0d9c8b7a6f5e4d3c.\n" +
+        'Attendu : le mot de passe est masqué';
+      expect(await call({ ...BUG, body })).toEqual({ ok: true, value: ACTION_PROPOSED });
     });
   });
 
@@ -295,6 +327,16 @@ describe('report_issue', () => {
         ok: true,
         value: { label: 'Issue #1', url: 'https://github.com/proprietaire/depot/issues/1' },
       });
+      expect(github.issues).toHaveLength(1);
+    });
+
+    it('finds the earlier attempt even once its labels were taken off', async () => {
+      github.failures.push(undefined, 'lost-answer');
+      await run(args);
+      const [created] = github.issues;
+      if (created !== undefined) created.labels = [];
+
+      expect(await run(args)).toMatchObject({ ok: true, value: { label: 'Issue #1' } });
       expect(github.issues).toHaveLength(1);
     });
 

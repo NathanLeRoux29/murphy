@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { MemoryError } from '../db/memory.js';
 import { normalizedRef, type ReplyMemory } from '../memory/replyMemory.js';
+import { absentIfBlank } from './blankArgument.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
 /** The tool's name, as the model calls it: the system instructions follow whether it is offered. */
@@ -30,11 +31,6 @@ const ref = z.string().describe('The ref of a fact of the memory card: f1, f2…
 const origin = z
   .enum(['said', 'inferred'])
   .describe('said: the owner said it; inferred: your own solid deduction.');
-
-/** A blank string, as models often send for an argument they do not use, reads as absent. */
-function absentIfBlank(value: unknown): unknown {
-  return typeof value === 'string' && value.trim() === '' ? undefined : value;
-}
 
 /**
  * One flat object rather than a union: some providers refuse a JSON Schema whose root is not an

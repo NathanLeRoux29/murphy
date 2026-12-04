@@ -816,7 +816,7 @@ describe('POST /conversations/:id/messages', () => {
     };
     const test = await buildTestApp({ llm });
     const { id } = test.db.conversations.create();
-    const post = (url: string, headers: Record<string, string>) =>
+    const post = (url: string, headers: Record<string, string | string[]>) =>
       test.app.inject({
         method: 'POST',
         url,
@@ -833,10 +833,16 @@ describe('POST /conversations/:id/messages', () => {
       'x-murphy-platform': 'a'.repeat(MAX_CLIENT_INFO_LENGTH + 1),
     });
     await post(`/conversations/${id}/messages`, {});
+    // Node joins a repeated header into one value (`0.4.0, 0.4.1`): ignored, as any invalid one.
+    await post(`/conversations/${id}/messages`, {
+      [APP_VERSION_HEADER]: ['0.4.0', '0.4.1'],
+      [PLATFORM_HEADER]: 'android 15',
+    });
     expect(clients).toEqual([
       { appVersion: '0.4.0', platform: 'android 15' },
       { appVersion: '0.4.1' },
       {},
+      { platform: 'android 15' },
     ]);
   });
 

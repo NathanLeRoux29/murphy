@@ -318,6 +318,21 @@ function failureOfNewReply(
   return { row: { status: 'error', content: '' }, code, outcome: `error:${code}` };
 }
 
+/** The tools of a reply's bubbles, by name, each once, in the order of their first bubble. */
+function toolsOf(activity: readonly ActivityEntry[] | undefined): string[] {
+  return [...new Set((activity ?? []).flatMap(({ tool }) => tool ?? []))];
+}
+
+/**
+ * The tools of Murphy's reply before the one being generated: the last reply ahead of the owner's
+ * message it answers, the one a report most likely speaks of. None without such a reply.
+ */
+function previousReplyTools(messages: Message[], userMessageId: string): string[] {
+  const asked = messages.findIndex(({ id }) => id === userMessageId);
+  const before = messages.slice(0, Math.max(asked, 0)).findLast(({ role }) => role === 'assistant');
+  return toolsOf(before?.activity);
+}
+
 /**
  * The first user message of the conversation, when it is the one being
  * answered: only that reply may name the conversation. Decided from the stored
@@ -450,7 +465,8 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           stream.send({ type: 'action-proposed', action });
         },
         client: context.client,
-        toolsUsed: () => [...new Set(activity.entries().flatMap(({ tool }) => tool ?? []))],
+        previousTools: previousReplyTools(history, context.userMessageId),
+        toolsUsed: () => toolsOf(activity.entries()),
       };
       for await (const chunk of llm.streamChat({
         // Read at reply time: a personality change applies from the next reply on, and the card

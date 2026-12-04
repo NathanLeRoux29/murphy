@@ -15,7 +15,8 @@ const ACTION_ID = '0b9f6f0e-3a51-4c49-9f0a-6d2f5a1e8c47';
 const CONTEXT = {
   appVersion: '0.4.0',
   platform: 'android 15',
-  tools: ['web_search', 'read_page'],
+  previousTools: ['web_search', 'read_page'],
+  tools: [],
   date: '2026-12-04',
 };
 
@@ -25,35 +26,56 @@ const BUG: IssueContent = {
   context: CONTEXT,
 };
 
+/** The full-width at sign, number sign and slash: visible, but never a mention nor a reference. */
+const AT = '\uFF20';
+const HASH = '\uFF03';
+const SLASH = '\uFF0F';
+
 describe('neutralized', () => {
   it.each([
-    ['a mention', 'Vu avec @octocat hier.', 'Vu avec `@octocat` hier.'],
-    ['a team mention', 'Voir @org/equipe.', 'Voir `@org/equipe`.'],
-    ['a mention at the start', '@octocat regarde', '`@octocat` regarde'],
-    ['fixes #12', 'Ça fixes #12 aussi.', 'Ça `fixes #12` aussi.'],
-    ['Closes #3', 'Closes #3', '`Closes #3`'],
-    ['resolved: #4', 'resolved: #4', '`resolved: #4`'],
-    ['fix another repository', 'fix proprietaire/depot#7', '`fix proprietaire/depot#7`'],
+    ['a mention', 'Vu avec @octocat hier.', `Vu avec ${AT}octocat hier.`],
+    ['a team mention', 'Voir @org/equipe.', `Voir ${AT}org/equipe.`],
+    ['a mention at the start', '@octocat regarde', `${AT}octocat regarde`],
+    ['an escaped mention', 'Vu avec \\@octocat.', `Vu avec \\${AT}octocat.`],
+    ['a mention between spaced backticks', 'Vu avec ` @octocat `.', `Vu avec \` ${AT}octocat \`.`],
+    ['a mention after a backtick', 'a`@octocat', `a\`${AT}octocat`],
+    ['inline code holding a mention', 'Lance `npm @octocat`.', `Lance \`npm ${AT}octocat\`.`],
+    ['an e-mail address', 'Écris à nom@exemple.test.', `Écris à nom${AT}exemple.test.`],
+    ['a scoped package', "import '@murphy/shared'", `import '${AT}murphy/shared'`],
+    ['a decimal entity', '&#64;octocat', '&amp;#64;octocat'],
+    ['a padded decimal entity', '&#0064;octocat', '&amp;#0064;octocat'],
+    ['a hexadecimal entity', '&#x40;octocat', '&amp;#x40;octocat'],
+    ['a capital hexadecimal entity', '&#X40;octocat', '&amp;#X40;octocat'],
+    ['a numeric entity without semicolon', '&#64octocat', '&amp;#64octocat'],
+    ['a named entity', '&commat;octocat', '&amp;commat;octocat'],
+    ['fixes #12', 'Ça fixes #12 aussi.', `Ça fixes ${HASH}12 aussi.`],
+    ['Closes #3', 'Closes #3', `Closes ${HASH}3`],
+    ['resolved: #4', 'resolved: #4', `resolved: ${HASH}4`],
+    ['fix another repository', 'fix proprietaire/depot#7', `fix proprietaire/depot${HASH}7`],
+    ['fix GH-8', 'fix GH-8', 'fix GH\uFF0D8'],
     [
       'close an issue by its address',
       'close https://github.com/proprietaire/depot/issues/9',
-      '`close https://github.com/proprietaire/depot/issues/9`',
+      `close https://github.com/proprietaire/depot/issues${SLASH}9`,
     ],
-  ])('quotes %s', (_, text, expected) => {
+  ])('neutralizes %s', (_, text, expected) => {
     expect(neutralized(text)).toBe(expected);
   });
 
   it.each([
-    ['an e-mail address', 'Écris à nom@exemple.test.'],
     ['a plain issue number', "C'est comme #12."],
     ['a keyword without number', 'Il faut fix le bouton.'],
     ['a word ending like a keyword', 'prefixes #12'],
+    ['an ampersand', 'R&D & co'],
+    ['backticks', 'Lance `pnpm check`.'],
   ])('leaves %s alone', (_, text) => {
     expect(neutralized(text)).toBe(text);
   });
 
-  it('adds no invisible character', () => {
-    expect(neutralized('@octocat fixes #12')).toMatch(/^[\x20-\x7e]+$/);
+  it('adds no invisible character, and no backtick', () => {
+    const text = neutralized('@octocat fixes #12');
+    expect(text).toBe(`${AT}octocat fixes ${HASH}12`);
+    expect(text).not.toMatch(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF`]/);
   });
 });
 
@@ -73,7 +95,7 @@ describe('issueBody', () => {
         '',
         "- Version de l'appli : 0.4.0",
         '- Système : android 15',
-        '- Outils utilisés dans la réponse : `web_search`, `read_page`',
+        '- Outils de la réponse précédente : `web_search`, `read_page`',
         '- Date : 2026-12-04',
         '',
         ISSUE_FOOTER,
@@ -108,12 +130,26 @@ describe('issueBody', () => {
   });
 
   it('says the version and the system are unknown when the app gave none, and when no tool ran', () => {
-    const body = issueBody({ ...BUG, context: { tools: [], date: '2026-12-04' } });
+    const body = issueBody({
+      ...BUG,
+      context: { previousTools: [], tools: [], date: '2026-12-04' },
+    });
     expect(body).toContain(
       [
         "- Version de l'appli inconnue",
         '- Système inconnu',
-        '- Outils utilisés dans la réponse : aucun',
+        '- Outils de la réponse précédente : aucun',
+        '- Date : 2026-12-04',
+      ].join('\n'),
+    );
+  });
+
+  it('adds the tools of the reply under way, when it used some', () => {
+    const body = issueBody({ ...BUG, context: { ...CONTEXT, tools: ['datetime'] } });
+    expect(body).toContain(
+      [
+        '- Outils de la réponse précédente : `web_search`, `read_page`',
+        '- Outils de cette réponse : `datetime`',
         '- Date : 2026-12-04',
       ].join('\n'),
     );
@@ -125,8 +161,9 @@ describe('issueBody', () => {
       body: 'Demander à @octocat, ça fixes #12.',
       context: { ...CONTEXT, platform: 'android @15' },
     });
-    expect(body).toContain('Demander à `@octocat`, ça `fixes #12`.');
-    expect(body).toContain('- Système : android `@15`');
+    expect(body).toContain(`Demander à ${AT}octocat, ça fixes ${HASH}12.`);
+    expect(body).toContain(`- Système : android ${AT}15`);
+    expect(body).not.toContain('@');
   });
 });
 

@@ -1111,7 +1111,13 @@ Le serveur construit lui-même le texte, en Markdown :
 - puis la section « Contexte » ;
 - puis la ligne « Créée par Murphy depuis l'appli, à discuter avant toute réalisation. ».
 
-Les mentions (`@nom`, `@org/equipe`) et les mots-clés de fermeture suivis d'une issue (`fixes #12`, `Closes: #3`, `resolve proprietaire/depot#7`, ou l'adresse de l'issue) sont mis entre accents graves, dans le titre comme dans le texte : ils restent lisibles, mais GitHub ne prévient personne et ne ferme aucune issue. Aucun caractère invisible n'est ajouté.
+Dans le titre comme dans le texte, contexte compris, rien de ce que GitHub interprète ne passe :
+
+- chaque `@` devient `＠` (arobase pleine chasse, U+FF20) : `@nom`, `@org/equipe`, `\@nom`, `` `@nom` ``, une adresse e-mail ou `@murphy/shared` restent lisibles, mais ne préviennent personne ;
+- une entité HTML (`&#64;`, `&#x40;`, `&commat;`, et toute entité numérique ou nommée) voit son `&` devenir `&amp;` : elle s'affiche telle quelle au lieu de donner `@` ;
+- après un mot-clé de fermeture (`fixes`, `closes`, `resolved`…), le signe qui fait la référence passe en pleine chasse : `fixes #12` devient `fixes ＃12` (U+FF03), `fix GH-8` prend un tiret pleine chasse, et l'adresse d'une issue une barre oblique pleine chasse avant son numéro. Aucune issue n'est fermée.
+
+Aucun caractère invisible n'est ajouté, et aucun accent grave : un accent grave se contourne.
 
 La carte (`proposal`) reprend le titre ainsi neutralisé, et son détail est le texte complet de l'issue : **ce qui part sur GitHub est exactement ce que la carte montre**, plus une seule ligne cachée à la fin, le marqueur de l'action (voir [Idempotence](#idempotence)).
 
@@ -1119,8 +1125,9 @@ La carte (`proposal`) reprend le titre ainsi neutralisé, et son détail est le 
 
 Le contexte ne vient **jamais du modèle** : le schéma de l'outil que voit le modèle n'a pas de champ `context`, et le serveur le remplit au moment de la proposition, sous `args.context`. Une modification (`PATCH /actions/:id`) garde le contexte de la proposition, quoi qu'elle envoie sous cette clé. Il contient :
 
-- la version de l'appli et son système, que l'appli envoie avec chaque message (`POST /conversations/:id/messages` et sa reprise) dans deux en-têtes facultatifs : `X-Murphy-App-Version` (par exemple `0.4.0`) et `X-Murphy-Platform` (par exemple `android 15`). Chaque valeur fait 1 à 64 caractères, sur une ligne, sans caractère invisible ; une valeur absente, répétée ou invalide est ignorée, sans refuser le message. Sans eux, le contexte dit « Version de l'appli inconnue » et « Système inconnu ». Les noms des en-têtes et leur schéma sont dans `packages/shared` (`clientInfo.ts`) ;
-- les outils utilisés dans la réponse jusqu'à la proposition : les noms des outils de ses bulles (`web_search`, `read_page`…), chacun une fois, jamais le texte des bulles ;
+- la version de l'appli et son système, que l'appli envoie avec chaque message (`POST /conversations/:id/messages` et sa reprise) dans deux en-têtes facultatifs : `X-Murphy-App-Version` (par exemple `0.4.0`) et `X-Murphy-Platform` (par exemple `android 15`). Chaque valeur fait 1 à 64 caractères, sur une ligne, sans caractère invisible ; une valeur absente, répétée (Node colle les doublons en `0.4.0, 0.4.1` : le serveur compte les en-têtes bruts) ou invalide est ignorée, sans refuser le message. Sans eux, le contexte dit « Version de l'appli inconnue » et « Système inconnu ». Les noms des en-têtes et leur schéma sont dans `packages/shared` (`clientInfo.ts`) ;
+- « Outils de la réponse précédente » : les noms des outils des bulles de la réponse de Murphy juste avant ton message (celle dont tu parles le plus souvent), chacun une fois, jamais le texte des bulles, ou « aucun » ;
+- « Outils de cette réponse » : ceux des bulles de la réponse qui propose l'issue, jusqu'à la proposition, seulement s'il y en a ;
 - la date du jour, dans le fuseau du serveur (`2026-12-04`).
 
 Il ne contient jamais d'extrait de discussion ni de fait de la mémoire.
@@ -1131,12 +1138,15 @@ Chaque issue reçoit `bug` ou `feature`, puis `à discuter`, puis la partie quan
 
 ### Secrets
 
-Le [filtre des secrets](#faits-refusés) de la mémoire passe sur le titre et le texte de l'issue, en entier puis ligne par ligne :
+Un filtre propre aux issues (`src/tools/issueSecrets.ts`) passe sur le titre et sur le texte. Il cherche des **valeurs** de secrets, pas leurs noms, et reprend des règles du [filtre de la mémoire](#faits-refusés) sans le changer :
 
-- à la proposition, un secret bloque tout : rien n'est enregistré, et le modèle reçoit un message clair qui lui demande de te le dire et de proposer de la reformuler sans ;
+- refusés : un mot de passe, un code ou une clé suivi d'une valeur (`mot de passe : hunter2`, `code d'accès = abc123`, `PIN : 1234`, `code 4829` : 4 chiffres au moins juste après le nom ou son introduction, ou un mot de 5 caractères au moins mêlant lettres et chiffres dans les 6 mots qui suivent le nom) ; un jeton connu (`ghp_`, `github_pat_`, `sk-`, `AKIA`…) ; un numéro de carte qui passe le contrôle de Luhn ; un IBAN qui passe son contrôle ; une longue chaîne aléatoire ;
+- acceptés : le nom d'un secret sans valeur (« Le code d'accès est refusé. », « Attendu : le mot de passe est masqué »), un code HTTP ou d'erreur à 3 chiffres (« Erreur code 500 », « code d'erreur 503 »), un SHA de commit de 7 à 40 caractères hexadécimaux.
+
+Quand il trouve un secret :
+
+- à la proposition, rien n'est enregistré, et le modèle reçoit un message clair : te dire quoi retirer (le genre de valeur, sans la répéter), reproposer **une fois au plus** sans elle, puis s'arrêter si elle est encore refusée ;
 - après une modification, `PATCH /actions/:id` répond `400` (`invalid_request`) : « Le titre ou le texte ressemble à un mot de passe, un code, un numéro de carte ou une clé : le dépôt est public, l'issue n'est pas enregistrée. » ; rien ne change.
-
-Le filtre est prudent : « code 500 » ou « code : 404 » ressemblent à un code et sont refusés ; écris plutôt « erreur 500 ».
 
 ### Création sur GitHub
 
@@ -1146,7 +1156,7 @@ Le résultat de l'action est `{ "label": "Issue #182", "url": "https://github.co
 
 ### Idempotence
 
-Le texte envoyé finit par un marqueur caché, invisible sur GitHub : `<!-- murphy-action: <identifiant de l'action> -->`. Avant de créer, l'outil lit les 50 dernières issues du dépôt qui portent `à discuter`, ouvertes ou fermées, par l'API des issues elle-même (`GET /repos/{GITHUB_REPO}/issues?state=all&labels=%C3%A0%20discuter&sort=created&direction=desc&per_page=50`), jamais par l'API de recherche, qui a du retard. Si l'une finit par le marqueur de l'action, elle est le résultat, et rien n'est créé. Un marqueur écrit dans ta description ne compte pas : le texte écrit par Murphy finit toujours par sa ligne de fin. Limite : une issue dont on a retiré `à discuter` entre la tentative perdue et le réessai, ou plus de 50 issues créées entre-temps, ne serait pas retrouvée.
+Le texte envoyé finit par un marqueur caché, invisible sur GitHub : `<!-- murphy-action: <identifiant de l'action> -->`. Avant de créer, l'outil lit les 50 dernières issues du dépôt, ouvertes ou fermées, **quelles que soient leurs étiquettes** (retirer `à discuter` ne fait donc pas de doublon), par l'API des issues elle-même (`GET /repos/{GITHUB_REPO}/issues?state=all&sort=created&direction=desc&per_page=50`), jamais par l'API de recherche, qui a du retard. Si l'une finit par le marqueur de l'action, elle est le résultat, et rien n'est créé. Le marqueur reste sûr sans filtre : il est à la toute fin du texte et contient l'identifiant aléatoire (UUID) de l'action ; un marqueur écrit dans ta description ne compte pas, le texte écrit par Murphy finissant toujours par sa ligne de fin. Limite : si plus de 50 issues (ou pull requests, que l'API compte avec les issues) sont créées entre la tentative perdue et le réessai, l'issue ne serait pas retrouvée.
 
 ### Créer le jeton GitHub
 

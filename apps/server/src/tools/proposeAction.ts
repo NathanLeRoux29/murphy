@@ -1,7 +1,8 @@
 import { actionArgsSchema, actionProposalSchema, type ActionArgs } from '@murphy/shared';
+import type { JSONValue } from 'ai';
+
 import { ActionError, shownAction } from '../db/actions.js';
 import { toldAction } from '../llm/history.js';
-import type { JSONValue } from 'ai';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
 /**

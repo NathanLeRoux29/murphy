@@ -304,7 +304,7 @@ describe('startServer', () => {
         kind: 'feature',
         title: 'feat(server): un rappel le matin',
         body: 'Un rappel le matin.',
-        context: { tools: [], date: '2026-12-04' },
+        context: { previousTools: [], tools: [], date: '2026-12-04' },
       };
       expect(await tool.execute(args, { ...context, actionId: ACTION_ID })).toMatchObject({
         ok: true,

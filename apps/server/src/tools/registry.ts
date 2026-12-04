@@ -24,6 +24,11 @@ export interface ReplyActions {
   proposed(action: Action): void;
   /** What the app said of itself with the message: its version and system, each when valid. */
   readonly client: ClientInfo;
+  /**
+   * The tools whose bubbles Murphy's reply before this one showed (the last reply ahead of the
+   * owner's message), by name, each once, in order; none without such a reply.
+   */
+  readonly previousTools: readonly string[];
   /** The tools whose bubbles the reply showed so far, by name, each once, in order. */
   toolsUsed(): readonly string[];
 }

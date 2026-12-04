@@ -1,10 +1,10 @@
 import { storedSourceUrls } from '../db/storedSources.js';
 import { createDateTimeTool } from './date.js';
 import type { IssueTracker } from './github.js';
-import { createReportIssueTool } from './reportIssue.js';
 import { createMemoryTool } from './memory.js';
 import { createReadPageTool } from './readPage.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
+import { createReportIssueTool } from './reportIssue.js';
 import { createSearchConversationsTool } from './searchConversations.js';
 import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
 

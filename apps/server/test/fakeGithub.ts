@@ -24,8 +24,9 @@ interface FakeIssue {
 }
 
 /**
- * How the next request goes wrong, whatever it is: an error answer, no answer at all, an issue
- * created whose answer is lost (an error answer once created), or an answer that is no JSON.
+ * How the next request goes wrong, whatever it is: an error answer, no answer at all, the request
+ * carried out but its answer lost (an error answer once the issue is created, or the listing
+ * made), or an answer that is no JSON.
  */
 type FakeGithubFailure = 'error' | 'hang' | 'lost-answer' | 'unreadable';
 
@@ -112,6 +113,26 @@ export async function startFakeGithub({
       .slice(0, perPage);
   }
 
+  /** What the request does, and the answer it gets when nothing goes wrong. */
+  async function carriedOut(req: IncomingMessage): Promise<[status: number, body: unknown]> {
+    if (req.headers.authorization !== `Bearer ${token}`) {
+      return [401, { message: 'Bad credentials' }];
+    }
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname !== path) return [404, { message: 'Not Found' }];
+    if (req.method === 'GET') return [200, list(url).map(shown)];
+    if (req.method !== 'POST') return [404, { message: 'Not Found' }];
+    const issue = await create(req);
+    if (issue === undefined) return [422, { message: 'Validation Failed' }];
+    const key = issue.body ?? issue.title;
+    if (issue.title.toLowerCase().includes(FAKE_GITHUB_OUTAGE_WORD) && !brokenDown.has(key)) {
+      brokenDown.add(key);
+      return [503, { message: 'Service Unavailable' }];
+    }
+    issues.push(issue);
+    return [201, shown(issue)];
+  }
+
   const server = await startLocalHttpServer((req, res) => {
     void (async () => {
       const failure = failures.shift();
@@ -124,40 +145,12 @@ export async function startFakeGithub({
         res.writeHead(200, { 'content-type': 'text/html' }).end('<html>');
         return;
       }
-      if (req.headers.authorization !== `Bearer ${token}`) {
-        sendJson(res, 401, { message: 'Bad credentials' });
-        return;
-      }
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      if (url.pathname !== path) {
-        sendJson(res, 404, { message: 'Not Found' });
-        return;
-      }
-      if (req.method === 'GET') {
-        sendJson(res, 200, list(url).map(shown));
-        return;
-      }
-      if (req.method !== 'POST') {
-        sendJson(res, 404, { message: 'Not Found' });
-        return;
-      }
-      const issue = await create(req);
-      if (issue === undefined) {
-        sendJson(res, 422, { message: 'Validation Failed' });
-        return;
-      }
-      const key = issue.body ?? issue.title;
-      if (issue.title.toLowerCase().includes(FAKE_GITHUB_OUTAGE_WORD) && !brokenDown.has(key)) {
-        brokenDown.add(key);
-        sendJson(res, 503, { message: 'Service Unavailable' });
-        return;
-      }
-      issues.push(issue);
+      const [status, body] = await carriedOut(req);
       if (failure === 'lost-answer') {
         sendJson(res, 502, { message: 'Server Error' });
         return;
       }
-      sendJson(res, 201, shown(issue));
+      sendJson(res, status, body);
     })();
   });
   return {

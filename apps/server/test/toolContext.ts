@@ -26,6 +26,7 @@ export function toolContext(overrides: Partial<ToolContext> = {}): ToolContext {
       messageId: TOOL_MESSAGE_ID,
       proposed: () => undefined,
       client: {},
+      previousTools: [],
       toolsUsed: () => [],
     },
     ...overrides,

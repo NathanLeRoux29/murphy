@@ -12,7 +12,7 @@ export const GITHUB_TIMEOUT_MS = 10_000;
 /** The largest answer read: 50 issues of a few kilobytes each, the rest is margin. */
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
-/** How many of the latest issues of a label are read back, to find an earlier attempt. */
+/** How many of the latest issues of the repository are read back, to find an earlier attempt. */
 export const RECENT_ISSUES = 50;
 
 /** The version of the API the client speaks. */
@@ -41,10 +41,11 @@ export interface IssueTracker {
   /** Creates the issue. Rejects with a `GithubError`, or the signal's reason once it aborts. */
   create(issue: NewIssue, signal: AbortSignal): Promise<CreatedIssue>;
   /**
-   * The `RECENT_ISSUES` latest issues bearing `label`, open or closed, newest first, read from the
-   * issues themselves: up to date, unlike the search API. Rejects like `create`.
+   * The `RECENT_ISSUES` latest issues of the repository, open or closed, whatever their labels,
+   * newest first, read from the issues themselves: up to date, unlike the search API. Rejects
+   * like `create`.
    */
-  recentIssues(label: string, signal: AbortSignal): Promise<ListedIssue[]>;
+  recentIssues(signal: AbortSignal): Promise<ListedIssue[]>;
 }
 
 type GithubFailure = 'unavailable' | 'unreadable';
@@ -66,9 +67,10 @@ export class GithubError extends Error {
   }
 }
 
+/** An issue as the API gives it: its address on GitHub itself, in https. */
 const issueSchema = object({
   number: number().int().positive(),
-  html_url: url({ protocol: /^https$/ }),
+  html_url: url({ protocol: /^https$/, hostname: /^github\.com$/ }),
   body: string().nullable().optional(),
   pull_request: unknown().optional(),
 });
@@ -162,10 +164,9 @@ export function createGithubClient({
       if (created === undefined) throw new GithubError('unreadable');
       return { number: created.number, url: created.url };
     },
-    async recentIssues(label, signal) {
+    async recentIssues(signal) {
       const query = [
         'state=all',
-        `labels=${encodeURIComponent(label)}`,
         'sort=created',
         'direction=desc',
         `per_page=${String(RECENT_ISSUES)}`,

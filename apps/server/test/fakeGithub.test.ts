@@ -63,4 +63,12 @@ describe('the fake GitHub', () => {
     expect(await list('labels=%C3%A0%20discuter,bug')).toEqual(['fix: c', 'fix: a']);
     expect(await list('per_page=1')).toEqual(['fix: c']);
   });
+
+  it('carries a request out, then loses its answer, on a lost answer', async () => {
+    github.failures.push('lost-answer', 'lost-answer');
+    expect((await create({ title: 'fix: a' })).status).toBe(502);
+    expect(github.issues).toHaveLength(1);
+    const listing = await fetch(`${github.url}/repos/proprietaire/depot/issues`, { headers });
+    expect(listing.status).toBe(502);
+  });
 });

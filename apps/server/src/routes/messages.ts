@@ -52,9 +52,22 @@ function appendExchange(db: Db, conversationId: string, content: string): ReplyR
  */
 function clientInfo(request: FastifyRequest): ClientInfo {
   return clientInfoSchema.parse({
-    appVersion: request.headers[APP_VERSION_HEADER.toLowerCase()],
-    platform: request.headers[PLATFORM_HEADER.toLowerCase()],
+    appVersion: singleHeader(request, APP_VERSION_HEADER),
+    platform: singleHeader(request, PLATFORM_HEADER),
   });
+}
+
+/**
+ * The value of a header sent once; `undefined` when it is absent or repeated, for Node joins the
+ * values of a repeated header into one (`0.4.0, 0.4.1`), which could pass for a valid one.
+ */
+function singleHeader(request: FastifyRequest, name: string): string | undefined {
+  const { rawHeaders } = request.raw;
+  const wanted = name.toLowerCase();
+  const values = rawHeaders.filter(
+    (value, index) => index % 2 === 1 && rawHeaders[index - 1]?.toLowerCase() === wanted,
+  );
+  return values.length === 1 ? values[0] : undefined;
 }
 
 /** Created before any text exists: a server stopped mid-reply leaves a coherent row. */

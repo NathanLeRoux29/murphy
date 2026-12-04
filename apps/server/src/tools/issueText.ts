@@ -9,11 +9,13 @@ export type IssueScope = 'mobile' | 'server' | 'shared';
 
 /**
  * The context of the issue, never from the model: the app's version and system as the app sent
- * them (absent when it did not), the tools whose bubbles the reply showed, by name, and the day.
+ * them (absent when it did not), the tools whose bubbles Murphy's previous reply showed (the one
+ * the owner most likely reports on), those of the reply under way, by name, and the day.
  */
 interface IssueContext {
   appVersion?: string | undefined;
   platform?: string | undefined;
+  previousTools: readonly string[];
   tools: readonly string[];
   /** `2026-12-04`, in the server's time zone. */
   date: string;
@@ -33,7 +35,7 @@ export const ISSUE_FOOTER = "Créée par Murphy depuis l'appli, à discuter avan
 const NOT_GIVEN = 'Non précisé.';
 
 /** The label of every issue Murphy creates: no agent takes one up before the owner decides. */
-export const TO_DISCUSS_LABEL = 'à discuter';
+const TO_DISCUSS_LABEL = 'à discuter';
 
 /** The labels of the parts of the repository, as named there. */
 const SCOPE_LABELS: Record<IssueScope, string> = {
@@ -42,28 +44,48 @@ const SCOPE_LABELS: Record<IssueScope, string> = {
   shared: 'shared',
 };
 
+/** The full-width at sign: visible, but no mention, whatever surrounds it (backslash, backticks). */
+const FULL_WIDTH_AT = '\uFF20';
+
 /**
- * A keyword that closes an issue once in a pull request or a commit (`fixes #12`, `Closes: #3`,
- * `resolve proprietaire/depot#7`, or the issue's address), or a mention of a person or a team
- * (`@nom`, `@org/equipe`), which notifies them. Not after a letter, a digit or a backtick: an
- * e-mail address is no mention, `prefixes #12` no keyword.
+ * The start of an HTML entity, numeric (`&#64;`, `&#x40;`, even without its semicolon) or named
+ * (`&commat;`): GitHub would read some as `@`. Its `&` becomes `&amp;`, and the entity plain text.
  */
-const ACTIVE_TEXT = new RegExp(
-  String.raw`(?<![\p{L}\p{N}_\x60])(?:` +
-    String.raw`(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:[ \t]*|[ \t]+)` +
-    String.raw`(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+)` +
-    '|' +
-    String.raw`@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\/[A-Za-z0-9][A-Za-z0-9_-]*)?` +
-    ')',
+const ENTITY_START = /&(?=#\d|#x[0-9a-f]|[a-z][a-z0-9]*;)/giu;
+
+/**
+ * A keyword that closes an issue once in a pull request or a commit, then what it closes: `#12`
+ * (`fixes #12`, `Closes: #3`), `proprietaire/depot#7`, `GH-8`, or the issue's address. Not after
+ * a letter or a digit: `prefixes #12` is no keyword. The match ends with the sign that makes the
+ * reference: the `#`, the dash of `GH-`, or the last slash of the address.
+ */
+const CLOSING_KEYWORD = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:[ \t]*:[ \t]*|[ \t]+)` +
+    String.raw`(?:(?:[\w.-]+\/[\w.-]+)?#|GH-|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/)` +
+    String.raw`(?=\d)`,
   'giu',
 );
 
+/** The full-width forms of the signs that make a reference: visible, but no reference. */
+const FULL_WIDTH_SIGNS: Readonly<Record<string, string>> = {
+  '#': '\uFF03',
+  '/': '\uFF0F',
+  '-': '\uFF0D',
+};
+
 /**
- * The text with its mentions and closing keywords between backticks: still readable, but GitHub
- * neither notifies anyone nor closes any issue from it. Nothing invisible is added.
+ * The text without anything GitHub acts on: every `@` full width (no mention, an e-mail address
+ * included), no HTML entity, and the `#` (or the dash, or the slash) of a closing keyword's
+ * reference full width. Still readable, nothing invisible added, and the same text on the card.
  */
 export function neutralized(text: string): string {
-  return text.replace(ACTIVE_TEXT, (match) => `\`${match}\``);
+  return text
+    .replace(ENTITY_START, '&amp;')
+    .replaceAll('@', FULL_WIDTH_AT)
+    .replace(CLOSING_KEYWORD, (match) => {
+      const sign = match.slice(-1);
+      return match.slice(0, -1) + (FULL_WIDTH_SIGNS[sign] ?? sign);
+    });
 }
 
 /** « Attendu : » at the start of a line, or after the end of a sentence. */
@@ -87,15 +109,25 @@ function section(heading: string, text: string): string {
   return `## ${heading}\n\n${text}`;
 }
 
-function contextLines({ appVersion, platform, tools, date }: IssueContext): string {
+/** The sections of the owner's description: two for a bug, one for an idea. */
+function descriptionSections(kind: IssueKind, body: string): string[] {
+  if (kind === 'feature') return [section("L'idée", body.trim())];
+  const { happens, expected } = bugParts(body);
+  return [section('Ce qui se passe', happens), section('Ce qui était attendu', expected)];
+}
+
+function toolList(tools: readonly string[]): string {
+  return tools.length === 0 ? 'aucun' : tools.map((tool) => `\`${tool}\``).join(', ');
+}
+
+function contextLines({ appVersion, platform, previousTools, tools, date }: IssueContext): string {
   return [
     appVersion === undefined
       ? "- Version de l'appli inconnue"
       : `- Version de l'appli : ${appVersion}`,
     platform === undefined ? '- Système inconnu' : `- Système : ${platform}`,
-    `- Outils utilisés dans la réponse : ${
-      tools.length === 0 ? 'aucun' : tools.map((tool) => `\`${tool}\``).join(', ')
-    }`,
+    `- Outils de la réponse précédente : ${toolList(previousTools)}`,
+    ...(tools.length === 0 ? [] : [`- Outils de cette réponse : ${toolList(tools)}`]),
     `- Date : ${date}`,
   ].join('\n');
 }
@@ -105,15 +137,12 @@ function contextLines({ appVersion, platform, tools, date }: IssueContext): stri
  * for an idea, then « Contexte » and `ISSUE_FOOTER`, all of it `neutralized`.
  */
 export function issueBody({ kind, body, context }: IssueContent): string {
-  const description =
-    kind === 'bug'
-      ? (({ happens, expected }) => [
-          section('Ce qui se passe', happens),
-          section('Ce qui était attendu', expected),
-        ])(bugParts(body))
-      : [section("L'idée", body.trim())];
   return neutralized(
-    [...description, section('Contexte', contextLines(context)), ISSUE_FOOTER].join('\n\n'),
+    [
+      ...descriptionSections(kind, body),
+      section('Contexte', contextLines(context)),
+      ISSUE_FOOTER,
+    ].join('\n\n'),
   );
 }
 

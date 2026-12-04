@@ -2,6 +2,7 @@ import {
   DEFAULT_PERSONALITY,
   encodeStreamEvent,
   type Action,
+  type ActivityEntry,
   type MessageActivity,
   type ToolResultState,
   type Source,
@@ -477,17 +478,34 @@ interface SetupOptions {
   untitled?: boolean;
   /** The tools of the reply settings; none by default. */
   tools?: ReplyContext['tools'];
+  /** The bubbles of earlier replies of Murphy, one per reply, each after a message of the owner. */
+  earlier?: readonly (readonly ActivityEntry[])[];
 }
 
 async function setup(
   llm: LlmClient,
-  { timers = manualTimers(), untitled = false, tools = [] }: SetupOptions = {},
+  { timers = manualTimers(), untitled = false, tools = [], earlier = [] }: SetupOptions = {},
 ) {
   const { db } = await buildTestApp();
   const created = db.conversations.create();
   const conversation = untitled
     ? created
     : (db.conversations.rename(created.id, CONVERSATION_TITLE) ?? created);
+  for (const activity of earlier) {
+    db.messages.append({
+      conversationId: conversation.id,
+      role: 'user',
+      content: 'Avant.',
+      status: 'complete',
+    });
+    const before = db.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: 'Plus tôt.',
+      status: 'complete',
+    });
+    db.messages.update(before.id, { content: 'Plus tôt.', status: 'complete', activity });
+  }
   const user = db.messages.append({
     conversationId: conversation.id,
     role: 'user',
@@ -531,7 +549,7 @@ async function setup(
     userMessageId: user.id,
     assistantMessageId: assistant.id,
   };
-  const reply = () => db.messages.list(conversation.id)[1];
+  const reply = () => db.messages.list(conversation.id).find(({ id }) => id === assistant.id);
   const finish = vi.spyOn(activeReplies, 'finish');
   const lockIsFree = () => {
     // Once shut down, no lock can be taken to probe: the reply must have released its own.
@@ -890,6 +908,7 @@ describe('streamAssistantReply', () => {
         messageId: t.assistant.id,
         proposed: expect.any(Function) as unknown,
         client: {},
+        previousTools: [],
         toolsUsed: expect.any(Function) as unknown,
       },
     });
@@ -916,6 +935,25 @@ describe('streamAssistantReply', () => {
     expect(actions?.client).toEqual(client);
     // By name, each once, in the order of their first bubble.
     expect(actions?.toolsUsed()).toEqual(['web_search', 'datetime']);
+  });
+
+  it("tells a write tool's card the tools of the bubbles of Murphy's previous reply", async () => {
+    const bubble = (tool: string | undefined): ActivityEntry => ({
+      ...(tool === undefined ? {} : { tool }),
+      label: 'a cherché',
+      state: 'done',
+    });
+    const llm = scriptedLlm([text('Midi.')]);
+    const t = await setup(llm, {
+      earlier: [
+        [bubble('datetime')],
+        [bubble('web_search'), bubble(undefined), bubble('read_page'), bubble('web_search')],
+      ],
+    });
+    await streamAssistantReply(t.context);
+
+    // The last reply only, by name, each once, in order.
+    expect(llm.calls[0]?.tools?.actions.previousTools).toEqual(['web_search', 'read_page']);
   });
 
   it('gives each reply sources of its own, empty at its start', async () => {

@@ -232,7 +232,7 @@ describe('startE2eServer', () => {
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
   });
 
-  it('offers the model the search in the conversations, the web search, the page reading and the test write tools', async () => {
+  it('offers the model the search in the conversations, the memory, the web search, the page reading, the issue report and the test write tools', async () => {
     const { fake, url } = await startWithFake();
 
     await sendInNewConversation(url, 'Cherche des crêpes');
@@ -525,7 +525,10 @@ describe('startE2eServer', () => {
     expect(action).toMatchObject({
       tool: REPORT_ISSUE_TOOL_NAME,
       state: 'pending',
-      args: { ...E2E_BUG, context: { tools: [], date: expect.any(String) as unknown } },
+      args: {
+        ...E2E_BUG,
+        context: { previousTools: [], tools: [], date: expect.any(String) as unknown },
+      },
       proposal: { title: E2E_BUG.title },
     });
     expect(action.proposal.detail).toContain('## Ce qui était attendu');

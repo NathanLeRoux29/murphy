@@ -7,17 +7,11 @@ import {
 import type { JSONValue } from 'ai';
 import { z } from 'zod';
 
-import { findSecret } from '../memory/secrets.js';
+import { absentIfBlank } from './blankArgument.js';
 import { localDateTime, serverTimeZone } from './date.js';
 import type { IssueTracker } from './github.js';
-import {
-  bearsMarker,
-  issueBody,
-  issueLabels,
-  neutralized,
-  TO_DISCUSS_LABEL,
-  withMarker,
-} from './issueText.js';
+import { findIssueSecret } from './issueSecrets.js';
+import { bearsMarker, issueBody, issueLabels, neutralized, withMarker } from './issueText.js';
 import { ProposalRefusal } from './proposeAction.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
@@ -35,8 +29,10 @@ const MAX_ISSUE_BODY_LENGTH = 5000;
 
 // For the model, which tells the owner: fixed, without the text.
 export const REPORT_ISSUE_SECRET =
-  'Not proposed: the title or the text looks like it holds a password, a code, a card number or ' +
-  'a key, and the repository is public. Tell the owner, and offer to propose it again without it.';
+  'Not proposed: the title or the text looks like it holds the value of a password, a code, a ' +
+  'key or a token, a card number, an IBAN or a long random string, and the repository is public. ' +
+  'Tell the owner what to take out (name the kind of value, never repeat it). Propose it again ' +
+  'once at most, without that value; if it is refused again, stop and let the owner reword it.';
 export const ISSUE_NOT_CREATED = 'GitHub unavailable: the issue may not be created.';
 const NO_ACTION = 'Not created: no action to carry out.';
 
@@ -46,11 +42,6 @@ export const REPORT_ISSUE_SECRET_FOR_OWNER =
 
 /** The types of the repository's commits and issues: `fix(mobile): …`. */
 const TITLE_FORMAT = /^(?:feat|fix|test|refactor|chore|docs|ci|perf)(?:\([a-z0-9,-]+\))?: \S/;
-
-/** A blank string, as models often send for an argument they do not use, reads as absent. */
-function absentIfBlank(value: unknown): unknown {
-  return typeof value === 'string' && value.trim() === '' ? undefined : value;
-}
 
 /** The text with plain line breaks, tabs as spaces, and nothing else invisible. */
 function plainLines(text: string): string {
@@ -68,6 +59,7 @@ const codePoints = (text: string): number => Array.from(text).length;
 const contextSchema = z.object({
   appVersion: clientInfoValueSchema.optional(),
   platform: clientInfoValueSchema.optional(),
+  previousTools: z.array(toolNameSchema).max(50),
   tools: z.array(toolNameSchema).max(50),
   date: z.iso.date(),
 });
@@ -112,14 +104,6 @@ const parameters = z.object({
 
 type ReportIssueArgs = z.output<typeof parameters>;
 
-/**
- * Whether the memory's filter finds a secret in the text: as a whole, then line by line, for its
- * rules read a fact of one line (a password given at the end of a line, say).
- */
-function holdsSecret(text: string): boolean {
-  return [text, ...text.split('\n')].some((part) => findSecret(part) !== undefined);
-}
-
 /** The issue as it goes to GitHub, but for the marker of its action: what the card shows. */
 function issueOf({ kind, title, body, scope, context }: ReportIssueArgs) {
   return {
@@ -139,14 +123,15 @@ export interface ReportIssueOptions {
 }
 
 /**
- * The context of the issue, from the reply: what the app said of itself, the tools of its
- * bubbles so far, and the day.
+ * The context of the issue, from the reply: what the app said of itself, the tools of the bubbles
+ * of Murphy's previous reply and of this one so far, and the day.
  */
 function collectContext({ actions }: ToolContext, now: () => Date, timeZone: string): JSONValue {
   const { appVersion, platform } = actions.client;
   return {
     ...(appVersion === undefined ? {} : { appVersion }),
     ...(platform === undefined ? {} : { platform }),
+    previousTools: [...actions.previousTools],
     tools: [...actions.toolsUsed()],
     date: localDateTime(now(), timeZone).day,
   };
@@ -174,7 +159,7 @@ export function createReportIssueTool({
     serverArgs: { key: 'context', collect: (context) => collectContext(context, now, timeZone) },
     proposal: (args) => {
       const issue = issueOf(args as ReportIssueArgs);
-      if (holdsSecret(issue.title) || holdsSecret(issue.body)) {
+      if ((findIssueSecret(issue.title) ?? findIssueSecret(issue.body)) !== undefined) {
         throw new ProposalRefusal(REPORT_ISSUE_SECRET, REPORT_ISSUE_SECRET_FOR_OWNER);
       }
       return { title: issue.title, detail: issue.body };
@@ -184,7 +169,7 @@ export function createReportIssueTool({
       const issue = issueOf(args);
       try {
         // An earlier attempt may have created it, its answer lost: that one, then.
-        const recent = await tracker.recentIssues(TO_DISCUSS_LABEL, signal);
+        const recent = await tracker.recentIssues(signal);
         const created =
           recent.find(({ body }) => bearsMarker(body, actionId)) ??
           (await tracker.create({ ...issue, body: withMarker(issue.body, actionId) }, signal));

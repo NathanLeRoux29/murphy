@@ -52,7 +52,7 @@ describe('a write tool called by the model', () => {
       toolContext({
         db,
         conversationId,
-        actions: { messageId, proposed: emit, client: {}, toolsUsed: () => [] },
+        actions: { messageId, proposed: emit, client: {}, previousTools: [], toolsUsed: () => [] },
       }),
     );
     const tool = tools[definition.name];

@@ -53,20 +53,26 @@ describe('the GitHub client', () => {
     expect(request?.headers['user-agent']).toBeTypeOf('string');
   });
 
-  it('lists the recent issues of a label, newest first, with their text, in an up-to-date way', async () => {
+  it('lists the recent issues of the repository, whatever their labels, newest first, in an up-to-date way', async () => {
     await client.create(ISSUE, signal);
-    await client.create({ ...ISSUE, labels: ['bug'] }, signal);
+    await client.create({ ...ISSUE, labels: [], body: 'Sans étiquette.' }, signal);
     await client.create({ ...ISSUE, body: 'Autre.' }, signal);
 
-    await expect(client.recentIssues('à discuter', signal)).resolves.toEqual([
+    await expect(client.recentIssues(signal)).resolves.toEqual([
       { number: 3, url: 'https://github.com/proprietaire/depot/issues/3', body: 'Autre.' },
+      {
+        number: 2,
+        url: 'https://github.com/proprietaire/depot/issues/2',
+        body: 'Sans étiquette.',
+      },
       { number: 1, url: 'https://github.com/proprietaire/depot/issues/1', body: 'Texte.' },
     ]);
     const request = github.requests.at(-1);
     expect(request?.method).toBe('GET');
-    // The issues API itself, never the search API, which lags behind.
+    // The issues API itself, never the search API, which lags behind; no label filter, the
+    // owner may have taken one off.
     expect(request?.path).toBe(
-      `/repos/proprietaire/depot/issues?state=all&labels=%C3%A0%20discuter&sort=created&direction=desc&per_page=${String(RECENT_ISSUES)}`,
+      `/repos/proprietaire/depot/issues?state=all&sort=created&direction=desc&per_page=${String(RECENT_ISSUES)}`,
     );
     expect(RECENT_ISSUES).toBe(50);
   });
@@ -83,6 +89,9 @@ describe('the GitHub client', () => {
           },
           { number: 3, html_url: 'http://github.com/proprietaire/depot/issues/3', body: 'x' },
           { number: 'deux', html_url: 'https://github.com/proprietaire/depot/issues/2' },
+          { number: 7, html_url: 'https://exemple.test/proprietaire/depot/issues/7', body: 'x' },
+          { number: 6, html_url: 'https://github.com.exemple.test/issues/6', body: 'x' },
+          { number: 5, html_url: 'https://gist.github.com/proprietaire/5', body: 'x' },
           { number: 1, html_url: 'https://github.com/proprietaire/depot/issues/1', body: null },
         ]),
       );
@@ -93,7 +102,7 @@ describe('the GitHub client', () => {
         repo: FAKE_GITHUB_REPO,
         apiUrl: server.url,
       });
-      await expect(listing.recentIssues('à discuter', signal)).resolves.toEqual([
+      await expect(listing.recentIssues(signal)).resolves.toEqual([
         { number: 1, url: 'https://github.com/proprietaire/depot/issues/1', body: null },
       ]);
     } finally {
@@ -106,10 +115,7 @@ describe('the GitHub client', () => {
     ['an answer that is no JSON', 'unreadable'],
   ] as const)('fails on %s, without the token', async (_, failure) => {
     github.failures.push(failure, failure);
-    for (const attempt of [
-      () => client.create(ISSUE, signal),
-      () => client.recentIssues('bug', signal),
-    ]) {
+    for (const attempt of [() => client.create(ISSUE, signal), () => client.recentIssues(signal)]) {
       const error: unknown = await attempt().catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(GithubError);
       expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(
@@ -117,6 +123,27 @@ describe('the GitHub client', () => {
       );
     }
     expect(github.issues).toEqual([]);
+  });
+
+  it.each([
+    ['http', 'http://github.com/proprietaire/depot/issues/1'],
+    ['another host', 'https://exemple.test/proprietaire/depot/issues/1'],
+  ])('fails when the address of a created issue is on %s', async (_, address) => {
+    const server = await startLocalHttpServer((_req, res) => {
+      res
+        .writeHead(201, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ number: 1, html_url: address }));
+    });
+    try {
+      const creating = createGithubClient({
+        token: FAKE_GITHUB_TOKEN,
+        repo: FAKE_GITHUB_REPO,
+        apiUrl: server.url,
+      });
+      await expect(creating.create(ISSUE, signal)).rejects.toThrow(GithubError);
+    } finally {
+      await server.close();
+    }
   });
 
   it('fails when its token is refused', async () => {
