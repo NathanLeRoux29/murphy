@@ -1,6 +1,7 @@
 import {
   MAX_MESSAGE_LENGTH,
   MAX_TOOL_CALLS_PER_REPLY,
+  type Action,
   type Message,
   type StreamEvent,
 } from '@murphy/shared';
@@ -3196,6 +3197,39 @@ describe('carte d’action', () => {
       expect(reads(harness)).toBe(2);
     });
 
+    it('ne relit rien pendant une réponse, et reprend à sa fin si l’action tourne encore', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+      // One read left before the cap.
+      for (let poll = 0; poll < MAX_ACTION_POLLS - 1; poll += 1) await nextPoll(harness);
+      const before = reads(harness);
+
+      const stream = await sendAndConnect(harness);
+      await push(stream, start);
+      // The planned read is called off: no interval passes for nothing during the stream.
+      for (let poll = 0; poll < 3; poll += 1) await nextPoll(harness);
+      expect(reads(harness)).toBe(before);
+
+      await push(stream, delta('Voilà.'), done);
+      expect(reads(harness)).toBe(before);
+      await nextPoll(harness);
+      expect(reads(harness)).toBe(before + 1);
+    });
+
+    it('la fin d’une réponse remet le compte à zéro : l’action toujours en cours est relue', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+      for (let poll = 0; poll < MAX_ACTION_POLLS + 1; poll += 1) await nextPoll(harness);
+      expect(reads(harness)).toBe(1 + MAX_ACTION_POLLS);
+      expect(harness.timers.pending()).toBe(0);
+
+      const stream = await sendAndConnect(harness);
+      await push(stream, start, delta('Voilà.'), done);
+      await nextPoll(harness);
+
+      expect(reads(harness)).toBe(2 + MAX_ACTION_POLLS);
+    });
+
     it('s’arrête quand on quitte la discussion', async () => {
       const harness = setupWith(() => json({ messages: withActions([running]) }));
       await openConversation(harness);
@@ -3213,13 +3247,75 @@ describe('carte d’action', () => {
       const harness = setupWith(() => json({ messages: withActions([running]) }));
       await openConversation(harness);
 
-      harness.store.getState().pauseActionWatch();
+      harness.store.getState().pauseActionWatch('background');
       await nextPoll(harness);
       expect(reads(harness)).toBe(1);
 
-      harness.store.getState().resumeActionWatch();
+      harness.store.getState().resumeActionWatch('background');
       await nextPoll(harness);
       expect(reads(harness)).toBe(2);
+    });
+
+    it('s’arrête hors de l’écran de la discussion, et repart à zéro en y revenant', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+      for (let poll = 0; poll < MAX_ACTION_POLLS; poll += 1) await nextPoll(harness);
+      expect(reads(harness)).toBe(1 + MAX_ACTION_POLLS);
+
+      harness.store.getState().pauseActionWatch('screen');
+      expect(harness.timers.pending()).toBe(0);
+      await nextPoll(harness);
+      expect(reads(harness)).toBe(1 + MAX_ACTION_POLLS);
+
+      // Back on the conversation: the count starts again.
+      harness.store.getState().resumeActionWatch('screen');
+      await nextPoll(harness);
+      await nextPoll(harness);
+      expect(reads(harness)).toBe(3 + MAX_ACTION_POLLS);
+    });
+
+    it('hors de l’écran et en arrière-plan : repart seulement quand les deux sont finis', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+
+      harness.store.getState().pauseActionWatch('screen');
+      harness.store.getState().pauseActionWatch('background');
+      harness.store.getState().resumeActionWatch('background');
+      await nextPoll(harness);
+      expect(reads(harness)).toBe(1);
+
+      harness.store.getState().resumeActionWatch('screen');
+      await nextPoll(harness);
+      expect(reads(harness)).toBe(2);
+    });
+
+    it('rouvrir la discussion affichée remet le compte à zéro et relit', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+      for (let poll = 0; poll < MAX_ACTION_POLLS + 1; poll += 1) await nextPoll(harness);
+      expect(reads(harness)).toBe(1 + MAX_ACTION_POLLS);
+      expect(harness.timers.pending()).toBe(0);
+
+      await harness.store.getState().open(CONVERSATION_ID);
+      expect(reads(harness)).toBe(2 + MAX_ACTION_POLLS);
+      await nextPoll(harness);
+      expect(reads(harness)).toBe(3 + MAX_ACTION_POLLS);
+    });
+
+    it('rouvrir la discussion pendant une réponse remet aussi le compte à zéro', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+      for (let poll = 0; poll < MAX_ACTION_POLLS; poll += 1) await nextPoll(harness);
+      const stream = await sendAndConnect(harness);
+      await push(stream, start);
+
+      await harness.store.getState().open(CONVERSATION_ID);
+      const before = reads(harness);
+      await push(stream, delta('Voilà.'), done);
+      // The polls again at the end of the stream, from zero: past the old cap.
+      await nextPoll(harness);
+      await nextPoll(harness);
+      expect(reads(harness)).toBe(before + 2);
     });
 
     it('s’arrête après un plafond, puis repart au retour au premier plan', async () => {
@@ -3230,7 +3326,7 @@ describe('carte d’action', () => {
       expect(reads(harness)).toBe(1 + MAX_ACTION_POLLS);
       expect(harness.timers.pending()).toBe(0);
 
-      harness.store.getState().resumeActionWatch();
+      harness.store.getState().resumeActionWatch('background');
       await nextPoll(harness);
       expect(reads(harness)).toBe(2 + MAX_ACTION_POLLS);
     });
@@ -3319,6 +3415,96 @@ describe('carte d’action', () => {
       expect(lastActions(harness)).toEqual([running]);
     });
 
+    it('une relecture partie avant la réponse d’un réessai ne la fait pas reculer', async () => {
+      const reads = laterReads(withActions([running]));
+      const harness = setup(reads.handler);
+      await openConversation(harness);
+
+      const old = harness.store.getState().refreshActions();
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+      // The answer of the retry: not confirmed.
+      harness.store.getState().applyAction(failed);
+      reads.answer(json({ messages: withActions([running]) }));
+      await old;
+      expect(lastActions(harness)).toEqual([failed]);
+
+      // A read of all the messages, gone before the answer too.
+      const oldReload = harness.store.getState().reload();
+      await waitFor(() => {
+        expect(reads.reads()).toBe(3);
+      });
+      harness.store.getState().applyAction(failed);
+      reads.answer(json({ messages: withActions([running]) }));
+      await oldReload;
+      expect(lastActions(harness)).toEqual([failed]);
+
+      // A read gone after it is taken: a new retry runs.
+      const fresh = harness.store.getState().refreshActions();
+      await waitFor(() => {
+        expect(reads.reads()).toBe(4);
+      });
+      reads.answer(json({ messages: withActions([running]) }));
+      await fresh;
+      expect(lastActions(harness)).toEqual([running]);
+    });
+
+    it('une relecture partie avant la dernière relecture montrée ne compte pas', async () => {
+      const reads = laterReads(withActions([running]));
+      const harness = setup(reads.handler);
+      await openConversation(harness);
+
+      const older = harness.store.getState().refreshActions();
+      const newer = harness.store.getState().refreshActions();
+      await waitFor(() => {
+        expect(reads.reads()).toBe(3);
+      });
+      reads.answer(json({ messages: withActions([failed]) }), 'last');
+      await newer;
+      reads.answer(json({ messages: withActions([running]) }));
+      await older;
+
+      expect(lastActions(harness)).toEqual([failed]);
+    });
+
+    it('une décision sur une carte n’empêche pas une relecture de montrer l’autre', async () => {
+      const other = issueAction({ id: toolCallId(7) });
+      const otherRunning = { ...other, state: 'running' as const };
+      const askedAgain = message('user', 'Et une idée.');
+      const proposedAgain = message('assistant', 'Celle-ci aussi.');
+      const both = (first: Action, second: Action) =>
+        [
+          asked,
+          { ...proposal, actions: [first] },
+          askedAgain,
+          { ...proposedAgain, actions: [second] },
+        ] as Message[];
+      const reads = laterReads(both(running, other));
+      const harness = setup(reads.handler);
+      await openConversation(harness);
+
+      const read = harness.store.getState().refreshActions();
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+      // The answer of a decision on the other card, while the read is under way.
+      harness.store.getState().applyAction(otherRunning);
+      reads.answer(json({ messages: both(created, other) }));
+      await read;
+
+      expect(harness.store.getState().actionState(ACTION_ID)).toBe('done');
+      expect(harness.store.getState().actionState(other.id)).toBe('running');
+    });
+
+    it('dit où en est une action montrée', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+
+      expect(harness.store.getState().actionState(ACTION_ID)).toBe('running');
+      expect(harness.store.getState().actionState(toolCallId(9))).toBeUndefined();
+    });
+
     it('une relecture en retard ne fait pas reculer la carte', async () => {
       let actions: unknown = [pending];
       const harness = setupWith(() => json({ messages: withActions(actions) }));
@@ -3356,20 +3542,52 @@ describe('carte d’action', () => {
     expect(harness.store.getState().messages).toBe(before);
   });
 
-  it('relit l’état des actions sans toucher au reste, même pendant une réponse', async () => {
+  it('relit l’état des actions sans toucher au reste', async () => {
+    let actions: unknown = [pending];
+    const harness = setupWith(() => json({ messages: withActions(actions) }));
+    await openConversation(harness);
+    const before = shown(harness.store);
+
+    actions = [created];
+    await harness.store.getState().refreshActions();
+
+    expect(lastActions(harness)).toEqual([created]);
+    expect(shown(harness.store)).toEqual(before);
+  });
+
+  it('une relecture demandée pendant une réponse est faite à sa fin', async () => {
     let actions: unknown = [pending];
     const harness = setupWith(() => json({ messages: withActions(actions) }));
     await openConversation(harness);
     const proposing = keyOfLast(harness.store);
     const stream = await sendAndConnect(harness);
     await push(stream, start, delta('En cours'));
-    harness.timers.advance(DELTA_FLUSH_MS);
+    const readsBefore = countRequests(harness, 'GET', MESSAGES_PATH);
 
-    actions = [created];
+    // A refusal on the card of an older reply, while this one is written.
+    await expect(harness.store.getState().refreshActions()).resolves.toBe('later');
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(readsBefore);
+
+    actions = [running];
+    await push(stream, done);
+    await waitFor(() => {
+      expect(harness.store.getState().messages[proposing]?.actions).toEqual([running]);
+    });
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(readsBefore + 1);
+  });
+
+  it('pendant une réponse, ne relit rien : la carte proposée par le flux reste', async () => {
+    // The server holds the reply without its action yet: a read would take the card away.
+    const harness = setupWith(() => json({ messages: [asked, { ...proposal, id: ASSISTANT_ID }] }));
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, { type: 'action-proposed', action: pending }, delta('En cours'));
+    const readsBefore = countRequests(harness, 'GET', MESSAGES_PATH);
+
     await harness.store.getState().refreshActions();
 
-    expect(harness.store.getState().messages[proposing]?.actions).toEqual([created]);
-    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'En cours', 'streaming']);
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(readsBefore);
+    expect(lastActions(harness)).toEqual([pending]);
     expect(harness.store.getState().replying).toBe(true);
   });
 

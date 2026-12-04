@@ -34,6 +34,17 @@ describe('ce que l’appli dit d’elle-même', () => {
 });
 
 describe('en-têtes envoyés avec un message', () => {
+  it('seulement en ASCII imprimable : Android (OkHttp) refuserait d’envoyer le message', () => {
+    expect(clientHeaders({ appVersion: '0.4.0-bêta', platform: 'android 15' })).toEqual({
+      [PLATFORM_HEADER]: 'android 15',
+    });
+    expect(clientHeaders({ appVersion: '0.4.0', platform: 'android\u00a015' })).toEqual({
+      [APP_VERSION_HEADER]: '0.4.0',
+    });
+    expect(clientHeaders({ platform: 'ios 18 🍏' })).toEqual({});
+    expect(clientHeaders({ platform: ' !~' })).toEqual({ [PLATFORM_HEADER]: '!~' });
+  });
+
   it('la version et le système, sous les noms partagés avec le serveur', () => {
     expect(clientHeaders({ appVersion: '0.4.0', platform: 'android 15' })).toEqual({
       [APP_VERSION_HEADER]: '0.4.0',

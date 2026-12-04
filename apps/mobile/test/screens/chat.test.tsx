@@ -1409,6 +1409,70 @@ describe('carte de proposition d’issue', () => {
     expect(countRequests(server, 'GET', MESSAGES_PATH)).toBe(2);
   });
 
+  it('une panne pendant la création, puis la relecture la montre créée : ligne sans message', async () => {
+    let saved = issueAction();
+    actionServer(
+      () => saved,
+      () => {
+        // Created, but the answer is lost on the way.
+        saved = createdIssue();
+        return Promise.reject(new TypeError('Network request failed'));
+      },
+    );
+    await openChat();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Créer l’issue' }));
+
+    expect(await screen.findByRole('button', { name: CREATED_LINE })).toBeOnTheScreen();
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+  });
+
+  it('en cours : plus relue hors de l’écran (Réglages, Nouvelle discussion), relue au retour', async () => {
+    const server = actionServer(
+      () => issueAction({ state: 'running' }),
+      () => json(issueAction({ state: 'running' })),
+    );
+    await openChat();
+    expect(await screen.findByText('Création sur GitHub…')).toBeOnTheScreen();
+    const reads = () => countRequests(server, 'GET', MESSAGES_PATH);
+    const wait = async (ms: number) => {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+        await Promise.resolve();
+      });
+    };
+
+    await openSettings();
+    await waitFor(() => {
+      expect(screen).toHavePathname('/settings');
+    });
+    const left = reads();
+    await wait(ACTION_POLL_MS * 3);
+    expect(reads()).toBe(left);
+
+    await act(() => {
+      router.back();
+    });
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+    await wait(ACTION_POLL_MS);
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(left);
+    });
+
+    // Nouvelle discussion : l’écran de la discussion reste monté sous le menu, hors de vue.
+    await act(() => {
+      router.navigate('/');
+    });
+    await waitFor(() => {
+      expect(screen).toHavePathname('/');
+    });
+    const away = reads();
+    await wait(ACTION_POLL_MS * 3);
+    expect(reads()).toBe(away);
+  });
+
   it('en cours : relue jusqu’à sa fin, sauf en arrière-plan, et relue au retour', async () => {
     let saved = issueAction({ state: 'running' });
     const server = actionServer(

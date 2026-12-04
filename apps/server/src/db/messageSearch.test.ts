@@ -86,7 +86,12 @@ describe('ftsQuery', () => {
   });
 });
 
-describe('MessageStore.search', () => {
+// Each test works on a real SQLite database on disk, migrated before it, and fills its index:
+// tens of milliseconds on a laptop, up to 15 s on a CI runner loaded with other tests. 20 s, for
+// the tests and the migration before each, spares them the default 5 s and 10 s.
+const DISK_DB_TIMEOUT_MS = 20_000;
+
+describe('MessageStore.search', { timeout: DISK_DB_TIMEOUT_MS }, () => {
   let dir: string;
   let file: string;
   let db: Db;
@@ -98,7 +103,7 @@ describe('MessageStore.search', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-search-'));
     file = path.join(dir, 'murphy.sqlite');
     db = createDb(file, { migrationsFolder, now: () => clock, newId: makeIds() });
-  });
+  }, DISK_DB_TIMEOUT_MS);
   afterEach(() => {
     for (const raw of raws.splice(0)) raw.close();
     db.close();
@@ -390,7 +395,8 @@ describe('MessageStore.search', () => {
   });
 });
 
-describe('the migration of the index', () => {
+// Migrates a real SQLite database on disk twice: about 2 s on a CI runner, more when it is loaded.
+describe('the migration of the index', { timeout: DISK_DB_TIMEOUT_MS }, () => {
   let dir: string;
 
   beforeEach(() => {

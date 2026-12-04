@@ -82,9 +82,9 @@ describe('countOpeningTags', () => {
     const html = '<a'.repeat(1024 * 1024);
     const start = performance.now();
     expect(countOpeningTags(html, Number.MAX_SAFE_INTEGER)).toBe(1024 * 1024);
-    // About 10 ms alone, a few hundred under coverage on a busy machine: a count that went back
-    // over the text would take minutes.
-    expect(performance.now() - start).toBeLessThan(1000);
+    // About 10 ms alone, 40 ms with coverage, a few hundred under coverage on a busy machine: a
+    // count that went back over the text would take minutes, so 5 s still tells them apart.
+    expect(performance.now() - start).toBeLessThan(5000);
   });
 });
 

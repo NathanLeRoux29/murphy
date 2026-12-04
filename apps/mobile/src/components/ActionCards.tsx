@@ -69,33 +69,66 @@ interface ProposedActionProps {
   sending: ActionDecision | undefined;
 }
 
+/**
+ * Why the last change failed, and the state of the action it is about: it goes once that changes.
+ * `readLater`: the action is read again at the end of the reply under way, and the failure is about
+ * the state that read gives, unless done or cancelled (it ended there).
+ */
+interface CardFailure {
+  message: string;
+  state: Action['state'];
+  readLater?: true;
+}
+
+const ended = (state: Action['state']) => state === 'done' || state === 'cancelled';
+
 function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const content = actionContent(action);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<CardFailure | null>(null);
+  const error =
+    failure !== null &&
+    (failure.state === action.state || (failure.readLater === true && !ended(action.state)))
+      ? failure.message
+      : null;
+  /** Keeps the failure of `outcome`, about the state read with it, or else the state shown now. */
+  function keep(outcome: ActionOutcome): void {
+    if (outcome.ok) return;
+    setFailure({
+      message: outcome.message,
+      state: outcome.state ?? action.state,
+      ...(outcome.readLater === true && { readLater: true as const }),
+    });
+  }
+  // The read at the end of the reply came: the failure is about the state it gave. Adjusted while
+  // rendering, as React advises for a state that follows a prop.
+  const [seenState, setSeenState] = useState(action.state);
+  if (seenState !== action.state) {
+    setSeenState(action.state);
+    if (failure?.readLater === true && failure.state !== action.state) {
+      setFailure(ended(action.state) ? null : { message: failure.message, state: action.state });
+    }
+  }
   const [panel, setPanel] = useState<'detail' | 'edit' | null>(null);
   // A confirmation being sent shows as running, before the server says so.
   const shown = sending === 'confirm' ? 'running' : action.state;
   useResultAnnouncement(shown, shown === action.state ? content.announcement : null);
 
   async function send(decision: ActionDecision): Promise<void> {
-    setError(null);
-    const outcome = await (decision === 'confirm'
-      ? handlers.confirm(action.id)
-      : handlers.cancel(action.id));
-    if (!outcome.ok) setError(outcome.message);
+    setFailure(null);
+    keep(await (decision === 'confirm' ? handlers.confirm(action.id) : handlers.cancel(action.id)));
   }
 
   // Closed by the owner: the failure the panel showed goes with it.
   const closePanel = () => {
     setPanel(null);
-    setError(null);
+    setFailure(null);
   };
 
-  // Kept for the card: a panel closed because the action was decided meanwhile (409) leaves its
-  // reason on the card.
+  // Kept for the card: a panel closed because the action was decided meanwhile (409, read again
+  // running) leaves its reason on the card, until the action changes again.
   const saveEdit = async (args: Action['args']): Promise<ActionOutcome> => {
     const outcome = await handlers.edit(action.id, args);
-    if (!outcome.ok) setError(outcome.message);
+    keep(outcome);
     return outcome;
   };
 
@@ -146,7 +179,7 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
             kind: 'secondary',
             testID: 'action-card-edit',
             onPress: () => {
-              setError(null);
+              setFailure(null);
               setPanel('edit');
             },
           } as const,

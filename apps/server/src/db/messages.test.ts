@@ -404,7 +404,9 @@ describe('MessageStore (in memory)', () => {
   });
 });
 
-describe('MessageStore (file database)', () => {
+// Each test migrates a real SQLite database on disk: tens of milliseconds on a laptop, seconds on
+// a CI runner loaded with other tests. 20 s spares them the default 5 s.
+describe('MessageStore (file database)', { timeout: 20_000 }, () => {
   let dir: string;
   let file: string;
 

@@ -204,7 +204,9 @@ describe('e2eTitle', () => {
   });
 });
 
-describe('startE2eServer', () => {
+// Each test starts the real server, its database, the fake model and the fake services: under a
+// second on a laptop, over 10 s on a loaded CI runner. 20 s spares them the default 5 s.
+describe('startE2eServer', { timeout: 20_000 }, () => {
   it('boots the real server with an obviously fake access code, and answers /health', async () => {
     const { url } = await start();
     expect(E2E_ACCESS_TOKEN).toMatch(/test/);

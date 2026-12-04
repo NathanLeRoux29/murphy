@@ -119,8 +119,10 @@ describe('addressesIn', () => {
     expect(addressesIn(`https://x.exemple.test/${'.'.repeat(200_000)}`)).toEqual([
       'https://x.exemple.test/',
     ]);
-    // Quadratic, it took seconds for a tenth of this.
-    expect(performance.now() - started).toBeLessThan(1000);
+    // About 25 ms on a laptop, 40 ms with coverage, up to 350 ms on a busy CI with coverage.
+    // Quadratic, it took seconds for a tenth of this, so minutes for this: 5 s still tells them
+    // apart.
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it('finds no address without its scheme, nor one without a host', () => {
