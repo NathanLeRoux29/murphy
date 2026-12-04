@@ -9,6 +9,25 @@ env:
 ---
 - clearState
 - launchApp
+# Sur l'émulateur du CI, le launcher se fige parfois juste après le démarrage : la fenêtre
+# système « Pixel Launcher isn't responding » recouvre alors l'appli et Maestro ne voit qu'elle.
+# On la ferme (« Wait ») tant que l'écran Réglages n'est pas visible (#196).
+- repeat:
+    times: 6
+    while:
+      notVisible:
+        id: settings-screen
+    commands:
+      - runFlow:
+          when:
+            visible: .*isn't responding.*
+          commands:
+            - tapOn: Wait
+      - extendedWaitUntil:
+          visible:
+            id: settings-screen
+          timeout: 5000
+          optional: true
 - extendedWaitUntil:
     visible:
       id: settings-screen
