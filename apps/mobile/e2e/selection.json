@@ -61,13 +61,13 @@
     "apps/mobile/src/format/textLength.ts": ["reglages", "memoire"]
   },
   "durations": {
-    "conversation.yaml": 83,
-    "hors-ligne.yaml": 25,
-    "memoire-ecran.yaml": 88,
-    "memoire-fait-retenu.yaml": 92,
-    "message.yaml": 46,
-    "recherche-discussions.yaml": 75,
-    "reglages.yaml": 41,
-    "sources.yaml": 58
+    "conversation.yaml": 95,
+    "hors-ligne.yaml": 28,
+    "memoire-ecran.yaml": 100,
+    "memoire-fait-retenu.yaml": 100,
+    "message.yaml": 50,
+    "recherche-discussions.yaml": 100,
+    "reglages.yaml": 33,
+    "sources.yaml": 65
   }
 }
