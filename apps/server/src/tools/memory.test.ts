@@ -103,6 +103,17 @@ describe('createMemoryTool: the definition', () => {
     expect(tool.description).toContain(String(MAX_MEMORY_FACT_LENGTH));
     expect(tool.description).toContain(String(MAX_MEMORY_FACTS));
   });
+
+  it('tells the model to remember lasting facts on its own, without asking, but not passing ones', () => {
+    for (const part of [
+      'on your own',
+      'in passing',
+      'never ask',
+      'only holds for this conversation',
+    ]) {
+      expect(tool.description).toContain(part);
+    }
+  });
 });
 
 describe('createMemoryTool: remember', () => {

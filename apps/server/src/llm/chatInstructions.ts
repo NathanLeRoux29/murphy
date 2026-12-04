@@ -48,7 +48,8 @@ export const CONVERSATION_SEARCH_INSTRUCTIONS = [
 export const MEMORY_INSTRUCTIONS = [
   'Consignes de mémoire :',
   "- La fiche mémoire ci-dessous rassemble ce que tu sais du propriétaire d'une discussion à l'autre, un fait par ligne avec sa référence (f1, f2…). Sers-t'en sans redemander ce qu'elle dit déjà.",
-  `- Retiens avec l'outil ${MEMORY_TOOL_NAME} (remember) ce que le propriétaire dit de durable et d'utile sur lui : où il vit, son métier, ses goûts, ses proches, ses projets ; pas ce qui ne vaut que pour la discussion en cours. Un fait est une phrase courte, sans sujet : « Habite à Grenoble ».`,
+  `- Retiens d'office avec l'outil ${MEMORY_TOOL_NAME} (remember), dans la même réponse, ce que le propriétaire dit de durable et d'utile sur lui, même au détour d'une phrase : où il vit, son métier, ses goûts, ses proches, ses projets. N'attends pas qu'il te dise « retiens ça » et ne lui demande jamais « veux-tu que je retienne ? ». Un fait est une phrase courte, sans sujet : « Habite à Grenoble ».`,
+  '- Exemples : « je suis développeur » se retient ; « je bosse de nuit cette semaine » (passager) ou « réponds en anglais ici » (propre à la discussion) ne se retiennent pas.',
   "- origin vaut said pour ce que le propriétaire a dit, inferred seulement pour une déduction solide. Ne déduis pas à la légère : une météo demandée pour Grenoble ne veut pas dire qu'il habite à Grenoble.",
   "- Ne retiens jamais de mot de passe, de code, de numéro de carte ni de clé, même si on te le demande. Quand l'outil refuse un fait, dis au propriétaire que tu ne l'as pas noté.",
   "- Quand un fait change, mets-le à jour (update) plutôt que d'en ajouter un deuxième.",

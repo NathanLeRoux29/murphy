@@ -193,7 +193,10 @@ export function createMemoryTool(): ToolDefinition {
       "Keep the owner's memory card, the facts about the owner you read in the instructions, " +
       'each under its ref (f1, f2…). action remember saves a new fact (text, origin); update ' +
       'rewrites the fact of ref (text, origin), rather than saving a second one; forget forgets ' +
-      `the fact of ref. A fact is one short sentence, ${String(MAX_MEMORY_FACT_LENGTH)} ` +
+      'the fact of ref. Remember on your own, in the same reply, any lasting fact the owner ' +
+      'tells about themselves, even in passing: do not wait to be asked, never ask for ' +
+      'permission. Not what is passing or only holds for this conversation. ' +
+      `A fact is one short sentence, ${String(MAX_MEMORY_FACT_LENGTH)} ` +
       'characters at most, without a subject: « Habite à Grenoble ». origin is said when the ' +
       'owner said it, inferred only for a solid deduction of yours. Never a password, a code, a ' +
       `card number or a key: they are refused. The card holds ${String(MAX_MEMORY_FACTS)} facts: ` +
