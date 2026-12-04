@@ -4,7 +4,8 @@
 // associe des chemins à des tags, et chaque parcours porte ses tags dans son en-tête. Tout tourne dès
 // qu'un fichier commun change, ou qu'un fichier de l'appli n'est couvert par aucune entrée de la
 // table. Rien ne tourne si la PR ne touche ni l'appli, ni packages/shared, ni les dépendances, ni les
-// configs racine, ni ce workflow. Sur dev et en lancement manuel, tout tourne.
+// configs racine, ni ce workflow, ni le serveur de bout en bout. Sur dev et en lancement manuel,
+// tout tourne.
 // Les parcours retenus sont ensuite répartis par durée mesurée entre un à quatre émulateurs.
 //
 // Lancé par le CI avec Node, sans dépendance :
@@ -47,10 +48,23 @@ export interface Selection {
   reason: string;
 }
 
+/**
+ * Le serveur de bout en bout et ses faux services, dont les parcours attendent les réponses. Le
+ * reste du serveur n'en fait pas partie : une PR seulement côté serveur ne joue rien, et l'e2e de
+ * dev la vérifie après sa fusion.
+ */
+export const E2E_SERVER_FILES = [
+  'apps/server/scripts/e2e-serve.ts',
+  'apps/server/test/e2eServer.ts',
+  'apps/server/test/fakeLlm.ts',
+  'apps/server/test/fakePageReader.ts',
+  'apps/server/test/fakeSearxng.ts',
+];
+
 /** Fichiers qui changent l'appli construite ou son environnement : hors d'eux, l'e2e ne sert pas. */
 function concernsApp(file: string): boolean {
   if (file.startsWith('apps/mobile/') || file.startsWith('packages/shared/')) return true;
-  if (file === '.github/workflows/mobile-e2e.yml') return true;
+  if (file === '.github/workflows/mobile-e2e.yml' || E2E_SERVER_FILES.includes(file)) return true;
   // Fichiers de la racine : dépendances (pnpm-lock.yaml, pnpm-workspace.yaml, package.json) et
   // configs. Seule la documentation en est exclue.
   return !file.includes('/') && !file.endsWith('.md');

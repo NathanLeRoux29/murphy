@@ -24,17 +24,17 @@ name: Mobile E2E
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+  # Sur dev : l'appli, le serveur, packages/shared, ce workflow et les fichiers de la racine
+  # (dépendances, configs) hors documentation, comme pour une PR, plus tout le serveur.
   push:
     branches: [dev]
     paths:
       - 'apps/mobile/**'
       - 'apps/server/**'
       - 'packages/shared/**'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'package.json'
-      - '.nvmrc'
       - '.github/workflows/mobile-e2e.yml'
+      - '*'
+      - '!*.md'
   workflow_dispatch:
 
 permissions:
@@ -99,7 +99,7 @@ jobs:
         run: |
           changed="$RUNNER_TEMP/fichiers-modifies.txt"
           if [ "$EVENT" = pull_request ]; then
-            git diff --name-only HEAD^1 HEAD > "$changed"
+            git diff --name-only --no-renames HEAD^1 HEAD > "$changed"
           else
             : > "$changed"
           fi
@@ -438,6 +438,10 @@ jobs:
           PARCOURS: ${{ needs.parcours.result }}
         run: |
           if [ "$SELECTION" != success ]; then echo "::error::sélection : $SELECTION"; exit 1; fi
-          if [ "$RUN" != true ]; then echo "Rien à jouer : la PR ne touche aucun écran de l'appli."; exit 0; fi
+          case "$RUN" in
+            true) ;;
+            false) echo "Rien à jouer : la PR ne touche aucun écran de l'appli."; exit 0 ;;
+            *) echo "::error::sortie run inattendue : '$RUN'"; exit 1 ;;
+          esac
           echo "apk : $APK, avd : $AVD, parcours : $PARCOURS"
           [ "$APK" = success ] && [ "$AVD" = success ] && [ "$PARCOURS" = success ]

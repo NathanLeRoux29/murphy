@@ -11,7 +11,6 @@
   "paths": {
     "apps/mobile/README.md": [],
     "apps/mobile/test/": [],
-
     "apps/mobile/src/app/_layout.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/_layout.tsx": ["*"],
     "apps/mobile/src/app/settings.tsx": ["*"],
@@ -21,44 +20,83 @@
     "apps/mobile/src/state/": ["*"],
     "apps/mobile/src/theme.ts": ["*"],
     "apps/mobile/src/fonts.ts": ["*"],
+    "apps/mobile/src/components/BottomSheet.tsx": ["*"],
+    "apps/mobile/src/components/ConversationActions.tsx": ["*"],
     "apps/mobile/src/components/DrawerContent.tsx": ["*"],
     "apps/mobile/src/components/MenuButton.tsx": ["*"],
     "apps/mobile/src/components/Murphy.tsx": ["*"],
+    "apps/mobile/src/components/OfflineBanner.tsx": ["*"],
+    "apps/mobile/src/components/useKeyboardShown.ts": ["*"],
     "apps/mobile/src/components/useReducedMotion.ts": ["*"],
     "apps/mobile/src/format/activity.ts": ["*"],
-
-    "apps/mobile/src/app/(drawer)/index.tsx": ["discussion"],
-    "apps/mobile/src/app/(drawer)/c/": ["discussion", "recherche"],
+    "apps/mobile/src/format/groupByDate.ts": ["*"],
+    "apps/mobile/src/format/memory.ts": ["*"],
     "apps/mobile/src/app/memory.tsx": ["memoire"],
     "apps/mobile/src/app/personality.tsx": ["reglages"],
-    "apps/mobile/src/api/memory.ts": ["memoire"],
-    "apps/mobile/src/components/announcePolitely.ts": ["discussion", "memoire"],
-    "apps/mobile/src/components/AssistantMessage.tsx": ["discussion", "sources", "memoire"],
-    "apps/mobile/src/components/BackButton.tsx": ["recherche"],
-    "apps/mobile/src/components/BottomSheet.tsx": ["menu", "memoire"],
-    "apps/mobile/src/components/Chevron.tsx": ["sources"],
-    "apps/mobile/src/components/CitedSources.tsx": ["sources", "recherche"],
-    "apps/mobile/src/components/Composer.tsx": ["discussion"],
-    "apps/mobile/src/components/ConversationActions.tsx": ["menu"],
-    "apps/mobile/src/components/markdown.tsx": ["discussion", "sources"],
-    "apps/mobile/src/components/MemoryLineButton.tsx": ["memoire"],
-    "apps/mobile/src/components/MemoryLinePanel.tsx": ["memoire"],
-    "apps/mobile/src/components/MemoryLines.tsx": ["memoire"],
-    "apps/mobile/src/components/MemoryPanel.tsx": ["memoire"],
-    "apps/mobile/src/components/MessageBubble.tsx": ["discussion"],
+    "apps/mobile/src/app/(drawer)/index.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/app/(drawer)/c/": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/announcePolitely.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/components/AssistantMessage.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/components/BackButton.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/Chevron.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/CitedSources.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/components/Composer.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/markdown.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/MemoryLineButton.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/components/MemoryLinePanel.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/components/MemoryLines.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/MemoryPanel.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/MessageBubble.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
     "apps/mobile/src/components/MessageList.tsx": ["discussion", "sources", "recherche", "memoire"],
-    "apps/mobile/src/components/OfflineBanner.tsx": ["hors-ligne"],
-    "apps/mobile/src/components/ToolSteps.tsx": ["sources", "recherche"],
-    "apps/mobile/src/components/useFade.ts": ["discussion", "sources"],
-    "apps/mobile/src/components/useKeyboardShown.ts": ["discussion", "menu", "memoire"],
-    "apps/mobile/src/format/addresses.ts": ["discussion", "sources"],
-    "apps/mobile/src/format/conversationSources.ts": ["recherche"],
-    "apps/mobile/src/format/groupByDate.ts": ["menu", "recherche", "memoire"],
-    "apps/mobile/src/format/links.ts": ["discussion", "sources"],
-    "apps/mobile/src/format/memory.ts": ["memoire"],
-    "apps/mobile/src/format/memoryLine.ts": ["memoire"],
-    "apps/mobile/src/format/sites.ts": ["sources"],
-    "apps/mobile/src/format/textLength.ts": ["reglages", "memoire"]
+    "apps/mobile/src/components/ToolSteps.tsx": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/components/useFade.ts": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/format/addresses.ts": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/format/conversationSources.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ],
+    "apps/mobile/src/format/links.ts": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/format/memoryLine.ts": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/format/sites.ts": ["discussion", "sources", "recherche", "memoire"],
+    "apps/mobile/src/format/textLength.ts": [
+      "reglages",
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire"
+    ]
   },
   "durations": {
     "conversation.yaml": 95,

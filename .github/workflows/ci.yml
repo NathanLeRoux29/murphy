@@ -69,7 +69,7 @@ jobs:
           if [ "$EVENT" != pull_request ]; then
             echo 'Tous les paquets.'; exit 0
           fi
-          changed=$(git diff --name-only HEAD^1 HEAD)
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           printf '%s\n' "$changed"
           if grep -qvE '^(apps/[^/]+/|packages/[^/]+/|docs/)' <<< "$changed"; then
             echo 'Un fichier commun change : tous les paquets.'

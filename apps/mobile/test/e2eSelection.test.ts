@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import {
   ALL_TAGS,
+  E2E_SERVER_FILES,
   type Flow,
   parseFlowTags,
   planShards,
@@ -116,6 +117,8 @@ describe('sélection des parcours e2e', () => {
     ['une config racine', 'package.json'],
     ['.nvmrc', '.nvmrc'],
     ['le workflow e2e', '.github/workflows/mobile-e2e.yml'],
+    ['le serveur de bout en bout', 'apps/server/test/e2eServer.ts'],
+    ['un faux service du serveur de bout en bout', 'apps/server/test/fakeSearxng.ts'],
     ['la partie commune de e2e/', 'apps/mobile/e2e/common/reglages.yaml'],
     ['la table de sélection', 'apps/mobile/e2e/selection.json'],
     ['le script de sélection', 'apps/mobile/scripts/e2eSelection.ts'],
@@ -206,6 +209,12 @@ describe('la table et les parcours du dépôt', () => {
     expect(Object.keys(table.tags).filter((tag) => !used.has(tag))).toEqual([]);
   });
 
+  it('les fichiers du serveur de bout en bout existent', () => {
+    for (const file of E2E_SERVER_FILES) {
+      expect([file, existsSync(path.join(repoRoot, file))]).toEqual([file, true]);
+    }
+  });
+
   it('chaque chemin de la table existe et ne cite que des tags connus', () => {
     for (const [entry, tags] of Object.entries(table.paths)) {
       expect([entry, existsSync(path.join(repoRoot, entry))]).toEqual([entry, true]);
@@ -223,16 +232,39 @@ describe('la table et les parcours du dépôt', () => {
     );
   });
 
-  it('chaque fichier de src/ fait jouer au moins un parcours', () => {
-    const srcDir = path.join(repoRoot, 'apps', 'mobile', 'src');
-    const sources = readdirSync(srcDir, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => path.relative(repoRoot, path.join(entry.parentPath, entry.name)));
+  const srcDir = path.join(repoRoot, 'apps', 'mobile', 'src');
+  const sources = readdirSync(srcDir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(repoRoot, path.join(entry.parentPath, entry.name)));
+  const flowsOf = (file: string) =>
+    selectFlows({ event: 'pull_request', changedFiles: [file], table, flows }).flows;
 
+  it('chaque fichier de src/ fait jouer au moins un parcours', () => {
     for (const file of sources) {
-      const selection = selectFlows({ event: 'pull_request', changedFiles: [file], table, flows });
-      expect([file, selection.flows.length > 0]).toEqual([file, true]);
+      expect([file, flowsOf(file).length > 0]).toEqual([file, true]);
     }
+  });
+
+  // Un fichier importé sert aux écrans de ceux qui l'importent : sa modification doit faire jouer
+  // au moins leurs parcours (les imports relatifs de src/ ; les « export … from » n'en sont pas).
+  it("chaque fichier de src/ fait jouer les parcours des fichiers qui l'importent", () => {
+    const resolveImport = (from: string, spec: string) =>
+      ['', '.ts', '.tsx', '/index.ts']
+        .map((ext) => path.join(path.dirname(from), spec) + ext)
+        .find((candidate) => sources.includes(candidate));
+    const missing: string[] = [];
+    for (const importer of sources) {
+      const source = readFileSync(path.join(repoRoot, importer), 'utf8');
+      for (const [, spec = ''] of source.matchAll(/^import\s[^;]*?from\s+'(\.[^']+)'/gms)) {
+        const imported = resolveImport(importer, spec);
+        if (imported === undefined) continue;
+        const importedFlows = flowsOf(imported);
+        const lacking = flowsOf(importer).filter((flow) => !importedFlows.includes(flow));
+        if (lacking.length > 0) missing.push(`${imported} (importé par ${importer})`);
+      }
+    }
+
+    expect(missing).toEqual([]);
   });
 
   it('chaque parcours du dossier est lu', () => {
