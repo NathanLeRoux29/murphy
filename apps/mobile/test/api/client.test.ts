@@ -436,6 +436,19 @@ describe('réponses du serveur', () => {
     expect(cut?.content).toBe(message.content);
   });
 
+  it('coupe la liste avant de la lire : une étape illisible au-delà de la 50ᵉ ne la fait pas jeter', async () => {
+    const steps = Array.from({ length: MAX_TOOL_CALLS_PER_REPLY + 10 }, (_, index) => ({
+      tool: 'web_search',
+      label: index === 54 ? '' : `a cherché ${String(index + 1)}`,
+      state: 'done',
+    }));
+    const { client } = setup(() => json({ messages: [{ ...message, activity: steps }] }));
+
+    const [read] = await client.listMessages(ID);
+
+    expect(read?.activity).toEqual(steps.slice(0, MAX_TOOL_CALLS_PER_REPLY));
+  });
+
   it('lit une bulle d’outil en échec', async () => {
     const withFailure = {
       ...message,

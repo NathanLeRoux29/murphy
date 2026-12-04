@@ -47,11 +47,14 @@ const activityStepSchema = z
  * The tool steps of a message: a list it cannot read is dropped with its message kept, so the
  * conversation stays readable. A longer one than the server's cap (`MAX_TOOL_CALLS_PER_REPLY`, also
  * the most steps the app keeps for one reply, streamed or read) keeps its first steps, as the live
- * reply did: a faulty server cannot make a cell grow without end.
+ * reply did: a faulty server cannot make a cell grow without end. Cut before it is read, as the
+ * server does: a step beyond the cap never makes the list unreadable.
  */
 const activitySchema = z
-  .array(activityStepSchema)
-  .transform((steps) => steps.slice(0, MAX_TOOL_CALLS_PER_REPLY))
+  .preprocess(
+    (value) => (Array.isArray(value) ? value.slice(0, MAX_TOOL_CALLS_PER_REPLY) : value),
+    z.array(activityStepSchema),
+  )
   .optional()
   .catch(undefined);
 

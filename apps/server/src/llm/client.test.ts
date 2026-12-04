@@ -1358,6 +1358,25 @@ describe('streamChat with tools: limit of calls', () => {
     for (const n of [41, 45]) expect(results.get(`call_k${String(n)}`)).toBe(REFUSAL);
   });
 
+  it(`gives each reply its own ${String(MAX_TOOL_CALLS_PER_REPLY)} calls, one after the other`, async () => {
+    for (const prefix of ['a', 'b']) {
+      const execute = found('vert');
+      fake.enqueueStream(
+        { kind: 'toolCalls', calls: calls(MAX_TOOL_CALLS_PER_REPLY, 'lookup', prefix) },
+        { kind: 'stream', chunks: ['Fini.'] },
+      );
+
+      const { chunks, error } = await streamWithTools([lookupTool(execute)]);
+
+      expect(error).toBeUndefined();
+      expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_REPLY);
+      expect(chunks.filter((chunk) => chunk.type === 'tool-start')).toHaveLength(
+        MAX_TOOL_CALLS_PER_REPLY,
+      );
+    }
+    expect(fake.requests).toHaveLength(4);
+  });
+
   it('does not count a call it refuses for its arguments', async () => {
     const execute = found('vert');
     fake.enqueueStream(
