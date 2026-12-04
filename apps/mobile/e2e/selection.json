@@ -103,7 +103,8 @@
     "apps/server/test/e2eServer.ts",
     "apps/server/test/fakeLlm.ts",
     "apps/server/test/fakePageReader.ts",
-    "apps/server/test/fakeSearxng.ts"
+    "apps/server/test/fakeSearxng.ts",
+    "apps/server/test/testWriteTool.ts"
   ],
   "durations": {
     "conversation.yaml": 95,

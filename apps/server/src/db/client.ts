@@ -4,6 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { createActionStore, type ActionStore } from './actions';
 import { createConversationStore, type ConversationStore } from './conversations';
 import { createMemoryStore, type MemoryStore } from './memory';
 import { createMessageStore, type MessageStore } from './messages';
@@ -17,6 +18,8 @@ export interface Db {
   messages: MessageStore;
   /** The memory card, and what Murphy did to it during each reply. */
   memory: MemoryStore;
+  /** The actions Murphy proposed to the owner, one at most per reply. */
+  actions: ActionStore;
   settings: SettingStore;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
@@ -72,13 +75,17 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     if (!sqlite.inTransaction) sqlite.pragma('wal_checkpoint(TRUNCATE)');
   };
   const memory = createMemoryStore(db, now, newId, afterErase);
-  const messages = createMessageStore(db, now, newId, memory);
-  // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server.
+  const actions = createActionStore(db, now, newId);
+  const messages = createMessageStore(db, now, newId, { memory, actions });
+  // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server,
+  // and so was an action still being carried out.
   messages.cancelRunningActivity();
+  actions.failRunning();
   return {
     conversations: createConversationStore(db, now, newId, afterErase),
     messages,
     memory,
+    actions,
     settings: createSettingStore(db),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),

@@ -3,10 +3,14 @@ import { connect } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
-import { MAX_MEMORY_FACTS, type MemoryFact, type StreamEvent } from '@murphy/shared';
+import { MAX_MEMORY_FACTS, type Action, type MemoryFact, type StreamEvent } from '@murphy/shared';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import {
   E2E_ACCESS_TOKEN,
+  E2E_ACTION_OUTAGE_TRIGGER,
+  E2E_ACTION_REPLY,
+  E2E_ACTION_TRIGGER,
+  E2E_NOTE,
   E2E_CONVERSATION_NOT_FOUND_REPLY,
   E2E_CONVERSATION_SEARCH_REPLY,
   E2E_CONVERSATION_SEARCH_TRIGGER,
@@ -27,6 +31,7 @@ import {
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
 import { readSse } from './helpers.js';
+import { TEST_OUTAGE_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
 
 const silent = { write: () => undefined };
 
@@ -122,6 +127,18 @@ function toolResult(fake: FakeLlm): unknown {
   return followUp.messages.find((message) => message.role === 'tool')?.content;
 }
 
+/** The actions a stream proposed, in order. */
+function proposedActions(events: StreamEvent[]): Action[] {
+  return events.flatMap((event) => (event.type === 'action-proposed' ? [event.action] : []));
+}
+
+/** The one action a stream proposed. */
+function onlyAction(events: StreamEvent[]): Action {
+  const [action, ...others] = proposedActions(events);
+  if (action === undefined || others.length > 0) throw new Error('One action was expected.');
+  return action;
+}
+
 /** The memory events of a stream, in order. */
 function memoryEvents(events: StreamEvent[]) {
   return events.flatMap((event) => (event.type === 'memory' ? [event.event] : []));
@@ -205,7 +222,7 @@ describe('startE2eServer', () => {
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
   });
 
-  it('offers the model the search in the conversations, the web search and the page reading tools', async () => {
+  it('offers the model the search in the conversations, the web search, the page reading and the test write tools', async () => {
     const { fake, url } = await startWithFake();
 
     await sendInNewConversation(url, 'Cherche des crêpes');
@@ -219,6 +236,7 @@ describe('startE2eServer', () => {
       'memory',
       'web_search',
       'read_page',
+      TEST_WRITE_TOOL_NAME,
     ]);
   });
 
@@ -413,6 +431,77 @@ describe('startE2eServer', () => {
     expect(memoryEvents(events)).toEqual([]);
     expect(await memoryCard(url)).toEqual([]);
     expect(await lastMessage(url, id)).not.toHaveProperty('memory');
+  });
+
+  it('a message asking for a note: Murphy proposes it on a card, nothing done, then the owner confirms it', async () => {
+    const { url } = await startWithFake();
+
+    const { id, events, text } = await sendInNewConversation(url, `Stp, ${E2E_ACTION_TRIGGER}`);
+
+    expect(text).toBe(E2E_ACTION_REPLY);
+    const proposed = proposedActions(events);
+    expect(proposed).toEqual([
+      {
+        id: expect.any(String) as unknown,
+        tool: TEST_WRITE_TOOL_NAME,
+        state: 'pending',
+        proposal: { title: `Note : ${E2E_NOTE.title}`, detail: E2E_NOTE.body },
+        args: E2E_NOTE,
+      },
+    ]);
+    expect(events.some((event) => event.type === 'tool-start')).toBe(false);
+    expect(await lastMessage(url, id)).toMatchObject({ actions: proposed });
+
+    const action = onlyAction(events);
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toEqual({
+      ...action,
+      state: 'done',
+      result: { label: `Note « ${E2E_NOTE.title} » enregistrée` },
+    });
+  });
+
+  it('a note whose service is down: it fails, cannot be edited, and the retry succeeds', async () => {
+    const { url } = await startWithFake();
+
+    const { events } = await sendInNewConversation(url, E2E_ACTION_OUTAGE_TRIGGER);
+    const action = onlyAction(events);
+    expect(action.args).toEqual({ ...E2E_NOTE, title: `${E2E_NOTE.title} en ${TEST_OUTAGE_WORD}` });
+    const decide = (decision: string) =>
+      call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+    expect(await (await decide('confirm')).json()).toMatchObject({ state: 'failed' });
+    const edited = await call(`${url}/actions/${action.id}`, {
+      method: 'PATCH',
+      body: { args: E2E_NOTE },
+    });
+    expect(edited.status).toBe(409);
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'done',
+      args: action.args,
+    });
+  });
+
+  it('the next message tells the model what became of the action, in a server note', async () => {
+    const { fake, url } = await startWithFake();
+    const { id, events } = await sendInNewConversation(url, E2E_ACTION_TRIGGER);
+    const action = onlyAction(events);
+    await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'cancel' },
+    });
+
+    await sendIn(url, id, 'Et maintenant ?');
+
+    const body = fake.requests.filter((request) => request.stream).at(-1)?.body as {
+      messages: { role: string; content: string }[];
+    };
+    const reply = body.messages.filter((message) => message.role === 'assistant').at(-1);
+    expect(reply?.content).toContain('[Server note, not written by Murphy: the action');
+    expect(reply?.content).toContain('"state":"cancelled"');
   });
 
   it("after another tool's result, the fake model gives the usual reply", async () => {

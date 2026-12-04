@@ -15,10 +15,11 @@ import { chatInstructions } from '../llm/chatInstructions.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
-import type { ToolDefinition } from '../tools/registry.js';
+import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
+import type { ActionWatchers } from '../actions/watchers.js';
 import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
 
@@ -201,6 +202,8 @@ export interface ReplyContext extends ReplySettings {
   llm: LlmClient;
   activeReplies: ActiveReplies;
   titles: TitleGenerations;
+  /** Where a decision on the reply's action, taken while it streams, finds the stream. */
+  actionWatchers: ActionWatchers;
   /** The lock taken with `activeReplies.start(conversationId)`. */
   controller: AbortController;
   /** Already open: from here on, only this function answers the client. */
@@ -361,6 +364,9 @@ async function nameConversation(context: ReplyContext, firstQuestion: string): P
  * Each change the memory tool makes to the card is sent in a `memory` event as it is
  * made, already saved with the reply: the tool shows no bubble.
  *
+ * The action a write tool proposes is sent in an `action-proposed` event, already saved with the
+ * reply; a decision the owner takes on it before `done` follows in an `action-decided` event.
+ *
  * The sources the tools number, web pages and messages of earlier conversations,
  * are sent in full, in a `sources` event, whenever their list grows. The text
  * streams as the model writes it; when the reply stops, whatever the way, its row
@@ -397,6 +403,10 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   // Set at the end of the reply: a client leaving afterwards no longer stops anything.
   // It documents intent: `controller.abort()` right after it already makes that callback a no-op.
   let replyOver = false;
+  // Until the reply is over: a decision on its action then goes into its stream.
+  const stopWatching = context.actionWatchers.watch(assistantMessageId, (action) => {
+    stream.send({ type: 'action-decided', action });
+  });
   // Restarted on every chunk: only a model silent for the whole delay is abandoned. Paused while a
   // tool runs: no chunk comes until its result, and the tool has its own deadline.
   const armIdleTimer = (): void => {
@@ -430,6 +440,12 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           stream.send({ type: 'memory', event });
         },
       });
+      const actions: ReplyActions = {
+        messageId: assistantMessageId,
+        proposed: (action) => {
+          stream.send({ type: 'action-proposed', action });
+        },
+      };
       for await (const chunk of llm.streamChat({
         // Read at reply time: a personality change applies from the next reply on, and the card
         // from the next reply after a change. Given once for the whole reply: every round of the
@@ -441,7 +457,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         }),
         messages,
         signal: controller.signal,
-        tools: { definitions: context.tools, db, conversationId, sources, memory },
+        tools: { definitions: context.tools, db, conversationId, sources, memory, actions },
       })) {
         if (chunk.type === 'text') {
           firstTokenAt ??= performance.now();
@@ -535,6 +551,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
     // The reply is over, whatever its end. All synchronous: no other request
     // can come in between.
     replyOver = true;
+    stopWatching();
     timers.clearTimeout(idleTimer);
     controller.abort();
     activeReplies.finish(conversationId, controller);
@@ -548,6 +565,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       }
     }
   } finally {
+    stopWatching();
     timers.clearTimeout(idleTimer);
     timers.clearInterval(pingTimer);
     controller.abort();

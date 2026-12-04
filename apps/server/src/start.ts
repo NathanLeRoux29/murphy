@@ -6,6 +6,7 @@ import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { createProductionTools } from './tools/production.js';
+import { createToolRegistry, type ToolDefinition } from './tools/registry.js';
 import { createSearxngClient } from './tools/searxng.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import type { ExtractionLog } from './web/extraction.js';
@@ -31,10 +32,12 @@ export interface StartOptions {
   loggerStream?: LogStream;
   /**
    * Test seams: the model client built from the config, the services of web search (given, they
-   * turn web search on whatever `SEARXNG_URL` says), and the app's default options.
+   * turn web search on whatever `SEARXNG_URL` says), tools offered besides those of production
+   * (the test write tool of the end-to-end server), and the app's default options.
    */
   llm?: LlmClient;
   web?: WebSearchServices;
+  extraTools?: readonly ToolDefinition[];
   options?: Partial<AppOptions>;
 }
 
@@ -77,7 +80,10 @@ export async function startServer(
       config,
       db,
       llm: options.llm ?? createLlmClient(config.llm),
-      tools: createProductionTools({ web: webSearchServices(config, options.web, log) }),
+      tools: createToolRegistry([
+        ...createProductionTools({ web: webSearchServices(config, options.web, log) }).all(),
+        ...(options.extraTools ?? []),
+      ]),
       onShutdownDeadline: () => {
         deadlineReached = true;
       },

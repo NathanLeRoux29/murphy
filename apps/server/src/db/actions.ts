@@ -1,0 +1,287 @@
+import {
+  actionSchema,
+  type Action,
+  type ActionArgs,
+  type ActionProposal,
+  type ActionResult,
+  type ActionState,
+} from '@murphy/shared';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import type { DrizzleDb } from './client';
+import { readJson } from './json';
+import { actions, messages } from './schema';
+
+/**
+ * Why the store refused: no reply of Murphy (`message`) or no action of that identifier, a reply
+ * that already proposed one, or a transition its state does not allow.
+ */
+export type ActionRefusal = 'message_not_found' | 'already_proposed' | 'not_found' | 'conflict';
+
+/** A change the store refused, nothing written: its message is French, for the owner. */
+export class ActionError extends Error {
+  constructor(
+    readonly reason: ActionRefusal,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ActionError';
+  }
+}
+
+/** An action, with the reply it belongs to: what the server needs besides what the app shows. */
+export interface StoredAction extends Action {
+  messageId: string;
+  conversationId: string;
+}
+
+/** The action as the app reads it: without the reply it belongs to. */
+export function shownAction({ id, tool, state, proposal, args, result }: StoredAction): Action {
+  return { id, tool, state, proposal, args, ...(result === undefined ? {} : { result }) };
+}
+
+/**
+ * How a run ended: done, with what it left for the app, or failed, its result not confirmed (the
+ * service broke down or the run was cut short, after writing or not).
+ */
+export type ActionOutcome = { state: 'done'; result?: ActionResult } | { state: 'failed' };
+
+export interface ActionStore {
+  /**
+   * Murphy proposes an action during the reply `messageId`: saved `pending`. One per reply,
+   * whatever the attempts: a retry of the reply cannot propose a second one.
+   */
+  propose(input: {
+    messageId: string;
+    tool: string;
+    args: ActionArgs;
+    proposal: ActionProposal;
+  }): StoredAction;
+  get(id: string): StoredAction | undefined;
+  /**
+   * New arguments, and the card built from them, while `pending` only: the state stays. A failed
+   * action is refused, its result not being confirmed.
+   */
+  edit(id: string, change: { args: ActionArgs; proposal: ActionProposal }): StoredAction;
+  /**
+   * `pending` or `failed` → `running`, in one statement: of two confirmations at once, only one
+   * gets the action to run.
+   */
+  start(id: string): StoredAction;
+  /** `running` → `done` or `failed`; `undefined`, nothing changed, for an action not running. */
+  finish(id: string, outcome: ActionOutcome): StoredAction | undefined;
+  /** `pending` or `failed` → `cancelled`. */
+  cancel(id: string): StoredAction;
+  /**
+   * Turns every `running` action into `failed`. Only at startup, when nothing can run: an action
+   * still running then was cut short by a hard stop of the server, and may be confirmed again.
+   */
+  failRunning(): void;
+  /**
+   * Whether an action of the conversation is running: its tool may be writing outside, so the
+   * conversation must stay until the action ends.
+   */
+  runningIn(conversationId: string): boolean;
+  /** The actions of the replies of a conversation, by message, as the app reads them. */
+  byMessage(conversationId: string): Map<string, Action[]>;
+}
+
+type Row = typeof actions.$inferSelect;
+
+const NOT_FOUND = 'Action introuvable.';
+const MESSAGE_NOT_FOUND = 'Message introuvable.';
+const ALREADY_PROPOSED = 'Cette réponse a déjà proposé une action.';
+
+/** Why a transition is refused, by the state the action is in. */
+const CONFLICTS: Record<ActionState, string> = {
+  pending: 'Cette action attend encore ta décision.',
+  running: 'Cette action est déjà en cours.',
+  done: 'Cette action est déjà faite.',
+  failed: "Le résultat de cette action n'est pas confirmé.",
+  cancelled: 'Cette action est annulée.',
+};
+
+/** The states an action may be confirmed or cancelled from. */
+const OPEN: ActionState[] = ['pending', 'failed'];
+
+/**
+ * The only state an action may be edited in. A failed one keeps its idempotency key: edited, its
+ * retry would find the earlier write and pass as done under arguments it never ran with.
+ */
+const EDITABLE: ActionState[] = ['pending'];
+
+/** Why an edit is refused, by state: a failed action is cancelled, then asked for again. */
+const EDIT_CONFLICTS: Record<ActionState, string> = {
+  ...CONFLICTS,
+  failed:
+    "Le résultat de cette action n'est pas confirmé : annule-la, puis redemande-la si besoin.",
+};
+
+/**
+ * Refuses an action that may no longer be edited, as the store would: for a route to answer with
+ * its state before looking at anything else of the request.
+ */
+export function assertEditable(action: Action): void {
+  if (!EDITABLE.includes(action.state)) {
+    throw new ActionError('conflict', EDIT_CONFLICTS[action.state]);
+  }
+}
+
+/** The action as the app reads it, `undefined` when a column does not parse. */
+function toAction(row: Row): Action | undefined {
+  const result = row.result === null ? undefined : readJson(row.result);
+  const parsed = actionSchema.safeParse({
+    id: row.id,
+    tool: row.tool,
+    state: row.state,
+    proposal: readJson(row.proposal),
+    args: readJson(row.args),
+    ...(result === undefined ? {} : { result }),
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function createActionStore(
+  db: DrizzleDb,
+  now: () => number,
+  newId: () => string,
+): ActionStore {
+  function rowOf(id: string): Row | undefined {
+    return db.select().from(actions).where(eq(actions.id, id)).get();
+  }
+
+  /** The reply's conversation; `undefined` for a message of the owner or one that is gone. */
+  function conversationOf(messageId: string): string | undefined {
+    return db
+      .select({ conversationId: messages.conversationId })
+      .from(messages)
+      .where(and(eq(messages.id, messageId), eq(messages.role, 'assistant')))
+      .get()?.conversationId;
+  }
+
+  /** The row as the server works with it. A row this version cannot read is a bug: it throws. */
+  function stored(row: Row): StoredAction {
+    const action = toAction(row);
+    const conversationId = conversationOf(row.messageId);
+    if (action === undefined || conversationId === undefined) {
+      throw new Error('Unreadable action.');
+    }
+    return { ...action, messageId: row.messageId, conversationId };
+  }
+
+  /** The action, or the refusal of a transition from the state it is in. */
+  function refuse(id: string, conflicts: Record<ActionState, string>): never {
+    const row = rowOf(id);
+    if (row === undefined) throw new ActionError('not_found', NOT_FOUND);
+    throw new ActionError('conflict', conflicts[row.state]);
+  }
+
+  /** Changes an action in one of `from`, and returns it; refuses otherwise. */
+  function transition(
+    id: string,
+    from: ActionState[],
+    set: Partial<Row>,
+    conflicts = CONFLICTS,
+  ): StoredAction {
+    const [row] = db
+      .update(actions)
+      .set({ ...set, updatedAt: now() })
+      .where(and(eq(actions.id, id), inArray(actions.state, from)))
+      .returning()
+      .all();
+    if (row === undefined) refuse(id, conflicts);
+    return stored(row);
+  }
+
+  return {
+    propose({ messageId, tool, args, proposal }) {
+      return db.transaction(() => {
+        if (conversationOf(messageId) === undefined) {
+          throw new ActionError('message_not_found', MESSAGE_NOT_FOUND);
+        }
+        const taken = db
+          .select({ id: actions.id })
+          .from(actions)
+          .where(eq(actions.messageId, messageId))
+          .get();
+        if (taken !== undefined) throw new ActionError('already_proposed', ALREADY_PROPOSED);
+        const timestamp = now();
+        const row = db
+          .insert(actions)
+          .values({
+            id: newId(),
+            messageId,
+            tool,
+            state: 'pending',
+            args: JSON.stringify(args),
+            proposal: JSON.stringify(proposal),
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .returning()
+          .get();
+        return stored(row);
+      });
+    },
+    get(id) {
+      const row = rowOf(id);
+      return row === undefined ? undefined : stored(row);
+    },
+    edit(id, { args, proposal }) {
+      return transition(
+        id,
+        EDITABLE,
+        { args: JSON.stringify(args), proposal: JSON.stringify(proposal) },
+        EDIT_CONFLICTS,
+      );
+    },
+    start(id) {
+      return transition(id, OPEN, { state: 'running' });
+    },
+    finish(id, outcome) {
+      const result = outcome.state === 'done' ? outcome.result : undefined;
+      const [row] = db
+        .update(actions)
+        .set({
+          state: outcome.state,
+          result: result === undefined ? null : JSON.stringify(result),
+          updatedAt: now(),
+        })
+        .where(and(eq(actions.id, id), eq(actions.state, 'running')))
+        .returning()
+        .all();
+      return row === undefined ? undefined : stored(row);
+    },
+    cancel(id) {
+      return transition(id, OPEN, { state: 'cancelled' });
+    },
+    failRunning() {
+      db.update(actions).set({ state: 'failed' }).where(eq(actions.state, 'running')).run();
+    },
+    runningIn(conversationId) {
+      const running = db
+        .select({ id: actions.id })
+        .from(actions)
+        .innerJoin(messages, eq(actions.messageId, messages.id))
+        .where(and(eq(messages.conversationId, conversationId), eq(actions.state, 'running')))
+        .get();
+      return running !== undefined;
+    },
+    byMessage(conversationId) {
+      const rows = db
+        .select({ action: actions })
+        .from(actions)
+        .innerJoin(messages, eq(actions.messageId, messages.id))
+        .where(eq(messages.conversationId, conversationId))
+        .orderBy(asc(messages.seq), asc(actions.createdAt))
+        .all();
+      const byMessage = new Map<string, Action[]>();
+      for (const { action: row } of rows) {
+        // A row this version cannot read is left out, never the whole conversation.
+        const action = toAction(row);
+        if (action === undefined) continue;
+        byMessage.set(row.messageId, [...(byMessage.get(row.messageId) ?? []), action]);
+      }
+      return byMessage;
+    },
+  };
+}

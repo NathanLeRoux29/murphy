@@ -3,6 +3,7 @@ import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastif
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
+import type { ActionWatchers } from '../actions/watchers.js';
 import {
   streamAssistantReply,
   type ActiveReplies,
@@ -18,6 +19,7 @@ interface MessageRoutesOptions {
   llm: LlmClient;
   activeReplies: ActiveReplies;
   titles: TitleGenerations;
+  actionWatchers: ActionWatchers;
   replySettings: ReplySettings;
 }
 
@@ -75,7 +77,7 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
 
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app,
-  { db, llm, activeReplies, titles, replySettings },
+  { db, llm, activeReplies, titles, actionWatchers, replySettings },
   done,
 ) => {
   /**
@@ -121,6 +123,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         llm,
         activeReplies,
         titles,
+        actionWatchers,
         controller,
         stream,
         log: request.log,

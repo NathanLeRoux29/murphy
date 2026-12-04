@@ -9,6 +9,7 @@ import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmOptions, type StreamScenario } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
+import { createTestWriteTool, TEST_OUTAGE_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
 
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
@@ -65,6 +66,41 @@ const SECRET_FACT = 'Code de la porte : 4821';
 export const E2E_MEMORY_REPLY = "C'est noté.";
 /** Murphy's reply when the memory refused the fact. */
 export const E2E_MEMORY_REFUSED_REPLY = "Je ne l'ai pas noté : je ne garde jamais de code.";
+
+/**
+ * Words that make the fake model propose `E2E_NOTE` through the test write tool, wherever they
+ * stand in the message, whatever their case: ASCII only, typed as is by the flows.
+ */
+export const E2E_ACTION_TRIGGER = 'propose une note';
+/**
+ * Words that make it propose the same note, its title naming a breakdown: confirming it fails
+ * until the owner edits the title.
+ */
+export const E2E_ACTION_OUTAGE_TRIGGER = 'propose une note en panne';
+/** The note the fake model proposes. */
+export const E2E_NOTE = { title: 'Courses', body: 'Lait, beurre et farine.' };
+/** Murphy's reply once the note is proposed: nothing is done yet. */
+export const E2E_ACTION_REPLY = 'Je te propose cette note : confirme-la ou annule-la.';
+/** Murphy's reply when the note could not be proposed. */
+const ACTION_REFUSED_REPLY = 'Je ne peux pas te proposer de note.';
+
+/** The call of the test write tool a message asks for, if any. */
+function actionRequest(body: unknown): StreamScenario | undefined {
+  if (!asksFor(body, E2E_ACTION_TRIGGER)) return undefined;
+  const note = asksFor(body, E2E_ACTION_OUTAGE_TRIGGER)
+    ? { ...E2E_NOTE, title: `${E2E_NOTE.title} en ${TEST_OUTAGE_WORD}` }
+    : E2E_NOTE;
+  return {
+    kind: 'toolCalls',
+    calls: [{ name: TEST_WRITE_TOOL_NAME, arguments: JSON.stringify(note) }],
+  };
+}
+
+/** The answer after the test write tool: the note proposed, or not. */
+function afterAction(result: unknown): StreamScenario {
+  const { ok } = (typeof result === 'object' && result !== null ? result : {}) as { ok?: unknown };
+  return { kind: 'stream', chunks: [ok === true ? E2E_ACTION_REPLY : ACTION_REFUSED_REPLY] };
+}
 
 /** A call of the memory tool, its arguments as the model writes them. */
 function memoryCall(args: Record<string, string>): StreamScenario {
@@ -166,13 +202,16 @@ function asksFor(body: unknown, trigger: string): boolean {
 /**
  * The answer of the fake model to a reply's request: after the results of a web search, a text
  * citing the first source; after a search in the conversations, a text citing the first excerpt,
- * or saying nothing was found; after a result of the memory tool, `afterMemory`; to a message
- * asking for a search, a call to `web_search` or to `search_conversations`; to one asking to
- * remember, update or forget, a call to `memory`; otherwise `E2E_REPLY`.
+ * or saying nothing was found; after a result of the memory tool, `afterMemory`; after a result
+ * of the test write tool, `afterAction`; to a message asking for a search, a call to `web_search`
+ * or to `search_conversations`; to one asking to remember, update or forget, a call to `memory`;
+ * to one asking for a note, a call to the test write tool; otherwise `E2E_REPLY`.
  */
 function e2eReply(body: unknown): StreamScenario {
   const memory = endingResultOf(body, MEMORY_TOOL_NAME);
   if (memory !== undefined) return afterMemory(memory);
+  const action = endingResultOf(body, TEST_WRITE_TOOL_NAME);
+  if (action !== undefined) return afterAction(action);
   if (endingResultOf(body, WEB_SEARCH_TOOL_NAME) !== undefined) {
     return { kind: 'stream', chunks: SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS };
   }
@@ -195,7 +234,8 @@ function e2eReply(body: unknown): StreamScenario {
     };
   }
   return (
-    memoryRequest(body) ?? { kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
+    memoryRequest(body) ??
+    actionRequest(body) ?? { kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
   );
 }
 
@@ -225,7 +265,9 @@ export interface E2eServer extends RunningServer {
  * `E2E_SEARCH_REPLY`; one holding `E2E_CONVERSATION_SEARCH_TRIGGER` searches the earlier
  * conversations for « crêpes », then gets `E2E_CONVERSATION_SEARCH_REPLY`, or
  * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found; one holding a memory trigger makes
- * it remember, update or forget a fact, see `memoryRequest`) and titles each conversation,
+ * it remember, update or forget a fact, see `memoryRequest`; one holding `E2E_ACTION_TRIGGER`
+ * makes it propose a note through the test write tool, see `actionRequest`) and titles each
+ * conversation,
  * and to a fake SearXNG and a fake page reader. Its environment is built here, never read from
  * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, and no page is
  * fetched from the web. The database lives in a temporary folder, removed on `stop`, or at once if the server
@@ -264,9 +306,11 @@ export async function startE2eServer({
         DB_PATH: join(dataDir, 'murphy.sqlite'),
         LOG_LEVEL: 'warn',
       },
-      // The web comes from fakes too: the flows never reach SearXNG nor any web page.
+      // The web comes from fakes too: the flows never reach SearXNG nor any web page. The test
+      // write tool covers the confirmation of an action; never offered in production.
       {
         web: { search: fakeSearxng().service, reader: fakePageReader().reader },
+        extraTools: [createTestWriteTool()],
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },
     );

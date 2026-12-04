@@ -122,6 +122,41 @@ export const memoryEvents = sqliteTable(
   ],
 );
 
+/**
+ * The actions Murphy proposed to the owner through a tool that writes, one at most per reply: the
+ * card under the reply, shown again on reload, and what confirming carries out. Gone with the
+ * reply.
+ */
+export const actions = sqliteTable(
+  'actions',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    /** The tool that carries the action out. */
+    tool: text('tool').notNull(),
+    state: text('state', {
+      enum: ['pending', 'running', 'done', 'failed', 'cancelled'],
+    }).notNull(),
+    /** JSON object of the arguments, as the tool's schema validated them. */
+    args: text('args').notNull(),
+    /** JSON of the card built from them: `{ title, detail }`. */
+    proposal: text('proposal').notNull(),
+    /** JSON of the result of an action done, `{ label, url? }`; null otherwise. */
+    result: text('result'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    unique('actions_message_id_unique').on(table.messageId),
+    check(
+      'actions_state_check',
+      sql`${table.state} IN ('pending', 'running', 'done', 'failed', 'cancelled')`,
+    ),
+  ],
+);
+
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

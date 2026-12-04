@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { readEach } from './lists';
 import { isVisibleText } from './text';
 
 /** The most facts the memory card holds: Murphy reads the whole card with every message. */
@@ -95,16 +96,6 @@ export const memoryEventSchema = memoryEventKindsSchema.transform((event): Memor
   const { reason, ...forgotten } = event;
   return reason === 'make_room' ? { ...forgotten, reason } : forgotten;
 });
-
-/** Reads each item alone with `schema`: one it cannot read is left out, the others kept. */
-function readEach<T>(schema: z.ZodType<T>) {
-  return z.array(z.unknown()).transform((items) =>
-    items.flatMap((item) => {
-      const parsed = schema.safeParse(item);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  );
-}
 
 /**
  * Memory events read one by one: an event of a kind this version does not know, or a damaged

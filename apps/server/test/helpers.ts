@@ -9,6 +9,7 @@ import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
 import { createLlmClient, type LlmClient } from '../src/llm/client.js';
 import type { Timers } from '../src/timers.js';
 import { createProductionTools } from '../src/tools/production.js';
+import { createToolRegistry, type ToolDefinition } from '../src/tools/registry.js';
 import type { WebSearchServices } from '../src/tools/webSearch.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 
@@ -30,6 +31,8 @@ export interface TestAppOverrides {
   timers?: Timers;
   /** The services of web search, fakes only: given, the model is offered `web_search`. */
   web?: WebSearchServices;
+  /** Tools offered besides those of production: the test write tool, say. */
+  extraTools?: readonly ToolDefinition[];
 }
 
 export interface TestApp {
@@ -74,7 +77,10 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     config,
     db,
     llm: overrides.llm ?? stubLlm(),
-    tools: createProductionTools({ web: overrides.web }),
+    tools: createToolRegistry([
+      ...createProductionTools({ web: overrides.web }).all(),
+      ...(overrides.extraTools ?? []),
+    ]),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),

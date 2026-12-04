@@ -56,6 +56,16 @@ describe('createToolRegistry', () => {
     expect(() => createToolRegistry([mute])).toThrow('wording');
   });
 
+  it('accepts a write tool without any wording: its card replaces the bubble', () => {
+    const wipe = {
+      ...dictionaryTool(vi.fn()),
+      kind: 'write' as const,
+      labels: [],
+      proposal: () => ({ title: 'Effacer', detail: 'Tout effacer' }),
+    };
+    expect(createToolRegistry([wipe]).all()).toEqual([wipe]);
+  });
+
   it('accepts a tool without any wording when it shows no bubble', () => {
     const silent = { ...dictionaryTool(vi.fn()), labels: [], bubble: false as const };
     expect(createToolRegistry([silent]).all()).toEqual([silent]);
@@ -154,19 +164,6 @@ describe('toSdkTools', () => {
         value: { ok: false, error: 'Dictionary unavailable.' },
       });
     });
-  });
-
-  it('never runs a write tool, which waits for the confirmation, and reports it to the model', async () => {
-    const execute = vi.fn().mockResolvedValue({ ok: true, value: 'done' });
-    const wipe = {
-      ...dictionaryTool(execute),
-      kind: 'write' as const,
-      proposal: () => ({ title: 'Effacer', detail: 'Tout effacer' }),
-    };
-    const tools = toSdkTools([wipe], CONTEXT);
-    const result: unknown = await tools['dictionary']?.execute?.({ word: 'galette' }, NO_OPTIONS);
-    expect(result).toEqual({ ok: false, error: 'Confirmation required' });
-    expect(execute).not.toHaveBeenCalled();
   });
 
   it('reports a tool that throws as a failure, without its message, and a breakdown for the bubble', async () => {

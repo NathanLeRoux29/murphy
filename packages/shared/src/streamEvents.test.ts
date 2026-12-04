@@ -274,6 +274,14 @@ const MESSAGE_ID = '0b7e4c1e-6f1a-4c55-9a43-2f0f2d7f8a10';
 const USER_MESSAGE_ID = '00000000-0000-4000-8000-000000000001';
 const TOOL_CALL_ID = '11111111-2222-4333-8444-555555555555';
 const ACTION_ID = '66666666-7777-4888-9999-aaaaaaaaaaaa';
+/** An action Murphy proposed, waiting for the owner. */
+const ACTION = {
+  id: ACTION_ID,
+  tool: 'agenda_add',
+  state: 'pending',
+  proposal: { title: 'Ajouter un rendez-vous', detail: 'Mardi 10 h 00.' },
+  args: { day: 'mardi', time: '10:00' },
+} as const;
 
 describe('encodeStreamEvent', () => {
   it('encodes a delta event as an SSE block', () => {
@@ -344,13 +352,11 @@ describe('decodeStreamEvent', () => {
       label: 'a feuilleté le web pour « crêpes »',
       state: 'done',
     },
+    { type: 'action-proposed', action: ACTION },
     {
-      type: 'action-proposed',
-      actionId: ACTION_ID,
-      title: 'Ajouter un rendez-vous',
-      detail: 'Mardi 10 h 00.',
+      type: 'action-decided',
+      action: { ...ACTION, state: 'done', result: { label: 'Rendez-vous ajouté' } },
     },
-    { type: 'action-decided', actionId: ACTION_ID, approved: false },
     {
       type: 'sources',
       sources: [
@@ -491,32 +497,40 @@ describe('decodeStreamEvent', () => {
     ['tool-result', '{"type":"tool-result","toolCallId":"x","label":"a"}'],
     ['action-proposed', '{"type":"action-proposed","actionId":"x","title":"a","detail":"b"}'],
     ['action-decided', '{"type":"action-decided","actionId":"x","approved":"oui"}'],
-  ])('rejects a %s event with invalid fields', (type, data) => {
+  ])('rejects a %s event with invalid fields', (_type, data) => {
     expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
   });
 
-  it.each([
-    ['tool-start', 'toolCallId'],
-    ['tool-result', 'toolCallId'],
-    ['action-proposed', 'actionId'],
-    ['action-decided', 'actionId'],
-  ])('rejects a %s event whose %s is not a uuid', (type, field) => {
-    const fields =
-      type === 'action-proposed'
-        ? `"title":"a","detail":"b"`
-        : type === 'action-decided'
-          ? '"approved":true'
-          : '"label":"a"';
-    expect(() =>
-      decodeStreamEvent(`data: {"type":"${type}","${field}":"42",${fields}}\n\n`),
-    ).toThrow(ZodError);
-  });
+  it.each(['tool-start', 'tool-result'])(
+    'rejects a %s event whose toolCallId is not a uuid',
+    (type) => {
+      expect(() =>
+        decodeStreamEvent(`data: {"type":"${type}","toolCallId":"42","label":"a"}\n\n`),
+      ).toThrow(ZodError);
+    },
+  );
+
+  it.each(['action-proposed', 'action-decided'])(
+    'rejects a %s event whose action is missing or damaged',
+    (type) => {
+      for (const action of [undefined, { ...ACTION, id: '42' }, { ...ACTION, proposal: {} }]) {
+        const data = JSON.stringify({ type, action });
+        expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
+      }
+    },
+  );
+
+  it.each(['action-proposed', 'action-decided'])(
+    'returns null for a %s event whose action has a state this version does not know',
+    (type) => {
+      const data = JSON.stringify({ type, action: { ...ACTION, state: 'scheduled' } });
+      expect(decodeStreamEvent(`data: ${data}\n\n`)).toBeNull();
+    },
+  );
 
   it.each([
     ['tool-start', `"toolCallId":"${TOOL_CALL_ID}","label":""`],
     ['tool-result', `"toolCallId":"${TOOL_CALL_ID}","label":""`],
-    ['action-proposed', `"actionId":"${ACTION_ID}","title":" ","detail":"b"`],
-    ['action-proposed', `"actionId":"${ACTION_ID}","title":"a","detail":" "`],
   ])('rejects a %s event with a blank text field (%s)', (type, fields) => {
     expect(() => decodeStreamEvent(`data: {"type":"${type}",${fields}}\n\n`)).toThrow(ZodError);
   });
