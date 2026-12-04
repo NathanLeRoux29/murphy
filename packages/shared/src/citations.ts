@@ -348,9 +348,15 @@ function shownLinkEdit(
   return undefined;
 }
 
-/** What a link shows, as plain text: its brackets, backslashes and backticks escaped. */
+/** The ASCII punctuation, which Markdown lets a backslash escape. */
+const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/g;
+
+/**
+ * What a link shows, as plain text: all its ASCII punctuation escaped, so that at the start of a
+ * line it never turns into a list, a heading or a quote (`[1.](…)` stays `1.`).
+ */
 function shownAsText(shown: string): string {
-  return shown.replace(/[\\[\]`]/g, '\\$&');
+  return shown.replace(ASCII_PUNCTUATION, '\\$&');
 }
 
 function onlyOf(value: string, allowed: string): boolean {

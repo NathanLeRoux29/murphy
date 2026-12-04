@@ -570,11 +570,26 @@ describe('renumberCitations', () => {
     ],
     ['a year in bold', 'Année [**2023**](https://a.example) [1].', 'Année 2023 [1].'],
     ['a phone number', 'Tél : [01 23 45 67 89](tel:0123456789) [1].', 'Tél : 01 23 45 67 89 [1].'],
-    ['a number in brackets', 'Voir [(1)](https://evil.example) et [1].', 'Voir (1) et [1].'],
+    ['a number in brackets', 'Voir [(1)](https://evil.example) et [1].', 'Voir \\(1\\) et [1].'],
     ['an escaped citation', 'Voir [\\[1\\]](https://evil.example) et [1].', 'Voir \\[1\\] et [1].'],
   ])('turns a link showing only a number into its text, the sources kept: %s', (_n, text, out) => {
     expect(renumberedSafely(text, sources(1))).toEqual({ text: out, sources: [shown(1, 1)] });
   });
+
+  it.each([
+    ['a numbered list', '[1.](https://evil.example) voir [1].', '1\\. voir [1].'],
+    ['a list after a parenthesis', '[1)](https://evil.example) voir [1].', '1\\) voir [1].'],
+    ['a heading', '[# 1](https://evil.example)\n\nVoir [1].', '\\# 1\n\nVoir [1].'],
+    ['a bullet list', '[- 1](https://evil.example)\n\nVoir [1].', '\\- 1\n\nVoir [1].'],
+    ['a quote', '[> 1](https://evil.example)\n\nVoir [1].', '\\> 1\n\nVoir [1].'],
+  ])(
+    'turns a link at the start of a line into text that stays a paragraph: %s',
+    (_n, text, out) => {
+      const result = renumberedSafely(text, sources(1));
+      expect(result).toEqual({ text: out, sources: [shown(1, 1)] });
+      expect(renderer.lexer(result.text)[0]?.type).toBe('paragraph');
+    },
+  );
 
   it('turns a link on a year without a source into its text, and renumbers the real citation', () => {
     expect(renumberedSafely('En [2023](https://insee.fr), selon [2].', sources(2))).toEqual({
@@ -586,7 +601,7 @@ describe('renumberCitations', () => {
   it('finds the link to turn into its text past the same start in code', () => {
     const text = 'Voir `[1.` et [1.\n2](https://evil.example) puis [1].';
     expect(renumberedSafely(text, sources(1))).toEqual({
-      text: 'Voir `[1.` et 1.\n2 puis [1].',
+      text: 'Voir `[1.` et 1\\.\n2 puis [1].',
       sources: [shown(1, 1)],
     });
   });

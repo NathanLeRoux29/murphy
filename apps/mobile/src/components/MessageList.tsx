@@ -48,6 +48,11 @@ interface MessageRowProps {
   cited: boolean;
   /** Called once the message cited is no longer shown out. */
   onCitedShown: () => void;
+  /**
+   * Called when a source number of the message is touched: the list brings its sources into view,
+   * once the cell is measured again if `opening` them changes its height.
+   */
+  onRevealSources: (messageKey: string, opening: boolean) => void;
 }
 
 function retry(): void {
@@ -99,6 +104,7 @@ const MessageRow = memo(function MessageRow({
   onCopy,
   cited,
   onCitedShown,
+  onRevealSources,
 }: MessageRowProps) {
   const message = useChatMessage(messageKey);
   const deletedConversations = useCitedConversationStore((state) => state.deleted);
@@ -137,18 +143,21 @@ const MessageRow = memo(function MessageRow({
   const toggleSteps = useCallback(() => {
     setStepsExpanded(!stepsExpanded);
   }, [stepsExpanded, setStepsExpanded]);
-  // Folding the list ends the highlight.
+  // From the current value, not the one of the last render: two touches before the next render
+  // count as two. Folding the list ends the highlight; a list opened by its pill has none.
   const toggleSources = useCallback(() => {
-    if (sourcesExpanded) setHighlight(undefined, true);
-    setSourcesExpanded(!sourcesExpanded);
-  }, [sourcesExpanded, setSourcesExpanded, setHighlight]);
-  // A number in the text shows its source in the list, without leaving the app.
+    setHighlight(undefined, true);
+    setSourcesExpanded((expanded) => !expanded);
+  }, [setSourcesExpanded, setHighlight]);
+  // A number in the text shows its source in the list, without leaving the app, and brings the
+  // list into view.
   const showSource = useCallback(
     (number: number) => {
+      onRevealSources(messageKey, !sourcesExpanded);
       setSourcesExpanded(true);
       setHighlight({ number }, true);
     },
-    [setSourcesExpanded, setHighlight],
+    [onRevealSources, messageKey, sourcesExpanded, setSourcesExpanded, setHighlight],
   );
   if (message === undefined) return null;
   const content =
@@ -238,6 +247,53 @@ function useCitedMessage(
 }
 
 /**
+ * Brings the list of sources of a reply into view when a number of its text is touched and the
+ * list lies under the screen: the bottom of the cell, where the list ends, comes to the bottom of
+ * the screen. A list already open is brought at once; a list opening changes the height of the
+ * cell, so it is brought once FlashList has measured the cell again and committed its layout
+ * (`onCommitLayoutEffect`), never from its former height. The number touched is on the screen:
+ * the list, under it, can only be lower.
+ */
+function useRevealSources(
+  list: RefObject<FlashListRef<string> | null>,
+): [(messageKey: string, opening: boolean) => void, () => void] {
+  const reduceMotion = useReducedMotion();
+  // The reply whose list is opening, until its cell is measured again.
+  const opening = useRef<string | null>(null);
+  const reveal = useCallback(
+    (messageKey: string) => {
+      const current = list.current;
+      if (current === null) return;
+      const index = useMessageStore.getState().keys.indexOf(messageKey);
+      const layout = current.getLayout(index);
+      if (layout === undefined) return;
+      const cellBottom = current.getFirstItemOffset() + layout.y + layout.height;
+      const screenBottom = current.getAbsoluteLastScrollOffset() + current.getWindowSize().height;
+      if (cellBottom <= screenBottom) return;
+      void current.scrollToIndex({ index, animated: !reduceMotion, viewPosition: 1 });
+    },
+    [list, reduceMotion],
+  );
+  const revealSources = useCallback(
+    (messageKey: string, isOpening: boolean) => {
+      if (isOpening) {
+        opening.current = messageKey;
+      } else {
+        reveal(messageKey);
+      }
+    },
+    [reveal],
+  );
+  const onCommitLayout = useCallback(() => {
+    const messageKey = opening.current;
+    if (messageKey === null) return;
+    opening.current = null;
+    reveal(messageKey);
+  }, [reveal]);
+  return [revealSources, onCommitLayout];
+}
+
+/**
  * The messages of the open conversation, the newest at the bottom. FlashList 2 keeps the view
  * at the bottom as messages and text arrive, unless the user scrolled up: a button then brings
  * the view back down. `citedMessage`, given once the messages of the conversation are shown, is
@@ -255,6 +311,7 @@ export const MessageList = memo(function MessageList({
   const list = useRef<FlashListRef<string>>(null);
   const [away, setAway] = useState(false);
   const [shownOut, onCitedShown] = useCitedMessage(list, keys, citedMessage);
+  const [revealSources, onCommitLayout] = useRevealSources(list);
   // Only the cell shown out, and the one it leaves, render again: the others keep their props.
   const renderItem: ListRenderItem<string> = useCallback(
     ({ item }) => (
@@ -263,9 +320,10 @@ export const MessageList = memo(function MessageList({
         onCopy={onCopy}
         cited={item === shownOut}
         onCitedShown={onCitedShown}
+        onRevealSources={revealSources}
       />
     ),
-    [onCopy, shownOut, onCitedShown],
+    [onCopy, shownOut, onCitedShown, revealSources],
   );
   // Same value, no render: scrolling renders the list only when the button shows or hides.
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -288,6 +346,7 @@ export const MessageList = memo(function MessageList({
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         onScroll={onScroll}
+        onCommitLayoutEffect={onCommitLayout}
         maintainVisibleContentPosition={{
           startRenderingFromBottom: true,
           autoscrollToBottomThreshold: AUTOSCROLL_THRESHOLD,

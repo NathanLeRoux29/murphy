@@ -12,6 +12,14 @@ import { source } from '../fakeServer';
 const flashListProps: FlashListProps<string>[] = [];
 /** What the list asks of the FlashList it holds through its ref. */
 const mockScrollToEnd = jest.fn();
+const mockScrollToIndex = jest.fn(() => Promise.resolve());
+/** Where FlashList laid out each cell: none by default, as before any layout. */
+const mockGetLayout = jest.fn<
+  { x: number; y: number; width: number; height: number } | undefined,
+  [number]
+>(() => undefined);
+/** How far the list is scrolled, and how tall it is on the screen. */
+const mockScroll = { offset: 0, windowHeight: 600 };
 jest.mock('@shopify/flash-list', () => {
   const actual = jest.requireActual<typeof import('@shopify/flash-list')>('@shopify/flash-list');
   const { createElement, useImperativeHandle } =
@@ -20,7 +28,18 @@ jest.mock('@shopify/flash-list', () => {
     ...actual,
     FlashList: ({ ref, ...props }: FlashListProps<string> & { ref?: Ref<unknown> }) => {
       flashListProps.push(props);
-      useImperativeHandle(ref, () => ({ scrollToEnd: mockScrollToEnd }), []);
+      useImperativeHandle(
+        ref,
+        () => ({
+          scrollToEnd: mockScrollToEnd,
+          scrollToIndex: mockScrollToIndex,
+          getLayout: mockGetLayout,
+          getFirstItemOffset: () => 0,
+          getAbsoluteLastScrollOffset: () => mockScroll.offset,
+          getWindowSize: () => ({ width: 400, height: mockScroll.windowHeight }),
+        }),
+        [],
+      );
       return createElement(actual.FlashList<string>, props);
     },
   };
@@ -50,6 +69,11 @@ const resendMock = jest.fn(() => true);
 beforeEach(() => {
   flashListProps.length = 0;
   mockScrollToEnd.mockClear();
+  mockScrollToIndex.mockClear();
+  mockGetLayout.mockReset();
+  mockGetLayout.mockReturnValue(undefined);
+  mockScroll.offset = 0;
+  mockScroll.windowHeight = 600;
   retryMock.mockClear();
   sendMock.mockClear();
   resendMock.mockClear();
@@ -390,6 +414,107 @@ describe('sources sous une réponse', () => {
       await fireEvent.press(screen.getByTestId('sources-pill'));
 
       expect(selected(2)).toBe(false);
+    });
+
+    it('deux touchers sur la pastille avant le rendu suivant comptent pour deux', async () => {
+      await renderCited();
+      const pill = await screen.findByTestId('sources-pill');
+
+      await act(async () => {
+        await Promise.all([fireEvent.press(pill), fireEvent.press(pill)]);
+      });
+
+      // Dépliée puis repliée : la liste est fermée, comme avant.
+      expect(screen.queryByTestId('source-1')).toBeNull();
+    });
+
+    it('l’action « Afficher la source 2 » de la cellule déplie la liste et met la source en évidence', async () => {
+      await renderCited();
+      const cell = await screen.findByTestId('assistant-message');
+      expect(cell.props['accessibilityActions']).toContainEqual({
+        name: 'source-2',
+        label: 'Afficher la source 2',
+      });
+
+      await fireEvent(cell, 'accessibilityAction', { nativeEvent: { actionName: 'source-2' } });
+
+      expect(screen.getByTestId('source-1')).toBeOnTheScreen();
+      expect(selected(2)).toBe(true);
+      expect(selected(1)).toBe(false);
+    });
+
+    describe('défilement jusqu’à la liste des sources', () => {
+      /**
+       * The reply, second cell of the list, as FlashList measures it: from 500 px, 200 px tall,
+       * 400 px with its list of sources open. The screen shows 600 px.
+       */
+      beforeEach(() => {
+        mockGetLayout.mockImplementation((index) =>
+          index === 1
+            ? {
+                x: 0,
+                y: 500,
+                width: 400,
+                height: screen.queryByTestId('source-1') === null ? 200 : 400,
+              }
+            : undefined,
+        );
+      });
+
+      /** FlashList has measured the cells again and committed their layout. */
+      async function commitLayout() {
+        await act(() => {
+          lastProps().onCommitLayoutEffect?.();
+        });
+      }
+
+      it('une fois la cellule remesurée, amène en vue la liste dépliée sous l’écran', async () => {
+        await renderCited();
+
+        await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+
+        // Le bas de la cellule, sous la liste des sources, vient au bas de l'écran ; une seule
+        // fois, d'après sa nouvelle hauteur.
+        expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+        expect(mockScrollToIndex).toHaveBeenCalledWith(
+          expect.objectContaining({ index: 1, viewPosition: 1 }),
+        );
+        // Une mise en page suivante ne fait plus défiler.
+        await commitLayout();
+        expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+      });
+
+      it('ne défile pas quand la liste dépliée est déjà à l’écran', async () => {
+        mockScroll.offset = 300;
+        await renderCited();
+
+        await fireEvent.press(await screen.findByRole('button', { name: /^Source 2 : / }));
+        await commitLayout();
+
+        expect(mockScrollToIndex).not.toHaveBeenCalled();
+      });
+
+      it('défile tout de suite quand la liste était déjà dépliée, hors de l’écran', async () => {
+        await renderCited();
+        await fireEvent.press(await screen.findByTestId('sources-pill'));
+        await commitLayout();
+
+        await fireEvent.press(number(1));
+
+        expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+        expect(mockScrollToIndex).toHaveBeenCalledWith(
+          expect.objectContaining({ index: 1, viewPosition: 1 }),
+        );
+      });
+
+      it('déplier la liste par la pastille ne fait pas défiler', async () => {
+        await renderCited();
+
+        await fireEvent.press(await screen.findByTestId('sources-pill'));
+        await commitLayout();
+
+        expect(mockScrollToIndex).not.toHaveBeenCalled();
+      });
     });
   });
 });
