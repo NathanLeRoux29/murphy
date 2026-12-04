@@ -1,6 +1,8 @@
 # Premier lancement : les Réglages, le test de connexion, puis l'enregistrement.
 appId: dev.murphy.app
 name: Réglages et test de connexion
+tags:
+  - reglages
 env:
   SERVER_URL: http://10.0.2.2:3000
 ---
