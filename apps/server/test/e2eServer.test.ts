@@ -5,11 +5,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
 import { MAX_MEMORY_FACTS, type Action, type MemoryFact, type StreamEvent } from '@murphy/shared';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
+import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import {
   E2E_ACCESS_TOKEN,
   E2E_ACTION_OUTAGE_TRIGGER,
   E2E_ACTION_REPLY,
   E2E_ACTION_TRIGGER,
+  E2E_BUG,
+  E2E_BUG_OUTAGE_TRIGGER,
+  E2E_BUG_TRIGGER,
+  E2E_IDEA,
+  E2E_IDEA_TRIGGER,
+  E2E_ISSUE_REFUSED_REPLY,
+  E2E_ISSUE_REPLY,
+  E2E_ISSUE_SECRET_TRIGGER,
   E2E_NOTE,
   E2E_CONVERSATION_NOT_FOUND_REPLY,
   E2E_CONVERSATION_SEARCH_REPLY,
@@ -28,6 +37,7 @@ import {
   e2eTitle,
   startE2eServer,
 } from './e2eServer.js';
+import { FAKE_GITHUB_OUTAGE_WORD } from './fakeGithub.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
 import { readSse } from './helpers.js';
@@ -236,6 +246,7 @@ describe('startE2eServer', () => {
       'memory',
       'web_search',
       'read_page',
+      REPORT_ISSUE_TOOL_NAME,
       TEST_WRITE_TOOL_NAME,
     ]);
   });
@@ -502,6 +513,71 @@ describe('startE2eServer', () => {
     const reply = body.messages.filter((message) => message.role === 'assistant').at(-1);
     expect(reply?.content).toContain('[Server note, not written by Murphy: the action');
     expect(reply?.content).toContain('"state":"cancelled"');
+  });
+
+  it('a bug reported: Murphy proposes an issue on a card, unknown version, then the owner creates it', async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(url, `Stp, ${E2E_BUG_TRIGGER}`);
+
+    expect(text).toBe(E2E_ISSUE_REPLY);
+    const action = onlyAction(events);
+    expect(action).toMatchObject({
+      tool: REPORT_ISSUE_TOOL_NAME,
+      state: 'pending',
+      args: { ...E2E_BUG, context: { tools: [], date: expect.any(String) as unknown } },
+      proposal: { title: E2E_BUG.title },
+    });
+    expect(action.proposal.detail).toContain('## Ce qui était attendu');
+    expect(action.proposal.detail).toContain("- Version de l'appli inconnue");
+    expect(events.some((event) => event.type === 'tool-start')).toBe(false);
+
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Issue #1', url: 'https://github.com/proprietaire/depot/issues/1' },
+    });
+  });
+
+  it('an idea: Murphy proposes it as a feature', async () => {
+    const { url } = await startWithFake();
+    const { events, text } = await sendInNewConversation(url, E2E_IDEA_TRIGGER);
+    expect(text).toBe(E2E_ISSUE_REPLY);
+    const action = onlyAction(events);
+    expect(action.args).toMatchObject(E2E_IDEA);
+    expect(action.proposal.detail.startsWith("## L'idée")).toBe(true);
+  });
+
+  it('a bug while GitHub is down: the creation fails, then the retry creates it once', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(url, E2E_BUG_OUTAGE_TRIGGER);
+    const action = onlyAction(events);
+    expect(action.args['title']).toContain(FAKE_GITHUB_OUTAGE_WORD);
+    const confirm = () =>
+      call(`${url}/actions/${action.id}/decision`, {
+        method: 'POST',
+        body: { decision: 'confirm' },
+      });
+
+    expect(await (await confirm()).json()).toMatchObject({ state: 'failed' });
+    expect(await (await confirm()).json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Issue #1' },
+    });
+  });
+
+  it('a bug holding a code: nothing is proposed, and the fake model says why', async () => {
+    const { fake, url } = await startWithFake();
+    const { events, text } = await sendInNewConversation(url, E2E_ISSUE_SECRET_TRIGGER);
+    expect(text).toBe(E2E_ISSUE_REFUSED_REPLY);
+    expect(proposedActions(events)).toEqual([]);
+    expect(JSON.parse(String(toolResult(fake)))).toEqual({
+      ok: false,
+      error: REPORT_ISSUE_SECRET,
+    });
   });
 
   it("after another tool's result, the fake model gives the usual reply", async () => {

@@ -4,8 +4,16 @@ import { join } from 'node:path';
 import type { LogStream } from '../src/app.js';
 import { startServer, type RunningServer } from '../src/start.js';
 import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
+import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../src/tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
+import {
+  FAKE_GITHUB_OUTAGE_WORD,
+  FAKE_GITHUB_REPO,
+  FAKE_GITHUB_TOKEN,
+  startFakeGithub,
+  type FakeGithub,
+} from './fakeGithub.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmOptions, type StreamScenario } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
@@ -83,6 +91,71 @@ export const E2E_NOTE = { title: 'Courses', body: 'Lait, beurre et farine.' };
 export const E2E_ACTION_REPLY = 'Je te propose cette note : confirme-la ou annule-la.';
 /** Murphy's reply when the note could not be proposed. */
 const ACTION_REFUSED_REPLY = 'Je ne peux pas te proposer de note.';
+
+/**
+ * Words that make the fake model propose `E2E_BUG` through `report_issue`, wherever they stand in
+ * the message, whatever their case: ASCII only, typed as is by the flows.
+ */
+export const E2E_BUG_TRIGGER = 'signale un bug';
+/**
+ * Words that make it propose the same bug, its title naming a breakdown: the fake GitHub fails
+ * the first creation (`FAKE_GITHUB_OUTAGE_WORD`), then « Réessayer » creates it, once.
+ */
+export const E2E_BUG_OUTAGE_TRIGGER = 'signale un bug en panne';
+/** Words that make it propose a bug whose text holds a door code: the proposal is refused. */
+export const E2E_ISSUE_SECRET_TRIGGER = 'signale un bug avec mon code';
+/** Words that make it propose `E2E_IDEA` through `report_issue`. */
+export const E2E_IDEA_TRIGGER = 'propose une idee';
+/** The bug the fake model proposes. */
+export const E2E_BUG = {
+  kind: 'bug',
+  title: 'fix(mobile): le bouton Envoyer reste grisé',
+  body: "Le bouton Envoyer reste grisé après l'envoi d'un message.\nAttendu : il redevient actif dès la réponse.",
+  scope: 'mobile',
+};
+/** The idea the fake model proposes. */
+export const E2E_IDEA = {
+  kind: 'feature',
+  title: 'feat(server): un rappel le matin',
+  body: 'Murphy pourrait rappeler le matin ce qui est prévu dans la journée.',
+  scope: 'server',
+};
+/** Murphy's reply once the issue is proposed: nothing is created yet. */
+export const E2E_ISSUE_REPLY = 'Je te propose cette issue : relis-la, puis crée-la ou annule-la.';
+/** Murphy's reply when the issue was refused for a secret. */
+export const E2E_ISSUE_REFUSED_REPLY =
+  'Je ne peux pas proposer cette issue : elle contient ce qui ressemble à un code, et le dépôt est public.';
+
+/** The call of `report_issue` a message asks for, if any. */
+function issueRequest(body: unknown): StreamScenario | undefined {
+  let issue;
+  if (asksFor(body, E2E_ISSUE_SECRET_TRIGGER)) {
+    issue = { ...E2E_BUG, body: `${E2E_BUG.body}\nLe code de la porte : 4821.` };
+  } else if (asksFor(body, E2E_BUG_OUTAGE_TRIGGER)) {
+    issue = { ...E2E_BUG, title: `fix(mobile): ${FAKE_GITHUB_OUTAGE_WORD} du bouton Envoyer` };
+  } else if (asksFor(body, E2E_BUG_TRIGGER)) {
+    issue = E2E_BUG;
+  } else if (asksFor(body, E2E_IDEA_TRIGGER)) {
+    issue = E2E_IDEA;
+  } else {
+    return undefined;
+  }
+  return {
+    kind: 'toolCalls',
+    calls: [{ name: REPORT_ISSUE_TOOL_NAME, arguments: JSON.stringify(issue) }],
+  };
+}
+
+/** The answer after `report_issue`: the issue proposed, refused for a secret, or not proposed. */
+function afterIssue(result: unknown): StreamScenario {
+  const { ok, error } = (typeof result === 'object' && result !== null ? result : {}) as {
+    ok?: unknown;
+    error?: unknown;
+  };
+  if (ok === true) return { kind: 'stream', chunks: [E2E_ISSUE_REPLY] };
+  if (error === REPORT_ISSUE_SECRET) return { kind: 'stream', chunks: [E2E_ISSUE_REFUSED_REPLY] };
+  return { kind: 'stream', chunks: [ACTION_REFUSED_REPLY] };
+}
 
 /** The call of the test write tool a message asks for, if any. */
 function actionRequest(body: unknown): StreamScenario | undefined {
@@ -212,6 +285,8 @@ function e2eReply(body: unknown): StreamScenario {
   if (memory !== undefined) return afterMemory(memory);
   const action = endingResultOf(body, TEST_WRITE_TOOL_NAME);
   if (action !== undefined) return afterAction(action);
+  const issue = endingResultOf(body, REPORT_ISSUE_TOOL_NAME);
+  if (issue !== undefined) return afterIssue(issue);
   if (endingResultOf(body, WEB_SEARCH_TOOL_NAME) !== undefined) {
     return { kind: 'stream', chunks: SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS };
   }
@@ -235,7 +310,8 @@ function e2eReply(body: unknown): StreamScenario {
   }
   return (
     memoryRequest(body) ??
-    actionRequest(body) ?? { kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
+    actionRequest(body) ??
+    issueRequest(body) ?? { kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
   );
 }
 
@@ -266,12 +342,13 @@ export interface E2eServer extends RunningServer {
  * conversations for « crêpes », then gets `E2E_CONVERSATION_SEARCH_REPLY`, or
  * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found; one holding a memory trigger makes
  * it remember, update or forget a fact, see `memoryRequest`; one holding `E2E_ACTION_TRIGGER`
- * makes it propose a note through the test write tool, see `actionRequest`) and titles each
- * conversation,
- * and to a fake SearXNG and a fake page reader. Its environment is built here, never read from
- * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, and no page is
- * fetched from the web. The database lives in a temporary folder, removed on `stop`, or at once if the server
- * cannot start.
+ * makes it propose a note through the test write tool, see `actionRequest`; one holding a
+ * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`) and titles
+ * each conversation, and to a fake SearXNG, a fake page reader and a fake GitHub
+ * (`startFakeGithub`). Its environment is built here, never read from `process.env`: no real
+ * model address or key can reach it, nor `SEARXNG_URL`, nor a GitHub token, and no page is
+ * fetched from the web. The database lives in a temporary folder, removed on `stop`, or at once
+ * if the server cannot start.
  */
 export async function startE2eServer({
   port = 3000,
@@ -286,15 +363,17 @@ export async function startE2eServer({
     },
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
+  let github: FakeGithub | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
-      await fake.close();
+      await Promise.all([fake.close(), github?.close()]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
   };
   let running: RunningServer;
   try {
+    github = await startFakeGithub();
     running = await startServer(
       {
         LLM_BASE_URL: fake.baseUrl,
@@ -305,11 +384,15 @@ export async function startE2eServer({
         HOST: host,
         DB_PATH: join(dataDir, 'murphy.sqlite'),
         LOG_LEVEL: 'warn',
+        GITHUB_TOKEN: FAKE_GITHUB_TOKEN,
+        GITHUB_REPO: FAKE_GITHUB_REPO,
       },
-      // The web comes from fakes too: the flows never reach SearXNG nor any web page. The test
-      // write tool covers the confirmation of an action; never offered in production.
+      // The web and GitHub come from fakes too: the flows never reach SearXNG, any web page nor
+      // GitHub. The test write tool covers the confirmation of an action; never offered in
+      // production.
       {
         web: { search: fakeSearxng().service, reader: fakePageReader().reader },
+        githubApiUrl: github.url,
         extraTools: [createTestWriteTool()],
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },

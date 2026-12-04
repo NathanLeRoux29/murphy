@@ -5,7 +5,12 @@ import { migrationsFolder } from '../../test/helpers.js';
 import { createTestWriteTool, TEST_WRITE_TOOL_NAME } from '../../test/testWriteTool.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
-import { ACTION_PROPOSED, ACTION_UNAVAILABLE, ONE_ACTION_PER_REPLY } from './proposeAction.js';
+import {
+  ACTION_PROPOSED,
+  ACTION_UNAVAILABLE,
+  ONE_ACTION_PER_REPLY,
+  ProposalRefusal,
+} from './proposeAction.js';
 import { toSdkTools, type ToolDefinition } from './registry.js';
 
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
@@ -44,7 +49,11 @@ describe('a write tool called by the model', () => {
   ): Promise<unknown> {
     const tools = toSdkTools(
       [definition],
-      toolContext({ db, conversationId, actions: { messageId, proposed: emit } }),
+      toolContext({
+        db,
+        conversationId,
+        actions: { messageId, proposed: emit, client: {}, toolsUsed: () => [] },
+      }),
     );
     const tool = tools[definition.name];
     if (tool?.execute === undefined) throw new Error('No tool.');
@@ -139,6 +148,40 @@ describe('a write tool called by the model', () => {
   it('proposes nothing on arguments the schema rejects', async () => {
     const result = await call({ title: '', body: 'Lait.' });
     expect(result).toEqual({ ok: false, error: 'Invalid arguments: title' });
+    expect(db.actions.byMessage(conversationId).size).toBe(0);
+    expect(proposed).toEqual([]);
+  });
+
+  it('fills the arguments the server owns, whatever the model sent under their key', async () => {
+    const parameters = z.object({ title: z.string(), body: z.string(), stamp: z.string() });
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      parameters,
+      proposal: (args) => {
+        const { title, stamp } = args as z.output<typeof parameters>;
+        return { title, detail: `Tamponnée : ${stamp}` };
+      },
+      serverArgs: { key: 'stamp', collect: (context) => context.conversationId },
+    };
+    const result = await call({ ...NOTE, stamp: 'du modèle' }, definition);
+
+    expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
+    const [action] = db.actions.byMessage(conversationId).get(messageId) ?? [];
+    expect(action?.args).toEqual({ ...NOTE, stamp: conversationId });
+    expect(action?.proposal).toEqual({ title: 'Courses', detail: `Tamponnée : ${conversationId}` });
+  });
+
+  it('proposes nothing, and tells the model why, when the card refuses the arguments', async () => {
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposal: () => {
+        throw new ProposalRefusal('Not proposed: tell the owner.', 'Refusé.');
+      },
+    };
+    expect(await call(NOTE, definition)).toEqual({
+      ok: false,
+      error: 'Not proposed: tell the owner.',
+    });
     expect(db.actions.byMessage(conversationId).size).toBe(0);
     expect(proposed).toEqual([]);
   });

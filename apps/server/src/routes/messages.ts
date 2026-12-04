@@ -1,4 +1,11 @@
-import { createMessageRequestSchema, type Message } from '@murphy/shared';
+import {
+  APP_VERSION_HEADER,
+  clientInfoSchema,
+  createMessageRequestSchema,
+  PLATFORM_HEADER,
+  type ClientInfo,
+  type Message,
+} from '@murphy/shared';
 import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
@@ -36,6 +43,17 @@ function appendExchange(db: Db, conversationId: string, content: string): ReplyR
   return db.transaction(() => {
     const user = db.messages.append({ conversationId, role: 'user', content, status: 'complete' });
     return { userMessageId: user.id, assistantMessageId: appendReplyRow(db, conversationId).id };
+  });
+}
+
+/**
+ * What the app says of itself in its two headers, each read only when valid: absent, repeated or
+ * invalid, it is ignored, and the message goes on.
+ */
+function clientInfo(request: FastifyRequest): ClientInfo {
+  return clientInfoSchema.parse({
+    appVersion: request.headers[APP_VERSION_HEADER.toLowerCase()],
+    platform: request.headers[PLATFORM_HEADER.toLowerCase()],
   });
 }
 
@@ -128,6 +146,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         stream,
         log: request.log,
         conversationId,
+        client: clientInfo(request),
       }),
     );
   }

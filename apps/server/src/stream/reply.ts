@@ -1,6 +1,7 @@
 import {
   renumberCitations,
   type ActivityEntry,
+  type ClientInfo,
   type Message,
   type MessageStatus,
   type StreamErrorCode,
@@ -16,6 +17,7 @@ import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
+import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
@@ -213,6 +215,8 @@ export interface ReplyContext extends ReplySettings {
   userMessageId: string;
   /** The row to fill, created or reused by the caller. */
   assistantMessageId: string;
+  /** What the app said of itself with the request (`clientInfoSchema`): for an action's card. */
+  client: ClientInfo;
   /**
    * What the row held before, when the reply regenerates it (retry): kept as it
    * was if the reply ends without any new text. Absent for a new row.
@@ -445,6 +449,8 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         proposed: (action) => {
           stream.send({ type: 'action-proposed', action });
         },
+        client: context.client,
+        toolsUsed: () => [...new Set(activity.entries().flatMap(({ tool }) => tool ?? []))],
       };
       for await (const chunk of llm.streamChat({
         // Read at reply time: a personality change applies from the next reply on, and the card
@@ -454,6 +460,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           webSearch: offered(WEB_SEARCH_TOOL_NAME),
           conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
           memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
+          reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
         }),
         messages,
         signal: controller.signal,

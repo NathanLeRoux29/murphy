@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { FAKE_GITHUB_REPO, FAKE_GITHUB_TOKEN, startFakeGithub } from '../test/fakeGithub.js';
 import { fakePageReader } from '../test/fakePageReader.js';
 import { fakeSearxng } from '../test/fakeSearxng.js';
 import { readSse, sseEvents, TEST_TOKEN } from '../test/helpers.js';
@@ -36,6 +37,9 @@ function deferred<T = void>() {
 
 const HOME_PATH = path.join(os.homedir(), 'secret-folder', 'murphy.sqlite');
 
+/** The idempotency key of an action the tests carry out by hand. */
+const ACTION_ID = '2e4c6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d';
+
 describe('startServer', () => {
   let dir: string;
   let dbPath: string;
@@ -62,6 +66,7 @@ describe('startServer', () => {
       llm?: LlmClient;
       options?: Partial<AppOptions>;
       web?: WebSearchServices;
+      githubApiUrl?: string;
     } = {},
   ) {
     const server = await startServer(env(overrides), {
@@ -282,6 +287,39 @@ describe('startServer', () => {
           msg: 'page extraction process failed',
         }),
       );
+    });
+
+    it('offers report_issue with GITHUB_TOKEN and GITHUB_REPO, creating its issues there', async () => {
+      const github = await startFakeGithub();
+      onTestFinished(() => github.close());
+      const { llm, inputs } = recordingLlm();
+      const server = await start(
+        { GITHUB_TOKEN: FAKE_GITHUB_TOKEN, GITHUB_REPO: FAKE_GITHUB_REPO },
+        { llm, githubApiUrl: github.url },
+      );
+      await chat(server);
+
+      const { tool, context } = toolOf(inputs[0], 'report_issue');
+      const args = {
+        kind: 'feature',
+        title: 'feat(server): un rappel le matin',
+        body: 'Un rappel le matin.',
+        context: { tools: [], date: '2026-12-04' },
+      };
+      expect(await tool.execute(args, { ...context, actionId: ACTION_ID })).toMatchObject({
+        ok: true,
+        value: { label: 'Issue #1' },
+      });
+      expect(github.issues).toHaveLength(1);
+      // The token never reaches the log.
+      expect(lines.join('')).not.toContain(FAKE_GITHUB_TOKEN);
+    });
+
+    it('offers no report_issue without GITHUB_TOKEN and GITHUB_REPO', async () => {
+      const { llm, inputs } = recordingLlm();
+      await chat(await start({ GITHUB_TOKEN: '', GITHUB_REPO: ' ' }, { llm }));
+      const names = inputs[0]?.tools?.definitions.map((definition) => definition.name);
+      expect(names).not.toContain('report_issue');
     });
 
     it('searches the configured SearXNG by default', async () => {

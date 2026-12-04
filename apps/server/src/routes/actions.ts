@@ -18,7 +18,7 @@ import type { ActionRuns } from '../actions/runs.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
-import { savedArgs } from '../tools/proposeAction.js';
+import { ProposalRefusal, savedArgs, withServerArgs } from '../tools/proposeAction.js';
 import { runUntilAborted, type ToolContext, type ToolDefinition } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
 import { parseId } from './params.js';
@@ -70,7 +70,7 @@ function runContext(db: Db, action: StoredAction, signal: AbortSignal): ToolCont
     signal,
     sources: new ReplySources(),
     memory: new ReplyMemory({ messageId, facts: [], emit: noop }),
-    actions: { messageId, proposed: noop },
+    actions: { messageId, proposed: noop, client: {}, toolsUsed: () => [] },
     actionId: action.id,
   };
 }
@@ -165,12 +165,22 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
       assertEditable(action);
     });
     const definition = toolOf(action);
-    const parsed = definition.parameters.safeParse(body.data.args);
+    // What the server filled when the action was proposed stays as it was.
+    const key = definition.serverArgs?.key;
+    const parsed = definition.parameters.safeParse(
+      withServerArgs(definition, body.data.args, key === undefined ? undefined : action.args[key]),
+    );
     if (!parsed.success) {
       const path = parsed.error.issues[0]?.path.join('.') ?? '';
       throw invalidRequest(path === '' ? INVALID_ARGS : `Arguments invalides (${path}).`);
     }
-    const proposal = actionProposalSchema.parse(definition.proposal?.(parsed.data));
+    let proposal;
+    try {
+      proposal = actionProposalSchema.parse(definition.proposal?.(parsed.data));
+    } catch (error) {
+      if (error instanceof ProposalRefusal) throw invalidRequest(error.forOwner);
+      throw error;
+    }
     const args = savedArgs(definition, parsed.data);
     return shownAction(change(() => db.actions.edit(id, { args, proposal })));
   });

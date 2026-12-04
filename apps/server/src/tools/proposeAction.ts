@@ -1,7 +1,38 @@
 import { actionArgsSchema, actionProposalSchema, type ActionArgs } from '@murphy/shared';
 import { ActionError, shownAction } from '../db/actions.js';
 import { toldAction } from '../llm/history.js';
+import type { JSONValue } from 'ai';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
+
+/**
+ * Thrown by a `write` tool's `proposal` on valid arguments it still may not propose: a secret in
+ * the text of a public issue, say. Nothing is proposed nor saved: the model gets `forModel` when
+ * it calls the tool (English, telling it what to say to the owner), the owner gets `forOwner`
+ * (French, a 400) when an edit brings them.
+ */
+export class ProposalRefusal extends Error {
+  constructor(
+    readonly forModel: string,
+    readonly forOwner: string,
+  ) {
+    super(forModel);
+    this.name = 'ProposalRefusal';
+  }
+}
+
+/**
+ * The arguments of a `write` tool with the server's own (`serverArgs`) put under their key,
+ * whatever the arguments held there.
+ */
+export function withServerArgs(
+  definition: ToolDefinition,
+  args: unknown,
+  serverArgs: JSONValue | undefined,
+): unknown {
+  if (definition.serverArgs === undefined) return args;
+  const fields = typeof args === 'object' && args !== null ? args : {};
+  return { ...fields, [definition.serverArgs.key]: serverArgs };
+}
 
 // For the model, which tells the owner: fixed, without the arguments.
 export const ACTION_PROPOSED =
@@ -36,11 +67,24 @@ export function savedArgs(definition: ToolDefinition, args: unknown): ActionArgs
  */
 export function proposeAction(
   definition: ToolDefinition,
-  args: unknown,
-  { db, conversationId, actions }: ToolContext,
+  modelArgs: unknown,
+  context: ToolContext,
 ): ToolResult {
+  const { db, conversationId, actions } = context;
   if (definition.proposal === undefined) throw new Error(`No proposal: ${definition.name}`);
-  const proposal = actionProposalSchema.parse(definition.proposal(args));
+  const args =
+    definition.serverArgs === undefined
+      ? modelArgs
+      : definition.parameters.parse(
+          withServerArgs(definition, modelArgs, definition.serverArgs.collect(context)),
+        );
+  let proposal;
+  try {
+    proposal = actionProposalSchema.parse(definition.proposal(args));
+  } catch (error) {
+    if (error instanceof ProposalRefusal) return { ok: false, error: error.forModel };
+    throw error;
+  }
   let action;
   try {
     action = db.actions.propose({

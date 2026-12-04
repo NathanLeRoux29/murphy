@@ -18,6 +18,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
 - [Mémoire](#mémoire)
 - [Confirmation avant écriture](#confirmation-avant-écriture)
+- [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -47,18 +48,20 @@ cp .env.example .env
 
 Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est jamais committé** : il est ignoré par Git, car il contient la clé du modèle et le code d'accès.
 
-| Variable              | Rôle                                                                                | Règle                                                                                                                                                                                                                        | Par défaut             |
-| --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `LLM_BASE_URL`        | Adresse de l'API du modèle, compatible OpenAI                                       | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe.                         | aucune                 |
-| `LLM_API_KEY`         | Clé d'API du modèle                                                                 | Obligatoire, non vide, sans espace                                                                                                                                                                                           | aucune                 |
-| `LLM_MODEL`           | Nom du modèle (par exemple `glm-5`)                                                 | Obligatoire, non vide                                                                                                                                                                                                        | aucune                 |
-| `ACCESS_TOKEN`        | Code d'accès que l'appli (ou `curl`) doit présenter                                 | Obligatoire. Au moins 6 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                                                       | aucune                 |
-| `PORT`                | Port d'écoute                                                                       | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                                            | `3000`                 |
-| `HOST`                | Adresse d'écoute                                                                    | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                                                   | `0.0.0.0`              |
-| `DB_PATH`             | Chemin du fichier SQLite                                                            | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                                               | `./data/murphy.sqlite` |
-| `LLM_IDLE_TIMEOUT_MS` | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée | Entier de 1 à 2147483647                                                                                                                                                                                                     | `60000` (60 s)         |
-| `LOG_LEVEL`           | Niveau des journaux                                                                 | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                                               | `info`                 |
-| `SEARXNG_URL`         | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                        | Facultative. Adresse de base, sans `/search`. URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)). | aucune                 |
+| Variable              | Rôle                                                                                                           | Règle                                                                                                                                                                                                                        | Par défaut             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `LLM_BASE_URL`        | Adresse de l'API du modèle, compatible OpenAI                                                                  | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe.                         | aucune                 |
+| `LLM_API_KEY`         | Clé d'API du modèle                                                                                            | Obligatoire, non vide, sans espace                                                                                                                                                                                           | aucune                 |
+| `LLM_MODEL`           | Nom du modèle (par exemple `glm-5`)                                                                            | Obligatoire, non vide                                                                                                                                                                                                        | aucune                 |
+| `ACCESS_TOKEN`        | Code d'accès que l'appli (ou `curl`) doit présenter                                                            | Obligatoire. Au moins 6 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                                                       | aucune                 |
+| `PORT`                | Port d'écoute                                                                                                  | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                                            | `3000`                 |
+| `HOST`                | Adresse d'écoute                                                                                               | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                                                   | `0.0.0.0`              |
+| `DB_PATH`             | Chemin du fichier SQLite                                                                                       | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                                               | `./data/murphy.sqlite` |
+| `LLM_IDLE_TIMEOUT_MS` | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée                            | Entier de 1 à 2147483647                                                                                                                                                                                                     | `60000` (60 s)         |
+| `LOG_LEVEL`           | Niveau des journaux                                                                                            | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                                               | `info`                 |
+| `SEARXNG_URL`         | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                                   | Facultative. Adresse de base, sans `/search`. URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)). | aucune                 |
+| `GITHUB_TOKEN`        | Jeton GitHub à grain fin des issues du dépôt, pour [signaler un bug ou une idée](#signaler-un-bug-ou-une-idée) | Facultative, sans espace, avec `GITHUB_REPO`. Absentes ou vides toutes les deux : Murphy ne propose pas d'issue.                                                                                                             | aucune                 |
+| `GITHUB_REPO`         | Le dépôt des issues, sous la forme `proprietaire/depot`                                                        | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                             | aucune                 |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
@@ -347,9 +350,9 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 À chaque réponse, le modèle reçoit la personnalité de Murphy (celle modifiée depuis l'appli, sinon celle par défaut) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur.
 
-Il peut aussi appeler des outils : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)), `memory` (retenir, mettre à jour ou oublier un fait de la fiche mémoire, voir [Mémoire](#mémoire)) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse, et **50 appels d'outils** en tout sur la réponse (`MAX_TOOL_CALLS_PER_REPLY`, dans `@murphy/shared`, que l'appli reprend). Au-delà du 50ᵉ, un appel n'est pas exécuté et n'a pas de bulle : le modèle reçoit à sa place un refus clair, en anglais, qui lui demande de répondre avec les résultats qu'il a. Tous les outils comptent, **`memory` compris** bien qu'il n'ait pas de bulle : le plafond arrête aussi une boucle d'écritures dans la fiche. Un appel qui ne s'exécute jamais (arguments invalides, outil d'écriture) ne compte pas. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
+Il peut aussi appeler des outils : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)), `memory` (retenir, mettre à jour ou oublier un fait de la fiche mémoire, voir [Mémoire](#mémoire)) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng), et, quand `GITHUB_TOKEN` et `GITHUB_REPO` sont réglées, `report_issue` (proposer une issue, voir [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse, et **50 appels d'outils** en tout sur la réponse (`MAX_TOOL_CALLS_PER_REPLY`, dans `@murphy/shared`, que l'appli reprend). Au-delà du 50ᵉ, un appel n'est pas exécuté et n'a pas de bulle : le modèle reçoit à sa place un refus clair, en anglais, qui lui demande de répondre avec les résultats qu'il a. Tous les outils comptent, **`memory` compris** bien qu'il n'ait pas de bulle : le plafond arrête aussi une boucle d'écritures dans la fiche. Un appel qui ne s'exécute jamais (arguments invalides, outil d'écriture) ne compte pas. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
 
-Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « non confirmée : en échec ou interrompue, elle a pu aboutir quand même », « annulée par toi »…) et, pour une action faite, son résultat. La phrase d'une action annulée ne dit pas que rien n'est fait : annulée après un échec, elle a pu aboutir. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
+Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Viennent enfin les consignes de `report_issue` quand il est proposé, sinon une seule ligne qui dit que la fonction n'est pas branchée sur ce serveur. Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « non confirmée : en échec ou interrompue, elle a pu aboutir quand même », « annulée par toi »…) et, pour une action faite, son résultat. La phrase d'une action annulée ne dit pas que rien n'est fait : annulée après un échec, elle a pu aboutir. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
 
 ## Une discussion complète avec `curl`
 
@@ -1004,7 +1007,7 @@ curl -s -X POST "$MURPHY_URL/memory/events/<id de l'événement>/undo" \
 
 Un outil qui **écrit** hors du serveur (créer une issue, plus tard un événement d'agenda) n'agit jamais sur un simple appel du modèle : Murphy **propose** l'action, et rien n'est fait avant ta confirmation dans l'appli. La confirmation est **asynchrone** : la carte reste sous la réponse, tu peux quitter la discussion, revenir, modifier, confirmer ou annuler plus tard, et réessayer après une panne. Les actions sont dans la base SQLite, avec les conversations (table `actions`).
 
-Aucun outil d'écriture n'est encore proposé au modèle en production : le premier sera `report_issue` (signaler un bug ou une idée). Un outil d'écriture de test (`test_note`), qui n'existe que dans les tests et le serveur de bout en bout, couvre tout le cycle.
+Le premier outil d'écriture de production est `report_issue` (voir [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)). Un outil d'écriture de test (`test_note`), qui n'existe que dans les tests et le serveur de bout en bout, couvre tout le cycle.
 
 ### Proposer
 
@@ -1081,6 +1084,98 @@ curl -s -X POST "$MURPHY_URL/actions/<id de l'action>/decision" \
   -H 'Content-Type: application/json' \
   -d '{ "decision": "confirm" }'
 ```
+
+## Signaler un bug ou une idée
+
+Quand tu signales à Murphy un problème ou une idée **pour Murphy lui-même** (« il y a un bug, ça fait ceci », « j'ai une idée »), il prépare une issue pour son dépôt avec l'outil d'écriture `report_issue`. Rien ne part sur GitHub sans ta confirmation (voir [Confirmation avant écriture](#confirmation-avant-écriture)) : le dépôt est public, chaque issue l'est aussi. L'outil n'a pas de bulle : la carte la remplace.
+
+L'outil n'est proposé au modèle que si `GITHUB_TOKEN` et `GITHUB_REPO` sont configurés (voir [Créer le jeton GitHub](#créer-le-jeton-github)). Sans eux, les consignes de Murphy disent seulement que la fonction n'est pas branchée sur ce serveur, et il le dit si tu le demandes.
+
+### L'outil `report_issue`
+
+Le modèle appelle `report_issue` avec :
+
+- `kind` : `bug` ou `feature` (une idée) ;
+- `title` : le titre au format du dépôt, 100 caractères au plus, sur une ligne : un type (`fix`, `feat`, `test`, `refactor`, `chore`, `docs`, `ci`, `perf`), la partie entre parenthèses si Murphy la devine, deux-points, une espace, puis le résumé (`fix(mobile): …`, `feat(server): …`, `fix: …`) ;
+- `body` : ta description reformulée, 5 000 caractères au plus. Pour un bug, ce qui se passe, puis une ligne « Attendu : » avec ce qui était attendu. Les retours à la ligne restent ; les tabulations deviennent des espaces ; les caractères invisibles sont retirés ;
+- `scope` (facultatif) : `mobile`, `server` ou `shared`. Vide, il compte comme absent.
+
+Les consignes de Murphy, ajoutées quand l'outil est proposé, lui demandent de proposer une issue quand tu signales un problème ou une idée pour Murphy lui-même ; de reformuler sans rien inventer ; de poser une seule question au plus si la description ne suffit pas ; de ne jamais recopier la discussion ni la fiche mémoire ; de ne jamais dire que l'issue est créée avant ta confirmation.
+
+### Le texte de l'issue
+
+Le serveur construit lui-même le texte, en Markdown :
+
+- pour un bug, les sections « Ce qui se passe » (le texte avant « Attendu : ») et « Ce qui était attendu » (le texte après, ou « Non précisé. » s'il n'y en a pas) ; « Attendu : » compte en début de ligne ou après une fin de phrase, jamais au milieu d'une phrase (« le résultat attendu : … ») ;
+- pour une idée, la section « L'idée » ;
+- puis la section « Contexte » ;
+- puis la ligne « Créée par Murphy depuis l'appli, à discuter avant toute réalisation. ».
+
+Les mentions (`@nom`, `@org/equipe`) et les mots-clés de fermeture suivis d'une issue (`fixes #12`, `Closes: #3`, `resolve proprietaire/depot#7`, ou l'adresse de l'issue) sont mis entre accents graves, dans le titre comme dans le texte : ils restent lisibles, mais GitHub ne prévient personne et ne ferme aucune issue. Aucun caractère invisible n'est ajouté.
+
+La carte (`proposal`) reprend le titre ainsi neutralisé, et son détail est le texte complet de l'issue : **ce qui part sur GitHub est exactement ce que la carte montre**, plus une seule ligne cachée à la fin, le marqueur de l'action (voir [Idempotence](#idempotence)).
+
+### Le contexte
+
+Le contexte ne vient **jamais du modèle** : le schéma de l'outil que voit le modèle n'a pas de champ `context`, et le serveur le remplit au moment de la proposition, sous `args.context`. Une modification (`PATCH /actions/:id`) garde le contexte de la proposition, quoi qu'elle envoie sous cette clé. Il contient :
+
+- la version de l'appli et son système, que l'appli envoie avec chaque message (`POST /conversations/:id/messages` et sa reprise) dans deux en-têtes facultatifs : `X-Murphy-App-Version` (par exemple `0.4.0`) et `X-Murphy-Platform` (par exemple `android 15`). Chaque valeur fait 1 à 64 caractères, sur une ligne, sans caractère invisible ; une valeur absente, répétée ou invalide est ignorée, sans refuser le message. Sans eux, le contexte dit « Version de l'appli inconnue » et « Système inconnu ». Les noms des en-têtes et leur schéma sont dans `packages/shared` (`clientInfo.ts`) ;
+- les outils utilisés dans la réponse jusqu'à la proposition : les noms des outils de ses bulles (`web_search`, `read_page`…), chacun une fois, jamais le texte des bulles ;
+- la date du jour, dans le fuseau du serveur (`2026-12-04`).
+
+Il ne contient jamais d'extrait de discussion ni de fait de la mémoire.
+
+### Les étiquettes
+
+Chaque issue reçoit `bug` ou `feature`, puis `à discuter`, puis la partie quand Murphy l'a donnée : `mobile`, `serveur` (pour `server`) ou `shared`. Aucun agent ne prend une issue `à discuter` sans ton accord. Les étiquettes se déduisent des arguments (`kind`, `scope`) : la carte de l'appli les écrit en toutes lettres.
+
+### Secrets
+
+Le [filtre des secrets](#faits-refusés) de la mémoire passe sur le titre et le texte de l'issue, en entier puis ligne par ligne :
+
+- à la proposition, un secret bloque tout : rien n'est enregistré, et le modèle reçoit un message clair qui lui demande de te le dire et de proposer de la reformuler sans ;
+- après une modification, `PATCH /actions/:id` répond `400` (`invalid_request`) : « Le titre ou le texte ressemble à un mot de passe, un code, un numéro de carte ou une clé : le dépôt est public, l'issue n'est pas enregistrée. » ; rien ne change.
+
+Le filtre est prudent : « code 500 » ou « code : 404 » ressemblent à un code et sont refusés ; écris plutôt « erreur 500 ».
+
+### Création sur GitHub
+
+Confirmer l'action crée l'issue avec `POST /repos/{GITHUB_REPO}/issues`, avec le jeton dans l'en-tête `Authorization` seulement. Chaque requête a **10 s** au plus, réponse lue comprise ; une redirection n'est jamais suivie. Une erreur réseau, un délai dépassé, une réponse illisible ou une réponse qui n'est pas `2xx` (jeton refusé compris) font échouer l'outil : l'action passe `failed`, et « Réessayer » (confirmer de nouveau) recommence sans risque de doublon. Le jeton n'apparaît dans aucun journal, aucun message d'erreur ni aucune réponse de l'API.
+
+Le résultat de l'action est `{ "label": "Issue #182", "url": "https://github.com/proprietaire/depot/issues/182" }`.
+
+### Idempotence
+
+Le texte envoyé finit par un marqueur caché, invisible sur GitHub : `<!-- murphy-action: <identifiant de l'action> -->`. Avant de créer, l'outil lit les 50 dernières issues du dépôt qui portent `à discuter`, ouvertes ou fermées, par l'API des issues elle-même (`GET /repos/{GITHUB_REPO}/issues?state=all&labels=%C3%A0%20discuter&sort=created&direction=desc&per_page=50`), jamais par l'API de recherche, qui a du retard. Si l'une finit par le marqueur de l'action, elle est le résultat, et rien n'est créé. Un marqueur écrit dans ta description ne compte pas : le texte écrit par Murphy finit toujours par sa ligne de fin. Limite : une issue dont on a retiré `à discuter` entre la tentative perdue et le réessai, ou plus de 50 issues créées entre-temps, ne serait pas retrouvée.
+
+### Créer le jeton GitHub
+
+1. Sur GitHub : **Settings › Developer settings › Personal access tokens › Fine-grained tokens › Generate new token**.
+2. Donne-lui un nom (« Murphy, issues ») et une **date d'expiration** (par exemple 90 jours ; note-la pour le renouveler).
+3. **Repository access** : « Only select repositories », puis **ce seul dépôt**.
+4. **Permissions › Repository permissions** : **Issues** en **lecture et écriture**, **Metadata** en **lecture** (obligatoire, ajouté d'office). Rien d'autre.
+5. Génère-le et copie-le aussitôt : GitHub ne le montre qu'une fois.
+6. Mets-le dans `apps/server/.env`, avec le dépôt, puis relance le serveur :
+
+```bash
+GITHUB_TOKEN=<le jeton>
+GITHUB_REPO=proprietaire/depot
+```
+
+Le jeton ne va **que** dans `apps/server/.env` (ou l'environnement du conteneur), jamais dans le dépôt, l'appli, une issue ou une PR. S'il fuit, révoque-le sur la même page et crée-en un autre. Les étiquettes `bug`, `feature`, `à discuter`, `mobile`, `serveur` et `shared` doivent exister dans le dépôt.
+
+### Serveur de bout en bout
+
+Le serveur de bout en bout (`pnpm e2e:serve`) joue la fonction sans jamais joindre GitHub : il démarre un **faux GitHub** local (`test/fakeGithub.ts`), avec un jeton de test et le dépôt `proprietaire/depot`. Ce que le faux modèle fait selon le message (en minuscules ou non, n'importe où dans le message) :
+
+| Message qui contient           | Ce que propose le faux modèle                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `signale un bug`               | le bug « fix(mobile): le bouton Envoyer reste grisé », partie `mobile`                                                               |
+| `signale un bug en panne`      | le même bug, titre « fix(mobile): panne du bouton Envoyer » : la première création échoue (`failed`), « Réessayer » la crée une fois |
+| `propose une idee`             | l'idée « feat(server): un rappel le matin », partie `server`                                                                         |
+| `signale un bug avec mon code` | un bug dont le texte contient un code de porte : la proposition est refusée                                                          |
+
+Le faux modèle répond « Je te propose cette issue : relis-la, puis crée-la ou annule-la. » quand l'issue est proposée, « Je ne peux pas proposer cette issue : elle contient ce qui ressemble à un code, et le dépôt est public. » quand le filtre des secrets la refuse. Le faux GitHub fait échouer une seule fois la création d'une issue dont le titre contient « panne », comme `test_note`.
 
 ## Données et sauvegarde
 
@@ -1175,7 +1270,7 @@ Exemple de ligne de fin de flux (extrait, sans l'heure, le processus, la machine
 }
 ```
 
-**Ce qu'ils ne contiennent jamais :** le code d'accès (ni un mauvais code essayé), la clé du modèle, l'URL du modèle, les en-têtes des requêtes, les corps des requêtes, le texte des messages, le texte des réponses ou les titres. Les erreurs brutes du SDK du modèle, qui contiennent l'URL et les corps échangés, ne sont jamais écrites.
+**Ce qu'ils ne contiennent jamais :** le code d'accès (ni un mauvais code essayé), la clé du modèle, l'URL du modèle, le jeton GitHub, les en-têtes des requêtes, les corps des requêtes, le texte des messages, le texte des réponses ou les titres. Les erreurs brutes du SDK du modèle, qui contiennent l'URL et les corps échangés, ne sont jamais écrites.
 
 ## Arrêt du serveur
 

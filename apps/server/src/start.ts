@@ -5,6 +5,7 @@ import { buildApp, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
+import { createGithubClient, type IssueTracker } from './tools/github.js';
 import { createProductionTools } from './tools/production.js';
 import { createToolRegistry, type ToolDefinition } from './tools/registry.js';
 import { createSearxngClient } from './tools/searxng.js';
@@ -32,11 +33,13 @@ export interface StartOptions {
   loggerStream?: LogStream;
   /**
    * Test seams: the model client built from the config, the services of web search (given, they
-   * turn web search on whatever `SEARXNG_URL` says), tools offered besides those of production
-   * (the test write tool of the end-to-end server), and the app's default options.
+   * turn web search on whatever `SEARXNG_URL` says), the address of GitHub's API (a fake GitHub;
+   * `report_issue` still needs `GITHUB_TOKEN` and `GITHUB_REPO`), tools offered besides those of
+   * production (the test write tool of the end-to-end server), and the app's default options.
    */
   llm?: LlmClient;
   web?: WebSearchServices;
+  githubApiUrl?: string;
   extraTools?: readonly ToolDefinition[];
   options?: Partial<AppOptions>;
 }
@@ -53,6 +56,12 @@ function webSearchServices(
   if (injected !== undefined) return injected;
   if (config.searxngUrl === null) return undefined;
   return { search: createSearxngClient(config.searxngUrl), reader: createPageReader({ log }) };
+}
+
+/** The issues of the configured repository, on GitHub or at `apiUrl`; none when not configured. */
+function repositoryIssues(config: Config, apiUrl: string | undefined): IssueTracker | undefined {
+  if (config.github === null) return undefined;
+  return createGithubClient({ ...config.github, ...(apiUrl === undefined ? {} : { apiUrl }) });
 }
 
 /**
@@ -81,7 +90,10 @@ export async function startServer(
       db,
       llm: options.llm ?? createLlmClient(config.llm),
       tools: createToolRegistry([
-        ...createProductionTools({ web: webSearchServices(config, options.web, log) }).all(),
+        ...createProductionTools({
+          web: webSearchServices(config, options.web, log),
+          issues: repositoryIssues(config, options.githubApiUrl),
+        }).all(),
         ...(options.extraTools ?? []),
       ]),
       onShutdownDeadline: () => {

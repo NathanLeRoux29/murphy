@@ -6,6 +6,7 @@ import type { CardFact } from '../memory/replyMemory.js';
 import { DATETIME_TOOL_NAME } from '../tools/date.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import { READ_PAGE_TOOL_NAME } from '../tools/readPage.js';
+import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import {
@@ -15,6 +16,8 @@ import {
   MEMORY_CARD_START,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
+  REPORT_ISSUE_INSTRUCTIONS,
+  REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
 } from './chatInstructions.js';
 
@@ -196,6 +199,63 @@ describe('WEB_SEARCH_INSTRUCTIONS', () => {
     // Control or format characters (bidi, zero-width) aside from line breaks, and odd spaces.
     expect(WEB_SEARCH_INSTRUCTIONS).not.toMatch(/[^\P{C}\n]/u);
     expect(WEB_SEARCH_INSTRUCTIONS).not.toMatch(/[^\P{Z} ]/u);
+  });
+});
+
+describe('REPORT_ISSUE_INSTRUCTIONS', () => {
+  function instructions(reportIssue: boolean | undefined): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, { webSearch: true, conversationSearch: true, reportIssue });
+  }
+
+  it('come last when report_issue is offered', () => {
+    expect(instructions(true)).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        WEB_SEARCH_INSTRUCTIONS,
+        CONVERSATION_SEARCH_INSTRUCTIONS,
+        REPORT_ISSUE_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+  });
+
+  it('give way to one line saying the function is not wired on this server, when it is not offered', () => {
+    expect(instructions(false)).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        WEB_SEARCH_INSTRUCTIONS,
+        CONVERSATION_SEARCH_INSTRUCTIONS,
+        REPORT_ISSUE_UNAVAILABLE,
+      ].join('\n\n'),
+    );
+    expect(REPORT_ISSUE_UNAVAILABLE).not.toContain('\n');
+    expect(REPORT_ISSUE_UNAVAILABLE).toContain("n'est pas branchée sur ce serveur");
+    expect(instructions(undefined)).not.toContain(REPORT_ISSUE_UNAVAILABLE);
+  });
+
+  it('name the tool, and say when to propose an issue and how', () => {
+    expect(REPORT_ISSUE_INSTRUCTIONS).toContain(REPORT_ISSUE_TOOL_NAME);
+    for (const rule of [
+      'Murphy lui-même',
+      'sans rien inventer',
+      'une seule question',
+      'Attendu :',
+      'discussion',
+      'mémoire',
+      'est créée',
+    ]) {
+      expect(REPORT_ISSUE_INSTRUCTIONS).toContain(rule);
+    }
+  });
+
+  it('hold only visible characters and plain spaces', () => {
+    for (const text of [REPORT_ISSUE_INSTRUCTIONS, REPORT_ISSUE_UNAVAILABLE]) {
+      expect(text).not.toMatch(/[^\P{C}\n]/u);
+      expect(text).not.toMatch(/[^\P{Z} ]/u);
+    }
   });
 });
 

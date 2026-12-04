@@ -26,6 +26,14 @@ describe('createProductionTools', () => {
     expect(names).toEqual(['datetime', 'search_conversations', 'memory']);
   });
 
+  it('adds report_issue, last, when it is given the issues of the repository', () => {
+    const tracker = { create: vi.fn(), recentIssues: vi.fn() };
+    const names = createProductionTools({ issues: tracker })
+      .all()
+      .map((tool) => tool.name);
+    expect(names).toEqual(['datetime', 'search_conversations', 'memory', 'report_issue']);
+  });
+
   it('adds the web tools when they are given their services, and runs them on them', async () => {
     const third = { title: 'Forum fictif', url: 'https://forum.exemple.test/', snippet: 'Avis.' };
     const searxng = fakeSearxng([...FAKE_SEARCH_RESULTS, third]);

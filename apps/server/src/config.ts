@@ -26,6 +26,11 @@ export interface Config {
   readonly logLevel: LogLevel;
   /** Base URL of the self-hosted SearXNG instance; `null` turns web search off. */
   readonly searxngUrl: string | null;
+  /**
+   * The repository Murphy reports issues to (`proprietaire/depot`) and the fine-grained token of
+   * its issues; `null` turns `report_issue` off. The token goes to GitHub only, never to a log.
+   */
+  readonly github: { readonly token: string; readonly repo: string } | null;
 }
 
 /**
@@ -114,23 +119,41 @@ function integer(min: number, max: number) {
     .refine((n) => n >= min && n <= max, rule);
 }
 
-const schema = z.object({
-  LLM_BASE_URL: baseUrl(normalizePath),
-  LLM_API_KEY: secret,
-  LLM_MODEL: requiredString.trim().min(1, 'ne doit pas être vide'),
-  ACCESS_TOKEN: accessToken,
-  PORT: integer(0, 65535).default(3000),
-  HOST: text.default('0.0.0.0'),
-  DB_PATH: text.default('./data/murphy.sqlite'),
-  LLM_IDLE_TIMEOUT_MS: integer(1, MAX_TIMER_MS).default(60000),
-  LOG_LEVEL: z
-    .enum(LOG_LEVELS, {
-      error: `doit valoir l'une de ces valeurs : ${LOG_LEVELS.join(', ')}`,
-    })
-    .default('info'),
-  // SearXNG hosted on the PC: no default, web search stays off without it.
-  SEARXNG_URL: baseUrl(trimTrailingSlashes).optional(),
-});
+/** `proprietaire/depot`: a GitHub account, then a repository name, never `.` nor `..`. */
+const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+
+const schema = z
+  .object({
+    LLM_BASE_URL: baseUrl(normalizePath),
+    LLM_API_KEY: secret,
+    LLM_MODEL: requiredString.trim().min(1, 'ne doit pas être vide'),
+    ACCESS_TOKEN: accessToken,
+    PORT: integer(0, 65535).default(3000),
+    HOST: text.default('0.0.0.0'),
+    DB_PATH: text.default('./data/murphy.sqlite'),
+    LLM_IDLE_TIMEOUT_MS: integer(1, MAX_TIMER_MS).default(60000),
+    LOG_LEVEL: z
+      .enum(LOG_LEVELS, {
+        error: `doit valoir l'une de ces valeurs : ${LOG_LEVELS.join(', ')}`,
+      })
+      .default('info'),
+    // SearXNG hosted on the PC: no default, web search stays off without it.
+    SEARXNG_URL: baseUrl(trimTrailingSlashes).optional(),
+    // Both or neither: report_issue stays off without them.
+    GITHUB_TOKEN: secret.optional(),
+    GITHUB_REPO: text.regex(REPOSITORY, 'doit être de la forme proprietaire/depot').optional(),
+  })
+  .superRefine((values, ctx) => {
+    const pairs = [
+      ['GITHUB_TOKEN', 'GITHUB_REPO'],
+      ['GITHUB_REPO', 'GITHUB_TOKEN'],
+    ] as const;
+    for (const [given, missing] of pairs) {
+      if (values[given] !== undefined && values[missing] === undefined) {
+        ctx.addIssue({ code: 'custom', path: [missing], message: `manquante : va avec ${given}` });
+      }
+    }
+  });
 
 const OPTIONAL_VARIABLES = [
   'PORT',
@@ -139,6 +162,8 @@ const OPTIONAL_VARIABLES = [
   'LLM_IDLE_TIMEOUT_MS',
   'LOG_LEVEL',
   'SEARXNG_URL',
+  'GITHUB_TOKEN',
+  'GITHUB_REPO',
 ];
 
 /** Names of every environment variable `loadConfig` reads. */
@@ -175,5 +200,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     dbPath: values.DB_PATH,
     logLevel: values.LOG_LEVEL,
     searxngUrl: values.SEARXNG_URL ?? null,
+    github:
+      values.GITHUB_TOKEN === undefined || values.GITHUB_REPO === undefined
+        ? null
+        : Object.freeze({ token: values.GITHUB_TOKEN, repo: values.GITHUB_REPO }),
   });
 }

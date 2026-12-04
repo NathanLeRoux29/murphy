@@ -557,6 +557,8 @@ function found(value: string): Execute {
 const REPLY_ACTIONS: ReplyActions = {
   messageId: '0b9e6f1a-2c3d-4e5f-8a7b-6c5d4e3f2a1b',
   proposed: () => undefined,
+  client: {},
+  toolsUsed: () => [],
 };
 
 function streamWithTools(

@@ -3,21 +3,29 @@ import {
   toolNameSchema,
   type Action,
   type ActionProposal,
+  type ClientInfo,
 } from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
-import type { output, ZodType } from 'zod';
+import { ZodObject, type output, type ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
 import { proposeAction } from './proposeAction.js';
 import type { ReplySources } from './sources.js';
 
-/** The actions of a reply: the reply a write tool's proposal belongs to, and how the app hears of it. */
+/**
+ * The actions of a reply: the reply a write tool's proposal belongs to, how the app hears of it,
+ * and what the reply knows that a card may tell (`serverArgs`), never the model.
+ */
 export interface ReplyActions {
   /** The reply of Murphy, never a message of the owner. */
   readonly messageId: string;
   /** Passes an action just proposed on to the app (the `action-proposed` event of the stream). */
   proposed(action: Action): void;
+  /** What the app said of itself with the message: its version and system, each when valid. */
+  readonly client: ClientInfo;
+  /** The tools whose bubbles the reply showed so far, by name, each once, in order. */
+  toolsUsed(): readonly string[];
 }
 
 /**
@@ -106,6 +114,14 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    */
   proposal?(args: unknown): ActionProposal;
   /**
+   * For a `write` tool whose arguments hold what the reply knows and the model never gives (the
+   * context of an issue: the app's version, the tools used, the day): the key of `parameters`, an
+   * object, they are saved under, and what the server puts there when the action is proposed. The
+   * model's schema leaves the key out, so whatever it sends there is dropped; an edit keeps the
+   * saved value. `collect` returns arguments `parameters` accepts, or the tool has a bug.
+   */
+  serverArgs?: { key: string; collect(context: ToolContext): JSONValue };
+  /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
    * stay free of the owner's data: it goes back to the model, never to a log. `outage` marks a
@@ -132,6 +148,18 @@ export interface ToolRegistry {
 }
 
 /**
+ * The schema of the model's call: `parameters`, without the key of the arguments the server fills
+ * (`serverArgs`), which the registry checked is one of an object's.
+ */
+function modelParameters(definition: ToolDefinition): ZodType {
+  const { parameters, serverArgs } = definition;
+  if (serverArgs === undefined) return parameters;
+  // The mask's type wants literal keys; this one is only known at run time.
+  const mask = { [serverArgs.key]: true } as Parameters<ZodObject['omit']>[0];
+  return (parameters as ZodObject).omit(mask);
+}
+
+/**
  * The tools of production, in one place; names are unique (letters, digits, dash and underscore,
  * kept short: provider tools are addressed by name), each `read` tool words its bubble, and a
  * `write` tool proposes its action.
@@ -153,6 +181,15 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
     }
     if (definition.kind === 'write' && definition.proposal === undefined) {
       throw new Error(`Write tool without a proposal: ${definition.name}`);
+    }
+    const { serverArgs, parameters } = definition;
+    if (
+      serverArgs !== undefined &&
+      (definition.kind !== 'write' ||
+        !(parameters instanceof ZodObject) ||
+        !Object.hasOwn(parameters.shape, serverArgs.key))
+    ) {
+      throw new Error(`Misplaced server arguments: ${definition.name}`);
     }
   }
   return { all: () => tools };
@@ -183,10 +220,11 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
   const admit = toolCallCounter();
   for (const definition of definitions) {
     if (definition.name in tools) throw new Error(`Duplicate tool name: ${definition.name}`);
+    const parameters = modelParameters(definition);
     tools[definition.name] = tool({
       description: definition.description,
-      inputSchema: jsonSchema(() => zodSchema(definition.parameters).jsonSchema),
-      execute: (input) => runDefinition(definition, input, context, admit),
+      inputSchema: jsonSchema(() => zodSchema(parameters).jsonSchema),
+      execute: (input) => runDefinition(definition, parameters, input, context, admit),
       toModelOutput: ({ output }) => ({ type: 'json', value: forModel(output) }),
     });
   }
@@ -212,17 +250,18 @@ const OVER_LIMIT: ToolResult = Object.freeze({
 });
 
 /**
- * Validation, the cap of the reply, then the run: whatever throws in any becomes a failure without
- * its message.
+ * Validation by the model's schema (`modelParameters`), the cap of the reply, then the run:
+ * whatever throws in any becomes a failure without its message.
  */
 async function runDefinition(
   definition: ToolDefinition,
+  parameters: ZodType,
   input: unknown,
   context: ToolContext,
   admit: () => boolean,
 ): Promise<ToolResult> {
   try {
-    const parsed = definition.parameters.safeParse(input);
+    const parsed = parameters.safeParse(input);
     if (!parsed.success) {
       // Short and French-free: the model reads this, not the user. The issue path is enough to
       // adapt; a rejected root has no path at all, so `input` stands in for it.

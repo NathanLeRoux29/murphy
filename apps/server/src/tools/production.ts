@@ -1,14 +1,20 @@
 import { storedSourceUrls } from '../db/storedSources.js';
 import { createDateTimeTool } from './date.js';
+import type { IssueTracker } from './github.js';
+import { createReportIssueTool } from './reportIssue.js';
 import { createMemoryTool } from './memory.js';
 import { createReadPageTool } from './readPage.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
 import { createSearchConversationsTool } from './searchConversations.js';
 import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
 
-/** The services Murphy's tools run on. Without `web`, there is no web search nor page read at all. */
+/**
+ * The services Murphy's tools run on. Without `web`, there is no web search nor page read at all;
+ * without `issues` (the repository's, on GitHub), no `report_issue`.
+ */
 export interface ToolServices {
   web?: WebSearchServices | undefined;
+  issues?: IssueTracker | undefined;
 }
 
 /**
@@ -17,7 +23,7 @@ export interface ToolServices {
  * search (`WEB_SEARCH_INSTRUCTIONS`). The search in the earlier conversations and the memory are
  * always there: they run on the database alone.
  */
-export function createProductionTools({ web }: ToolServices): ToolRegistry {
+export function createProductionTools({ web, issues }: ToolServices): ToolRegistry {
   return createToolRegistry([
     createDateTimeTool(),
     createSearchConversationsTool(),
@@ -27,5 +33,6 @@ export function createProductionTools({ web }: ToolServices): ToolRegistry {
     ...(web === undefined
       ? []
       : [createWebSearchTool(web), createReadPageTool({ ...web, storedSourceUrls })]),
+    ...(issues === undefined ? [] : [createReportIssueTool({ tracker: issues })]),
   ]);
 }
