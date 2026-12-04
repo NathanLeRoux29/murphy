@@ -79,7 +79,6 @@ describe('ouvrir une discussion citée', () => {
 
     expect(deps.navigate).not.toHaveBeenCalled();
     expect(store.getState().deleted.has(cited.conversationId)).toBe(true);
-    // Le serveur a répondu : il est joignable.
     expect(deps.onFailure).toHaveBeenCalledWith({ kind: 'not_found' });
   });
 

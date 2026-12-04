@@ -416,6 +416,24 @@ describe('pastille des sources', () => {
       expect(highlightStyle(1).backgroundColor).toBe(colors.accentDim);
     });
 
+    it('pendant une réponse, reste visible mais ne se touche pas, et le dit au lecteur d’écran', async () => {
+      const onOpenConversation = jest.fn();
+      await renderWith([farBreton, web], { onOpenConversation, conversationsDisabled: true });
+
+      const row = screen.getByTestId('source-1');
+      expect(within(row).getByText('Recette du far breton')).toBeOnTheScreen();
+      expect(row.props['accessibilityRole']).toBe('link');
+      expect(row.props['accessibilityState']).toMatchObject({ disabled: true });
+
+      await fireEvent.press(row);
+
+      expect(onOpenConversation).not.toHaveBeenCalled();
+      // Une page web, elle, s'ouvre toujours.
+      expect(screen.getByTestId('source-2').props['accessibilityState']).not.toMatchObject({
+        disabled: true,
+      });
+    });
+
     describe('supprimée depuis', () => {
       const deleted = new Set([farBreton.conversationId]);
 

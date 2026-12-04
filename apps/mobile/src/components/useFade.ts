@@ -16,9 +16,11 @@ export function useFade(shown: boolean, reduceMotion: boolean, durationMs: numbe
     const fade = Animated.timing(opacity, {
       toValue: target,
       duration: durationMs,
-      // The JS driver: the fade runs once, on a touch, while the list stands still, so the JS
-      // thread is free; a fraction of a second on one small view costs nothing there. The opacity
-      // then stays in step in JS, where the jump of reduced motion (`setValue`) starts from it.
+      // The JS driver: the fade runs once, on one small view, for a fraction of a second. It may
+      // run while the list scrolls (the message cited, opened from another conversation): it then
+      // shares the JS thread with the list's layout, and can lose a few frames, never the scroll,
+      // which the platform draws. The opacity stays in step in JS, where the jump of reduced
+      // motion (`setValue`) starts from it.
       useNativeDriver: false,
     });
     fade.start();

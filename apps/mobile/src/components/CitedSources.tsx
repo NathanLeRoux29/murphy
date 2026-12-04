@@ -40,6 +40,11 @@ export interface CitedSourcesProps {
   /** Called when a cited conversation is touched in the list: opens it at the message cited. */
   onOpenConversation?: ((source: ConversationSource) => void) | undefined;
   /**
+   * Whether the cited conversations cannot open now: a reply is coming, which opening another
+   * conversation would stop. Their rows stay as they are, but are not touchable.
+   */
+  conversationsDisabled?: boolean | undefined;
+  /**
    * The cited conversations the server no longer has (deleted since): their row is grey, says
    * « Discussion supprimée », and is not touchable.
    */
@@ -168,19 +173,22 @@ function SourceRow({ source, selected, reduceMotion }: SourceRowProps<Source>) {
 interface ConversationRowProps extends SourceRowProps<ConversationSource> {
   /** Whether the server no longer has the conversation: grey, and not touchable. */
   deleted: boolean;
+  /** Whether it cannot open now (a reply is coming): shown as it is, but not touchable. */
+  disabled: boolean;
   onOpen: (source: ConversationSource) => void;
 }
 
 /**
  * A cited conversation in the list: number, speech bubble, « Tes discussions · 12 nov. » and its
- * title. Touching it opens the conversation at the message cited. Deleted since, it is grey, says
- * « Discussion supprimée » and does nothing.
+ * title. Touching it opens the conversation at the message cited, except while a reply is coming
+ * (`disabled`). Deleted since, it is grey, says « Discussion supprimée » and does nothing.
  */
 function ConversationRow({
   source,
   selected,
   reduceMotion,
   deleted,
+  disabled,
   onOpen,
 }: ConversationRowProps) {
   const now = new Date();
@@ -231,8 +239,10 @@ function ConversationRow({
       testID={`source-${number}`}
       accessibilityRole="link"
       accessibilityLabel={label}
-      accessibilityHint="Ouvre la discussion"
-      accessibilityState={{ selected }}
+      // While a reply is coming, the link is there but off: the screen reader says so.
+      {...(!disabled && { accessibilityHint: 'Ouvre la discussion' })}
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
       style={styles.row}
       onPress={() => {
         onOpen(source);
@@ -256,12 +266,14 @@ function SourceList({
   reduceMotion,
   onOpenConversation,
   deletedConversations,
+  conversationsDisabled,
 }: {
   sources: readonly ReplySource[];
   highlighted: number | undefined;
   reduceMotion: boolean;
   onOpenConversation: (source: ConversationSource) => void;
   deletedConversations: ReadonlySet<string>;
+  conversationsDisabled: boolean;
 }) {
   return (
     <View testID="sources-list" style={styles.list}>
@@ -280,6 +292,7 @@ function SourceList({
             selected={item.number === highlighted}
             reduceMotion={reduceMotion}
             deleted={deletedConversations.has(item.conversationId)}
+            disabled={conversationsDisabled}
             onOpen={onOpenConversation}
           />
         ),
@@ -356,6 +369,7 @@ export const CitedSources = memo(function CitedSources({
   beside,
   onOpenConversation = ignore,
   deletedConversations = NO_DELETED,
+  conversationsDisabled = false,
 }: CitedSourcesProps) {
   // Read while the list is folded: the first highlight after a number unfolds it knows already.
   const reduceMotion = useReducedMotion();
@@ -376,6 +390,7 @@ export const CitedSources = memo(function CitedSources({
           reduceMotion={reduceMotion}
           onOpenConversation={onOpenConversation}
           deletedConversations={deletedConversations}
+          conversationsDisabled={conversationsDisabled}
         />
       )}
     </View>

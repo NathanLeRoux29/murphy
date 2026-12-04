@@ -4,7 +4,7 @@ import {
   type FlashListRef,
   type ListRenderItem,
 } from '@shopify/flash-list';
-import type { ConversationSource } from '@murphy/shared';
+import { isWebSource, type ConversationSource } from '@murphy/shared';
 import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Animated,
@@ -60,7 +60,8 @@ function openCitedConversation(source: ConversationSource): void {
 /**
  * Behind the message cited, opened from another conversation: a background that fades in, stays
  * `CITED_HIGHLIGHT_MS`, then fades out (at once when the system asks for fewer animations), and
- * calls `onDone` once gone. Laid over the whole cell, it never changes its size.
+ * calls `onDone` once gone, or once unmounted before. Laid over the whole cell, it never changes
+ * its size.
  */
 function CitedHighlight({ messageKey, onDone }: { messageKey: string; onDone: () => void }) {
   const reduceMotion = useReducedMotion();
@@ -75,6 +76,9 @@ function CitedHighlight({ messageKey, onDone }: { messageKey: string; onDone: ()
     return () => {
       clearTimeout(fade);
       clearTimeout(end);
+      // Unmounted before its end (its cell recycled): the message counts as shown, and the cell
+      // that shows it again later does not show it out a second time.
+      onDone();
     };
   }, [onDone]);
   return (
@@ -97,6 +101,10 @@ const MessageRow = memo(function MessageRow({
 }: MessageRowProps) {
   const message = useChatMessage(messageKey);
   const deletedConversations = useCitedConversationStore((state) => state.deleted);
+  // Opening another conversation would stop the reply under way: its cited conversations wait for
+  // its end. Only the cells that cite one render again when a reply starts or ends.
+  const citesConversation = message?.sources?.some((source) => !isWebSource(source)) ?? false;
+  const conversationsDisabled = useMessageStore((state) => citesConversation && state.replying);
   // Only the last reply can be generated again. During a reply, `retry` itself refuses.
   const retryable = useMessageStore((state) => retryableReply(state) === messageKey);
   const resend = useCallback(() => {
@@ -156,6 +164,7 @@ const MessageRow = memo(function MessageRow({
         sources={message.sources}
         onOpenConversation={openCitedConversation}
         deletedConversations={deletedConversations}
+        conversationsDisabled={conversationsDisabled}
         sourcesExpanded={sourcesExpanded}
         onToggleSources={toggleSources}
         highlightedSource={highlight?.number}

@@ -14,9 +14,9 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
  * while the menu is closed: queries only find it once open. It applies `drawerStyle` to the panel,
  * as the native one does, and, like it, covers the screen with a button that closes the menu,
  * labelled `overlayAccessibilityLabel`. A hidden button, `drawer-edge-swipe`, stands for the swipe
- * from the edge that opens it, for the screens that have no ☰. The gesture options it does not use (`swipeEdgeWidth`) are
- * left on the panel, for the tests to read. Gestures and animations are checked on the phone and
- * with Maestro.
+ * from the edge that opens it, for the screens that have no ☰. The gesture options it does not
+ * use (`swipeEdgeWidth`) are left on the panel, for the tests to read. Gestures and animations are
+ * checked on the phone and with Maestro.
  */
 
 interface PanelProps {

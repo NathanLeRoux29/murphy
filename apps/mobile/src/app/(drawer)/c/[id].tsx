@@ -9,6 +9,7 @@ import { BackButton } from '../../../components/BackButton';
 import { Composer } from '../../../components/Composer';
 import { MenuButton } from '../../../components/MenuButton';
 import { MessageList } from '../../../components/MessageList';
+import { uuidParam } from '../../../navigation/params';
 import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
@@ -38,12 +39,13 @@ function retry(): void {
 
 /**
  * The parameters of the screen: the conversation, and, for a conversation opened from a source of
- * a reply, the message cited (`message`) and the conversation to go back to (`from`).
+ * a reply, the message cited (`message`) and the conversation to go back to (`from`). These two
+ * come from an address: repeated, they are lists, and they are read with `uuidParam`.
  */
-interface ChatParams extends Record<string, string> {
+interface ChatParams extends Record<string, string | string[]> {
   id: string;
-  message?: string;
-  from?: string;
+  message?: string | string[];
+  from?: string | string[];
 }
 
 /**
@@ -72,7 +74,10 @@ function useBackToCitingConversation(from: string | undefined, goBack: () => voi
  * in place of ☰, and the list scrolls to the message cited and shows it out a moment.
  */
 export default function ChatScreen() {
-  const { id, message: citedMessage, from } = useLocalSearchParams<ChatParams>();
+  const params = useLocalSearchParams<ChatParams>();
+  const { id } = params;
+  const citedMessage = uuidParam(params.message);
+  const from = uuidParam(params.from);
   const goBack = useCallback(() => {
     if (from !== undefined) router.navigate({ pathname: '/c/[id]', params: { id: from } });
   }, [from]);

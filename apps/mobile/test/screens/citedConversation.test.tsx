@@ -12,10 +12,15 @@ import {
   CONVERSATION_ID,
   conversation,
   conversationSource,
+  delta,
+  done,
   envelope,
+  fakeStream,
   json,
   message,
   serve,
+  start as startEvent,
+  type FakeStream,
   type Request,
 } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -235,6 +240,29 @@ describe('discussion citée', () => {
     expect(citedHighlight()).toBeNull();
   });
 
+  it('une cellule démontée avant la fin (recyclée) ne rejoue pas la mise en évidence à son retour', async () => {
+    startServer();
+    await openStart();
+    await touchCited();
+    await waitForCited();
+    await waitFor(() => {
+      expect(citedHighlight()).not.toBeNull();
+    });
+    const { keys } = useMessageStore.getState();
+
+    // La cellule du message cité sort de la liste, puis y revient.
+    await act(() => {
+      useMessageStore.setState({ keys: keys.filter((key) => key !== cited.messageId) });
+    });
+    expect(screen.queryByText('250 g de farine, 4 œufs, des pruneaux.')).toBeNull();
+    await act(() => {
+      useMessageStore.setState({ keys });
+    });
+
+    expect(screen.getByText('250 g de farine, 4 œufs, des pruneaux.')).toBeOnTheScreen();
+    expect(citedHighlight()).toBeNull();
+  });
+
   it('avec « réduire les animations », la mise en évidence est là d’un coup, sans défilement animé', async () => {
     reduceMotion.mockResolvedValue(true);
     startServer();
@@ -322,6 +350,34 @@ describe('discussion citée', () => {
     expect(screen).toHavePathname(`/c/${CITED_ID}`);
   });
 
+  it('ignore un retour qui n’est pas un identifiant : l’en-tête garde ☰', async () => {
+    startServer();
+    await renderRouter('./src/app', {
+      initialUrl: `/c/${CITED_ID}?message=${cited.messageId}&from=ailleurs`,
+    });
+    await waitForCited();
+
+    expect(screen.getByRole('button', { name: 'Ouvrir le menu' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Retour à la discussion' })).toBeNull();
+    expect(await pressBack()).toBe(false);
+    // Le message cité, lui, est valable.
+    await waitFor(() => {
+      expect(citedHighlight()).not.toBeNull();
+    });
+  });
+
+  it('ignore un message cité répété dans l’adresse : rien n’est mis en évidence', async () => {
+    startServer();
+    await renderRouter('./src/app', {
+      initialUrl: `/c/${CITED_ID}?message=${cited.messageId}&message=${cited.messageId}&from=${CONVERSATION_ID}`,
+    });
+    await waitForCited();
+
+    expect(screen.getByRole('button', { name: 'Retour à la discussion' })).toBeOnTheScreen();
+    expect(citedHighlight()).toBeNull();
+    expect(mockScrollToIndex).not.toHaveBeenCalled();
+  });
+
   it('si le message cité n’est plus dans la discussion, elle s’ouvre quand même, sans mise en évidence', async () => {
     startServer((request) =>
       request.path === `/conversations/${CITED_ID}/messages`
@@ -335,6 +391,47 @@ describe('discussion citée', () => {
     expect(screen).toHavePathname(`/c/${CITED_ID}`);
     expect(citedHighlight()).toBeNull();
     expect(mockScrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it('pendant que Murphy écrit, la ligne ne se touche pas et la réponse continue ; à la fin, elle ouvre la discussion', async () => {
+    const streams: FakeStream[] = [];
+    const requests = startServer((request) => {
+      if (request.method !== 'POST') return undefined;
+      const stream = fakeStream(request.signal);
+      streams.push(stream);
+      return stream.response;
+    });
+    await openStart();
+    await fireEvent.changeText(screen.getByLabelText('Message pour Murphy'), 'Et la cuisson ?');
+    await fireEvent.press(screen.getByRole('button', { name: 'Envoyer' }));
+    await waitFor(() => {
+      expect(streams).toHaveLength(1);
+    });
+    const stream = streams[0];
+    if (stream === undefined) throw new Error('Flux absent');
+    stream.push(startEvent, delta('Une heure à 180 °C.'));
+    expect(await screen.findByText('Une heure à 180 °C.')).toBeOnTheScreen();
+
+    await touchCited();
+
+    const row = screen.getByTestId('source-1');
+    expect(row.props['accessibilityState']).toMatchObject({ disabled: true });
+    expect(requests.some((r) => r.path === `/conversations/${CITED_ID}/messages`)).toBe(false);
+    expect(stream.aborted()).toBe(false);
+    expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+
+    stream.push(done);
+    stream.close();
+    await waitFor(() => {
+      expect(screen.getByTestId('source-1').props['accessibilityState']).toMatchObject({
+        disabled: false,
+      });
+    });
+    await fireEvent.press(screen.getByTestId('source-1'));
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CITED_ID}`);
+    });
   });
 
   it('supprimée depuis : la ligne devient grise, « Discussion supprimée », et l’appli reste là', async () => {

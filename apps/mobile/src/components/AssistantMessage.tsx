@@ -32,6 +32,8 @@ export interface AssistantMessageProps {
   onOpenConversation?: ((source: ConversationSource) => void) | undefined;
   /** The cited conversations the server no longer has: their row says « Discussion supprimée ». */
   deletedConversations?: ReadonlySet<string> | undefined;
+  /** Whether the cited conversations cannot open now: a reply is coming in the conversation. */
+  conversationsDisabled?: boolean | undefined;
   /**
    * Whether the list of the sources shows. Held by the list's cell (`useRecyclingState`), so that
    * a recycled cell does not keep the list of another message open.
@@ -193,6 +195,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   sources = NO_SOURCES,
   onOpenConversation,
   deletedConversations,
+  conversationsDisabled,
   sourcesExpanded = false,
   onToggleSources = ignore,
   highlightedSource,
@@ -313,6 +316,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         beside={stepsButton}
         onOpenConversation={onOpenConversation}
         deletedConversations={deletedConversations}
+        conversationsDisabled={conversationsDisabled}
       />
       {showSteps && stepsExpanded && <StepList steps={activity} />}
       {onRetry !== undefined && (
