@@ -409,7 +409,7 @@ jobs:
       # Captures, arbres des écrans et journaux de Maestro, capture de l'écran et arbre de ses
       # éléments (uiautomator) au moment de l'échec, et journal du serveur.
       - name: Artefacts Maestro en cas d'échec
-        if: ${{ failure() }}
+        if: ${{ !cancelled() }} # TEMPORAIRE : mesure des commandes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: maestro-${{ matrix.index }}
