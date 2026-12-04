@@ -69,19 +69,44 @@ interface ProposedActionProps {
   sending: ActionDecision | undefined;
 }
 
-/** Why the last change failed, and the state of the action it is about: it goes once that changes. */
+/**
+ * Why the last change failed, and the state of the action it is about: it goes once that changes.
+ * `readLater`: the action is read again at the end of the reply under way, and the failure is about
+ * the state that read gives, unless done or cancelled (it ended there).
+ */
 interface CardFailure {
   message: string;
   state: Action['state'];
+  readLater?: true;
 }
+
+const ended = (state: Action['state']) => state === 'done' || state === 'cancelled';
 
 function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const content = actionContent(action);
   const [failure, setFailure] = useState<CardFailure | null>(null);
-  const error = failure?.state === action.state ? failure.message : null;
+  const error =
+    failure !== null &&
+    (failure.state === action.state || (failure.readLater === true && !ended(action.state)))
+      ? failure.message
+      : null;
   /** Keeps the failure of `outcome`, about the state read with it, or else the state shown now. */
   function keep(outcome: ActionOutcome): void {
-    if (!outcome.ok) setFailure({ message: outcome.message, state: outcome.state ?? action.state });
+    if (outcome.ok) return;
+    setFailure({
+      message: outcome.message,
+      state: outcome.state ?? action.state,
+      ...(outcome.readLater === true && { readLater: true as const }),
+    });
+  }
+  // The read at the end of the reply came: the failure is about the state it gave. Adjusted while
+  // rendering, as React advises for a state that follows a prop.
+  const [seenState, setSeenState] = useState(action.state);
+  if (seenState !== action.state) {
+    setSeenState(action.state);
+    if (failure?.readLater === true && failure.state !== action.state) {
+      setFailure(ended(action.state) ? null : { message: failure.message, state: action.state });
+    }
   }
   const [panel, setPanel] = useState<'detail' | 'edit' | null>(null);
   // A confirmation being sent shows as running, before the server says so.

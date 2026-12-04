@@ -45,9 +45,12 @@ function setup() {
     >(() => {
       events.push('apply');
     }),
-    refreshActions: jest.fn<Promise<void>, []>(() => {
+    refreshActions: jest.fn<
+      ReturnType<ActionCardStore['refreshActions']>,
+      Parameters<ActionCardStore['refreshActions']>
+    >(() => {
       events.push('refresh');
-      return Promise.resolve();
+      return Promise.resolve('read');
     }),
     startSending: jest.fn<boolean, Parameters<ActionCardStore['startSending']>>((id) => {
       if (sending.has(id)) return false;
@@ -171,7 +174,7 @@ describe('actions de la carte', () => {
       client.decideAction.mockRejectedValue(new TypeError('Network request failed'));
       store.refreshActions.mockImplementation(() => {
         shown.state = state;
-        return Promise.resolve();
+        return Promise.resolve('read');
       });
 
       await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({ ok: true });
@@ -184,13 +187,26 @@ describe('actions de la carte', () => {
     client.editAction.mockRejectedValue(serverError(409, 'Cette action n’attend plus.'));
     store.refreshActions.mockImplementation(() => {
       shown.state = 'running';
-      return Promise.resolve();
+      return Promise.resolve('read');
     });
 
     await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({
       ok: false,
       message: 'Cette action n’attend plus.',
       state: 'running',
+    });
+  });
+
+  it('pendant une réponse, la relecture attend sa fin : l’échec le dit, sans état relu', async () => {
+    const { client, store, handlers, shown } = setup();
+    shown.state = 'pending';
+    client.editAction.mockRejectedValue(serverError(409, 'Cette action n’attend plus.'));
+    store.refreshActions.mockResolvedValue('later');
+
+    await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({
+      ok: false,
+      message: 'Cette action n’attend plus.',
+      readLater: true,
     });
   });
 

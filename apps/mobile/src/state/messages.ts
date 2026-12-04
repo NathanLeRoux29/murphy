@@ -182,11 +182,11 @@ interface MessagesState {
   actionState(actionId: string): ActionState | undefined;
   /**
    * Reads the actions of the open conversation again, and only them: after a refusal (409), the
-   * card shows where the action stands. Nothing during a reply: its stream brings the decisions,
-   * and the server may not hold its action yet. A failed read changes nothing: the card already
-   * says why the decision failed.
+   * card shows where the action stands. During a reply, the read waits for its end (`later`): its
+   * stream brings the decisions, and the server may not hold its action yet. A failed read
+   * changes nothing: the card already says why the decision failed.
    */
-  refreshActions(): Promise<void>;
+  refreshActions(): Promise<ActionRefresh>;
   /**
    * Running actions are no longer read again: the app went to the background, or the screen of
    * the conversation is no longer on show (`screen`).
@@ -198,6 +198,9 @@ interface MessagesState {
    */
   resumeActionWatch(reason: ActionWatchPause): void;
 }
+
+/** Whether `refreshActions` read the actions (`read`, even failing), or waits for the reply's end. */
+type ActionRefresh = 'read' | 'later';
 
 /** Why running actions are not read again: the app in the background, or another screen shown. */
 type ActionWatchPause = 'background' | 'screen';
@@ -332,14 +335,6 @@ function addAction(actions: readonly Action[], action: Action): readonly Action[
     : actions.with(index, laterAction(actions[index], action));
 }
 
-/** The actions a read gives, none of them behind what `known` shows. */
-function laterActions(
-  known: ReadonlyMap<string, Action>,
-  actions: readonly Action[],
-): readonly Action[] {
-  return actions.map((action) => laterAction(known.get(action.id), action));
-}
-
 /** Every action shown, by id. */
 function shownActions(messages: Readonly<Record<string, ChatMessage>>): Map<string, Action> {
   return new Map(
@@ -461,10 +456,13 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   /** Numbers each read of the messages, in the order they start. */
   let readSeq = 0;
   /**
-   * The actions shown are newer than every read numbered up to this one: the latest read shown,
-   * or every read started before an action came from a decision or from the stream.
+   * For each action shown, the read its state is newer than, or equal to: the latest read shown
+   * for it, or every read started before it came from a decision or from the stream. An older
+   * read leaves it as it is, and shows the others.
    */
-  let shownSeq = 0;
+  const actionSeen = new Map<string, number>();
+  /** Actions read again during a reply: the read is done at its end. */
+  let readAfterReply = false;
 
   return create<MessagesState>()((set, get) => {
     function stopPolling(): void {
@@ -530,34 +528,39 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       if (changed.length > 0) set({ messages: { ...messages, ...Object.fromEntries(changed) } });
     }
 
-    /**
-     * Whether the read numbered `seq` is newer than the actions shown; if so, they count as
-     * read by it.
-     */
-    function freshRead(seq: number): boolean {
-      if (seq <= shownSeq) return false;
-      shownSeq = seq;
-      return true;
-    }
-
-    /** Every read started so far is older than an action that just came. */
-    function actionCame(): void {
-      shownSeq = readSeq;
+    /** Every read started so far is older than this action, which just came. */
+    function actionCame(actionId: string): void {
+      actionSeen.set(actionId, readSeq);
     }
 
     /**
-     * The actions of a read on the messages shown, and only them, none of them taken back: an
-     * action the server no longer has goes.
+     * The actions of a message the read numbered `seq` gives: each one it is newer for as read,
+     * none of them taken back (`laterAction`); the others as shown.
      */
-    function showActions(read: readonly ServerMessage[]): void {
+    function readActions(
+      known: ReadonlyMap<string, Action>,
+      read: readonly Action[],
+      seq: number,
+    ): readonly Action[] {
+      return read.map((action) => {
+        if (seq <= (actionSeen.get(action.id) ?? 0)) return known.get(action.id) ?? action;
+        actionSeen.set(action.id, seq);
+        return laterAction(known.get(action.id), action);
+      });
+    }
+
+    /**
+     * The actions of the read numbered `seq` on the messages shown, and only them (`readActions`):
+     * an action the server no longer has goes.
+     */
+    function showActions(read: readonly ServerMessage[], seq: number): void {
       const { messages } = get();
       const known = shownActions(messages);
-      const byId = new Map(
-        read.map((message) => [message.id, laterActions(known, message.actions ?? [])]),
-      );
+      const byId = new Map(read.map((message) => [message.id, message.actions ?? []]));
       const changed = Object.values(messages).flatMap((item): [string, ChatMessage][] => {
-        const actions = item.id === null ? undefined : byId.get(item.id);
-        if (actions === undefined) return [];
+        const readOnes = item.id === null ? undefined : byId.get(item.id);
+        if (readOnes === undefined) return [];
+        const actions = readActions(known, readOnes, seq);
         if (actions.length === 0 && item.actions === undefined) return [];
         return [[item.key, withActions(item, actions)]];
       });
@@ -617,24 +620,13 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return item?.status === 'unsent' ? [item] : [];
       });
       const known = shownActions(local);
-      const fresh = freshRead(seq);
       set({
         keys: [...messages.map((message) => message.id), ...unsent.map((item) => item.key)],
         messages: Object.fromEntries([
           ...messages.map((message): [string, ChatMessage] => {
             const item = fromServer(message);
-            const actions = item.actions;
-            return [
-              message.id,
-              actions === undefined
-                ? item
-                : withActions(
-                    item,
-                    fresh
-                      ? laterActions(known, actions)
-                      : actions.map((action) => known.get(action.id) ?? action),
-                  ),
-            ];
+            const actions = readActions(known, item.actions ?? [], seq);
+            return [message.id, withActions(item, actions)];
           }),
           ...unsent.map((item): [string, ChatMessage] => [item.key, item]),
         ]),
@@ -793,7 +785,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       function showAction(action: Action): void {
         const reply = get().messages[replyKey];
         if (reply === undefined) return;
-        actionCame();
+        actionCame(action.id);
         set({
           messages: {
             ...get().messages,
@@ -807,7 +799,13 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         if (active !== control) return;
         active = null;
         set({ replying: false });
-        // The stream no longer brings the decisions: an action still running is read again.
+        // The stream no longer brings the decisions: an action still running is read again, the
+        // count afresh, and a read asked during the reply is done now.
+        polls = 0;
+        if (readAfterReply) {
+          readAfterReply = false;
+          void get().refreshActions();
+        }
         watchRunning();
       }
 
@@ -942,6 +940,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       // The actions of the conversation left are no longer read; those of the next one afresh.
       stopPolling();
       polls = 0;
+      readAfterReply = false;
+      actionSeen.clear();
       const previous = active;
       active = null;
       set({
@@ -1148,7 +1148,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           (known) => known.actions?.some(({ id }) => id === action.id) === true,
         );
         if (item === undefined) return;
-        actionCame();
+        actionCame(action.id);
         set({
           messages: {
             ...messages,
@@ -1163,7 +1163,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
 
       async refreshActions() {
         const { conversationId: id, replying } = get();
-        if (id === null || replying) return;
+        if (id === null) return 'read';
+        if (replying) {
+          readAfterReply = true;
+          return 'later';
+        }
         const readGeneration = generation;
         readSeq += 1;
         const seq = readSeq;
@@ -1173,11 +1177,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         } catch {
           // Read again at the next interval, if an action still runs.
           if (readGeneration === generation) watchRunning();
-          return;
+          return 'read';
         }
-        if (readGeneration !== generation) return;
-        if (freshRead(seq)) showActions(read);
+        if (readGeneration !== generation) return 'read';
+        showActions(read, seq);
         watchRunning();
+        return 'read';
       },
 
       pauseActionWatch(reason) {

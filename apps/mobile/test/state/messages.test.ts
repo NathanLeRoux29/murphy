@@ -1,6 +1,7 @@
 import {
   MAX_MESSAGE_LENGTH,
   MAX_TOOL_CALLS_PER_REPLY,
+  type Action,
   type Message,
   type StreamEvent,
 } from '@murphy/shared';
@@ -3215,6 +3216,20 @@ describe('carte d’action', () => {
       expect(reads(harness)).toBe(before + 1);
     });
 
+    it('la fin d’une réponse remet le compte à zéro : l’action toujours en cours est relue', async () => {
+      const harness = setupWith(() => json({ messages: withActions([running]) }));
+      await openConversation(harness);
+      for (let poll = 0; poll < MAX_ACTION_POLLS + 1; poll += 1) await nextPoll(harness);
+      expect(reads(harness)).toBe(1 + MAX_ACTION_POLLS);
+      expect(harness.timers.pending()).toBe(0);
+
+      const stream = await sendAndConnect(harness);
+      await push(stream, start, delta('Voilà.'), done);
+      await nextPoll(harness);
+
+      expect(reads(harness)).toBe(2 + MAX_ACTION_POLLS);
+    });
+
     it('s’arrête quand on quitte la discussion', async () => {
       const harness = setupWith(() => json({ messages: withActions([running]) }));
       await openConversation(harness);
@@ -3453,6 +3468,35 @@ describe('carte d’action', () => {
       expect(lastActions(harness)).toEqual([failed]);
     });
 
+    it('une décision sur une carte n’empêche pas une relecture de montrer l’autre', async () => {
+      const other = issueAction({ id: toolCallId(7) });
+      const otherRunning = { ...other, state: 'running' as const };
+      const askedAgain = message('user', 'Et une idée.');
+      const proposedAgain = message('assistant', 'Celle-ci aussi.');
+      const both = (first: Action, second: Action) =>
+        [
+          asked,
+          { ...proposal, actions: [first] },
+          askedAgain,
+          { ...proposedAgain, actions: [second] },
+        ] as Message[];
+      const reads = laterReads(both(running, other));
+      const harness = setup(reads.handler);
+      await openConversation(harness);
+
+      const read = harness.store.getState().refreshActions();
+      await waitFor(() => {
+        expect(reads.reads()).toBe(2);
+      });
+      // The answer of a decision on the other card, while the read is under way.
+      harness.store.getState().applyAction(otherRunning);
+      reads.answer(json({ messages: both(created, other) }));
+      await read;
+
+      expect(harness.store.getState().actionState(ACTION_ID)).toBe('done');
+      expect(harness.store.getState().actionState(other.id)).toBe('running');
+    });
+
     it('dit où en est une action montrée', async () => {
       const harness = setupWith(() => json({ messages: withActions([running]) }));
       await openConversation(harness);
@@ -3509,6 +3553,27 @@ describe('carte d’action', () => {
 
     expect(lastActions(harness)).toEqual([created]);
     expect(shown(harness.store)).toEqual(before);
+  });
+
+  it('une relecture demandée pendant une réponse est faite à sa fin', async () => {
+    let actions: unknown = [pending];
+    const harness = setupWith(() => json({ messages: withActions(actions) }));
+    await openConversation(harness);
+    const proposing = keyOfLast(harness.store);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const readsBefore = countRequests(harness, 'GET', MESSAGES_PATH);
+
+    // A refusal on the card of an older reply, while this one is written.
+    await expect(harness.store.getState().refreshActions()).resolves.toBe('later');
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(readsBefore);
+
+    actions = [running];
+    await push(stream, done);
+    await waitFor(() => {
+      expect(harness.store.getState().messages[proposing]?.actions).toEqual([running]);
+    });
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(readsBefore + 1);
   });
 
   it('pendant une réponse, ne relit rien : la carte proposée par le flux reste', async () => {

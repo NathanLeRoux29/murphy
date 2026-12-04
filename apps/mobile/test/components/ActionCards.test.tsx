@@ -322,6 +322,40 @@ describe('message d’échec', () => {
     expect(screen.queryByTestId('action-card-error')).toBeNull();
   });
 
+  it('relecture remise à la fin d’une réponse : le message attend l’état relu, puis s’y rapporte', async () => {
+    const message = 'Cette action n’attend plus de décision.';
+    const handlers = fakeHandlers({ ok: false, message, readLater: true });
+    const { update } = await renderCards([issueAction()], handlers);
+    await fireEvent.press(button('Modifier'));
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), 'fix: autre');
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+    // Pendant la réponse : le panneau reste ouvert avec le message.
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(message);
+
+    // Fin de la réponse : l’état relu ferme le panneau, la carte garde le message.
+    await update([issueAction({ state: 'running' })]);
+    expect(screen.queryByTestId('action-edit')).toBeNull();
+    expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
+
+    await update([issueAction({ state: 'failed' })]);
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+  });
+
+  it('relecture remise, puis l’action relue créée : aucun message', async () => {
+    const message = 'Murphy fait dodo : impossible de joindre le serveur.';
+    const handlers = fakeHandlers({ ok: false, message, readLater: true });
+    const { update } = await renderCards([issueAction()], handlers);
+
+    await fireEvent.press(button('Créer l’issue'));
+    await settle();
+    expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
+
+    await update([createdIssue()]);
+    expect(screen.getByTestId('action-line')).toBeOnTheScreen();
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+  });
+
   it('sans état relu, se rapporte à l’état montré quand on a appuyé', async () => {
     const message = 'Murphy fait dodo : impossible de joindre le serveur.';
     const handlers = fakeHandlers({ ok: false, message });

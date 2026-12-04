@@ -8,10 +8,11 @@ import { useMessageStore, type ActionDecision, type MessageStore } from './messa
 /**
  * How a decision or an edit sent from the card ended: the card shows the failure's message while
  * the action stands where it was read once the failure came (`state`), and no longer once it
- * changes.
+ * changes. `readLater`: the action is read again at the end of the reply under way; the message
+ * is about the state that read gives.
  */
 export type ActionOutcome =
-  { ok: true } | { ok: false; message: string; state?: ActionState | undefined };
+  { ok: true } | { ok: false; message: string; state?: ActionState | undefined; readLater?: true };
 
 /**
  * What the card of an action does: each change waits for the server, then the card shows the
@@ -41,7 +42,7 @@ export function createActionCardHandlers(
    * arguments refused), the card reads where the action stands: a 409 (decided elsewhere, already
    * running…), a 404, and a failure whose end is unknown (unreachable, too slow, unreadable), the
    * decision having perhaps gone through. Read again done or cancelled, the action ended there:
-   * no failure is told. Anything but an `ApiError` is `offline`, without any detail.
+   * no failure is told. During a reply, that read waits for its end (`readLater`). Anything but an `ApiError` is `offline`, without any detail.
    */
   async function attempt(id: string, change: () => Promise<Action>): Promise<ActionOutcome> {
     try {
@@ -49,14 +50,14 @@ export function createActionCardHandlers(
       return { ok: true };
     } catch (error) {
       const failure = failureOf(error);
-      if (failure.kind !== 'server' || failure.status !== 400) await store().refreshActions();
+      const message = failureMessage(failure);
+      if (failure.kind !== 'server' || failure.status !== 400) {
+        const refresh = await store().refreshActions();
+        if (refresh === 'later') return { ok: false, message, readLater: true };
+      }
       const state = store().actionState(id);
       if (state === 'done' || state === 'cancelled') return { ok: true };
-      return {
-        ok: false,
-        message: failureMessage(failure),
-        ...(state === undefined ? {} : { state }),
-      };
+      return { ok: false, message, ...(state === undefined ? {} : { state }) };
     }
   }
 
