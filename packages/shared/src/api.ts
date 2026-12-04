@@ -25,8 +25,14 @@ export const activityEntrySchema = z.object({
   label: displayTextSchema,
   state: activityStateSchema,
 });
-/** What Murphy did during a reply, in order: one entry per tool call. */
-export const messageActivitySchema = z.array(activityEntrySchema);
+/**
+ * The most tool calls the server runs for one reply, every tool counted, those without a bubble
+ * too: a call beyond is refused to the model. It also bounds the bubbles of a reply.
+ */
+export const MAX_TOOL_CALLS_PER_REPLY = 50;
+
+/** What Murphy did during a reply, in order: one entry per tool call that shows a bubble. */
+export const messageActivitySchema = z.array(activityEntrySchema).max(MAX_TOOL_CALLS_PER_REPLY);
 
 export const messageSchema = z.object({
   id: z.uuid(),

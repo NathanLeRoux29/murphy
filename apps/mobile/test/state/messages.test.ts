@@ -1,7 +1,12 @@
-import { MAX_MESSAGE_LENGTH, type Message, type StreamEvent } from '@murphy/shared';
+import {
+  MAX_MESSAGE_LENGTH,
+  MAX_TOOL_CALLS_PER_REPLY,
+  type Message,
+  type StreamEvent,
+} from '@murphy/shared';
 import { waitFor } from '@testing-library/react-native';
 
-import { createApiClient, MAX_ACTIVITY_STEPS, type Settings } from '../../src/api/client';
+import { createApiClient, type Settings } from '../../src/api/client';
 import type { StreamDeps } from '../../src/api/stream';
 import {
   createMessageStore,
@@ -2847,7 +2852,7 @@ describe('bulles d’outils', () => {
   });
 
   describe('borne du nombre de bulles', () => {
-    it('ignore les « tool-start » au-delà de MAX_ACTIVITY_STEPS', async () => {
+    it('ignore les « tool-start » au-delà de MAX_TOOL_CALLS_PER_REPLY', async () => {
       const harness = setup();
       await openConversation(harness);
       const stream = await sendAndConnect(harness);
@@ -2855,12 +2860,12 @@ describe('bulles d’outils', () => {
       await push(
         stream,
         start,
-        ...Array.from({ length: MAX_ACTIVITY_STEPS + 1 }, (_, index) => toolStart(index + 1)),
+        ...Array.from({ length: MAX_TOOL_CALLS_PER_REPLY + 1 }, (_, index) => toolStart(index + 1)),
       );
 
-      expect(MAX_ACTIVITY_STEPS).toBe(50);
-      expect(lastActivity(harness)).toHaveLength(MAX_ACTIVITY_STEPS);
-      expect(lastActivity(harness)?.at(-1)?.toolCallId).toBe(toolCallId(MAX_ACTIVITY_STEPS));
+      expect(MAX_TOOL_CALLS_PER_REPLY).toBe(50);
+      expect(lastActivity(harness)).toHaveLength(MAX_TOOL_CALLS_PER_REPLY);
+      expect(lastActivity(harness)?.at(-1)?.toolCallId).toBe(toolCallId(MAX_TOOL_CALLS_PER_REPLY));
     });
   });
 });

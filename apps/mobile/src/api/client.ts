@@ -4,6 +4,7 @@ import {
   conversationSchema,
   displayTextSchema,
   healthResponseSchema,
+  MAX_TOOL_CALLS_PER_REPLY,
   messageSchema,
   personalityResponseSchema,
   toolNameSchema,
@@ -43,18 +44,17 @@ const activityStepSchema = z
   });
 
 /**
- * The most tool steps the app keeps for one reply, read or streamed: far more than a reply needs,
- * so that a faulty server cannot make a cell grow without end.
- */
-export const MAX_ACTIVITY_STEPS = 50;
-
-/**
- * The tool steps of a message: a list it cannot read, or a longer one than `MAX_ACTIVITY_STEPS`, is
- * dropped with its message kept. Either way the conversation stays readable.
+ * The tool steps of a message: a list it cannot read is dropped with its message kept, so the
+ * conversation stays readable. A longer one than the server's cap (`MAX_TOOL_CALLS_PER_REPLY`, also
+ * the most steps the app keeps for one reply, streamed or read) keeps its first steps, as the live
+ * reply did: a faulty server cannot make a cell grow without end. Cut before it is read, as the
+ * server does: a step beyond the cap never makes the list unreadable.
  */
 const activitySchema = z
-  .array(activityStepSchema)
-  .max(MAX_ACTIVITY_STEPS)
+  .preprocess(
+    (value) => (Array.isArray(value) ? value.slice(0, MAX_TOOL_CALLS_PER_REPLY) : value),
+    z.array(activityStepSchema),
+  )
   .optional()
   .catch(undefined);
 
