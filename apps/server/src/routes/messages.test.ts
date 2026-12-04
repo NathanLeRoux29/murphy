@@ -5,7 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   apiErrorSchema,
+  APP_VERSION_HEADER,
   DEFAULT_PERSONALITY,
+  MAX_CLIENT_INFO_LENGTH,
+  PLATFORM_HEADER,
   encodeStreamEvent,
   messageListResponseSchema,
   type Message,
@@ -31,12 +34,13 @@ import { manualTimers, recordingTimers, type RecordingTimers } from '../../test/
 import Fastify from 'fastify';
 import { registerCore } from '../core.js';
 import { createDb } from '../db/client.js';
-import type { LlmClient } from '../llm/client.js';
+import { LlmError, type LlmClient } from '../llm/client.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
+  REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
 } from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
@@ -795,8 +799,51 @@ describe('POST /conversations/:id/messages', () => {
     const body = request?.body as { messages: { role: string; content: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
+  });
+
+  it('reads what the app says of itself in its two headers, ignoring an invalid value, on a retry too', async () => {
+    const clients: unknown[] = [];
+    const llm: LlmClient = {
+      // eslint-disable-next-line require-yield
+      async *streamChat({ tools }) {
+        clients.push(tools?.actions.client);
+        await Promise.resolve();
+        throw new LlmError('empty');
+      },
+      complete: () => Promise.resolve(''),
+    };
+    const test = await buildTestApp({ llm });
+    const { id } = test.db.conversations.create();
+    const post = (url: string, headers: Record<string, string | string[]>) =>
+      test.app.inject({
+        method: 'POST',
+        url,
+        headers: { ...test.authHeaders, 'content-type': 'application/json', ...headers },
+        payload: { content: QUESTION },
+      });
+
+    await post(`/conversations/${id}/messages`, {
+      [APP_VERSION_HEADER]: ' 0.4.0 ',
+      [PLATFORM_HEADER]: 'android 15',
+    });
+    await post(`/conversations/${id}/messages/retry`, {
+      'x-murphy-app-version': '0.4.1',
+      'x-murphy-platform': 'a'.repeat(MAX_CLIENT_INFO_LENGTH + 1),
+    });
+    await post(`/conversations/${id}/messages`, {});
+    // Node joins a repeated header into one value (`0.4.0, 0.4.1`): ignored, as any invalid one.
+    await post(`/conversations/${id}/messages`, {
+      [APP_VERSION_HEADER]: ['0.4.0', '0.4.1'],
+      [PLATFORM_HEADER]: 'android 15',
+    });
+    expect(clients).toEqual([
+      { appVersion: '0.4.0', platform: 'android 15' },
+      { appVersion: '0.4.1' },
+      {},
+      { platform: 'android 15' },
+    ]);
   });
 
   it('sends the default personality when nothing is stored', async () => {
@@ -809,7 +856,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -827,7 +874,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
 
     // The change during the reply is accepted and does not abort it: the reply
@@ -843,7 +890,7 @@ describe('POST /conversations/:id/messages', () => {
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
     expect(next.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 });
@@ -1250,7 +1297,7 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
@@ -1271,7 +1318,7 @@ describe("Murphy's tools", () => {
     expect(messages.filter((message) => message.role === 'system')).toEqual([
       {
         role: 'system',
-        content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+        content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       },
     ]);
   });

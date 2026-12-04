@@ -17,6 +17,8 @@ const optional = [
   'LLM_IDLE_TIMEOUT_MS',
   'LOG_LEVEL',
   'SEARXNG_URL',
+  'GITHUB_TOKEN',
+  'GITHUB_REPO',
 ] as const;
 
 function errorOf(env: NodeJS.ProcessEnv): ConfigError {
@@ -64,6 +66,7 @@ describe('loadConfig', () => {
       dbPath: './data/murphy.sqlite',
       logLevel: 'info',
       searxngUrl: null,
+      github: null,
     });
   });
 
@@ -129,6 +132,8 @@ describe('loadConfig', () => {
       LLM_IDLE_TIMEOUT_MS: 'valeur-delai-secret',
       LOG_LEVEL: 'valeur-niveau-secret',
       SEARXNG_URL: 'valeur-recherche-secret',
+      GITHUB_TOKEN: 'valeur jeton secret',
+      GITHUB_REPO: 'valeur-depot-secret',
     });
     expect(message).not.toMatch(/secret/);
     for (const name of CONFIG_VARIABLES.filter((n) => n !== 'HOST' && n !== 'DB_PATH')) {
@@ -206,6 +211,59 @@ describe('loadConfig', () => {
       expect(messageOf({ ...validEnv, SEARXNG_URL: input })).toBe(
         `Configuration invalide : SEARXNG_URL (${reason})`,
       );
+    });
+  });
+
+  describe('GITHUB_TOKEN and GITHUB_REPO', () => {
+    const github = { GITHUB_TOKEN: 'jeton-factice', GITHUB_REPO: 'proprietaire/depot' };
+
+    it('are null when unset: report_issue is not offered', () => {
+      expect(loadConfig(validEnv).github).toBeNull();
+    });
+
+    it('go together', () => {
+      expect(loadConfig({ ...validEnv, ...github }).github).toEqual({
+        token: 'jeton-factice',
+        repo: 'proprietaire/depot',
+      });
+      expect(Object.isFrozen(loadConfig({ ...validEnv, ...github }).github)).toBe(true);
+    });
+
+    it.each([
+      ['GITHUB_TOKEN', 'GITHUB_REPO'],
+      ['GITHUB_REPO', 'GITHUB_TOKEN'],
+    ])('refuse %s without %s', (given, missing) => {
+      const env = { ...validEnv, [given]: github[given as keyof typeof github] };
+      expect(messageOf(env)).toBe(
+        `Configuration invalide : ${missing} (manquante : va avec ${given})`,
+      );
+      expect(messageOf({ ...env, [missing]: '  ' })).toBe(
+        `Configuration invalide : ${missing} (manquante : va avec ${given})`,
+      );
+    });
+
+    it.each([
+      'proprietaire.depot',
+      'proprietaire/',
+      '/depot',
+      'a/b/c',
+      'proprietaire/..',
+      'proprietaire/.',
+      'pro prietaire/depot',
+    ])('refuse the repository %j', (repo) => {
+      expect(messageOf({ ...validEnv, ...github, GITHUB_REPO: repo })).toBe(
+        'Configuration invalide : GITHUB_REPO (doit être de la forme proprietaire/depot)',
+      );
+    });
+
+    it('accepts a repository with dots, dashes and underscores', () => {
+      const repo = 'Proprio-1/mon_depot.v2';
+      expect(loadConfig({ ...validEnv, ...github, GITHUB_REPO: repo }).github?.repo).toBe(repo);
+    });
+
+    it('refuses a token with a space, without showing it', () => {
+      const message = messageOf({ ...validEnv, ...github, GITHUB_TOKEN: 'jeton secret' });
+      expect(message).toBe("Configuration invalide : GITHUB_TOKEN (ne doit pas contenir d'espace)");
     });
   });
 

@@ -71,6 +71,33 @@ describe('createToolRegistry', () => {
     expect(createToolRegistry([silent]).all()).toEqual([silent]);
   });
 
+  describe('a write tool whose arguments the server fills in part', () => {
+    const stamped = {
+      ...dictionaryTool(vi.fn()),
+      kind: 'write' as const,
+      labels: [],
+      parameters: WORD.extend({ stamp: string() }),
+      proposal: () => ({ title: 'Mot', detail: 'Un mot' }),
+      serverArgs: { key: 'stamp', collect: () => 'serveur' },
+    };
+
+    it('is accepted when its key is one of its arguments', () => {
+      expect(createToolRegistry([stamped]).all()).toEqual([stamped]);
+    });
+
+    it('is refused when its key is not one of its arguments', () => {
+      const lost = { ...stamped, serverArgs: { ...stamped.serverArgs, key: 'other' } };
+      expect(() => createToolRegistry([lost])).toThrow('server arguments');
+      const unknownShape = { ...stamped, parameters: string() };
+      expect(() => createToolRegistry([unknownShape])).toThrow('server arguments');
+    });
+
+    it('is refused for a read tool: only a proposal fills them', () => {
+      const read = { ...stamped, kind: 'read' as const, labels: dictionaryTool(vi.fn()).labels };
+      expect(() => createToolRegistry([read])).toThrow('server arguments');
+    });
+  });
+
   it.each([' Dictionary', 'été', 'x'.repeat(65), 'a b'])(
     'refuses the malformed name %j',
     (name) => {
@@ -97,6 +124,19 @@ describe('toSdkTools', () => {
     const schema = asSchema(tools['dictionary']?.inputSchema);
     expect(await schema.jsonSchema).toEqual(await zodSchema(dictionary.parameters).jsonSchema);
     expect(schema.validate).toBeUndefined();
+  });
+
+  it('gives the model the schema without the arguments the server fills', async () => {
+    const stamped: ToolDefinition = {
+      ...dictionaryTool(vi.fn()),
+      kind: 'write',
+      labels: [],
+      parameters: WORD.extend({ stamp: string() }),
+      proposal: () => ({ title: 'Mot', detail: 'Un mot' }),
+      serverArgs: { key: 'stamp', collect: () => 'serveur' },
+    };
+    const schema = asSchema(toSdkTools([stamped], CONTEXT)['dictionary']?.inputSchema);
+    expect(await schema.jsonSchema).toEqual(await zodSchema(WORD).jsonSchema);
   });
 
   it('runs the definition through the parsed arguments', async () => {
