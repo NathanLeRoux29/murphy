@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Un morceau des parcours Maestro, lancé par android-emulator-runner une fois l'émulateur démarré
 # (.github/workflows/mobile-e2e.yml, job « parcours »).
-# Entrées : APK (chemin de l'APK), E2E_FLOWS (parcours séparés par des espaces), E2E_COUNT (leur
+# Entrées : APK (chemin de l'APK), E2E_FLOWS (parcours, un par ligne), E2E_COUNT (leur
 # nombre), E2E_TAGS (tags retenus, vide quand tout tourne) et E2E_COLD_START (1 : mesure du
 # démarrage à froid, à titre d'information, dans cold-start.txt).
 # En cas d'échec, une capture de l'écran et l'arbre de ses éléments (uiautomator) sont ajoutés aux
@@ -62,7 +62,7 @@ if [ "${E2E_COLD_START:-0}" = 1 ]; then
   close_system_dialogs
 fi
 
-read -r -a flows <<< "$E2E_FLOWS"
+mapfile -t flows <<< "$E2E_FLOWS"
 tag_args=()
 if [ -n "${E2E_TAGS:-}" ]; then tag_args=(--include-tags "$E2E_TAGS"); fi
 

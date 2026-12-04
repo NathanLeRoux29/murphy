@@ -4,9 +4,10 @@
 // associe des chemins à des tags, et chaque parcours porte ses tags dans son en-tête. Tout tourne dès
 // qu'un fichier commun change, ou qu'un fichier de l'appli n'est couvert par aucune entrée de la
 // table. Rien ne tourne si la PR ne touche ni l'appli, ni packages/shared, ni les dépendances, ni les
-// configs racine, ni ce workflow, ni le serveur de bout en bout. Sur dev et en lancement manuel,
-// tout tourne.
-// Les parcours retenus sont ensuite répartis par durée mesurée entre un à quatre émulateurs.
+// configs racine, ni ce workflow, ni le serveur de bout en bout (e2eServerFiles de la table). Sur
+// dev et en lancement manuel, tout tourne.
+// Les parcours retenus sont ensuite répartis par durée mesurée entre un à quatre émulateurs, avec au
+// moins deux parcours par émulateur.
 //
 // Lancé par le CI avec Node, sans dépendance :
 //   node apps/mobile/scripts/e2eSelection.ts --event pull_request --changed-files fichiers.txt
@@ -23,6 +24,7 @@ const TABLE_FILE = `${E2E_DIR}/selection.json`;
 const MAX_SHARDS = 4;
 /** Durée de parcours visée par émulateur : au-delà, un émulateur de plus fait gagner du temps. */
 const TARGET_SECONDS_PER_SHARD = 150;
+const MIN_FLOWS_PER_SHARD = 2;
 /** Durée prise pour un parcours sans mesure (nouveau parcours). */
 const DEFAULT_SECONDS = 60;
 
@@ -31,6 +33,13 @@ export interface SelectionTable {
   tags: Record<string, string>;
   /** Chemin (fichier, ou dossier terminé par « / ») vers ses tags ; la plus longue entrée l'emporte. */
   paths: Record<string, string[]>;
+  /**
+   * Le serveur de bout en bout et ses faux services, dont les parcours attendent les réponses. Le
+   * reste du serveur n'en fait pas partie : une PR seulement côté serveur ne joue rien, et l'e2e de
+   * dev la vérifie après sa fusion. Le CI (ci.yml) lit aussi cette liste : la changer fait jouer
+   * tous les tests unitaires, dont celui qui la compare aux imports.
+   */
+  e2eServerFiles: string[];
   /** Durée mesurée de chaque parcours en CI, en secondes, pour la répartition. */
   durations: Record<string, number>;
 }
@@ -48,23 +57,11 @@ export interface Selection {
   reason: string;
 }
 
-/**
- * Le serveur de bout en bout et ses faux services, dont les parcours attendent les réponses. Le
- * reste du serveur n'en fait pas partie : une PR seulement côté serveur ne joue rien, et l'e2e de
- * dev la vérifie après sa fusion.
- */
-export const E2E_SERVER_FILES = [
-  'apps/server/scripts/e2e-serve.ts',
-  'apps/server/test/e2eServer.ts',
-  'apps/server/test/fakeLlm.ts',
-  'apps/server/test/fakePageReader.ts',
-  'apps/server/test/fakeSearxng.ts',
-];
-
 /** Fichiers qui changent l'appli construite ou son environnement : hors d'eux, l'e2e ne sert pas. */
-function concernsApp(file: string): boolean {
+function concernsApp(file: string, table: SelectionTable): boolean {
   if (file.startsWith('apps/mobile/') || file.startsWith('packages/shared/')) return true;
-  if (file === '.github/workflows/mobile-e2e.yml' || E2E_SERVER_FILES.includes(file)) return true;
+  if (file === '.github/workflows/mobile-e2e.yml' || table.e2eServerFiles.includes(file))
+    return true;
   // Fichiers de la racine : dépendances (pnpm-lock.yaml, pnpm-workspace.yaml, package.json) et
   // configs. Seule la documentation en est exclue.
   return !file.includes('/') && !file.endsWith('.md');
@@ -103,7 +100,7 @@ export function selectFlows(input: {
   if (event !== 'pull_request') {
     return { flows: every, tags: [], reason: `${event} : tous les parcours tournent.` };
   }
-  const appFiles = changedFiles.filter(concernsApp);
+  const appFiles = changedFiles.filter((file) => concernsApp(file, table));
   if (appFiles.length === 0) {
     return { flows: [], tags: [], reason: "La PR ne touche pas l'appli : rien à jouer." };
   }
@@ -132,17 +129,19 @@ export function selectFlows(input: {
 
 /**
  * Répartit les parcours entre un à quatre émulateurs, sans morceau vide : le plus long parcours va
- * au morceau le moins chargé (LPT).
+ * au morceau le moins chargé (LPT). Chaque émulateur reçoit au moins deux parcours : démarrer un
+ * émulateur de plus coûte plus que le parcours qu'il prendrait.
  */
 export function planShards(
   flows: readonly string[],
   durations: Readonly<Record<string, number>>,
 ): string[][] {
+  if (flows.length === 0) return [];
   const seconds = (file: string) => durations[path.posix.basename(file)] ?? DEFAULT_SECONDS;
   const total = flows.reduce((sum, file) => sum + seconds(file), 0);
   const count = Math.min(
     MAX_SHARDS,
-    flows.length,
+    Math.max(1, Math.floor(flows.length / MIN_FLOWS_PER_SHARD)),
     Math.max(1, Math.ceil(total / TARGET_SECONDS_PER_SHARD)),
   );
   const shards = Array.from({ length: count }, () => ({ files: [] as string[], seconds: 0 }));
@@ -153,6 +152,21 @@ export function planShards(
     lightest.seconds += seconds(file);
   }
   return shards.map((shard) => shard.files);
+}
+
+/**
+ * Matrice des émulateurs du workflow : les parcours de chacun, un par ligne (un nom avec une espace
+ * reste un seul parcours).
+ */
+export function buildMatrix(shards: readonly (readonly string[])[]) {
+  return {
+    include: shards.map((files, i) => ({
+      index: i + 1,
+      total: shards.length,
+      flows: files.join('\n'),
+      count: files.length,
+    })),
+  };
 }
 
 /** Tags de l'en-tête d'un parcours (avant « --- »), écrits en liste. */
@@ -203,14 +217,7 @@ function main(args: readonly string[]): void {
     flows: readFlows(repoRoot),
   });
   const shards = planShards(selection.flows, table.durations);
-  const matrix = {
-    include: shards.map((files, i) => ({
-      index: i + 1,
-      total: shards.length,
-      flows: files.join(' '),
-      count: files.length,
-    })),
-  };
+  const matrix = buildMatrix(shards);
   const output = process.env['GITHUB_OUTPUT'];
   if (output) {
     appendFileSync(

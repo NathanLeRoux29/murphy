@@ -60,7 +60,9 @@ jobs:
       # en dépendent (`...[HEAD^1]` : le commit vérifié est la fusion de la PR dans sa base, son
       # premier parent est la base ; `!murphy` écarte la racine, dont le script relancerait tout).
       # Tout tourne sur dev et main, et dès qu'un fichier hors des paquets et de docs/ change :
-      # racine, pnpm-lock.yaml, pnpm-workspace.yaml, configs partagées, workflows.
+      # racine, pnpm-lock.yaml, pnpm-workspace.yaml, configs partagées, workflows. Le serveur de
+      # bout en bout (e2eServerFiles de apps/mobile/e2e/selection.json) fait aussi tout tourner :
+      # l'appli n'importe pas le serveur, mais ses tests vérifient cette liste et l'e2e s'en sert.
       - name: Paquets à tester
         id: scope
         env:
@@ -73,6 +75,8 @@ jobs:
           printf '%s\n' "$changed"
           if grep -qvE '^(apps/[^/]+/|packages/[^/]+/|docs/)' <<< "$changed"; then
             echo 'Un fichier commun change : tous les paquets.'
+          elif grep -qxFf <(jq -r '.e2eServerFiles[]' apps/mobile/e2e/selection.json) <<< "$changed"; then
+            echo 'Le serveur de bout en bout change : tous les paquets.'
           else
             echo 'filter=...[HEAD^1]' >> "$GITHUB_OUTPUT"
             echo 'Paquets touchés et ceux qui en dépendent :'

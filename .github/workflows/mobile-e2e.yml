@@ -242,7 +242,8 @@ jobs:
           name: apk
           path: ${{ env.APK }}
           if-no-files-found: error
-          retention-days: 1
+          # Trois jours : un émulateur en échec peut encore être relancé seul le lendemain.
+          retention-days: 3
 
   # Instantané de l'émulateur (AVD), comme le documente android-emulator-runner : l'appareil créé et
   # démarré une première fois est enregistré dans le cache, puis chaque job des parcours le reprend

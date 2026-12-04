@@ -98,6 +98,13 @@
       "memoire"
     ]
   },
+  "e2eServerFiles": [
+    "apps/server/scripts/e2e-serve.ts",
+    "apps/server/test/e2eServer.ts",
+    "apps/server/test/fakeLlm.ts",
+    "apps/server/test/fakePageReader.ts",
+    "apps/server/test/fakeSearxng.ts"
+  ],
   "durations": {
     "conversation.yaml": 95,
     "hors-ligne.yaml": 28,

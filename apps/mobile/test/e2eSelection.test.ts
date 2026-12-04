@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import {
   ALL_TAGS,
-  E2E_SERVER_FILES,
+  buildMatrix,
   type Flow,
   parseFlowTags,
   planShards,
@@ -30,6 +30,7 @@ const table1: SelectionTable = {
     'apps/mobile/src/app/personality.tsx': ['reglages'],
     'apps/mobile/src/components/Composer.tsx': ['discussion'],
   },
+  e2eServerFiles: ['apps/server/test/e2eServer.ts', 'apps/server/test/fakeSearxng.ts'],
   durations: {
     'reglages.yaml': 40,
     'memoire-a.yaml': 90,
@@ -148,15 +149,20 @@ describe('répartition des parcours', () => {
     expect(planShards(files.slice(3), durations)).toHaveLength(1);
   });
 
+  it("garde au moins deux parcours par émulateur : en ouvrir un de plus coûte plus qu'il ne rapporte", () => {
+    expect(planShards(files.slice(0, 2), durations)).toHaveLength(1);
+    expect(planShards(files.slice(0, 3), durations)).toHaveLength(1);
+  });
+
   it('répartit une grande sélection par durée, sans morceau vide', () => {
     const shards = planShards(files, durations);
 
-    expect(shards).toHaveLength(3);
+    expect(shards).toHaveLength(2);
     expect(shards.flat().sort()).toEqual(files);
     const totals = shards.map((shard) =>
       shard.reduce((sum, file) => sum + (durations[path.basename(file)] ?? 0), 0),
     );
-    expect(Math.max(...totals)).toBeLessThanOrEqual(155);
+    expect(Math.max(...totals)).toBeLessThanOrEqual(225);
   });
 
   it('ne dépasse jamais quatre émulateurs', () => {
@@ -174,6 +180,16 @@ describe('répartition des parcours', () => {
 
   it('ne rend aucun morceau pour une sélection vide', () => {
     expect(planShards([], durations)).toEqual([]);
+  });
+
+  // Une ligne par parcours : un nom de fichier avec une espace reste un seul parcours.
+  it('sépare les parcours de chaque émulateur par des retours à la ligne', () => {
+    expect(buildMatrix([['e2e/a b.yaml', 'e2e/c.yaml'], ['e2e/d.yaml']])).toEqual({
+      include: [
+        { index: 1, total: 2, flows: 'e2e/a b.yaml\ne2e/c.yaml', count: 2 },
+        { index: 2, total: 2, flows: 'e2e/d.yaml', count: 1 },
+      ],
+    });
   });
 });
 
@@ -209,10 +225,25 @@ describe('la table et les parcours du dépôt', () => {
     expect(Object.keys(table.tags).filter((tag) => !used.has(tag))).toEqual([]);
   });
 
-  it('les fichiers du serveur de bout en bout existent', () => {
-    for (const file of E2E_SERVER_FILES) {
-      expect([file, existsSync(path.join(repoRoot, file))]).toEqual([file, true]);
+  // La liste suit les imports locaux des deux points d'entrée, dans apps/server/test/ : un faux
+  // service ajouté, renommé ou retiré la fait échouer. Le reste du serveur (src/) n'en est pas.
+  it('la liste du serveur de bout en bout suit ses imports', () => {
+    const roots = ['apps/server/scripts/e2e-serve.ts', 'apps/server/test/e2eServer.ts'];
+    const reached = new Set<string>();
+    const queue = [...roots];
+    for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+      if (reached.has(file)) continue;
+      reached.add(file);
+      const source = readFileSync(path.join(repoRoot, file), 'utf8');
+      for (const [, spec = ''] of source.matchAll(
+        /^(?:import|export)\s[^;]*?from\s+'(\.[^']+)'/gms,
+      )) {
+        const target = path.posix.join(path.posix.dirname(file), spec).replace(/\.js$/, '.ts');
+        if (target.startsWith('apps/server/test/')) queue.push(target);
+      }
     }
+
+    expect([...reached].sort()).toEqual([...table.e2eServerFiles].sort());
   });
 
   it('chaque chemin de la table existe et ne cite que des tags connus', () => {
@@ -238,6 +269,19 @@ describe('la table et les parcours du dépôt', () => {
     .map((entry) => path.relative(repoRoot, path.join(entry.parentPath, entry.name)));
   const flowsOf = (file: string) =>
     selectFlows({ event: 'pull_request', changedFiles: [file], table, flows }).flows;
+
+  it("une PR sur l'écran Mémoire ne joue que ses parcours, sur un seul émulateur", () => {
+    const selection = selectFlows({
+      event: 'pull_request',
+      changedFiles: ['apps/mobile/src/app/memory.tsx'],
+      table,
+      flows,
+    });
+
+    expect(selection.tags).toEqual(['memoire']);
+    expect(selection.flows.length).toBeGreaterThan(0);
+    expect(planShards(selection.flows, table.durations)).toHaveLength(1);
+  });
 
   it('chaque fichier de src/ fait jouer au moins un parcours', () => {
     for (const file of sources) {
