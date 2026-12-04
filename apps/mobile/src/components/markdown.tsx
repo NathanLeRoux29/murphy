@@ -306,7 +306,8 @@ class ReplyRenderer extends Renderer {
 
   /**
    * A table whose columns share the width of the reply (the library gives each 43 % of the
-   * screen, cutting off the third: #206); a wider one scrolls sideways, its scroll bar shown.
+   * screen, cutting off the third: #206); a wider one scrolls sideways, its scroll bar shown
+   * at rest. A cell sits at the top of its line, next to a taller one.
    */
   override table(
     header: ReactNode[][],
@@ -315,8 +316,12 @@ class ReplyRenderer extends Renderer {
     rowStyle?: ViewStyle,
     cellStyle?: ViewStyle,
   ): ReactNode {
-    const width = columnWidth(header.length, Dimensions.get('window').width - 2 * REPLY_PADDING);
     const { borderColor, borderWidth } = tableStyle ?? {};
+    // The table draws its left side: the columns share what remains of the reply.
+    const width = columnWidth(
+      header.length,
+      Dimensions.get('window').width - 2 * REPLY_PADDING - (borderWidth ?? 0),
+    );
     const line = (cells: ReactNode[][], key: string) => (
       <View key={key} style={rowStyle}>
         {cells.map((cell, index) => (
@@ -340,7 +345,8 @@ class ReplyRenderer extends Renderer {
         key={this.getKey()}
         testID="reply-table"
         horizontal
-        showsHorizontalScrollIndicator
+        // Android shows the scroll bar at rest only with it: a sign that the table goes on.
+        persistentScrollbar
         style={tableScrollerStyle}
       >
         <View style={{ borderColor, borderTopWidth: borderWidth, borderLeftWidth: borderWidth }}>
