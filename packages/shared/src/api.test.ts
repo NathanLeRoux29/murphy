@@ -5,6 +5,7 @@ import {
   activityStateSchema,
   messageActivitySchema,
   MAX_TITLE_LENGTH,
+  MAX_TOOL_CALLS_PER_REPLY,
   apiErrorCodeSchema,
   apiErrorSchema,
   conversationListResponseSchema,
@@ -143,6 +144,18 @@ describe('message activity', () => {
   it('rejects a message whose activity is malformed', () => {
     expect(() => messageSchema.parse({ ...message, activity: [{ label: 'a' }] })).toThrow(ZodError);
     expect(() => messageSchema.parse({ ...message, activity: null })).toThrow(ZodError);
+  });
+
+  it('bounds the activity by the tool calls of a reply: 50 at most', () => {
+    const steps = (count: number) =>
+      Array.from({ length: count }, () => ({ label: 'a', state: 'done' }));
+    expect(MAX_TOOL_CALLS_PER_REPLY).toBe(50);
+    expect(messageActivitySchema.parse(steps(MAX_TOOL_CALLS_PER_REPLY))).toHaveLength(
+      MAX_TOOL_CALLS_PER_REPLY,
+    );
+    expect(() => messageActivitySchema.parse(steps(MAX_TOOL_CALLS_PER_REPLY + 1))).toThrow(
+      ZodError,
+    );
   });
 });
 

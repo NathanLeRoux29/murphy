@@ -112,24 +112,26 @@ function alreadyRead(number: number | undefined): string {
   return `Page already read in this reply: its text is in ${where}.`;
 }
 
+/** Whether the owner wrote the address in one of the conversation's messages (`sourceKey`). */
+function ownerWrote(url: string, { db, conversationId }: ToolContext): boolean {
+  const key = sourceKey(url);
+  return db.messages
+    .userContents(conversationId)
+    .some((content) => addressesIn(content).some((address) => sourceKey(address) === key));
+}
+
 /**
  * Whether the tool may open the address: a result of a web search of this reply, a source stored
  * by an earlier reply of the conversation, or an address the owner wrote in one of its messages.
  * Compared as `sourceKey` does: the anchor aside, the rest identical. Never what the model or a
  * page wrote: a page cannot send Murphy to an address of its choosing.
  */
-function isAllowed(
-  url: string,
-  { db, conversationId, sources }: ToolContext,
-  storedSourceUrls: StoredSourceUrls,
-): boolean {
+function isAllowed(url: string, context: ToolContext, storedSourceUrls: StoredSourceUrls): boolean {
+  const { db, conversationId, sources } = context;
   if (sources.isSearchResult(url)) return true;
   const key = sourceKey(url);
-  const matches = (candidate: string): boolean => sourceKey(candidate) === key;
-  if (storedSourceUrls(db, conversationId).some(matches)) return true;
-  return db.messages
-    .userContents(conversationId)
-    .some((content) => addressesIn(content).some(matches));
+  if (storedSourceUrls(db, conversationId).some((stored) => sourceKey(stored) === key)) return true;
+  return ownerWrote(url, context);
 }
 
 export function createReadPageTool(services: ReadPageServices): ToolDefinition {
@@ -171,8 +173,9 @@ export function createReadPageTool(services: ReadPageServices): ToolDefinition {
 async function readInFull(
   reader: PageReader,
   url: string,
-  { signal, sources }: ToolContext,
+  context: ToolContext,
 ): Promise<ToolResult> {
+  const { signal, sources } = context;
   const result = await readPageOrFailure(reader, url, signal);
   // An abort lands here too: the registry has already ended the call as interrupted. An address
   // the reader refuses (a local one, say) is a refusal; any other failure, a breakdown of the
@@ -184,14 +187,22 @@ async function readInFull(
   }
   const { page } = result;
   // After redirects to another site, the text is not what the source's site promises: a choice of
-  // the tool, as is a page the app cannot show, not a breakdown.
-  if (!sameSite(url, page.site)) {
+  // the tool, as is a page the app cannot show, not a breakdown. Unless the owner wrote the
+  // address: a short link of theirs (bit.ly, youtu.be) leads elsewhere by design. The reader has
+  // checked every hop all the same (scheme, public address, number of redirects).
+  const elsewhere = !sameSite(url, page.site);
+  if (elsewhere && !ownerWrote(url, context)) {
     sources.markPageDiscarded(url);
     return { ok: false, error: REDIRECTED };
   }
-  const site = readableSite(url);
+  // A page on another site is the source it is: its own address and site, for the model and the
+  // app alike, never the short link's. The place the read kept is the link's: it is given back
+  // for the page's own address, which may already be a source and keep its number.
+  const source = elsewhere ? page.url : url;
+  if (elsewhere) sources.endPageRead(url);
+  const site = readableSite(source);
   // A page without a title is named after its site in the owner's list of sources.
-  const number = sources.addPage({ url, title: page.title || site, site });
+  const number = sources.addPage({ url: source, title: page.title || site, site });
   // The read kept the page's place among the sources (`startPageRead`): only the shared schema
   // can refuse it, a title or an address the app cannot show. Reading it again would change
   // nothing.
@@ -200,13 +211,14 @@ async function readInFull(
     return { ok: false, error: NOT_SHOWABLE };
   }
   sources.markPageRead(url);
+  sources.markPageRead(source);
   return {
     ok: true,
     value: {
       notice: UNTRUSTED,
       number,
       site,
-      url,
+      url: source,
       untrustedContent: { title: page.title, pageText: page.text },
       ...(page.truncated ? { truncated: true } : {}),
     },

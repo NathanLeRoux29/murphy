@@ -384,6 +384,9 @@ importers:
       ipaddr.js:
         specifier: 'catalog:'
         version: 2.5.0
+      tldts:
+        specifier: ^7.6.4
+        version: 7.6.4
       undici:
         specifier: ^8.14.0
         version: 8.14.0
@@ -5907,8 +5910,15 @@ packages:
   tldts-core@6.1.86:
     resolution: {integrity: sha512-Je6p7pkk+KMzMv2XXKmAE3McmolOQFdxkKw0R8EYNr7sELW46JqnNeTX8ybPiQgvg1ymCoF8LXs5fzFaZvJPTA==}
 
+  tldts-core@7.6.4:
+    resolution: {integrity: sha512-QywQ9lgQyZMuc3NVlqmuxHOhlwirSdvgD/vDLvX8dZYcYgy1cdri5rY/TXDHcF4J3VBSdJLcJNIJI6zGJ7jE+w==}
+
   tldts@6.1.86:
     resolution: {integrity: sha512-WMi/OQ2axVTf/ykqCQgXiIct+mSQDFdH2fkwhPwgEwvJ1kSzZRiinb0zF2Xb8u4+OqPChmyI6MEu4EezNJz+FQ==}
+    hasBin: true
+
+  tldts@7.6.4:
+    resolution: {integrity: sha512-wp+ZdvQyov404xynNcjbXoJyeGM28W/aCwMmry/rJ+Y0SsObukJYkWwuxWGbNpIjeqMaEbNUtXPNtPPfI5cTFA==}
     hasBin: true
 
   tmpl@1.0.5:
@@ -12391,9 +12401,15 @@ snapshots:
 
   tldts-core@6.1.86: {}
 
+  tldts-core@7.6.4: {}
+
   tldts@6.1.86:
     dependencies:
       tldts-core: 6.1.86
+
+  tldts@7.6.4:
+    dependencies:
+      tldts-core: 7.6.4
 
   tmpl@1.0.5: {}
 

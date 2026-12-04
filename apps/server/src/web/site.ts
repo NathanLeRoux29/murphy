@@ -1,13 +1,10 @@
 import { isIP } from 'node:net';
 import { domainToUnicode } from 'node:url';
 
+import { getDomain } from 'tldts';
+
 /** A leading `www.`, dropped only when a name with a dot remains after it. */
 const WWW = /^www\.(?=[^.]+\.)/;
-
-/** Whether `name` is `parent` with labels in front, and `parent` a name with a dot. */
-function isSubdomain(name: string, parent: string): boolean {
-  return parent.includes('.') && name.endsWith(`.${parent}`);
-}
 
 /** Whether a host name, as the URL parser writes them (IPv6 in brackets), is an IP address. */
 function isIpHost(host: string): boolean {
@@ -15,24 +12,29 @@ function isIpHost(host: string): boolean {
 }
 
 /**
+ * The registrable domain of a host name: the public suffix (`fr`, `co.uk`, and the private ones of
+ * hosting services, `github.io`) and the one label before it. `null` for a name that is itself a
+ * public suffix, or has no label before one.
+ */
+function registrableDomain(host: string): string | null {
+  return getDomain(host, { allowPrivateDomains: true });
+}
+
+/**
  * Whether a page read at `host` (the reader's `Page.site`, as the URL parser writes host names)
- * belongs to the site of `url`, the address asked for: the same host, a leading `www.` aside, or a
- * subdomain of it, or the host it is a subdomain of (`exemple.fr` and `fr.exemple.fr`, `m.` or
- * `amp.`). Subdomains are compared on the hosts as they are: without its `www.`, a host may be a
- * public suffix (`www.github.io`), whose subdomains are other sites. Two sibling subdomains are two
- * sites too: on a hosting service, `alice.` and `bob.` are two authors. The site of `url` vouches
- * for where it redirects within its own domain, nothing more. IP addresses are compared exactly.
+ * belongs to the site of `url`, the address asked for: the same host, or another host of the same
+ * registrable domain, after the Public Suffix List (`www.exemple.fr`, `m.exemple.fr` and
+ * `fr.exemple.fr` are one site). Under a public suffix, private ones included, each name is a site
+ * of its own: `www.github.io` and `evil.github.io` are two authors, `bbc.co.uk` and `itv.co.uk`
+ * two companies. IP addresses are compared exactly.
  */
 export function sameSite(url: string, host: string): boolean {
   const asked = URL.parse(url)?.hostname ?? '';
   if (asked === '' || host === '') return false;
   if (asked === host) return true;
   if (isIpHost(asked) || isIpHost(host)) return false;
-  return (
-    asked.replace(WWW, '') === host.replace(WWW, '') ||
-    isSubdomain(host, asked) ||
-    isSubdomain(asked, host)
-  );
+  const domain = registrableDomain(asked);
+  return domain !== null && domain === registrableDomain(host);
 }
 
 /** The scripts a host name may be written in (Unicode `Script_Extensions`), by their code. */

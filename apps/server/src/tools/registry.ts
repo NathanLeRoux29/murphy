@@ -1,4 +1,9 @@
-import { toolNameSchema, type Action, type ActionProposal } from '@murphy/shared';
+import {
+  MAX_TOOL_CALLS_PER_REPLY,
+  toolNameSchema,
+  type Action,
+  type ActionProposal,
+} from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { output, ZodType } from 'zod';
 
@@ -154,19 +159,34 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
 }
 
 /**
+ * Counts the calls of one reply that would run (a known `read` tool, valid arguments), every tool
+ * counted, those without a bubble too: the cap also stops a loop of memory writes. `true` while the
+ * call is within `MAX_TOOL_CALLS_PER_REPLY`.
+ */
+export function toolCallCounter(): () => boolean {
+  let calls = 0;
+  return () => {
+    calls += 1;
+    return calls <= MAX_TOOL_CALLS_PER_REPLY;
+  };
+}
+
+/**
  * The SDK tools for one model call: the definitions, bound to this reply's context. The SDK only
  * gets the JSON schema, for the model: it does not validate, so the wrapper parses what the model
  * sent exactly once before `execute` (a schema that transforms is never parsed twice), and a
- * definition never runs on unvalidated input whatever the caller.
+ * definition never runs on unvalidated input whatever the caller. Over the reply, at most
+ * `MAX_TOOL_CALLS_PER_REPLY` calls run: the model gets a refusal for the others.
  */
 export function toSdkTools(definitions: readonly ToolDefinition[], context: ToolContext): ToolSet {
   const tools: ToolSet = {};
+  const admit = toolCallCounter();
   for (const definition of definitions) {
     if (definition.name in tools) throw new Error(`Duplicate tool name: ${definition.name}`);
     tools[definition.name] = tool({
       description: definition.description,
       inputSchema: jsonSchema(() => zodSchema(definition.parameters).jsonSchema),
-      execute: (input) => runDefinition(definition, input, context),
+      execute: (input) => runDefinition(definition, input, context, admit),
       toModelOutput: ({ output }) => ({ type: 'json', value: forModel(output) }),
     });
   }
@@ -185,12 +205,21 @@ const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' 
  * throws broke down: its bubble shows the failure.
  */
 const FAILED: ToolResult = Object.freeze({ ok: false, error: 'Tool failed', outage: true });
+/** A refusal of the tool, not a breakdown: the call never runs, and shows no bubble. */
+const OVER_LIMIT: ToolResult = Object.freeze({
+  ok: false,
+  error: `Tool call limit reached: ${String(MAX_TOOL_CALLS_PER_REPLY)} calls per reply. Answer with the results you have.`,
+});
 
-/** Validation, then the run: whatever throws in either becomes a failure without its message. */
+/**
+ * Validation, the cap of the reply, then the run: whatever throws in any becomes a failure without
+ * its message.
+ */
 async function runDefinition(
   definition: ToolDefinition,
   input: unknown,
   context: ToolContext,
+  admit: () => boolean,
 ): Promise<ToolResult> {
   try {
     const parsed = definition.parameters.safeParse(input);
@@ -203,6 +232,7 @@ async function runDefinition(
     }
     // A write tool never runs on the model's call: the owner decides on the action first.
     if (definition.kind === 'write') return proposeAction(definition, parsed.data, context);
+    if (!admit()) return OVER_LIMIT;
     return await runUntilAborted(definition, parsed.data, context);
   } catch {
     return FAILED;

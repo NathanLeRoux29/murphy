@@ -2,6 +2,7 @@ import { withoutHiddenCharacters } from '@murphy/shared';
 import { array, object, string, unknown } from 'zod';
 
 import { shortened } from '../text.js';
+import { readAtMost } from '../web/boundedBody.js';
 import { systemTimers, type Timers } from '../timers.js';
 
 /** How long a search may take, answer read included. SearXNG itself waits ~3 s per engine. */
@@ -127,22 +128,9 @@ async function readBody(response: Response): Promise<string> {
     await response.body?.cancel();
     throw new SearchError('unreadable');
   }
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (response.body !== null) {
-    const reader = response.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new SearchError('unreadable');
-      }
-      chunks.push(value);
-    }
-  }
-  return Buffer.concat(chunks).toString('utf8');
+  const bytes = await readAtMost(response.body?.getReader(), MAX_RESPONSE_BYTES);
+  if (bytes === null) throw new SearchError('unreadable');
+  return Buffer.from(bytes).toString('utf8');
 }
 
 function parseAnswer(body: string): SearchResult[] {

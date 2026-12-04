@@ -9,7 +9,7 @@ import {
 import { connect, type AddressInfo } from 'node:net';
 
 /** A tool call the fake model makes; `arguments` is the raw JSON text, as the model writes it. */
-interface ToolCallScenario {
+export interface ToolCallScenario {
   /** `call_<uuid>` when absent; given, it lets a test find the call in the next request. */
   id?: string;
   name: string;
