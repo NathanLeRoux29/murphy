@@ -1,0 +1,53 @@
+# GitHub injoignable : la première création de l'issue échoue, la carte le dit et ne garde que
+# « Réessayer » et « Annuler » (une issue dont la création n'est pas confirmée ne se modifie
+# plus) ; « Réessayer » la crée. « signale un bug en panne » fait proposer un bug dont le titre
+# contient « panne » au faux modèle (E2E_BUG_OUTAGE_TRIGGER, dans apps/server/test/e2eServer.ts) :
+# le faux GitHub refuse une fois sa création (FAKE_GITHUB_OUTAGE_WORD, dans
+# apps/server/test/fakeGithub.ts), puis l'accepte.
+appId: dev.murphy.app
+name: GitHub injoignable, puis « Réessayer »
+tags:
+  - signaler
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+# Le message ne finit pas par « Envoyer » : le clavier propose le dernier mot tapé, et
+# « tapOn: Envoyer » toucherait cette suggestion au lieu du bouton.
+- inputText: Signale un bug en panne, rien ne part
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 20000
+- assertVisible: 'Nouvelle issue sur le dépôt : bug, fix\(mobile\): panne du bouton Envoyer'
+
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible: 'GitHub n.a pas confirmé la création\. Ta proposition est gardée\.'
+    timeout: 20000
+- assertVisible:
+    id: action-card-confirm
+    text: Réessayer
+- assertVisible:
+    id: action-card-cancel
+    text: Annuler
+- assertNotVisible:
+    id: action-card-edit
+- takeScreenshot: signaler-echec
+
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Issue \d+ créée : fix\(mobile\): panne du bouton Envoyer.*'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: signaler-reessai
