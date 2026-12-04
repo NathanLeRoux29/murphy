@@ -4,8 +4,10 @@ import {
   type FlashListRef,
   type ListRenderItem,
 } from '@shopify/flash-list';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { isWebSource, type ConversationSource } from '@murphy/shared';
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
+  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -14,10 +16,13 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 
+import { useCitedConversationStore } from '../state/citedConversations';
 import { retryableReply, useChatMessage, useMessageStore } from '../state/messages';
 import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AssistantMessage } from './AssistantMessage';
 import { MessageBubble } from './MessageBubble';
+import { useFade } from './useFade';
+import { useReducedMotion } from './useReducedMotion';
 
 /**
  * Within this fraction of a screen of the bottom, new text keeps the view at the bottom; further
@@ -28,18 +33,78 @@ const AUTOSCROLL_THRESHOLD = 0.2;
 /** How long a source stays highlighted after its number is touched, in ms (mockup C). */
 const SOURCE_HIGHLIGHT_MS = 1600;
 
+/**
+ * The message cited by a reply of another conversation, opened from it: shown for this long, in
+ * ms, then faded out in `CITED_FADE_MS` (step 4 mockup, option B).
+ */
+const CITED_HIGHLIGHT_MS = 1600;
+const CITED_FADE_MS = 600;
+
 interface MessageRowProps {
   messageKey: string;
   onCopy: (content: string) => void;
+  /** Whether it is the message cited, opened from another conversation: shown out a moment. */
+  cited: boolean;
+  /** Called once the message cited is no longer shown out. */
+  onCitedShown: () => void;
 }
 
 function retry(): void {
   useMessageStore.getState().retry();
 }
 
+function openCitedConversation(source: ConversationSource): void {
+  void useCitedConversationStore.getState().open(source);
+}
+
+/**
+ * Behind the message cited, opened from another conversation: a background that fades in, stays
+ * `CITED_HIGHLIGHT_MS`, then fades out (at once when the system asks for fewer animations), and
+ * calls `onDone` once gone, or once unmounted before. Laid over the whole cell, it never changes
+ * its size.
+ */
+function CitedHighlight({ messageKey, onDone }: { messageKey: string; onDone: () => void }) {
+  const reduceMotion = useReducedMotion();
+  const [shown, setShown] = useState(true);
+  const opacity = useFade(shown, reduceMotion, CITED_FADE_MS);
+  useEffect(() => {
+    // Both at once: the end does not wait for a render after the fade starts.
+    const fade = setTimeout(() => {
+      setShown(false);
+    }, CITED_HIGHLIGHT_MS);
+    const end = setTimeout(onDone, CITED_HIGHLIGHT_MS + CITED_FADE_MS);
+    return () => {
+      clearTimeout(fade);
+      clearTimeout(end);
+      // Unmounted before its end (its cell recycled): the message counts as shown, and the cell
+      // that shows it again later does not show it out a second time.
+      onDone();
+    };
+  }, [onDone]);
+  return (
+    <Animated.View
+      testID={`message-highlight-${messageKey}`}
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.citedHighlight, { opacity }]}
+    />
+  );
+}
+
 /** One cell: it subscribes to its own message, so a delta renders only the streaming cell. */
-const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowProps) {
+const MessageRow = memo(function MessageRow({
+  messageKey,
+  onCopy,
+  cited,
+  onCitedShown,
+}: MessageRowProps) {
   const message = useChatMessage(messageKey);
+  const deletedConversations = useCitedConversationStore((state) => state.deleted);
+  // Opening another conversation would stop the reply under way: its cited conversations wait for
+  // its end. Only the cells that cite one render again when a reply starts or ends.
+  const citesConversation = message?.sources?.some((source) => !isWebSource(source)) ?? false;
+  const conversationsDisabled = useMessageStore((state) => citesConversation && state.replying);
   // Only the last reply can be generated again. During a reply, `retry` itself refuses.
   const retryable = useMessageStore((state) => retryableReply(state) === messageKey);
   const resend = useCallback(() => {
@@ -85,29 +150,40 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
     [setSourcesExpanded, setHighlight],
   );
   if (message === undefined) return null;
-  return message.role === 'user' ? (
-    <MessageBubble
-      content={message.content}
-      onCopy={onCopy}
-      onResend={message.status === 'unsent' ? resend : undefined}
-    />
-  ) : (
-    <AssistantMessage
-      content={message.content}
-      status={message.status}
-      sources={message.sources}
-      sourcesExpanded={sourcesExpanded}
-      onToggleSources={toggleSources}
-      highlightedSource={highlight?.number}
-      onShowSource={showSource}
-      onCopy={onCopy}
-      onRetry={retryable ? retry : undefined}
-      activity={message.activity}
-      stepsExpanded={stepsExpanded}
-      onToggleSteps={toggleSteps}
-      draw={draw}
-      messageKey={messageKey}
-    />
+  const content =
+    message.role === 'user' ? (
+      <MessageBubble
+        content={message.content}
+        onCopy={onCopy}
+        onResend={message.status === 'unsent' ? resend : undefined}
+      />
+    ) : (
+      <AssistantMessage
+        content={message.content}
+        status={message.status}
+        sources={message.sources}
+        onOpenConversation={openCitedConversation}
+        deletedConversations={deletedConversations}
+        conversationsDisabled={conversationsDisabled}
+        sourcesExpanded={sourcesExpanded}
+        onToggleSources={toggleSources}
+        highlightedSource={highlight?.number}
+        onShowSource={showSource}
+        onCopy={onCopy}
+        onRetry={retryable ? retry : undefined}
+        activity={message.activity}
+        stepsExpanded={stepsExpanded}
+        onToggleSteps={toggleSteps}
+        draw={draw}
+        messageKey={messageKey}
+      />
+    );
+  return (
+    <>
+      {/* First, so that it lies behind the message. */}
+      {cited && <CitedHighlight messageKey={messageKey} onDone={onCitedShown} />}
+      {content}
+    </>
   );
 });
 
@@ -127,22 +203,66 @@ function isAwayFromBottom({ contentOffset, contentSize, layoutMeasurement }: Nat
 }
 
 /**
+ * Once the messages are shown, scrolls to the message cited (to the middle of the list, at once
+ * when the system asks for fewer animations) and gives its key, to show it out; once only per
+ * message cited. A message no longer in the conversation is not looked for again: the
+ * conversation simply stays open. `null` while there is nothing to show out.
+ */
+function useCitedMessage(
+  list: RefObject<FlashListRef<string> | null>,
+  keys: readonly string[],
+  citedMessage: string | undefined,
+): [string | null, () => void] {
+  const reduceMotion = useReducedMotion();
+  const [shownOut, setShownOut] = useState<string | null>(null);
+  // Set while rendering, as React advises for a state that follows a prop: no render in between.
+  const [handled, setHandled] = useState<string | undefined>(undefined);
+  if (citedMessage !== undefined && citedMessage !== handled) {
+    setHandled(citedMessage);
+    if (keys.includes(citedMessage)) setShownOut(citedMessage);
+  }
+  const scrolledTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (shownOut === null || scrolledTo.current === shownOut) return;
+    scrolledTo.current = shownOut;
+    const index = keys.indexOf(shownOut);
+    void list.current?.scrollToIndex({ index, animated: !reduceMotion, viewPosition: 0.5 });
+  }, [list, keys, shownOut, reduceMotion]);
+  const done = useCallback(() => {
+    setShownOut(null);
+  }, []);
+  return [shownOut, done];
+}
+
+/**
  * The messages of the open conversation, the newest at the bottom. FlashList 2 keeps the view
  * at the bottom as messages and text arrive, unless the user scrolled up: a button then brings
- * the view back down.
+ * the view back down. `citedMessage`, given once the messages of the conversation are shown, is
+ * the message a reply of another conversation cited: the list scrolls to it and shows it out.
  */
 export const MessageList = memo(function MessageList({
   onCopy,
+  citedMessage,
 }: {
   onCopy: (content: string) => void;
+  citedMessage?: string | undefined;
 }) {
   // The list renders again only when a message is added or removed, not on each delta.
   const keys = useMessageStore((state) => state.keys);
   const list = useRef<FlashListRef<string>>(null);
   const [away, setAway] = useState(false);
+  const [shownOut, onCitedShown] = useCitedMessage(list, keys, citedMessage);
+  // Only the cell shown out, and the one it leaves, render again: the others keep their props.
   const renderItem: ListRenderItem<string> = useCallback(
-    ({ item }) => <MessageRow messageKey={item} onCopy={onCopy} />,
-    [onCopy],
+    ({ item }) => (
+      <MessageRow
+        messageKey={item}
+        onCopy={onCopy}
+        cited={item === shownOut}
+        onCitedShown={onCitedShown}
+      />
+    ),
+    [onCopy, shownOut, onCitedShown],
   );
   // Same value, no render: scrolling renders the list only when the button shows or hides.
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -158,6 +278,7 @@ export const MessageList = memo(function MessageList({
         ref={list}
         testID="message-list"
         data={keys}
+        extraData={shownOut}
         renderItem={renderItem}
         keyExtractor={keyOf}
         getItemType={itemType}
@@ -186,6 +307,16 @@ export const MessageList = memo(function MessageList({
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingVertical: spacing[2] },
+  /** Over the whole cell, behind the message, with a small margin on the sides. */
+  citedHighlight: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: spacing[2],
+    right: spacing[2],
+    borderRadius: radii.control,
+    backgroundColor: colors.accentDim,
+  },
   toBottom: {
     position: 'absolute',
     bottom: spacing[2],
