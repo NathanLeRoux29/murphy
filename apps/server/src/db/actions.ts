@@ -96,7 +96,7 @@ const CONFLICTS: Record<ActionState, string> = {
   pending: 'Cette action attend encore ta décision.',
   running: 'Cette action est déjà en cours.',
   done: 'Cette action est déjà faite.',
-  failed: "Cette action n'a pas abouti.",
+  failed: "Le résultat de cette action n'est pas confirmé.",
   cancelled: 'Cette action est annulée.',
 };
 

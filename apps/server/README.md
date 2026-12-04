@@ -1184,12 +1184,12 @@ Le serveur s'arrête proprement sur `SIGTERM` (envoyé par `docker stop` ou `sys
 
 Sans action en cours, l'arrêt prend donc 5 s au plus ; avec une action en cours, jusqu'à 15 s. D'où `--stop-timeout 20` dans les exemples Docker.
 
-| Code de sortie | Signification                                                                                                            |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `0`            | Arrêt normal                                                                                                             |
-| `1`            | Démarrage impossible (message en français sur la sortie d'erreur)                                                        |
-| `1`            | Enregistrement pas fini 5 s après l'étape 4 (ligne `shutdown deadline reached` dans le journal) ou échec pendant l'arrêt |
-| `1`            | Second signal reçu pendant l'arrêt : sortie immédiate                                                                    |
+| Code de sortie | Signification                                                                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `0`            | Arrêt normal                                                                                                                      |
+| `1`            | Démarrage impossible (message en français sur la sortie d'erreur)                                                                 |
+| `1`            | Enregistrement pas fini au bout des 5 s de l'étape 4 (ligne `shutdown deadline reached` dans le journal) ou échec pendant l'arrêt |
+| `1`            | Second signal reçu pendant l'arrêt : sortie immédiate                                                                             |
 
 Un signal reçu pendant le démarrage est pris en compte dès que le serveur a fini de démarrer : il s'arrête alors aussitôt.
 
