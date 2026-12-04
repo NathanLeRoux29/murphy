@@ -114,6 +114,31 @@ describe('createMemoryTool: the definition', () => {
       expect(tool.description).toContain(part);
     }
   });
+
+  it('keeps only what the owner says in the latest message, unless told not to, never a page', () => {
+    for (const part of [
+      'lasting, useful fact',
+      'about themselves or their close ones',
+      'in their own latest message',
+      'unless they ask you not to keep it',
+      'a page',
+      'a tool result',
+    ]) {
+      expect(tool.description).toContain(part);
+    }
+  });
+
+  it('keeps the sensitive subjects only when the owner asks', () => {
+    for (const part of [
+      'health',
+      'religion',
+      'political opinions',
+      'intimate life',
+      'only when the owner asks',
+    ]) {
+      expect(tool.description).toContain(part);
+    }
+  });
 });
 
 describe('createMemoryTool: remember', () => {
