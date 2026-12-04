@@ -417,22 +417,68 @@ describe('createReadPageTool: the page', () => {
 
   it('follows to another site an address the owner wrote: a short link', async () => {
     const short = 'https://lien.court.test/AbC12';
+    const video = 'https://video.exemple.test/v/42';
     const { tool, ctx } = setup({
       ownerSays: [`Regarde ${short} stp`],
       answer: (url) => ({
         ok: true,
-        page: { ...fakePage(url), title: 'Vidéo fictive', site: 'video.exemple.test' },
+        page: { ...fakePage(url), title: 'Vidéo fictive', site: 'video.exemple.test', url: video },
       }),
     });
+    // The source is the page read, on the site it is on: for the model and in the app alike.
     expect(await valueOf(run(tool, { url: short }, ctx))).toMatchObject({
       number: 1,
-      url: short,
+      site: 'video.exemple.test',
+      url: video,
       untrustedContent: { title: 'Vidéo fictive', pageText: expect.any(String) as unknown },
     });
-    expect(ctx.sources.hasReadPage(short)).toBe(true);
     expect(ctx.sources.list()).toEqual([
-      { number: 1, url: short, title: 'Vidéo fictive', site: 'lien.court.test' },
+      { number: 1, url: video, title: 'Vidéo fictive', site: 'video.exemple.test' },
     ]);
+    // Neither the short link nor the page is read again.
+    expect(ctx.sources.hasReadPage(short)).toBe(true);
+    expect(ctx.sources.hasReadPage(video)).toBe(true);
+    expect(ctx.sources.isReadingPage(short)).toBe(false);
+  });
+
+  it('numbers the page a short link leads to even when the reply has one place left', async () => {
+    const short = 'https://lien.court.test/AbC12';
+    const video = 'https://video.exemple.test/v/42';
+    const { tool, ctx } = setup({
+      ownerSays: [short],
+      answer: (url) => ({
+        ok: true,
+        page: { ...fakePage(url), site: 'video.exemple.test', url: video },
+      }),
+    });
+    for (let index = 1; index < MAX_SOURCES; index += 1) {
+      ctx.sources.addPage({
+        url: `https://deja.exemple.test/${String(index)}`,
+        title: 't',
+        site: 's',
+      });
+    }
+    expect(await valueOf(run(tool, { url: short }, ctx))).toMatchObject({
+      number: MAX_SOURCES,
+      url: video,
+    });
+  });
+
+  it('gives the number the page already has when a short link leads to a source', async () => {
+    const short = 'https://lien.court.test/AbC12';
+    const { tool, ctx } = setup({
+      ownerSays: [short],
+      answer: (url) => ({
+        ok: true,
+        page: { ...fakePage(url), site: 'recettes.exemple.test', url: RESULT.url },
+      }),
+    });
+    ctx.sources.addSearchResult(RESULT);
+    expect(await valueOf(run(tool, { url: short }, ctx))).toMatchObject({
+      number: 1,
+      url: RESULT.url,
+    });
+    expect(ctx.sources.list()).toHaveLength(1);
   });
 
   it('follows the owner address the same way when a search gave it too', async () => {
@@ -542,6 +588,8 @@ describe('createReadPageTool: the page', () => {
     });
 
     expect(await valueOf(run(tool, { url: 'http://lien.court.test/video' }, ctx))).toMatchObject({
+      url: 'http://video.ailleurs.test/',
+      site: 'video.ailleurs.test',
       untrustedContent: { pageText: PAGE_TEXT },
     });
     expect(await run(tool, { url: 'http://lien.court.test/nas' }, ctx)).toStrictEqual({

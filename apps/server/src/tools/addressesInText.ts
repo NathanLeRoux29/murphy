@@ -15,6 +15,7 @@ const TRAILING = new Set(['.', ',', ';', ':', '!', '?', '\u2026', "'", '\u2019']
  * quote, the punctuation between them, then an opening quote right before a scheme. An apostrophe
  * inside an address is never followed by a quote and a scheme.
  */
+// Case-insensitive, as `ADDRESS`: the scheme may be written in capitals (`HTTPS://`).
 const GLUED = /['\u2019][.,;:!?\u2026]*['\u2018](?=https?:\/\/)/iu;
 
 const OPENER_OF: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' };
@@ -44,8 +45,8 @@ function withoutTrailingPunctuation(candidate: string): string {
 
 /**
  * The http and https addresses written in a text, in order, as written: without the punctuation
- * that follows them, and two quoted addresses glued by a comma told apart. An address without its scheme (`exemple.fr/page`) is not one, nor one with
- * credentials.
+ * that follows them, and two quoted addresses glued by a comma told apart. An address without its
+ * scheme (`exemple.fr/page`) is not one, nor one with credentials.
  */
 export function addressesIn(text: string): string[] {
   return [...text.matchAll(ADDRESS)]

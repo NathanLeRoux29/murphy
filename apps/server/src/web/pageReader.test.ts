@@ -147,6 +147,7 @@ describe('readPage', () => {
       page: {
         title: 'Le titre',
         site: 'page.test',
+        url: 'http://page.test/article?id=1',
         text: expect.stringContaining('Fin de l’article.') as unknown,
         truncated: false,
       },
@@ -225,6 +226,7 @@ describe('readPage', () => {
     const page: Page = {
       title: '',
       site: 'page.test',
+      url: 'http://page.test/notes.txt',
       text: 'Première ligne\n\nSeconde ligne',
       truncated: false,
     };
@@ -385,10 +387,12 @@ describe('readPage: redirects', () => {
   it(`follows up to ${String(MAX_REDIRECTS)} redirects, each to a checked address`, async () => {
     route('http://page.test/one', redirect('/two', 301));
     route('http://page.test/two', redirect('http://other.test/three', 303));
-    route('http://other.test/three', redirect('four', 307));
+    route('http://other.test/three', redirect('four#haut', 307));
     route('http://other.test/four', serve(ARTICLE));
     const result = await reader.readPage('http://page.test/one', SIGNAL);
     expect(result.ok && result.page.site).toBe('other.test');
+    // The address the text came from, without the anchor of the last location.
+    expect(result.ok && result.page.url).toBe('http://other.test/four');
     expect(
       server.requests.map(({ host, path, method }) => `${String(method)} ${String(host)}${path}`),
     ).toEqual([

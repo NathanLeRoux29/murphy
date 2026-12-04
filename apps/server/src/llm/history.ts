@@ -1,4 +1,4 @@
-import { isWebSource, type Message, type ReplySource } from '@murphy/shared';
+import { isVisibleText, isWebSource, type Message, type ReplySource } from '@murphy/shared';
 import { shortened } from '../text.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import type { ChatMessage } from './client.js';
@@ -19,12 +19,22 @@ const SOURCES_NOTE =
 /**
  * The start of a server note, in a reply folded as the model may read it (`folded`): in a reply,
  * only the server's own may stand, so one the model wrote (or a page made it write) is
- * neutralized.
+ * neutralized. The two words with any separator between them, or none, after an opening bracket
+ * of any kind (`\p{Ps}`) or on their own. Separators are bounded: a long run of them reads as no
+ * note, and the search stays linear.
  */
-const SERVER_NOTE = /\[\s*server\s+note/g;
+const SERVER_NOTE = /(\p{Ps}[^\p{L}\p{N}]{0,8})?(?<![\p{L}\p{N}])server[^\p{L}\p{N}]{0,8}note/gu;
+/** What a note opened by a bracket becomes, and one standing on its own. */
 const NEUTRALIZED_NOTE = '[Note written by Murphy';
+const NEUTRALIZED_WORDS = 'Note written by Murphy';
+/** A letter or a digit: a note on its own must end its word (not "server notebook"). */
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
-/** A format character: zero width, soft hyphen, bidi control… invisible in the text. */
+/**
+ * A character the model reads but nobody sees: a format character (zero width, soft hyphen, bidi
+ * control…), or any other hidden character of the shared rule (`isVisibleText`: blank Braille,
+ * Hangul fillers, default ignorables, line breaks).
+ */
 const FORMAT = /^\p{Cf}$/u;
 /** A combining mark: an accent, or an invisible joiner, read as part of the letter before it. */
 const MARK = /^\p{M}$/u;
@@ -39,12 +49,13 @@ function plainLetter(character: string): string {
  * One character of the reply as the model may read it, close to the « skeleton » of UTS #39: a
  * look-alike of a letter of "server note" becomes that letter; any other character its
  * compatibility decomposition (full-width or styled letters), accents and other combining marks
- * left out, each part a look-alike folded too, in lower case. Format characters are left out.
+ * left out, each part a look-alike folded too, in lower case. Hidden characters are left out.
  */
 function foldedCharacter(character: string): string {
-  if (FORMAT.test(character)) return '';
+  // A look-alike first: a recent one may be unassigned still for the engine, hence hidden.
   const lookAlike = LOOK_ALIKES.get(character);
   if (lookAlike !== undefined) return lookAlike;
+  if (FORMAT.test(character) || !isVisibleText(character)) return '';
   let plain = '';
   for (const part of character.normalize('NFKD')) {
     if (!MARK.test(part)) plain += plainLetter(part);
@@ -52,7 +63,7 @@ function foldedCharacter(character: string): string {
   return plain;
 }
 
-/** The reply as the model may read it (`foldedCharacter`), each unit pointing back to its character. */
+/** The reply as the model may read it (`foldedCharacter`), each unit pointing to its character. */
 function folded(content: string): { text: string; from: number[] } {
   let text = '';
   const from: number[] = [];
@@ -77,9 +88,12 @@ export function withoutServerNotes(content: string): string {
   let result = '';
   let cursor = 0;
   for (const match of text.matchAll(SERVER_NOTE)) {
+    const opened = match[1] !== undefined;
+    const end = match.index + match[0].length;
+    if (!opened && WORD_CHARACTER.test(text.charAt(end))) continue;
     const start = from[match.index] ?? cursor;
-    result += content.slice(cursor, start) + NEUTRALIZED_NOTE;
-    cursor = from[match.index + match[0].length] ?? content.length;
+    result += content.slice(cursor, start) + (opened ? NEUTRALIZED_NOTE : NEUTRALIZED_WORDS);
+    cursor = from[end] ?? content.length;
   }
   return result + content.slice(cursor);
 }

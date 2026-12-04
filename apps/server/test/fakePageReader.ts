@@ -5,6 +5,7 @@ export function fakePage(url: string): Page {
   return {
     title: 'Page fictive',
     site: new URL(url).hostname,
+    url,
     text: `Texte fictif de la page ${url}.`,
     truncated: false,
   };

@@ -93,6 +93,13 @@ describe('addressesIn', () => {
     ).toEqual(["https://wiki.exemple.test/Côte_d'Ivoire", 'https://x.exemple.test/b']);
   });
 
+  it('tells apart two quoted addresses glued by a comma, their scheme in capitals', () => {
+    expect(addressesIn("'HTTPS://x.exemple.test/a','Http://x.exemple.test/b'")).toEqual([
+      'HTTPS://x.exemple.test/a',
+      'Http://x.exemple.test/b',
+    ]);
+  });
+
   it('keeps an address written inside another one whole', () => {
     expect(addressesIn('https://x.exemple.test/?suite=https://y.exemple.test/b')).toEqual([
       'https://x.exemple.test/?suite=https://y.exemple.test/b',

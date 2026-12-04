@@ -16,7 +16,7 @@ describe('sameSite', () => {
     expect(sameSite('https://amp.exemple.test/page', 'exemple.test')).toBe(true);
   });
 
-  it('accepts any host of the same registrable domain: www. to m. or fr., one sibling to another', () => {
+  it('accepts any host of the same registrable domain: www. to m. or fr., two siblings', () => {
     expect(sameSite('https://www.exemple.test/page', 'm.exemple.test')).toBe(true);
     expect(sameSite('https://www.exemple.fr/page', 'fr.exemple.fr')).toBe(true);
     expect(sameSite('https://m.exemple.test/page', 'www.exemple.test')).toBe(true);

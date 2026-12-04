@@ -52,12 +52,14 @@ export type PageFailure =
   | 'unreadable';
 
 /**
- * A page as the model gets it: text only. `site` is the host the text came from; `truncated`
- * says the text was cut at MAX_TEXT_LENGTH.
+ * A page as the model gets it: text only. `site` is the host the text came from, `url` its
+ * address after the redirects, without an anchor; `truncated` says the text was cut at
+ * MAX_TEXT_LENGTH.
  */
 export interface Page {
   title: string;
   site: string;
+  url: string;
   text: string;
   truncated: boolean;
 }
@@ -159,14 +161,17 @@ async function readResponse(url: URL, response: Response, reading: Reading): Pro
   }
   const body = decodeBody(await readBody(response), contentType);
   const site = url.hostname;
+  // On a copy: the anchor of a location never reaches the site, nor the source.
+  const read = new URL(url);
+  read.hash = '';
   if (type === 'text/plain') {
     const { text, truncated } = cleanText(body);
     if (text === '') throw new PageFailureError('unreadable');
-    return { title: '', site, text, truncated };
+    return { title: '', site, url: read.href, text, truncated };
   }
   const article = await reading.extractor.extractArticle(body, reading.signal);
   if (article === null) throw new PageFailureError('unreadable');
-  return { ...article, site };
+  return { ...article, site, url: read.href };
 }
 
 /** The decompressed body, never more than `MAX_PAGE_BYTES`: the rest is not even read. */

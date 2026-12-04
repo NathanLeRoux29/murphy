@@ -190,13 +190,19 @@ async function readInFull(
   // the tool, as is a page the app cannot show, not a breakdown. Unless the owner wrote the
   // address: a short link of theirs (bit.ly, youtu.be) leads elsewhere by design. The reader has
   // checked every hop all the same (scheme, public address, number of redirects).
-  if (!sameSite(url, page.site) && !ownerWrote(url, context)) {
+  const elsewhere = !sameSite(url, page.site);
+  if (elsewhere && !ownerWrote(url, context)) {
     sources.markPageDiscarded(url);
     return { ok: false, error: REDIRECTED };
   }
-  const site = readableSite(url);
+  // A page on another site is the source it is: its own address and site, for the model and the
+  // app alike, never the short link's. The place the read kept is the link's: it is given back
+  // for the page's own address, which may already be a source and keep its number.
+  const source = elsewhere ? page.url : url;
+  if (elsewhere) sources.endPageRead(url);
+  const site = readableSite(source);
   // A page without a title is named after its site in the owner's list of sources.
-  const number = sources.addPage({ url, title: page.title || site, site });
+  const number = sources.addPage({ url: source, title: page.title || site, site });
   // The read kept the page's place among the sources (`startPageRead`): only the shared schema
   // can refuse it, a title or an address the app cannot show. Reading it again would change
   // nothing.
@@ -205,13 +211,14 @@ async function readInFull(
     return { ok: false, error: NOT_SHOWABLE };
   }
   sources.markPageRead(url);
+  sources.markPageRead(source);
   return {
     ok: true,
     value: {
       notice: UNTRUSTED,
       number,
       site,
-      url,
+      url: source,
       untrustedContent: { title: page.title, pageText: page.text },
       ...(page.truncated ? { truncated: true } : {}),
     },
