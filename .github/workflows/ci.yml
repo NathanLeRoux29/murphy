@@ -84,12 +84,14 @@ jobs:
           fi
       # Un paquet à la fois : Vitest et Jest prennent déjà chacun tous les processeurs. Lancés
       # ensemble, ils se les disputaient, et des tests du serveur passaient de 0,1 s à plus de 10 s.
+      # `--no-bail` : un paquet en échec n'empêche pas les suivants de tourner et de donner leurs
+      # résultats ; l'étape échoue quand même à la fin.
       - name: Tests et couverture
         env:
           FILTER: ${{ steps.scope.outputs.filter }}
         run: |
           echo "Processeurs : $(nproc)"
-          if [ -z "$FILTER" ]; then pnpm -r --workspace-concurrency=1 test:coverage; else pnpm --filter "$FILTER" --filter '!murphy' --workspace-concurrency=1 run --if-present test:coverage; fi
+          if [ -z "$FILTER" ]; then pnpm -r --workspace-concurrency=1 --no-bail test:coverage; else pnpm --filter "$FILTER" --filter '!murphy' --workspace-concurrency=1 --no-bail run --if-present test:coverage; fi
       - name: Performance du serveur
         env:
           FILTER: ${{ steps.scope.outputs.filter }}
