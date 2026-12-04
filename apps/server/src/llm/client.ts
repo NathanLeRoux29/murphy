@@ -14,6 +14,7 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
 import {
+  toolCallCounter,
   toSdkTools,
   type ToolDefinition,
   type ToolLabels,
@@ -257,20 +258,21 @@ interface ToolRun {
  *
  * Only a call that runs gets them: never one the model got wrong (an unknown tool, arguments the
  * schema rejects), nor a write tool, which never runs before the owner's confirmation
- * (`toSdkTools` refuses it to the model), nor a call of a tool without bubble (`bubble: false`).
+ * (`toSdkTools` refuses it to the model), nor a call beyond `MAX_TOOL_CALLS_PER_REPLY`, refused
+ * too, nor a call of a tool without bubble (`bubble: false`). The calls are counted here as
+ * `toSdkTools` counts them, in the same order: those without bubble too.
  */
 function toolBubbles(definitions: readonly ToolDefinition[], random: () => number) {
   const byName = new Map(definitions.map((definition) => [definition.name, definition]));
   // The model's call id → the run.
   const runs = new Map<string, ToolRun>();
+  const admit = toolCallCounter();
   return {
     start(part: StreamPart<'tool-call'>): LlmChunk | undefined {
       const definition = byName.get(part.toolName);
-      if (part.invalid === true || definition?.kind !== 'read' || definition.bubble === false) {
-        return undefined;
-      }
+      if (part.invalid === true || definition?.kind !== 'read') return undefined;
       const parsed = validate(definition, part.input);
-      if (parsed === undefined) return undefined;
+      if (parsed === undefined || !admit() || definition.bubble === false) return undefined;
       // Built on the validated arguments only, as `execute` gets them.
       const labels = pickLabels(definition, parsed.args, random);
       const run: ToolRun = { toolCallId: randomUUID(), tool: definition.name, labels };
