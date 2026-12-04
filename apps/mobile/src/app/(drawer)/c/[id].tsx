@@ -1,13 +1,15 @@
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BackButton } from '../../../components/BackButton';
 import { Composer } from '../../../components/Composer';
 import { MenuButton } from '../../../components/MenuButton';
 import { MessageList } from '../../../components/MessageList';
+import { uuidParam } from '../../../navigation/params';
 import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
@@ -36,12 +38,52 @@ function retry(): void {
 }
 
 /**
+ * The parameters of the screen: the conversation, and, for a conversation opened from a source of
+ * a reply, the message cited (`message`) and the conversation to go back to (`from`). These two
+ * come from an address: repeated, they are lists, and they are read with `uuidParam`.
+ */
+interface ChatParams extends Record<string, string | string[]> {
+  id: string;
+  message?: string | string[];
+  from?: string | string[];
+}
+
+/**
+ * Opened from a source of another conversation (`from`), Android's back button goes back there,
+ * like the header's back button, while the screen is on show. An open menu still closes first:
+ * it listens to the button from the moment it opens, after this screen.
+ */
+function useBackToCitingConversation(from: string | undefined, goBack: () => void): void {
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (from === undefined || !focused) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      goBack();
+      return true;
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [from, focused, goBack]);
+}
+
+/**
  * A conversation with Murphy: the header (☰, which opens the side menu, and the title), the
  * messages and the input bar. The list, the input bar and each cell subscribe to their own part of
- * the message store.
+ * the message store. Opened from a source of another conversation, the header shows a back button
+ * in place of ☰, and the list scrolls to the message cited and shows it out a moment.
  */
 export default function ChatScreen() {
-  const { id } = useLocalSearchParams<'/c/[id]'>();
+  const params = useLocalSearchParams<ChatParams>();
+  const { id } = params;
+  const citedMessage = uuidParam(params.message);
+  const from = uuidParam(params.from);
+  const goBack = useCallback(() => {
+    if (from !== undefined) router.navigate({ pathname: '/c/[id]', params: { id: from } });
+  }, [from]);
+  useBackToCitingConversation(from, goBack);
+  // The message cited is looked for once the messages of this conversation are shown.
+  const shown = useMessageStore((state) => state.conversationId === id && state.loaded);
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
   const title = useConversationStore((state) =>
@@ -86,7 +128,11 @@ export default function ChatScreen() {
     <KeyboardAvoidingView testID="chat-screen" behavior="padding" style={styles.screen}>
       {replying && <KeepAwakeWhileReplying />}
       <View testID="chat-header" style={[styles.header, { paddingTop: insets.top }]}>
-        <MenuButton />
+        {from === undefined ? (
+          <MenuButton />
+        ) : (
+          <BackButton label="Retour à la discussion" onPress={goBack} />
+        )}
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
           {title}
         </Text>
@@ -94,7 +140,7 @@ export default function ChatScreen() {
 
       <View style={styles.list}>
         {/* One list per conversation: its scroll state does not carry over to the next one. */}
-        <MessageList key={id} onCopy={copy} />
+        <MessageList key={id} onCopy={copy} citedMessage={shown ? citedMessage : undefined} />
       </View>
 
       {copied && (

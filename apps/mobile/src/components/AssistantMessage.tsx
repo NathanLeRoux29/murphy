@@ -1,4 +1,4 @@
-import { isWebSource, type ReplySource, type Source } from '@murphy/shared';
+import type { ConversationSource, ReplySource } from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Pressable,
@@ -26,10 +26,16 @@ export interface AssistantMessageProps {
   content: string;
   status: ChatMessageStatus;
   /**
-   * The sources the text cites, numbered 1, 2, 3…: the pill under the reply shows the web pages
-   * among them. An earlier conversation is not shown yet: its number stays text.
+   * The sources the text cites, numbered 1, 2, 3…: web pages and messages of earlier
+   * conversations, all shown by the pill under the reply.
    */
   sources?: readonly ReplySource[] | undefined;
+  /** Called when a cited conversation is touched in the list of the sources. */
+  onOpenConversation?: ((source: ConversationSource) => void) | undefined;
+  /** The cited conversations the server no longer has: their row says « Discussion supprimée ». */
+  deletedConversations?: ReadonlySet<string> | undefined;
+  /** Whether the cited conversations cannot open now: a reply is coming in the conversation. */
+  conversationsDisabled?: boolean | undefined;
   /**
    * Whether the list of the sources shows. Held by the list's cell (`useRecyclingState`), so that
    * a recycled cell does not keep the list of another message open.
@@ -167,7 +173,7 @@ function ignore(): void {
 }
 
 /** The accessibility action that shows source n: the name it goes by, and what it says. */
-function sourceAction({ number }: Source): AccessibilityActionInfo {
+function sourceAction({ number }: ReplySource): AccessibilityActionInfo {
   return { name: `source-${String(number)}`, label: `Afficher la source ${String(number)}` };
 }
 
@@ -189,7 +195,10 @@ function actionSource(actionName: string): number | undefined {
 export const AssistantMessage = memo(function AssistantMessage({
   content,
   status,
-  sources: citedSources = NO_SOURCES,
+  sources = NO_SOURCES,
+  onOpenConversation,
+  deletedConversations,
+  conversationsDisabled,
   sourcesExpanded = false,
   onToggleSources = ignore,
   highlightedSource,
@@ -205,11 +214,6 @@ export const AssistantMessage = memo(function AssistantMessage({
   memoryActions,
 }: AssistantMessageProps) {
   const live = isLive(status);
-  // The same list while the cited sources do not change: the pill does not render again.
-  const sources: readonly Source[] = useMemo(
-    () => citedSources.filter(isWebSource),
-    [citedSources],
-  );
   // The step of the status line, and the step the mascot works for: the date and the time are
   // too quick for the line, not for the mascot.
   const current = live ? currentStep(activity) : undefined;
@@ -315,6 +319,9 @@ export const AssistantMessage = memo(function AssistantMessage({
         highlighted={highlightedSource}
         onToggle={onToggleSources}
         beside={stepsButton}
+        onOpenConversation={onOpenConversation}
+        deletedConversations={deletedConversations}
+        conversationsDisabled={conversationsDisabled}
       />
       {showSteps && stepsExpanded && <StepList steps={activity} />}
       {memoryActions !== undefined && (

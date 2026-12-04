@@ -1,4 +1,4 @@
-import { findCitations, looksLikeCitation, type Source } from '@murphy/shared';
+import { findCitations, isWebSource, looksLikeCitation, type ReplySource } from '@murphy/shared';
 import { isValidElement, type ReactNode } from 'react';
 import { Pressable, Text, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer, type MarkedStyles } from 'react-native-marked';
@@ -116,9 +116,14 @@ const BADGE_HIT_SLOP = {
   right: BADGE_GAP / 2,
 };
 
+/** Who a source number names for screen readers: its site, or « tes discussions ». */
+function citedName(source: ReplySource): string {
+  return isWebSource(source) ? source.site : 'tes discussions';
+}
+
 interface CitationNumberProps {
   number: number;
-  source: Source;
+  source: ReplySource;
   onPress: (number: number) => void;
   /** A long press does what it does on the rest of the reply: release then opens nothing. */
   onLongPress: () => void;
@@ -133,7 +138,7 @@ function CitationNumber({ number, source, onPress, onLongPress }: CitationNumber
     <Pressable
       testID={`citation-${String(number)}`}
       accessibilityRole="button"
-      accessibilityLabel={`Source ${String(number)} : ${source.site}`}
+      accessibilityLabel={`Source ${String(number)} : ${citedName(source)}`}
       accessibilityHint="Affiche la source dans la liste des sources"
       hitSlop={BADGE_HIT_SLOP}
       onPress={() => {
@@ -166,7 +171,7 @@ function shownText(node: ReactNode): string {
 /** What a reply's renderer draws its source numbers with. */
 interface ReplyCitations {
   /** The sources the text cites, numbered 1, 2, 3… as its citations number them. */
-  sources: readonly Source[];
+  sources: readonly ReplySource[];
   /** Called with the number of the source whose number is touched. */
   onCite: (number: number) => void;
   /** Called on a long press on a number, as on the rest of the reply. */
@@ -312,7 +317,7 @@ export { styles as markdownStyles };
  */
 export function replyMarkdown(
   text: string,
-  sources: readonly Source[],
+  sources: readonly ReplySource[],
   onCite: (number: number) => void,
   onLongPress: () => void,
 ): { text: string; renderer: Renderer } {
