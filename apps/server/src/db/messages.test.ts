@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { messageSchema } from '@murphy/shared';
+import { MAX_TOOL_CALLS_PER_REPLY, messageSchema } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, type Db } from './client';
@@ -578,6 +578,31 @@ describe('MessageStore (file database)', () => {
     expect(db.messages.list(id)).toEqual([
       { ...message, activity: [{ label: 'a', state: 'done' }] },
     ]);
+    db.close();
+  });
+
+  it('reads an older activity longer than the cap as its first steps, the message kept whole', () => {
+    const db = createDb(file, { migrationsFolder, newId: makeIds() });
+    const { id } = db.conversations.create();
+    const message = db.messages.append({
+      conversationId: id,
+      role: 'assistant',
+      content: 'Il fait doux.',
+      status: 'complete',
+    });
+    // Saved by a server older than the cap, which ran every call the model made.
+    const steps = Array.from({ length: MAX_TOOL_CALLS_PER_REPLY + 10 }, (_, index) => ({
+      label: `a regardé ${String(index + 1)}`,
+      state: 'done',
+    }));
+    const raw = new Database(file);
+    raw
+      .prepare('UPDATE messages SET activity = ? WHERE id = ?')
+      .run(JSON.stringify(steps), message.id);
+    raw.close();
+    const [listed] = db.messages.list(id);
+    expect(listed).toEqual({ ...message, activity: steps.slice(0, MAX_TOOL_CALLS_PER_REPLY) });
+    expect(messageSchema.parse(listed)).toEqual(listed);
     db.close();
   });
 

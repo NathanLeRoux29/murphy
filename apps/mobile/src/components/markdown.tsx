@@ -1,6 +1,13 @@
 import { findCitations, isWebSource, looksLikeCitation, type ReplySource } from '@murphy/shared';
-import { isValidElement, type ReactNode } from 'react';
-import { Pressable, Text, type TextStyle, type ViewStyle } from 'react-native';
+import { cloneElement, isValidElement, type ReactNode } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 import { Renderer, type MarkedStyles } from 'react-native-marked';
 
 import { openableUrl, openLink } from '../format/links';
@@ -179,11 +186,32 @@ interface ReplyCitations {
 }
 
 /**
- * A link that does not open, as plain text: the style around it (bold, heading) without the
- * colour and the underline of a link.
+ * What a link shown as plain text takes from the text around it. The renderer gives a link the
+ * style around it (bold, heading) with the colour and the slant of a link instead of its own.
  */
-function plainLinkStyle(linkStyle: TextStyle | undefined): TextStyle {
-  return { ...textStyle, ...linkStyle, color: colors.text, textDecorationLine: 'none' };
+type Surroundings = Pick<TextStyle, 'color' | 'fontStyle' | 'textDecorationLine'>;
+
+/** The look of the text whose style is `style`: a paragraph's when there is none. */
+function surroundingsOf(style: TextStyle | undefined): Surroundings {
+  return {
+    color: style?.color ?? colors.text,
+    fontStyle: style?.fontStyle ?? 'normal',
+    textDecorationLine: style?.textDecorationLine ?? 'none',
+  };
+}
+
+/**
+ * The texts of `node` and those inside them with the look of the text around them: the parts of
+ * a link (`[la **recette**](…)`) were drawn with the colour and the underline of a link.
+ */
+function restyled(node: ReactNode, look: Surroundings): ReactNode {
+  if (Array.isArray(node)) return node.map((child: ReactNode) => restyled(child, look));
+  if (!isValidElement<{ style?: StyleProp<TextStyle>; children?: ReactNode }>(node)) return node;
+  if (node.type !== Text) return node;
+  return cloneElement(node, {
+    style: { ...StyleSheet.flatten(node.props.style), ...look },
+    children: restyled(node.props.children, look),
+  });
 }
 
 /**
@@ -206,6 +234,9 @@ function plainLinkStyle(linkStyle: TextStyle | undefined): TextStyle {
 class ReplyRenderer extends Renderer {
   private readonly citations: ReplyCitations;
 
+  /** The links drawn as plain text, which take the look of the bold, italic… around them. */
+  private readonly plainLinks = new WeakSet<object>();
+
   constructor(citations: ReplyCitations) {
     super({ selectable: false });
     this.citations = citations;
@@ -216,26 +247,26 @@ class ReplyRenderer extends Renderer {
   }
 
   override strong(children: string | ReactNode[], style?: TextStyle): ReactNode {
-    return super.strong(this.cited(children), style);
+    return super.strong(this.surrounded(this.cited(children), style), style);
   }
 
   override em(children: string | ReactNode[], style?: TextStyle): ReactNode {
-    return super.em(this.cited(children), style);
+    return super.em(this.surrounded(this.cited(children), style), style);
   }
 
   override del(children: string | ReactNode[], style?: TextStyle): ReactNode {
-    return super.del(this.cited(children), style);
+    return super.del(this.surrounded(this.cited(children), style), style);
   }
 
   override heading(content: string | ReactNode[], style?: TextStyle): ReactNode {
-    return super.heading(this.cited(content), style);
+    return super.heading(this.surrounded(this.cited(content), style), style);
   }
 
   override link(children: string | ReactNode[], href: string, linkStyle?: TextStyle): ReactNode {
     const shown = typeof children === 'string' ? children : shownText(children);
-    if (looksLikeCitation(shown)) return super.text(shown, plainLinkStyle(linkStyle));
+    if (looksLikeCitation(shown)) return this.plainLink(shown, linkStyle);
     const url = openableUrl(href);
-    if (url === null) return super.text(children, plainLinkStyle(linkStyle));
+    if (url === null) return this.plainLink(children, linkStyle);
     return (
       <Text
         key={this.getKey()}
@@ -259,6 +290,29 @@ class ReplyRenderer extends Renderer {
 
   override linkImage(href: string, imageUrl: string, alt?: string): ReactNode {
     return this.link([this.image(imageUrl, alt)], href, styles.link);
+  }
+
+  /**
+   * A link that does not open, as plain text, with the look of a paragraph: the bold, italic,
+   * strikethrough or heading around it gives it its own (`surrounded`).
+   */
+  private plainLink(children: string | ReactNode[], linkStyle: TextStyle | undefined): ReactNode {
+    const node = restyled(
+      super.text(children, { ...textStyle, ...linkStyle }),
+      surroundingsOf(undefined),
+    );
+    if (isValidElement(node)) this.plainLinks.add(node);
+    return node;
+  }
+
+  /** Rendered nodes, the links among them drawn as plain text with the look of `style`. */
+  private surrounded(content: string | ReactNode[], style: TextStyle | undefined) {
+    if (typeof content === 'string') return content;
+    return content.map((node) =>
+      isValidElement(node) && this.plainLinks.has(node)
+        ? restyled(node, surroundingsOf(style))
+        : node,
+    );
   }
 
   /**

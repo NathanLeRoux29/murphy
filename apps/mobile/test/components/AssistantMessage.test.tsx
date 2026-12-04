@@ -855,8 +855,31 @@ describe('numéros des sources dans le texte', () => {
   });
 
   it.each([
-    ['du gras', 'Du **[1](https://evil.example)** fondu.', { fontFamily: fontFamily.bold }],
-    ['un titre', '# Crêpes [2](https://evil.example)', { fontSize: fontSize.title }],
+    [
+      'du gras',
+      'Du **[1](https://evil.example)** fondu.',
+      { fontFamily: fontFamily.bold, color: colors.text, fontStyle: 'normal' },
+    ],
+    [
+      'un titre',
+      '# Crêpes [2](https://evil.example)',
+      { fontSize: fontSize.title, color: colors.textStrong },
+    ],
+    [
+      'l’italique',
+      'De l’*italique [1](https://evil.example)* ici.',
+      { fontStyle: 'italic', color: colors.text },
+    ],
+    [
+      'un texte barré',
+      'Du ~~barré [2](https://evil.example)~~ ici.',
+      { textDecorationLine: 'line-through', color: colors.textSecondary },
+    ],
+    [
+      'un titre en italique',
+      '## *Crêpes [1](https://evil.example)*',
+      { fontStyle: 'italic', color: colors.textStrong },
+    ],
   ])(
     'garde le style de %s autour d’un lien rendu en texte simple',
     async (_case, content, kept) => {
@@ -864,8 +887,26 @@ describe('numéros des sources dans le texte', () => {
 
       const shown =
         StyleSheet.flatten(screen.getByText(/^[12]$/).props['style'] as TextStyle) ?? {};
-      expect(shown).toMatchObject({ ...kept, color: colors.text });
+      expect(shown).toMatchObject(kept);
       expect(shown.textDecorationLine).not.toBe('underline');
+    },
+  );
+
+  it.each([
+    ['seul', 'Voir [la **recette** ici](javascript:alert(1)).', { fontStyle: 'normal' }],
+    ['en italique', 'Voir *[la **recette** ici](javascript:alert(1))*.', { fontStyle: 'italic' }],
+  ])(
+    'rend en texte simple, sans couleur ni soulignement, un lien mis en forme qui ne s’ouvre pas (%s)',
+    async (_case, content, kept) => {
+      await renderCited(content);
+
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(renderedTree()).not.toContain(ACCENT_COLOR);
+      expect(renderedTree()).not.toContain('"textDecorationLine":"underline"');
+      for (const part of ['recette', 'ici']) {
+        expect(textStyle(part)).toMatchObject({ ...kept, color: colors.text });
+      }
+      expect(textStyle('recette')).toMatchObject({ fontFamily: fontFamily.bold });
     },
   );
 
