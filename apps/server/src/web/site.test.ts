@@ -16,22 +16,29 @@ describe('sameSite', () => {
     expect(sameSite('https://amp.exemple.test/page', 'exemple.test')).toBe(true);
   });
 
-  it('takes www. as the same site only, never as the parent of other subdomains', () => {
-    // Without its www., the host would be a public suffix: its subdomains are other sites.
-    expect(sameSite('https://www.github.io/', 'evil.github.io')).toBe(false);
-    expect(sameSite('https://www.co.uk/', 'bbc.co.uk')).toBe(false);
-    expect(sameSite('https://evil.github.io/', 'www.github.io')).toBe(false);
-    expect(sameSite('https://www.exemple.test/page', 'm.exemple.test')).toBe(false);
-    expect(sameSite('https://m.exemple.test/page', 'www.exemple.test')).toBe(false);
+  it('accepts any host of the same registrable domain: www. to m. or fr., one sibling to another', () => {
+    expect(sameSite('https://www.exemple.test/page', 'm.exemple.test')).toBe(true);
+    expect(sameSite('https://www.exemple.fr/page', 'fr.exemple.fr')).toBe(true);
+    expect(sameSite('https://m.exemple.test/page', 'www.exemple.test')).toBe(true);
+    expect(sameSite('https://fr.exemple.test/page', 'en.exemple.test')).toBe(true);
     expect(sameSite('https://www.exemple.test/page', 'fr.www.exemple.test')).toBe(true);
+    expect(sameSite('https://www.bbc.co.uk/', 'm.bbc.co.uk')).toBe(true);
   });
 
-  it('refuses another site, a sibling subdomain, or a name that only ends the same', () => {
+  it('refuses two sites under a public suffix, private ones (hosting services) included', () => {
+    // Under github.io or co.uk, each name is a site of its own: two authors, two companies.
+    expect(sameSite('https://www.github.io/', 'evil.github.io')).toBe(false);
+    expect(sameSite('https://evil.github.io/', 'www.github.io')).toBe(false);
+    expect(sameSite('https://alice.github.io/', 'bob.github.io')).toBe(false);
+    expect(sameSite('https://github.io/', 'evil.github.io')).toBe(false);
+    expect(sameSite('https://www.co.uk/', 'bbc.co.uk')).toBe(false);
+    expect(sameSite('https://bbc.co.uk/', 'itv.co.uk')).toBe(false);
+  });
+
+  it('refuses another site, or a name that only ends the same', () => {
     expect(sameSite('https://exemple.test/page', 'ailleurs.test')).toBe(false);
-    expect(sameSite('https://fr.exemple.test/page', 'en.exemple.test')).toBe(false);
-    // Two blogs of one hosting service: two authors.
-    expect(sameSite('https://alice.hebergeur.test/', 'bob.hebergeur.test')).toBe(false);
     expect(sameSite('https://exemple.test/page', 'faux-exemple.test')).toBe(false);
+    expect(sameSite('https://exemple.test/page', 'exemple.test.ailleurs.test')).toBe(false);
   });
 
   it('never accepts a name without a dot as the parent: a top-level domain is no site', () => {

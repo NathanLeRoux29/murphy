@@ -257,7 +257,7 @@ describe('createWebSearchTool: the results', () => {
       ok: true,
       page: {
         ...fakePage(url),
-        site: url === RESULTS[0]?.url ? 'ailleurs.exemple.test' : new URL(url).hostname,
+        site: url === RESULTS[0]?.url ? 'ailleurs.test' : new URL(url).hostname,
       },
     }));
     const value = await valueOf(run(tool, { query: 'crêpes' }));

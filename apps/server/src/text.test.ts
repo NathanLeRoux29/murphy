@@ -41,8 +41,10 @@ describe('shortened', () => {
     expect(codePoints(cut)).toBeLessThanOrEqual(60);
   });
 
-  it('keeps to the limit even when the first character is longer than it', () => {
+  it('cuts by code points when the first character alone is longer than the limit', () => {
+    // Rather than an ellipsis alone: something of the text stays readable.
     const cut = shortened(`a${'\u0301'.repeat(20)}b`, 10);
-    expect(cut).toBe('…');
+    expect(cut).toBe(`a${'\u0301'.repeat(8)}…`);
+    expect(codePoints(cut)).toBe(10);
   });
 });

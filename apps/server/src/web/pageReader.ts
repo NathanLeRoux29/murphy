@@ -1,10 +1,9 @@
-import type { ReadableStream } from 'node:stream/web';
-
 // `fetch` and `Agent` from the same undici package: Node's global fetch would not take its Agent.
 import { Agent, fetch, type Response } from 'undici';
 
 import { systemTimers, type Timers } from '../timers.js';
 import { checkRedirect, checkUrl } from './address.js';
+import { readAtMost } from './boundedBody.js';
 import { createExtractor, type ExtractionLog, type Extractor } from './extraction.js';
 import { AddressRefusedError, guardedConnector, type Network, systemNetwork } from './network.js';
 import { cleanText, decodeBody, mediaType } from './pageText.js';
@@ -172,21 +171,7 @@ async function readResponse(url: URL, response: Response, reading: Reading): Pro
 
 /** The decompressed body, never more than `MAX_PAGE_BYTES`: the rest is not even read. */
 async function readBody(response: Response): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (response.body !== null) {
-    // undici types its body without a chunk type: fetch yields bytes.
-    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_PAGE_BYTES) {
-        await reader.cancel();
-        throw new PageFailureError('too-large');
-      }
-      chunks.push(value);
-    }
-  }
-  return Buffer.concat(chunks, size);
+  const bytes = await readAtMost(response.body?.getReader(), MAX_PAGE_BYTES);
+  if (bytes === null) throw new PageFailureError('too-large');
+  return bytes;
 }

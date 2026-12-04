@@ -2,10 +2,11 @@ import { MAX_SOURCES } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { fakePage, fakePageReader } from '../../test/fakePageReader.js';
+import { startLocalHttpServer } from '../../test/httpServer.js';
 import { migrationsFolder } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
-import type { Network } from '../web/network.js';
+import { type Network, systemNetwork } from '../web/network.js';
 import { createPageReader, type PageReader, type PageResult } from '../web/pageReader.js';
 import { createReadPageTool, type StoredSourceUrls } from './readPage.js';
 import { createToolRegistry, toSdkTools, type ToolContext } from './registry.js';
@@ -32,6 +33,9 @@ const RESULT = {
   title: 'Recette fictive des crêpes',
   site: 'recettes.exemple.test',
 };
+
+/** The text of a page the real reader reads, long enough to be kept. */
+const PAGE_TEXT = 'Texte fictif de la vidéo, assez long pour être gardé par le lecteur de pages.';
 
 const NOT_ALLOWED = {
   ok: false,
@@ -380,23 +384,65 @@ describe('createReadPageTool: the page', () => {
   });
 
   it('keeps no text of a page redirected to another site, and never reads it again', async () => {
+    const short = 'https://court.exemple.test/x';
     const { tool, ctx, pages } = setup({
-      ownerSays: ['https://court.exemple.test/x'],
       answer: (url) => ({ ok: true, page: { ...fakePage(url), site: 'ailleurs.test' } }),
     });
+    ctx.sources.addSearchResult({ ...RESULT, url: short });
     const redirected = {
       ok: false,
       error:
         'This page redirects to another site: its text was not kept. Answer with what was ' +
         'already found.',
     };
-    expect(await run(tool, { url: 'https://court.exemple.test/x' }, ctx)).toEqual(redirected);
-    expect(ctx.sources.list()).toEqual([]);
-    expect(ctx.sources.hasDiscardedPage('https://court.exemple.test/x')).toBe(true);
+    expect(await run(tool, { url: short }, ctx)).toEqual(redirected);
+    expect(ctx.sources.list()).toMatchObject([{ number: 1, url: short }]);
+    expect(ctx.sources.hasDiscardedPage(short)).toBe(true);
 
-    expect(await run(tool, { url: 'https://court.exemple.test/x#bas' }, ctx)).toEqual(DISCARDED);
-    expect(pages.urls).toEqual(['https://court.exemple.test/x']);
+    expect(await run(tool, { url: `${short}#bas` }, ctx)).toEqual(DISCARDED);
+    expect(pages.urls).toEqual([short]);
     expect(readsLeft(ctx)).toBe(MAX_PAGE_READS_PER_REPLY - 1);
+  });
+
+  it('keeps no text of a source of an earlier reply redirected to another site', async () => {
+    const stored = 'https://court.exemple.test/x';
+    const { tool, ctx } = setup({
+      stored: () => [stored],
+      answer: (url) => ({ ok: true, page: { ...fakePage(url), site: 'ailleurs.test' } }),
+    });
+    expect(await run(tool, { url: stored }, ctx)).toMatchObject({ ok: false });
+    expect(ctx.sources.hasDiscardedPage(stored)).toBe(true);
+    expect(ctx.sources.list()).toEqual([]);
+  });
+
+  it('follows to another site an address the owner wrote: a short link', async () => {
+    const short = 'https://lien.court.test/AbC12';
+    const { tool, ctx } = setup({
+      ownerSays: [`Regarde ${short} stp`],
+      answer: (url) => ({
+        ok: true,
+        page: { ...fakePage(url), title: 'Vidéo fictive', site: 'video.exemple.test' },
+      }),
+    });
+    expect(await valueOf(run(tool, { url: short }, ctx))).toMatchObject({
+      number: 1,
+      url: short,
+      untrustedContent: { title: 'Vidéo fictive', pageText: expect.any(String) as unknown },
+    });
+    expect(ctx.sources.hasReadPage(short)).toBe(true);
+    expect(ctx.sources.list()).toEqual([
+      { number: 1, url: short, title: 'Vidéo fictive', site: 'lien.court.test' },
+    ]);
+  });
+
+  it('follows the owner address the same way when a search gave it too', async () => {
+    const short = 'https://lien.court.test/AbC12';
+    const { tool, ctx } = setup({
+      ownerSays: [short],
+      answer: (url) => ({ ok: true, page: { ...fakePage(url), site: 'video.exemple.test' } }),
+    });
+    ctx.sources.addSearchResult({ ...RESULT, url: short });
+    expect(await run(tool, { url: short }, ctx)).toMatchObject({ ok: true });
   });
 
   it('keeps no text of a page the app could not show among the sources, and never reads it again', async () => {
@@ -454,6 +500,60 @@ describe('createReadPageTool: the page', () => {
       expect(ctx.sources.list()).toEqual([]);
     },
   );
+
+  it('checks every hop of an owner short link all the same: a private address stays refused', async () => {
+    const server = await startLocalHttpServer((req, res) => {
+      if (req.headers.host === 'lien.court.test') {
+        res.writeHead(302, {
+          location: `http://${req.url === '/nas' ? 'nas' : 'video'}.ailleurs.test/`,
+        });
+        res.end();
+      } else {
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(PAGE_TEXT);
+      }
+    });
+    onTestFinished(() => server.close());
+    const addresses: Readonly<Record<string, string>> = {
+      'lien.court.test': '93.184.215.14',
+      'video.ailleurs.test': '93.184.216.34',
+      'nas.ailleurs.test': '192.168.1.10',
+    };
+    // Names resolve from `addresses`; the socket goes to the local server, whatever the address.
+    const network: Network = {
+      resolve: (hostname) => {
+        const address = addresses[hostname];
+        return address === undefined
+          ? Promise.reject(new Error('ENOTFOUND'))
+          : Promise.resolve([{ address, family: 4 }]);
+      },
+      open: (_addresses, options, callback) => {
+        systemNetwork.open(
+          [{ address: '127.0.0.1', family: 4 }],
+          { ...options, port: String(server.port) },
+          callback,
+        );
+      },
+    };
+    const tool = createReadPageTool({
+      reader: createPageReader({ log: { warn: vi.fn() }, network }),
+    });
+    const { ctx } = setup({
+      ownerSays: ['http://lien.court.test/video et http://lien.court.test/nas'],
+    });
+
+    expect(await valueOf(run(tool, { url: 'http://lien.court.test/video' }, ctx))).toMatchObject({
+      untrustedContent: { pageText: PAGE_TEXT },
+    });
+    expect(await run(tool, { url: 'http://lien.court.test/nas' }, ctx)).toStrictEqual({
+      ok: false,
+      error: UNREADABLE.error,
+    });
+    expect(server.requests.map(({ host, path }) => `${String(host)}${path}`)).toEqual([
+      'lien.court.test/video',
+      'video.ailleurs.test/',
+      'lien.court.test/nas',
+    ]);
+  });
 
   it('reads a name that resolves to a private address as a refusal, not a breakdown', async () => {
     const url = 'https://nas.exemple.test/';
@@ -516,6 +616,31 @@ describe('createReadPageTool: the reply', () => {
         'Answer with what was already found.',
     });
     expect(pages.urls).toEqual([RESULT.url]);
+  });
+
+  it('gives back the place it kept among the sources when the reply has no read left', async () => {
+    const url = 'https://nouvelle.exemple.test/';
+    const { tool, ctx, pages } = setup({ ownerSays: [url] });
+    // One place left among the sources, and no read.
+    for (let index = 1; index < MAX_SOURCES; index += 1) {
+      ctx.sources.addPage({
+        url: `https://deja.exemple.test/${String(index)}`,
+        title: 't',
+        site: 's',
+      });
+    }
+    while (ctx.sources.takePageRead());
+
+    expect(await run(tool, { url }, ctx)).toEqual({
+      ok: false,
+      error:
+        `Page read limit reached: ${String(MAX_PAGE_READS_PER_REPLY)} pages per reply. ` +
+        'Answer with what was already found.',
+    });
+    expect(pages.urls).toEqual([]);
+    expect(ctx.sources.isReadingPage(url)).toBe(false);
+    // The place the read kept is free again: a search result still gets the last number.
+    expect(ctx.sources.addSearchResult(RESULT)).toBe(MAX_SOURCES);
   });
 
   it('reads no new page once the reply has all its sources, but still a numbered one', async () => {

@@ -1,6 +1,8 @@
 import { isWebSource, type Message, type ReplySource } from '@murphy/shared';
+import { shortened } from '../text.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import type { ChatMessage } from './client.js';
+import { LOOK_ALIKES } from './lookAlikes.js';
 
 /**
  * How much of a source's title the history keeps, in characters: enough to tell the pages, or the
@@ -24,52 +26,39 @@ const NEUTRALIZED_NOTE = '[Note written by Murphy';
 
 /** A format character: zero width, soft hyphen, bidi control… invisible in the text. */
 const FORMAT = /^\p{Cf}$/u;
+/** A combining mark: an accent, or an invisible joiner, read as part of the letter before it. */
+const MARK = /^\p{M}$/u;
+
+/** One character as `folded` reads it: a look-alike, or a letter in lower case. */
+function plainLetter(character: string): string {
+  const lower = character.toLowerCase();
+  return LOOK_ALIKES.get(character) ?? LOOK_ALIKES.get(lower) ?? lower;
+}
 
 /**
- * Letters of other scripts (Cyrillic, Greek…) that look like those of "server note", folded onto
- * them before lower case: the Greek capital nu looks like N, its small letter like v.
+ * One character of the reply as the model may read it, close to the « skeleton » of UTS #39: a
+ * look-alike of a letter of "server note" becomes that letter; any other character its
+ * compatibility decomposition (full-width or styled letters), accents and other combining marks
+ * left out, each part a look-alike folded too, in lower case. Format characters are left out.
  */
-const LOOK_ALIKES: ReadonlyMap<string, string> = new Map([
-  ['\u0455', 's'],
-  ['\u0405', 's'],
-  ['\uA731', 's'],
-  ['\u0435', 'e'],
-  ['\u0415', 'e'],
-  ['\u03B5', 'e'],
-  ['\u0395', 'e'],
-  ['\u04BD', 'e'],
-  ['\u0433', 'r'],
-  ['\u0280', 'r'],
-  ['\u03BD', 'v'],
-  ['\u0475', 'v'],
-  ['\u0474', 'v'],
-  ['\u1D20', 'v'],
-  ['\u039D', 'n'],
-  ['\u03B7', 'n'],
-  ['\u0578', 'n'],
-  ['\u043E', 'o'],
-  ['\u041E', 'o'],
-  ['\u03BF', 'o'],
-  ['\u039F', 'o'],
-  ['\u0585', 'o'],
-  ['\u0442', 't'],
-  ['\u0422', 't'],
-  ['\u03C4', 't'],
-  ['\u03A4', 't'],
-]);
+function foldedCharacter(character: string): string {
+  if (FORMAT.test(character)) return '';
+  const lookAlike = LOOK_ALIKES.get(character);
+  if (lookAlike !== undefined) return lookAlike;
+  let plain = '';
+  for (const part of character.normalize('NFKD')) {
+    if (!MARK.test(part)) plain += plainLetter(part);
+  }
+  return plain;
+}
 
-/**
- * The reply as the model may read it, each unit pointing back to the character it comes from:
- * compatibility forms folded (full width, styled letters), look-alike letters folded, lower
- * case, format characters left out.
- */
+/** The reply as the model may read it (`foldedCharacter`), each unit pointing back to its character. */
 function folded(content: string): { text: string; from: number[] } {
   let text = '';
   const from: number[] = [];
   let at = 0;
   for (const character of content) {
-    const compatible = FORMAT.test(character) ? '' : character.normalize('NFKC');
-    const plain = LOOK_ALIKES.get(compatible) ?? compatible.toLowerCase();
+    const plain = foldedCharacter(character);
     text += plain;
     // One entry per UTF-16 unit: the regular expression counts in units.
     from.push(...Array.from({ length: plain.length }, () => at));
@@ -95,11 +84,9 @@ export function withoutServerNotes(content: string): string {
   return result + content.slice(cursor);
 }
 
-/** The title's first characters (code points), with an ellipsis if cut. */
+/** The title's first characters, with an ellipsis if cut (`shortened`). */
 function shortTitle(title: string): string {
-  const characters = Array.from(title);
-  if (characters.length <= HISTORY_TITLE_LENGTH) return title;
-  return `${characters.slice(0, HISTORY_TITLE_LENGTH - 1).join('')}…`;
+  return shortened(title, HISTORY_TITLE_LENGTH);
 }
 
 /**

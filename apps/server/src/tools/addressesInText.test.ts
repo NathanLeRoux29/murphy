@@ -76,6 +76,29 @@ describe('addressesIn', () => {
     ]);
   });
 
+  it('tells apart two quoted addresses glued by a comma or a semicolon', () => {
+    expect(addressesIn("'https://x.exemple.test/a','https://x.exemple.test/b'")).toEqual([
+      'https://x.exemple.test/a',
+      'https://x.exemple.test/b',
+    ]);
+    expect(
+      addressesIn('\u2018https://x.exemple.test/a\u2019,\u2018https://x.exemple.test/b\u2019'),
+    ).toEqual(['https://x.exemple.test/a', 'https://x.exemple.test/b']);
+    expect(addressesIn("'https://x.exemple.test/a';'http://x.exemple.test/b'.")).toEqual([
+      'https://x.exemple.test/a',
+      'http://x.exemple.test/b',
+    ]);
+    expect(
+      addressesIn("'https://wiki.exemple.test/Côte_d'Ivoire','https://x.exemple.test/b'"),
+    ).toEqual(["https://wiki.exemple.test/Côte_d'Ivoire", 'https://x.exemple.test/b']);
+  });
+
+  it('keeps an address written inside another one whole', () => {
+    expect(addressesIn('https://x.exemple.test/?suite=https://y.exemple.test/b')).toEqual([
+      'https://x.exemple.test/?suite=https://y.exemple.test/b',
+    ]);
+  });
+
   it('finds no address with credentials: it would show one site and lead to another', () => {
     // Built in two parts: written whole, the scanner of secrets would take it for a real one.
     const withPassword = ['https://moi', 'secret@x.exemple.test/'].join(':');
