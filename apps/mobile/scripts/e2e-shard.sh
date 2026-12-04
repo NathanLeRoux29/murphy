@@ -19,18 +19,22 @@ mkdir -p "$out"
 # launcher redémarre seul ; si c'était l'appli testée, le parcours échouerait, ses éléments
 # disparus). Une fenêtre déjà ouverte est fermée par la diffusion CLOSE_SYSTEM_DIALOGS.
 hide_error_dialogs() {
-  local shown=''
   adb shell settings put global hide_error_dialogs 1
-  adb shell settings put system font_scale 1.15
-  # Jusqu'à 10 s pour que le système applique la nouvelle configuration.
+  set_font_scale 1.15
+  set_font_scale 1.0
+  close_system_dialogs
+}
+
+# Change la taille du texte et attend (10 s au plus) que le système applique la configuration.
+set_font_scale() {
+  local applied=''
+  adb shell settings put system font_scale "$1"
   for _ in $(seq 20); do
-    shown=$(adb shell "dumpsys activity | grep -m1 -o 'mShowDialogs=[a-z]*'" || true)
-    if [ "$shown" = mShowDialogs=false ]; then break; fi
+    applied=$(adb shell "dumpsys window | grep -m1 -o 'mGlobalConfiguration={[0-9.]*'" || true)
+    if [ "$applied" = "mGlobalConfiguration={$1" ]; then return 0; fi
     sleep 0.5
   done
-  adb shell settings put system font_scale 1.0
-  echo "Fenêtres d'erreur du système : ${shown:-mShowDialogs introuvable}"
-  close_system_dialogs
+  echo "::warning::taille du texte $1 non appliquée (${applied:-configuration illisible})"
 }
 
 close_system_dialogs() {
