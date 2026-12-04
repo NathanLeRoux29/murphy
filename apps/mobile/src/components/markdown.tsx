@@ -1,9 +1,12 @@
 import { findCitations, isWebSource, looksLikeCitation, type ReplySource } from '@murphy/shared';
 import { cloneElement, isValidElement, type ReactNode } from 'react';
 import {
+  Dimensions,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  View,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -14,6 +17,21 @@ import { openableUrl, openLink } from '../format/links';
 import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
 
 const LINE_HEIGHT = 24;
+
+/** The margin on each side of a reply, in px: its text takes the width of the screen less two. */
+export const REPLY_PADDING = spacing[4];
+
+/** The narrowest column of a table, in px: a wider table scrolls instead. */
+export const MIN_COLUMN_WIDTH = 96;
+
+/**
+ * The width of each column of a table of `columns` columns, in a reply `replyWidth` px wide: they
+ * share the reply when each gets at least `MIN_COLUMN_WIDTH`; otherwise each gets that much and
+ * the table scrolls sideways.
+ */
+function columnWidth(columns: number, replyWidth: number): number {
+  return Math.max(MIN_COLUMN_WIDTH, Math.floor(replyWidth / Math.max(1, columns)));
+}
 
 const textStyle: TextStyle = {
   color: colors.text,
@@ -79,6 +97,9 @@ const styles: MarkedStyles = {
   hr: { borderBottomColor: colors.borderStrong },
   table: { borderColor: colors.borderStrong },
 };
+
+/** The space above and below a table, as around a block of code. */
+const tableScrollerStyle: ViewStyle = { marginVertical: spacing[1] };
 
 /** The height of a source number's badge, in px. */
 const BADGE_HEIGHT = 18;
@@ -280,6 +301,53 @@ class ReplyRenderer extends Renderer {
       >
         {children}
       </Text>
+    );
+  }
+
+  /**
+   * A table whose columns share the width of the reply (the library gives each 43 % of the
+   * screen, cutting off the third: #206); a wider one scrolls sideways, its scroll bar shown.
+   */
+  override table(
+    header: ReactNode[][],
+    rows: ReactNode[][][],
+    tableStyle?: ViewStyle,
+    rowStyle?: ViewStyle,
+    cellStyle?: ViewStyle,
+  ): ReactNode {
+    const width = columnWidth(header.length, Dimensions.get('window').width - 2 * REPLY_PADDING);
+    const { borderColor, borderWidth } = tableStyle ?? {};
+    const line = (cells: ReactNode[][], key: string) => (
+      <View key={key} style={rowStyle}>
+        {cells.map((cell, index) => (
+          <View
+            key={String(index)}
+            testID="reply-table-cell"
+            // Each cell draws its right and bottom sides, the table its top and left: one line
+            // between two cells.
+            style={[
+              cellStyle,
+              { width, borderColor, borderRightWidth: borderWidth, borderBottomWidth: borderWidth },
+            ]}
+          >
+            {cell}
+          </View>
+        ))}
+      </View>
+    );
+    return (
+      <ScrollView
+        key={this.getKey()}
+        testID="reply-table"
+        horizontal
+        showsHorizontalScrollIndicator
+        style={tableScrollerStyle}
+      >
+        <View style={{ borderColor, borderTopWidth: borderWidth, borderLeftWidth: borderWidth }}>
+          {line(header, 'header')}
+          {rows.map((row, index) => line(row, String(index)))}
+        </View>
+      </ScrollView>
     );
   }
 

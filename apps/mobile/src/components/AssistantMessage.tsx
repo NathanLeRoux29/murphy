@@ -23,7 +23,7 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { ActionCards } from './ActionCards';
 import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
-import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
+import { markdownStyles, markdownTheme, REPLY_PADDING, replyMarkdown } from './markdown';
 import { MemoryLines } from './MemoryLines';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 import { StepList, StepsButton } from './ToolSteps';
@@ -373,7 +373,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 });
 
 const styles = StyleSheet.create({
-  message: { paddingHorizontal: spacing[4], paddingVertical: spacing[2] },
+  message: { paddingHorizontal: REPLY_PADDING, paddingVertical: spacing[2] },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] },
   name: {
     flexShrink: 1,
