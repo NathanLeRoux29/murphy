@@ -1,3 +1,5 @@
+import type { ActionState } from '@murphy/shared';
+
 import type { ActionClient } from '../../src/api/actions';
 import { ApiError } from '../../src/api/errors';
 import { createActionCardHandlers, type ActionCardStore } from '../../src/state/actionCard';
@@ -30,7 +32,13 @@ function setup() {
   /** What the store shows of the decision under way when each call reaches it. */
   const sending = new Set<string>();
   const events: string[] = [];
+  /** Where the action stands on screen, once read again; unknown at first. */
+  const shown: { state: ActionState | undefined } = { state: undefined };
   const store: jest.Mocked<ActionCardStore> = {
+    actionState: jest.fn<
+      ReturnType<ActionCardStore['actionState']>,
+      Parameters<ActionCardStore['actionState']>
+    >(() => shown.state),
     applyAction: jest.fn<
       ReturnType<ActionCardStore['applyAction']>,
       Parameters<ActionCardStore['applyAction']>
@@ -56,7 +64,7 @@ function setup() {
     }),
   };
   const handlers = createActionCardHandlers(client, () => store);
-  return { client, store, handlers, events };
+  return { client, store, handlers, events, shown };
 }
 
 const ARGS = { kind: 'feature', title: 'feat(server): rappel du matin', body: 'Chaque matin.' };
@@ -154,6 +162,36 @@ describe('actions de la carte', () => {
     await handlers.edit(ACTION_ID, ARGS);
 
     expect(store.refreshActions).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<ActionState>(['done', 'cancelled'])(
+    'une panne, puis la relecture montre l’action %s : pas d’échec, la relecture dit la vraie issue',
+    async (state) => {
+      const { client, store, handlers, shown } = setup();
+      client.decideAction.mockRejectedValue(new TypeError('Network request failed'));
+      store.refreshActions.mockImplementation(() => {
+        shown.state = state;
+        return Promise.resolve();
+      });
+
+      await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({ ok: true });
+      expect(store.actionState).toHaveBeenCalledWith(ACTION_ID);
+    },
+  );
+
+  it('un échec dit l’état relu auquel il se rapporte : son message s’en va quand il change', async () => {
+    const { client, store, handlers, shown } = setup();
+    client.editAction.mockRejectedValue(serverError(409, 'Cette action n’attend plus.'));
+    store.refreshActions.mockImplementation(() => {
+      shown.state = 'running';
+      return Promise.resolve();
+    });
+
+    await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({
+      ok: false,
+      message: 'Cette action n’attend plus.',
+      state: 'running',
+    });
   });
 
   it('un refus 400 (secret, arguments invalides) : son message, rien n’est relu', async () => {

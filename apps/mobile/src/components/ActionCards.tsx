@@ -69,33 +69,41 @@ interface ProposedActionProps {
   sending: ActionDecision | undefined;
 }
 
+/** Why the last change failed, and the state of the action it is about: it goes once that changes. */
+interface CardFailure {
+  message: string;
+  state: Action['state'];
+}
+
 function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const content = actionContent(action);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<CardFailure | null>(null);
+  const error = failure?.state === action.state ? failure.message : null;
+  /** Keeps the failure of `outcome`, about the state read with it, or else the state shown now. */
+  function keep(outcome: ActionOutcome): void {
+    if (!outcome.ok) setFailure({ message: outcome.message, state: outcome.state ?? action.state });
+  }
   const [panel, setPanel] = useState<'detail' | 'edit' | null>(null);
   // A confirmation being sent shows as running, before the server says so.
   const shown = sending === 'confirm' ? 'running' : action.state;
   useResultAnnouncement(shown, shown === action.state ? content.announcement : null);
 
   async function send(decision: ActionDecision): Promise<void> {
-    setError(null);
-    const outcome = await (decision === 'confirm'
-      ? handlers.confirm(action.id)
-      : handlers.cancel(action.id));
-    if (!outcome.ok) setError(outcome.message);
+    setFailure(null);
+    keep(await (decision === 'confirm' ? handlers.confirm(action.id) : handlers.cancel(action.id)));
   }
 
   // Closed by the owner: the failure the panel showed goes with it.
   const closePanel = () => {
     setPanel(null);
-    setError(null);
+    setFailure(null);
   };
 
-  // Kept for the card: a panel closed because the action was decided meanwhile (409) leaves its
-  // reason on the card.
+  // Kept for the card: a panel closed because the action was decided meanwhile (409, read again
+  // running) leaves its reason on the card, until the action changes again.
   const saveEdit = async (args: Action['args']): Promise<ActionOutcome> => {
     const outcome = await handlers.edit(action.id, args);
-    if (!outcome.ok) setError(outcome.message);
+    keep(outcome);
     return outcome;
   };
 
@@ -146,7 +154,7 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
             kind: 'secondary',
             testID: 'action-card-edit',
             onPress: () => {
-              setError(null);
+              setFailure(null);
               setPanel('edit');
             },
           } as const,

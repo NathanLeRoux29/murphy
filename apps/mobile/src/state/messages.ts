@@ -173,22 +173,34 @@ interface MessagesState {
   startSending(actionId: string, decision: ActionDecision): boolean;
   /** The decision was answered (or failed): the card shows the action as it stands. */
   endSending(actionId: string): void;
-  /** Shows an action as the server gave it back (a decision, an edit), wherever it is. */
+  /**
+   * Shows an action as the server gave it back (a decision, an edit), wherever it is. A read that
+   * started before it is older: its actions are not shown.
+   */
   applyAction(action: Action): void;
+  /** Where an action shown stands, `undefined` for one not shown. */
+  actionState(actionId: string): ActionState | undefined;
   /**
    * Reads the actions of the open conversation again, and only them: after a refusal (409), the
-   * card shows where the action stands. Done during a reply too, whose text it leaves alone. A
-   * failed read changes nothing: the card already says why the decision failed.
+   * card shows where the action stands. Nothing during a reply: its stream brings the decisions,
+   * and the server may not hold its action yet. A failed read changes nothing: the card already
+   * says why the decision failed.
    */
   refreshActions(): Promise<void>;
-  /** The app went to the background: running actions are no longer read again. */
-  pauseActionWatch(): void;
   /**
-   * The app came back to the foreground: running actions are read again at intervals, the cap
-   * counted afresh.
+   * Running actions are no longer read again: the app went to the background, or the screen of
+   * the conversation is no longer on show (`screen`).
    */
-  resumeActionWatch(): void;
+  pauseActionWatch(reason: ActionWatchPause): void;
+  /**
+   * The pause for `reason` is over: once none is left, running actions are read again at
+   * intervals, the cap counted afresh.
+   */
+  resumeActionWatch(reason: ActionWatchPause): void;
 }
+
+/** Why running actions are not read again: the app in the background, or another screen shown. */
+type ActionWatchPause = 'background' | 'screen';
 
 export type MessageStore = UseBoundStore<StoreApi<MessagesState>>;
 
@@ -403,7 +415,7 @@ export function retryableReply({
 
 /** The answer of a read still current: the messages, or a failure and the conversation read. */
 type ReadResult =
-  | { ok: true; messages: ServerMessage[] }
+  | { ok: true; messages: ServerMessage[]; seq: number }
   | { ok: false; failure: ApiFailure; conversationId: string };
 
 /** The bubble a reply stream writes to. */
@@ -444,8 +456,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   let pollTimer: unknown = null;
   /** The reads in a row for actions that keep running (`MAX_ACTION_POLLS`). */
   let polls = 0;
-  /** The app is in the background: nothing is read. */
-  let watchPaused = false;
+  /** Why running actions are not read now: none, they are. */
+  const watchPauses = new Set<ActionWatchPause>();
+  /** Numbers each read of the messages, in the order they start. */
+  let readSeq = 0;
+  /**
+   * The actions shown are newer than every read numbered up to this one: the latest read shown,
+   * or every read started before an action came from a decision or from the stream.
+   */
+  let shownSeq = 0;
 
   return create<MessagesState>()((set, get) => {
     function stopPolling(): void {
@@ -459,7 +478,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
      */
     function watchRunning(): void {
       const { conversationId, replying, messages } = get();
-      if (pollTimer !== null || watchPaused || replying || conversationId === null) return;
+      if (pollTimer !== null || watchPauses.size > 0 || replying || conversationId === null) return;
       const running = Object.values(messages).some(
         (item) => item.actions?.some((action) => action.state === 'running') === true,
       );
@@ -512,6 +531,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     /**
+     * Whether the read numbered `seq` is newer than the actions shown; if so, they count as
+     * read by it.
+     */
+    function freshRead(seq: number): boolean {
+      if (seq <= shownSeq) return false;
+      shownSeq = seq;
+      return true;
+    }
+
+    /** Every read started so far is older than an action that just came. */
+    function actionCame(): void {
+      shownSeq = readSeq;
+    }
+
+    /**
      * The actions of a read on the messages shown, and only them, none of them taken back: an
      * action the server no longer has goes.
      */
@@ -550,18 +584,27 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       if (id === null) return null;
       const readGeneration = generation;
       const readSends = sends;
+      readSeq += 1;
+      const seq = readSeq;
       const outdated = () => readGeneration !== generation || readSends !== sends;
       try {
         const messages = await deps.api.listMessages(id);
         deps.onSuccess?.();
-        return outdated() ? null : { ok: true, messages };
+        return outdated() ? null : { ok: true, messages, seq };
       } catch (error) {
         return outdated() ? null : { ok: false, failure: failureOf(error), conversationId: id };
       }
     }
 
-    /** Shows the messages the server holds; the unsent ones stay after them, in their order. */
-    function showMessages(messages: ServerMessage[], extra: Partial<MessagesState> = {}): void {
+    /**
+     * Shows the messages the server holds; the unsent ones stay after them, in their order. The
+     * read numbered `seq`: when older than the actions shown, those it holds stay as shown.
+     */
+    function showMessages(
+      messages: ServerMessage[],
+      seq: number,
+      extra: Partial<MessagesState> = {},
+    ): void {
       // A fresh list settles the messages awaiting their check: the server shows its own copy,
       // or they are unsent.
       for (const [key, check] of checking) {
@@ -574,6 +617,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return item?.status === 'unsent' ? [item] : [];
       });
       const known = shownActions(local);
+      const fresh = freshRead(seq);
       set({
         keys: [...messages.map((message) => message.id), ...unsent.map((item) => item.key)],
         messages: Object.fromEntries([
@@ -582,7 +626,14 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             const actions = item.actions;
             return [
               message.id,
-              actions === undefined ? item : withActions(item, laterActions(known, actions)),
+              actions === undefined
+                ? item
+                : withActions(
+                    item,
+                    fresh
+                      ? laterActions(known, actions)
+                      : actions.map((action) => known.get(action.id) ?? action),
+                  ),
             ];
           }),
           ...unsent.map((item): [string, ChatMessage] => [item.key, item]),
@@ -613,6 +664,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       showMessages(
         result.messages,
+        result.seq,
         afterStream
           ? { error: get().error, errorCode: get().errorCode, errorKind: get().errorKind }
           : {},
@@ -638,6 +690,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       showMessages(
         result.messages,
+        result.seq,
         isSaved(result.messages, check)
           ? {}
           : { error: failureMessage(failure), errorKind: failure.kind },
@@ -652,6 +705,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const { conversationId, userKey, replyKey, previousStatus } = target;
       const followGeneration = generation;
       sends += 1;
+      // The stream brings the decisions: running actions are read again at its end.
+      stopPolling();
       set({ replying: true, error: null, errorCode: null, errorKind: null });
 
       let started = false;
@@ -738,6 +793,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       function showAction(action: Action): void {
         const reply = get().messages[replyKey];
         if (reply === undefined) return;
+        actionCame();
         set({
           messages: {
             ...get().messages,
@@ -958,7 +1014,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const state = get();
         if (conversationId === state.conversationId && state.loaded) {
           // The conversation on screen, opened again (back from Réglages): nothing is reset and
-          // a reply in progress goes on. Outside a reply, its messages are read again.
+          // a reply in progress goes on. Outside a reply, its messages are read again. Its running
+          // actions are read again from zero, once this read or the stream ends.
+          polls = 0;
           return state.replying ? Promise.resolve() : read();
         }
         leave(conversationId);
@@ -1090,6 +1148,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           (known) => known.actions?.some(({ id }) => id === action.id) === true,
         );
         if (item === undefined) return;
+        actionCame();
         set({
           messages: {
             ...messages,
@@ -1098,10 +1157,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         });
       },
 
+      actionState(actionId) {
+        return shownActions(get().messages).get(actionId)?.state;
+      },
+
       async refreshActions() {
-        const id = get().conversationId;
-        if (id === null) return;
+        const { conversationId: id, replying } = get();
+        if (id === null || replying) return;
         const readGeneration = generation;
+        readSeq += 1;
+        const seq = readSeq;
         let read: ServerMessage[];
         try {
           read = await deps.api.listMessages(id);
@@ -1111,17 +1176,17 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           return;
         }
         if (readGeneration !== generation) return;
-        showActions(read);
+        if (freshRead(seq)) showActions(read);
         watchRunning();
       },
 
-      pauseActionWatch() {
-        watchPaused = true;
+      pauseActionWatch(reason) {
+        watchPauses.add(reason);
         stopPolling();
       },
 
-      resumeActionWatch() {
-        watchPaused = false;
+      resumeActionWatch(reason) {
+        watchPauses.delete(reason);
         polls = 0;
         watchRunning();
       },

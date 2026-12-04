@@ -308,6 +308,34 @@ describe('créer l’issue', () => {
   });
 });
 
+describe('message d’échec', () => {
+  it('s’en va dès que l’action change d’état', async () => {
+    const message = 'Murphy fait dodo : impossible de joindre le serveur.';
+    const handlers = fakeHandlers({ ok: false, message, state: 'pending' });
+    const { update } = await renderCards([issueAction()], handlers);
+
+    await fireEvent.press(button('Créer l’issue'));
+    await settle();
+    expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
+
+    await update([issueAction({ state: 'running' })]);
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+  });
+
+  it('sans état relu, se rapporte à l’état montré quand on a appuyé', async () => {
+    const message = 'Murphy fait dodo : impossible de joindre le serveur.';
+    const handlers = fakeHandlers({ ok: false, message });
+    const { update } = await renderCards([issueAction({ state: 'failed' })], handlers);
+
+    await fireEvent.press(button('Réessayer'));
+    await settle();
+    expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
+
+    await update([issueAction({ state: 'cancelled' })]);
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+  });
+});
+
 describe('annuler', () => {
   it('envoie l’annulation ; annulée, la carte devient une ligne grise au titre barré', async () => {
     const handlers = fakeHandlers();
@@ -413,7 +441,8 @@ describe('panneau « Modifier »', () => {
 
   it('un refus 409 (décidée ailleurs) : le panneau se ferme et la carte dit pourquoi', async () => {
     const message = 'Cette action n’attend plus de décision.';
-    const handlers = fakeHandlers({ ok: false, message });
+    // Read again after the refusal: running.
+    const handlers = fakeHandlers({ ok: false, message, state: 'running' });
     const { update } = await renderCards([issueAction()], handlers);
     await fireEvent.press(button('Modifier'));
 
@@ -426,9 +455,10 @@ describe('panneau « Modifier »', () => {
     expect(screen.queryByTestId('action-edit')).toBeNull();
     expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
 
-    // Créée ensuite : la ligne garde le message jusqu’à la prochaine décision.
+    // Créée ensuite : le message ne la concerne plus.
     await update([createdIssue()]);
-    expect(screen.getByTestId('action-card-error')).toHaveTextContent(message);
+    expect(screen.getByTestId('action-line')).toBeOnTheScreen();
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
   });
 
   it('« Suivant » sur le titre passe au texte', async () => {

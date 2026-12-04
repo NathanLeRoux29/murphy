@@ -39,7 +39,16 @@ export function clientInfoOf(
   };
 }
 
-/** The headers that say it: a value the server would not take (`clientInfoValueSchema`) is left out. */
+/**
+ * Printable ASCII only: Android's HTTP client (OkHttp) refuses any other character in a header,
+ * and the message would not be sent.
+ */
+const PRINTABLE_ASCII = /^[\x20-\x7E]+$/u;
+
+/**
+ * The headers that say it: a value the server would not take (`clientInfoValueSchema`), or with
+ * any character but printable ASCII, is left out.
+ */
 export function clientHeaders(info: ClientInfo): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, value] of [
@@ -47,7 +56,7 @@ export function clientHeaders(info: ClientInfo): Record<string, string> {
     [PLATFORM_HEADER, info.platform],
   ] as const) {
     const parsed = clientInfoValueSchema.safeParse(value);
-    if (parsed.success) headers[name] = parsed.data;
+    if (parsed.success && PRINTABLE_ASCII.test(parsed.data)) headers[name] = parsed.data;
   }
   return headers;
 }

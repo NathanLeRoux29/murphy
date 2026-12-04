@@ -1,12 +1,17 @@
-import type { Action, ActionArgs } from '@murphy/shared';
+import type { Action, ActionArgs, ActionState } from '@murphy/shared';
 
 import { actionApi } from '../api';
 import type { ActionClient } from '../api/actions';
 import { failureMessage, failureOf } from '../api/errors';
 import { useMessageStore, type ActionDecision, type MessageStore } from './messages';
 
-/** How a decision or an edit sent from the card ended: the card shows the failure's message. */
-export type ActionOutcome = { ok: true } | { ok: false; message: string };
+/**
+ * How a decision or an edit sent from the card ended: the card shows the failure's message while
+ * the action stands where it was read once the failure came (`state`), and no longer once it
+ * changes.
+ */
+export type ActionOutcome =
+  { ok: true } | { ok: false; message: string; state?: ActionState | undefined };
 
 /**
  * What the card of an action does: each change waits for the server, then the card shows the
@@ -23,7 +28,7 @@ export interface ActionCardHandlers {
 /** What the handlers change in the message store. */
 export type ActionCardStore = Pick<
   ReturnType<MessageStore['getState']>,
-  'applyAction' | 'refreshActions' | 'startSending' | 'endSending'
+  'applyAction' | 'actionState' | 'refreshActions' | 'startSending' | 'endSending'
 >;
 
 export function createActionCardHandlers(
@@ -35,17 +40,23 @@ export function createActionCardHandlers(
    * message, which is clear. After any failure but a 400 (which changed nothing: a secret,
    * arguments refused), the card reads where the action stands: a 409 (decided elsewhere, already
    * running…), a 404, and a failure whose end is unknown (unreachable, too slow, unreadable), the
-   * decision having perhaps gone through. Anything but an `ApiError` is `offline`, without any
-   * detail.
+   * decision having perhaps gone through. Read again done or cancelled, the action ended there:
+   * no failure is told. Anything but an `ApiError` is `offline`, without any detail.
    */
-  async function attempt(change: () => Promise<Action>): Promise<ActionOutcome> {
+  async function attempt(id: string, change: () => Promise<Action>): Promise<ActionOutcome> {
     try {
       store().applyAction(await change());
       return { ok: true };
     } catch (error) {
       const failure = failureOf(error);
       if (failure.kind !== 'server' || failure.status !== 400) await store().refreshActions();
-      return { ok: false, message: failureMessage(failure) };
+      const state = store().actionState(id);
+      if (state === 'done' || state === 'cancelled') return { ok: true };
+      return {
+        ok: false,
+        message: failureMessage(failure),
+        ...(state === undefined ? {} : { state }),
+      };
     }
   }
 
@@ -57,7 +68,7 @@ export function createActionCardHandlers(
   async function decide(id: string, decision: ActionDecision): Promise<ActionOutcome> {
     if (!store().startSending(id, decision)) return { ok: true };
     try {
-      return await attempt(() => client.decideAction(id, decision));
+      return await attempt(id, () => client.decideAction(id, decision));
     } finally {
       store().endSending(id);
     }
@@ -66,7 +77,7 @@ export function createActionCardHandlers(
   return {
     confirm: (id) => decide(id, 'confirm'),
     cancel: (id) => decide(id, 'cancel'),
-    edit: (id, args) => attempt(() => client.editAction(id, args)),
+    edit: (id, args) => attempt(id, () => client.editAction(id, args)),
   };
 }
 

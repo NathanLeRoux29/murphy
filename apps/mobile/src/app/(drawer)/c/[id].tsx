@@ -103,6 +103,17 @@ export default function ChatScreen() {
     void useMessageStore.getState().open(id);
   }, [id]);
 
+  // A running action is read again only while the conversation is on show: not under Réglages,
+  // Mémoire or Nouvelle discussion, nor once the screen is gone. Back on it, the count starts again.
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!focused) return undefined;
+    useMessageStore.getState().resumeActionWatch('screen');
+    return () => {
+      useMessageStore.getState().pauseActionWatch('screen');
+    };
+  }, [focused]);
+
   useEffect(
     () => () => {
       if (copiedTimer.current !== null) clearTimeout(copiedTimer.current);
