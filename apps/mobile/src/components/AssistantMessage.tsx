@@ -1,7 +1,6 @@
 import { isWebSource, type ReplySource, type Source } from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
-  AccessibilityInfo,
   Pressable,
   StyleSheet,
   Text,
@@ -15,6 +14,7 @@ import { currentStep, pickAccessory, workingStep } from '../format/activity';
 import type { MemoryLineActions } from '../state/memoryLine';
 import type { ActivityStep, ChatMemoryEvent, ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
 import { MemoryLines } from './MemoryLines';
@@ -104,11 +104,6 @@ const NO_SOURCES: readonly ReplySource[] = [];
 const NO_STEPS: readonly ActivityStep[] = [];
 const NO_MEMORY: readonly ChatMemoryEvent[] = [];
 
-/** Said politely, after what is being said: an announcement never cuts another one. */
-function announce(text: string): void {
-  AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-}
-
 /**
  * A name for a step that holds when the reply is read again: its tool call, or else its place and
  * its label (a step read from the server has no call). A retry's own steps have calls of their own.
@@ -154,7 +149,7 @@ function useStepAnnouncements(
       return;
     }
     if (live && startedKey !== null && label !== undefined && memory.started !== startedKey) {
-      announce(`Murphy ${label}`);
+      announcePolitely(`Murphy ${label}`);
     }
     // Once the reply stops, the first tool of a retry is said, whatever its place.
     memory.started = live ? startedKey : null;
@@ -162,7 +157,7 @@ function useStepAnnouncements(
       if (memory.failures.has(failure.key)) continue;
       memory.failures.add(failure.key);
       // A failure shown while the reply is not coming (read again) is only kept, not said.
-      if (live) announce(`Murphy ${failure.label}`);
+      if (live) announcePolitely(`Murphy ${failure.label}`);
     }
   }, [steps, live, startedKey, label, messageKey]);
 }

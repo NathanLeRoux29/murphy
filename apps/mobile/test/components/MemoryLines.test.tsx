@@ -51,7 +51,7 @@ const CURRENT = memoryFact(1, { text: 'Habite à Annecy', origin: 'said' });
 function fakeActions(lookup: FactLookup = { status: 'found', fact: CURRENT }) {
   return {
     findFact: jest.fn<Promise<FactLookup>, [string]>(() => Promise.resolve(lookup)),
-    correct: jest.fn<ReturnType<MemoryLineActions['correct']>, [string, string, string]>(() =>
+    correct: jest.fn<ReturnType<MemoryLineActions['correct']>, [string, string]>(() =>
       Promise.resolve({ ok: true }),
     ),
     remove: jest.fn<ReturnType<MemoryLineActions['remove']>, [string, string]>(() =>
@@ -331,7 +331,7 @@ describe('panneau d’une ligne', () => {
       expect(screen.getByText(`13 / ${String(MAX_MEMORY_FACT_LENGTH)}`)).toBeOnTheScreen();
       await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer' }));
 
-      expect(actions.correct).toHaveBeenCalledWith(saved.id, FACT, 'Habite à Lyon');
+      expect(actions.correct).toHaveBeenCalledWith(FACT, 'Habite à Lyon');
       expect(screen.queryByTestId('memory-line-panel')).toBeNull();
       expect(announce).toHaveBeenCalledWith('Corrigé : Habite à Lyon');
     });
@@ -363,6 +363,89 @@ describe('panneau d’une ligne', () => {
       await fireEvent(screen.getByLabelText('Le fait'), 'submitEditing');
 
       expect(within(panel()).getByText('Ce fait n’est plus dans ta mémoire.')).toBeOnTheScreen();
+    });
+
+    it('Murphy change le fait pendant la correction : relu, la correction est bloquée avec un message clair', async () => {
+      const actions = await renderLines([saved]);
+      await openLine(/Murphy a retenu/);
+      await fireEvent.press(screen.getByRole('button', { name: 'Corriger' }));
+      await fireEvent.changeText(screen.getByLabelText('Le fait'), 'Habite à Lyon');
+
+      // La réponse continue : Murphy met à jour ce même fait.
+      const changed = { ...CURRENT, text: 'Habite à Chambéry' };
+      actions.findFact.mockResolvedValue({ status: 'found', fact: changed });
+      const update: ChatMemoryEvent = {
+        ...updated,
+        text: 'Habite à Chambéry',
+        previous: 'Habite à Annecy',
+      };
+      await screen.rerender(<MemoryLines events={[saved, update]} live actions={actions} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(actions.findFact).toHaveBeenCalledTimes(2);
+      const notice = within(panel()).getByText(
+        'Murphy vient de changer ce fait : « Habite à Chambéry ». Reprends sa version avant de corriger.',
+      );
+      expect(notice.props['accessibilityLiveRegion']).toBe('polite');
+      expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Reprendre sa version' }));
+
+      expect(screen.getByLabelText('Le fait').props['value']).toBe('Habite à Chambéry');
+      expect(within(panel()).queryByText(/Murphy vient de changer ce fait/)).toBeNull();
+      await fireEvent.changeText(screen.getByLabelText('Le fait'), 'Habite à Lyon');
+      await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer' }));
+      expect(actions.correct).toHaveBeenCalledWith(FACT, 'Habite à Lyon');
+    });
+
+    it('relit le fait juste avant d’enregistrer : un changement venu d’ailleurs n’est pas écrasé', async () => {
+      const actions = await renderLines([saved]);
+      await openLine(/Murphy a retenu/);
+      await fireEvent.press(screen.getByRole('button', { name: 'Corriger' }));
+      await fireEvent.changeText(screen.getByLabelText('Le fait'), 'Habite à Lyon');
+
+      // Mis à jour par une autre réponse, sans événement sous celle-ci.
+      actions.findFact.mockResolvedValue({
+        status: 'found',
+        fact: { ...CURRENT, text: 'Habite à Chambéry' },
+      });
+      await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer' }));
+
+      expect(actions.correct).not.toHaveBeenCalled();
+      expect(within(panel()).getByText(/Murphy vient de changer ce fait/)).toBeOnTheScreen();
+    });
+
+    it('un fait parti juste avant d’enregistrer : rien n’est envoyé, le panneau le dit', async () => {
+      const actions = await renderLines([saved]);
+      await openLine(/Murphy a retenu/);
+      await fireEvent.press(screen.getByRole('button', { name: 'Corriger' }));
+      await fireEvent.changeText(screen.getByLabelText('Le fait'), 'Habite à Lyon');
+
+      actions.findFact.mockResolvedValue({ status: 'absent' });
+      await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer' }));
+
+      expect(actions.correct).not.toHaveBeenCalled();
+      expect(within(panel()).getByText('N’est plus dans ta mémoire.')).toBeOnTheScreen();
+    });
+
+    it('la relecture avant d’enregistrer échoue : son message, rien n’est envoyé', async () => {
+      const actions = await renderLines([saved]);
+      await openLine(/Murphy a retenu/);
+      await fireEvent.press(screen.getByRole('button', { name: 'Corriger' }));
+      await fireEvent.changeText(screen.getByLabelText('Le fait'), 'Habite à Lyon');
+
+      actions.findFact.mockResolvedValue({
+        status: 'failed',
+        message: 'Murphy fait dodo : impossible de joindre le serveur.',
+      });
+      await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer' }));
+
+      expect(actions.correct).not.toHaveBeenCalled();
+      expect(
+        within(panel()).getByText('Murphy fait dodo : impossible de joindre le serveur.'),
+      ).toBeOnTheScreen();
     });
 
     it('« Annuler » revient aux actions de la ligne', async () => {
@@ -506,6 +589,29 @@ describe('annonce de la ligne', () => {
     expect(announcePolitely).toHaveBeenCalledWith('Murphy a changé 3 choses dans sa mémoire', {
       queue: true,
     });
+  });
+
+  it('après un réessai, ne compte que ce que Murphy vient de faire', async () => {
+    const actions = fakeActions();
+    // La réponse reprise garde ses deux lignes ; la reprise en ajoute une, puis trois.
+    await render(<MemoryLines events={[saved, forgotten]} live actions={actions} />);
+    await screen.rerender(
+      <MemoryLines events={[saved, forgotten, third]} live={false} actions={actions} />,
+    );
+
+    expect(announcePolitely).toHaveBeenCalledWith('Murphy a retenu : Aime le thé', {
+      queue: true,
+    });
+
+    const more = [1, 2, 3].map((n) => ({ ...third, id: `${third.id}-${String(n)}` }));
+    await screen.rerender(
+      <MemoryLines events={[saved, forgotten, third]} live actions={actions} />,
+    );
+    await screen.rerender(
+      <MemoryLines events={[saved, forgotten, third, ...more]} live={false} actions={actions} />,
+    );
+
+    expect(announcePolitely).toHaveBeenLastCalledWith('Murphy a retenu 3 choses', { queue: true });
   });
 
   it('ne dit pas ce qui était déjà là, ni une réponse relue', async () => {

@@ -9,7 +9,7 @@ import type { FactLookup, MemoryLineActions } from '../state/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
-import { MemoryLineButton } from './MemoryLineButton';
+import { MemoryLineButton, memoryStyles } from './MemoryLineButton';
 import { deleteQuestion, FactField, useAnnounce, useSender } from './MemoryPanel';
 
 const TEST_ID = 'memory-line-panel';
@@ -128,12 +128,20 @@ function EventPanel({ event, siblings, actions, onClose, onBack }: EventPanelPro
   // A fact deleted by the owner is gone: nothing to read.
   const [lookup, setLookup] = useState<FactLookup | 'loading' | null>(deleted ? null : 'loading');
   const [text, setText] = useState('');
+  // The text of the fact the correction started from: Murphy may change the fact meanwhile.
+  const [base, setBase] = useState('');
   const { busy, error, setError, send, close } = useSender(onClose);
   const fact =
     lookup !== null && lookup !== 'loading' && lookup.status === 'found' ? lookup.fact : null;
   useAnnounce(
     step === 'delete' && fact !== null ? `Supprimer ce fait ? ${deleteQuestion(fact.text)}` : null,
   );
+  // Changes when Murphy changes the fact during the reply (a new event, or one undone): the fact
+  // is read again.
+  const revision = siblings
+    .filter((other) => other.factId === event.factId)
+    .map((other) => `${other.id}:${String(other.undone)}`)
+    .join(',');
 
   useEffect(() => {
     if (deleted) return undefined;
@@ -144,7 +152,7 @@ function EventPanel({ event, siblings, actions, onClose, onBack }: EventPanelPro
     return () => {
       current = false;
     };
-  }, [actions, event.factId, deleted]);
+  }, [actions, event.factId, deleted, revision]);
 
   function goTo(next: Step) {
     setError(null);
@@ -157,14 +165,31 @@ function EventPanel({ event, siblings, actions, onClose, onBack }: EventPanelPro
     AccessibilityInfo.announceForAccessibility(announcement);
   }
 
+  /** Starts the correction from this text of the fact. */
+  function startFrom(current: string) {
+    setText(current);
+    setBase(current);
+    setError(null);
+  }
+
   const parsed = memoryFactTextSchema.safeParse(text);
-  const savable = fact !== null && parsed.success && parsed.data !== fact.text;
+  // The fact changed since the correction started: it is not sent over Murphy's change unseen.
+  const stale = fact !== null && fact.text !== base;
+  const savable = fact !== null && !stale && parsed.success && parsed.data !== fact.text;
 
   function save() {
-    if (fact === null || !parsed.success || parsed.data === fact.text) return;
+    if (fact === null || !savable) return;
     const value = parsed.data;
     void send(async () => {
-      const outcome = await actions.correct(event.id, fact.id, value);
+      // Read again just before: changed by another reply, the fact is not overwritten unseen.
+      const fresh = await actions.findFact(fact.id);
+      if (fresh.status === 'failed') return { ok: false, message: fresh.message };
+      if (fresh.status === 'absent' || fresh.fact.text !== base) {
+        // The panel shows it: « N'est plus dans ta mémoire. », or the change to take up.
+        setLookup(fresh);
+        return { ok: true };
+      }
+      const outcome = await actions.correct(fact.id, value);
       if (outcome.ok) done(`Corrigé : ${value}`);
       return outcome;
     });
@@ -183,6 +208,20 @@ function EventPanel({ event, siblings, actions, onClose, onBack }: EventPanelPro
           }}
           onSubmit={save}
         />
+        {stale && (
+          <>
+            <Text accessibilityLiveRegion="polite" style={styles.notice}>
+              {`Murphy vient de changer ce fait : « ${fact.text} ». Reprends sa version avant de corriger.`}
+            </Text>
+            <SheetAction
+              label="Reprendre sa version"
+              disabled={busy}
+              onPress={() => {
+                startFrom(fact.text);
+              }}
+            />
+          </>
+        )}
         <SheetError message={error} />
         <View style={sheetStyles.choices}>
           <SheetAction
@@ -234,7 +273,7 @@ function EventPanel({ event, siblings, actions, onClose, onBack }: EventPanelPro
 
   return (
     <BottomSheet testID={TEST_ID} title={parts.lead} onClose={close}>
-      <Text style={[styles.fact, parts.struck && fact === null && styles.struck]}>
+      <Text style={[styles.fact, parts.struck && fact === null && memoryStyles.struck]}>
         {fact?.text ?? parts.text}
       </Text>
       {pending && event.kind === 'updated' && (
@@ -250,7 +289,7 @@ function EventPanel({ event, siblings, actions, onClose, onBack }: EventPanelPro
           label="Corriger"
           disabled={busy}
           onPress={() => {
-            setText(fact.text);
+            startFrom(fact.text);
             goTo('correct');
           }}
         />
@@ -301,8 +340,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSize.body,
   },
-  struck: { color: colors.textSecondary, textDecorationLine: 'line-through' },
   meta: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
+  notice: { color: colors.warning, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
   link: { minHeight: MIN_TOUCH, justifyContent: 'center' },
   linkText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
 });

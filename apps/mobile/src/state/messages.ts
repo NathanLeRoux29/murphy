@@ -140,8 +140,11 @@ interface MessagesState {
   reset(): void;
   /** Shows the memory events an undo changed (`undone`), wherever they are, as the server gives them. */
   applyMemoryEvents(events: readonly MemoryEvent[]): void;
-  /** The owner corrected the fact of this event from its line: the line keeps the trace. */
-  markMemoryCorrected(eventId: string, fact: { text: string; origin: MemoryOrigin }): void;
+  /**
+   * The owner corrected this fact from a line: every line of the fact keeps the trace (its new
+   * text and origin), and none offers an undo any more, which the server would refuse.
+   */
+  markMemoryCorrected(factId: string, fact: { text: string; origin: MemoryOrigin }): void;
   /**
    * The owner deleted this fact from a line: every line of the fact keeps the trace (« Tu as
    * supprimé : `text` »); the line of a fact forgotten to make room for it goes, as on the server.
@@ -852,9 +855,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         changeMemory((event) => byId.get(event.id) ?? event);
       },
 
-      markMemoryCorrected(eventId, { text, origin }) {
+      markMemoryCorrected(factId, { text, origin }) {
         changeMemory((event) =>
-          event.id === eventId ? { ...event, trace: { kind: 'corrected', text, origin } } : event,
+          event.factId === factId
+            ? { ...event, trace: { kind: 'corrected', text, origin } }
+            : event,
         );
       },
 

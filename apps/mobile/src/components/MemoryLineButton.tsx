@@ -69,7 +69,7 @@ export function MemoryLineButton({ event, onPress }: MemoryLineButtonProps) {
     <Line label={parts.label} hint={memoryLineHint(event)} gone={parts.struck} onPress={onPress}>
       <Text style={styles.text}>
         <Text style={styles.lead}>{`${parts.lead} :`}</Text>{' '}
-        <Text style={parts.struck && styles.struck}>{parts.text}</Text>
+        <Text style={parts.struck && memoryStyles.struck}>{parts.text}</Text>
         {parts.notes.length > 0 && <Text>{` ${parts.notes.join(' ')}`}</Text>}
       </Text>
     </Line>
@@ -84,6 +84,11 @@ export function MemoryGroupButton({ label, onPress }: { label: string; onPress: 
     </Line>
   );
 }
+
+/** The styles the line and its panel share: a fact gone, struck out in grey. */
+export const memoryStyles = StyleSheet.create({
+  struck: { color: colors.textSecondary, textDecorationLine: 'line-through' },
+});
 
 const styles = StyleSheet.create({
   line: {
@@ -102,6 +107,5 @@ const styles = StyleSheet.create({
     fontSize: fontSize.caption,
   },
   lead: { color: colors.text, fontFamily: fontFamily.semiBold },
-  struck: { color: colors.textSecondary, textDecorationLine: 'line-through' },
   chevron: { color: colors.textSecondary, fontSize: fontSize.body },
 });

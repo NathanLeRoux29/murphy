@@ -1,21 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { View } from 'react-native';
 
 import { groupedMemoryLine, isMemoryGrouped, memoryLine } from '../format/memoryLine';
 import type { MemoryLineActions } from '../state/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
+import { announcePolitely } from './announcePolitely';
 import { MemoryGroupButton, MemoryLineButton } from './MemoryLineButton';
 import { MemoryLinePanel } from './MemoryLinePanel';
 
-/** Said politely, after what is being said: an announcement never cuts another one. */
-function announce(text: string): void {
-  AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-}
-
 /**
- * Once the reply is over, says what Murphy did to the memory card during it, once: the lines,
- * or the grouped line. Not during the reply, and not what the line showed when it mounted, nor
- * what a reply read again shows.
+ * Once the reply is over, says what Murphy did to the memory card during it, once: its lines, or
+ * a grouped line counting them (a retry keeps the lines of the reply, which are not said again).
+ * Not during the reply, and not what the line showed when it mounted, nor what a reply read
+ * again shows.
  */
 function useMemoryAnnouncement(events: readonly ChatMemoryEvent[], live: boolean): void {
   const known = useRef<Set<string> | null>(null);
@@ -34,9 +31,9 @@ function useMemoryAnnouncement(events: readonly ChatMemoryEvent[], live: boolean
     const fresh = events.filter((event) => !seen.has(event.id));
     for (const event of fresh) seen.add(event.id);
     if (wasLive.current && fresh.length > 0) {
-      announce(
-        isMemoryGrouped(events)
-          ? groupedMemoryLine(events)
+      announcePolitely(
+        isMemoryGrouped(fresh)
+          ? groupedMemoryLine(fresh)
           : fresh.map((event) => memoryLine(event).label).join('. '),
       );
     }

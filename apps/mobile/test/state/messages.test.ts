@@ -2981,18 +2981,26 @@ describe('ligne mémoire', () => {
     ]);
   });
 
-  it('garde la trace d’un fait corrigé sur la ligne touchée seulement', async () => {
-    const again = { ...remembered, id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000009' };
-    const harness = await openWithMemory(remembered, again);
+  it('un fait corrigé : toutes ses lignes en gardent la trace, plus aucune n’est annulable', async () => {
+    // « retenu : A », puis « mis à jour : B » du même fait : corrigé en C, ni l'une ni l'autre ne
+    // doit proposer une annulation que le serveur refusera (le fait a changé).
+    const update = {
+      id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000009',
+      kind: 'updated' as const,
+      factId: FACT,
+      text: 'Habite à Grenoble',
+      previous: 'Habite à Annecy',
+      undone: false,
+    };
+    const harness = await openWithMemory(remembered, update, savedInstead);
 
-    harness.store.getState().markMemoryCorrected(remembered.id, {
-      text: 'Habite à Lyon',
-      origin: 'said',
-    });
+    harness.store.getState().markMemoryCorrected(FACT, { text: 'Habite à Lyon', origin: 'said' });
 
+    const trace = { kind: 'corrected', text: 'Habite à Lyon', origin: 'said' };
     expect(lastMemory(harness)).toEqual([
-      { ...remembered, trace: { kind: 'corrected', text: 'Habite à Lyon', origin: 'said' } },
-      again,
+      { ...remembered, trace },
+      { ...update, trace },
+      savedInstead,
     ]);
   });
 
@@ -3023,7 +3031,7 @@ describe('ligne mémoire', () => {
     const before = harness.store.getState().messages;
 
     harness.store.getState().applyMemoryEvents([{ ...savedInstead, undone: true }]);
-    harness.store.getState().markMemoryCorrected(savedInstead.id, { text: 'X', origin: 'said' });
+    harness.store.getState().markMemoryCorrected(NEW_FACT, { text: 'X', origin: 'said' });
     harness.store.getState().markMemoryDeleted(NEW_FACT, 'X');
 
     expect(harness.store.getState().messages).toBe(before);

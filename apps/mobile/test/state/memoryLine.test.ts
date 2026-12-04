@@ -70,18 +70,18 @@ describe('actions de la ligne mémoire', () => {
   });
 
   describe('corriger', () => {
-    it('corrige le fait, puis la ligne en garde la trace', async () => {
+    it('corrige le fait, puis ses lignes en gardent la trace', async () => {
       const { memory, store, actions } = setup();
       memory.correctFact.mockResolvedValue(
         memoryFact(1, { text: 'Habite à Lyon', origin: 'said' }),
       );
 
-      await expect(actions.correct(EVENT_ID, factId(1), 'Habite à Lyon')).resolves.toEqual({
+      await expect(actions.correct(factId(1), 'Habite à Lyon')).resolves.toEqual({
         ok: true,
       });
 
       expect(memory.correctFact).toHaveBeenCalledWith(factId(1), 'Habite à Lyon');
-      expect(store.markMemoryCorrected).toHaveBeenCalledWith(EVENT_ID, {
+      expect(store.markMemoryCorrected).toHaveBeenCalledWith(factId(1), {
         text: 'Habite à Lyon',
         origin: 'said',
       });
@@ -96,7 +96,7 @@ describe('actions de la ligne mémoire', () => {
         ),
       );
 
-      await expect(actions.correct(EVENT_ID, factId(1), 'x')).resolves.toEqual({
+      await expect(actions.correct(factId(1), 'x')).resolves.toEqual({
         ok: false,
         message:
           'Ce fait ressemble à un mot de passe, un code, un numéro de carte ou une clé : il n’est pas enregistré.',
@@ -108,7 +108,7 @@ describe('actions de la ligne mémoire', () => {
       const { memory, actions } = setup();
       memory.correctFact.mockRejectedValue(serverError(404, 'Fait introuvable.'));
 
-      await expect(actions.correct(EVENT_ID, factId(1), 'x')).resolves.toEqual({
+      await expect(actions.correct(factId(1), 'x')).resolves.toEqual({
         ok: false,
         message: 'Ce fait n’est plus dans ta mémoire.',
       });

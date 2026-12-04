@@ -2,6 +2,7 @@ import { MAX_MEMORY_FACT_LENGTH, memoryFactTextSchema, type MemoryFact } from '@
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import type { MemoryOutcome } from '../api/memory';
 import { factDate, factSource, originLabel } from '../format/memory';
 import { countedLength } from '../format/textLength';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
@@ -15,9 +16,6 @@ export type MemoryPanelRequest =
 
 /** The steps of a fact's panel: its actions, the correction field, the delete confirmation. */
 export type FactStep = 'actions' | 'correct' | 'delete';
-
-/** How a change sent to the server ended: the panel shows the failure's message. */
-export type MemoryOutcome = { ok: true } | { ok: false; message: string };
 
 export interface MemoryPanelProps {
   /** The panel to show; `null` while none is open. */
