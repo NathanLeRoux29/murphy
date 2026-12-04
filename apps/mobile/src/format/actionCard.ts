@@ -1,0 +1,213 @@
+import type { Action, ActionArgs, ActionResult } from '@murphy/shared';
+import { z } from 'zod';
+
+import { countedLength } from './textLength';
+
+/** The tool that proposes an issue on the repository (`report_issue` on the server). */
+const REPORT_ISSUE = 'report_issue';
+
+/** The longest title of an issue, in code points once trimmed, as the server's tool allows. */
+export const MAX_ISSUE_TITLE_LENGTH = 100;
+
+/** How a label of the card looks: its name is always written, its color only adds to it. */
+export type LabelTone = 'bug' | 'feature' | 'talk' | 'scope';
+
+export interface CardLabel {
+  text: string;
+  tone: LabelTone;
+}
+
+/** The line a decided action folds into: « ✓ Issue #182 créée · titre › ». */
+interface FoldedLine {
+  /** For the eye only: ✓ or ⊘. */
+  mark: string;
+  lead: string;
+  /** What screen readers say of the line, a button. */
+  label: string;
+}
+
+/**
+ * What the card of an action shows, chosen by its tool: an issue has its own words, any other
+ * tool a generic card. The title and the detail are always the server's (`proposal`).
+ */
+export interface ActionContent {
+  heading: string;
+  /**
+   * What screen readers say of the heading, the name of the card: the heading, then the kind and
+   * the title (Android ignores the name of a region).
+   */
+  headerLabel: string;
+  labels: readonly CardLabel[];
+  /** A reminder before deciding, or `null`. */
+  notice: string | null;
+  confirmLabel: string;
+  runningText: string;
+  failedText: string;
+  /** The link to the result, once done. */
+  linkLabel: string;
+  /** The same link for screen readers: without the arrow, which is for the eye. */
+  linkSpokenLabel: string;
+  cancelledText: string;
+  /** Once decided (`done`, `cancelled`), the line the card folds into; `null` otherwise. */
+  line: FoldedLine | null;
+  /**
+   * What screen readers are told when the action reaches its state, `null` for none. Spoken, like
+   * the label of the line: « # » is left out, it would be read aloud.
+   */
+  announcement: string | null;
+  /** Whether « Modifier » shows: only for an issue the app can read the arguments of. */
+  editable: boolean;
+}
+
+/** The words of a kind of action: how it is named in each state. */
+interface Words {
+  heading: string;
+  /** What the card is about, before its title: the kind of an issue, or nothing. */
+  about(args: ActionArgs): string;
+  labels(args: ActionArgs): CardLabel[];
+  notice: string | null;
+  confirmLabel: string;
+  runningText: string;
+  failedText: string;
+  failedAnnouncement: string;
+  linkLabel: string;
+  cancelledText: string;
+  cancelledLead: string;
+  doneLead(result: ActionResult | undefined): string;
+}
+
+/** The arguments of an issue the card reads, each on its own: one it cannot read is left out. */
+const issueArgsSchema = z.object({
+  kind: z.enum(['bug', 'feature']).optional().catch(undefined),
+  scope: z.enum(['mobile', 'server', 'shared']).optional().catch(undefined),
+});
+
+/** The label of the part concerned, as the repository names it. */
+const SCOPE_LABELS = { mobile: 'mobile', server: 'serveur', shared: 'shared' } as const;
+
+const ISSUE: Words = {
+  heading: 'Nouvelle issue sur le dépôt',
+  about(args) {
+    const { kind } = issueArgsSchema.parse(args);
+    if (kind === undefined) return '';
+    return `${kind === 'bug' ? 'bug' : 'idée'}, `;
+  },
+  labels(args) {
+    const { kind, scope } = issueArgsSchema.parse(args);
+    return [
+      ...(kind === undefined ? [] : [{ text: kind, tone: kind } as const]),
+      { text: 'à discuter', tone: 'talk' },
+      ...(scope === undefined ? [] : [{ text: SCOPE_LABELS[scope], tone: 'scope' } as const]),
+    ];
+  },
+  notice: 'Le dépôt est public : tout le monde pourra lire cette issue.',
+  confirmLabel: 'Créer l’issue',
+  runningText: 'Création sur GitHub…',
+  failedText: 'GitHub n’a pas confirmé la création. Ta proposition est gardée.',
+  failedAnnouncement: 'GitHub n’a pas confirmé la création, réessaie.',
+  linkLabel: 'Voir sur GitHub ↗',
+  cancelledText: 'Tu as annulé cette issue.',
+  cancelledLead: 'Issue annulée',
+  doneLead: (result) => (result === undefined ? 'Issue créée' : `${result.label} créée`),
+};
+
+const GENERIC: Words = {
+  heading: 'Action proposée par Murphy',
+  about: () => '',
+  labels: () => [],
+  notice: null,
+  confirmLabel: 'Confirmer',
+  runningText: 'En cours…',
+  failedText: 'Le résultat n’est pas confirmé. Ta proposition est gardée.',
+  failedAnnouncement: 'Le résultat n’est pas confirmé, réessaie.',
+  linkLabel: 'Ouvrir ↗',
+  cancelledText: 'Tu as annulé cette action.',
+  cancelledLead: 'Action annulée',
+  doneLead: (result) => result?.label ?? 'Action faite',
+};
+
+/** Text read aloud: « # » before a number is left out (« Issue 182 », not « Issue dièse 182 »). */
+function spoken(text: string): string {
+  return text.replace(/#(?=\d)/gu, '');
+}
+
+/** The arrow after a link, for the eye only. */
+function withoutArrow(text: string): string {
+  return text.replace(/\s*↗$/u, '');
+}
+
+function foldedLine(mark: string, lead: string, title: string): FoldedLine {
+  return { mark, lead, label: spoken(`${lead} : ${title}. Ouvrir le détail`) };
+}
+
+export function actionContent(action: Action): ActionContent {
+  const issue = action.tool === REPORT_ISSUE;
+  const words = issue ? ISSUE : GENERIC;
+  const { title } = action.proposal;
+  const doneLead = words.doneLead(action.result);
+  let line: FoldedLine | null = null;
+  let announcement: string | null = null;
+  if (action.state === 'done') {
+    line = foldedLine('✓', doneLead, title);
+    announcement = spoken(doneLead);
+  } else if (action.state === 'cancelled') {
+    line = foldedLine('⊘', words.cancelledLead, title);
+    announcement = words.cancelledLead;
+  } else if (action.state === 'failed') {
+    announcement = words.failedAnnouncement;
+  }
+  return {
+    heading: words.heading,
+    headerLabel: `${words.heading} : ${words.about(action.args)}${title}`,
+    labels: words.labels(action.args),
+    notice: words.notice,
+    confirmLabel: words.confirmLabel,
+    runningText: words.runningText,
+    failedText: words.failedText,
+    linkLabel: words.linkLabel,
+    linkSpokenLabel: withoutArrow(words.linkLabel),
+    cancelledText: words.cancelledText,
+    line,
+    announcement,
+    editable: issueForm(action) !== null,
+  };
+}
+
+/** What the panel « Modifier » of an issue edits. */
+export interface IssueForm {
+  kind: 'bug' | 'feature';
+  title: string;
+  body: string;
+}
+
+const issueFormSchema = z.object({
+  kind: z.enum(['bug', 'feature']),
+  title: z.string(),
+  body: z.string(),
+});
+
+/** The form of an issue, from its arguments; `null` for another tool, or arguments it cannot read. */
+export function issueForm(action: Action): IssueForm | null {
+  if (action.tool !== REPORT_ISSUE) return null;
+  const parsed = issueFormSchema.safeParse(action.args);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The arguments « Enregistrer » sends: the form, trimmed, over the arguments of the action (its
+ * part kept); whether they change anything from the form read `before`, and whether the server
+ * may take them. The server checks them again, secrets included.
+ */
+export function issueEdit(
+  args: ActionArgs,
+  before: IssueForm,
+  form: IssueForm,
+): { args: ActionArgs; changed: boolean; valid: boolean } {
+  const title = form.title.trim();
+  const body = form.body.trim();
+  const changed =
+    before.kind !== form.kind || before.title.trim() !== title || before.body.trim() !== body;
+  const length = countedLength(title);
+  const valid = length > 0 && length <= MAX_ISSUE_TITLE_LENGTH && body !== '';
+  return { args: { ...args, kind: form.kind, title, body }, changed, valid };
+}

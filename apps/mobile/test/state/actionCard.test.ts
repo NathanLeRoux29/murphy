@@ -1,0 +1,233 @@
+import type { ActionState } from '@murphy/shared';
+
+import type { ActionClient } from '../../src/api/actions';
+import { ApiError } from '../../src/api/errors';
+import { createActionCardHandlers, type ActionCardStore } from '../../src/state/actionCard';
+import { createMessageStore } from '../../src/state/messages';
+import { ACTION_ID, createdIssue, issueAction } from '../fakeServer';
+import { manualTimers } from '../timers';
+
+const CODES = { 400: 'invalid_request', 404: 'not_found', 409: 'conflict' } as const;
+
+/** The error the action client throws for an error answer of the server. */
+function serverError(status: keyof typeof CODES, message: string): ApiError {
+  return new ApiError({ kind: 'server', status, code: CODES[status], message });
+}
+
+function fakeClient() {
+  return {
+    editAction: jest.fn<
+      ReturnType<ActionClient['editAction']>,
+      Parameters<ActionClient['editAction']>
+    >(),
+    decideAction: jest.fn<
+      ReturnType<ActionClient['decideAction']>,
+      Parameters<ActionClient['decideAction']>
+    >(),
+  };
+}
+
+function setup() {
+  const client = fakeClient();
+  /** What the store shows of the decision under way when each call reaches it. */
+  const sending = new Set<string>();
+  const events: string[] = [];
+  /** Where the action stands on screen, once read again; unknown at first. */
+  const shown: { state: ActionState | undefined } = { state: undefined };
+  const store: jest.Mocked<ActionCardStore> = {
+    actionState: jest.fn<
+      ReturnType<ActionCardStore['actionState']>,
+      Parameters<ActionCardStore['actionState']>
+    >(() => shown.state),
+    applyAction: jest.fn<
+      ReturnType<ActionCardStore['applyAction']>,
+      Parameters<ActionCardStore['applyAction']>
+    >(() => {
+      events.push('apply');
+    }),
+    refreshActions: jest.fn<
+      ReturnType<ActionCardStore['refreshActions']>,
+      Parameters<ActionCardStore['refreshActions']>
+    >(() => {
+      events.push('refresh');
+      return Promise.resolve('read');
+    }),
+    startSending: jest.fn<boolean, Parameters<ActionCardStore['startSending']>>((id) => {
+      if (sending.has(id)) return false;
+      sending.add(id);
+      events.push('start');
+      return true;
+    }),
+    endSending: jest.fn<
+      ReturnType<ActionCardStore['endSending']>,
+      Parameters<ActionCardStore['endSending']>
+    >((id) => {
+      sending.delete(id);
+      events.push('end');
+    }),
+  };
+  const handlers = createActionCardHandlers(client, () => store);
+  return { client, store, handlers, events, shown };
+}
+
+const ARGS = { kind: 'feature', title: 'feat(server): rappel du matin', body: 'Chaque matin.' };
+
+describe('actions de la carte', () => {
+  it('confirme : l’envoi est marqué dans le store, puis la carte montre l’action rendue', async () => {
+    const { client, store, handlers, events } = setup();
+    client.decideAction.mockImplementation(() => {
+      events.push('request');
+      return Promise.resolve(createdIssue());
+    });
+
+    await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({ ok: true });
+
+    expect(client.decideAction).toHaveBeenCalledWith(ACTION_ID, 'confirm');
+    expect(store.startSending).toHaveBeenCalledWith(ACTION_ID, 'confirm');
+    expect(store.applyAction).toHaveBeenCalledWith(createdIssue());
+    expect(events).toEqual(['start', 'request', 'apply', 'end']);
+  });
+
+  it('annule : l’envoi est marqué, puis la carte montre l’action annulée', async () => {
+    const { client, store, handlers } = setup();
+    const cancelled = issueAction({ state: 'cancelled' });
+    client.decideAction.mockResolvedValue(cancelled);
+
+    await expect(handlers.cancel(ACTION_ID)).resolves.toEqual({ ok: true });
+
+    expect(store.startSending).toHaveBeenCalledWith(ACTION_ID, 'cancel');
+    expect(client.decideAction).toHaveBeenCalledWith(ACTION_ID, 'cancel');
+    expect(store.applyAction).toHaveBeenCalledWith(cancelled);
+    expect(store.endSending).toHaveBeenCalledWith(ACTION_ID);
+  });
+
+  it('deux appuis dans la même image : une seule décision part', async () => {
+    const client = fakeClient();
+    client.decideAction.mockResolvedValue(createdIssue());
+    const store = createMessageStore({
+      api: { listMessages: jest.fn(() => Promise.resolve([])) },
+      stream: {
+        getSettings: () => ({ serverUrl: 'http://h:3000', accessToken: 'code-de-test' }),
+        fetch: jest.fn(),
+        sleep: () => Promise.resolve(),
+        timers: manualTimers(),
+      },
+      timers: manualTimers(),
+    });
+    const handlers = createActionCardHandlers(client, () => store.getState());
+
+    // Synchronous, before any render: the second press finds the first one under way.
+    const first = handlers.confirm(ACTION_ID);
+    const second = handlers.cancel(ACTION_ID);
+    expect(store.getState().sendingActions).toEqual({ [ACTION_ID]: 'confirm' });
+    await Promise.all([first, second]);
+
+    expect(client.decideAction).toHaveBeenCalledTimes(1);
+    expect(client.decideAction).toHaveBeenCalledWith(ACTION_ID, 'confirm');
+    expect(store.getState().sendingActions).toEqual({});
+  });
+
+  it('modifie : la carte montre la proposition reconstruite par le serveur', async () => {
+    const { client, store, handlers } = setup();
+    const edited = issueAction({ args: ARGS });
+    client.editAction.mockResolvedValue(edited);
+
+    await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({ ok: true });
+
+    expect(client.editAction).toHaveBeenCalledWith(ACTION_ID, ARGS);
+    expect(store.applyAction).toHaveBeenCalledWith(edited);
+  });
+
+  it('un refus 409 : le message du serveur, l’état relu, puis l’envoi fini', async () => {
+    const { client, store, handlers, events } = setup();
+    client.decideAction.mockRejectedValue(serverError(409, 'Cette action est déjà faite.'));
+
+    await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({
+      ok: false,
+      message: 'Cette action est déjà faite.',
+    });
+
+    expect(store.applyAction).not.toHaveBeenCalled();
+    expect(events).toEqual(['start', 'refresh', 'end']);
+  });
+
+  it.each<[string, Error]>([
+    ['introuvable (404)', serverError(404, 'Action introuvable.')],
+    ['injoignable', new TypeError('Network request failed')],
+    ['délai dépassé', new ApiError({ kind: 'offline' })],
+    ['réponse illisible', new ApiError({ kind: 'invalid-response' })],
+  ])('un échec (%s) sur une décision ou une modification : l’état relu', async (_n, error) => {
+    const { client, store, handlers } = setup();
+    client.decideAction.mockRejectedValue(error);
+    client.editAction.mockRejectedValue(error);
+
+    await handlers.confirm(ACTION_ID);
+    await handlers.edit(ACTION_ID, ARGS);
+
+    expect(store.refreshActions).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<ActionState>(['done', 'cancelled'])(
+    'une panne, puis la relecture montre l’action %s : pas d’échec, la relecture dit la vraie issue',
+    async (state) => {
+      const { client, store, handlers, shown } = setup();
+      client.decideAction.mockRejectedValue(new TypeError('Network request failed'));
+      store.refreshActions.mockImplementation(() => {
+        shown.state = state;
+        return Promise.resolve('read');
+      });
+
+      await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({ ok: true });
+      expect(store.actionState).toHaveBeenCalledWith(ACTION_ID);
+    },
+  );
+
+  it('un échec dit l’état relu auquel il se rapporte : son message s’en va quand il change', async () => {
+    const { client, store, handlers, shown } = setup();
+    client.editAction.mockRejectedValue(serverError(409, 'Cette action n’attend plus.'));
+    store.refreshActions.mockImplementation(() => {
+      shown.state = 'running';
+      return Promise.resolve('read');
+    });
+
+    await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({
+      ok: false,
+      message: 'Cette action n’attend plus.',
+      state: 'running',
+    });
+  });
+
+  it('pendant une réponse, la relecture attend sa fin : l’échec le dit, sans état relu', async () => {
+    const { client, store, handlers, shown } = setup();
+    shown.state = 'pending';
+    client.editAction.mockRejectedValue(serverError(409, 'Cette action n’attend plus.'));
+    store.refreshActions.mockResolvedValue('later');
+
+    await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({
+      ok: false,
+      message: 'Cette action n’attend plus.',
+      readLater: true,
+    });
+  });
+
+  it('un refus 400 (secret, arguments invalides) : son message, rien n’est relu', async () => {
+    const { client, store, handlers } = setup();
+    client.editAction.mockRejectedValue(serverError(400, 'Arguments invalides (title).'));
+
+    await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({
+      ok: false,
+      message: 'Arguments invalides (title).',
+    });
+    expect(store.refreshActions).not.toHaveBeenCalled();
+  });
+
+  it('un serveur injoignable : son message, sans détail de la requête', async () => {
+    const { client, handlers } = setup();
+    client.decideAction.mockRejectedValue(new TypeError('Network request failed'));
+
+    await expect(handlers.cancel(ACTION_ID)).resolves.toEqual({
+      ok: false,
+      message: 'Murphy fait dodo : impossible de joindre le serveur.',
+    });
+  });
+});

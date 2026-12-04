@@ -5,11 +5,7 @@ import Svg, { Path } from 'react-native-svg';
 import { memoryLine, memoryLineHint } from '../format/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
-
-const HIDDEN = {
-  accessibilityElementsHidden: true,
-  importantForAccessibility: 'no-hide-descendants',
-} as const;
+import { commonStyles, HIDDEN } from './common';
 
 const ICON_SIZE = 16;
 
@@ -69,7 +65,7 @@ export function MemoryLineButton({ event, onPress }: MemoryLineButtonProps) {
     <Line label={parts.label} hint={memoryLineHint(event)} gone={parts.struck} onPress={onPress}>
       <Text style={styles.text}>
         <Text style={styles.lead}>{`${parts.lead} :`}</Text>{' '}
-        <Text style={parts.struck && memoryStyles.struck}>{parts.text}</Text>
+        <Text style={parts.struck && commonStyles.struck}>{parts.text}</Text>
         {parts.notes.length > 0 && <Text>{` ${parts.notes.join(' ')}`}</Text>}
       </Text>
     </Line>
@@ -84,11 +80,6 @@ export function MemoryGroupButton({ label, onPress }: { label: string; onPress: 
     </Line>
   );
 }
-
-/** The styles the line and its panel share: a fact gone, struck out in grey. */
-export const memoryStyles = StyleSheet.create({
-  struck: { color: colors.textSecondary, textDecorationLine: 'line-through' },
-});
 
 const styles = StyleSheet.create({
   line: {

@@ -1,0 +1,88 @@
+import type { Action, ActionArgs, ActionState } from '@murphy/shared';
+
+import { actionApi } from '../api';
+import type { ActionClient } from '../api/actions';
+import { failureMessage, failureOf } from '../api/errors';
+import { useMessageStore, type ActionDecision, type MessageStore } from './messages';
+
+/**
+ * How a decision or an edit sent from the card ended: the card shows the failure's message while
+ * the action stands where it was read once the failure came (`state`), and no longer once it
+ * changes. `readLater`: the action is read again at the end of the reply under way; the message
+ * is about the state that read gives.
+ */
+export type ActionOutcome =
+  { ok: true } | { ok: false; message: string; state?: ActionState | undefined; readLater?: true };
+
+/**
+ * What the card of an action does: each change waits for the server, then the card shows the
+ * action it gave back, or why it failed.
+ */
+export interface ActionCardHandlers {
+  /** Carries the action out on its saved arguments; « Réessayer » after a failure too. */
+  confirm(id: string): Promise<ActionOutcome>;
+  cancel(id: string): Promise<ActionOutcome>;
+  /** New arguments for a `pending` action: the server rebuilds its card, still `pending`. */
+  edit(id: string, args: ActionArgs): Promise<ActionOutcome>;
+}
+
+/** What the handlers change in the message store. */
+export type ActionCardStore = Pick<
+  ReturnType<MessageStore['getState']>,
+  'applyAction' | 'actionState' | 'refreshActions' | 'startSending' | 'endSending'
+>;
+
+export function createActionCardHandlers(
+  client: ActionClient,
+  store: () => ActionCardStore,
+): ActionCardHandlers {
+  /**
+   * Sends a change, then shows the action the server gave back. A refusal keeps the server's own
+   * message, which is clear. After any failure but a 400 (which changed nothing: a secret,
+   * arguments refused), the card reads where the action stands: a 409 (decided elsewhere, already
+   * running…), a 404, and a failure whose end is unknown (unreachable, too slow, unreadable), the
+   * decision having perhaps gone through. Read again done or cancelled, the action ended there:
+   * no failure is told. During a reply, that read waits for its end (`readLater`). Anything but an `ApiError` is `offline`, without any detail.
+   */
+  async function attempt(id: string, change: () => Promise<Action>): Promise<ActionOutcome> {
+    try {
+      store().applyAction(await change());
+      return { ok: true };
+    } catch (error) {
+      const failure = failureOf(error);
+      const message = failureMessage(failure);
+      if (failure.kind !== 'server' || failure.status !== 400) {
+        const refresh = await store().refreshActions();
+        if (refresh === 'later') return { ok: false, message, readLater: true };
+      }
+      const state = store().actionState(id);
+      if (state === 'done' || state === 'cancelled') return { ok: true };
+      return { ok: false, message, ...(state === undefined ? {} : { state }) };
+    }
+  }
+
+  /**
+   * One decision at a time per action, marked in the store before the request: the card shows it
+   * under way wherever it is drawn (a recycled cell, a reply read again), and a second press, even
+   * in the same frame, sends nothing. The mark goes once the card shows where the action stands.
+   */
+  async function decide(id: string, decision: ActionDecision): Promise<ActionOutcome> {
+    if (!store().startSending(id, decision)) return { ok: true };
+    try {
+      return await attempt(id, () => client.decideAction(id, decision));
+    } finally {
+      store().endSending(id);
+    }
+  }
+
+  return {
+    confirm: (id) => decide(id, 'confirm'),
+    cancel: (id) => decide(id, 'cancel'),
+    edit: (id, args) => attempt(id, () => client.editAction(id, args)),
+  };
+}
+
+/** The app's: the action client, and the store of the open conversation. */
+export const actionCardHandlers = createActionCardHandlers(actionApi, () =>
+  useMessageStore.getState(),
+);

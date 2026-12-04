@@ -14,7 +14,7 @@ import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { ACCESSORIES } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
-import { conversationSource, source } from '../fakeServer';
+import { ACTION_ID, conversationSource, issueAction, source } from '../fakeServer';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
 const mockCitedSourcesRender = jest.fn();
@@ -1561,5 +1561,113 @@ describe('ligne « Murphy a retenu »', () => {
     await screen.rerender(reply('a2', 'complete', [remembered]));
 
     expect(polite).not.toHaveBeenCalledWith(LINE, { queue: true });
+  });
+});
+
+describe('carte d’action', () => {
+  const remembered = {
+    id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000001',
+    kind: 'saved' as const,
+    factId: '3f1c2b4a-5d6e-4f70-8a9b-000000000001',
+    text: 'Habite à Annecy',
+    undone: false,
+  };
+  const memoryActions = {
+    findFact: jest.fn(),
+    correct: jest.fn(),
+    remove: jest.fn(),
+    undo: jest.fn(),
+  };
+  const handlers = { confirm: jest.fn(), cancel: jest.fn(), edit: jest.fn() };
+
+  it('se place après les sources, les étapes et la ligne mémoire, hors de la cellule, avant « Réessayer »', async () => {
+    await render(
+      <AssistantMessage
+        content="Je te propose cette issue [1]."
+        status="interrupted"
+        sources={[source(1, 'ville.exemple.test')]}
+        activity={[{ label: 'a cherché « marché »', state: 'done' }]}
+        memory={[remembered]}
+        memoryActions={memoryActions}
+        actions={[issueAction()]}
+        actionHandlers={handlers}
+        onCopy={jest.fn()}
+        onRetry={jest.fn()}
+      />,
+    );
+
+    expect(within(screen.getByTestId('assistant-message')).queryByTestId('action-card')).toBeNull();
+    const tree = renderedTree();
+    const card = tree.indexOf('"testID":"action-card"');
+    expect(card).toBeGreaterThan(-1);
+    expect(tree.indexOf('sources-pill')).toBeLessThan(card);
+    expect(tree.indexOf('steps-button')).toBeLessThan(card);
+    expect(tree.indexOf('Murphy a retenu : Habite à Annecy')).toBeLessThan(card);
+    expect(card).toBeLessThan(tree.indexOf('Réessayer la réponse'));
+  });
+
+  it('une cellule recyclée pour une autre réponse ne dit pas l’état de sa carte', async () => {
+    const polite = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    polite.mockClear();
+    const reply = (messageKey: string, action: ReturnType<typeof issueAction>) => (
+      <AssistantMessage
+        messageKey={messageKey}
+        content="Je te propose cette issue."
+        status="complete"
+        actions={[action]}
+        actionHandlers={handlers}
+        onCopy={jest.fn()}
+      />
+    );
+    await render(reply('a1', issueAction()));
+
+    await screen.rerender(reply('a2', issueAction({ state: 'cancelled' })));
+
+    expect(screen.getByTestId('action-line')).toBeOnTheScreen();
+    expect(polite).not.toHaveBeenCalled();
+  });
+
+  it('montre la décision en cours d’envoi tenue par le store, même quand la clé change', async () => {
+    const reply = (messageKey: string) => (
+      <AssistantMessage
+        messageKey={messageKey}
+        content="Je te propose cette issue."
+        status="complete"
+        actions={[issueAction()]}
+        actionHandlers={handlers}
+        sendingActions={{ [ACTION_ID]: 'confirm' }}
+        onCopy={jest.fn()}
+      />
+    );
+    await render(reply('local-reply-1'));
+    expect(screen.getByTestId('action-card-status')).toHaveTextContent('Création sur GitHub…');
+
+    // La réponse reçoit l’identifiant du serveur : la carte est montée de nouveau.
+    await screen.rerender(reply('9f8e7d6c-5b4a-4392-8170-000000000001'));
+
+    expect(screen.getByTestId('action-card-status')).toHaveTextContent('Création sur GitHub…');
+    expect(screen.getByRole('button', { name: 'Créer l’issue' })).toBeDisabled();
+  });
+
+  it('ne montre aucune carte sans action, ni sans ce qu’elle fait', async () => {
+    await render(
+      <AssistantMessage
+        content="Bonjour."
+        status="complete"
+        actionHandlers={handlers}
+        onCopy={jest.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('action-card')).toBeNull();
+
+    await screen.rerender(
+      <AssistantMessage
+        content="Bonjour."
+        status="complete"
+        actions={[issueAction()]}
+        onCopy={jest.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('action-card')).toBeNull();
   });
 });

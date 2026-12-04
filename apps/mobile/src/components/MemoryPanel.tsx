@@ -1,12 +1,13 @@
 import { MAX_MEMORY_FACT_LENGTH, memoryFactTextSchema, type MemoryFact } from '@murphy/shared';
-import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { MemoryOutcome } from '../api/memory';
 import { factDate, factSource, originLabel } from '../format/memory';
-import { countedLength } from '../format/textLength';
-import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH } from '../theme';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
+import { CountedField } from './CountedField';
+import { useSender } from './useSender';
 
 /** What the Mémoire screen opens a panel for. */
 export type MemoryPanelRequest =
@@ -56,34 +57,6 @@ export function MemoryPanel({ request, ...props }: MemoryPanelProps) {
 }
 
 type PanelProps = Omit<MemoryPanelProps, 'request'>;
-
-/**
- * Sends one change at a time and keeps its failure. `close` does nothing while the server is
- * answering. The panel of the line « Murphy a retenu » uses it too.
- */
-export function useSender(onClose: () => void) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Set at once: a second press in the same frame, before the panel shows it is busy, does nothing.
-  const sending = useRef(false);
-
-  async function send(action: () => Promise<MemoryOutcome>): Promise<void> {
-    if (sending.current) return;
-    sending.current = true;
-    setBusy(true);
-    setError(null);
-    const outcome = await action();
-    sending.current = false;
-    setBusy(false);
-    if (!outcome.ok) setError(outcome.message);
-  }
-
-  function close() {
-    if (!sending.current) onClose();
-  }
-
-  return { busy, error, setError, send, close };
-}
 
 /** Screen readers are told a confirmation's question: the button pressed is gone. */
 export function useAnnounce(text: string | null) {
@@ -289,37 +262,14 @@ interface FactFieldProps {
  * The text of a fact, with its counter: 120 characters at most, counted like the server. The
  * panel of the line « Murphy a retenu » uses it too.
  */
-export function FactField({
-  label,
-  value,
-  placeholder,
-  editable,
-  onChange,
-  onSubmit,
-}: FactFieldProps) {
-  // Counted like the server's schema (`countedLength`).
-  const length = countedLength(value);
+export function FactField(props: FactFieldProps) {
   return (
-    <>
-      <Text style={styles.label}>{label}</Text>
-      {/* The label above carries the same words: the end-to-end flows find the field by its id. */}
-      <TextInput
-        testID="memory-fact-input"
-        accessibilityLabel={label}
-        style={sheetStyles.input}
-        value={value}
-        onChangeText={onChange}
-        onSubmitEditing={onSubmit}
-        editable={editable}
-        autoFocus
-        returnKeyType="done"
-        placeholder={placeholder}
-        placeholderTextColor={colors.textSecondary}
-      />
-      <Text
-        style={[styles.counter, length > MAX_MEMORY_FACT_LENGTH && styles.counterOver]}
-      >{`${String(length)} / ${String(MAX_MEMORY_FACT_LENGTH)}`}</Text>
-    </>
+    <CountedField
+      testID="memory-fact-input"
+      max={MAX_MEMORY_FACT_LENGTH}
+      returnKeyType="done"
+      {...props}
+    />
   );
 }
 
@@ -327,17 +277,4 @@ const styles = StyleSheet.create({
   meta: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
   link: { minHeight: MIN_TOUCH, justifyContent: 'center' },
   linkText: { color: colors.accent, fontFamily: fontFamily.semiBold },
-  label: {
-    color: colors.textSecondary,
-    fontFamily: fontFamily.semiBold,
-    fontSize: fontSize.caption,
-  },
-  counter: {
-    alignSelf: 'flex-end',
-    marginTop: -spacing[1],
-    color: colors.textSecondary,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.caption,
-  },
-  counterOver: { color: colors.danger },
 });

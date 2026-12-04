@@ -11,6 +11,7 @@ import { offlineBannerLayout } from '../components/OfflineBanner';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
 import { listenForeground, useConversationStore } from '../state/conversations';
+import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
 
@@ -32,9 +33,17 @@ function useRefresh(settings: Settings | null | undefined): void {
   }, [settings]);
   useEffect(
     () =>
-      listenForeground(AppState, () => {
-        void refresh();
-      }),
+      listenForeground(
+        AppState,
+        () => {
+          useMessageStore.getState().resumeActionWatch('background');
+          void refresh();
+        },
+        // In the background, a running action is no longer read again: it is at the return.
+        () => {
+          useMessageStore.getState().pauseActionWatch('background');
+        },
+      ),
     [],
   );
 }

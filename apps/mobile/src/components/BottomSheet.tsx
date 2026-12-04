@@ -90,6 +90,8 @@ interface SheetActionProps {
   /** Waiting for the server: disabled, and said so to screen readers. */
   busy?: boolean;
   disabled?: boolean;
+  /** For the end-to-end flows. */
+  testID?: string;
 }
 
 /** A button of a panel, 44 px high; « Supprimer » and the like in red (`danger`). */
@@ -99,10 +101,12 @@ export function SheetAction({
   danger = false,
   busy = false,
   disabled = false,
+  testID,
 }: SheetActionProps) {
   const off = busy || disabled;
   return (
     <Pressable
+      testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ busy, disabled: off }}
@@ -116,10 +120,10 @@ export function SheetAction({
 }
 
 /** The failure of the last try, read out by screen readers as it appears. */
-export function SheetError({ message }: { message: string | null }) {
+export function SheetError({ message, testID }: { message: string | null; testID?: string }) {
   if (message === null) return null;
   return (
-    <Text accessibilityLiveRegion="polite" style={styles.error}>
+    <Text testID={testID} accessibilityLiveRegion="polite" style={styles.error}>
       {message}
     </Text>
   );

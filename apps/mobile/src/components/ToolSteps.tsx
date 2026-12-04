@@ -6,16 +6,12 @@ import { capitalize, stepsAccessibilityLabel, stepsSummary } from '../format/act
 import type { ActivityStep } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { Chevron } from './Chevron';
+import { HIDDEN } from './common';
 
 // Sizes of mockup B (#103), validated by the owner.
 const ICON_SIZE = 14;
 const FAILURE_DOT = 7;
 const LIST_LINE = 20;
-
-const HIDDEN = {
-  accessibilityElementsHidden: true,
-  importantForAccessibility: 'no-hide-descendants',
-} as const;
 
 const ICON_LINE = { strokeWidth: 1.8, strokeLinecap: 'round', fill: 'none' } as const;
 
