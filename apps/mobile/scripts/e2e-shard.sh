@@ -12,10 +12,27 @@ out="$RUNNER_TEMP/maestro-output"
 mkdir -p "$out"
 
 # Juste après la reprise de l'instantané, le système peut afficher « Pixel Launcher isn't
-# responding » par-dessus l'appli, et la fenêtre reste ouverte : Maestro ne voit plus l'appli. Le
-# réglage hide_error_dialogs n'est relu qu'au prochain changement de configuration : ces fenêtres
-# sont donc fermées par la diffusion CLOSE_SYSTEM_DIALOGS, à laquelle elles obéissent. Les parcours
-# ferment aussi celle qui apparaîtrait plus tard (e2e/common/reglages.yaml).
+# responding » par-dessus l'appli, et la fenêtre reste ouverte : Maestro ne voit plus l'appli.
+# Le réglage hide_error_dialogs n'est lu par le système qu'au changement suivant de sa
+# configuration : un aller-retour de la taille du texte (font_scale), avant l'installation de
+# l'appli, le lui fait relire. Le système ferme alors sans fenêtre l'appli qui ne répond plus (le
+# launcher redémarre seul ; si c'était l'appli testée, le parcours échouerait, ses éléments
+# disparus). Une fenêtre déjà ouverte est fermée par la diffusion CLOSE_SYSTEM_DIALOGS.
+hide_error_dialogs() {
+  local shown=''
+  adb shell settings put global hide_error_dialogs 1
+  adb shell settings put system font_scale 1.15
+  # Jusqu'à 10 s pour que le système applique la nouvelle configuration.
+  for _ in $(seq 20); do
+    shown=$(adb shell "dumpsys activity | grep -m1 -o 'mShowDialogs=[a-z]*'" || true)
+    if [ "$shown" = mShowDialogs=false ]; then break; fi
+    sleep 0.5
+  done
+  adb shell settings put system font_scale 1.0
+  echo "Fenêtres d'erreur du système : ${shown:-mShowDialogs introuvable}"
+  close_system_dialogs
+}
+
 close_system_dialogs() {
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null || true
 }
@@ -27,9 +44,8 @@ capture_screen() {
 }
 
 adb wait-for-device
-adb shell settings put global hide_error_dialogs 1
+hide_error_dialogs
 adb install -r "$APK"
-close_system_dialogs
 
 if [ "${E2E_COLD_START:-0}" = 1 ]; then
   # Trois lancements après un arrêt forcé, avec 3 s pour que l'appli finisse de s'afficher.

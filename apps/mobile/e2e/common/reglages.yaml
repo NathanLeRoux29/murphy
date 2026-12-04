@@ -9,16 +9,6 @@ env:
 ---
 - clearState
 - launchApp
-# Sur l'émulateur du CI, la fenêtre « Pixel Launcher isn't responding » (ou celle de System UI),
-# juste après la reprise de l'instantané, peut couvrir l'appli et y rester : « Wait » la ferme. Seules
-# ces deux fenêtres du système sont fermées : si l'appli elle-même ne répond plus, sa fenêtre reste
-# et le parcours échoue.
-- runFlow:
-    when:
-      visible: "(Pixel Launcher|System UI) isn't responding"
-    commands:
-      - tapOn:
-          id: android:id/aerr_wait
 - extendedWaitUntil:
     visible:
       id: settings-screen
