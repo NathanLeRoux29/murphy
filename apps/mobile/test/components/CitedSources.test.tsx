@@ -1,4 +1,4 @@
-import type { Source } from '@murphy/shared';
+import type { ReplySource, Source } from '@murphy/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { useState } from 'react';
 import {
@@ -14,7 +14,7 @@ import {
 
 import { CitedSources } from '../../src/components/CitedSources';
 import { colors, fontFamily, MIN_TOUCH, sourceColors } from '../../src/theme';
-import { source } from '../fakeServer';
+import { conversationSource, source } from '../fakeServer';
 
 const openURL = jest.spyOn(Linking, 'openURL');
 const alert = jest.spyOn(Alert, 'alert');
@@ -330,6 +330,130 @@ describe('pastille des sources', () => {
       expect.stringContaining('http://192.168.1.1/admin'),
       expect.any(Array),
     );
+  });
+
+  describe('discussion citée', () => {
+    const farBreton = conversationSource(1);
+    const web = source(2, 'recettes.exemple.test', 'Recette fictive des crêpes');
+
+    beforeEach(() => {
+      // Le 4 décembre 2026 : la discussion du 12 novembre est de l'année, sans son année.
+      jest.useFakeTimers({ now: new Date('2026-12-04T12:00:00.000Z') });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    async function renderWith(
+      sources: readonly ReplySource[],
+      props: Partial<Parameters<typeof CitedSources>[0]> = {},
+    ) {
+      await render(<CitedSources sources={sources} expanded onToggle={jest.fn()} {...props} />);
+    }
+
+    it('montre une bulle, « Tes discussions · 12 nov. » et le titre, numérotés comme le texte', async () => {
+      await renderWith([farBreton, web]);
+
+      const row = screen.getByTestId('source-1');
+      expect(within(row).getByText('1')).toBeOnTheScreen();
+      expect(within(row).getByText('Tes discussions · 12 nov.')).toBeOnTheScreen();
+      expect(within(row).getByText('Recette du far breton')).toBeOnTheScreen();
+      expect(
+        within(row).getByTestId('source-1-conversation-icon', { includeHiddenElements: true }),
+      ).toBeTruthy();
+      // La page web garde son initiale.
+      expect(
+        within(screen.getByTestId('source-2')).getByText('recettes.exemple.test'),
+      ).toBeTruthy();
+    });
+
+    it('montre « Discussion sans titre » pour une discussion sans titre', async () => {
+      await renderWith([{ ...farBreton, title: null }]);
+
+      expect(
+        within(screen.getByTestId('source-1')).getByText('Discussion sans titre'),
+      ).toBeTruthy();
+    });
+
+    it('la pastille montre la bulle à la place d’une initiale', async () => {
+      await renderWith([farBreton, web], { expanded: false });
+
+      const discs = screen.getAllByTestId('source-initial-circle', { includeHiddenElements: true });
+      expect(discs).toHaveLength(2);
+      expect(
+        within(discs[0] ?? pill()).getByTestId('source-initial-conversation', {
+          includeHiddenElements: true,
+        }),
+      ).toBeTruthy();
+      const letters = screen.getAllByTestId('source-initial', { includeHiddenElements: true });
+      expect(letters.map((letter) => letter.props['children'] as unknown)).toEqual(['R']);
+    });
+
+    it('est un lien « Source 1 : tes discussions, 12 novembre, … », qui ouvre la discussion', async () => {
+      const onOpenConversation = jest.fn();
+      await renderWith([farBreton], { onOpenConversation });
+
+      const row = screen.getByRole('link', {
+        name: 'Source 1 : tes discussions, 12 novembre, Recette du far breton',
+      });
+      expect(row).toBe(screen.getByTestId('source-1'));
+      expect(row.props['accessibilityHint']).toBe('Ouvre la discussion');
+      expect(row).toHaveStyle({ minHeight: MIN_TOUCH });
+
+      await fireEvent.press(row);
+
+      expect(onOpenConversation).toHaveBeenCalledWith(farBreton);
+      expect(openURL).not.toHaveBeenCalled();
+    });
+
+    it('se met en évidence comme une page web quand son numéro est touché', async () => {
+      await renderWith([farBreton, web], { highlighted: 1 });
+
+      expect(screen.getByTestId('source-1').props['accessibilityState']).toMatchObject({
+        selected: true,
+      });
+      expect(highlightStyle(1).backgroundColor).toBe(colors.accentDim);
+    });
+
+    describe('supprimée depuis', () => {
+      const deleted = new Set([farBreton.conversationId]);
+
+      it('devient grise, « Discussion supprimée », et ne se touche plus', async () => {
+        const onOpenConversation = jest.fn();
+        await renderWith([farBreton, web], {
+          onOpenConversation,
+          deletedConversations: deleted,
+        });
+
+        const row = screen.getByTestId('source-1');
+        expect(within(row).getByText('Discussion supprimée')).toBeOnTheScreen();
+        expect(within(row).queryByText('Recette du far breton')).toBeNull();
+        for (const text of ['1', 'Tes discussions · 12 nov.', 'Discussion supprimée']) {
+          expect(within(row).getByText(text)).toHaveStyle({ color: colors.textSecondary });
+        }
+        expect(
+          within(row).getByTestId('source-1-initial', { includeHiddenElements: true }),
+        ).toHaveStyle({ backgroundColor: colors.borderStrong });
+
+        await fireEvent.press(row);
+
+        expect(onOpenConversation).not.toHaveBeenCalled();
+        // Plus un lien : seule la page web en reste un.
+        expect(screen.getAllByRole('link')).toEqual([screen.getByTestId('source-2')]);
+      });
+
+      it('se lit « Source 1 : tes discussions, 12 novembre, discussion supprimée », sans indice', async () => {
+        await renderWith([farBreton], { deletedConversations: deleted });
+
+        const row = screen.getByLabelText(
+          'Source 1 : tes discussions, 12 novembre, discussion supprimée',
+        );
+        expect(row).toBe(screen.getByTestId('source-1'));
+        expect(row.props['accessibilityHint']).toBeUndefined();
+        expect(row.props['accessibilityState']).toMatchObject({ disabled: true });
+      });
+    });
   });
 
   it('montre le site tel que le serveur l’envoie, punycode compris', async () => {

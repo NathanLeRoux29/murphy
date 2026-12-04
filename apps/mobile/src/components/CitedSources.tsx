@@ -1,16 +1,31 @@
-import type { Source } from '@murphy/shared';
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import {
+  isWebSource,
+  type ConversationSource,
+  type ReplySource,
+  type Source,
+} from '@murphy/shared';
+import { memo, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 
+import {
+  conversationSourceLabel,
+  conversationSourceOrigin,
+  conversationSourceTitle,
+} from '../format/conversationSources';
 import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
 import { Chevron } from './Chevron';
+import { useFade } from './useFade';
 import { useReducedMotion } from './useReducedMotion';
 
 export interface CitedSourcesProps {
-  /** The sources the reply cites, numbered 1, 2, 3… as its text shows them. */
-  sources: readonly Source[];
+  /**
+   * The sources the reply cites, numbered 1, 2, 3… as its text shows them: web pages and messages
+   * of earlier conversations, in one series.
+   */
+  sources: readonly ReplySource[];
   /** Whether the list shows under the pill. */
   expanded: boolean;
   /** Called when the pill is touched: shows or hides the list. */
@@ -22,6 +37,13 @@ export interface CitedSourcesProps {
   highlighted?: number | undefined;
   /** Shown next to the pill, on its line (the button of the steps), even without sources. */
   beside?: ReactNode;
+  /** Called when a cited conversation is touched in the list: opens it at the message cited. */
+  onOpenConversation?: ((source: ConversationSource) => void) | undefined;
+  /**
+   * The cited conversations the server no longer has (deleted since): their row is grey, says
+   * « Discussion supprimée », and is not touchable.
+   */
+  deletedConversations?: ReadonlySet<string> | undefined;
 }
 
 // Sizes of mockup C (step 3), validated by the owner.
@@ -38,6 +60,9 @@ const ROW_INITIAL_RADIUS = 7;
 const ROW_TEXT = 12;
 const ROW_TITLE = 14;
 const NUMBER_WIDTH = 14;
+/** The speech bubble of a cited conversation, in its disc (step 4 mockup, option B). */
+const PILL_ICON_SIZE = 11;
+const ROW_ICON_SIZE = 13;
 
 /** « 1 source », « 2 sources ». */
 function countLabel(count: number): string {
@@ -53,8 +78,53 @@ function discColor(number: number): string {
 /** How long the highlight of a source takes to show or to fade, in ms (mockup C). */
 const HIGHLIGHT_FADE_MS = 250;
 
-interface SourceRowProps {
-  source: Source;
+/** The speech bubble that stands for a conversation, in place of a site's initial. */
+function ConversationIcon({
+  size,
+  color,
+  testID,
+}: {
+  size: number;
+  color: string;
+  testID: string;
+}) {
+  return (
+    <Svg testID={testID} width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        d="M4 5h16v11H9l-5 4z"
+        fill="none"
+        stroke={color}
+        strokeWidth={2.4}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+/** The background behind a row whose number was touched in the text, for the eye only. */
+function RowHighlight({
+  number,
+  selected,
+  reduceMotion,
+}: {
+  number: number;
+  selected: boolean;
+  reduceMotion: boolean;
+}) {
+  const opacity = useFade(selected, reduceMotion, HIGHLIGHT_FADE_MS);
+  return (
+    <Animated.View
+      testID={`source-${String(number)}-highlight`}
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.highlight, { opacity }]}
+    />
+  );
+}
+
+interface SourceRowProps<T> {
+  source: T;
   /** Whether its number was touched in the text: a background shows it out. */
   selected: boolean;
   /** Whether the background changes at once, the system asking for fewer animations. */
@@ -62,27 +132,7 @@ interface SourceRowProps {
 }
 
 /** A source of the list: number, initial, site and title. Touching it opens it. */
-function SourceRow({ source, selected, reduceMotion }: SourceRowProps) {
-  const [opacity] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const target = selected ? 1 : 0;
-    if (reduceMotion) {
-      opacity.setValue(target);
-      return undefined;
-    }
-    const fade = Animated.timing(opacity, {
-      toValue: target,
-      duration: HIGHLIGHT_FADE_MS,
-      // The JS driver: the fade runs once, on a touch, while the list stands still, so the JS
-      // thread is free; a quarter of a second on one small view costs nothing there. The opacity
-      // then stays in step in JS, where the jump of reduced motion (`setValue`) starts from it.
-      useNativeDriver: false,
-    });
-    fade.start();
-    return () => {
-      fade.stop();
-    };
-  }, [opacity, selected, reduceMotion]);
+function SourceRow({ source, selected, reduceMotion }: SourceRowProps<Source>) {
   return (
     <Pressable
       testID={`source-${String(source.number)}`}
@@ -95,13 +145,7 @@ function SourceRow({ source, selected, reduceMotion }: SourceRowProps) {
         openWebLink(source.url);
       }}
     >
-      <Animated.View
-        testID={`source-${String(source.number)}-highlight`}
-        pointerEvents="none"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[styles.highlight, { opacity }]}
-      />
+      <RowHighlight number={source.number} selected={selected} reduceMotion={reduceMotion} />
       <Text style={styles.number}>{source.number}</Text>
       <View
         testID={`source-${String(source.number)}-initial`}
@@ -121,31 +165,130 @@ function SourceRow({ source, selected, reduceMotion }: SourceRowProps) {
   );
 }
 
+interface ConversationRowProps extends SourceRowProps<ConversationSource> {
+  /** Whether the server no longer has the conversation: grey, and not touchable. */
+  deleted: boolean;
+  onOpen: (source: ConversationSource) => void;
+}
+
+/**
+ * A cited conversation in the list: number, speech bubble, « Tes discussions · 12 nov. » and its
+ * title. Touching it opens the conversation at the message cited. Deleted since, it is grey, says
+ * « Discussion supprimée » and does nothing.
+ */
+function ConversationRow({
+  source,
+  selected,
+  reduceMotion,
+  deleted,
+  onOpen,
+}: ConversationRowProps) {
+  const now = new Date();
+  const number = String(source.number);
+  const content = (
+    <>
+      <RowHighlight number={source.number} selected={selected} reduceMotion={reduceMotion} />
+      <Text style={[styles.number, deleted && styles.gone]}>{source.number}</Text>
+      <View
+        testID={`source-${number}-initial`}
+        style={[
+          styles.rowInitial,
+          { backgroundColor: deleted ? colors.borderStrong : discColor(source.number) },
+        ]}
+      >
+        <ConversationIcon
+          testID={`source-${number}-conversation-icon`}
+          size={ROW_ICON_SIZE}
+          color={deleted ? colors.textSecondary : sourceColors.letter}
+        />
+      </View>
+      <View style={styles.rowText}>
+        <Text style={styles.site} numberOfLines={1}>
+          {conversationSourceOrigin(source, now)}
+        </Text>
+        <Text style={[styles.title, deleted && styles.gone]} numberOfLines={1}>
+          {deleted ? 'Discussion supprimée' : conversationSourceTitle(source)}
+        </Text>
+      </View>
+    </>
+  );
+  const label = conversationSourceLabel(source, now, deleted);
+  if (deleted) {
+    return (
+      <View
+        testID={`source-${number}`}
+        accessible
+        accessibilityLabel={label}
+        accessibilityState={{ selected, disabled: true }}
+        style={styles.row}
+      >
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      testID={`source-${number}`}
+      accessibilityRole="link"
+      accessibilityLabel={label}
+      accessibilityHint="Ouvre la discussion"
+      accessibilityState={{ selected }}
+      style={styles.row}
+      onPress={() => {
+        onOpen(source);
+      }}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
+function ignore(): void {
+  // No screen to open a cited conversation on: its row does nothing.
+}
+
+const NO_DELETED: ReadonlySet<string> = new Set();
+
 /** The list under the pill, the source whose number was touched shown out. */
 function SourceList({
   sources,
   highlighted,
   reduceMotion,
+  onOpenConversation,
+  deletedConversations,
 }: {
-  sources: readonly Source[];
+  sources: readonly ReplySource[];
   highlighted: number | undefined;
   reduceMotion: boolean;
+  onOpenConversation: (source: ConversationSource) => void;
+  deletedConversations: ReadonlySet<string>;
 }) {
   return (
     <View testID="sources-list" style={styles.list}>
-      {sources.map((item) => (
-        <SourceRow
-          key={item.number}
-          source={item}
-          selected={item.number === highlighted}
-          reduceMotion={reduceMotion}
-        />
-      ))}
+      {sources.map((item) =>
+        isWebSource(item) ? (
+          <SourceRow
+            key={item.number}
+            source={item}
+            selected={item.number === highlighted}
+            reduceMotion={reduceMotion}
+          />
+        ) : (
+          <ConversationRow
+            key={item.number}
+            source={item}
+            selected={item.number === highlighted}
+            reduceMotion={reduceMotion}
+            deleted={deletedConversations.has(item.conversationId)}
+            onOpen={onOpenConversation}
+          />
+        ),
+      )}
     </View>
   );
 }
 
-/** The pill: the initials of the first sites and « N sources ». */
+/** The pill: the initials of the first sites (a bubble for a conversation) and « N sources ». */
 function SourcesPill({
   sources,
   expanded,
@@ -178,9 +321,17 @@ function SourcesPill({
               { backgroundColor: discColor(item.number) },
             ]}
           >
-            <Text testID="source-initial" style={[styles.initialText, styles.pillInitialText]}>
-              {siteInitial(item.site)}
-            </Text>
+            {isWebSource(item) ? (
+              <Text testID="source-initial" style={[styles.initialText, styles.pillInitialText]}>
+                {siteInitial(item.site)}
+              </Text>
+            ) : (
+              <ConversationIcon
+                testID="source-initial-conversation"
+                size={PILL_ICON_SIZE}
+                color={sourceColors.letter}
+              />
+            )}
           </View>
         ))}
       </View>
@@ -194,7 +345,8 @@ function SourcesPill({
  * Under a reply of Murphy that cites sources: a pill with the initials of the first sites and
  * « N sources », which shows or hides the list (number, initial, site, title), and `beside` next
  * to it. Nothing without sources but `beside`. The server writes a site whose name mixes scripts
- * in punycode: it is shown as it comes.
+ * in punycode: it is shown as it comes. A cited conversation shows a speech bubble in place of an
+ * initial, « Tes discussions · 12 nov. » and its title, and opens through `onOpenConversation`.
  */
 export const CitedSources = memo(function CitedSources({
   sources,
@@ -202,6 +354,8 @@ export const CitedSources = memo(function CitedSources({
   onToggle,
   highlighted,
   beside,
+  onOpenConversation = ignore,
+  deletedConversations = NO_DELETED,
 }: CitedSourcesProps) {
   // Read while the list is folded: the first highlight after a number unfolds it knows already.
   const reduceMotion = useReducedMotion();
@@ -216,7 +370,13 @@ export const CitedSources = memo(function CitedSources({
         {beside}
       </View>
       {expanded && sources.length > 0 && (
-        <SourceList sources={sources} highlighted={highlighted} reduceMotion={reduceMotion} />
+        <SourceList
+          sources={sources}
+          highlighted={highlighted}
+          reduceMotion={reduceMotion}
+          onOpenConversation={onOpenConversation}
+          deletedConversations={deletedConversations}
+        />
       )}
     </View>
   );
@@ -296,4 +456,6 @@ const styles = StyleSheet.create({
   rowText: { flex: 1 },
   site: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: ROW_TEXT },
   title: { color: colors.text, fontFamily: fontFamily.regular, fontSize: ROW_TITLE },
+  /** A cited conversation deleted since: its number and its line are grey. */
+  gone: { color: colors.textSecondary },
 });

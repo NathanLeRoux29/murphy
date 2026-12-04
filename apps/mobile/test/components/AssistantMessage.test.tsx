@@ -509,28 +509,83 @@ describe('sources de la réponse', () => {
     ).toBeNull();
   });
 
-  it('montre les pages web seules : une discussion citée attend de savoir s’afficher', async () => {
-    await render(
-      <AssistantMessage
-        content="Le far [1], la pâte [2]."
-        status="complete"
-        sources={[
-          conversationSource(1),
-          source(2, 'recettes.exemple.test', 'Recette fictive des crêpes'),
-        ]}
-        sourcesExpanded
-        onCopy={jest.fn()}
-      />,
-    );
+  describe('discussion citée', () => {
+    const mixed = [
+      conversationSource(1),
+      source(2, 'recettes.exemple.test', 'Recette fictive des crêpes'),
+    ];
 
-    expect(screen.getByRole('button', { name: '1 source' })).toBeOnTheScreen();
-    expect(screen.queryByText('Recette du far breton')).toBeNull();
-    expect(screen.getByText('Recette fictive des crêpes')).toBeOnTheScreen();
-    expect(
-      screen
-        .queryAllByRole('button', { name: /^Source \d+ : / })
-        .map((element) => String(element.props['accessibilityLabel'])),
-    ).toEqual(['Source 2 : recettes.exemple.test']);
+    it('figure avec les pages web, dans la pastille, la liste et le texte', async () => {
+      await render(
+        <AssistantMessage
+          content="Le far [1], la pâte [2]."
+          status="complete"
+          sources={mixed}
+          sourcesExpanded
+          onCopy={jest.fn()}
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: '2 sources' })).toBeOnTheScreen();
+      expect(screen.getByText('Recette du far breton')).toBeOnTheScreen();
+      expect(screen.getByText('Recette fictive des crêpes')).toBeOnTheScreen();
+      expect(
+        screen
+          .queryAllByRole('button', { name: /^Source \d+ : / })
+          .map((element) => String(element.props['accessibilityLabel'])),
+      ).toEqual(['Source 1 : tes discussions', 'Source 2 : recettes.exemple.test']);
+    });
+
+    it('son numéro dans le texte la montre dans la liste, comme une page web', async () => {
+      const onShowSource = jest.fn();
+      await render(
+        <AssistantMessage
+          content="Le far [1]."
+          status="complete"
+          sources={mixed}
+          onShowSource={onShowSource}
+          onCopy={jest.fn()}
+        />,
+      );
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Source 1 : tes discussions' }));
+
+      expect(onShowSource).toHaveBeenCalledWith(1);
+      expect(screen.getByTestId('assistant-message').props['accessibilityActions']).toEqual([
+        { name: 'source-1', label: 'Afficher la source 1' },
+        { name: 'source-2', label: 'Afficher la source 2' },
+      ]);
+    });
+
+    it('s’ouvre par `onOpenConversation`, et se montre supprimée d’après `deletedConversations`', async () => {
+      const onOpenConversation = jest.fn();
+      const { rerender } = await render(
+        <AssistantMessage
+          content="Le far [1]."
+          status="complete"
+          sources={mixed}
+          sourcesExpanded
+          onOpenConversation={onOpenConversation}
+          onCopy={jest.fn()}
+        />,
+      );
+
+      await fireEvent.press(screen.getByTestId('source-1'));
+      expect(onOpenConversation).toHaveBeenCalledWith(conversationSource(1));
+
+      await rerender(
+        <AssistantMessage
+          content="Le far [1]."
+          status="complete"
+          sources={mixed}
+          sourcesExpanded
+          onOpenConversation={onOpenConversation}
+          deletedConversations={new Set([conversationSource(1).conversationId])}
+          onCopy={jest.fn()}
+        />,
+      );
+      expect(within(screen.getByTestId('source-1')).getByText('Discussion supprimée')).toBeTruthy();
+    });
   });
 
   it('visible dès que le texte en cours cite une source, et avant « Réessayer »', async () => {
