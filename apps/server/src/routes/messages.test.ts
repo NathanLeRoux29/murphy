@@ -40,6 +40,7 @@ import {
   WEB_SEARCH_INSTRUCTIONS,
 } from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
+import { ActionWatchers } from '../actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { messageRoutes } from './messages.js';
 
@@ -2192,6 +2193,7 @@ describe('shutting down', () => {
       llm: { streamChat, complete: () => Promise.resolve('') },
       activeReplies,
       titles: new TitleGenerations(),
+      actionWatchers: new ActionWatchers(),
       replySettings: {
         idleTimeoutMs: 1_000,
         pingIntervalMs: 1_000,

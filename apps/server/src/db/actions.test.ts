@@ -1,0 +1,314 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { actionSchema, type ActionProposal } from '@murphy/shared';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ActionError, shownAction, type ActionRefusal } from './actions';
+import { createDb, type Db } from './client';
+
+const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
+const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
+
+const PROPOSAL: ActionProposal = {
+  title: 'Noter « lait »',
+  detail: 'Ajouter « lait » à la liste.',
+};
+const ARGS = { item: 'lait' };
+
+function makeIds() {
+  let counter = 0;
+  return () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`;
+}
+
+/** The action error `fn` throws; any other error is thrown again. */
+function caught(fn: () => unknown): ActionError {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof ActionError) return error;
+    throw error;
+  }
+  throw new Error('Not refused.');
+}
+
+function refusal(fn: () => unknown): ActionRefusal {
+  return caught(fn).reason;
+}
+
+describe('ActionStore', () => {
+  let db: Db;
+  let clock: number;
+
+  beforeEach(() => {
+    clock = 1_000;
+    db = createDb(':memory:', { migrationsFolder, now: () => (clock += 10), newId: makeIds() });
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  /** A conversation with one message of the owner and one reply of Murphy. */
+  function seedReply() {
+    const conversation = db.conversations.create();
+    const user = db.messages.append({
+      conversationId: conversation.id,
+      role: 'user',
+      content: 'Note le lait.',
+      status: 'complete',
+    });
+    const reply = db.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: 'Je te le propose.',
+      status: 'complete',
+    });
+    return { conversationId: conversation.id, userId: user.id, messageId: reply.id };
+  }
+
+  function propose(messageId: string) {
+    return db.actions.propose({ messageId, tool: 'shopping', args: ARGS, proposal: PROPOSAL });
+  }
+
+  describe('propose', () => {
+    it('saves a pending action with the reply, its arguments and its card', () => {
+      const { conversationId, messageId } = seedReply();
+      const action = propose(messageId);
+      expect(action).toEqual({
+        id: action.id,
+        tool: 'shopping',
+        state: 'pending',
+        proposal: PROPOSAL,
+        args: ARGS,
+        messageId,
+        conversationId,
+      });
+      expect(actionSchema.parse(action)).toBeDefined();
+      expect(db.actions.get(action.id)).toEqual(action);
+    });
+
+    it('refuses a second action for the same reply: one per reply, retries included', () => {
+      const { conversationId, messageId } = seedReply();
+      propose(messageId);
+      expect(refusal(() => propose(messageId))).toBe('already_proposed');
+      expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
+    });
+
+    it('refuses a message of the owner, or one that is gone', () => {
+      const { userId } = seedReply();
+      expect(refusal(() => propose(userId))).toBe('message_not_found');
+      expect(refusal(() => propose(UNKNOWN_ID))).toBe('message_not_found');
+    });
+  });
+
+  describe('edit', () => {
+    it('replaces the arguments and the card of a pending action, its state kept', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      const proposal = { title: 'Noter « beurre »', detail: 'Ajouter « beurre ».' };
+      const edited = db.actions.edit(action.id, { args: { item: 'beurre' }, proposal });
+      expect(edited).toEqual({ ...action, args: { item: 'beurre' }, proposal });
+      expect(db.actions.get(action.id)).toEqual(edited);
+    });
+
+    it('edits a failed action too, which stays failed until it is confirmed again', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      db.actions.finish(action.id, { state: 'failed' });
+      const edited = db.actions.edit(action.id, { args: { item: 'beurre' }, proposal: PROPOSAL });
+      expect(edited.state).toBe('failed');
+    });
+
+    it.each(['running', 'done', 'cancelled'] as const)(
+      'refuses to edit a %s action, changing nothing',
+      (state) => {
+        const { messageId } = seedReply();
+        const action = propose(messageId);
+        bring(action.id, state);
+        const error = caught(() =>
+          db.actions.edit(action.id, { args: { item: 'beurre' }, proposal: PROPOSAL }),
+        );
+        expect(error.reason).toBe('conflict');
+        expect(error.message).toBe(CONFLICTS[state]);
+        expect(db.actions.get(action.id)?.args).toEqual(ARGS);
+      },
+    );
+
+    it('refuses an unknown action', () => {
+      expect(refusal(() => db.actions.edit(UNKNOWN_ID, { args: {}, proposal: PROPOSAL }))).toBe(
+        'not_found',
+      );
+    });
+  });
+
+  const CONFLICTS = {
+    running: 'Cette action est déjà en cours.',
+    done: 'Cette action est déjà faite.',
+    cancelled: 'Cette action est annulée.',
+  } as const;
+
+  /** Takes a pending action to `state` through the transitions the routes use. */
+  function bring(id: string, state: 'running' | 'done' | 'failed' | 'cancelled'): void {
+    if (state === 'cancelled') {
+      db.actions.cancel(id);
+      return;
+    }
+    db.actions.start(id);
+    if (state === 'done') db.actions.finish(id, { state: 'done' });
+    if (state === 'failed') db.actions.finish(id, { state: 'failed' });
+  }
+
+  describe('the decisions', () => {
+    it('starts a pending action: running, once only', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      expect(db.actions.start(action.id)).toEqual({ ...action, state: 'running' });
+      const error = caught(() => db.actions.start(action.id));
+      expect(error.reason).toBe('conflict');
+      expect(error.message).toBe(CONFLICTS.running);
+    });
+
+    it('finishes a running action done, with its result', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const result = { label: 'Lait noté', url: 'https://exemple.test/liste' };
+      expect(db.actions.finish(action.id, { state: 'done', result })).toEqual({
+        ...action,
+        state: 'done',
+        result,
+      });
+      expect(refusal(() => db.actions.start(action.id))).toBe('conflict');
+      expect(refusal(() => db.actions.cancel(action.id))).toBe('conflict');
+    });
+
+    it('finishes a running action failed, which can be started again or cancelled', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      expect(db.actions.finish(action.id, { state: 'failed' })?.state).toBe('failed');
+      expect(db.actions.start(action.id).state).toBe('running');
+      db.actions.finish(action.id, { state: 'failed' });
+      expect(db.actions.cancel(action.id).state).toBe('cancelled');
+    });
+
+    it('finishes only a running action: anything else is left as it is', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      expect(db.actions.finish(action.id, { state: 'done' })).toBeUndefined();
+      expect(db.actions.get(action.id)?.state).toBe('pending');
+      expect(db.actions.finish(UNKNOWN_ID, { state: 'failed' })).toBeUndefined();
+    });
+
+    it('cancels a pending action, once only', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      expect(db.actions.cancel(action.id).state).toBe('cancelled');
+      const error = caught(() => db.actions.cancel(action.id));
+      expect(error.message).toBe(CONFLICTS.cancelled);
+      expect(refusal(() => db.actions.start(action.id))).toBe('conflict');
+    });
+
+    it('refuses to cancel a running action', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      expect(caught(() => db.actions.cancel(action.id)).message).toBe(CONFLICTS.running);
+    });
+
+    it('refuses an unknown action', () => {
+      expect(refusal(() => db.actions.start(UNKNOWN_ID))).toBe('not_found');
+      expect(refusal(() => db.actions.cancel(UNKNOWN_ID))).toBe('not_found');
+      expect(db.actions.get(UNKNOWN_ID)).toBeUndefined();
+    });
+
+    it('fails the actions left running by a hard stop of the server', () => {
+      const first = seedReply();
+      const second = seedReply();
+      const running = propose(first.messageId);
+      const pending = propose(second.messageId);
+      db.actions.start(running.id);
+      db.actions.failRunning();
+      expect(db.actions.get(running.id)?.state).toBe('failed');
+      expect(db.actions.get(pending.id)?.state).toBe('pending');
+    });
+  });
+
+  describe('byMessage', () => {
+    it('gives each reply of a conversation its actions, and nothing of the others', () => {
+      const one = seedReply();
+      const other = seedReply();
+      const action = propose(one.messageId);
+      propose(other.messageId);
+      expect(db.actions.byMessage(one.conversationId)).toEqual(
+        new Map([[one.messageId, [shownAction(action)]]]),
+      );
+    });
+
+    it('leaves out an action it cannot read, never the conversation', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-actions-'));
+      try {
+        const file = path.join(dir, 'murphy.sqlite');
+        const onFile = createDb(file, { migrationsFolder, newId: makeIds() });
+        const { id: conversationId } = onFile.conversations.create();
+        const reply = onFile.messages.append({
+          conversationId,
+          role: 'assistant',
+          content: 'Je te le propose.',
+          status: 'complete',
+        });
+        const action = onFile.actions.propose({
+          messageId: reply.id,
+          tool: 'shopping',
+          args: ARGS,
+          proposal: PROPOSAL,
+        });
+        const raw = new Database(file);
+        raw.prepare('UPDATE actions SET proposal = ? WHERE id = ?').run('{"title":""}', action.id);
+        raw.close();
+        expect(onFile.actions.byMessage(conversationId)).toEqual(new Map());
+        expect(onFile.messages.list(conversationId)[0]).not.toHaveProperty('actions');
+        onFile.close();
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('fails at startup an action a hard stop left running', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-actions-'));
+      try {
+        const file = path.join(dir, 'murphy.sqlite');
+        const before = createDb(file, { migrationsFolder });
+        const { id: conversationId } = before.conversations.create();
+        const reply = before.messages.append({
+          conversationId,
+          role: 'assistant',
+          content: 'Je te le propose.',
+          status: 'complete',
+        });
+        const action = before.actions.propose({
+          messageId: reply.id,
+          tool: 'shopping',
+          args: ARGS,
+          proposal: PROPOSAL,
+        });
+        before.actions.start(action.id);
+        before.close();
+        const after = createDb(file, { migrationsFolder });
+        expect(after.actions.get(action.id)?.state).toBe('failed');
+        after.close();
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('goes with its reply, and its conversation', () => {
+      const { conversationId, messageId } = seedReply();
+      const action = propose(messageId);
+      db.conversations.remove(conversationId);
+      expect(db.actions.get(action.id)).toBeUndefined();
+    });
+  });
+});

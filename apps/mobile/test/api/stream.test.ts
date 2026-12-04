@@ -1,5 +1,6 @@
 import {
   encodeStreamEvent,
+  type Action,
   type MemoryEvent,
   type ReplySource,
   type StreamEvent,
@@ -48,6 +49,15 @@ const NOMINAL = sse(start, delta('Bonjour ! '), delta('Crêpes, café et 🥞 au
   title: 'Petit-déjeuner',
 });
 
+/** An action Murphy proposed, waiting for the owner. */
+const ACTION: Action = {
+  id: ID,
+  tool: 'agenda_add',
+  state: 'pending',
+  proposal: { title: 'Ajouter un rendez-vous', detail: 'Mardi 10 h 00.' },
+  args: { day: 'mardi' },
+};
+
 type Recorded =
   | ['start', { userMessageId: string; assistantMessageId: string }]
   | ['delta', string]
@@ -56,8 +66,8 @@ type Recorded =
   | ['error', { code: string; message: string }]
   | ['tool-start', { toolCallId: string; tool?: string; label: string }]
   | ['tool-result', { toolCallId: string; tool?: string; label: string; state?: string }]
-  | ['action-proposed', { actionId: string; title: string; detail: string }]
-  | ['action-decided', { actionId: string; approved: boolean }]
+  | ['action-proposed', Action]
+  | ['action-decided', Action]
   | ['sources', ReplySource[]]
   | ['memory', MemoryEvent]
   | ['failure', ApiFailure]
@@ -432,7 +442,7 @@ describe('découpage du flux', () => {
       toolCallId: ID,
       label: 'Murphy regarde la météo à Villebidon…',
     };
-    const decided: StreamEvent = { type: 'action-decided', actionId: ID, approved: false };
+    const decided: StreamEvent = { type: 'action-decided', action: ACTION };
     const text = sse(start, toolStart, delta('Salut.'), decided, done);
     const harness = setup((call) => sseText(text, call));
     const rec = recorder();
@@ -632,13 +642,9 @@ describe('découpage du flux', () => {
       label: 'Murphy regarde la météo à Villebidon…',
     };
     const toolResult: StreamEvent = { type: 'tool-result', toolCallId: ID, label: 'a regardé' };
-    const proposed: StreamEvent = {
-      type: 'action-proposed',
-      actionId: ID,
-      title: 'Ajouter un rendez-vous',
-      detail: 'Mardi 10 h 00.',
-    };
-    const decided: StreamEvent = { type: 'action-decided', actionId: ID, approved: true };
+    const proposed: StreamEvent = { type: 'action-proposed', action: ACTION };
+    const confirmed: Action = { ...ACTION, state: 'done', result: { label: 'Rendez-vous ajouté' } };
+    const decided: StreamEvent = { type: 'action-decided', action: confirmed };
     const text = sse(start, toolStart, toolResult, proposed, decided, delta('Voilà.'), done);
     const harness = setup((call) => sseText(text, call));
     const rec = recorder();
@@ -659,11 +665,8 @@ describe('découpage du flux', () => {
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['tool-start', { toolCallId: ID, label: 'Murphy regarde la météo à Villebidon…' }],
       ['tool-result', { toolCallId: ID, label: 'a regardé' }],
-      [
-        'action-proposed',
-        { actionId: ID, title: 'Ajouter un rendez-vous', detail: 'Mardi 10 h 00.' },
-      ],
-      ['action-decided', { actionId: ID, approved: true }],
+      ['action-proposed', ACTION],
+      ['action-decided', confirmed],
       ['delta', 'Voilà.'],
       ['done', ASSISTANT_ID],
       ['end', 'done'],

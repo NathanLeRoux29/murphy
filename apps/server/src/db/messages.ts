@@ -11,6 +11,7 @@ import {
   type Source,
 } from '@murphy/shared';
 import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import type { ActionStore } from './actions';
 import type { DrizzleDb } from './client';
 import type { MemoryStore } from './memory';
 import { searchMessages, type MessageMatch, type SearchOptions } from './messageSearch';
@@ -46,7 +47,10 @@ export interface MessageStore {
    * a bubble still running then was left by a server stopped hard during a tool.
    */
   cancelRunningActivity(): void;
-  /** The messages of a conversation, in order, each reply with what it did to the memory. */
+  /**
+   * The messages of a conversation, in order, each reply with what it did to the memory and the
+   * action it proposed.
+   */
   list(conversationId: string): Message[];
   /** The texts of the owner's messages of the conversation, in order: nothing else is read. */
   userContents(conversationId: string): string[];
@@ -118,7 +122,10 @@ export function createMessageStore(
   db: DrizzleDb,
   now: () => number,
   newId: () => string,
-  memory: Pick<MemoryStore, 'eventsByMessage'>,
+  {
+    memory,
+    actions,
+  }: { memory: Pick<MemoryStore, 'eventsByMessage'>; actions: Pick<ActionStore, 'byMessage'> },
 ): MessageStore {
   return {
     append(input) {
@@ -182,6 +189,7 @@ export function createMessageStore(
     },
     list(conversationId) {
       const events = memory.eventsByMessage(conversationId);
+      const proposed = actions.byMessage(conversationId);
       return db
         .select()
         .from(messages)
@@ -190,8 +198,14 @@ export function createMessageStore(
         .all()
         .map((row) => {
           const message = toMessage(row);
-          const memoryEvents = row.role === 'assistant' ? events.get(row.id) : undefined;
-          return memoryEvents === undefined ? message : { ...message, memory: memoryEvents };
+          if (row.role !== 'assistant') return message;
+          const memoryEvents = events.get(row.id);
+          const replyActions = proposed.get(row.id);
+          return {
+            ...message,
+            ...(memoryEvents === undefined ? {} : { memory: memoryEvents }),
+            ...(replyActions === undefined ? {} : { actions: replyActions }),
+          };
         });
     },
     userContents(conversationId) {

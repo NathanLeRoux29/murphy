@@ -5,7 +5,8 @@ import type { ToolSet } from 'ai';
 import { object, string } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import type { ToolDefinition, ToolLabels } from '../tools/registry.js';
+import { ACTION_PROPOSED } from '../tools/proposeAction.js';
+import type { ReplyActions, ToolDefinition, ToolLabels } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm } from '../../test/fakeLlm.js';
@@ -546,19 +547,26 @@ function found(value: string): Execute {
   return vi.fn<Execute>().mockResolvedValue({ ok: true, value: { found: value } });
 }
 
+/** The actions of a reply of the tests: none passed on. */
+const REPLY_ACTIONS: ReplyActions = {
+  messageId: '0b9e6f1a-2c3d-4e5f-8a7b-6c5d4e3f2a1b',
+  proposed: () => undefined,
+};
+
 function streamWithTools(
   definitions: readonly ToolDefinition[],
   callSignal: AbortSignal = signal(),
   target: LlmClient = client,
   sources: ReplySources = new ReplySources(),
   memory: ReplyMemory = replyMemory(),
+  { db = DB, actions = REPLY_ACTIONS }: { db?: Db; actions?: ReplyActions } = {},
 ): Promise<{ chunks: LlmChunk[]; error: unknown }> {
   return consume(
     target.streamChat({
       instructions: INSTRUCTIONS,
       messages: HISTORY,
       signal: callSignal,
-      tools: { definitions, db: DB, conversationId: CONVERSATION_ID, sources, memory },
+      tools: { definitions, db, conversationId: CONVERSATION_ID, sources, memory, actions },
     }),
   );
 }
@@ -1026,27 +1034,53 @@ describe('streamChat with tools: rounds and failures', () => {
     },
   );
 
-  it('never runs a write tool, shows nothing for it, and tells the model it needs a confirmation', async () => {
+  it('never runs a write tool: it proposes the action, shows no bubble, and tells the model nothing is done', async () => {
     const execute = found('effacé');
     const erase = lookupTool(execute, {
       name: 'erase',
       kind: 'write',
       proposal: () => ({ title: 'Effacer', detail: 'Effacer la clé' }),
     });
+    const action = {
+      id: '5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',
+      tool: 'erase',
+      state: 'pending' as const,
+      proposal: { title: 'Effacer', detail: 'Effacer la clé' },
+      args: { key: 'x' },
+    };
+    const propose = vi.fn(() => ({ ...action, messageId: 'm', conversationId: 'c' }));
+    const proposed = vi.fn();
     fake.enqueueStream(
       { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'erase', arguments: '{"key":"x"}' }] },
-      { kind: 'stream', chunks: ['Je ne peux pas encore.'] },
+      { kind: 'stream', chunks: ['Je te le propose.'] },
     );
 
-    const { chunks, error } = await streamWithTools([erase]);
+    const { chunks, error } = await streamWithTools(
+      [erase],
+      signal(),
+      client,
+      new ReplySources(),
+      replyMemory(),
+      {
+        db: { actions: { propose } } as unknown as Db,
+        actions: { ...REPLY_ACTIONS, proposed },
+      },
+    );
 
     expect(error).toBeUndefined();
-    expect(chunks).toEqual(text('Je ne peux pas encore.'));
+    expect(chunks).toEqual(text('Je te le propose.'));
     expect(execute).not.toHaveBeenCalled();
+    expect(propose).toHaveBeenCalledWith({
+      messageId: REPLY_ACTIONS.messageId,
+      tool: 'erase',
+      args: { key: 'x' },
+      proposal: action.proposal,
+    });
+    expect(proposed).toHaveBeenCalledWith(action);
     expect(toolTurnOf(1)[1]).toEqual({
       role: 'tool',
       tool_call_id: 'call_a',
-      content: JSON.stringify({ ok: false, error: 'Confirmation required' }),
+      content: JSON.stringify({ ok: true, value: ACTION_PROPOSED }),
     });
   });
 
@@ -1356,6 +1390,7 @@ describe('streamChat with tools: interruption', () => {
         conversationId: CONVERSATION_ID,
         sources: new ReplySources(),
         memory: replyMemory(),
+        actions: REPLY_ACTIONS,
       },
     })) {
       expect(chunk.type).toBe('tool-start');

@@ -125,6 +125,29 @@ describe('MessageStore (in memory)', () => {
     bystander.expectUntouched();
   });
 
+  it('list gives each reply the action it proposed, and nothing to the others', () => {
+    const bystander = seedBystander();
+    const { id } = db.conversations.create();
+    const append = (role: 'user' | 'assistant') =>
+      db.messages.append({ conversationId: id, role, content: role, status: 'complete' });
+    append('user');
+    const quiet = append('assistant');
+    const proposing = append('assistant');
+    const proposal = { title: 'Noter « lait »', detail: 'Ajouter « lait » à la liste.' };
+    const { messageId, conversationId, ...action } = db.actions.propose({
+      messageId: proposing.id,
+      tool: 'shopping',
+      args: { item: 'lait' },
+      proposal,
+    });
+    expect([messageId, conversationId]).toEqual([proposing.id, id]);
+    const listed = db.messages.list(id);
+    expect(listed.map((message) => message.actions)).toEqual([undefined, undefined, [action]]);
+    expect(listed.map((message) => messageSchema.parse(message))).toEqual(listed);
+    expect(listed[1]).toEqual(quiet);
+    bystander.expectUntouched();
+  });
+
   it('list and last follow seq, not id or date', () => {
     // ids decrease and the clock goes backwards: ordering by id or createdAt would reverse the result.
     const reversed = createDb(':memory:', {

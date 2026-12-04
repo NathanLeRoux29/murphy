@@ -1,16 +1,25 @@
-import { toolNameSchema } from '@murphy/shared';
+import { toolNameSchema, type Action, type ActionProposal } from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
 import type { output, ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
+import { proposeAction } from './proposeAction.js';
 import type { ReplySources } from './sources.js';
+
+/** The actions of a reply: the reply a write tool's proposal belongs to, and how the app hears of it. */
+export interface ReplyActions {
+  /** The reply of Murphy, never a message of the owner. */
+  readonly messageId: string;
+  /** Passes an action just proposed on to the app (the `action-proposed` event of the stream). */
+  proposed(action: Action): void;
+}
 
 /**
  * What a tool gets to run: the database and the conversation of the reply, the reply's abort
  * signal, the reply's sources (the web pages it has seen, and how many searches and page reads
- * it has left) and its memory card (the short refs of the facts, and the reply its writes belong
- * to).
+ * it has left), its memory card (the short refs of the facts, and the reply its writes belong
+ * to) and its actions (the reply a write tool's proposal belongs to).
  */
 export interface ToolContext {
   db: Db;
@@ -18,6 +27,7 @@ export interface ToolContext {
   signal: AbortSignal;
   sources: ReplySources;
   memory: ReplyMemory;
+  actions: ReplyActions;
 }
 
 /**
@@ -58,15 +68,16 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
   /** Zod schema of the arguments, parsed once from what the model sent; the model gets it as JSON Schema. */
   parameters: Parameters;
   /**
-   * A `read` tool runs as soon as the model calls it; a `write` tool only after the owner approved
-   * the proposed action. The memory tool is a `read` one although it writes: the owner chose to let
-   * Murphy keep the card alone, every change shown under the reply and undoable.
+   * A `read` tool runs as soon as the model calls it. A `write` tool never runs then: the call
+   * proposes an action to the owner (`proposeAction`), carried out only once the owner confirms it
+   * (`POST /actions/:id/decision`). The memory tool is a `read` one although it writes: the owner
+   * chose to let Murphy keep the card alone, every change shown under the reply and undoable.
    */
   kind: 'read' | 'write';
   /**
    * The wordings of the bubble, one at least (checked at registration) unless the tool shows no
    * bubble: each call gets one of them at random, so that Murphy does not always say the same
-   * thing.
+   * thing. A `write` tool shows none: its card replaces the bubble.
    */
   labels: readonly ToolWording[];
   /**
@@ -75,17 +86,23 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    */
   bubble?: false;
   /**
-   * The confirmation card, for a `write` tool. Required for one, checked at registration.
+   * The confirmation card, for a `write` tool. Required for one, checked at registration. It must
+   * be exactly what confirming does: the owner decides on it.
    *
    * `labels` and `proposal` only ever run on validated arguments (`execute`'s contract): they go to
    * the owner's screen as is, so a future tool must keep them free of raw model output.
    */
-  proposal?(args: unknown): { title: string; detail: string };
+  proposal?(args: unknown): ActionProposal;
   /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
    * stay free of the owner's data: it goes back to the model, never to a log. `outage` marks a
    * breakdown of the service (see `ToolResult`).
+   *
+   * A `write` tool runs only once its action is confirmed, on the saved arguments parsed again:
+   * its schema must accept its own output, as JSON. Its success `value` is what the app shows of
+   * the action done when it reads as an `actionResultSchema` (`{ label, url? }`); its failure
+   * makes the action `failed`, to be confirmed again.
    */
   execute(args: output<Parameters>, context: ToolContext): Promise<ToolResult>;
 }
@@ -96,8 +113,8 @@ export interface ToolRegistry {
 
 /**
  * The tools of production, in one place; names are unique (letters, digits, dash and underscore,
- * kept short: provider tools are addressed by name), each tool words its bubble, and a `write`
- * tool proposes its action.
+ * kept short: provider tools are addressed by name), each `read` tool words its bubble, and a
+ * `write` tool proposes its action.
  */
 export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
   const names = new Set<string>();
@@ -107,7 +124,11 @@ export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegist
     }
     if (names.has(definition.name)) throw new Error(`Duplicate tool name: ${definition.name}`);
     names.add(definition.name);
-    if (definition.labels.length === 0 && definition.bubble !== false) {
+    if (
+      definition.kind === 'read' &&
+      definition.labels.length === 0 &&
+      definition.bubble !== false
+    ) {
       throw new Error(`Tool without any wording: ${definition.name}`);
     }
     if (definition.kind === 'write' && definition.proposal === undefined) {
@@ -165,16 +186,19 @@ async function runDefinition(
       const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
       return { ok: false, error: `Invalid arguments: ${path}` };
     }
-    // The owner's confirmation is not wired yet: until it is, a write tool never runs.
-    if (definition.kind === 'write') return { ok: false, error: 'Confirmation required' };
+    // A write tool never runs on the model's call: the owner decides on the action first.
+    if (definition.kind === 'write') return proposeAction(definition, parsed.data, context);
     return await runUntilAborted(definition, parsed.data, context);
   } catch {
     return FAILED;
   }
 }
 
-/** A tool that ignores the abort must not keep the reply waiting: the abort settles the call. */
-async function runUntilAborted(
+/**
+ * Runs the definition on validated arguments. A tool that ignores the abort must not keep the
+ * reply, or the decision, waiting: the abort settles the call, as an interruption.
+ */
+export async function runUntilAborted(
   definition: ToolDefinition,
   args: unknown,
   context: ToolContext,

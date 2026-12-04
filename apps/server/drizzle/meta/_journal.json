@@ -43,6 +43,13 @@
       "when": 1796336434396,
       "tag": "0005_memory",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796388011693,
+      "tag": "0006_actions",
+      "breakpoints": true
     }
   ]
 }

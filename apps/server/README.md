@@ -17,6 +17,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Recherche web avec SearXNG](#recherche-web-avec-searxng)
 - [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
 - [Mémoire](#mémoire)
+- [Confirmation avant écriture](#confirmation-avant-écriture)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -188,6 +189,8 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                    | `204`, sans corps               |
 | `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                       | `204`, sans corps               |
 | `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                              | `200`, `{ "events": [...] }`    |
+| `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                  | `200`, l'action                 |
+| `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`     | `200`, l'action                 |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -198,6 +201,7 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 - `activity` (facultatif) : les bulles d'outils de la réponse, dans l'ordre des appels, sous la forme `[{ "tool", "label", "state" }]`. **Absent** pour un message sans appel d'outil (jamais de liste vide). `tool` est le nom de l'outil (`web_search`, `read_page`, `datetime`, `search_conversations`, ou `weather` dans les réponses enregistrées avant le retrait de l'outil météo), toujours présent pour une bulle enregistrée par ce serveur, absent pour une bulle plus ancienne ; `label` est le texte français de la bulle (1 à 200 caractères) ; `state` vaut `running` (outil en cours, visible seulement pendant la réponse), `done` (outil terminé, `label` est alors au passé), `failed` (le service de l'outil est en panne, `label` dit ce que Murphy n'a pas pu faire) ou `cancelled` (la réponse s'est arrêtée avant le résultat). `content` reste le texte de la réponse seul.
 - `sources` (facultatif) : les sources que la réponse cite, numérotées 1, 2, 3… dans leur ordre d'apparition, comme les `[n]` de `content`. Une page web a la forme `{ "number", "url", "title", "site" }`, sans `kind` (un `"kind": "web"` est accepté à la lecture ; voir [Recherche web avec SearXNG](#recherche-web-avec-searxng)) ; un message d'une ancienne discussion, la forme `{ "kind": "conversation", "number", "conversationId", "messageId", "title", "date" }` (`title` vaut `null` pour une discussion sans titre ; voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)). **Absent** pour une réponse qui ne cite aucune source.
 - `memory` (facultatif) : ce que Murphy a fait à la fiche mémoire pendant la réponse, dans l'ordre, sous la forme `[{ "id", "kind", "factId", "text", "undone", … }]` (voir [Mémoire](#mémoire)). **Absent** pour une réponse qui n'a rien changé, et pour les messages de l'utilisateur.
+- `actions` (facultatif) : l'action que la réponse a proposée, avec son état actuel, dans une liste d'un élément au plus : `[{ "id", "tool", "state", "proposal", "args", "result"? }]` (voir [Confirmation avant écriture](#confirmation-avant-écriture)). **Absent** pour une réponse qui n'a rien proposé, et pour les messages de l'utilisateur.
 
 ```json
 {
@@ -266,6 +270,8 @@ data: {"type":"delta","text":"Bonjour ! "}
    - `tool-start` : `{ "type": "tool-start", "toolCallId", "tool", "label" }`, un outil démarre (« feuillette le web pour “crêpes” ») ;
    - `tool-result` : `{ "type": "tool-result", "toolCallId", "tool", "label", "state" }`, cet outil a fini : `state` vaut `done` (« a feuilleté le web pour “crêpes” ») ou `failed` (« n'a pas pu feuilleter le web pour “crêpes” »). Un `tool-result` sans `state` (serveur plus ancien) vaut `done` ;
    - `memory` : `{ "type": "memory", "event": {...} }`, un changement que Murphy vient de faire à la fiche mémoire (un fait retenu, mis à jour ou oublié), déjà enregistré avec la réponse, sous la forme décrite dans [Ce que Murphy a fait pendant une réponse](#ce-que-murphy-a-fait-pendant-une-réponse). Un événement par changement, envoyé au moment où l'outil agit : un remplacement dans une fiche pleine en envoie deux, `forgotten` (`reason: "make_room"`) puis `saved`. L'outil `memory` n'a pas de bulle : la ligne « Murphy a retenu » la remplace. Un `kind` inconnu (serveur plus récent) est ignoré ;
+   - `action-proposed` : `{ "type": "action-proposed", "action": {...} }`, une action que Murphy propose (état `pending`), déjà enregistrée avec la réponse : la carte sous la réponse (voir [Confirmation avant écriture](#confirmation-avant-écriture)). Pas de bulle d'outil : la carte la remplace ;
+   - `action-decided` : `{ "type": "action-decided", "action": {...} }`, une décision prise sur l'action de cette réponse **pendant** qu'elle s'écrit encore : l'action telle que la décision la laisse (`running`, puis `done` ou `failed`, ou `cancelled`). Après `done`, seule la réponse de la route de décision le dit. Une action dans un état inconnu (serveur plus récent) est ignorée ;
    - `sources` : `{ "type": "sources", "sources": [...] }`, la liste **complète** des sources vues pendant la réponse (résultats de recherche, pages lues et messages d'anciennes discussions retrouvés, 30 au plus en tout, sous les formes décrites pour `sources` dans [Routes](#routes)), renvoyée chaque fois qu'elle s'allonge. Les `delta` citent ces numéros tels que le modèle les écrit ; le client les renumérote avec `renumberCitations` (`@murphy/shared`), la fonction que le serveur applique au texte enregistré.
 3. `done` : `{ "type": "done", "messageId" }`, la réponse est complète et enregistrée.
 4. `title` : `{ "type": "title", "title" }`, **seulement pour la réponse au premier message de l'utilisateur**, si la conversation n'a pas encore de titre (voir [Le titre automatique](#le-titre-automatique)).
@@ -278,7 +284,7 @@ Dès `done`, la réponse est finie : on peut envoyer le message suivant sans att
 Chaque appel d'outil a un `toolCallId` (un UUID du serveur, propre à la réponse) : son `tool-result` porte le même. `tool` est le nom de l'outil (`web_search`, `read_page`, `datetime`…), le même dans `tool-start`, `tool-result` et `activity` : l'appli peut s'en servir pour choisir une icône. Il est facultatif à la lecture (bulles enregistrées avant lui, serveur plus ancien), mais ce serveur l'envoie toujours. Le `label` est un texte français prêt à afficher (1 à 200 caractères) : l'appli n'a pas besoin de connaître les outils pour l'afficher. Plusieurs appels d'un même tour arrivent sous la forme `tool-start`, `tool-start`, `tool-result`, `tool-result` : les outils s'exécutent l'un après l'autre, dans l'ordre de leurs `tool-start`.
 
 - **Libellés** : un verbe à la 3ᵉ personne, sans sujet ni majuscule, écrit pour suivre « Murphy » (« Murphy feuillette le web pour “crêpes” »). Chaque outil a plusieurs tournures (« feuillette le web », « fouille Internet », « part à la chasse aux infos »…), chacune avec ses trois textes : pendant, après et échec. Le serveur en tire une au hasard **à chaque appel**, et l'appel la garde du `tool-start` au `tool-result` et dans `activity`. La recherche et le site sont coupés à 60 caractères (59 au plus, puis « … »), sans jamais couper un caractère composé (lettre et accent, drapeau). Les tournures sont dans le fichier de chaque outil (`src/tools/webSearch.ts`, `readPage.ts`, `date.ts`). Un libellé vide est remplacé par « utilise un outil », « a utilisé un outil » ou « n'a pas pu utiliser un outil ».
-- **Outil en échec** : seule une vraie panne donne `state: "failed"`, avec le libellé d'échec : SearXNG injoignable ou illisible, une page injoignable ou illisible (nom qui n'existe pas, connexion impossible, délai dépassé, erreur HTTP, trop de redirections, type non pris en charge, trop grande, sans texte), un outil qui plante, une erreur d'outil du SDK. Un refus de l'outil lui-même reste `done`, avec le libellé au passé : limite de recherches ou de lectures atteinte, page déjà lue, en cours de lecture ou écartée plus tôt dans la réponse, adresse non autorisée ou trop longue, adresse refusée par le lecteur de pages (nom local, adresse non publique, nom qui pointe vers une adresse non publique), page redirigée vers un autre site, page que l'appli ne peut pas afficher parmi les sources, sources pleines. Un appel interrompu par l'arrêt de la réponse n'est jamais `failed` : il finit `cancelled`, ou `done` si son résultat est arrivé. Des arguments invalides, un outil d'écriture (confirmation requise) ou l'outil `memory` (voir [Mémoire](#mémoire)) ne donnent aucune bulle. Dans tous les cas, le texte de la réponse dit ce qui n'a pas marché. Le marqueur de panne n'est jamais transmis au modèle : il reçoit le même résultat qu'avant.
+- **Outil en échec** : seule une vraie panne donne `state: "failed"`, avec le libellé d'échec : SearXNG injoignable ou illisible, une page injoignable ou illisible (nom qui n'existe pas, connexion impossible, délai dépassé, erreur HTTP, trop de redirections, type non pris en charge, trop grande, sans texte), un outil qui plante, une erreur d'outil du SDK. Un refus de l'outil lui-même reste `done`, avec le libellé au passé : limite de recherches ou de lectures atteinte, page déjà lue, en cours de lecture ou écartée plus tôt dans la réponse, adresse non autorisée ou trop longue, adresse refusée par le lecteur de pages (nom local, adresse non publique, nom qui pointe vers une adresse non publique), page redirigée vers un autre site, page que l'appli ne peut pas afficher parmi les sources, sources pleines. Un appel interrompu par l'arrêt de la réponse n'est jamais `failed` : il finit `cancelled`, ou `done` si son résultat est arrivé. Des arguments invalides, un outil d'écriture (sa carte remplace la bulle, voir [Confirmation avant écriture](#confirmation-avant-écriture)) ou l'outil `memory` (voir [Mémoire](#mémoire)) ne donnent aucune bulle. Dans tous les cas, le texte de la réponse dit ce qui n'a pas marché. Le marqueur de panne n'est jamais transmis au modèle : il reçoit le même résultat qu'avant.
 - **Réponse arrêtée pendant un outil** (stop, erreur, inactivité, suppression, arrêt du serveur) : aucun événement ne ferme la bulle. Le client considère comme annulée toute bulle sans `tool-result` à la fin du flux (`done`, `error` ou fermeture), et la relecture des messages la montre `cancelled`.
 - **Enregistrement** : la colonne `activity` du message est écrite à chaque `tool-start` et `tool-result`, avant l'envoi de l'événement. Un `GET` des messages pendant la réponse voit donc les bulles en cours (`running`) ; à la fin, les bulles encore en cours deviennent `cancelled`. Ces écritures ne font pas remonter la conversation dans la liste. Si le serveur est arrêté brutalement pendant un outil (processus tué, coupure de courant), les bulles restées `running` deviennent `cancelled` au démarrage suivant.
 - **Reprise** : les bulles de la nouvelle réponse remplacent les anciennes. Si la reprise s'arrête avant tout nouveau texte visible, la ligne reprend son contenu, son statut **et ses bulles** d'avant. Pendant la reprise, un `GET` peut donc montrer un court instant l'ancien texte avec les bulles de la nouvelle tentative.
@@ -342,7 +348,7 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 Il peut aussi appeler des outils : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)), `memory` (retenir, mettre à jour ou oublier un fait de la fiche mémoire, voir [Mémoire](#mémoire)) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
 
-Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre.
+Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « en échec, rien n'est fait », « annulée par toi »…) et, pour une action faite, son résultat. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
 
 ## Une discussion complète avec `curl`
 
@@ -982,6 +988,85 @@ curl -s -X POST "$MURPHY_URL/memory" \
 # Annuler ce que Murphy a fait : l'identifiant de l'événement se lit dans `memory` d'un message
 curl -s -X POST "$MURPHY_URL/memory/events/<id de l'événement>/undo" \
   -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+## Confirmation avant écriture
+
+Un outil qui **écrit** hors du serveur (créer une issue, plus tard un événement d'agenda) n'agit jamais sur un simple appel du modèle : Murphy **propose** l'action, et rien n'est fait avant ta confirmation dans l'appli. La confirmation est **asynchrone** : la carte reste sous la réponse, tu peux quitter la discussion, revenir, modifier, confirmer ou annuler plus tard, et réessayer après une panne. Les actions sont dans la base SQLite, avec les conversations (table `actions`).
+
+Aucun outil d'écriture n'est encore proposé au modèle en production : le premier sera `report_issue` (signaler un bug ou une idée). Un outil d'écriture de test (`test_note`), qui n'existe que dans les tests et le serveur de bout en bout, couvre tout le cycle.
+
+### Proposer
+
+1. Le modèle appelle l'outil. Le serveur valide les arguments avec le schéma de l'outil, construit la carte (`proposal`) à partir d'eux, enregistre l'action `pending` avec la **réponse de Murphy en cours** et l'envoie dans le flux (`action-proposed`).
+2. Le modèle reçoit « proposé, rien n'est fait » et termine sa réponse sans prétendre l'inverse. Au message suivant, une note du serveur dans l'historique lui dit ce qu'est devenue l'action (voir [Ce que reçoit le modèle](#ce-que-reçoit-le-modèle)).
+
+Une réponse propose **une action au plus**, reprises comprises : un deuxième appel est refusé au modèle, avec un message qui lui demande d'attendre ta décision sur la carte. L'outil d'écriture n'a pas de bulle : la carte la remplace.
+
+### Une action
+
+Une **action** a la forme `{ "id", "tool", "state", "proposal", "args", "result"? }` :
+
+- `tool` : l'outil qui l'exécute ;
+- `proposal` : la carte, `{ "title", "detail" }`, construite par le serveur à partir des arguments : `title` de 1 à 200 caractères, `detail` de 1 à 10 000 caractères, sur plusieurs lignes ;
+- `args` : les arguments validés, un objet JSON : ce que le panneau « Modifier » reprend, et exactement ce que la confirmation exécute ;
+- `result` (facultatif) : pour une action faite, `{ "label", "url"? }` (par exemple « Issue #182 » et son adresse `https`).
+
+Les états :
+
+| `state`     | Sens                                                                     | Depuis                |
+| ----------- | ------------------------------------------------------------------------ | --------------------- |
+| `pending`   | en attente de ta décision                                                | la proposition        |
+| `running`   | en cours d'exécution, après ta confirmation                              | `pending` ou `failed` |
+| `done`      | faite, avec `result` quand l'outil en donne un                           | `running`             |
+| `failed`    | le service est en panne : rien n'est fait, confirmer de nouveau réessaie | `running`             |
+| `cancelled` | annulée par toi                                                          | `pending` ou `failed` |
+
+Toute autre transition répond `409`. Si le serveur est arrêté pendant une exécution, l'action est interrompue et passe `failed` ; arrêté brutalement (processus tué), elle passe `failed` au démarrage suivant. Les actions disparaissent avec leur réponse et leur discussion.
+
+### Modifier, confirmer, annuler
+
+- `PATCH /actions/:id`, corps `{ "args": {...} }` : remplace les arguments d'une action `pending` ou `failed`, **validés de nouveau par le schéma de l'outil**, et reconstruit la carte. L'état ne change pas.
+- `POST /actions/:id/decision`, corps `{ "decision": "confirm" }` : exécute l'outil sur les **arguments enregistrés**, validés de nouveau, jamais sur ce que le modèle enverrait. La route attend la fin de l'exécution et répond avec l'action `done` ou `failed`. **Un seul envoi à la fois** : pendant l'exécution, une autre confirmation, une annulation ou une modification répondent `409`.
+- `POST /actions/:id/decision`, corps `{ "decision": "cancel" }` : annule une action `pending` ou `failed`, sans rien exécuter.
+
+Chaque route répond avec l'action (sans la réponse ni la discussion auxquelles elle appartient). Une décision prise pendant que la réponse s'écrit encore part aussi dans son flux (`action-decided`).
+
+### Erreurs des actions
+
+| Statut | `code`            | Message                                          | Quand                                                                                       |
+| ------ | ----------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant d'action invalide.`                 | `:id` n'est pas un UUID. Vérifié avant le corps.                                            |
+| `400`  | `invalid_request` | `Arguments invalides.`                           | Corps de modification sans objet `args`                                                     |
+| `400`  | `invalid_request` | `Arguments invalides (title).`                   | Arguments refusés par le schéma de l'outil, avec le premier champ en cause ; rien ne change |
+| `400`  | `invalid_request` | `Décision invalide : confirm ou cancel.`         | Corps de décision sans `decision` connue                                                    |
+| `404`  | `not_found`       | `Action introuvable.`                            | Aucune action avec cet identifiant, ou discussion supprimée pendant l'exécution             |
+| `409`  | `conflict`        | `Cette action est déjà en cours.`                | Décision ou modification pendant l'exécution                                                |
+| `409`  | `conflict`        | `Cette action est déjà faite.`                   | Décision ou modification d'une action `done`                                                |
+| `409`  | `conflict`        | `Cette action est annulée.`                      | Décision ou modification d'une action `cancelled`                                           |
+| `409`  | `conflict`        | `Cette action n'est plus disponible.`            | L'outil de l'action n'est plus proposé (configuration changée) ; l'action reste en l'état   |
+| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.` | Confirmation pendant l'arrêt du serveur                                                     |
+
+### Serveur de bout en bout
+
+Le serveur de bout en bout (`pnpm e2e:serve`) propose l'outil de test `test_note`, jamais enregistré en production : un message qui contient « propose une note » fait proposer au faux modèle la note « Courses » (« Lait, beurre et farine. »), qui répond « Je te propose cette note : confirme-la ou annule-la. ». Avec « propose une note en panne », le titre de la note contient « panne » : la confirmation échoue (`failed`) tant que le titre n'est pas modifié.
+
+### Exemples avec `curl`
+
+Avec `MURPHY_URL` et `ACCESS_TOKEN` définis comme dans [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl), et l'identifiant de l'action lu dans `actions` d'un message :
+
+```bash
+# Modifier les arguments
+curl -s -X PATCH "$MURPHY_URL/actions/<id de l'action>" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "args": { "title": "Courses", "body": "Lait et pain." } }'
+
+# Confirmer
+curl -s -X POST "$MURPHY_URL/actions/<id de l'action>/decision" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "decision": "confirm" }'
 ```
 
 ## Données et sauvegarde

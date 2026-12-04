@@ -17,7 +17,7 @@ import {
   messageStatusSchema,
   renameConversationRequestSchema,
 } from './api';
-import { MAX_DISPLAY_TEXT_LENGTH } from './streamEvents';
+import { MAX_DISPLAY_TEXT_LENGTH } from './display';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
@@ -278,6 +278,47 @@ describe('apiErrorSchema', () => {
 
   it('rejects an unknown code', () => {
     expect(() => apiErrorSchema.parse({ error: { code: 'boom', message: 'x' } })).toThrow(ZodError);
+  });
+});
+
+describe('message actions', () => {
+  const message = {
+    id: ID,
+    conversationId: OTHER_ID,
+    role: 'assistant',
+    content: 'Je te propose cette issue.',
+    status: 'complete',
+    createdAt: DATE,
+  };
+  const action = {
+    id: OTHER_ID,
+    tool: 'report_issue',
+    state: 'pending',
+    proposal: { title: 'fix(mobile): le clavier masque le champ', detail: 'Ce qui se passe…' },
+    args: { kind: 'bug' },
+  };
+
+  it('accepts a message without action, as before', () => {
+    expect(messageSchema.parse(message)).not.toHaveProperty('actions');
+  });
+
+  it('accepts the action a reply proposed', () => {
+    expect(messageSchema.parse({ ...message, actions: [action] })).toEqual({
+      ...message,
+      actions: [action],
+    });
+  });
+
+  it('leaves out an action it cannot read, and never rejects the conversation for it', () => {
+    const list = {
+      messages: [
+        { ...message, actions: [{ ...action, state: 'scheduled' }, action] },
+        { ...message, actions: { broken: true } },
+      ],
+    };
+    const { messages } = messageListResponseSchema.parse(list);
+    expect(messages[0]?.actions).toEqual([action]);
+    expect(messages[1]?.actions).toBeUndefined();
   });
 });
 
