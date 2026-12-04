@@ -1,5 +1,6 @@
 import {
   isWebSource,
+  MAX_TOOL_CALLS_PER_REPLY,
   messageActivitySchema,
   sourceListSchema,
   type ActivityEntry,
@@ -91,11 +92,14 @@ function readJson(value: string): unknown {
 
 /**
  * The saved activity, when it is a valid non-empty list. Anything else reads as no activity: a
- * damaged column must never keep the conversation from being read.
+ * damaged column must never keep the conversation from being read. A longer list than the cap,
+ * saved by a server older than it, reads as its first steps.
  */
 function readActivity(value: string | null): MessageActivity | undefined {
   if (value === null) return undefined;
-  const parsed = messageActivitySchema.safeParse(readJson(value));
+  const saved = readJson(value);
+  const steps = Array.isArray(saved) ? saved.slice(0, MAX_TOOL_CALLS_PER_REPLY) : saved;
+  const parsed = messageActivitySchema.safeParse(steps);
   return parsed.success && parsed.data.length > 0 ? parsed.data : undefined;
 }
 

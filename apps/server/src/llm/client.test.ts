@@ -1,6 +1,7 @@
 import { tracingChannel } from 'node:diagnostics_channel';
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { MAX_TOOL_CALLS_PER_REPLY } from '@murphy/shared';
 import type { ToolSet } from 'ai';
 import { object, string } from 'zod';
 import type { Config } from '../config.js';
@@ -8,7 +9,12 @@ import type { Db } from '../db/client.js';
 import type { ToolDefinition, ToolLabels } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
-import { closedPortUrl, startFakeLlm, type FakeLlm } from '../../test/fakeLlm.js';
+import {
+  closedPortUrl,
+  startFakeLlm,
+  type FakeLlm,
+  type ToolCallScenario,
+} from '../../test/fakeLlm.js';
 import {
   createLlmClient,
   LlmError,
@@ -1275,6 +1281,106 @@ describe('streamChat with tools: limit of rounds', () => {
     } finally {
       await looping.close();
     }
+  });
+});
+
+describe('streamChat with tools: limit of calls', () => {
+  const REFUSAL = JSON.stringify({
+    ok: false,
+    error: `Tool call limit reached: ${String(MAX_TOOL_CALLS_PER_REPLY)} calls per reply. Answer with the results you have.`,
+  });
+
+  /** `count` calls of `name`, `call_<prefix><n>` from 1. */
+  function calls(count: number, name: string, prefix: string) {
+    return Array.from({ length: count }, (_, index) => ({
+      id: `call_${prefix}${String(index + 1)}`,
+      name,
+      arguments: JSON.stringify({ key: `${prefix}${String(index + 1)}` }),
+    })) as [ToolCallScenario, ...ToolCallScenario[]];
+  }
+
+  /** The results the model got in the i-th request, by call id. */
+  function resultsOf(index: number): Map<string, string> {
+    const results = toolTurnOf(index).filter(
+      (message): message is { role: 'tool'; tool_call_id: string; content: string } =>
+        (message as { role: string }).role === 'tool',
+    );
+    return new Map(results.map((result) => [result.tool_call_id, result.content]));
+  }
+
+  it(`runs ${String(MAX_TOOL_CALLS_PER_REPLY)} calls of one round at most, refuses the rest to the model, without bubble`, async () => {
+    const execute = found('vert');
+    const extra = 3;
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: calls(MAX_TOOL_CALLS_PER_REPLY + extra, 'lookup', 'k') },
+      { kind: 'stream', chunks: ['Voici ce que j’ai.'] },
+    );
+
+    const { chunks, error } = await streamWithTools([lookupTool(execute)]);
+
+    expect(error).toBeUndefined();
+    expect(MAX_TOOL_CALLS_PER_REPLY).toBe(50);
+    expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_REPLY);
+    expect(execute).not.toHaveBeenCalledWith({ key: 'k51' }, expect.anything());
+    const starts = chunks.filter((chunk) => chunk.type === 'tool-start');
+    expect(starts).toHaveLength(MAX_TOOL_CALLS_PER_REPLY);
+    expect(starts.at(-1)).toMatchObject({ label: 'cherche k50' });
+    expect(chunks.filter((chunk) => chunk.type === 'tool-result')).toHaveLength(
+      MAX_TOOL_CALLS_PER_REPLY,
+    );
+    expect(chunks.at(-1)).toEqual({ type: 'text', text: 'Voici ce que j’ai.' });
+    const results = resultsOf(1);
+    expect(results.size).toBe(MAX_TOOL_CALLS_PER_REPLY + extra);
+    expect(results.get('call_k50')).toBe(JSON.stringify({ ok: true, value: { found: 'vert' } }));
+    for (const n of [51, 52, 53]) expect(results.get(`call_k${String(n)}`)).toBe(REFUSAL);
+  });
+
+  it('counts the calls of every round, those of a tool without bubble too', async () => {
+    const noted = found('noté');
+    const note = lookupTool(noted, { name: 'note', bubble: false });
+    const looked = found('vert');
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: calls(10, 'note', 'n') },
+      { kind: 'toolCalls', calls: calls(45, 'lookup', 'k') },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks, error } = await streamWithTools([note, lookupTool(looked)]);
+
+    expect(error).toBeUndefined();
+    expect(noted).toHaveBeenCalledTimes(10);
+    expect(looked).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_REPLY - 10);
+    expect(chunks.filter((chunk) => chunk.type === 'tool-start')).toHaveLength(
+      MAX_TOOL_CALLS_PER_REPLY - 10,
+    );
+    const results = resultsOf(2);
+    expect(results.get('call_k40')).toBe(JSON.stringify({ ok: true, value: { found: 'vert' } }));
+    for (const n of [41, 45]) expect(results.get(`call_k${String(n)}`)).toBe(REFUSAL);
+  });
+
+  it('does not count a call it refuses for its arguments', async () => {
+    const execute = found('vert');
+    fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [
+          { id: 'call_bad', name: 'lookup', arguments: '{"key":""}' },
+          ...calls(MAX_TOOL_CALLS_PER_REPLY, 'lookup', 'k'),
+        ],
+      },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks, error } = await streamWithTools([lookupTool(execute)]);
+
+    expect(error).toBeUndefined();
+    expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_REPLY);
+    expect(chunks.filter((chunk) => chunk.type === 'tool-start')).toHaveLength(
+      MAX_TOOL_CALLS_PER_REPLY,
+    );
+    expect(resultsOf(1).get('call_k50')).toBe(
+      JSON.stringify({ ok: true, value: { found: 'vert' } }),
+    );
   });
 });
 

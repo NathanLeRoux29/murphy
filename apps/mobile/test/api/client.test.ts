@@ -1,9 +1,6 @@
-import {
-  createApiClient,
-  MAX_ACTIVITY_STEPS,
-  type ApiClient,
-  type Settings,
-} from '../../src/api/client';
+import { MAX_TOOL_CALLS_PER_REPLY } from '@murphy/shared';
+
+import { createApiClient, type ApiClient, type Settings } from '../../src/api/client';
 import { ApiError, type ApiFailure } from '../../src/api/errors';
 import { manualTimers, type ManualTimers } from '../timers';
 
@@ -421,21 +418,22 @@ describe('réponses du serveur', () => {
     },
   );
 
-  it('ignore une liste de plus de MAX_ACTIVITY_STEPS bulles, comme une liste illisible', async () => {
-    const step = { tool: 'web_search', label: 'a cherché', state: 'done' };
-    const atLimit = {
-      ...message,
-      activity: Array.from({ length: MAX_ACTIVITY_STEPS }, () => step),
-    };
-    const over = { ...atLimit, activity: [...atLimit.activity, step] };
+  it('garde les MAX_TOOL_CALLS_PER_REPLY premières bulles d’une liste plus longue, comme en direct', async () => {
+    const steps = Array.from({ length: MAX_TOOL_CALLS_PER_REPLY + 1 }, (_, index) => ({
+      tool: 'web_search',
+      label: `a cherché ${String(index + 1)}`,
+      state: 'done',
+    }));
+    const atLimit = { ...message, activity: steps.slice(0, MAX_TOOL_CALLS_PER_REPLY) };
+    const over = { ...message, activity: steps };
     const { client } = setup(() => json({ messages: [atLimit, over] }));
 
-    const [kept, dropped] = await client.listMessages(ID);
+    const [kept, cut] = await client.listMessages(ID);
 
-    expect(MAX_ACTIVITY_STEPS).toBe(50);
-    expect(kept?.activity).toHaveLength(MAX_ACTIVITY_STEPS);
-    expect(dropped?.activity).toBeUndefined();
-    expect(dropped?.content).toBe(message.content);
+    expect(MAX_TOOL_CALLS_PER_REPLY).toBe(50);
+    expect(kept?.activity).toEqual(atLimit.activity);
+    expect(cut?.activity).toEqual(atLimit.activity);
+    expect(cut?.content).toBe(message.content);
   });
 
   it('lit une bulle d’outil en échec', async () => {
