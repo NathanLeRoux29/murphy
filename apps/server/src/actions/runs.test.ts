@@ -13,7 +13,7 @@ describe('ActionRuns', () => {
     expect(given?.aborted).toBe(false);
   });
 
-  it('lets every run end on its own on close, and starts none afterwards', async () => {
+  it('lets every run end on its own on close, waiting for it, and starts none afterwards', async () => {
     const runs = new ActionRuns();
     let finish: (value: string) => void = () => undefined;
     let given: AbortSignal | undefined;
@@ -24,18 +24,24 @@ describe('ActionRuns', () => {
           finish = resolve;
         }),
     );
-    const order: string[] = [];
+    let closed = false;
     const closing = runs.close().then(() => {
-      order.push('closed');
+      closed = true;
     });
     expect(runs.closed).toBe(true);
     expect(runs.run(() => Promise.resolve('trop tard'))).toBeUndefined();
-    await Promise.resolve();
-    order.push('run ended');
+
+    // Several turns of the event loop: a close that waited for nothing would be done by now.
+    for (let turn = 0; turn < 5; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(closed).toBe(false);
+    expect(given?.aborted).toBe(false);
+
     finish('faite');
     await closing;
+    expect(closed).toBe(true);
     expect(await running).toBe('faite');
-    expect(order).toEqual(['run ended', 'closed']);
     expect(given?.aborted).toBe(false);
   });
 

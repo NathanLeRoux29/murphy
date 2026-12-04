@@ -102,7 +102,12 @@ describe('a write tool called by the model', () => {
       "Done, on the owner's confirmation.",
       { label: 'Notée', url: 'https://exemple.test/1' },
     ],
-    ['cancelled', 'Cancelled by the owner: nothing is done.', undefined],
+    [
+      'cancelled',
+      'Cancelled by the owner. If an attempt failed before, it may have been carried out all ' +
+        'the same: never say that nothing was done.',
+      undefined,
+    ],
   ] as const)(
     'tells the model, on a second action, what became of the first one: %s',
     async (state, outcome, result) => {

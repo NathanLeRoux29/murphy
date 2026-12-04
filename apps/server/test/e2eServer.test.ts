@@ -464,7 +464,7 @@ describe('startE2eServer', () => {
     });
   });
 
-  it('a note whose service is down: it fails, the owner edits it, and the retry succeeds', async () => {
+  it('a note whose service is down: it fails, cannot be edited, and the retry succeeds', async () => {
     const { url } = await startWithFake();
 
     const { events } = await sendInNewConversation(url, E2E_ACTION_OUTAGE_TRIGGER);
@@ -478,8 +478,11 @@ describe('startE2eServer', () => {
       method: 'PATCH',
       body: { args: E2E_NOTE },
     });
-    expect(await edited.json()).toMatchObject({ state: 'failed', args: E2E_NOTE });
-    expect(await (await decide('confirm')).json()).toMatchObject({ state: 'done' });
+    expect(edited.status).toBe(409);
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'done',
+      args: action.args,
+    });
   });
 
   it('the next message tells the model what became of the action, in a server note', async () => {

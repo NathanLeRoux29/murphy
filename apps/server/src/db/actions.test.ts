@@ -112,13 +112,18 @@ describe('ActionStore', () => {
       expect(db.actions.get(action.id)).toEqual(edited);
     });
 
-    it('edits a failed action too, which stays failed until it is confirmed again', () => {
+    it('refuses to edit a failed action: its result is not confirmed, the key stays the same', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);
-      db.actions.start(action.id);
-      db.actions.finish(action.id, { state: 'failed' });
-      const edited = db.actions.edit(action.id, { args: { item: 'beurre' }, proposal: PROPOSAL });
-      expect(edited.state).toBe('failed');
+      bring(action.id, 'failed');
+      const error = caught(() =>
+        db.actions.edit(action.id, { args: { item: 'beurre' }, proposal: PROPOSAL }),
+      );
+      expect(error.reason).toBe('conflict');
+      expect(error.message).toBe(
+        "Le résultat de cette action n'est pas confirmé : annule-la, puis redemande-la si besoin.",
+      );
+      expect(db.actions.get(action.id)).toMatchObject({ state: 'failed', args: ARGS });
     });
 
     it.each(['running', 'done', 'cancelled'] as const)(

@@ -39,7 +39,10 @@ export function shownAction({ id, tool, state, proposal, args, result }: StoredA
   return { id, tool, state, proposal, args, ...(result === undefined ? {} : { result }) };
 }
 
-/** How a run ended: done, with what it left for the app, or failed (the service broke down). */
+/**
+ * How a run ended: done, with what it left for the app, or failed, its result not confirmed (the
+ * service broke down or the run was cut short, after writing or not).
+ */
 export type ActionOutcome = { state: 'done'; result?: ActionResult } | { state: 'failed' };
 
 export interface ActionStore {
@@ -54,7 +57,10 @@ export interface ActionStore {
     proposal: ActionProposal;
   }): StoredAction;
   get(id: string): StoredAction | undefined;
-  /** New arguments, and the card built from them, while `pending` or `failed`: the state stays. */
+  /**
+   * New arguments, and the card built from them, while `pending` only: the state stays. A failed
+   * action is refused, its result not being confirmed.
+   */
   edit(id: string, change: { args: ActionArgs; proposal: ActionProposal }): StoredAction;
   /**
    * `pending` or `failed` → `running`, in one statement: of two confirmations at once, only one
@@ -94,15 +100,30 @@ const CONFLICTS: Record<ActionState, string> = {
   cancelled: 'Cette action est annulée.',
 };
 
-/** The states an action may be edited, confirmed or cancelled from. */
+/** The states an action may be confirmed or cancelled from. */
 const OPEN: ActionState[] = ['pending', 'failed'];
 
 /**
- * Refuses an action no decision may change any more, as the store would: for a route to answer
- * with its state before looking at anything else of the request.
+ * The only state an action may be edited in. A failed one keeps its idempotency key: edited, its
+ * retry would find the earlier write and pass as done under arguments it never ran with.
  */
-export function assertOpen(action: Action): void {
-  if (!OPEN.includes(action.state)) throw new ActionError('conflict', CONFLICTS[action.state]);
+const EDITABLE: ActionState[] = ['pending'];
+
+/** Why an edit is refused, by state: a failed action is cancelled, then asked for again. */
+const EDIT_CONFLICTS: Record<ActionState, string> = {
+  ...CONFLICTS,
+  failed:
+    "Le résultat de cette action n'est pas confirmé : annule-la, puis redemande-la si besoin.",
+};
+
+/**
+ * Refuses an action that may no longer be edited, as the store would: for a route to answer with
+ * its state before looking at anything else of the request.
+ */
+export function assertEditable(action: Action): void {
+  if (!EDITABLE.includes(action.state)) {
+    throw new ActionError('conflict', EDIT_CONFLICTS[action.state]);
+  }
 }
 
 /** The action as the app reads it, `undefined` when a column does not parse. */
@@ -148,21 +169,26 @@ export function createActionStore(
   }
 
   /** The action, or the refusal of a transition from the state it is in. */
-  function refuse(id: string): never {
+  function refuse(id: string, conflicts: Record<ActionState, string>): never {
     const row = rowOf(id);
     if (row === undefined) throw new ActionError('not_found', NOT_FOUND);
-    throw new ActionError('conflict', CONFLICTS[row.state]);
+    throw new ActionError('conflict', conflicts[row.state]);
   }
 
   /** Changes an action in one of `from`, and returns it; refuses otherwise. */
-  function transition(id: string, from: ActionState[], set: Partial<Row>): StoredAction {
+  function transition(
+    id: string,
+    from: ActionState[],
+    set: Partial<Row>,
+    conflicts = CONFLICTS,
+  ): StoredAction {
     const [row] = db
       .update(actions)
       .set({ ...set, updatedAt: now() })
       .where(and(eq(actions.id, id), inArray(actions.state, from)))
       .returning()
       .all();
-    if (row === undefined) refuse(id);
+    if (row === undefined) refuse(id, conflicts);
     return stored(row);
   }
 
@@ -201,10 +227,12 @@ export function createActionStore(
       return row === undefined ? undefined : stored(row);
     },
     edit(id, { args, proposal }) {
-      return transition(id, OPEN, {
-        args: JSON.stringify(args),
-        proposal: JSON.stringify(proposal),
-      });
+      return transition(
+        id,
+        EDITABLE,
+        { args: JSON.stringify(args), proposal: JSON.stringify(proposal) },
+        EDIT_CONFLICTS,
+      );
     },
     start(id) {
       return transition(id, OPEN, { state: 'running' });

@@ -329,7 +329,11 @@ describe('selectHistory', () => {
         'Not confirmed: the run failed or was cut short, and may have been carried out all ' +
           'the same. Never say it is done, nor that nothing was done. The owner may retry it.',
       ],
-      ['cancelled', 'Cancelled by the owner: nothing is done.'],
+      [
+        'cancelled',
+        'Cancelled by the owner. If an attempt failed before, it may have been carried out all ' +
+          'the same: never say that nothing was done.',
+      ],
     ] as const)('says what became of an action %s, after the text', (state, outcome) => {
       const content = replyWith('Je te propose cette issue.', [{ ...ACTION, state }]);
       expect(content.startsWith('Je te propose cette issue.\n\n[Server note')).toBe(true);

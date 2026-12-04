@@ -3,9 +3,10 @@ import { displayTextSchema, toolNameSchema } from './display';
 import { readEach } from './lists';
 
 /**
- * Where an action Murphy proposed stands: `pending` until the owner decides, `running` while it
- * is carried out, then `done` or `failed` (the service broke down: confirming again retries);
- * `cancelled` by the owner, from `pending` or `failed`.
+ * Where an action Murphy proposed stands: `pending` until the owner decides (the only state it
+ * may be edited in), `running` while it is carried out, then `done` or `failed` (its result not
+ * confirmed: it may have been carried out all the same; confirming again retries); `cancelled`
+ * by the owner, from `pending` or `failed`.
  */
 export const actionStateSchema = z.enum(['pending', 'running', 'done', 'failed', 'cancelled']);
 
@@ -72,7 +73,7 @@ export const messageActionsSchema = readEach(actionSchema).optional().catch(unde
 /*
  * The routes of the actions, behind the access code like every other route, each answered with
  * the action (`actionSchema`):
- * - `PATCH /actions/:id`: `editActionRequestSchema`, new arguments, while `pending` or `failed`;
+ * - `PATCH /actions/:id`: `editActionRequestSchema`, new arguments, while `pending` only;
  * - `POST /actions/:id/decision`: `actionDecisionRequestSchema`.
  */
 

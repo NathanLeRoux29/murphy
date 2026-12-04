@@ -8,7 +8,10 @@ import type { ToolContext, ToolDefinition, ToolResult } from '../src/tools/regis
  */
 export const TEST_WRITE_TOOL_NAME = 'test_note';
 
-/** A title holding this word makes the default run break down, as an unreachable service would. */
+/**
+ * A title holding this word makes the default run break down once per action, as a service out
+ * for a moment would: the first confirmation fails, the next one succeeds.
+ */
 export const TEST_OUTAGE_WORD = 'panne';
 
 const parameters = z.object({
@@ -24,10 +27,18 @@ type RunNote = (note: TestNote, context: ToolContext) => Promise<ToolResult>;
 /** The notes written, by idempotency key: what a retry looks for before writing again. */
 export class TestNotebook {
   readonly #notes = new Map<string, TestNote>();
+  readonly #brokenDown = new Set<string>();
 
   /** How many notes are written. */
   get size(): number {
     return this.#notes.size;
+  }
+
+  /** Whether the notebook breaks down for `key`: on its first attempt only. */
+  breaksDown(key: string): boolean {
+    if (this.#brokenDown.has(key)) return false;
+    this.#brokenDown.add(key);
+    return true;
   }
 
   /** Writes the note under `key`, unless an earlier attempt did: that one's result then. */
@@ -40,11 +51,15 @@ export class TestNotebook {
 
 /**
  * Writes the note in `notebook` under the action's key, as the write contract asks: never twice
- * for one action. Breaks down, writing nothing, when its title holds `TEST_OUTAGE_WORD`.
+ * for one action. Breaks down, writing nothing, on the first attempt of a note whose title
+ * holds `TEST_OUTAGE_WORD`.
  */
 export function noteWriter(notebook: TestNotebook): RunNote {
   return (note, { actionId }) => {
-    if (note.title.toLowerCase().includes(TEST_OUTAGE_WORD) || actionId === undefined) {
+    if (
+      actionId === undefined ||
+      (note.title.toLowerCase().includes(TEST_OUTAGE_WORD) && notebook.breaksDown(actionId))
+    ) {
       return Promise.resolve({ ok: false, error: 'Notebook unavailable.', outage: true });
     }
     return Promise.resolve(notebook.write(actionId, note));

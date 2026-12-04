@@ -349,7 +349,7 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 Il peut aussi appeler des outils : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)), `memory` (retenir, mettre à jour ou oublier un fait de la fiche mémoire, voir [Mémoire](#mémoire)) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
 
-Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « non confirmée : en échec ou interrompue, elle a pu aboutir quand même », « annulée par toi »…) et, pour une action faite, son résultat. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
+Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « non confirmée : en échec ou interrompue, elle a pu aboutir quand même », « annulée par toi »…) et, pour une action faite, son résultat. La phrase d'une action annulée ne dit pas que rien n'est fait : annulée après un échec, elle a pu aboutir. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
 
 ## Une discussion complète avec `curl`
 
@@ -1026,15 +1026,15 @@ Les états :
 | `running`   | en cours d'exécution, après ta confirmation                                                                                                                                | `pending` ou `failed` |
 | `done`      | faite, avec `result` quand l'outil en donne un                                                                                                                             | `running`             |
 | `failed`    | résultat non confirmé : le service est en panne ou l'exécution a été interrompue, l'écriture a pu aboutir quand même ; confirmer de nouveau réessaie sans écrire deux fois | `running`             |
-| `cancelled` | annulée par toi                                                                                                                                                            | `pending` ou `failed` |
+| `cancelled` | annulée par toi ; depuis `failed`, l'écriture a pu aboutir quand même                                                                                                      | `pending` ou `failed` |
 
 Toute autre transition répond `409`. Si le serveur est arrêté pendant une exécution, il lui laisse **jusqu'à 10 s** pour finir et enregistrer son résultat, puis l'interrompt : elle passe `failed`. Arrêté brutalement (processus tué), elle passe `failed` au démarrage suivant. Les actions disparaissent avec leur réponse et leur discussion ; une discussion dont une action est en cours ne peut pas être supprimée (`409`), pour ne pas perdre le résultat d'une écriture peut-être déjà faite.
 
-Une action `failed` n'est donc pas forcément sans effet. Pour que « Réessayer » n'écrive jamais deux fois, l'outil reçoit à chaque exécution une **clé d'idempotence**, l'identifiant de l'action, la même à chaque tentative. Il la marque dans ce qu'il écrit (par exemple un marqueur dans le texte d'une issue) et, avant d'écrire, cherche une tentative antérieure qui la porte : s'il la trouve, il répond avec son résultat sans écrire de nouveau. L'outil de test `test_note` suit ce contrat.
+Une action `failed` n'est donc pas forcément sans effet. Pour que « Réessayer » n'écrive jamais deux fois, l'outil reçoit à chaque exécution une **clé d'idempotence**, l'identifiant de l'action, la même à chaque tentative. Il **doit** la marquer dans ce qu'il écrit (par exemple un marqueur dans le texte d'une issue) et, avant d'écrire, chercher une tentative antérieure qui la porte, par un moyen à jour (les données du service lui-même, jamais un index de recherche en retard) : s'il la trouve, il répond avec son résultat sans écrire de nouveau. L'outil de test `test_note` suit ce contrat. Limite connue : le serveur ne peut pas le vérifier ; sans cette recherche fiable, un réessai peut encore créer un doublon.
 
 ### Modifier, confirmer, annuler
 
-- `PATCH /actions/:id`, corps `{ "args": {...} }` : remplace les arguments d'une action `pending` ou `failed`, **validés de nouveau par le schéma de l'outil**, et reconstruit la carte. L'état ne change pas. L'état est vérifié avant les arguments : une action `done` ou `cancelled` répond `409`, même avec des arguments invalides.
+- `PATCH /actions/:id`, corps `{ "args": {...} }` : remplace les arguments d'une action `pending`, **validés de nouveau par le schéma de l'outil**, et reconstruit la carte. L'état ne change pas. **Seule une action `pending` se modifie** : une action `failed` garde sa clé d'idempotence, et son réessai retrouverait l'écriture des anciens arguments. Pour en changer, annule-la, puis redemande-la à Murphy. L'état est vérifié avant les arguments : une action qui n'est plus `pending` répond `409`, même avec des arguments invalides.
 - `POST /actions/:id/decision`, corps `{ "decision": "confirm" }` : exécute l'outil sur les **arguments enregistrés**, validés de nouveau, jamais sur ce que le modèle enverrait. La route attend la fin de l'exécution et répond avec l'action `done` ou `failed`. **Un seul envoi à la fois** : pendant l'exécution, une autre confirmation, une annulation ou une modification répondent `409`.
 - `POST /actions/:id/decision`, corps `{ "decision": "cancel" }` : annule une action `pending` ou `failed`, sans rien exécuter.
 
@@ -1042,22 +1042,23 @@ Chaque route répond avec l'action (sans la réponse ni la discussion auxquelles
 
 ### Erreurs des actions
 
-| Statut | `code`            | Message                                          | Quand                                                                                       |
-| ------ | ----------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_request` | `Identifiant d'action invalide.`                 | `:id` n'est pas un UUID. Vérifié avant le corps.                                            |
-| `400`  | `invalid_request` | `Arguments invalides.`                           | Corps de modification sans objet `args`                                                     |
-| `400`  | `invalid_request` | `Arguments invalides (title).`                   | Arguments refusés par le schéma de l'outil, avec le premier champ en cause ; rien ne change |
-| `400`  | `invalid_request` | `Décision invalide : confirm ou cancel.`         | Corps de décision sans `decision` connue                                                    |
-| `404`  | `not_found`       | `Action introuvable.`                            | Aucune action avec cet identifiant                                                          |
-| `409`  | `conflict`        | `Cette action est déjà en cours.`                | Décision ou modification pendant l'exécution                                                |
-| `409`  | `conflict`        | `Cette action est déjà faite.`                   | Décision ou modification d'une action `done`                                                |
-| `409`  | `conflict`        | `Cette action est annulée.`                      | Décision ou modification d'une action `cancelled`                                           |
-| `409`  | `conflict`        | `Cette action n'est plus disponible.`            | L'outil de l'action n'est plus proposé (configuration changée) ; l'action reste en l'état   |
-| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.` | Confirmation pendant l'arrêt du serveur                                                     |
+| Statut | `code`            | Message                                                                                    | Quand                                                                                       |
+| ------ | ----------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant d'action invalide.`                                                           | `:id` n'est pas un UUID. Vérifié avant le corps.                                            |
+| `400`  | `invalid_request` | `Arguments invalides.`                                                                     | Corps de modification sans objet `args`                                                     |
+| `400`  | `invalid_request` | `Arguments invalides (title).`                                                             | Arguments refusés par le schéma de l'outil, avec le premier champ en cause ; rien ne change |
+| `400`  | `invalid_request` | `Décision invalide : confirm ou cancel.`                                                   | Corps de décision sans `decision` connue                                                    |
+| `404`  | `not_found`       | `Action introuvable.`                                                                      | Aucune action avec cet identifiant                                                          |
+| `409`  | `conflict`        | `Cette action est déjà en cours.`                                                          | Décision ou modification pendant l'exécution                                                |
+| `409`  | `conflict`        | `Cette action est déjà faite.`                                                             | Décision ou modification d'une action `done`                                                |
+| `409`  | `conflict`        | `Cette action est annulée.`                                                                | Décision ou modification d'une action `cancelled`                                           |
+| `409`  | `conflict`        | `Le résultat de cette action n'est pas confirmé : annule-la, puis redemande-la si besoin.` | Modification d'une action `failed`                                                          |
+| `409`  | `conflict`        | `Cette action n'est plus disponible.`                                                      | L'outil de l'action n'est plus proposé (configuration changée) ; l'action reste en l'état   |
+| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`                                           | Confirmation pendant l'arrêt du serveur                                                     |
 
 ### Serveur de bout en bout
 
-Le serveur de bout en bout (`pnpm e2e:serve`) propose l'outil de test `test_note`, jamais enregistré en production : un message qui contient « propose une note » fait proposer au faux modèle la note « Courses » (« Lait, beurre et farine. »), qui répond « Je te propose cette note : confirme-la ou annule-la. ». Avec « propose une note en panne », le titre de la note contient « panne » : la confirmation échoue (`failed`) tant que le titre n'est pas modifié.
+Le serveur de bout en bout (`pnpm e2e:serve`) propose l'outil de test `test_note`, jamais enregistré en production : un message qui contient « propose une note » fait proposer au faux modèle la note « Courses » (« Lait, beurre et farine. »), qui répond « Je te propose cette note : confirme-la ou annule-la. ». Avec « propose une note en panne », le titre de la note contient « panne » : la première confirmation échoue (`failed`), la suivante réussit, sans écrire la note deux fois.
 
 ### Exemples avec `curl`
 
@@ -1176,16 +1177,19 @@ Exemple de ligne de fin de flux (extrait, sans l'heure, le processus, la machine
 
 Le serveur s'arrête proprement sur `SIGTERM` (envoyé par `docker stop` ou `systemctl stop`) ou `SIGINT` (`Ctrl+C` dans le terminal) :
 
-1. il n'accepte plus de nouvelle réponse (`409` « Le serveur s'arrête. Réessaie dans un instant. », `503`, ou la connexion est refusée) ;
-2. il abandonne les réponses en cours, qui enregistrent leur texte partiel avec le statut `interrupted`, et les générations de titre, dont le résultat n'est pas enregistré ;
-3. il attend que tout soit enregistré, **5 s au plus**, puis ferme la base.
+1. il n'accepte plus de nouvelle réponse ni de confirmation d'action (`409` « Le serveur s'arrête. Réessaie dans un instant. », `503`, ou la connexion est refusée) ;
+2. il abandonne aussitôt les réponses en cours, qui enregistrent leur texte partiel avec le statut `interrupted`, et les générations de titre, dont le résultat n'est pas enregistré ;
+3. il laisse les actions en cours d'exécution finir seules, **10 s au plus** : une action finie dans ce délai enregistre son résultat. Au-delà, il interrompt les autres, qui passent `failed` (voir [Confirmation avant écriture](#confirmation-avant-écriture)) ;
+4. il attend encore que tout soit enregistré, **5 s au plus**, puis ferme la base.
 
-| Code de sortie | Signification                                                                                                   |
-| -------------- | --------------------------------------------------------------------------------------------------------------- |
-| `0`            | Arrêt normal                                                                                                    |
-| `1`            | Démarrage impossible (message en français sur la sortie d'erreur)                                               |
-| `1`            | Arrêt au-delà de l'échéance de 5 s (ligne `shutdown deadline reached` dans le journal) ou échec pendant l'arrêt |
-| `1`            | Second signal reçu pendant l'arrêt : sortie immédiate                                                           |
+Sans action en cours, l'arrêt prend donc 5 s au plus ; avec une action en cours, jusqu'à 15 s. D'où `--stop-timeout 20` dans les exemples Docker.
+
+| Code de sortie | Signification                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `0`            | Arrêt normal                                                                                                             |
+| `1`            | Démarrage impossible (message en français sur la sortie d'erreur)                                                        |
+| `1`            | Enregistrement pas fini 5 s après l'étape 4 (ligne `shutdown deadline reached` dans le journal) ou échec pendant l'arrêt |
+| `1`            | Second signal reçu pendant l'arrêt : sortie immédiate                                                                    |
 
 Un signal reçu pendant le démarrage est pris en compte dès que le serveur a fini de démarrer : il s'arrête alors aussitôt.
 

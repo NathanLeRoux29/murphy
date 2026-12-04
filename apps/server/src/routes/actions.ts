@@ -8,7 +8,7 @@ import {
 import type { FastifyBaseLogger, FastifyPluginCallback } from 'fastify';
 import {
   ActionError,
-  assertOpen,
+  assertEditable,
   shownAction,
   type ActionOutcome,
   type StoredAction,
@@ -160,9 +160,9 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     const body = editActionRequestSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(INVALID_ARGS);
     const action = requireAction(id);
-    // Its state first: arguments for an action done or cancelled would change nothing.
+    // Its state first: arguments for an action no longer pending would change nothing.
     change(() => {
-      assertOpen(action);
+      assertEditable(action);
     });
     const definition = toolOf(action);
     const parsed = definition.parameters.safeParse(body.data.args);

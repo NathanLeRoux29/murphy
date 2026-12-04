@@ -35,7 +35,10 @@ const OUTCOMES: Record<ActionState, string> = {
   failed:
     'Not confirmed: the run failed or was cut short, and may have been carried out all ' +
     'the same. Never say it is done, nor that nothing was done. The owner may retry it.',
-  cancelled: 'Cancelled by the owner: nothing is done.',
+  // Cancelled from `failed` too: an attempt before may have written all the same.
+  cancelled:
+    'Cancelled by the owner. If an attempt failed before, it may have been carried out all ' +
+    'the same: never say that nothing was done.',
 };
 
 /**

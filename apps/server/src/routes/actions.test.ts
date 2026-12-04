@@ -174,13 +174,21 @@ describe('action routes', () => {
       },
     );
 
-    it('edits a failed action, which stays failed', async () => {
+    it('refuses to edit a failed action, whatever the arguments: its result is not confirmed', async () => {
       const t = await setup();
-      const { action } = seedAction(t.db, { title: `En ${TEST_OUTAGE_WORD}`, body: 'Lait.' });
+      const note = { title: `En ${TEST_OUTAGE_WORD}`, body: 'Lait.' };
+      const { action } = seedAction(t.db, note);
       await t.confirm(action.id);
-      const response = await t.edit(action.id, { args: NOTE });
-      expect(response.statusCode).toBe(200);
-      expect(actionSchema.parse(response.json())).toMatchObject({ state: 'failed', args: NOTE });
+      const unconfirmed =
+        "Le résultat de cette action n'est pas confirmé : annule-la, puis redemande-la si besoin.";
+      expectError(await t.edit(action.id, { args: NOTE }), 409, 'conflict', unconfirmed);
+      expectError(
+        await t.edit(action.id, { args: { title: '', body: 'Pommes.' } }),
+        409,
+        'conflict',
+        unconfirmed,
+      );
+      expect(t.db.actions.get(action.id)).toMatchObject({ state: 'failed', args: note });
     });
 
     it.each(['done', 'cancelled'] as const)('refuses to edit an action %s', async (state) => {
@@ -477,9 +485,13 @@ describe('action routes', () => {
       });
       fakeTimers.advance(10_000);
       await closing;
+      // As in production (`start.ts`), the database closes as soon as the app has: what the
+      // action holds then is what the server keeps, and nothing writes to it afterwards.
+      const stateAtClose = t.db.actions.get(action.id)?.state;
+      t.db.close();
 
       expect(held.signal?.aborted).toBe(true);
-      expect(t.db.actions.get(action.id)?.state).toBe('failed');
+      expect(stateAtClose).toBe('failed');
       await response.catch(() => undefined);
     });
   });

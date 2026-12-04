@@ -109,12 +109,15 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * A `write` tool runs only once its action is confirmed, on the saved arguments parsed again:
    * its schema must accept its own output, as JSON. Its success `value` is what the app shows of
    * the action done when it reads as an `actionResultSchema` (`{ label, url? }`); its failure
-   * makes the action `failed`, to be confirmed again.
+   * makes the action `failed`, its result not confirmed, to be confirmed again as is.
    *
    * A failed attempt may still have written: its answer lost, or the run cut short by a
-   * shutdown. So a `write` tool marks what it writes with `context.actionId` (a marker in the
-   * text of an issue, say) and, before writing, looks for an earlier attempt bearing it: found,
-   * it answers with that one's result and writes nothing. Confirming again never writes twice.
+   * shutdown. So a `write` tool must mark what it writes with `context.actionId` (a marker in
+   * the text of an issue, say) and, before writing, look for an earlier attempt bearing it,
+   * through a lookup that is up to date (reading the service's own records, never a search index
+   * that lags behind): found, it must answer with that one's result and write nothing. Known
+   * limit: the server cannot check it. A tool without such a lookup, or one the service makes
+   * unreliable, may still write twice on a retry.
    */
   execute(args: output<Parameters>, context: ToolContext): Promise<ToolResult>;
 }
