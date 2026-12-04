@@ -1,0 +1,346 @@
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
+
+import type { CardLabel, LabelTone } from '../format/actionCard';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+
+const HIDDEN = {
+  accessibilityElementsHidden: true,
+  importantForAccessibility: 'no-hide-descendants',
+} as const;
+
+/** How many lines of the detail show before « Lire tout ». */
+const FOLDED_LINES = 3;
+
+const ICON_SIZE = 16;
+
+/** The colors of a label, on top of its written name. */
+const LABEL_COLORS: Record<LabelTone, { color: string; backgroundColor: string }> = {
+  bug: { color: colors.danger, backgroundColor: colors.dangerBackground },
+  feature: { color: colors.accent, backgroundColor: colors.accentDim },
+  talk: { color: colors.warning, backgroundColor: colors.warningBackground },
+  scope: { color: colors.text, backgroundColor: colors.userBubble },
+};
+
+export interface ActionBodyProps {
+  /** Prefixes the test ids: `<testID>-labels`, `<testID>-detail`, `<testID>-more`. */
+  testID: string;
+  title: string;
+  /** A cancelled action: its title struck out in grey. Screen readers hear it from the line. */
+  struck?: boolean;
+  labels: readonly CardLabel[];
+  /** The server's text, on several lines: three, until « Lire tout ». */
+  detail: string;
+}
+
+/** What a card says of its action, in the card and in its detail panel: title, labels, text. */
+export function ActionBody({ testID, title, struck = false, labels, detail }: ActionBodyProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Text style={[styles.title, struck && styles.struck]}>{title}</Text>
+      {labels.length > 0 && (
+        // Read as one: « Étiquettes : bug, à discuter, mobile ». Their names are always written.
+        <View
+          testID={`${testID}-labels`}
+          accessible
+          accessibilityLabel={`Étiquettes : ${labels.map(({ text }) => text).join(', ')}`}
+          style={styles.labels}
+        >
+          {labels.map(({ text, tone }) => (
+            <Text key={text} style={[styles.label, LABEL_COLORS[tone]]}>
+              {text}
+            </Text>
+          ))}
+        </View>
+      )}
+      <Text
+        testID={`${testID}-detail`}
+        style={styles.detail}
+        {...(!open && { numberOfLines: FOLDED_LINES })}
+      >
+        {detail}
+      </Text>
+      <Pressable
+        testID={`${testID}-more`}
+        accessibilityRole="button"
+        accessibilityLabel={open ? 'Réduire' : 'Lire tout'}
+        style={styles.more}
+        onPress={() => {
+          setOpen(!open);
+        }}
+      >
+        <Text style={styles.moreText}>{open ? 'Réduire' : 'Lire tout ›'}</Text>
+      </Pressable>
+    </>
+  );
+}
+
+/** The look of a button of the card: the main one is white. */
+type CardButtonKind = 'primary' | 'secondary' | 'quiet';
+
+export interface CardButton {
+  label: string;
+  kind: CardButtonKind;
+  testID: string;
+  onPress: () => void;
+}
+
+/** What the card says of where the action stands: sending, or not confirmed. */
+export interface CardStatus {
+  text: string;
+  tone: 'busy' | 'failed';
+}
+
+export interface ActionCardProps extends Omit<ActionBodyProps, 'struck'> {
+  /** The name of the card, a region. */
+  regionLabel: string;
+  heading: string;
+  /** A reminder before deciding, or `null`. */
+  notice: string | null;
+  status: CardStatus | null;
+  /** Why the last decision failed, or `null`. */
+  error: string | null;
+  buttons: readonly CardButton[];
+  /** Waiting for the server: every button is off. */
+  disabled: boolean;
+}
+
+/**
+ * The card of an action Murphy proposes, under his reply (mockup A of « signaler »): a named
+ * region with its heading, the body (`ActionBody`), a reminder, where it stands and its buttons,
+ * each of 44 px. Generic: the content comes from the action's tool (`actionContent`).
+ */
+export function ActionCard({
+  testID,
+  regionLabel,
+  heading,
+  title,
+  labels,
+  detail,
+  notice,
+  status,
+  error,
+  buttons,
+  disabled,
+}: ActionCardProps) {
+  return (
+    <View testID={testID} role="region" accessibilityLabel={regionLabel} style={styles.card}>
+      <View style={styles.heading}>
+        <View {...HIDDEN}>
+          <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24">
+            <Circle cx={12} cy={12} r={9} fill="none" stroke={colors.accent} strokeWidth={2} />
+            <Circle cx={12} cy={12} r={2} fill={colors.accent} />
+          </Svg>
+        </View>
+        <Text style={styles.headingText}>{heading}</Text>
+      </View>
+      <ActionBody testID={testID} title={title} labels={labels} detail={detail} />
+      {notice !== null && <Text style={styles.notice}>{notice}</Text>}
+      {status !== null && (
+        <View
+          testID={`${testID}-status`}
+          accessible
+          accessibilityLiveRegion="polite"
+          style={styles.status}
+        >
+          {status.tone === 'busy' && <ActivityIndicator size="small" color={colors.accent} />}
+          <Text style={[styles.statusText, status.tone === 'failed' && styles.failed]}>
+            {status.text}
+          </Text>
+        </View>
+      )}
+      {error !== null && (
+        <Text testID={`${testID}-error`} accessibilityLiveRegion="polite" style={styles.error}>
+          {error}
+        </Text>
+      )}
+      <View style={styles.buttons}>
+        {buttons.map((button) => (
+          <Pressable
+            key={button.testID}
+            testID={button.testID}
+            accessibilityRole="button"
+            accessibilityLabel={button.label}
+            accessibilityState={{ disabled }}
+            disabled={disabled}
+            style={[styles.button, BUTTON_STYLES[button.kind], disabled && styles.off]}
+            onPress={button.onPress}
+          >
+            <Text style={[styles.buttonText, BUTTON_TEXT_STYLES[button.kind]]}>{button.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+export interface FoldedActionLineProps {
+  testID: string;
+  /** ✓ or ⊘, for the eye only. */
+  mark: string;
+  lead: string;
+  title: string;
+  /** A cancelled action: grey, its title struck out. */
+  cancelled: boolean;
+  /** What screen readers say of the line. */
+  label: string;
+  onPress: () => void;
+}
+
+/**
+ * The line a decided action folds into (« ✓ Issue #182 créée · titre › »), like the line « Murphy
+ * a retenu »: a button of 44 px, read as a whole, which opens the detail.
+ */
+export function FoldedActionLine({
+  testID,
+  mark,
+  lead,
+  title,
+  cancelled,
+  label,
+  onPress,
+}: FoldedActionLineProps) {
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={styles.line}
+      onPress={onPress}
+    >
+      <Text style={[styles.mark, !cancelled && styles.done]} {...HIDDEN}>
+        {mark}
+      </Text>
+      <Text style={styles.lead}>{lead}</Text>
+      <Text style={[styles.lineTitle, cancelled && styles.struck]} numberOfLines={1}>
+        {`· ${title}`}
+      </Text>
+      <Text style={styles.chevron} {...HIDDEN}>
+        ›
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The styles the detail panel shares with the card. */
+export const actionCardStyles = StyleSheet.create({
+  done: { color: colors.success, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  quiet: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  link: {
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.control,
+    backgroundColor: colors.primaryButton,
+  },
+  linkText: {
+    color: colors.onPrimaryButton,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.body,
+  },
+});
+
+const styles = StyleSheet.create({
+  card: {
+    gap: spacing[2],
+    marginHorizontal: spacing[4],
+    marginVertical: spacing[1],
+    paddingHorizontal: spacing[3] + 2,
+    paddingVertical: spacing[3],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.card,
+    backgroundColor: colors.surface,
+  },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
+  headingText: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.caption,
+  },
+  title: { color: colors.textStrong, fontFamily: fontFamily.bold, fontSize: fontSize.body },
+  struck: { color: colors.textSecondary, textDecorationLine: 'line-through' },
+  labels: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[1] + 2 },
+  label: {
+    overflow: 'hidden',
+    paddingHorizontal: spacing[2],
+    paddingVertical: 1,
+    borderRadius: radii.card,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.caption,
+  },
+  detail: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.caption + 1 },
+  more: { alignSelf: 'flex-start', minHeight: MIN_TOUCH, justifyContent: 'center' },
+  moreText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  notice: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  status: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], minHeight: MIN_TOUCH },
+  statusText: {
+    flexShrink: 1,
+    color: colors.textSecondary,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.caption,
+  },
+  failed: { color: colors.danger },
+  error: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
+  buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2] },
+  button: {
+    minHeight: MIN_TOUCH,
+    minWidth: MIN_TOUCH,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing[3] + 2,
+    borderRadius: radii.control,
+  },
+  off: { opacity: 0.45 },
+  buttonText: { fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  line: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    minHeight: MIN_TOUCH,
+    marginHorizontal: spacing[4],
+    marginVertical: spacing[1],
+    paddingHorizontal: spacing[2] + 2,
+    paddingVertical: spacing[1] + 2,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.bubble,
+    backgroundColor: colors.surface,
+  },
+  mark: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.extraBold,
+    fontSize: fontSize.caption,
+  },
+  done: { color: colors.success },
+  lead: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  lineTitle: {
+    flex: 1,
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  chevron: { color: colors.textSecondary, fontSize: fontSize.body },
+});
+
+const BUTTON_STYLES = StyleSheet.create({
+  primary: { flexGrow: 1, backgroundColor: colors.primaryButton },
+  secondary: { borderWidth: 1, borderColor: colors.borderStrong },
+  quiet: {},
+});
+
+const BUTTON_TEXT_STYLES = StyleSheet.create({
+  primary: { color: colors.onPrimaryButton },
+  secondary: { color: colors.textStrong },
+  quiet: { color: colors.textSecondary },
+});

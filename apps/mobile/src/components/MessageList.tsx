@@ -16,6 +16,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 
+import { actionCardHandlers } from '../state/actionCard';
 import { useCitedConversationStore } from '../state/citedConversations';
 import { memoryLineActions } from '../state/memoryLine';
 import { retryableReply, useChatMessage, useMessageStore } from '../state/messages';
@@ -194,6 +195,8 @@ const MessageRow = memo(function MessageRow({
         messageKey={messageKey}
         memory={message.memory}
         memoryActions={memoryLineActions}
+        actions={message.actions}
+        actionHandlers={actionCardHandlers}
       />
     );
   return (

@@ -1,5 +1,6 @@
 import {
   encodeStreamEvent,
+  type Action,
   type Conversation,
   type ConversationSource,
   type Message,
@@ -128,6 +129,40 @@ export function toolResult(
   more: { tool?: string; state?: ToolResultState } = {},
 ): StreamEvent {
   return { type: 'tool-result', toolCallId: toolCallId(n), label, ...more };
+}
+
+export const ACTION_ID = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f00000001';
+
+/**
+ * An issue Murphy proposed, waiting for the owner (`pending`), as the server builds its card: on a
+ * made-up repository, never a real one (public repo). `more` changes its state, result…
+ */
+export function issueAction(more: Partial<Action> = {}): Action {
+  return {
+    id: ACTION_ID,
+    tool: 'report_issue',
+    state: 'pending',
+    proposal: {
+      title: 'fix(mobile): la liste des sources ne défile pas',
+      detail:
+        'Ce qui se passe\nLa liste des sources reste hors de l’écran.\n\nCe qui était attendu\nElle descend toute seule.\n\nContexte\nAppli 0.4.0, android 15',
+    },
+    args: {
+      kind: 'bug',
+      title: 'fix(mobile): la liste des sources ne défile pas',
+      body: 'La liste des sources reste hors de l’écran. Attendu : elle descend toute seule.',
+      scope: 'mobile',
+    },
+    ...more,
+  };
+}
+
+/** The same issue once created on the made-up repository. */
+export function createdIssue(): Action {
+  return issueAction({
+    state: 'done',
+    result: { label: 'Issue #182', url: 'https://example.org/depot/issues/182' },
+  });
 }
 
 /** An open SSE answer: the test pushes events, then closes it. */

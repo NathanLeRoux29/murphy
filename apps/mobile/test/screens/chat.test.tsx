@@ -16,10 +16,13 @@ import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
 import { colors, fontFamily, spacing } from '../../src/theme';
 import {
+  ACTION_ID,
   CONVERSATION_ID,
   OTHER_CONVERSATION_ID,
   conversation,
+  createdIssue,
   delta,
+  issueAction,
   done,
   envelope,
   fakeStream,
@@ -1330,5 +1333,69 @@ describe('ligne « Murphy a retenu »', () => {
     stream.push(delta('C’est noté.'), done);
     stream.close();
     expect(await screen.findByText('C’est noté.')).toBeOnTheScreen();
+  });
+});
+
+describe('carte de proposition d’issue', () => {
+  const DECISION_PATH = `/actions/${ACTION_ID}/decision`;
+  const CREATED_LINE =
+    'Issue #182 créée : fix(mobile): la liste des sources ne défile pas. Ouvrir le détail';
+  const asked = message('user', 'Il y a un bug avec les sources.');
+  const proposed = message('assistant', 'Je te propose cette issue.');
+
+  /** The conversation, its reply holding `action()`; the decision route answers `decide()`. */
+  function actionServer(action: () => object, decide: () => Response) {
+    return startServer((request) => {
+      if (request.method === 'GET' && request.path === MESSAGES_PATH)
+        return json({ messages: [asked, { ...proposed, actions: [action()] }] });
+      if (request.method === 'POST' && request.path === DECISION_PATH) return decide();
+      return undefined;
+    });
+  }
+
+  it('relue au chargement, « Créer l’issue » la crée, et la carte devient une ligne', async () => {
+    const server = actionServer(issueAction, () => json(createdIssue()));
+    await openChat();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Créer l’issue' }));
+
+    expect(await screen.findByRole('button', { name: CREATED_LINE })).toBeOnTheScreen();
+    expect(screen.queryByTestId('action-card')).toBeNull();
+    const decisions = server.requests.filter(
+      (r) => r.method === 'POST' && r.path === DECISION_PATH,
+    );
+    expect(decisions.map((r) => r.body)).toEqual([{ decision: 'confirm' }]);
+  });
+
+  it('un refus 409 : le message du serveur, puis l’état de l’action relu', async () => {
+    let saved = issueAction();
+    const server = actionServer(
+      () => saved,
+      () => {
+        // Created meanwhile from another screen: the server says so, and keeps it done.
+        saved = createdIssue();
+        return envelope(409, 'conflict', 'Cette action est déjà faite.');
+      },
+    );
+    await openChat();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Créer l’issue' }));
+
+    expect(await screen.findByRole('button', { name: CREATED_LINE })).toBeOnTheScreen();
+    expect(countRequests(server, 'GET', MESSAGES_PATH)).toBe(2);
+  });
+
+  it('arrive en direct pendant la réponse', async () => {
+    const server = startServer();
+    await openChat();
+    await waitForHistory();
+
+    const stream = await send(server, 'Il y a un bug avec les sources.');
+    stream.push(start, { type: 'action-proposed', action: issueAction() });
+
+    expect(await screen.findByTestId('action-card')).toBeOnTheScreen();
+    stream.push(delta('Je te propose cette issue.'), done);
+    stream.close();
+    expect(await screen.findByText('Je te propose cette issue.')).toBeOnTheScreen();
   });
 });

@@ -1,4 +1,4 @@
-import type { ConversationSource, ReplySource } from '@murphy/shared';
+import type { Action, ConversationSource, ReplySource } from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Pressable,
@@ -11,9 +11,11 @@ import {
 import { useMarkdown } from 'react-native-marked';
 
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
+import type { ActionCardHandlers } from '../state/actionCard';
 import type { MemoryLineActions } from '../state/memoryLine';
 import type { ActivityStep, ChatMemoryEvent, ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { ActionCards } from './ActionCards';
 import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
@@ -74,6 +76,10 @@ export interface AssistantMessageProps {
   memory?: readonly ChatMemoryEvent[] | undefined;
   /** What the panel of the line does. The line shows only with them (the list gives the app's). */
   memoryActions?: MemoryLineActions | undefined;
+  /** The action the reply proposed (one at most), as it stands now: the card under the reply. */
+  actions?: readonly Action[] | undefined;
+  /** What the card does. The card shows only with them (the list gives the app's). */
+  actionHandlers?: ActionCardHandlers | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -109,6 +115,7 @@ function moodOf(content: string, status: ChatMessageStatus, working: boolean): M
 const NO_SOURCES: readonly ReplySource[] = [];
 const NO_STEPS: readonly ActivityStep[] = [];
 const NO_MEMORY: readonly ChatMemoryEvent[] = [];
+const NO_ACTIONS: readonly Action[] = [];
 
 /**
  * A name for a step that holds when the reply is read again: its tool call, or else its place and
@@ -189,8 +196,9 @@ function actionSource(actionName: string): number | undefined {
  * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
  * shows the list and highlights its source. While a tool works, the name reads « Murphy cherche
  * « … » sur internet… · étape 2 » (mockup B of #103); once none runs and the text has come,
- * « N étapes » next to the pill shows or hides what Murphy did. Last, the line « Murphy a retenu »
- * says what he did to the memory card (`MemoryLines`).
+ * « N étapes » next to the pill shows or hides what Murphy did. Then the line « Murphy a retenu »
+ * says what he did to the memory card (`MemoryLines`), and last the card of the action he
+ * proposed waits for the owner (`ActionCards`).
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
@@ -212,6 +220,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   messageKey,
   memory = NO_MEMORY,
   memoryActions,
+  actions = NO_ACTIONS,
+  actionHandlers,
 }: AssistantMessageProps) {
   const live = isLive(status);
   // The step of the status line, and the step the mascot works for: the date and the time are
@@ -328,6 +338,15 @@ export const AssistantMessage = memo(function AssistantMessage({
         // Last under the reply, outside the cell. A recycled cell starts afresh: its panel closed,
         // and nothing of the new message said.
         <MemoryLines key={messageKey} events={memory} live={live} actions={memoryActions} />
+      )}
+      {actionHandlers !== undefined && (
+        // After the line « Murphy a retenu », outside the cell. A recycled cell starts afresh: its
+        // panels closed, and nothing of the new message said.
+        <ActionCards
+          key={messageKey === undefined ? undefined : `actions:${messageKey}`}
+          actions={actions}
+          handlers={actionHandlers}
+        />
       )}
       {onRetry !== undefined && (
         // Outside the cell: a screen reader reaches it on its own.

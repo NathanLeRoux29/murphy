@@ -21,7 +21,9 @@ import {
   OTHER_CONVERSATION_ID,
   USER_ID,
   conversation,
+  createdIssue,
   delta,
+  issueAction,
   done,
   envelope,
   fakeStream,
@@ -3064,5 +3066,140 @@ describe('ligne mémoire', () => {
     expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
       'memory',
     );
+  });
+});
+
+describe('carte d’action', () => {
+  const pending = issueAction();
+  const running = issueAction({ state: 'running' });
+  const created = createdIssue();
+
+  function lastActions(harness: Harness) {
+    return harness.store.getState().messages[keyOfLast(harness.store)]?.actions;
+  }
+
+  async function push(stream: FakeStream, ...events: StreamEvent[]): Promise<void> {
+    stream.push(...events);
+    await tick();
+  }
+
+  const asked = message('user', 'Il y a un bug.');
+  const proposal = message('assistant', 'Je te propose cette issue.');
+
+  /** The conversation, whose last reply holds these actions, as the server gives them back. */
+  function withActions(actions: unknown): Message[] {
+    return [asked, { ...proposal, actions } as Message];
+  }
+
+  /** A store whose conversation holds `answer()`'s messages at each read. */
+  function setupWith(answer: () => Response | Promise<Response>): Harness {
+    return setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH ? answer() : undefined,
+    );
+  }
+
+  it('relit l’action enregistrée avec une réponse, et ignore celle d’un état inconnu', async () => {
+    const harness = setupWith(() =>
+      json({ messages: withActions([{ ...pending, state: 'scheduled' }, pending]) }),
+    );
+
+    await openConversation(harness);
+
+    expect(lastActions(harness)).toEqual([pending]);
+  });
+
+  it('une réponse sans action n’en porte aucune', async () => {
+    const harness = setup();
+
+    await openConversation(harness);
+
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+      'actions',
+    );
+  });
+
+  it('reçoit la proposition en direct, puis la décision prise pendant la réponse', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    await push(stream, start, { type: 'action-proposed', action: pending });
+    expect(lastActions(harness)).toEqual([pending]);
+
+    await push(stream, { type: 'action-decided', action: running });
+    expect(lastActions(harness)).toEqual([running]);
+    await push(stream, { type: 'action-decided', action: created }, delta('Voilà.'), done);
+    expect(lastActions(harness)).toEqual([created]);
+  });
+
+  it('montre l’action que le serveur rend après une décision ou une modification', async () => {
+    const harness = setupWith(() => json({ messages: withActions([pending]) }));
+    await openConversation(harness);
+
+    harness.store.getState().applyAction(created);
+
+    expect(lastActions(harness)).toEqual([created]);
+  });
+
+  it('ne touche à aucun message quand l’action n’y est pas', async () => {
+    const harness = setupWith(() => json({ messages: withActions([pending]) }));
+    await openConversation(harness);
+    const before = harness.store.getState().messages;
+
+    harness.store.getState().applyAction({ ...created, id: toolCallId(9) });
+
+    expect(harness.store.getState().messages).toBe(before);
+  });
+
+  it('relit l’état des actions sans toucher au reste, même pendant une réponse', async () => {
+    let actions: unknown = [pending];
+    const harness = setupWith(() => json({ messages: withActions(actions) }));
+    await openConversation(harness);
+    const proposing = keyOfLast(harness.store);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    harness.timers.advance(DELTA_FLUSH_MS);
+
+    actions = [created];
+    await harness.store.getState().refreshActions();
+
+    expect(harness.store.getState().messages[proposing]?.actions).toEqual([created]);
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'En cours', 'streaming']);
+    expect(harness.store.getState().replying).toBe(true);
+  });
+
+  it('retire une action que le serveur n’a plus, et garde tout si la relecture échoue', async () => {
+    let answer: () => Response | Promise<Response> = () =>
+      json({ messages: withActions([pending]) });
+    const harness = setupWith(() => answer());
+    await openConversation(harness);
+
+    answer = OFFLINE_ERROR;
+    await harness.store.getState().refreshActions();
+    expect(lastActions(harness)).toEqual([pending]);
+    expect(harness.store.getState().error).toBeNull();
+
+    answer = () => json({ messages: withActions(undefined) });
+    await harness.store.getState().refreshActions();
+    expect(harness.store.getState().messages[keyOfLast(harness.store)]).not.toHaveProperty(
+      'actions',
+    );
+  });
+
+  it('une relecture faite pour une conversation quittée depuis ne change rien', async () => {
+    const reads = laterReads(withActions([pending]));
+    const harness = setup(reads.handler);
+    await openConversation(harness);
+
+    const refresh = harness.store.getState().refreshActions();
+    await waitFor(() => {
+      expect(reads.reads()).toBe(2);
+    });
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+    reads.answer(json({ messages: withActions([created]) }));
+    await refresh;
+
+    expect(harness.store.getState().conversationId).toBe(OTHER_CONVERSATION_ID);
+    expect(harness.store.getState().keys).toEqual([]);
   });
 });

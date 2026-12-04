@@ -59,7 +59,8 @@ type PanelProps = Omit<MemoryPanelProps, 'request'>;
 
 /**
  * Sends one change at a time and keeps its failure. `close` does nothing while the server is
- * answering. The panel of the line « Murphy a retenu » uses it too.
+ * answering. The panel of the line « Murphy a retenu » and the panel « Modifier » of an issue use
+ * it too.
  */
 export function useSender(onClose: () => void) {
   const [busy, setBusy] = useState(false);

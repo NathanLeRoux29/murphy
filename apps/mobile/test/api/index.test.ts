@@ -1,9 +1,10 @@
-import { api, currentSettings, memoryApi, streamDeps } from '../../src/api';
+import { actionApi, api, currentSettings, memoryApi, streamDeps } from '../../src/api';
 import { ApiError } from '../../src/api/errors';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { sendMessage, type StreamHandlers } from '../../src/api/stream';
 import { systemSleep, systemTimers } from '../../src/api/timers';
 import { useSettingsStore } from '../../src/settings/store';
+import { ACTION_ID, issueAction } from '../fakeServer';
 import { TEST_SETTINGS } from '../secureStore';
 
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
@@ -111,6 +112,21 @@ describe('client de la mémoire de l’appli', () => {
 
     expect((error as ApiError).failure).toEqual({ kind: 'offline' });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('client des actions de l’appli', () => {
+  it('appelle le serveur des réglages avec le code d’accès, par le fetch de l’appli', async () => {
+    const cancelled = issueAction({ state: 'cancelled' });
+    fetchMock.mockResolvedValueOnce(json(cancelled));
+
+    await expect(actionApi.decideAction(ACTION_ID, 'cancel')).resolves.toEqual(cancelled);
+
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe(`${TEST_SETTINGS.serverUrl}/actions/${ACTION_ID}/decision`);
+    expect(init?.headers).toMatchObject({
+      authorization: `Bearer ${TEST_SETTINGS.accessToken}`,
+    });
   });
 });
 

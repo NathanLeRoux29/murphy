@@ -2,6 +2,7 @@ import {
   createMessageRequestSchema,
   MAX_TOOL_CALLS_PER_REPLY,
   renumberCitations,
+  type Action,
   type ActivityEntry,
   type MemoryEvent,
   type MemoryOrigin,
@@ -74,6 +75,11 @@ export interface ChatMessage {
    * Absent when he changed nothing.
    */
   memory?: readonly ChatMemoryEvent[];
+  /**
+   * The action the reply proposed to the owner (one at most), as it stands now: the card under the
+   * reply. Absent when it proposed none.
+   */
+  actions?: readonly Action[];
 }
 
 interface MessagesState {
@@ -151,6 +157,14 @@ interface MessagesState {
    * supprimé : `text` »); the line of a fact forgotten to make room for it goes, as on the server.
    */
   markMemoryDeleted(factId: string, text: string): void;
+  /** Shows an action as the server gave it back (a decision, an edit), wherever it is. */
+  applyAction(action: Action): void;
+  /**
+   * Reads the actions of the open conversation again, and only them: after a refusal (409), the
+   * card shows where the action stands. Done during a reply too, whose text it leaves alone. A
+   * failed read changes nothing: the card already says why the decision failed.
+   */
+  refreshActions(): Promise<void>;
 }
 
 export type MessageStore = UseBoundStore<StoreApi<MessagesState>>;
@@ -230,6 +244,20 @@ function withMemory(message: ChatMessage, events: readonly ChatMemoryEvent[]): C
   return next;
 }
 
+/** The message with these actions: `actions` is left out when there are none. */
+function withActions(message: ChatMessage, actions: readonly Action[]): ChatMessage {
+  if (actions.length > 0) return { ...message, actions };
+  const next = { ...message };
+  delete next.actions;
+  return next;
+}
+
+/** The action, added at the end, or in place of the one of the same id already there. */
+function addAction(actions: readonly Action[], action: Action): readonly Action[] {
+  const index = actions.findIndex((known) => known.id === action.id);
+  return index === -1 ? [...actions, action] : actions.with(index, action);
+}
+
 /** The event, added at the end, or in place of the one of the same id already there. */
 function addMemoryEvent(
   events: readonly ChatMemoryEvent[],
@@ -240,22 +268,25 @@ function addMemoryEvent(
 }
 
 function fromServer(message: ServerMessage): ChatMessage {
-  return withMemory(
-    withActivity(
-      withSources(
-        {
-          key: message.id,
-          id: message.id,
-          role: message.role,
-          content: message.content,
-          status: message.status,
-        },
-        message.content,
-        message.sources ?? [],
+  return withActions(
+    withMemory(
+      withActivity(
+        withSources(
+          {
+            key: message.id,
+            id: message.id,
+            role: message.role,
+            content: message.content,
+            status: message.status,
+          },
+          message.content,
+          message.sources ?? [],
+        ),
+        message.activity ?? [],
       ),
-      message.activity ?? [],
+      message.memory ?? [],
     ),
-    message.memory ?? [],
+    message.actions ?? [],
   );
 }
 
@@ -562,6 +593,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         );
       }
 
+      /**
+       * Shows an action of the reply at once, as its memory events: the server saved it with the
+       * reply, which keeps it even if it stops or is tried again.
+       */
+      function showAction(action: Action): void {
+        const reply = get().messages[replyKey];
+        if (reply === undefined) return;
+        set({
+          messages: {
+            ...get().messages,
+            [replyKey]: withActions(reply, addAction(reply.actions ?? [], action)),
+          },
+        });
+      }
+
       /** The reply is over for the user: the send button comes back. */
       function release(): void {
         if (active !== control) return;
@@ -598,6 +644,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
               [replyKey]: withMemory(reply, addMemoryEvent(reply.memory ?? [], event)),
             },
           });
+        },
+        onActionProposed(action) {
+          showAction(action);
+        },
+        onActionDecided(action) {
+          showAction(action);
         },
         onToolStart({ toolCallId, tool, label }) {
           const known = steps ?? [];
@@ -869,6 +921,42 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           if (event.factId === factId) return { ...event, trace: { kind: 'deleted', text } };
           return event.kind === 'forgotten' && event.replacedBy === factId ? null : event;
         });
+      },
+
+      applyAction(action) {
+        const { messages } = get();
+        const item = Object.values(messages).find(
+          (known) => known.actions?.some(({ id }) => id === action.id) === true,
+        );
+        if (item === undefined) return;
+        set({
+          messages: {
+            ...messages,
+            [item.key]: withActions(item, addAction(item.actions ?? [], action)),
+          },
+        });
+      },
+
+      async refreshActions() {
+        const id = get().conversationId;
+        if (id === null) return;
+        const readGeneration = generation;
+        let read: ServerMessage[];
+        try {
+          read = await deps.api.listMessages(id);
+        } catch {
+          return;
+        }
+        if (readGeneration !== generation) return;
+        const byId = new Map(read.map((message) => [message.id, message.actions ?? []]));
+        const { messages } = get();
+        const changed = Object.values(messages).flatMap((item): [string, ChatMessage][] => {
+          const actions = item.id === null ? undefined : byId.get(item.id);
+          if (actions === undefined) return [];
+          if (actions.length === 0 && item.actions === undefined) return [];
+          return [[item.key, withActions(item, actions)]];
+        });
+        if (changed.length > 0) set({ messages: { ...messages, ...Object.fromEntries(changed) } });
       },
     };
   });

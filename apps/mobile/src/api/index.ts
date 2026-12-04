@@ -1,4 +1,5 @@
 import { useSettingsStore } from '../settings/store';
+import { createActionClient } from './actions';
 import { createApiClient, type Settings } from './client';
 import { fetch } from './fetch';
 import { createMemoryClient } from './memory';
@@ -23,6 +24,9 @@ export const api = createApiClient({ getSettings: currentSettings, fetch });
  * the line « Murphy a retenu » under a reply (`memoryLineActions`).
  */
 export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetch });
+
+/** The app's client of the actions Murphy proposes: the card under a reply (`actionCardHandlers`). */
+export const actionApi = createActionClient({ getSettings: currentSettings, fetch });
 
 /** What the app's reply streams need (`sendMessage`, `retryLastReply`). */
 export const streamDeps: StreamDeps = {
