@@ -285,7 +285,9 @@ describe('selectHistory', () => {
       const reply = `${'(['.repeat(100_000)}server${'-'.repeat(100_000)}note`;
       const started = performance.now();
       expect(cited(reply)).toBe(reply);
-      expect(performance.now() - started).toBeLessThan(1000);
+      // About 0.2 s on a laptop, over 1 s on the CI with coverage: a time that grows with the
+      // square of these 300 000 characters would take minutes, so 5 s still tells them apart.
+      expect(performance.now() - started).toBeLessThan(5000);
     });
 
     it('leaves the rest of a reply as written, Cyrillic and full width included', () => {

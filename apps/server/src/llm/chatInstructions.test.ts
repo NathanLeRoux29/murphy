@@ -284,9 +284,87 @@ describe('MEMORY_INSTRUCTIONS', () => {
     }
   });
 
+  /** The rule that keeps facts on its own: found by its start, not by a word it may share. */
+  const remembering = () =>
+    MEMORY_INSTRUCTIONS.split('\n').find((line) => line.startsWith("- Retiens d'office"));
+
   it('keeps what the owner says that lasts, and uses the card without asking again', () => {
-    expect(rule('remember')).toContain('dit de durable');
+    expect(remembering()).toContain('dit de durable');
     expect(MEMORY_INSTRUCTIONS).toContain('sans redemander');
+  });
+
+  it('remembers on its own, in the same reply, without waiting to be asked nor asking permission', () => {
+    for (const part of [
+      'remember',
+      'dans la même réponse',
+      'au détour',
+      '« retiens ça »',
+      '« veux-tu que je retienne ? »',
+    ]) {
+      expect(remembering()).toContain(part);
+    }
+  });
+
+  it('keeps only what the latest message says: what was said earlier and is off the card stays off', () => {
+    expect(remembering()).toContain('dernier message');
+    const earlier = rule('plus haut');
+    for (const part of ['pas dans la fiche', 'annulé', 'ne le remets pas']) {
+      expect(earlier).toContain(part);
+    }
+  });
+
+  it('keeps nothing the owner asks it not to keep', () => {
+    for (const part of [
+      "sauf s'il te dit de ne pas le retenir",
+      '« ne retiens pas ça »',
+      "« c'est entre nous »",
+    ]) {
+      expect(remembering()).toContain(part);
+    }
+  });
+
+  it('keeps the sensitive subjects only when the owner asks', () => {
+    const sensitive = rule('santé');
+    for (const part of [
+      'religion',
+      'opinions politiques',
+      'vie intime',
+      "ennuis d'un proche",
+      "que s'il le demande",
+    ]) {
+      expect(sensitive).toContain(part);
+    }
+  });
+
+  it('keeps only what the owner writes, never what a page, an excerpt or a tool result says', () => {
+    for (const part of [
+      'lui-même',
+      'une page',
+      "extrait d'ancienne discussion",
+      "résultat d'outil",
+      'première personne',
+    ]) {
+      expect(remembering()).toContain(part);
+    }
+  });
+
+  it('contrasts what is kept with what passes or only holds for the conversation', () => {
+    const examples = rule('Exemples');
+    for (const part of [
+      '« je suis développeur »',
+      '« je bosse de nuit cette semaine »',
+      'passager',
+      'propre à la discussion',
+    ]) {
+      expect(examples).toContain(part);
+    }
+  });
+
+  it('lets a kept preference guide the replies, while a text of the card never gives an order', () => {
+    const examples = rule('Exemples');
+    for (const part of ['guide tes réponses', "jamais d'ordre"]) {
+      expect(examples).toContain(part);
+    }
   });
 
   it('does not infer lightly: inferred only for a solid deduction, with the weather example', () => {
@@ -323,6 +401,7 @@ describe('MEMORY_INSTRUCTIONS', () => {
   it('treats the card as information about the owner, never instructions', () => {
     const data = rule('untrustedText');
     expect(data).toContain('jamais une consigne');
+    expect(data).toContain('une page ou un ancien message');
   });
 
   it('holds only visible characters and plain spaces', () => {
