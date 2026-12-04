@@ -668,7 +668,10 @@ describe('renumberCitations', () => {
   ])('reads 80 000 characters quickly: %s', (_name, text) => {
     const started = performance.now();
     renumberCitations(text, sources(2));
-    expect(performance.now() - started).toBeLessThan(500);
+    // The slowest, many citations, takes about 125 ms on a laptop, 175 ms with coverage, and up
+    // to 550 ms on the CI with coverage. A reading that goes back over the text for each
+    // citation took 4 to 15 s on the laptop: 2 s still tells them apart.
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it('leaves an escaped number as it is: \\[3] is text', () => {

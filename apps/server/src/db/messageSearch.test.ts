@@ -86,7 +86,9 @@ describe('ftsQuery', () => {
   });
 });
 
-describe('MessageStore.search', () => {
+// Each test migrates a real SQLite database on disk and fills its index: tens of milliseconds on
+// a laptop, up to 15 s on a CI runner loaded with other tests. 20 s spares them the default 5 s.
+describe('MessageStore.search', { timeout: 20_000 }, () => {
   let dir: string;
   let file: string;
   let db: Db;
@@ -390,7 +392,8 @@ describe('MessageStore.search', () => {
   });
 });
 
-describe('the migration of the index', () => {
+// Migrates a real SQLite database on disk twice: about 2 s on a CI runner, more when it is loaded.
+describe('the migration of the index', { timeout: 20_000 }, () => {
   let dir: string;
 
   beforeEach(() => {

@@ -40,7 +40,9 @@ const HOME_PATH = path.join(os.homedir(), 'secret-folder', 'murphy.sqlite');
 /** The idempotency key of an action the tests carry out by hand. */
 const ACTION_ID = '2e4c6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d';
 
-describe('startServer', () => {
+// Each test starts the real server on a socket, with its SQLite database on disk: well under a
+// second on a laptop, seconds on a loaded CI runner. 20 s spares them the default 5 s.
+describe('startServer', { timeout: 20_000 }, () => {
   let dir: string;
   let dbPath: string;
   let lines: string[];
@@ -569,36 +571,45 @@ describe('runServer', () => {
     });
   });
 
-  it('closes the real server and its database on a signal received during startup', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-run-'));
-    const close = vi.spyOn(Database.prototype, 'close');
-    try {
-      const out = io();
-      const onSignal = runServer(
-        () =>
-          startServer(
-            {
-              LLM_BASE_URL: 'http://127.0.0.1:9/v1',
-              LLM_API_KEY: 'test-api-key',
-              LLM_MODEL: 'test-model',
-              ACCESS_TOKEN: TEST_TOKEN,
-              HOST: '127.0.0.1',
-              PORT: '0',
-              DB_PATH: path.join(dir, 'murphy.sqlite'),
-              LOG_LEVEL: 'silent',
-            },
-            {},
-          ),
-        out,
-      );
-      onSignal();
-      await vi.waitFor(() => {
-        expect(out.exit).toHaveBeenCalledExactlyOnceWith(0);
-      });
-      expect(close).toHaveBeenCalledOnce();
-    } finally {
-      close.mockRestore();
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  // The real server starts, then stops: well under a second on a laptop, over 10 s on a loaded CI
+  // runner. 15 s to wait for the exit, 20 s for the test, rather than 1 s and 5 s by default.
+  it(
+    'closes the real server and its database on a signal received during startup',
+    { timeout: 20_000 },
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-run-'));
+      const close = vi.spyOn(Database.prototype, 'close');
+      try {
+        const out = io();
+        const onSignal = runServer(
+          () =>
+            startServer(
+              {
+                LLM_BASE_URL: 'http://127.0.0.1:9/v1',
+                LLM_API_KEY: 'test-api-key',
+                LLM_MODEL: 'test-model',
+                ACCESS_TOKEN: TEST_TOKEN,
+                HOST: '127.0.0.1',
+                PORT: '0',
+                DB_PATH: path.join(dir, 'murphy.sqlite'),
+                LOG_LEVEL: 'silent',
+              },
+              {},
+            ),
+          out,
+        );
+        onSignal();
+        await vi.waitFor(
+          () => {
+            expect(out.exit).toHaveBeenCalledExactlyOnceWith(0);
+          },
+          { timeout: 15_000 },
+        );
+        expect(close).toHaveBeenCalledOnce();
+      } finally {
+        close.mockRestore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

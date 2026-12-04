@@ -16,7 +16,9 @@ function makeIds() {
   return () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`;
 }
 
-describe('createDb', () => {
+// Each test migrates a real SQLite database on disk: tens of milliseconds on a laptop, over 10 s
+// on a CI runner loaded with other tests. 20 s spares them the default 5 s.
+describe('createDb', { timeout: 20_000 }, () => {
   let dir: string;
 
   beforeEach(() => {
