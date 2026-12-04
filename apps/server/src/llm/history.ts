@@ -1,6 +1,8 @@
-import { isWebSource, type Message, type ReplySource } from '@murphy/shared';
+import { isVisibleText, isWebSource, type Message, type ReplySource } from '@murphy/shared';
+import { shortened } from '../text.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import type { ChatMessage } from './client.js';
+import { LOOK_ALIKES } from './lookAlikes.js';
 
 /**
  * How much of a source's title the history keeps, in characters: enough to tell the pages, or the
@@ -17,59 +19,57 @@ const SOURCES_NOTE =
 /**
  * The start of a server note, in a reply folded as the model may read it (`folded`): in a reply,
  * only the server's own may stand, so one the model wrote (or a page made it write) is
- * neutralized.
+ * neutralized. The two words with any separator between them, or none, after an opening bracket
+ * of any kind (`\p{Ps}`) or on their own. Separators are bounded: a long run of them reads as no
+ * note, and the search stays linear.
  */
-const SERVER_NOTE = /\[\s*server\s+note/g;
+const SERVER_NOTE = /(\p{Ps}[^\p{L}\p{N}]{0,8})?(?<![\p{L}\p{N}])server[^\p{L}\p{N}]{0,8}note/gu;
+/** What a note opened by a bracket becomes, and one standing on its own. */
 const NEUTRALIZED_NOTE = '[Note written by Murphy';
+const NEUTRALIZED_WORDS = 'Note written by Murphy';
+/** A letter or a digit: a note on its own must end its word (not "server notebook"). */
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
-/** A format character: zero width, soft hyphen, bidi control… invisible in the text. */
+/**
+ * A character the model reads but nobody sees: a format character (zero width, soft hyphen, bidi
+ * control…), or any other hidden character of the shared rule (`isVisibleText`: blank Braille,
+ * Hangul fillers, default ignorables, line breaks).
+ */
 const FORMAT = /^\p{Cf}$/u;
+/** A combining mark: an accent, or an invisible joiner, read as part of the letter before it. */
+const MARK = /^\p{M}$/u;
+
+/** One character as `folded` reads it: a look-alike, or a letter in lower case. */
+function plainLetter(character: string): string {
+  const lower = character.toLowerCase();
+  return LOOK_ALIKES.get(character) ?? LOOK_ALIKES.get(lower) ?? lower;
+}
 
 /**
- * Letters of other scripts (Cyrillic, Greek…) that look like those of "server note", folded onto
- * them before lower case: the Greek capital nu looks like N, its small letter like v.
+ * One character of the reply as the model may read it, close to the « skeleton » of UTS #39: a
+ * look-alike of a letter of "server note" becomes that letter; any other character its
+ * compatibility decomposition (full-width or styled letters), accents and other combining marks
+ * left out, each part a look-alike folded too, in lower case. Hidden characters are left out.
  */
-const LOOK_ALIKES: ReadonlyMap<string, string> = new Map([
-  ['\u0455', 's'],
-  ['\u0405', 's'],
-  ['\uA731', 's'],
-  ['\u0435', 'e'],
-  ['\u0415', 'e'],
-  ['\u03B5', 'e'],
-  ['\u0395', 'e'],
-  ['\u04BD', 'e'],
-  ['\u0433', 'r'],
-  ['\u0280', 'r'],
-  ['\u03BD', 'v'],
-  ['\u0475', 'v'],
-  ['\u0474', 'v'],
-  ['\u1D20', 'v'],
-  ['\u039D', 'n'],
-  ['\u03B7', 'n'],
-  ['\u0578', 'n'],
-  ['\u043E', 'o'],
-  ['\u041E', 'o'],
-  ['\u03BF', 'o'],
-  ['\u039F', 'o'],
-  ['\u0585', 'o'],
-  ['\u0442', 't'],
-  ['\u0422', 't'],
-  ['\u03C4', 't'],
-  ['\u03A4', 't'],
-]);
+function foldedCharacter(character: string): string {
+  // A look-alike first: a recent one may be unassigned still for the engine, hence hidden.
+  const lookAlike = LOOK_ALIKES.get(character);
+  if (lookAlike !== undefined) return lookAlike;
+  if (FORMAT.test(character) || !isVisibleText(character)) return '';
+  let plain = '';
+  for (const part of character.normalize('NFKD')) {
+    if (!MARK.test(part)) plain += plainLetter(part);
+  }
+  return plain;
+}
 
-/**
- * The reply as the model may read it, each unit pointing back to the character it comes from:
- * compatibility forms folded (full width, styled letters), look-alike letters folded, lower
- * case, format characters left out.
- */
+/** The reply as the model may read it (`foldedCharacter`), each unit pointing to its character. */
 function folded(content: string): { text: string; from: number[] } {
   let text = '';
   const from: number[] = [];
   let at = 0;
   for (const character of content) {
-    const compatible = FORMAT.test(character) ? '' : character.normalize('NFKC');
-    const plain = LOOK_ALIKES.get(compatible) ?? compatible.toLowerCase();
+    const plain = foldedCharacter(character);
     text += plain;
     // One entry per UTF-16 unit: the regular expression counts in units.
     from.push(...Array.from({ length: plain.length }, () => at));
@@ -88,18 +88,19 @@ export function withoutServerNotes(content: string): string {
   let result = '';
   let cursor = 0;
   for (const match of text.matchAll(SERVER_NOTE)) {
+    const opened = match[1] !== undefined;
+    const end = match.index + match[0].length;
+    if (!opened && WORD_CHARACTER.test(text.charAt(end))) continue;
     const start = from[match.index] ?? cursor;
-    result += content.slice(cursor, start) + NEUTRALIZED_NOTE;
-    cursor = from[match.index + match[0].length] ?? content.length;
+    result += content.slice(cursor, start) + (opened ? NEUTRALIZED_NOTE : NEUTRALIZED_WORDS);
+    cursor = from[end] ?? content.length;
   }
   return result + content.slice(cursor);
 }
 
-/** The title's first characters (code points), with an ellipsis if cut. */
+/** The title's first characters, with an ellipsis if cut (`shortened`). */
 function shortTitle(title: string): string {
-  const characters = Array.from(title);
-  if (characters.length <= HISTORY_TITLE_LENGTH) return title;
-  return `${characters.slice(0, HISTORY_TITLE_LENGTH - 1).join('')}…`;
+  return shortened(title, HISTORY_TITLE_LENGTH);
 }
 
 /**

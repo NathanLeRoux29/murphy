@@ -19,6 +19,7 @@ describe('fakePageReader', () => {
     expect(fakePage(URL_A)).toEqual({
       title: 'Page fictive',
       site: 'recettes.exemple.test',
+      url: URL_A,
       text: `Texte fictif de la page ${URL_A}.`,
       truncated: false,
     });

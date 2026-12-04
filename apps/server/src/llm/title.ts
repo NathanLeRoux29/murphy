@@ -1,4 +1,5 @@
 import { MAX_TITLE_LENGTH } from '@murphy/shared';
+import { shortened } from '../text.js';
 import { systemTimers, type Timers } from '../timers.js';
 import type { LlmClient } from './client.js';
 
@@ -21,7 +22,6 @@ const INVISIBLE = /[^\P{Cc}\s]|[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufe
 const VISIBLE = /[\p{L}\p{N}\p{So}]/u;
 const LINE_BREAK = /\r\n|\r|\n/;
 const CODE_FENCE = /^```[^`\s]*$/;
-const graphemes = new Intl.Segmenter('fr', { granularity: 'grapheme' });
 
 /**
  * Code points, as the API schemas count them (zod 4): never a half emoji. Not
@@ -40,25 +40,9 @@ function stripInvisible(value: string): string {
 }
 
 /**
- * The longest start of `line` within `max` code points that never splits a
- * character as shown (an emoji made with joiners, a letter and its accent).
- */
-function cutAtGrapheme(line: string, max: number): string {
-  let cut = '';
-  let length = 0;
-  for (const { segment } of graphemes.segment(line)) {
-    length += characters(segment).length;
-    if (length > max) break;
-    cut += segment;
-  }
-  // A single character longer than the limit: cut it by code points rather than give nothing.
-  return cut === '' ? characters(line).slice(0, max).join('') : cut;
-}
-
-/**
  * The title used when the model gives none: the first line of the message with
- * something visible, code fences skipped, spaces reduced, cut at 40 characters
- * and then ended by « … ».
+ * something visible, code fences skipped, spaces reduced, cut after 40
+ * characters and then ended by « … » (`shortened`, at 41 with the ellipsis).
  */
 export function fallbackTitle(firstUserMessage: string): string {
   const line = stripInvisible(firstUserMessage)
@@ -66,8 +50,7 @@ export function fallbackTitle(firstUserMessage: string): string {
     .map(collapseSpaces)
     .find((candidate) => !CODE_FENCE.test(candidate) && VISIBLE.test(candidate));
   if (line === undefined) return UNTITLED;
-  if (characters(line).length <= FALLBACK_LENGTH) return line;
-  return `${cutAtGrapheme(line, FALLBACK_LENGTH).trimEnd()}…`;
+  return shortened(line, FALLBACK_LENGTH + 1);
 }
 
 /** Quotes, emphasis and a final period around the title, until none is left. */

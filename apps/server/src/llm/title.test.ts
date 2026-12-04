@@ -29,6 +29,11 @@ describe('fallbackTitle', () => {
     expect(fallbackTitle(message)).toBe(message);
   });
 
+  it('keeps a message of 41 characters whole: cut, it would be no shorter', () => {
+    const message = `${'abcdefghij'.repeat(4)}k`;
+    expect(fallbackTitle(message)).toBe(message);
+  });
+
   it('keeps the first line only', () => {
     expect(fallbackTitle('Première ligne\nDeuxième ligne\r\nTroisième')).toBe('Première ligne');
   });
