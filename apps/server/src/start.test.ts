@@ -184,10 +184,17 @@ describe('startServer', () => {
     function toolOf(input: StreamChatInput | undefined, name: string) {
       const tool = input?.tools?.definitions.find((definition) => definition.name === name);
       if (tool === undefined || input?.tools === undefined) throw new Error(`no ${name} tool`);
-      const { db, conversationId, sources, memory } = input.tools;
+      const { db, conversationId, sources, memory, actions } = input.tools;
       return {
         tool,
-        context: { db, conversationId, sources, memory, signal: new AbortController().signal },
+        context: {
+          db,
+          conversationId,
+          sources,
+          memory,
+          actions,
+          signal: new AbortController().signal,
+        },
       };
     }
 

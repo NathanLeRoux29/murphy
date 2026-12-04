@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import { ZodError } from 'zod';
+import {
+  actionDecisionRequestSchema,
+  actionProposalSchema,
+  actionResultSchema,
+  actionSchema,
+  actionStateSchema,
+  editActionRequestSchema,
+  isKnownActionState,
+  MAX_ACTION_DETAIL_LENGTH,
+  messageActionsSchema,
+} from './actions';
+
+const ACTION_ID = '00000000-0000-4000-8000-000000000001';
+
+/** An action Murphy proposed, waiting for the owner. */
+const pending = {
+  id: ACTION_ID,
+  tool: 'report_issue',
+  state: 'pending',
+  proposal: { title: 'fix(mobile): le clavier masque le champ', detail: 'Ce qui se passe…' },
+  args: { kind: 'bug', title: 'fix(mobile): le clavier masque le champ', scope: null },
+};
+
+/** The same action once carried out. */
+const done = {
+  ...pending,
+  state: 'done',
+  result: { label: 'Issue #182', url: 'https://github.com/exemple/depot/issues/182' },
+};
+
+describe('actionSchema', () => {
+  it('pins the states of an action', () => {
+    expect(actionStateSchema.options).toEqual([
+      'pending',
+      'running',
+      'done',
+      'failed',
+      'cancelled',
+    ]);
+  });
+
+  it('accepts an action waiting for the owner, and one carried out with its result', () => {
+    expect(actionSchema.parse(pending)).toEqual(pending);
+    expect(actionSchema.parse(done)).toEqual(done);
+  });
+
+  it('tells the states it knows from those a newer server may send', () => {
+    for (const state of actionStateSchema.options) expect(isKnownActionState(state)).toBe(true);
+    for (const state of ['merged', 42, undefined]) expect(isKnownActionState(state)).toBe(false);
+  });
+
+  it.each([
+    ['an id that is not a uuid', { id: '42' }],
+    ['a malformed tool name', { tool: 'report issue' }],
+    ['an unknown state', { state: 'approved' }],
+    ['arguments that are no object', { args: ['bug'] }],
+    ['arguments that are not JSON', { args: { when: new Date(0) } }],
+    ['a proposal without a detail', { proposal: { title: 'Titre' } }],
+  ])('rejects an action with %s', (_name, fields) => {
+    expect(() => actionSchema.parse({ ...pending, ...fields })).toThrow(ZodError);
+  });
+});
+
+describe('actionProposalSchema', () => {
+  it('bounds the title like every text the app displays as is', () => {
+    expect(() => actionProposalSchema.parse({ title: ' ', detail: 'a' })).toThrow(ZodError);
+    expect(() => actionProposalSchema.parse({ title: 'a'.repeat(201), detail: 'a' })).toThrow(
+      ZodError,
+    );
+  });
+
+  it('takes a long detail on several lines, trimmed, up to its limit', () => {
+    const detail = `Ligne 1\n\n${'a'.repeat(MAX_ACTION_DETAIL_LENGTH - 9)}`;
+    expect(actionProposalSchema.parse({ title: 'T', detail: ` ${detail} ` }).detail).toBe(detail);
+    expect(() => actionProposalSchema.parse({ title: 'T', detail: `${detail}a` })).toThrow(
+      ZodError,
+    );
+    expect(() => actionProposalSchema.parse({ title: 'T', detail: ' \n ' })).toThrow(ZodError);
+  });
+});
+
+describe('actionResultSchema', () => {
+  it('takes a label alone, or with an https address', () => {
+    expect(actionResultSchema.parse({ label: 'Fait' })).toEqual({ label: 'Fait' });
+    expect(actionResultSchema.parse(done.result)).toEqual(done.result);
+  });
+
+  // An address with credentials, built in two parts so that the secret scanner does not take it
+  // for a real one.
+  const withCredentials = 'https://moi:' + 'faux@exemple.test/';
+  it.each(['http://exemple.test/1', 'javascript:alert(1)', withCredentials])(
+    'refuses an address the app should not open (%s)',
+    (url) => {
+      expect(() => actionResultSchema.parse({ label: 'Fait', url })).toThrow(ZodError);
+    },
+  );
+});
+
+describe('messageActionsSchema', () => {
+  it('reads a message without action as none', () => {
+    expect(messageActionsSchema.parse(undefined)).toBeUndefined();
+  });
+
+  it('leaves out an action it cannot read, of a state a newer server knows, and keeps the others', () => {
+    expect(messageActionsSchema.parse([{ ...pending, state: 'merged' }, done])).toEqual([done]);
+  });
+
+  it('reads anything but a list as none, never refusing the conversation', () => {
+    expect(messageActionsSchema.parse('abîmé')).toBeUndefined();
+  });
+});
+
+describe('the bodies of the action routes', () => {
+  it('takes new arguments as a JSON object', () => {
+    expect(editActionRequestSchema.parse({ args: { title: 'Nouveau' } })).toEqual({
+      args: { title: 'Nouveau' },
+    });
+    for (const args of [undefined, null, 'titre', ['titre']]) {
+      expect(() => editActionRequestSchema.parse({ args })).toThrow(ZodError);
+    }
+  });
+
+  it('takes a decision: confirm or cancel', () => {
+    expect(actionDecisionRequestSchema.parse({ decision: 'confirm' })).toEqual({
+      decision: 'confirm',
+    });
+    expect(actionDecisionRequestSchema.parse({ decision: 'cancel' })).toEqual({
+      decision: 'cancel',
+    });
+    expect(() => actionDecisionRequestSchema.parse({ decision: 'approve' })).toThrow(ZodError);
+    expect(() => actionDecisionRequestSchema.parse({})).toThrow(ZodError);
+  });
+});

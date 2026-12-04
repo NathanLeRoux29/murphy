@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { actionSchema, isKnownActionState } from './actions';
+import { displayTextSchema, toolNameSchema } from './display';
 import { isKnownMemoryEventKind, memoryEventSchema } from './memory';
 import { isVisibleText } from './text';
 
@@ -39,18 +41,6 @@ const errorEventSchema = z.object({
   message: z.string().min(1),
 });
 
-/** The longest French text the server builds for the app to display as is, in code points. */
-export const MAX_DISPLAY_TEXT_LENGTH = 200;
-
-/** French text built by the server for the app to display as is: a tool bubble, a card. */
-export const displayTextSchema = z.string().trim().min(1).max(MAX_DISPLAY_TEXT_LENGTH);
-
-/**
- * The name of a tool as the server registers it (`web_search`, `read_page`, `datetime`…): lets the
- * app pick an icon. The server always sends it; optional on reading, for the bubbles saved before.
- */
-export const toolNameSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
-
 const toolStartEventSchema = z.object({
   type: z.literal('tool-start'),
   toolCallId: z.uuid(),
@@ -72,17 +62,19 @@ const toolResultEventSchema = z.object({
   state: toolResultStateSchema.optional(),
 });
 
+/** Murphy proposed an action: the card, waiting for the owner (`pending`). */
 const actionProposedEventSchema = z.object({
   type: z.literal('action-proposed'),
-  actionId: z.uuid(),
-  title: displayTextSchema,
-  detail: displayTextSchema,
+  action: actionSchema,
 });
 
+/**
+ * The owner decided on an action of the reply while it was still streaming: the action as the
+ * decision left it (`running`, then `done` or `failed`; `cancelled`).
+ */
 const actionDecidedEventSchema = z.object({
   type: z.literal('action-decided'),
-  actionId: z.uuid(),
-  approved: z.boolean(),
+  action: actionSchema,
 });
 
 /** The most sources one reply numbers: 3 searches of 8 results, and 6 pages read. */
@@ -235,18 +227,26 @@ const KNOWN_TYPES: ReadonlySet<unknown> = new Set(
   streamEventSchema.options.map((option) => option.shape.type.value),
 );
 
+const ACTION_EVENT_TYPES: ReadonlySet<unknown> = new Set([
+  actionProposedEventSchema.shape.type.value,
+  actionDecidedEventSchema.shape.type.value,
+]);
+
 /**
- * Whether a payload is one this version does not know: an event type, or a kind of memory event,
- * that a newer server sends.
+ * Whether a payload is one this version does not know: an event type, a kind of memory event, or
+ * a state of an action, that a newer server sends.
  */
 function isUnknownEvent(payload: Record<string, unknown>): boolean {
   if (!KNOWN_TYPES.has(payload['type'])) return true;
-  const { event } = payload;
+  const { event, action } = payload;
+  if (payload['type'] === 'memory') {
+    return isRecord(event) && event['kind'] !== undefined && !isKnownMemoryEventKind(event['kind']);
+  }
   return (
-    payload['type'] === 'memory' &&
-    isRecord(event) &&
-    event['kind'] !== undefined &&
-    !isKnownMemoryEventKind(event['kind'])
+    ACTION_EVENT_TYPES.has(payload['type']) &&
+    isRecord(action) &&
+    action['state'] !== undefined &&
+    !isKnownActionState(action['state'])
   );
 }
 
@@ -264,7 +264,7 @@ export function encodeStreamEvent(event: StreamEvent): string {
 
 /**
  * Parses one SSE block. Returns null when the block carries no data (keep-alive, comments),
- * an event type or a kind of memory event this version does not know; leaves out a source of a
+ * an event type, a kind of memory event or a state of an action this version does not know; leaves out a source of a
  * kind it does not know. Throws on invalid JSON or an invalid payload of a known type.
  */
 export function decodeStreamEvent(block: string): StreamEvent | null {

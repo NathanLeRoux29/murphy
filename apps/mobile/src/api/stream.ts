@@ -1,6 +1,7 @@
 import {
   decodeStreamEvent,
   splitSseBlocks,
+  type Action,
   type MemoryEvent,
   type ReplySource,
   type StreamErrorCode,
@@ -45,8 +46,10 @@ export interface StreamHandlers {
     label: string;
     state?: ToolResultState;
   }): void;
-  onActionProposed?(event: { actionId: string; title: string; detail: string }): void;
-  onActionDecided?(event: { actionId: string; approved: boolean }): void;
+  /** An action Murphy proposed, waiting for the owner (`pending`): the card under the reply. */
+  onActionProposed?(action: Action): void;
+  /** The owner decided on an action while the reply was still streaming: the action as it is now. */
+  onActionDecided?(action: Action): void;
   /**
    * Every source of the reply so far, numbered as the model cites them, whenever the list grows.
    * Optional until the chat screen shows them (#141): without it, the event is dropped.
@@ -256,14 +259,10 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
         });
         break;
       case 'action-proposed':
-        handlers.onActionProposed?.({
-          actionId: event.actionId,
-          title: event.title,
-          detail: event.detail,
-        });
+        handlers.onActionProposed?.(event.action);
         break;
       case 'action-decided':
-        handlers.onActionDecided?.({ actionId: event.actionId, approved: event.approved });
+        handlers.onActionDecided?.(event.action);
         break;
       case 'sources':
         handlers.onSources?.(event.sources);

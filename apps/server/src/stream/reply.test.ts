@@ -1,6 +1,7 @@
 import {
   DEFAULT_PERSONALITY,
   encodeStreamEvent,
+  type Action,
   type MessageActivity,
   type ToolResultState,
   type Source,
@@ -11,6 +12,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakePageReader } from '../../test/fakePageReader.js';
 import { fakeSearxng } from '../../test/fakeSearxng.js';
 import { buildTestApp } from '../../test/helpers.js';
+import { createTestWriteTool, TEST_WRITE_TOOL_NAME } from '../../test/testWriteTool.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
 import {
@@ -22,10 +24,13 @@ import {
 import { ReplyMemory } from '../memory/replyMemory.js';
 import { createDateTimeTool } from '../tools/date.js';
 import { createMemoryTool } from '../tools/memory.js';
+import { ACTION_PROPOSED } from '../tools/proposeAction.js';
+import { toSdkTools } from '../tools/registry.js';
 import { createSearchConversationsTool } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { createWebSearchTool } from '../tools/webSearch.js';
 import { fallbackTitle } from '../llm/title.js';
+import { ActionWatchers } from '../actions/watchers.js';
 import {
   ActiveReplies,
   streamAssistantReply,
@@ -494,6 +499,7 @@ async function setup(
   });
   const activeReplies = new ActiveReplies();
   const titles = new TitleGenerations();
+  const actionWatchers = new ActionWatchers();
   const controller = activeReplies.start(conversation.id);
   if (controller === undefined) throw new Error('the lock must be free');
   const fake = fakeStream();
@@ -506,6 +512,7 @@ async function setup(
     stream: fake.stream,
     log,
     titles,
+    actionWatchers,
     idleTimeoutMs: IDLE_TIMEOUT_MS,
     pingIntervalMs: PING_INTERVAL_MS,
     titleTimeoutMs: TITLE_TIMEOUT_MS,
@@ -672,6 +679,72 @@ describe('streamAssistantReply', () => {
     expect(t.reply()).not.toHaveProperty('activity');
   });
 
+  it('relays the action a write tool proposes, without any bubble, and the reload shows it', async () => {
+    const noteTool = createTestWriteTool();
+    const llm: LlmClient = {
+      async *streamChat({ tools, signal }) {
+        yield text('Je te propose une note. ');
+        if (tools === undefined) throw new Error('the reply should offer its tools');
+        const sdk = toSdkTools(tools.definitions, { ...tools, signal });
+        const result: unknown = await sdk[TEST_WRITE_TOOL_NAME]?.execute?.(
+          { title: 'Courses', body: 'Lait.' },
+          {} as never,
+        );
+        expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
+        yield text('Confirme-la.');
+      },
+      complete: () => Promise.resolve(''),
+    };
+    const t = await setup(llm, { tools: [noteTool] });
+    await streamAssistantReply(t.context);
+
+    const [action] = t.db.actions.byMessage(t.conversation.id).get(t.assistant.id) ?? [];
+    expect(action).toMatchObject({ tool: TEST_WRITE_TOOL_NAME, state: 'pending' });
+    expect(t.events).toEqual([
+      t.start,
+      { type: 'delta', text: 'Je te propose une note. ' },
+      { type: 'action-proposed', action },
+      { type: 'delta', text: 'Confirme-la.' },
+      { type: 'done', messageId: t.assistant.id },
+    ]);
+    expect(t.reply()).toMatchObject({ status: 'complete', actions: [action] });
+    expect(t.reply()).not.toHaveProperty('activity');
+  });
+
+  it('relays a decision on its action taken while it streams, and none once it is over', async () => {
+    const decided = (state: 'running' | 'done'): Action => ({
+      id: '5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',
+      tool: TEST_WRITE_TOOL_NAME,
+      state,
+      proposal: { title: 'Note : Courses', detail: 'Lait.' },
+      args: { title: 'Courses', body: 'Lait.' },
+    });
+    // Filled once the reply is set up, before it streams.
+    const reply: { watchers?: ActionWatchers; id?: string } = {};
+    const llm: LlmClient = {
+      async *streamChat() {
+        yield text('Je propose. ');
+        await Promise.resolve();
+        reply.watchers?.decided(reply.id ?? '', decided('running'));
+        yield text('Voilà.');
+      },
+      complete: () => Promise.resolve(''),
+    };
+    const t = await setup(llm);
+    reply.watchers = t.context.actionWatchers;
+    reply.id = t.assistant.id;
+    await streamAssistantReply(t.context);
+    t.context.actionWatchers.decided(t.assistant.id, decided('done'));
+
+    expect(t.events).toEqual([
+      t.start,
+      { type: 'delta', text: 'Je propose. ' },
+      { type: 'action-decided', action: decided('running') },
+      { type: 'delta', text: 'Voilà.' },
+      { type: 'done', messageId: t.assistant.id },
+    ]);
+  });
+
   it('sends the default personality alone when web_search is not offered', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const t = await setup(llm, { tools: [createDateTimeTool()] });
@@ -794,6 +867,7 @@ describe('streamAssistantReply', () => {
       conversationId: t.context.conversationId,
       sources: expect.any(ReplySources) as unknown,
       memory: expect.any(ReplyMemory) as unknown,
+      actions: { messageId: t.assistant.id, proposed: expect.any(Function) as unknown },
     });
   });
 

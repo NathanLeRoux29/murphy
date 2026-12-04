@@ -6,7 +6,7 @@ import {
 } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
-import { invalidRequest, notFound } from '../errors.js';
+import { conflict, invalidRequest, notFound } from '../errors.js';
 import type { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { parseId, requireConversation } from './params.js';
 
@@ -15,6 +15,9 @@ interface ConversationRoutesOptions {
   activeReplies: ActiveReplies;
   titles: TitleGenerations;
 }
+
+const ACTION_RUNNING =
+  "Une action de cette conversation est en cours. Réessaie une fois qu'elle est terminée.";
 
 export const conversationRoutes: FastifyPluginCallback<ConversationRoutesOptions> = (
   app,
@@ -43,6 +46,8 @@ export const conversationRoutes: FastifyPluginCallback<ConversationRoutesOptions
 
   app.delete('/conversations/:id', (request, reply) => {
     const id = parseId(request.params);
+    // Its tool may be writing outside: the action and its result must outlive the request.
+    if (db.actions.runningIn(id)) throw conflict(ACTION_RUNNING);
     // A reply in progress stops here; its final update finds no row and changes nothing.
     activeReplies.abort(id);
     // So does a title being generated: it would have no conversation to name.

@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { messageActionsSchema } from './actions';
+import { displayTextSchema, toolNameSchema } from './display';
 import { messageMemorySchema } from './memory';
-import { displayTextSchema, sourceListSchema, toolNameSchema } from './streamEvents';
+import { sourceListSchema } from './streamEvents';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -53,6 +55,11 @@ export const messageSchema = z.object({
    * loosely, never keeping the conversation from being read. Absent for a reply that did nothing.
    */
   memory: messageMemorySchema,
+  /**
+   * The action the reply proposed to the owner, with what became of it (`messageActionsSchema`):
+   * read loosely, like `memory`. Absent for a reply that proposed none.
+   */
+  actions: messageActionsSchema,
 });
 
 // Length limits are counted in Unicode code points (zod 4), not UTF-16 code units, after trimming.

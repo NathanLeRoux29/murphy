@@ -1,0 +1,92 @@
+import { z } from 'zod';
+import { displayTextSchema, toolNameSchema } from './display';
+import { readEach } from './lists';
+
+/**
+ * Where an action Murphy proposed stands: `pending` until the owner decides (the only state it
+ * may be edited in), `running` while it is carried out, then `done` or `failed` (its result not
+ * confirmed: it may have been carried out all the same; confirming again retries); `cancelled`
+ * by the owner, from `pending` or `failed`.
+ */
+export const actionStateSchema = z.enum(['pending', 'running', 'done', 'failed', 'cancelled']);
+
+const KNOWN_ACTION_STATES: ReadonlySet<unknown> = new Set(actionStateSchema.options);
+
+/** Whether this version knows a state of an action. */
+export function isKnownActionState(state: unknown): boolean {
+  return KNOWN_ACTION_STATES.has(state);
+}
+
+/** The longest detail of a card, in code points once trimmed: the text of an issue, say. */
+export const MAX_ACTION_DETAIL_LENGTH = 10_000;
+
+/** The longest address of a result, in characters. */
+const MAX_ACTION_URL_LENGTH = 2048;
+
+/** Credentials in an address: `user:password@` before the host. */
+const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
+
+/**
+ * The card of an action, built by the server from the validated arguments: what the owner reads
+ * before deciding, exactly what will be done. The detail may hold several lines.
+ */
+export const actionProposalSchema = z.object({
+  title: displayTextSchema,
+  detail: z.string().trim().min(1).max(MAX_ACTION_DETAIL_LENGTH),
+});
+
+/** What an action carried out left, for the app: « Issue #182 », and where to see it. */
+export const actionResultSchema = z.object({
+  label: displayTextSchema,
+  url: z
+    .url({ protocol: /^https$/ })
+    .max(MAX_ACTION_URL_LENGTH)
+    .refine((url) => !CREDENTIALS.test(url), { error: 'An address with credentials.' })
+    .optional(),
+});
+
+/**
+ * The arguments of an action, as its tool's schema validated them: what the owner may edit, and
+ * what confirming carries out.
+ */
+export const actionArgsSchema = z.record(z.string(), z.json());
+
+/** An action Murphy proposed to the owner during a reply, through a tool that writes. */
+export const actionSchema = z.object({
+  id: z.uuid(),
+  /** The tool that carries it out. */
+  tool: toolNameSchema,
+  state: actionStateSchema,
+  proposal: actionProposalSchema,
+  args: actionArgsSchema,
+  /** Once `done`, when the tool gave one. */
+  result: actionResultSchema.optional(),
+});
+
+/**
+ * The actions a reply proposed (one at most), read one by one: an action of a state this version
+ * does not know, or a damaged one, is left out; anything but a list reads as none. Either way the
+ * conversation stays readable.
+ */
+export const messageActionsSchema = readEach(actionSchema).optional().catch(undefined);
+
+/*
+ * The routes of the actions, behind the access code like every other route, each answered with
+ * the action (`actionSchema`):
+ * - `PATCH /actions/:id`: `editActionRequestSchema`, new arguments, while `pending` only;
+ * - `POST /actions/:id/decision`: `actionDecisionRequestSchema`.
+ */
+
+/** New arguments for an action, validated again by its tool's schema. */
+export const editActionRequestSchema = z.object({ args: actionArgsSchema });
+
+/** `confirm` carries the action out on its saved arguments; `cancel` drops it. */
+export const actionDecisionRequestSchema = z.object({ decision: z.enum(['confirm', 'cancel']) });
+
+export type ActionState = z.infer<typeof actionStateSchema>;
+export type ActionProposal = z.infer<typeof actionProposalSchema>;
+export type ActionResult = z.infer<typeof actionResultSchema>;
+export type ActionArgs = z.infer<typeof actionArgsSchema>;
+export type Action = z.infer<typeof actionSchema>;
+export type EditActionRequest = z.infer<typeof editActionRequestSchema>;
+export type ActionDecisionRequest = z.infer<typeof actionDecisionRequestSchema>;

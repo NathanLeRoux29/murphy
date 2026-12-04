@@ -16,6 +16,7 @@ import type { ReplyMemory } from '../memory/replyMemory.js';
 import {
   toolCallCounter,
   toSdkTools,
+  type ReplyActions,
   type ToolDefinition,
   type ToolLabels,
   type ToolResult,
@@ -84,6 +85,8 @@ interface ChatTools {
   sources: ReplySources;
   /** The reply's own: the refs of the card's facts, and the reply the memory writes belong to. */
   memory: ReplyMemory;
+  /** The reply's own: the reply a write tool's proposal belongs to, and how the app hears of it. */
+  actions: ReplyActions;
 }
 
 /**
@@ -257,8 +260,8 @@ interface ToolRun {
  * them as cancelled (task 7).
  *
  * Only a call that runs gets them: never one the model got wrong (an unknown tool, arguments the
- * schema rejects), nor a write tool, which never runs before the owner's confirmation
- * (`toSdkTools` refuses it to the model), nor a call beyond `MAX_TOOL_CALLS_PER_REPLY`, refused
+ * schema rejects), nor a write tool, which proposes its action instead of running (its card
+ * replaces the bubble), nor a call beyond `MAX_TOOL_CALLS_PER_REPLY`, refused
  * too, nor a call of a tool without bubble (`bubble: false`). The calls are counted here as
  * `toSdkTools` counts them, in the same order: those without bubble too.
  */
@@ -334,6 +337,7 @@ function toolLoop(tools: ChatTools, signal: AbortSignal) {
     signal,
     sources: tools.sources,
     memory: tools.memory,
+    actions: tools.actions,
   });
   return {
     tools: sdkTools,
