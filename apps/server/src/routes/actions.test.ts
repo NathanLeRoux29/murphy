@@ -6,12 +6,19 @@ import {
   type StreamEvent,
 } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { buildTestApp, sseEvents, startTestServer } from '../../test/helpers.js';
+import {
+  buildTestApp,
+  sseEvents,
+  startTestServer,
+  type TestAppOverrides,
+} from '../../test/helpers.js';
 import { manualTimers } from '../../test/timers.js';
 import {
   createTestWriteTool,
+  noteWriter,
   TEST_OUTAGE_WORD,
   TEST_WRITE_TOOL_NAME,
+  TestNotebook,
   type TestNote,
 } from '../../test/testWriteTool.js';
 import { shownAction } from '../db/actions.js';
@@ -58,8 +65,12 @@ function seedAction(db: Db, note: TestNote = NOTE) {
 }
 
 /** The app with the test write tool, its run replaced when given. */
-async function setup(run?: (note: TestNote, context: ToolContext) => Promise<ToolResult>) {
+async function setup(
+  run?: (note: TestNote, context: ToolContext) => Promise<ToolResult>,
+  overrides: TestAppOverrides = {},
+) {
   const test = await buildTestApp({
+    ...overrides,
     extraTools: [createTestWriteTool(run === undefined ? {} : { run })],
   });
   const { app, authHeaders } = test;
@@ -179,6 +190,21 @@ describe('action routes', () => {
       expectError(await t.edit(action.id, { args: NOTE }), 409, 'conflict', CONFLICTS[state]);
     });
 
+    it.each(['done', 'cancelled'] as const)(
+      'refuses to edit an action %s before looking at the arguments',
+      async (state) => {
+        const t = await setup();
+        const { action } = seedAction(t.db);
+        await (state === 'done' ? t.confirm(action.id) : t.cancel(action.id));
+        expectError(
+          await t.edit(action.id, { args: { title: '', body: 'Pommes.' } }),
+          409,
+          'conflict',
+          CONFLICTS[state],
+        );
+      },
+    );
+
     it('refuses an action whose tool is no longer offered', async () => {
       const plain = await buildTestApp();
       const { action } = seedAction(plain.db);
@@ -209,7 +235,13 @@ describe('action routes', () => {
       expect(run).toHaveBeenCalledOnce();
       const [args, context] = run.mock.calls[0] as unknown as [TestNote, ToolContext];
       expect(args).toEqual(NOTE);
-      expect(context).toMatchObject({ db: t.db, conversationId, actions: { messageId } });
+      expect(context).toMatchObject({
+        db: t.db,
+        conversationId,
+        actions: { messageId },
+        // Its idempotency key: the same on every attempt.
+        actionId: action.id,
+      });
       expect(await t.actionsOf(conversationId)).toEqual([undefined, [done]]);
       expectError(await t.confirm(action.id), 409, 'conflict', CONFLICTS.done);
       expectError(await t.cancel(action.id), 409, 'conflict', CONFLICTS.done);
@@ -331,7 +363,7 @@ describe('action routes', () => {
       expect(plain.db.actions.get(action.id)?.state).toBe('pending');
     });
 
-    it('answers 404 when the conversation is deleted during the run', async () => {
+    it('refuses to delete the conversation during the run: the tool may have written', async () => {
       let finish: (result: ToolResult) => void = () => undefined;
       const run = vi.fn(
         () =>
@@ -341,31 +373,112 @@ describe('action routes', () => {
       );
       const t = await setup(run);
       const { conversationId, action } = seedAction(t.db);
+      const remove = () =>
+        t.app.inject({
+          method: 'DELETE',
+          url: `/conversations/${conversationId}`,
+          headers: t.authHeaders,
+        });
       const response = t.confirm(action.id);
       await vi.waitFor(() => {
         expect(run).toHaveBeenCalledOnce();
       });
-      t.db.conversations.remove(conversationId);
+
+      expectError(
+        await remove(),
+        409,
+        'conflict',
+        "Une action de cette conversation est en cours. Réessaie une fois qu'elle est terminée.",
+      );
       finish({ ok: true, value: { label: 'Notée' } });
-      expectError(await response, 404, 'not_found', 'Action introuvable.');
+      expect((await response).json()).toMatchObject({ state: 'done', result: { label: 'Notée' } });
+      expect((await remove()).statusCode).toBe(204);
     });
 
-    it('aborts a run on shutdown: the action fails, and the shutdown waits for it', async () => {
-      let signal: AbortSignal | undefined;
+    it('retries with the same idempotency key: a note written before a failure is not written again', async () => {
+      const notebook = new TestNotebook();
+      const write = noteWriter(notebook);
+      const keys: (string | undefined)[] = [];
+      const t = await setup(async (note, context) => {
+        keys.push(context.actionId);
+        const result = await write(note, context);
+        // The first attempt writes, then its answer is lost: the action fails.
+        if (keys.length === 1) throw new Error('Réponse perdue.');
+        return result;
+      });
+      const { action } = seedAction(t.db);
+
+      expect((await t.confirm(action.id)).json()).toMatchObject({ state: 'failed' });
+      expect(notebook.size).toBe(1);
+      expect((await t.confirm(action.id)).json()).toEqual({
+        ...action,
+        state: 'done',
+        result: { label: 'Note « Courses » enregistrée' },
+      });
+      expect(keys).toEqual([action.id, action.id]);
+      expect(notebook.size).toBe(1);
+    });
+
+    /** A run that ends when the test says so, and the signal it got. */
+    function heldRun() {
+      const held: { finish: (result: ToolResult) => void; signal?: AbortSignal } = {
+        finish: () => undefined,
+      };
       const run = vi.fn(
         (_note: TestNote, context: ToolContext) =>
-          new Promise<ToolResult>(() => {
-            signal = context.signal;
+          new Promise<ToolResult>((resolve) => {
+            held.signal = context.signal;
+            held.finish = resolve;
           }),
       );
-      const t = await setup(run);
+      return { held, run };
+    }
+
+    it('lets a run end on its own on shutdown: its result is saved, nothing aborted', async () => {
+      const { held, run } = heldRun();
+      const fakeTimers = manualTimers();
+      const t = await setup(run, { timers: fakeTimers });
       const { action } = seedAction(t.db);
       const response = t.confirm(action.id);
       await vi.waitFor(() => {
         expect(run).toHaveBeenCalledOnce();
       });
-      await t.app.close();
-      expect(signal?.aborted).toBe(true);
+
+      const closing = t.app.close();
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(9_999);
+      expect(held.signal?.aborted).toBe(false);
+      held.finish({ ok: true, value: { label: 'Notée' } });
+      await closing;
+
+      expect(held.signal?.aborted).toBe(false);
+      expect(t.db.actions.get(action.id)).toMatchObject({
+        state: 'done',
+        result: { label: 'Notée' },
+      });
+      await response.catch(() => undefined);
+    });
+
+    it('aborts a run still going after ten seconds of shutdown: the action fails, saved before the database closes', async () => {
+      const { held, run } = heldRun();
+      const fakeTimers = manualTimers();
+      const t = await setup(run, { timers: fakeTimers });
+      const { action } = seedAction(t.db);
+      const response = t.confirm(action.id);
+      await vi.waitFor(() => {
+        expect(run).toHaveBeenCalledOnce();
+      });
+
+      const closing = t.app.close();
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(10_000);
+      await closing;
+
+      expect(held.signal?.aborted).toBe(true);
       expect(t.db.actions.get(action.id)?.state).toBe('failed');
       await response.catch(() => undefined);
     });

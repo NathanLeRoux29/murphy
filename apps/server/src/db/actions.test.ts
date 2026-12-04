@@ -236,6 +236,21 @@ describe('ActionStore', () => {
     });
   });
 
+  describe('runningIn', () => {
+    it('tells whether an action of the conversation is running, and only while it is', () => {
+      const first = seedReply();
+      const second = seedReply();
+      const action = propose(first.messageId);
+      propose(second.messageId);
+      expect(db.actions.runningIn(first.conversationId)).toBe(false);
+      db.actions.start(action.id);
+      expect(db.actions.runningIn(first.conversationId)).toBe(true);
+      expect(db.actions.runningIn(second.conversationId)).toBe(false);
+      db.actions.finish(action.id, { state: 'done' });
+      expect(db.actions.runningIn(first.conversationId)).toBe(false);
+    });
+  });
+
   describe('byMessage', () => {
     it('gives each reply of a conversation its actions, and nothing of the others', () => {
       const one = seedReply();

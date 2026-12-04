@@ -6,7 +6,13 @@ import {
   type Action,
 } from '@murphy/shared';
 import type { FastifyBaseLogger, FastifyPluginCallback } from 'fastify';
-import { ActionError, shownAction, type ActionOutcome, type StoredAction } from '../db/actions.js';
+import {
+  ActionError,
+  assertOpen,
+  shownAction,
+  type ActionOutcome,
+  type StoredAction,
+} from '../db/actions.js';
 import type { Db } from '../db/client.js';
 import type { ActionRuns } from '../actions/runs.js';
 import type { ActionWatchers } from '../actions/watchers.js';
@@ -53,7 +59,8 @@ function noop(): void {
 
 /**
  * What a confirmed write tool runs with: the action's reply and conversation, the run's signal,
- * and what only a reply in progress fills, left empty (sources, memory card, actions).
+ * the action's identifier as its idempotency key, and what only a reply in progress fills, left
+ * empty (sources, memory card, actions).
  */
 function runContext(db: Db, action: StoredAction, signal: AbortSignal): ToolContext {
   const { messageId, conversationId } = action;
@@ -64,7 +71,25 @@ function runContext(db: Db, action: StoredAction, signal: AbortSignal): ToolCont
     sources: new ReplySources(),
     memory: new ReplyMemory({ messageId, facts: [], emit: noop }),
     actions: { messageId, proposed: noop },
+    actionId: action.id,
   };
+}
+
+/** How the tool's run ended, as the action keeps it. */
+async function outcomeOf(
+  definition: ToolDefinition,
+  args: unknown,
+  context: ToolContext,
+): Promise<ActionOutcome> {
+  try {
+    const result = await runUntilAborted(definition, args, context);
+    if (!result.ok) return { state: 'failed' };
+    const shownResult = actionResultSchema.safeParse(result.value);
+    return shownResult.success ? { state: 'done', result: shownResult.data } : { state: 'done' };
+  } catch {
+    // Its message may hold the owner's data: never logged, never answered.
+    return { state: 'failed' };
+  }
 }
 
 export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
@@ -108,24 +133,15 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     const running = change(() => db.actions.start(action.id));
     decided(running);
     const startedAt = performance.now();
-    const outcome = await runs.run(async (signal): Promise<ActionOutcome> => {
-      try {
-        const result = await runUntilAborted(
-          definition,
-          args.data,
-          runContext(db, running, signal),
-        );
-        if (!result.ok) return { state: 'failed' };
-        const shownResult = actionResultSchema.safeParse(result.value);
-        return shownResult.success
-          ? { state: 'done', result: shownResult.data }
-          : { state: 'done' };
-      } catch {
-        // Its message may hold the owner's data: never logged, never answered.
-        return { state: 'failed' };
-      }
-    });
-    const finished = db.actions.finish(action.id, outcome ?? { state: 'failed' });
+    // The outcome is saved within the run: a shutdown waits for it, not only for the tool.
+    const run = runs.run(async (signal) =>
+      db.actions.finish(
+        action.id,
+        await outcomeOf(definition, args.data, runContext(db, running, signal)),
+      ),
+    );
+    const finished =
+      run === undefined ? db.actions.finish(action.id, { state: 'failed' }) : await run;
     // One line per run, never the arguments nor the result.
     log.info(
       {
@@ -143,7 +159,12 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     const id = parseId(request.params, INVALID_ACTION_ID);
     const body = editActionRequestSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(INVALID_ARGS);
-    const definition = toolOf(requireAction(id));
+    const action = requireAction(id);
+    // Its state first: arguments for an action done or cancelled would change nothing.
+    change(() => {
+      assertOpen(action);
+    });
+    const definition = toolOf(action);
     const parsed = definition.parameters.safeParse(body.data.args);
     if (!parsed.success) {
       const path = parsed.error.issues[0]?.path.join('.') ?? '';
@@ -161,7 +182,7 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     if (body.data.decision === 'cancel') return decided(change(() => db.actions.cancel(id)));
     const action = requireAction(id);
     const finished = await carryOut(action, toolOf(action), request.log);
-    // The conversation was deleted during the run: the action went with it.
+    // Only `finish` could miss it, and nothing else ends a running action: never, in practice.
     if (finished === undefined) throw notFound(NOT_FOUND);
     return decided(finished);
   });

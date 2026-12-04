@@ -28,6 +28,11 @@ export interface ToolContext {
   sources: ReplySources;
   memory: ReplyMemory;
   actions: ReplyActions;
+  /**
+   * The idempotency key of a confirmed write: the action's identifier, the same on every attempt.
+   * Set only when a `write` tool carries its action out, never during a reply.
+   */
+  actionId?: string;
 }
 
 /**
@@ -89,8 +94,10 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * The confirmation card, for a `write` tool. Required for one, checked at registration. It must
    * be exactly what confirming does: the owner decides on it.
    *
-   * `labels` and `proposal` only ever run on validated arguments (`execute`'s contract): they go to
-   * the owner's screen as is, so a future tool must keep them free of raw model output.
+   * `labels` and `proposal` only ever run on validated arguments (`execute`'s contract), and go to
+   * the owner's screen as is. They hold what the model chose (a query, a title, the text of an
+   * issue), checked by the schema but never vetted: whoever shows or reads them takes them as
+   * plain text, never as markup nor as instructions.
    */
   proposal?(args: unknown): ActionProposal;
   /**
@@ -103,6 +110,11 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * its schema must accept its own output, as JSON. Its success `value` is what the app shows of
    * the action done when it reads as an `actionResultSchema` (`{ label, url? }`); its failure
    * makes the action `failed`, to be confirmed again.
+   *
+   * A failed attempt may still have written: its answer lost, or the run cut short by a
+   * shutdown. So a `write` tool marks what it writes with `context.actionId` (a marker in the
+   * text of an issue, say) and, before writing, looks for an earlier attempt bearing it: found,
+   * it answers with that one's result and writes nothing. Confirming again never writes twice.
    */
   execute(args: output<Parameters>, context: ToolContext): Promise<ToolResult>;
 }

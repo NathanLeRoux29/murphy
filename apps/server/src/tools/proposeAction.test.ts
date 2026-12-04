@@ -72,13 +72,64 @@ describe('a write tool called by the model', () => {
     expect(proposed).toEqual([action]);
   });
 
+  /** The refusal of a second action, as the model reads it: why, then the first one. */
+  function refusal(error: unknown): { why: string; action: unknown } {
+    if (typeof error !== 'string') throw new Error('No refusal.');
+    const at = error.indexOf('{');
+    return { why: error.slice(0, at).trim(), action: JSON.parse(error.slice(at)) as unknown };
+  }
+
   it('refuses a second action in the same reply, and tells the model why', async () => {
     await call(NOTE);
     const result = await call({ title: 'Autre', body: 'Autre chose.' });
-    expect(result).toEqual({ ok: false, error: ONE_ACTION_PER_REPLY });
+    expect(result).toMatchObject({ ok: false });
+    expect(refusal((result as { error: unknown }).error)).toEqual({
+      why: ONE_ACTION_PER_REPLY,
+      action: {
+        tool: TEST_WRITE_TOOL_NAME,
+        untrustedTitle: 'Note : Courses',
+        state: 'pending',
+        outcome: 'Still waiting for the owner: nothing is done.',
+      },
+    });
     expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
     expect(proposed).toHaveLength(1);
   });
+
+  it.each([
+    [
+      'done',
+      "Done, on the owner's confirmation.",
+      { label: 'Notée', url: 'https://exemple.test/1' },
+    ],
+    ['cancelled', 'Cancelled by the owner: nothing is done.', undefined],
+  ] as const)(
+    'tells the model, on a second action, what became of the first one: %s',
+    async (state, outcome, result) => {
+      await call(NOTE);
+      const [first] = db.actions.byMessage(conversationId).get(messageId) ?? [];
+      if (first === undefined) throw new Error('No action.');
+      if (state === 'done') {
+        db.actions.start(first.id);
+        db.actions.finish(first.id, { state: 'done', result: { ...result } });
+      } else {
+        db.actions.cancel(first.id);
+      }
+
+      const second = await call(NOTE);
+      expect(refusal((second as { error: unknown }).error)).toEqual({
+        why: ONE_ACTION_PER_REPLY,
+        action: {
+          tool: TEST_WRITE_TOOL_NAME,
+          untrustedTitle: 'Note : Courses',
+          state,
+          outcome,
+          ...(result === undefined ? {} : { untrustedResult: result }),
+        },
+      });
+      expect(proposed).toHaveLength(1);
+    },
+  );
 
   it('proposes nothing on arguments the schema rejects', async () => {
     const result = await call({ title: '', body: 'Lait.' });

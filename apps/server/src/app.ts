@@ -29,6 +29,11 @@ export interface AppOptions {
   titleTimeoutMs: number;
   /** On close, how long to wait for the replies, the titles and the actions to end once aborted. */
   shutdownTimeoutMs: number;
+  /**
+   * On close, how long the actions being carried out may end on their own before they are
+   * aborted: a tool may be writing outside, and an aborted action is only `failed`.
+   */
+  actionGraceMs: number;
 }
 
 export interface AppDeps {
@@ -73,6 +78,7 @@ const DEFAULT_OPTIONS: AppOptions = {
   pingIntervalMs: 15_000,
   titleTimeoutMs: 15_000,
   shutdownTimeoutMs: 5_000,
+  actionGraceMs: 10_000,
 };
 
 function resolveOptions(overrides: Partial<AppOptions> = {}): AppOptions {
@@ -110,12 +116,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // A reply frees its lock at `done`, before its title is generated: the titles have their own registry.
   const titles = new TitleGenerations();
   const actionWatchers = new ActionWatchers();
-  // The actions being carried out: a shutdown aborts them and waits for them too.
+  // The actions being carried out: a shutdown lets them end, then aborts the others and waits.
   const actionRuns = new ActionRuns();
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
-    const ended = Promise.all([activeReplies.abortAll(), titles.abortAll(), actionRuns.abortAll()]);
+    const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
+    // A run cut short may have written all the same: it gets a while to end on its own first.
+    await settlesWithin(actionRuns.close(), options.actionGraceMs, timers);
+    const ended = Promise.all([replies, actionRuns.abortAll()]);
     if (!(await settlesWithin(ended, options.shutdownTimeoutMs, timers))) {
       // A reply still generating its title counts in both.
       const pending = activeReplies.inFlight;

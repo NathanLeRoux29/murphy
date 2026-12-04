@@ -8,6 +8,7 @@ import {
 } from '@murphy/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
+import { readJson } from './json';
 import { actions, messages } from './schema';
 
 /**
@@ -69,6 +70,11 @@ export interface ActionStore {
    * still running then was cut short by a hard stop of the server, and may be confirmed again.
    */
   failRunning(): void;
+  /**
+   * Whether an action of the conversation is running: its tool may be writing outside, so the
+   * conversation must stay until the action ends.
+   */
+  runningIn(conversationId: string): boolean;
   /** The actions of the replies of a conversation, by message, as the app reads them. */
   byMessage(conversationId: string): Map<string, Action[]>;
 }
@@ -91,12 +97,12 @@ const CONFLICTS: Record<ActionState, string> = {
 /** The states an action may be edited, confirmed or cancelled from. */
 const OPEN: ActionState[] = ['pending', 'failed'];
 
-function readJson(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return undefined;
-  }
+/**
+ * Refuses an action no decision may change any more, as the store would: for a route to answer
+ * with its state before looking at anything else of the request.
+ */
+export function assertOpen(action: Action): void {
+  if (!OPEN.includes(action.state)) throw new ActionError('conflict', CONFLICTS[action.state]);
 }
 
 /** The action as the app reads it, `undefined` when a column does not parse. */
@@ -222,6 +228,15 @@ export function createActionStore(
     },
     failRunning() {
       db.update(actions).set({ state: 'failed' }).where(eq(actions.state, 'running')).run();
+    },
+    runningIn(conversationId) {
+      const running = db
+        .select({ id: actions.id })
+        .from(actions)
+        .innerJoin(messages, eq(actions.messageId, messages.id))
+        .where(and(eq(messages.conversationId, conversationId), eq(actions.state, 'running')))
+        .get();
+      return running !== undefined;
     },
     byMessage(conversationId) {
       const rows = db

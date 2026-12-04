@@ -229,22 +229,23 @@ Toutes les erreurs JSON ont la même forme :
 { "error": { "code": "not_found", "message": "Conversation introuvable." } }
 ```
 
-| Statut | `code`            | Message                                                 | Quand                                                                                                                                         |
-| ------ | ----------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                 | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                              |
-| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.` | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                 |
-| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`     | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                              |
-| `400`  | `invalid_request` | `Requête invalide.`                                     | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                    |
-| `413`  | `invalid_request` | `Requête invalide.`                                     | Corps de plus de 1 Mio                                                                                                                        |
-| `415`  | `invalid_request` | `Requête invalide.`                                     | Type de contenu non pris en charge (utiliser `Content-Type: application/json`)                                                                |
-| `401`  | `unauthorized`    | `Code d'accès incorrect.`                               | Code d'accès absent ou incorrect                                                                                                              |
-| `404`  | `not_found`       | `Conversation introuvable.`                             | Aucune conversation avec cet identifiant                                                                                                      |
-| `404`  | `not_found`       | `Route introuvable.`                                    | Chemin inconnu                                                                                                                                |
-| `409`  | `conflict`        | `Une réponse est déjà en cours.`                        | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes. |
-| `409`  | `conflict`        | `Rien à réessayer.`                                     | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                           |
-| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`        | Envoi ou reprise pendant l'arrêt du serveur                                                                                                   |
-| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`           | Plus de 300 requêtes dans la minute depuis la même adresse IP                                                                                 |
-| `500`  | `internal`        | `Erreur interne du serveur.`                            | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
+| Statut | `code`            | Message                                                                                  | Quand                                                                                                                                         |
+| ------ | ----------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                                                  | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                              |
+| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.`                                  | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                 |
+| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`                                      | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                              |
+| `400`  | `invalid_request` | `Requête invalide.`                                                                      | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                    |
+| `413`  | `invalid_request` | `Requête invalide.`                                                                      | Corps de plus de 1 Mio                                                                                                                        |
+| `415`  | `invalid_request` | `Requête invalide.`                                                                      | Type de contenu non pris en charge (utiliser `Content-Type: application/json`)                                                                |
+| `401`  | `unauthorized`    | `Code d'accès incorrect.`                                                                | Code d'accès absent ou incorrect                                                                                                              |
+| `404`  | `not_found`       | `Conversation introuvable.`                                                              | Aucune conversation avec cet identifiant                                                                                                      |
+| `404`  | `not_found`       | `Route introuvable.`                                                                     | Chemin inconnu                                                                                                                                |
+| `409`  | `conflict`        | `Une réponse est déjà en cours.`                                                         | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes. |
+| `409`  | `conflict`        | `Rien à réessayer.`                                                                      | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                           |
+| `409`  | `conflict`        | `Une action de cette conversation est en cours. Réessaie une fois qu'elle est terminée.` | Suppression d'une conversation dont une action s'exécute (voir [Confirmation avant écriture](#confirmation-avant-écriture))                   |
+| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`                                         | Envoi ou reprise pendant l'arrêt du serveur                                                                                                   |
+| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`                                            | Plus de 300 requêtes dans la minute depuis la même adresse IP                                                                                 |
+| `500`  | `internal`        | `Erreur interne du serveur.`                                                             | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
 
 Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
 
@@ -348,7 +349,7 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 Il peut aussi appeler des outils : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)), `memory` (retenir, mettre à jour ou oublier un fait de la fiche mémoire, voir [Mémoire](#mémoire)) et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
 
-Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « en échec, rien n'est fait », « annulée par toi »…) et, pour une action faite, son résultat. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
+Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message. Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « non confirmée : en échec ou interrompue, elle a pu aboutir quand même », « annulée par toi »…) et, pour une action faite, son résultat. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
 
 ## Une discussion complète avec `curl`
 
@@ -612,11 +613,14 @@ Puis :
 ```bash
 docker run -d --name murphy \
   --restart unless-stopped \
+  --stop-timeout 20 \
   --env-file ~/murphy/murphy.env \
   -p 3000:3000 \
   -v murphy-data:/data \
   ghcr.io/<propriétaire>/murphy-server:latest
 ```
+
+`--stop-timeout 20` laisse 20 s au serveur pour s'arrêter proprement (Docker le tue au bout de 10 s par défaut) : le temps de laisser finir une action en cours d'exécution, jusqu'à 10 s, puis d'enregistrer ce qui reste (voir [Confirmation avant écriture](#confirmation-avant-écriture)).
 
 **Ne réutilise pas `apps/server/.env` avec `--env-file`.** Il contient `DB_PATH=./data/murphy.sqlite`, qui remplace la valeur de l'image : la base ne serait plus dans le volume `/data`, et le serveur s'arrêterait avec « Accès refusé au dossier ou au fichier de la base : vérifie les droits sur DB_PATH. ».
 
@@ -629,6 +633,7 @@ read -rs LLM_API_KEY && export LLM_API_KEY
 read -rs ACCESS_TOKEN && export ACCESS_TOKEN
 docker run -d --name murphy \
   --restart unless-stopped \
+  --stop-timeout 20 \
   -e LLM_BASE_URL -e LLM_API_KEY -e LLM_MODEL -e ACCESS_TOKEN \
   -p 3000:3000 \
   -v murphy-data:/data \
@@ -675,6 +680,7 @@ services:
   murphy:
     image: ghcr.io/<propriétaire>/murphy-server:latest
     restart: unless-stopped
+    stop_grace_period: 20s
     env_file: ./murphy.env
     ports:
       - '3000:3000'
@@ -1001,7 +1007,7 @@ Aucun outil d'écriture n'est encore proposé au modèle en production : le prem
 1. Le modèle appelle l'outil. Le serveur valide les arguments avec le schéma de l'outil, construit la carte (`proposal`) à partir d'eux, enregistre l'action `pending` avec la **réponse de Murphy en cours** et l'envoie dans le flux (`action-proposed`).
 2. Le modèle reçoit « proposé, rien n'est fait » et termine sa réponse sans prétendre l'inverse. Au message suivant, une note du serveur dans l'historique lui dit ce qu'est devenue l'action (voir [Ce que reçoit le modèle](#ce-que-reçoit-le-modèle)).
 
-Une réponse propose **une action au plus**, reprises comprises : un deuxième appel est refusé au modèle, avec un message qui lui demande d'attendre ta décision sur la carte. L'outil d'écriture n'a pas de bulle : la carte la remplace.
+Une réponse propose **une action au plus**, reprises comprises : un deuxième appel est refusé au modèle, avec ce qu'est devenue la première action à ce moment (en attente, en cours, faite avec son résultat, non confirmée, annulée), comme dans la note de l'historique : une réponse reprise ne propose donc pas de nouveau une action déjà faite. L'outil d'écriture n'a pas de bulle : la carte la remplace.
 
 ### Une action
 
@@ -1014,19 +1020,21 @@ Une **action** a la forme `{ "id", "tool", "state", "proposal", "args", "result"
 
 Les états :
 
-| `state`     | Sens                                                                     | Depuis                |
-| ----------- | ------------------------------------------------------------------------ | --------------------- |
-| `pending`   | en attente de ta décision                                                | la proposition        |
-| `running`   | en cours d'exécution, après ta confirmation                              | `pending` ou `failed` |
-| `done`      | faite, avec `result` quand l'outil en donne un                           | `running`             |
-| `failed`    | le service est en panne : rien n'est fait, confirmer de nouveau réessaie | `running`             |
-| `cancelled` | annulée par toi                                                          | `pending` ou `failed` |
+| `state`     | Sens                                                                                                                                                                       | Depuis                |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `pending`   | en attente de ta décision                                                                                                                                                  | la proposition        |
+| `running`   | en cours d'exécution, après ta confirmation                                                                                                                                | `pending` ou `failed` |
+| `done`      | faite, avec `result` quand l'outil en donne un                                                                                                                             | `running`             |
+| `failed`    | résultat non confirmé : le service est en panne ou l'exécution a été interrompue, l'écriture a pu aboutir quand même ; confirmer de nouveau réessaie sans écrire deux fois | `running`             |
+| `cancelled` | annulée par toi                                                                                                                                                            | `pending` ou `failed` |
 
-Toute autre transition répond `409`. Si le serveur est arrêté pendant une exécution, l'action est interrompue et passe `failed` ; arrêté brutalement (processus tué), elle passe `failed` au démarrage suivant. Les actions disparaissent avec leur réponse et leur discussion.
+Toute autre transition répond `409`. Si le serveur est arrêté pendant une exécution, il lui laisse **jusqu'à 10 s** pour finir et enregistrer son résultat, puis l'interrompt : elle passe `failed`. Arrêté brutalement (processus tué), elle passe `failed` au démarrage suivant. Les actions disparaissent avec leur réponse et leur discussion ; une discussion dont une action est en cours ne peut pas être supprimée (`409`), pour ne pas perdre le résultat d'une écriture peut-être déjà faite.
+
+Une action `failed` n'est donc pas forcément sans effet. Pour que « Réessayer » n'écrive jamais deux fois, l'outil reçoit à chaque exécution une **clé d'idempotence**, l'identifiant de l'action, la même à chaque tentative. Il la marque dans ce qu'il écrit (par exemple un marqueur dans le texte d'une issue) et, avant d'écrire, cherche une tentative antérieure qui la porte : s'il la trouve, il répond avec son résultat sans écrire de nouveau. L'outil de test `test_note` suit ce contrat.
 
 ### Modifier, confirmer, annuler
 
-- `PATCH /actions/:id`, corps `{ "args": {...} }` : remplace les arguments d'une action `pending` ou `failed`, **validés de nouveau par le schéma de l'outil**, et reconstruit la carte. L'état ne change pas.
+- `PATCH /actions/:id`, corps `{ "args": {...} }` : remplace les arguments d'une action `pending` ou `failed`, **validés de nouveau par le schéma de l'outil**, et reconstruit la carte. L'état ne change pas. L'état est vérifié avant les arguments : une action `done` ou `cancelled` répond `409`, même avec des arguments invalides.
 - `POST /actions/:id/decision`, corps `{ "decision": "confirm" }` : exécute l'outil sur les **arguments enregistrés**, validés de nouveau, jamais sur ce que le modèle enverrait. La route attend la fin de l'exécution et répond avec l'action `done` ou `failed`. **Un seul envoi à la fois** : pendant l'exécution, une autre confirmation, une annulation ou une modification répondent `409`.
 - `POST /actions/:id/decision`, corps `{ "decision": "cancel" }` : annule une action `pending` ou `failed`, sans rien exécuter.
 
@@ -1040,7 +1048,7 @@ Chaque route répond avec l'action (sans la réponse ni la discussion auxquelles
 | `400`  | `invalid_request` | `Arguments invalides.`                           | Corps de modification sans objet `args`                                                     |
 | `400`  | `invalid_request` | `Arguments invalides (title).`                   | Arguments refusés par le schéma de l'outil, avec le premier champ en cause ; rien ne change |
 | `400`  | `invalid_request` | `Décision invalide : confirm ou cancel.`         | Corps de décision sans `decision` connue                                                    |
-| `404`  | `not_found`       | `Action introuvable.`                            | Aucune action avec cet identifiant, ou discussion supprimée pendant l'exécution             |
+| `404`  | `not_found`       | `Action introuvable.`                            | Aucune action avec cet identifiant                                                          |
 | `409`  | `conflict`        | `Cette action est déjà en cours.`                | Décision ou modification pendant l'exécution                                                |
 | `409`  | `conflict`        | `Cette action est déjà faite.`                   | Décision ou modification d'une action `done`                                                |
 | `409`  | `conflict`        | `Cette action est annulée.`                      | Décision ou modification d'une action `cancelled`                                           |

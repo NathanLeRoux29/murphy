@@ -18,17 +18,42 @@ const parameters = z.object({
 
 export type TestNote = z.output<typeof parameters>;
 
-/** Carries a confirmed note out: by default, done unless its title holds `TEST_OUTAGE_WORD`. */
+/** Carries a confirmed note out: by default, written in a notebook of its own (`noteWriter`). */
 type RunNote = (note: TestNote, context: ToolContext) => Promise<ToolResult>;
 
-function defaultRun(note: TestNote): Promise<ToolResult> {
-  if (note.title.toLowerCase().includes(TEST_OUTAGE_WORD)) {
-    return Promise.resolve({ ok: false, error: 'Notebook unavailable.', outage: true });
+/** The notes written, by idempotency key: what a retry looks for before writing again. */
+export class TestNotebook {
+  readonly #notes = new Map<string, TestNote>();
+
+  /** How many notes are written. */
+  get size(): number {
+    return this.#notes.size;
   }
-  return Promise.resolve({ ok: true, value: { label: `Note « ${note.title} » enregistrée` } });
+
+  /** Writes the note under `key`, unless an earlier attempt did: that one's result then. */
+  write(key: string, note: TestNote): ToolResult {
+    const written = this.#notes.get(key) ?? note;
+    this.#notes.set(key, written);
+    return { ok: true, value: { label: `Note « ${written.title} » enregistrée` } };
+  }
 }
 
-export function createTestWriteTool({ run = defaultRun }: { run?: RunNote } = {}): ToolDefinition {
+/**
+ * Writes the note in `notebook` under the action's key, as the write contract asks: never twice
+ * for one action. Breaks down, writing nothing, when its title holds `TEST_OUTAGE_WORD`.
+ */
+export function noteWriter(notebook: TestNotebook): RunNote {
+  return (note, { actionId }) => {
+    if (note.title.toLowerCase().includes(TEST_OUTAGE_WORD) || actionId === undefined) {
+      return Promise.resolve({ ok: false, error: 'Notebook unavailable.', outage: true });
+    }
+    return Promise.resolve(notebook.write(actionId, note));
+  };
+}
+
+export function createTestWriteTool({
+  run = noteWriter(new TestNotebook()),
+}: { run?: RunNote } = {}): ToolDefinition {
   const definition: ToolDefinition<typeof parameters> = {
     name: TEST_WRITE_TOOL_NAME,
     description: 'Test only: write a note in the notebook, once the owner confirmed it.',

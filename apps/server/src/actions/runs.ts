@@ -3,8 +3,10 @@ function ignore(): void {
 }
 
 /**
- * The actions being carried out, each with its abort signal: what a shutdown aborts and waits
- * for, so that no run writes to a closed database.
+ * The actions being carried out, each with its abort signal. A shutdown first lets them end on
+ * their own for a while (`close`), for a tool may be writing outside, then aborts the others
+ * (`abortAll`); either way it waits for each run, outcome saved included, so that no run writes
+ * to a closed database.
  */
 export class ActionRuns {
   readonly #controllers = new Set<AbortController>();
@@ -34,6 +36,12 @@ export class ActionRuns {
     });
     this.#running.add(settled);
     return result;
+  }
+
+  /** The server is shutting down: no run starts any more; settles once every run has ended. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    await Promise.all(this.#running);
   }
 
   /** The server is shutting down: no run starts any more, every run is aborted and waited for. */

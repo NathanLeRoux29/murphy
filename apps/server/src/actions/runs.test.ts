@@ -13,6 +13,32 @@ describe('ActionRuns', () => {
     expect(given?.aborted).toBe(false);
   });
 
+  it('lets every run end on its own on close, and starts none afterwards', async () => {
+    const runs = new ActionRuns();
+    let finish: (value: string) => void = () => undefined;
+    let given: AbortSignal | undefined;
+    const running = runs.run(
+      (signal) =>
+        new Promise<string>((resolve) => {
+          given = signal;
+          finish = resolve;
+        }),
+    );
+    const order: string[] = [];
+    const closing = runs.close().then(() => {
+      order.push('closed');
+    });
+    expect(runs.closed).toBe(true);
+    expect(runs.run(() => Promise.resolve('trop tard'))).toBeUndefined();
+    await Promise.resolve();
+    order.push('run ended');
+    finish('faite');
+    await closing;
+    expect(await running).toBe('faite');
+    expect(order).toEqual(['run ended', 'closed']);
+    expect(given?.aborted).toBe(false);
+  });
+
   it('aborts every run on shutdown, waits for them, and starts none afterwards', async () => {
     const runs = new ActionRuns();
     const order: string[] = [];

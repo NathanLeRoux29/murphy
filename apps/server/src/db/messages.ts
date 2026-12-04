@@ -13,6 +13,7 @@ import {
 import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { ActionStore } from './actions';
 import type { DrizzleDb } from './client';
+import { readJson } from './json';
 import type { MemoryStore } from './memory';
 import { searchMessages, type MessageMatch, type SearchOptions } from './messageSearch';
 import { conversations, messages } from './schema';
@@ -82,15 +83,6 @@ function toMessage(row: Row): Message {
     ...(activity === undefined ? {} : { activity }),
     ...(sources === undefined ? {} : { sources }),
   };
-}
-
-/** The saved JSON, `undefined` when it does not parse. */
-function readJson(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return undefined;
-  }
 }
 
 /**

@@ -324,7 +324,11 @@ describe('selectHistory', () => {
     it.each([
       ['pending', 'Still waiting for the owner: nothing is done.'],
       ['running', "Being carried out, on the owner's confirmation."],
-      ['failed', 'Failed: the service broke down, nothing is done. The owner may retry it.'],
+      [
+        'failed',
+        'Not confirmed: the run failed or was cut short, and may have been carried out all ' +
+          'the same. Never say it is done, nor that nothing was done. The owner may retry it.',
+      ],
       ['cancelled', 'Cancelled by the owner: nothing is done.'],
     ] as const)('says what became of an action %s, after the text', (state, outcome) => {
       const content = replyWith('Je te propose cette issue.', [{ ...ACTION, state }]);
