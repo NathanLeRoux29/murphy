@@ -1,8 +1,8 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { ServerResponse } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { closedPortUrl } from '../../test/fakeLlm.js';
+import { type RecordedRequest, startLocalHttpServer } from '../../test/httpServer.js';
 import { manualTimers } from '../../test/timers.js';
 import { ReplySources } from './sources.js';
 import { loadConfig } from '../config.js';
@@ -33,40 +33,22 @@ interface SearxngServer {
   url: string;
   answer: Answer;
   /** Every request, in order: its method, its URL, and whether the client gave up on it. */
-  requests: { method: string | undefined; url: URL; closed: boolean }[];
+  requests: RecordedRequest[];
   close(): Promise<void>;
 }
 
 /** SearXNG on a local server, under the /searxng path: its search API answers `answer`. */
 async function startSearxngServer(): Promise<SearxngServer> {
-  const fake: SearxngServer = {
-    url: '',
-    answer: { json: searxngBody([RESULT]) },
-    requests: [],
-    close: () => Promise.resolve(),
-  };
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const request = { method: req.method, url, closed: false };
-    fake.requests.push(request);
-    res.on('close', () => {
-      request.closed = !res.writableFinished;
-    });
-    respond(
-      res,
-      url.pathname === '/searxng/search' ? fake.answer : { status: 404, raw: 'not found' },
-    );
+  const fake: Pick<SearxngServer, 'answer'> = { answer: { json: searxngBody([RESULT]) } };
+  const server = await startLocalHttpServer((req, res) => {
+    const { pathname } = new URL(req.url ?? '/', 'http://127.0.0.1');
+    respond(res, pathname === '/searxng/search' ? fake.answer : { status: 404, raw: 'not found' });
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  fake.url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
-  fake.close = () =>
-    new Promise((resolve) => {
-      server.closeAllConnections();
-      server.close(() => {
-        resolve();
-      });
-    });
-  return fake;
+  return Object.assign(fake, {
+    url: server.url,
+    requests: server.requests,
+    close: () => server.close(),
+  });
 }
 
 function respond(res: ServerResponse, answer: Answer): void {

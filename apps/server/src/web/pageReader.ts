@@ -1,10 +1,9 @@
-import type { ReadableStream } from 'node:stream/web';
-
 // `fetch` and `Agent` from the same undici package: Node's global fetch would not take its Agent.
 import { Agent, fetch, type Response } from 'undici';
 
 import { systemTimers, type Timers } from '../timers.js';
 import { checkRedirect, checkUrl } from './address.js';
+import { readAtMost } from './boundedBody.js';
 import { createExtractor, type ExtractionLog, type Extractor } from './extraction.js';
 import { AddressRefusedError, guardedConnector, type Network, systemNetwork } from './network.js';
 import { cleanText, decodeBody, mediaType } from './pageText.js';
@@ -53,12 +52,14 @@ export type PageFailure =
   | 'unreadable';
 
 /**
- * A page as the model gets it: text only. `site` is the host the text came from; `truncated`
- * says the text was cut at MAX_TEXT_LENGTH.
+ * A page as the model gets it: text only. `site` is the host the text came from, `url` its
+ * address after the redirects, without an anchor; `truncated` says the text was cut at
+ * MAX_TEXT_LENGTH.
  */
 export interface Page {
   title: string;
   site: string;
+  url: string;
   text: string;
   truncated: boolean;
 }
@@ -160,33 +161,22 @@ async function readResponse(url: URL, response: Response, reading: Reading): Pro
   }
   const body = decodeBody(await readBody(response), contentType);
   const site = url.hostname;
+  // On a copy: the anchor of a location never reaches the site, nor the source.
+  const read = new URL(url);
+  read.hash = '';
   if (type === 'text/plain') {
     const { text, truncated } = cleanText(body);
     if (text === '') throw new PageFailureError('unreadable');
-    return { title: '', site, text, truncated };
+    return { title: '', site, url: read.href, text, truncated };
   }
   const article = await reading.extractor.extractArticle(body, reading.signal);
   if (article === null) throw new PageFailureError('unreadable');
-  return { ...article, site };
+  return { ...article, site, url: read.href };
 }
 
 /** The decompressed body, never more than `MAX_PAGE_BYTES`: the rest is not even read. */
 async function readBody(response: Response): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (response.body !== null) {
-    // undici types its body without a chunk type: fetch yields bytes.
-    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_PAGE_BYTES) {
-        await reader.cancel();
-        throw new PageFailureError('too-large');
-      }
-      chunks.push(value);
-    }
-  }
-  return Buffer.concat(chunks, size);
+  const bytes = await readAtMost(response.body?.getReader(), MAX_PAGE_BYTES);
+  if (bytes === null) throw new PageFailureError('too-large');
+  return bytes;
 }
