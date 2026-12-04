@@ -7,6 +7,9 @@
 # parcours (« Cherche sur internet une recette de crepes », ou la réponse d'un essai précédent).
 appId: dev.murphy.app
 name: Recherche dans une ancienne discussion
+tags:
+  - recherche
+  - sources
 env:
   SERVER_URL: http://10.0.2.2:3000
 ---

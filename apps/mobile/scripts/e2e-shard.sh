@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Un morceau des parcours Maestro, lancé par android-emulator-runner une fois l'émulateur démarré
+# (.github/workflows/mobile-e2e.yml, job « parcours »).
+# Entrées : APK (chemin de l'APK), E2E_FLOWS (parcours, un par ligne), E2E_COUNT (leur
+# nombre), E2E_TAGS (tags retenus, vide quand tout tourne) et E2E_COLD_START (1 : mesure du
+# démarrage à froid, à titre d'information, dans cold-start.txt).
+# En cas d'échec, une capture de l'écran et l'arbre de ses éléments (uiautomator) sont ajoutés aux
+# sorties de Maestro, jointes au job.
+set -euo pipefail
+
+out="$RUNNER_TEMP/maestro-output"
+mkdir -p "$out"
+
+# Juste après la reprise de l'instantané, le système peut afficher « Pixel Launcher isn't
+# responding » par-dessus l'appli, et la fenêtre reste ouverte : Maestro ne voit plus l'appli.
+# Le réglage hide_error_dialogs n'est lu par le système qu'au changement suivant de sa
+# configuration : un aller-retour de la taille du texte (font_scale), avant l'installation de
+# l'appli, le lui fait relire. Le système ferme alors sans fenêtre l'appli qui ne répond plus (le
+# launcher redémarre seul ; si c'était l'appli testée, le parcours échouerait, ses éléments
+# disparus). Une fenêtre déjà ouverte est fermée par la diffusion CLOSE_SYSTEM_DIALOGS.
+hide_error_dialogs() {
+  adb shell settings put global hide_error_dialogs 1
+  set_font_scale 1.15
+  set_font_scale 1.0
+  close_system_dialogs
+}
+
+# Change la taille du texte et attend (10 s au plus) que le système applique la configuration.
+set_font_scale() {
+  local applied=''
+  adb shell settings put system font_scale "$1"
+  for _ in $(seq 20); do
+    applied=$(adb shell "dumpsys window | grep -m1 -o 'mGlobalConfiguration={[0-9.]*'" || true)
+    if [ "$applied" = "mGlobalConfiguration={$1" ]; then return 0; fi
+    sleep 0.5
+  done
+  echo "::warning::taille du texte $1 non appliquée (${applied:-configuration illisible})"
+}
+
+close_system_dialogs() {
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null || true
+}
+
+capture_screen() {
+  adb exec-out screencap -p > "$out/ecran-final.png" || true
+  adb shell uiautomator dump /sdcard/ecran-final.xml > /dev/null && adb pull /sdcard/ecran-final.xml "$out/" > /dev/null || true
+  adb shell dumpsys window | grep -iE "not responding|Application Error" > "$out/fenetres-systeme.txt" || true
+}
+
+adb wait-for-device
+hide_error_dialogs
+adb install -r "$APK"
+
+if [ "${E2E_COLD_START:-0}" = 1 ]; then
+  # Trois lancements après un arrêt forcé, avec 3 s pour que l'appli finisse de s'afficher.
+  for run in 1 2 3; do
+    adb shell am force-stop dev.murphy.app
+    adb shell am start -W -n dev.murphy.app/.MainActivity | tee -a "$RUNNER_TEMP/cold-start.txt"
+    sleep 3
+  done
+  adb shell am force-stop dev.murphy.app
+  close_system_dialogs
+fi
+
+mapfile -t flows <<< "$E2E_FLOWS"
+tag_args=()
+if [ -n "${E2E_TAGS:-}" ]; then tag_args=(--include-tags "$E2E_TAGS"); fi
+
+status=0
+maestro test --format junit --output "$out/rapport.xml" --test-output-dir "$out" \
+  "${tag_args[@]}" "${flows[@]}" || status=$?
+
+# Aucun parcours ne doit manquer : le rapport en compte autant que le morceau en a reçu.
+played=$(grep -c '<testcase' "$out/rapport.xml" || true)
+if [ "$played" != "$E2E_COUNT" ]; then
+  echo "::error::$played parcours joués sur $E2E_COUNT attendus"
+  status=1
+fi
+
+if [ "$status" != 0 ]; then capture_screen; fi
+exit "$status"

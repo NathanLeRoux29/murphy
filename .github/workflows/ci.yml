@@ -12,15 +12,16 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Le contrôle obligatoire `quality` réunit deux jobs lancés en parallèle, chacun sur sa machine :
+# `vérifications` (format, lint, types, Knip, secretlint…) et `tests` (tests, couverture,
+# performance du serveur, SonarCloud). Il échoue si l'un d'eux échoue, est annulé ou n'a pas tourné.
 jobs:
-  quality:
+  checks:
+    name: vérifications
     runs-on: ubuntu-latest
-    env:
-      SONAR_ENABLED: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -37,11 +38,60 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test:coverage
-      - name: Performance du serveur
-        run: pnpm --filter @murphy/server perf
       - run: pnpm knip
       - run: pnpm secretlint
+
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      SONAR_ENABLED: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Sur une PR, les tests et la couverture ne tournent que pour les paquets touchés et ceux qui
+      # en dépendent (`...[HEAD^1]` : le commit vérifié est la fusion de la PR dans sa base, son
+      # premier parent est la base ; `!murphy` écarte la racine, dont le script relancerait tout).
+      # Tout tourne sur dev et main, et dès qu'un fichier hors des paquets et de docs/ change :
+      # racine, pnpm-lock.yaml, pnpm-workspace.yaml, configs partagées, workflows. Le serveur de
+      # bout en bout (e2eServerFiles de apps/mobile/e2e/selection.json) fait aussi tout tourner :
+      # l'appli n'importe pas le serveur, mais ses tests vérifient cette liste et l'e2e s'en sert.
+      - name: Paquets à tester
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo 'Tous les paquets.'; exit 0
+          fi
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          printf '%s\n' "$changed"
+          if grep -qvE '^(apps/[^/]+/|packages/[^/]+/|docs/)' <<< "$changed"; then
+            echo 'Un fichier commun change : tous les paquets.'
+          elif grep -qxFf <(jq -r '.e2eServerFiles[]' apps/mobile/e2e/selection.json) <<< "$changed"; then
+            echo 'Le serveur de bout en bout change : tous les paquets.'
+          else
+            echo 'filter=...[HEAD^1]' >> "$GITHUB_OUTPUT"
+            echo 'Paquets touchés et ceux qui en dépendent :'
+            pnpm --filter '...[HEAD^1]' --filter '!murphy' ls --depth -1
+          fi
+      - name: Tests et couverture
+        env:
+          FILTER: ${{ steps.scope.outputs.filter }}
+        run: |
+          if [ -z "$FILTER" ]; then pnpm test:coverage; else pnpm --filter "$FILTER" --filter '!murphy' run --if-present test:coverage; fi
+      - name: Performance du serveur
+        env:
+          FILTER: ${{ steps.scope.outputs.filter }}
+        run: |
+          if [ -z "$FILTER" ]; then pnpm --filter @murphy/server perf; else pnpm --filter "$FILTER" --filter '!murphy' run --if-present perf; fi
       - name: Clés SonarCloud en minuscules
         if: env.SONAR_ENABLED == 'true'
         run: echo "SONAR_ORG=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
@@ -54,3 +104,17 @@ jobs:
           args: >
             -Dsonar.organization=${{ env.SONAR_ORG }}
             -Dsonar.projectKey=${{ env.SONAR_ORG }}_${{ github.event.repository.name }}
+
+  quality:
+    needs: [checks, tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Résultat des vérifications et des tests
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          echo "vérifications : $CHECKS, tests : $TESTS"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ]
