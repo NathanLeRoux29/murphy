@@ -21,7 +21,11 @@ env:
       id: memory-content
     timeout: 15000
 
-# Fiche vide au départ.
+# Fiche vide au départ. Avec beaucoup de faits, « Tout effacer » est sous la liste : on y descend.
+- scrollUntilVisible:
+    element: Tout effacer
+    timeout: 5000
+    optional: true
 - runFlow:
     when:
       visible: Tout effacer
