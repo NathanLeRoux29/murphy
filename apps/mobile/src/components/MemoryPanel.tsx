@@ -61,9 +61,9 @@ type PanelProps = Omit<MemoryPanelProps, 'request'>;
 
 /**
  * Sends one change at a time and keeps its failure. `close` does nothing while the server is
- * answering.
+ * answering. The panel of the line « Murphy a retenu » uses it too.
  */
-function useSender(onClose: () => void) {
+export function useSender(onClose: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set at once: a second press in the same frame, before the panel shows it is busy, does nothing.
@@ -88,10 +88,15 @@ function useSender(onClose: () => void) {
 }
 
 /** Screen readers are told a confirmation's question: the button pressed is gone. */
-function useAnnounce(text: string | null) {
+export function useAnnounce(text: string | null) {
   useEffect(() => {
     if (text !== null) AccessibilityInfo.announceForAccessibility(text);
   }, [text]);
+}
+
+/** What « Supprimer ce fait ? » asks to confirm, here and in the panel of a line. */
+export function deleteQuestion(text: string): string {
+  return `« ${text} » sera effacé. Murphy ne s'en souviendra plus.`;
 }
 
 function FactPanel({
@@ -107,7 +112,7 @@ function FactPanel({
   const [text, setText] = useState(fact.text);
   const { busy, error, setError, send, close } = useSender(onClose);
   const source = factSource(fact);
-  const question = `« ${fact.text} » sera effacé. Murphy ne s'en souviendra plus.`;
+  const question = deleteQuestion(fact.text);
   useAnnounce(step === 'delete' ? `Supprimer ce fait ? ${question}` : null);
 
   function goTo(next: FactStep) {
@@ -282,8 +287,18 @@ interface FactFieldProps {
   onSubmit: () => void;
 }
 
-/** The text of a fact, with its counter: 120 characters at most, counted like the server. */
-function FactField({ label, value, placeholder, editable, onChange, onSubmit }: FactFieldProps) {
+/**
+ * The text of a fact, with its counter: 120 characters at most, counted like the server. The
+ * panel of the line « Murphy a retenu » uses it too.
+ */
+export function FactField({
+  label,
+  value,
+  placeholder,
+  editable,
+  onChange,
+  onSubmit,
+}: FactFieldProps) {
   // Counted like the server's schema (`countedLength`).
   const length = countedLength(value);
   return (

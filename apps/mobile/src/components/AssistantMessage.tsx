@@ -12,10 +12,12 @@ import {
 import { useMarkdown } from 'react-native-marked';
 
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
-import type { ActivityStep, ChatMessageStatus } from '../state/messages';
+import type { MemoryLineActions } from '../state/memoryLine';
+import type { ActivityStep, ChatMemoryEvent, ChatMessageStatus } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { CitedSources } from './CitedSources';
 import { markdownStyles, markdownTheme, replyMarkdown } from './markdown';
+import { MemoryLines } from './MemoryLines';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 import { StepList, StepsButton } from './ToolSteps';
 
@@ -62,6 +64,10 @@ export interface AssistantMessageProps {
    * not announced, as if the cell had just mounted.
    */
   messageKey?: string | undefined;
+  /** What Murphy did to the memory card during the reply: the line « Murphy a retenu ». */
+  memory?: readonly ChatMemoryEvent[] | undefined;
+  /** What the panel of the line does. The line shows only with them (the list gives the app's). */
+  memoryActions?: MemoryLineActions | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -96,6 +102,7 @@ function moodOf(content: string, status: ChatMessageStatus, working: boolean): M
 
 const NO_SOURCES: readonly ReplySource[] = [];
 const NO_STEPS: readonly ActivityStep[] = [];
+const NO_MEMORY: readonly ChatMemoryEvent[] = [];
 
 /** Said politely, after what is being said: an announcement never cuts another one. */
 function announce(text: string): void {
@@ -181,7 +188,8 @@ function actionSource(actionName: string): number | undefined {
  * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
  * shows the list and highlights its source. While a tool works, the name reads « Murphy cherche
  * « … » sur internet… · étape 2 » (mockup B of #103); once none runs and the text has come,
- * « N étapes » next to the pill shows or hides what Murphy did.
+ * « N étapes » next to the pill shows or hides what Murphy did. Last, the line « Murphy a retenu »
+ * says what he did to the memory card (`MemoryLines`).
  */
 export const AssistantMessage = memo(function AssistantMessage({
   content,
@@ -198,6 +206,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   onToggleSteps = ignore,
   draw = 0,
   messageKey,
+  memory = NO_MEMORY,
+  memoryActions,
 }: AssistantMessageProps) {
   const live = isLive(status);
   // The same list while the cited sources do not change: the pill does not render again.
@@ -312,6 +322,11 @@ export const AssistantMessage = memo(function AssistantMessage({
         beside={stepsButton}
       />
       {showSteps && stepsExpanded && <StepList steps={activity} />}
+      {memoryActions !== undefined && (
+        // Last under the reply, outside the cell. A recycled cell starts afresh: its panel closed,
+        // and nothing of the new message said.
+        <MemoryLines key={messageKey} events={memory} live={live} actions={memoryActions} />
+      )}
       {onRetry !== undefined && (
         // Outside the cell: a screen reader reaches it on its own.
         <Pressable

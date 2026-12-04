@@ -14,6 +14,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 
+import { memoryLineActions } from '../state/memoryLine';
 import { retryableReply, useChatMessage, useMessageStore } from '../state/messages';
 import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AssistantMessage } from './AssistantMessage';
@@ -107,6 +108,8 @@ const MessageRow = memo(function MessageRow({ messageKey, onCopy }: MessageRowPr
       onToggleSteps={toggleSteps}
       draw={draw}
       messageKey={messageKey}
+      memory={message.memory}
+      memoryActions={memoryLineActions}
     />
   );
 });

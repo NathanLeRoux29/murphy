@@ -1377,3 +1377,93 @@ describe('bulles d’outils (option B)', () => {
     });
   });
 });
+
+describe('ligne « Murphy a retenu »', () => {
+  const remembered = {
+    id: '6a7b8c9d-0e1f-4a2b-8c3d-000000000001',
+    kind: 'saved' as const,
+    factId: '3f1c2b4a-5d6e-4f70-8a9b-000000000001',
+    text: 'Habite à Annecy',
+    undone: false,
+  };
+  const actions = {
+    findFact: jest.fn(),
+    correct: jest.fn(),
+    remove: jest.fn(),
+    undo: jest.fn(),
+  };
+  const LINE = 'Murphy a retenu : Habite à Annecy';
+
+  it('se place après les sources et « N étapes », hors de la cellule, avant « Réessayer »', async () => {
+    await render(
+      <AssistantMessage
+        content="Un marché le samedi [1]."
+        status="interrupted"
+        sources={[source(1, 'ville.exemple.test')]}
+        activity={[{ label: 'a cherché « marché »', state: 'done' }]}
+        memory={[remembered]}
+        memoryActions={actions}
+        onCopy={jest.fn()}
+        onRetry={jest.fn()}
+      />,
+    );
+
+    const line = screen.getByRole('button', { name: LINE });
+    expect(
+      within(screen.getByTestId('assistant-message')).queryByRole('button', { name: LINE }),
+    ).toBeNull();
+    const tree = renderedTree();
+    expect(tree.indexOf('sources-pill')).toBeLessThan(tree.indexOf(LINE));
+    expect(tree.indexOf('steps-button')).toBeLessThan(tree.indexOf(LINE));
+    expect(tree.indexOf(LINE)).toBeLessThan(tree.indexOf('Réessayer la réponse'));
+    expect(line).toBeOnTheScreen();
+  });
+
+  it('arrive pendant la réponse, puis est dite poliment à sa fin', async () => {
+    const polite = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    polite.mockClear();
+    const reply = (status: 'streaming' | 'complete', memory: (typeof remembered)[]) => (
+      <AssistantMessage
+        messageKey="a1"
+        content="Noté."
+        status={status}
+        memory={memory}
+        memoryActions={actions}
+        onCopy={jest.fn()}
+      />
+    );
+    await render(reply('streaming', []));
+    await screen.rerender(reply('streaming', [remembered]));
+
+    expect(screen.getByRole('button', { name: LINE })).toBeOnTheScreen();
+    expect(polite).not.toHaveBeenCalledWith(LINE, { queue: true });
+
+    await screen.rerender(reply('complete', [remembered]));
+
+    expect(polite).toHaveBeenCalledWith(LINE, { queue: true });
+  });
+
+  it('une cellule recyclée pour une autre réponse ne dit pas la ligne de celle-ci', async () => {
+    const polite = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    polite.mockClear();
+    const reply = (
+      messageKey: string,
+      status: 'streaming' | 'complete',
+      memory: (typeof remembered)[],
+    ) => (
+      <AssistantMessage
+        messageKey={messageKey}
+        content="Noté."
+        status={status}
+        memory={memory}
+        memoryActions={actions}
+        onCopy={jest.fn()}
+      />
+    );
+    await render(reply('a1', 'streaming', []));
+
+    await screen.rerender(reply('a2', 'complete', [remembered]));
+
+    expect(polite).not.toHaveBeenCalledWith(LINE, { queue: true });
+  });
+});

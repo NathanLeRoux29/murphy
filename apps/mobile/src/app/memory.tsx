@@ -68,8 +68,8 @@ async function attempt(
 }
 
 /**
- * The memory card, opened from Réglages (« Mémoire  N / 100 »), and later from the line « Murphy
- * a retenu » under a reply (#163, through `openMemory`): how full it is, the facts from the most recently learned on, and what
+ * The memory card, opened from Réglages (« Mémoire  N / 100 »), and from the panel of the line
+ * « Murphy a retenu » under a reply (through `openMemory`): how full it is, the facts from the most recently learned on, and what
  * the owner can do with them (correct, delete, add by hand, erase everything). Read once when the
  * screen opens; each change waits for the server.
  */

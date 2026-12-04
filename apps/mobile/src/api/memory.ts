@@ -10,7 +10,7 @@ import { createRequester, validate, type ApiClientDeps } from './client';
 
 /**
  * The client of the memory card's routes (`/memory`), apart from the API client: the Mémoire
- * screen uses it, and the line « Murphy a retenu » under a reply will too (#163). Same rules as the API client
+ * screen uses it, and the line « Murphy a retenu » under a reply too. Same rules as the API client
  * (access code, no redirect, timeout); a 404 keeps the server's message (« Fait introuvable. »),
  * since it is not about a conversation.
  */
@@ -26,7 +26,7 @@ export interface MemoryClient {
   clearMemory(): Promise<void>;
   /**
    * Undoes what Murphy did to the card during a reply: gives the events now undone. For the line
-   * « Murphy a retenu » under a reply, to come with #163.
+   * « Murphy a retenu » under a reply.
    */
   undoEvent(id: string): Promise<MemoryEvent[]>;
 }
@@ -85,7 +85,7 @@ export function createMemoryClient(deps: ApiClientDeps): MemoryClient {
         conversationRoute: false,
       });
     },
-    // Not used by the Mémoire screen: kept, and tested, for the line under a reply (#163).
+    // Not used by the Mémoire screen: the line under a reply undoes from its panel.
     async undoEvent(id) {
       const data = await request({
         method: 'POST',

@@ -2,6 +2,8 @@ import {
   createMessageRequestSchema,
   renumberCitations,
   type ActivityEntry,
+  type MemoryEvent,
+  type MemoryOrigin,
   type MessageRole,
   type MessageStatus,
   type ReplySource,
@@ -36,6 +38,16 @@ export type ChatMessageStatus = MessageStatus | 'streaming' | 'retrying' | 'unse
  */
 export type ActivityStep = ActivityEntry & { toolCallId?: string };
 
+/**
+ * What the owner did from the line « Murphy a retenu », kept by the line until the messages are
+ * read again: the fact corrected (its new text and origin), or deleted.
+ */
+type MemoryTrace =
+  { kind: 'corrected'; text: string; origin: MemoryOrigin } | { kind: 'deleted'; text: string };
+
+/** What Murphy did to the memory card during a reply, and what the owner did since, if anything. */
+export type ChatMemoryEvent = MemoryEvent & { trace?: MemoryTrace };
+
 export interface ChatMessage {
   /** Stable list key: the server id for loaded messages, a local key for the ones sent here. */
   key: string;
@@ -56,6 +68,11 @@ export interface ChatMessage {
   sources?: readonly ReplySource[];
   /** The tools Murphy used during the reply, in order. Absent when it used none. */
   activity?: readonly ActivityStep[];
+  /**
+   * What Murphy did to the memory card during the reply, in order: the line « Murphy a retenu ».
+   * Absent when he changed nothing.
+   */
+  memory?: readonly ChatMemoryEvent[];
 }
 
 interface MessagesState {
@@ -121,6 +138,15 @@ interface MessagesState {
    * and reads bring afterwards, and empties the messages and the error. Nothing is read.
    */
   reset(): void;
+  /** Shows the memory events an undo changed (`undone`), wherever they are, as the server gives them. */
+  applyMemoryEvents(events: readonly MemoryEvent[]): void;
+  /** The owner corrected the fact of this event from its line: the line keeps the trace. */
+  markMemoryCorrected(eventId: string, fact: { text: string; origin: MemoryOrigin }): void;
+  /**
+   * The owner deleted this fact from a line: every line of the fact keeps the trace (« Tu as
+   * supprimé : `text` »); the line of a fact forgotten to make room for it goes, as on the server.
+   */
+  markMemoryDeleted(factId: string, text: string): void;
 }
 
 export type MessageStore = UseBoundStore<StoreApi<MessagesState>>;
@@ -192,20 +218,40 @@ function withActivity(message: ChatMessage, steps: readonly ActivityStep[]): Cha
   return next;
 }
 
+/** The message with these memory events: `memory` is left out when there are none. */
+function withMemory(message: ChatMessage, events: readonly ChatMemoryEvent[]): ChatMessage {
+  if (events.length > 0) return { ...message, memory: events };
+  const next = { ...message };
+  delete next.memory;
+  return next;
+}
+
+/** The event, added at the end, or in place of the one of the same id already there. */
+function addMemoryEvent(
+  events: readonly ChatMemoryEvent[],
+  event: MemoryEvent,
+): readonly ChatMemoryEvent[] {
+  const index = events.findIndex((known) => known.id === event.id);
+  return index === -1 ? [...events, event] : events.with(index, event);
+}
+
 function fromServer(message: ServerMessage): ChatMessage {
-  return withActivity(
-    withSources(
-      {
-        key: message.id,
-        id: message.id,
-        role: message.role,
-        content: message.content,
-        status: message.status,
-      },
-      message.content,
-      message.sources ?? [],
+  return withMemory(
+    withActivity(
+      withSources(
+        {
+          key: message.id,
+          id: message.id,
+          role: message.role,
+          content: message.content,
+          status: message.status,
+        },
+        message.content,
+        message.sources ?? [],
+      ),
+      message.activity ?? [],
     ),
-    message.activity ?? [],
+    message.memory ?? [],
   );
 }
 
@@ -297,6 +343,27 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         keys: keys.filter((k) => k !== key),
         messages: Object.fromEntries(Object.entries(messages).filter(([k]) => k !== key)),
       });
+    }
+
+    /**
+     * Rewrites the memory events of every message with `change` (`null`: the event goes). The
+     * messages whose events are unchanged keep their object, and the store is left alone when no
+     * event changed.
+     */
+    function changeMemory(change: (event: ChatMemoryEvent) => ChatMemoryEvent | null): void {
+      const { messages } = get();
+      const changed = Object.values(messages).flatMap((item): [string, ChatMessage][] => {
+        const known = item.memory;
+        if (known === undefined) return [];
+        const events = known.flatMap((event) => {
+          const result = change(event);
+          return result === null ? [] : [result];
+        });
+        const same =
+          events.length === known.length && events.every((event, index) => event === known[index]);
+        return same ? [] : [[item.key, withMemory(item, events)]];
+      });
+      if (changed.length > 0) set({ messages: { ...messages, ...Object.fromEntries(changed) } });
     }
 
     function fail(failure: ApiFailure, conversationId: string): void {
@@ -515,6 +582,18 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         onSources(list) {
           sources = list;
           scheduleFlush();
+        },
+        onMemory(event) {
+          // Shown at once: the server saved it with the reply, which keeps it even if it stops
+          // or is tried again.
+          const reply = get().messages[replyKey];
+          if (reply === undefined) return;
+          set({
+            messages: {
+              ...get().messages,
+              [replyKey]: withMemory(reply, addMemoryEvent(reply.memory ?? [], event)),
+            },
+          });
         },
         onToolStart({ toolCallId, tool, label }) {
           const known = steps ?? [];
@@ -766,6 +845,24 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
 
       reset() {
         leave(null);
+      },
+
+      applyMemoryEvents(events) {
+        const byId = new Map(events.map((event) => [event.id, event]));
+        changeMemory((event) => byId.get(event.id) ?? event);
+      },
+
+      markMemoryCorrected(eventId, { text, origin }) {
+        changeMemory((event) =>
+          event.id === eventId ? { ...event, trace: { kind: 'corrected', text, origin } } : event,
+        );
+      },
+
+      markMemoryDeleted(factId, text) {
+        changeMemory((event) => {
+          if (event.factId === factId) return { ...event, trace: { kind: 'deleted', text } };
+          return event.kind === 'forgotten' && event.replacedBy === factId ? null : event;
+        });
       },
     };
   });

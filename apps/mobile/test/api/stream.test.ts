@@ -1,4 +1,9 @@
-import { encodeStreamEvent, type ReplySource, type StreamEvent } from '@murphy/shared';
+import {
+  encodeStreamEvent,
+  type MemoryEvent,
+  type ReplySource,
+  type StreamEvent,
+} from '@murphy/shared';
 import type { fetch as expoFetch } from 'expo/fetch';
 
 import type { Settings } from '../../src/api/client';
@@ -54,6 +59,7 @@ type Recorded =
   | ['action-proposed', { actionId: string; title: string; detail: string }]
   | ['action-decided', { actionId: string; approved: boolean }]
   | ['sources', ReplySource[]]
+  | ['memory', MemoryEvent]
   | ['failure', ApiFailure]
   | ['end', StreamEndReason];
 
@@ -486,7 +492,7 @@ describe('découpage du flux', () => {
     ]);
   });
 
-  it('passe l’événement mémoire sans erreur, tant que l’appli ne l’affiche pas', async () => {
+  it('passe l’événement mémoire sans erreur quand le consommateur ne connaît pas son gestionnaire', async () => {
     const memory: StreamEvent = {
       type: 'memory',
       event: { id: ID, kind: 'saved', factId: ID, text: 'Habite à Annecy', undone: false },
@@ -497,6 +503,46 @@ describe('découpage du flux', () => {
     send(harness, rec);
     await expectEnd(rec, harness, [
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['delta', 'Noté.'],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet chaque événement mémoire au gestionnaire fourni, dans l’ordre', async () => {
+    const forgotten = {
+      id: ID,
+      kind: 'forgotten' as const,
+      factId: ID,
+      text: 'Lit surtout le soir',
+      undone: false,
+      reason: 'make_room' as const,
+      replacedBy: USER_ID,
+    };
+    const saved = {
+      id: ASSISTANT_ID,
+      kind: 'saved' as const,
+      factId: USER_ID,
+      text: 'Joue au tennis le jeudi',
+      undone: false,
+    };
+    const text = sse(
+      start,
+      { type: 'memory', event: forgotten },
+      { type: 'memory', event: saved },
+      delta('Noté.'),
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onMemory = (event) => {
+      rec.events.push(['memory', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['memory', forgotten],
+      ['memory', saved],
       ['delta', 'Noté.'],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
