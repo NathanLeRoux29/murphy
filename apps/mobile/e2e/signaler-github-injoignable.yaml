@@ -16,7 +16,9 @@ env:
 - tapOn: Ouvrir le menu
 - tapOn: Nouvelle discussion
 - tapOn: Message pour Murphy
-- inputText: Signale un bug en panne, le bouton Envoyer
+# Le message ne finit pas par « Envoyer » : le clavier propose le dernier mot tapé, et
+# « tapOn: Envoyer » toucherait cette suggestion au lieu du bouton.
+- inputText: Signale un bug en panne, rien ne part
 - tapOn: Envoyer
 - extendedWaitUntil:
     visible:

@@ -62,7 +62,8 @@ env:
 - extendedWaitUntil:
     visible: 'Nouvelle issue sur le dépôt : bug, fix\(mobile\): le bouton Envoyer reste bloque'
     timeout: 15000
-- assertNotVisible: '.*reste grisé.*'
+# L'ancien titre a quitté l'en-tête (le texte de l'issue, lui, dit toujours « reste grisé »).
+- assertNotVisible: 'Nouvelle issue sur le dépôt : bug, fix\(mobile\): le bouton Envoyer reste grisé'
 
 # « Créer l'issue » : la carte se replie en ligne.
 - tapOn:
