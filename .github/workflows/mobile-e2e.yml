@@ -4,9 +4,26 @@ name: Mobile E2E
 # branché sur le faux modèle (`pnpm --filter @murphy/server e2e:serve`). Le vrai modèle n'est
 # jamais appelé : aucun secret n'est utilisé.
 # Ce workflow ne fait pas partie des contrôles obligatoires de dev et main.
+#
+# Quand il tourne :
+# - sur une PR, seulement si elle porte l'étiquette `e2e`, posée quand la PR est prête. La pose
+#   lance le parcours, puis chaque envoi sur la PR le relance. Sans l'étiquette, le job est
+#   ignoré (« skipped »), jamais en échec ;
+# - sur dev, après chaque fusion : ses caches servent ensuite à toutes les PR (un cache enregistré
+#   sur une PR ne sert qu'à cette PR) ;
+# - en lancement manuel.
+# Les filtres de chemins s'appliquent aux PR et à dev.
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - 'apps/mobile/**'
+      - 'apps/server/**'
+      - 'packages/shared/**'
+      - '.github/workflows/mobile-e2e.yml'
+  push:
+    branches: [dev]
     paths:
       - 'apps/mobile/**'
       - 'apps/server/**'
@@ -17,9 +34,11 @@ on:
 permissions:
   contents: read
 
+# Un envoi sur une PR annule le parcours en cours de la même PR. La pose d'une autre étiquette
+# qu'`e2e` lance un run aussitôt ignoré : il prend son propre groupe pour ne rien annuler.
 concurrency:
-  group: mobile-e2e-${{ github.ref }}
-  cancel-in-progress: true
+  group: mobile-e2e-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.run_id || 'parcours' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Maestro, téléchargé depuis sa release GitHub. Pour le mettre à jour : changer la version et la
@@ -29,9 +48,20 @@ env:
   MAESTRO_CLI_NO_ANALYTICS: '1'
   MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
   APK: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+  # L'émulateur. Changer l'un de ces réglages change aussi la clé du cache de l'instantané.
+  EMULATOR_API_LEVEL: 35
+  EMULATOR_TARGET: google_apis
+  EMULATOR_ARCH: x86_64
+  # Un écran de téléphone courant : celui par défaut est si petit que le clavier cache les boutons.
+  EMULATOR_PROFILE: pixel_6
 
 jobs:
   e2e:
+    # Sur une PR : l'étiquette `e2e` est requise, et la pose d'une autre étiquette ne relance rien.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'e2e') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -55,7 +85,13 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # Restauré ici, enregistré juste après le build : un échec des parcours ne le perd pas.
+      # Les caches sont restaurés avant le build et enregistrés juste après : un échec des parcours
+      # ne les perd pas. Ils ne sont enregistrés que si leur clé exacte manquait. La clé suit
+      # pnpm-lock.yaml (les versions d'Expo, de React Native et des modules natifs) et app.json
+      # (le projet Android généré) ; les clés de repli reprennent le dernier cache, même ancien.
+      # Ceux de dev servent à toutes les PR.
+      # ~/.gradle/caches contient aussi le cache de build de Gradle (build-cache-1), activé par
+      # --build-cache : les tâches déjà compilées avec les mêmes entrées ne sont pas refaites.
       - name: Cache Gradle (lecture)
         id: gradle-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -66,6 +102,29 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.json') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      # Le cache de build de Gradle ne couvre pas le C++ des modules natifs (tâches CMake) :
+      # ccache le met en cache, d'après le contenu des sources et des options de compilation.
+      # CMake lit CMAKE_<LANG>_COMPILER_LAUNCHER dans l'environnement. COMPILERCHECK=content : le
+      # compilateur du NDK est reconnu à son contenu, pas à sa date d'installation.
+      - name: Installation de ccache
+        run: |
+          command -v ccache || { sudo apt-get update -q && sudo apt-get install -y -q ccache; }
+          {
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo 'CCACHE_COMPILERCHECK=content'
+            echo 'CCACHE_MAXSIZE=1G'
+            echo 'CMAKE_C_COMPILER_LAUNCHER=ccache'
+            echo 'CMAKE_CXX_COMPILER_LAUNCHER=ccache'
+          } >> "$GITHUB_ENV"
+      - name: Cache ccache (lecture)
+        id: ccache-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.json') }}
+          restore-keys: ccache-${{ runner.os }}-
+
       # Le dossier android/ est généré, jamais committé. Le build release est signé avec la clé de
       # debug fournie par le modèle d'Expo (signingConfigs.debug) : il ne sert qu'à ces tests.
       - name: Génération du projet Android
@@ -73,9 +132,23 @@ jobs:
         env:
           CI: '1'
         run: pnpm exec expo prebuild --platform android --no-install
+      # --build-cache en ligne de commande : prebuild régénère android/gradle.properties.
       - name: Build release (x86_64, pour l'émulateur)
         working-directory: apps/mobile/android
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+        run: |
+          ccache --zero-stats
+          ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --build-cache
+      - name: Statistiques de ccache dans le résumé
+        if: ${{ !cancelled() }}
+        run: |
+          command -v ccache > /dev/null || exit 0
+          {
+            echo '### ccache (compilation native)'
+            echo
+            echo '```'
+            ccache --show-stats
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Cache Gradle (enregistrement)
         if: ${{ steps.gradle-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -84,6 +157,12 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+      - name: Cache ccache (enregistrement)
+        if: ${{ steps.ccache-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache-cache.outputs.cache-primary-key }}
 
       - name: Installation de Maestro ${{ env.MAESTRO_VERSION }}
         run: |
@@ -92,6 +171,39 @@ jobs:
           echo "${MAESTRO_SHA256}  $RUNNER_TEMP/maestro.zip" | sha256sum --check --strict
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
+
+      # Instantané de l'émulateur (AVD), comme le documente android-emulator-runner : l'appareil
+      # créé et démarré une première fois est enregistré dans le cache, puis chaque run le reprend
+      # à partir de cet instantané au lieu d'un démarrage à froid. Les fichiers adb* gardent la clé
+      # qui autorise adb sur l'appareil. Sans le cache, une étape crée l'AVD et son instantané.
+      - name: Cache de l'AVD (lecture)
+        id: avd-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ runner.os }}-${{ env.EMULATOR_API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}-${{ env.EMULATOR_PROFILE }}
+      - name: Création de l'AVD et de son instantané
+        if: ${{ steps.avd-cache.outputs.cache-hit != 'true' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.EMULATOR_API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          profile: ${{ env.EMULATOR_PROFILE }}
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "AVD et instantané créés."
+      - name: Cache de l'AVD (enregistrement)
+        if: ${{ steps.avd-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: ${{ steps.avd-cache.outputs.cache-primary-key }}
 
       - name: Démarrage du serveur de bout en bout
         run: |
@@ -107,15 +219,16 @@ jobs:
       # Démarrage à froid : trois lancements après un arrêt forcé, chacun noté (tee) dans
       # cold-start.txt, avec 5 s pour que l'appli finisse de s'afficher. Ces durées, sur un émulateur
       # sans accélération graphique, sont données à titre d'information : elles ne font rien échouer.
+      # L'émulateur part de l'instantané en cache ; -no-snapshot-save ne le modifie pas à l'arrêt.
       - name: Émulateur, démarrage à froid et parcours Maestro
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          # Un écran de téléphone courant : celui par défaut est si petit que le clavier cache
-          # les boutons.
-          profile: pixel_6
+          api-level: ${{ env.EMULATOR_API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          profile: ${{ env.EMULATOR_PROFILE }}
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           disable-spellchecker: true
           script: |
