@@ -32,6 +32,11 @@ updates:
       - dependency-name: '@shopify/flash-list'
       - dependency-name: jest-expo
       - dependency-name: '@types/react'
+      # marked (catalog:, @murphy/shared) reste exactement à la version dont dépend react-native-marked
+      # (8.3.4 : marked 18.1.3), pour que les citations soient découpées comme l'appli les affiche.
+      # Seul, marked 18.3.0 (#152) découpait autrement (markedjs/marked#4178). Les deux se montent
+      # ensemble, à la main : voir #220.
+      - dependency-name: marked
   - package-ecosystem: github-actions
     directory: /
     schedule:
