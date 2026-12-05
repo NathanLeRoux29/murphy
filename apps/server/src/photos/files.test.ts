@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createPhotoFiles, photosDirFor, type PhotoFiles } from './files.js';
+import { createPhotoFiles, PhotoFileError, photosDirFor, type PhotoFiles } from './files.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
@@ -58,6 +58,19 @@ describe('PhotoFiles', () => {
     await files.remove(ID);
     expect(fs.readdirSync(dir)).toEqual([]);
     await expect(files.remove(ID)).resolves.toBeUndefined();
+  });
+
+  it('lets other failures through with their code, never with the path', async () => {
+    const failure = await files.write(ID, Buffer.from('photo')).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(PhotoFileError);
+    expect((failure as PhotoFileError).code).toBe('ENOENT');
+    expect((failure as PhotoFileError).message).not.toContain(root);
+  });
+
+  it('says so when a failure has no code', () => {
+    const failure = new PhotoFileError(new Error('/chemin/photo.jpg'));
+    expect(failure.code).toBeUndefined();
+    expect(failure.message).toBe('Photo file operation failed (unknown).');
   });
 
   it('lets other failures through', async () => {

@@ -187,12 +187,18 @@ describe('POST /photos', () => {
     expect(fs.readFileSync(path.join(test.photosDir, `${photo.id}.jpg`))).toEqual(valid);
   });
 
-  it('keeps no row when the file cannot be written (500)', async () => {
-    const test = await buildTestApp();
+  it('keeps no row when the file cannot be written, nor its path in the log (500)', async () => {
+    const lines: string[] = [];
+    const test = await buildTestApp({
+      logLevel: 'error',
+      loggerStream: { write: (line) => lines.push(line) },
+    });
     fs.rmSync(test.photosDir, { recursive: true });
     const response = await upload(test, valid);
     expect(response.statusCode).toBe(500);
     expect(test.db.photos.ids()).toEqual([]);
+    expect(lines.join('\n')).toContain('ENOENT');
+    expect(lines.join('\n')).not.toContain(test.photosDir);
   });
 });
 
@@ -254,6 +260,26 @@ describe('GET /photos/:id', () => {
     });
     expect(response.statusCode).toBe(400);
     expectError(response.json(), 'invalid_request', 'Identifiant de photo invalide.');
+  });
+
+  it('writes no path in the log when the file cannot be read (500)', async () => {
+    const lines: string[] = [];
+    const test = await buildTestApp({
+      logLevel: 'error',
+      loggerStream: { write: (line) => lines.push(line) },
+    });
+    const photo = await uploaded(test);
+    const file = path.join(test.photosDir, `${photo.id}.jpg`);
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    const response = await test.app.inject({
+      method: 'GET',
+      url: `/photos/${photo.id}`,
+      headers: test.authHeaders,
+    });
+    expect(response.statusCode).toBe(500);
+    expect(lines.join('\n')).toContain('EISDIR');
+    expect(lines.join('\n')).not.toContain(test.photosDir);
   });
 
   it('answers 404 for an unknown photo, and for one whose file is gone', async () => {

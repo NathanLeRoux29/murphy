@@ -1,7 +1,7 @@
 import type { Db } from '../db/client.js';
 import type { StoredPhoto } from '../db/photos.js';
 import type { Timers } from '../timers.js';
-import type { PhotoFiles } from './files.js';
+import { errorCode, type PhotoFiles } from './files.js';
 
 /** How long a photo attached to no message is kept: a message abandoned leaves nothing behind. */
 export const UNATTACHED_PHOTO_TTL_MS = 60 * 60 * 1000;
@@ -34,9 +34,13 @@ export interface Photos {
   close(): void;
 }
 
-function errorCode(error: unknown): string | undefined {
-  const { code } = error as { code?: unknown };
-  return typeof code === 'string' ? code : undefined;
+/** Never thrown: the server goes on, and the code alone reaches the log, never a path. */
+async function logged(work: () => Promise<void>, log: PhotoLog, message: string, details = {}) {
+  try {
+    await work();
+  } catch (error) {
+    log.warn({ ...details, code: errorCode(error) }, message);
+  }
 }
 
 export function createPhotos(deps: {
@@ -48,13 +52,8 @@ export function createPhotos(deps: {
   const { db, files, timers, log } = deps;
   let purgeTimer: unknown;
 
-  /** Never thrown: the path of the file, which a raw error message holds, stays out of the log. */
-  async function eraseFile(id: string): Promise<void> {
-    try {
-      await files.remove(id);
-    } catch (error) {
-      log.warn({ photoId: id, code: errorCode(error) }, 'photo file not erased');
-    }
+  function eraseFile(id: string): Promise<void> {
+    return logged(() => files.remove(id), log, 'photo file not erased', { photoId: id });
   }
 
   /** Erases the photos attached to nothing for an hour: the rows at once, then their files. */
@@ -92,7 +91,11 @@ export function createPhotos(deps: {
     async start() {
       await files.prepare();
       const { ids: fileIds, temporary } = await files.list();
-      await Promise.all(temporary.map((name) => files.removeTemporary(name)));
+      await Promise.all(
+        temporary.map((name) =>
+          logged(() => files.removeTemporary(name), log, 'temporary photo file not erased'),
+        ),
+      );
       const rowIds = new Set(db.photos.ids());
       const withoutRow = fileIds.filter((id) => !rowIds.has(id));
       await Promise.all(withoutRow.map(eraseFile));
@@ -110,7 +113,8 @@ export function createPhotos(deps: {
       }
       await purge();
       purgeTimer = timers.setInterval(() => {
-        void purge();
+        // A round that fails (a full disk, say) is logged; the next one tries again.
+        void logged(purge, log, 'photo purge failed');
       }, PHOTO_PURGE_INTERVAL_MS);
     },
     close() {

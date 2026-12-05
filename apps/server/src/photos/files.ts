@@ -5,7 +5,10 @@ import path from 'node:path';
 export interface PhotoFiles {
   /** Creates the folder if needed, readable by the server alone (`700`). */
   prepare(): Promise<void>;
-  /** Writes the file whole or not at all (a temporary file, then a rename), at `600`. */
+  /**
+   * Writes the file whole or not at all (a temporary file, synced, then renamed), at `600`. The
+   * failures of this method, `read` and `remove` are `PhotoFileError`s.
+   */
   write(id: string, data: Buffer): Promise<void>;
   /** The file; `undefined` when there is none. */
   read(id: string): Promise<Buffer | undefined>;
@@ -25,8 +28,26 @@ export function photosDirFor(dbPath: string): string {
   return path.join(path.dirname(dbPath), 'photos');
 }
 
-function isMissing(error: unknown): boolean {
-  return (error as { code?: unknown }).code === 'ENOENT';
+/** The code of a system error (`ENOENT`...), if it has one. */
+export function errorCode(error: unknown): string | undefined {
+  const { code } = error as { code?: unknown };
+  return typeof code === 'string' ? code : undefined;
+}
+
+/**
+ * A photo file that could not be written, read or erased: only the code of the system error
+ * (`ENOSPC`, `EACCES`...), never its message, which holds the absolute path of the file and would
+ * reach the log.
+ */
+export class PhotoFileError extends Error {
+  readonly code: string | undefined;
+
+  constructor(error: unknown) {
+    const code = errorCode(error);
+    super(`Photo file operation failed (${code ?? 'unknown'}).`);
+    this.name = 'PhotoFileError';
+    this.code = code;
+  }
 }
 
 export function createPhotoFiles(dir: string): PhotoFiles {
@@ -39,28 +60,35 @@ export function createPhotoFiles(dir: string): PhotoFiles {
     },
     async write(id, data) {
       const temporary = `${fileOf(id)}.tmp`;
-      await fs.writeFile(temporary, data, { mode: 0o600, flag: 'wx' });
       try {
+        const handle = await fs.open(temporary, 'wx', 0o600);
+        try {
+          await handle.writeFile(data);
+          // On the disk before the rename: a power cut never leaves a renamed file half written.
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
         await fs.chmod(temporary, 0o600);
         await fs.rename(temporary, fileOf(id));
       } catch (error) {
         await fs.rm(temporary, { force: true });
-        throw error;
+        throw new PhotoFileError(error);
       }
     },
     async read(id) {
       try {
         return await fs.readFile(fileOf(id));
       } catch (error) {
-        if (isMissing(error)) return undefined;
-        throw error;
+        if (errorCode(error) === 'ENOENT') return undefined;
+        throw new PhotoFileError(error);
       }
     },
     async remove(id) {
       try {
         await fs.unlink(fileOf(id));
       } catch (error) {
-        if (!isMissing(error)) throw error;
+        if (errorCode(error) !== 'ENOENT') throw new PhotoFileError(error);
       }
     },
     async list() {
