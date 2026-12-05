@@ -5,6 +5,7 @@ import { buildApp, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
+import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
 import { createProductionTools } from './tools/production.js';
 import { createToolRegistry, type ToolDefinition } from './tools/registry.js';
@@ -88,6 +89,7 @@ export async function startServer(
     app = await buildApp({
       config,
       db,
+      photosDir: photosDirFor(config.dbPath),
       llm: options.llm ?? createLlmClient(config.llm),
       tools: createToolRegistry([
         ...createProductionTools({

@@ -8,6 +8,7 @@ import { createActionStore, type ActionStore } from './actions';
 import { createConversationStore, type ConversationStore } from './conversations';
 import { createMemoryStore, type MemoryStore } from './memory';
 import { createMessageStore, type MessageStore } from './messages';
+import { createPhotoStore, type PhotoStore } from './photos';
 import * as schema from './schema';
 import { createSettingStore, type SettingStore } from './settings';
 
@@ -20,6 +21,8 @@ export interface Db {
   memory: MemoryStore;
   /** The actions Murphy proposed to the owner, one at most per reply. */
   actions: ActionStore;
+  /** The photos the owner sent; their files are the caller's (see `photos/files.ts`). */
+  photos: PhotoStore;
   settings: SettingStore;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
@@ -86,6 +89,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     messages,
     memory,
     actions,
+    photos: createPhotoStore(db, now, newId),
     settings: createSettingStore(db),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),

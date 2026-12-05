@@ -1,0 +1,84 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createPhotoFiles, photosDirFor, type PhotoFiles } from './files.js';
+
+const ID = '00000000-0000-4000-8000-000000000001';
+const OTHER_ID = '00000000-0000-4000-8000-000000000002';
+
+function mode(file: string): number {
+  return fs.statSync(file).mode & 0o777;
+}
+
+describe('photosDirFor', () => {
+  it('puts the photos in a folder next to the database', () => {
+    expect(photosDirFor(path.join('data', 'murphy.sqlite'))).toBe(path.join('data', 'photos'));
+  });
+});
+
+describe('PhotoFiles', () => {
+  let root: string;
+  let dir: string;
+  let files: PhotoFiles;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-photos-'));
+    dir = path.join(root, 'photos');
+    files = createPhotoFiles(dir);
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('creates its folder readable by the server alone, and tightens one too open', async () => {
+    await files.prepare();
+    expect(mode(dir)).toBe(0o700);
+    fs.chmodSync(dir, 0o755);
+    await files.prepare();
+    expect(mode(dir)).toBe(0o700);
+  });
+
+  it('writes a photo named by its id, readable by the server alone, without a temporary file left', async () => {
+    await files.prepare();
+    await files.write(ID, Buffer.from('photo'));
+    expect(fs.readdirSync(dir)).toEqual([`${ID}.jpg`]);
+    expect(mode(path.join(dir, `${ID}.jpg`))).toBe(0o600);
+    expect(await files.read(ID)).toEqual(Buffer.from('photo'));
+  });
+
+  it('reads nothing for a photo without a file', async () => {
+    await files.prepare();
+    expect(await files.read(ID)).toBeUndefined();
+  });
+
+  it('removes a photo, and a file already gone is no failure', async () => {
+    await files.prepare();
+    await files.write(ID, Buffer.from('photo'));
+    await files.remove(ID);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    await expect(files.remove(ID)).resolves.toBeUndefined();
+  });
+
+  it('lets other failures through', async () => {
+    // No folder: the write and the read cannot happen.
+    await expect(files.write(ID, Buffer.from('photo'))).rejects.toThrow();
+    fs.mkdirSync(path.join(dir, `${ID}.jpg`), { recursive: true });
+    await expect(files.read(ID)).rejects.toThrow();
+    await expect(files.remove(ID)).rejects.toThrow();
+    // A folder in the way of the rename: the temporary file does not stay.
+    await expect(files.write(ID, Buffer.from('photo'))).rejects.toThrow();
+    expect(fs.readdirSync(dir)).toEqual([`${ID}.jpg`]);
+  });
+
+  it('lists its photos and the temporary files left by a write cut short, nothing else', async () => {
+    await files.prepare();
+    await files.write(ID, Buffer.from('photo'));
+    fs.writeFileSync(path.join(dir, `${OTHER_ID}.jpg.tmp`), 'cut short');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'not ours');
+    fs.writeFileSync(path.join(dir, 'abc.jpg'), 'not ours either');
+    expect(await files.list()).toEqual({ ids: [ID], temporary: [`${OTHER_ID}.jpg.tmp`] });
+    await files.removeTemporary(`${OTHER_ID}.jpg.tmp`);
+    expect(fs.readdirSync(dir).sort()).toEqual([`${ID}.jpg`, 'abc.jpg', 'notes.txt']);
+  });
+});
