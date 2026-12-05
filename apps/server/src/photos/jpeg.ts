@@ -2,6 +2,10 @@
  * The check of a JPEG sent by the app, written by hand: it walks the segments once, never decodes
  * the image, and copies only what a decoder needs, so that no metadata (the GPS position of an
  * EXIF segment first) is ever stored.
+ *
+ * Bytes hidden inside the tables (DQT, DHT) are still possible: only a malicious client could put
+ * some there, and it could already hide them in the compressed data, which no check can tell from
+ * the image.
  */
 
 export type JpegCheck =
@@ -17,8 +21,10 @@ const APP0 = 0xe0;
 const APP2 = 0xe2;
 const APP14 = 0xee;
 
-/** The tables a decoder needs: quantization (DQT), Huffman (DHT), restart interval (DRI). */
-const TABLES = new Set([0xdb, 0xc4, 0xdd]);
+const DRI = 0xdd;
+
+/** The tables a decoder needs, kept as they are: quantization (DQT) and Huffman (DHT). */
+const TABLES = new Set([0xdb, 0xc4]);
 
 /** The frames read: baseline (`C0`), extended sequential (`C1`) and progressive (`C2`). */
 const FRAMES = new Set([0xc0, 0xc1, 0xc2]);
@@ -39,16 +45,39 @@ function startsWith(payload: Buffer, text: string): boolean {
   return payload.subarray(0, text.length).equals(Buffer.from(text, 'latin1'));
 }
 
+/** A segment rebuilt from `payload`: `FF <marker>`, its length, then the payload. */
+function rebuilt(marker: number, payload: Buffer): Buffer {
+  const head = Buffer.from([0xff, marker, 0, 0]);
+  head.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([head, payload]);
+}
+
+/** JFIF's header: identifier, version, units, densities; the thumbnail size follows it. */
+const JFIF_HEADER = 12;
+/** Adobe's header: identifier, version, two flag words and the colour transform. */
+const ADOBE_HEADER = 12;
+/** An ICC chunk's header: identifier, then the chunk's number and the number of chunks. */
+const ICC_HEADER = 14;
+
 /**
- * The application segments kept, which say how to read the colours and hold nothing personal:
- * APP0 JFIF, APP2 ICC profile and APP14 Adobe.
+ * The application segments kept, which say how to read the colours, and are cut so as to hold
+ * nothing else: APP0 JFIF rewritten to its bare 16 bytes with a thumbnail of 0 x 0 (a thumbnail
+ * may show the picture before a crop), APP14 Adobe cut to its header, APP2 ICC profile whose chunk
+ * header is checked (the profile itself holds nothing personal). `undefined` for any other.
  */
-function isKeptApplication(marker: number, payload: Buffer): boolean {
-  return (
-    (marker === APP0 && startsWith(payload, 'JFIF\0')) ||
-    (marker === APP2 && startsWith(payload, 'ICC_PROFILE\0')) ||
-    (marker === APP14 && startsWith(payload, 'Adobe'))
-  );
+function keptApplication(marker: number, payload: Buffer): Buffer | undefined {
+  if (marker === APP0 && startsWith(payload, 'JFIF\0') && payload.length >= JFIF_HEADER + 2) {
+    return rebuilt(APP0, Buffer.concat([payload.subarray(0, JFIF_HEADER), Buffer.from([0, 0])]));
+  }
+  if (marker === APP14 && startsWith(payload, 'Adobe') && payload.length >= ADOBE_HEADER) {
+    return rebuilt(APP14, payload.subarray(0, ADOBE_HEADER));
+  }
+  if (marker === APP2 && startsWith(payload, 'ICC_PROFILE\0') && payload.length >= ICC_HEADER) {
+    const chunk = payload.readUInt8(12);
+    const chunks = payload.readUInt8(13);
+    if (chunk >= 1 && chunk <= chunks) return rebuilt(APP2, payload);
+  }
+  return undefined;
 }
 
 /**
@@ -69,9 +98,9 @@ function endOfScan(input: Buffer, from: number): number | undefined {
 /**
  * Checks that `input` is a well-formed JPEG (start and end markers, segments within the file, one
  * frame (baseline, extended or progressive) before the first scan), reads its size, and returns a
- * copy holding only the frame, its tables, its scans, APP0 JFIF, APP2 ICC profile and APP14 Adobe:
- * every other segment and the bytes after the end of the image (the video of a motion photo) are
- * dropped. A well-formed JPEG with a side over `maxSide` is `too_large`.
+ * copy holding only the frame, its tables, its scans, and APP0 JFIF, APP2 ICC profile and APP14
+ * Adobe cut to what says how to read the colours: every other segment and the bytes after the end
+ * of the image (the video of a motion photo) are dropped. A well-formed JPEG with a side over `maxSide` is `too_large`.
  */
 export function cleanJpeg(input: Buffer, maxSide: number): JpegCheck {
   if (input.length < 2 || input[0] !== 0xff || input[1] !== SOI) return INVALID;
@@ -105,7 +134,11 @@ export function cleanJpeg(input: Buffer, maxSide: number): JpegCheck {
     const bytes = input.subarray(markerAt, pos + length);
     pos += length;
     if (FRAMES.has(marker)) {
-      if (size !== undefined || payload.length < 6) return INVALID;
+      // Exactly its components, 3 bytes each: nothing hidden after them.
+      const components = payload.length >= 6 ? payload.readUInt8(5) : 0;
+      if (size !== undefined || components === 0 || payload.length !== 6 + 3 * components) {
+        return INVALID;
+      }
       const height = payload.readUInt16BE(1);
       const width = payload.readUInt16BE(3);
       if (width === 0 || height === 0) return INVALID;
@@ -118,8 +151,14 @@ export function cleanJpeg(input: Buffer, maxSide: number): JpegCheck {
       parts.push(bytes, input.subarray(pos, end));
       pos = end;
       scanned = true;
-    } else if (TABLES.has(marker) || isKeptApplication(marker, payload)) {
+    } else if (marker === DRI) {
+      if (payload.length !== 2) return INVALID;
       parts.push(bytes);
+    } else if (TABLES.has(marker)) {
+      parts.push(bytes);
+    } else {
+      const kept = keptApplication(marker, payload);
+      if (kept !== undefined) parts.push(kept);
     }
     // Anything else is dropped: the other APPn segments (EXIF, XMP, IPTC, FlashPix...), the comments
     // (`FE`), and the extensions no decoder of a photo needs.

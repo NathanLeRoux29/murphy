@@ -17,7 +17,10 @@ export interface PhotoStore {
   /** A photo just received, attached to nothing, with an id drawn by the server. */
   create(input: { width: number; height: number; bytes: number }): StoredPhoto;
   get(id: string): StoredPhoto | undefined;
-  /** Gives a photo attached to nothing to `messageId`; `false` when unknown or already taken. */
+  /**
+   * Gives a photo attached to nothing to `messageId`; `false` when the photo is unknown or already
+   * taken. An unknown message breaks the foreign key: that throws.
+   */
   attach(id: string, messageId: string): boolean;
   /** The photos attached to nothing, the oldest first, with their age by the store's clock. */
   listUnattached(): { id: string; ageMs: number }[];

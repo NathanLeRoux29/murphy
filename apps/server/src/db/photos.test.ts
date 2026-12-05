@@ -55,6 +55,12 @@ describe('PhotoStore', () => {
     expect(db.photos.attach(UNKNOWN_ID, messageId)).toBe(false);
   });
 
+  it('refuses to attach a photo to an unknown message: the foreign key throws', () => {
+    const photo = db.photos.create(SIZE);
+    expect(() => db.photos.attach(photo.id, UNKNOWN_ID)).toThrow();
+    expect(db.photos.get(photo.id)?.messageId).toBeNull();
+  });
+
   it('lists the photos attached to nothing, with their age', () => {
     const old = db.photos.create(SIZE);
     clock = 5_000;

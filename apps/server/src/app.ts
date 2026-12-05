@@ -47,7 +47,7 @@ export interface AppDeps {
    */
   db: Db;
   /**
-   * The folder of the photos' files (`photos/` next to the database in production): created at
+   * The folder of the photos' files (`murphy.photos/` next to `murphy.sqlite` in production): created at
    * startup, readable by the server alone.
    */
   photosDir: string;

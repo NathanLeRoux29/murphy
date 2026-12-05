@@ -171,9 +171,9 @@ Le mot `Bearer` peut s'écrire en majuscules ou en minuscules ; il est suivi d'u
 
 ### Limitation de débit
 
-Le serveur accepte **300 requêtes par minute et par adresse IP**, sur toutes les routes. Les requêtes sont comptées **avant** la vérification du code d'accès : les essais avec un mauvais code comptent aussi, ce qui empêche de deviner le code par essais successifs. Au-delà, il répond `429` avec un en-tête `retry-after` (le nombre de secondes à attendre). Les réponses JSON portent les en-têtes `x-ratelimit-limit`, `x-ratelimit-remaining` et `x-ratelimit-reset`.
+Le serveur accepte **300 requêtes par minute et par adresse IP**, sur toutes les routes sauf l'envoi de photos (voir plus bas). Les requêtes sont comptées **avant** la vérification du code d'accès : les essais avec un mauvais code comptent aussi, ce qui empêche de deviner le code par essais successifs. Au-delà, il répond `429` avec un en-tête `retry-after` (le nombre de secondes à attendre). Les réponses JSON portent les en-têtes `x-ratelimit-limit`, `x-ratelimit-remaining` et `x-ratelimit-reset`.
 
-L'envoi d'une photo (`POST /photos`) a sa propre limite, plus basse : **30 photos par minute et par adresse IP**, car chaque photo est écrite sur le disque.
+L'envoi d'une photo (`POST /photos`) a sa propre limite, plus basse : **30 photos par minute et par adresse IP**, car chaque photo est écrite sur le disque. Cette route a **son propre compteur, qui remplace le compteur global** pour elle : un envoi de photo ne compte pas dans les 300 requêtes des autres routes, et les autres routes ne comptent pas dans les 30 photos. Les essais avec un mauvais code comptent aussi dans ce compteur.
 
 Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un proxy inverse, toutes les requêtes partageraient la même limite.
 
@@ -238,28 +238,29 @@ Toutes les erreurs JSON ont la même forme :
 { "error": { "code": "not_found", "message": "Conversation introuvable." } }
 ```
 
-| Statut | `code`            | Message                                                                                  | Quand                                                                                                                                         |
-| ------ | ----------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                                                  | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                              |
-| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.`                                  | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                 |
-| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`                                      | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                              |
-| `400`  | `invalid_request` | `Requête invalide.`                                                                      | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                    |
-| `400`  | `invalid_request` | `La photo doit être un fichier JPEG valide.`                                             | Corps de `POST /photos` qui n'est pas un JPEG bien formé (PNG, texte, JPEG tronqué, corps vide…)                                              |
-| `400`  | `invalid_request` | `La photo dépasse 4096 px de côté.`                                                      | Photo plus large ou plus haute que 4096 px                                                                                                    |
-| `400`  | `invalid_request` | `Identifiant de photo invalide.`                                                         | `:id` de `GET /photos/:id` n'est pas un UUID                                                                                                  |
-| `413`  | `invalid_request` | `Requête invalide.`                                                                      | Corps de plus de 1 Mio (2 Mio pour une photo)                                                                                                 |
-| `415`  | `invalid_request` | `Requête invalide.`                                                                      | Type de contenu non pris en charge (utiliser `Content-Type: application/json`, ou `image/jpeg` pour une photo)                                |
-| `415`  | `invalid_request` | `La photo doit être envoyée en image/jpeg.`                                              | `POST /photos` sans corps, ou avec un corps JSON                                                                                              |
-| `401`  | `unauthorized`    | `Code d'accès incorrect.`                                                                | Code d'accès absent ou incorrect                                                                                                              |
-| `404`  | `not_found`       | `Conversation introuvable.`                                                              | Aucune conversation avec cet identifiant                                                                                                      |
-| `404`  | `not_found`       | `Route introuvable.`                                                                     | Chemin inconnu                                                                                                                                |
-| `404`  | `not_found`       | `Photo introuvable.`                                                                     | Aucune photo avec cet identifiant, ou son fichier a disparu                                                                                   |
-| `409`  | `conflict`        | `Une réponse est déjà en cours.`                                                         | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes. |
-| `409`  | `conflict`        | `Rien à réessayer.`                                                                      | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                           |
-| `409`  | `conflict`        | `Une action de cette conversation est en cours. Réessaie une fois qu'elle est terminée.` | Suppression d'une conversation dont une action s'exécute (voir [Confirmation avant écriture](#confirmation-avant-écriture))                   |
-| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`                                         | Envoi ou reprise pendant l'arrêt du serveur                                                                                                   |
-| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`                                            | Plus de 300 requêtes dans la minute depuis la même adresse IP, ou plus de 30 photos                                                           |
-| `500`  | `internal`        | `Erreur interne du serveur.`                                                             | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
+| Statut | `code`            | Message                                                                                  | Quand                                                                                                                                                                  |
+| ------ | ----------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                                                  | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                                                       |
+| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.`                                  | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                                          |
+| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`                                      | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                                                       |
+| `400`  | `invalid_request` | `Requête invalide.`                                                                      | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                                             |
+| `400`  | `invalid_request` | `La photo doit être un fichier JPEG valide.`                                             | Corps de `POST /photos` qui n'est pas un JPEG bien formé (PNG, texte, JPEG tronqué, corps vide…)                                                                       |
+| `400`  | `invalid_request` | `La photo dépasse 4096 px de côté.`                                                      | Photo plus large ou plus haute que 4096 px                                                                                                                             |
+| `400`  | `invalid_request` | `Identifiant de photo invalide.`                                                         | `:id` de `GET /photos/:id` n'est pas un UUID                                                                                                                           |
+| `413`  | `invalid_request` | `Requête invalide.`                                                                      | Corps de plus de 1 Mio (2 Mio pour une photo)                                                                                                                          |
+| `415`  | `invalid_request` | `Requête invalide.`                                                                      | Type de contenu non pris en charge (utiliser `Content-Type: application/json`, ou `image/jpeg` pour une photo)                                                         |
+| `415`  | `invalid_request` | `La photo doit être envoyée en image/jpeg.`                                              | `POST /photos` sans en-tête `Content-Type`, ou avec un corps JSON (un corps vide envoyé en `image/jpeg` donne le `400` « La photo doit être un fichier JPEG valide. ») |
+| `401`  | `unauthorized`    | `Code d'accès incorrect.`                                                                | Code d'accès absent ou incorrect                                                                                                                                       |
+| `404`  | `not_found`       | `Conversation introuvable.`                                                              | Aucune conversation avec cet identifiant                                                                                                                               |
+| `404`  | `not_found`       | `Route introuvable.`                                                                     | Chemin inconnu                                                                                                                                                         |
+| `507`  | `internal`        | `Le disque du serveur est plein : la photo n'a pas pu être enregistrée.`                 | Plus de place sur le disque pour écrire la photo                                                                                                                       |
+| `404`  | `not_found`       | `Photo introuvable.`                                                                     | Aucune photo avec cet identifiant, ou son fichier a disparu                                                                                                            |
+| `409`  | `conflict`        | `Une réponse est déjà en cours.`                                                         | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes.                          |
+| `409`  | `conflict`        | `Rien à réessayer.`                                                                      | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                                                    |
+| `409`  | `conflict`        | `Une action de cette conversation est en cours. Réessaie une fois qu'elle est terminée.` | Suppression d'une conversation dont une action s'exécute (voir [Confirmation avant écriture](#confirmation-avant-écriture))                                            |
+| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`                                         | Envoi ou reprise pendant l'arrêt du serveur                                                                                                                            |
+| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`                                            | Plus de 300 requêtes dans la minute depuis la même adresse IP, ou plus de 30 photos                                                                                    |
+| `500`  | `internal`        | `Erreur interne du serveur.`                                                             | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                                                   |
 
 Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
 
@@ -1216,7 +1217,7 @@ Il répond `201` avec `{ "id", "width", "height" }`. L'identifiant est tiré au 
 
 ### Métadonnées retirées
 
-Avant d'écrire le fichier, le serveur ne garde que ce qu'il faut pour afficher l'image : l'image elle-même, ses tables, et trois segments qui disent comment lire les couleurs (APP0 JFIF, APP2 profil de couleur ICC, APP14 Adobe). Tout le reste est retiré, même si l'appli l'a déjà fait :
+Avant d'écrire le fichier, le serveur ne garde que ce qu'il faut pour afficher l'image : l'image elle-même, ses tables, et trois segments qui disent comment lire les couleurs, réduits à cela : APP0 JFIF réécrit à ses 16 octets, sans miniature (une miniature peut montrer l'image d'avant un recadrage), APP14 Adobe coupé à son en-tête, et APP2 profil de couleur ICC, dont l'en-tête de chaque morceau est vérifié. La taille de l'en-tête de l'image et celle de l'intervalle de reprise doivent être exactes. Tout le reste est retiré, même si l'appli l'a déjà fait :
 
 - les segments EXIF (dont la **position GPS**), XMP, IPTC et les commentaires ;
 - tout ce qui suit le marqueur de fin : les « photos animées » de certains téléphones y collent une **vidéo avec le son**.
@@ -1242,7 +1243,7 @@ Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
 - `apps/server/data/murphy.sqlite` avec la valeur par défaut et les commandes `pnpm` ;
 - `/data/murphy.sqlite` dans le conteneur Docker.
 
-Les photos sont à côté, dans le dossier `photos/` du même dossier (`apps/server/data/photos/`, ou `/data/photos/` dans le conteneur : le volume `/data` le contient déjà). Le dossier a les droits `700` et chaque photo les droits `600`. **Sauvegarde ce dossier avec la base** : sans lui, les messages gardent leurs photos, mais elles ne s'affichent plus.
+Les photos sont à côté, dans un dossier nommé d'après la base : `murphy.photos/` pour `murphy.sqlite` (`apps/server/data/murphy.photos/`, ou `/data/murphy.photos/` dans le conteneur : le volume `/data` le contient déjà). Deux bases d'un même dossier (`murphy.sqlite` et `essai.sqlite`, par exemple) ont donc chacune leurs photos, et le ménage du démarrage de l'une ne touche jamais celles de l'autre. Le dossier a les droits `700` et chaque photo les droits `600`. **Sauvegarde ce dossier avec la base** : sans lui, les messages gardent leurs photos, mais elles ne s'affichent plus.
 
 Effacer une photo (discussion supprimée, photo jamais rattachée) supprime son fichier, mais **ne l'efface pas physiquement du disque** : comme pour tout fichier supprimé, ses octets peuvent rester sur le disque jusqu'à ce qu'ils soient réécrits. Un disque chiffré protège ces restes.
 
@@ -1280,39 +1281,41 @@ docker cp murphy:/tmp/murphy-sauvegarde.sqlite ./sauvegarde.sqlite
 Copie ensuite le dossier des photos. Chaque photo est écrite en entier ou pas du tout (fichier temporaire puis renommage) : une copie pendant que le serveur tourne ne prend jamais une photo à moitié écrite.
 
 ```bash
-(umask 077 && cp -a apps/server/data/photos photos-sauvegarde)
-docker cp murphy:/data/photos ./photos-sauvegarde
+(umask 077 && cp -a apps/server/data/murphy.photos photos-sauvegarde)
+docker cp murphy:/data/murphy.photos ./photos-sauvegarde
 ```
 
 La première ligne vaut sans Docker, depuis la racine du dépôt ; la seconde avec Docker.
 
 ### Sauvegarder serveur arrêté
 
-Sans Docker : arrête le serveur (voir [Arrêt du serveur](#arrêt-du-serveur)), puis copie **tous** les fichiers `murphy.sqlite*` du dossier, et le dossier `photos/`.
+Sans Docker : arrête le serveur (voir [Arrêt du serveur](#arrêt-du-serveur)), puis copie **tous** les fichiers `murphy.sqlite*` du dossier, et le dossier `murphy.photos/`.
 
-Avec Docker : après un `docker stop`, le serveur a fermé la base proprement et le fichier `murphy.sqlite` suffit :
+Avec Docker : après un `docker stop`, le serveur a fermé la base proprement et le fichier `murphy.sqlite` suffit pour la base ; copie aussi le dossier des photos :
 
 ```bash
 docker stop murphy
 docker cp murphy:/data/murphy.sqlite ./sauvegarde.sqlite
+docker cp murphy:/data/murphy.photos ./photos-sauvegarde
 docker start murphy
 ```
 
 ### Restaurer
 
-Sans Docker : arrête le serveur, mets les fichiers `murphy.sqlite-wal` et `murphy.sqlite-shm` de côté s'ils existent, remplace `murphy.sqlite` par la sauvegarde, puis relance le serveur.
+Sans Docker : arrête le serveur, mets les fichiers `murphy.sqlite-wal` et `murphy.sqlite-shm` de côté s'ils existent, remplace `murphy.sqlite` par la sauvegarde et le dossier `murphy.photos/` par celui de la sauvegarde, puis relance le serveur. Au démarrage, le serveur remet le dossier des photos en `700`.
 
 Avec Docker :
 
 ```bash
 docker stop murphy
 docker cp ./sauvegarde.sqlite murphy:/data/murphy.sqlite
+docker cp ./photos-sauvegarde/. murphy:/data/murphy.photos
 docker run --rm --user 0 --volumes-from murphy ghcr.io/<propriétaire>/murphy-server:latest \
-  sh -c 'chown 1000:1000 /data/murphy.sqlite && chmod 600 /data/murphy.sqlite'
+  sh -c 'chown 1000:1000 /data/murphy.sqlite && chmod 600 /data/murphy.sqlite && chown -R 1000:1000 /data/murphy.photos && chmod 700 /data/murphy.photos && find /data/murphy.photos -type f -exec chmod 600 {} +'
 docker start murphy
 ```
 
-`docker cp` garde le propriétaire et les droits du fichier copié depuis la machine. La troisième commande rend le fichier à l'uid 1000 avec les droits `600` ; sans elle, si ton utilisateur n'a pas l'uid 1000, le serveur refuse de démarrer avec « Permission refusée sur la base… ». Avec compose, utilise `docker compose stop`, `cp` et `start` comme dans le tableau plus haut, et donne à `--volumes-from` le nom complet du conteneur (`<dossier>-murphy-1`).
+`docker cp` garde le propriétaire et les droits du fichier copié depuis la machine. La quatrième commande rend la base et le dossier des photos à l'uid 1000, avec les droits `600` pour la base et chaque photo, `700` pour le dossier ; sans elle, si ton utilisateur n'a pas l'uid 1000, le serveur refuse de démarrer avec « Permission refusée sur la base… ». Avec compose, utilise `docker compose stop`, `cp` et `start` comme dans le tableau plus haut, et donne à `--volumes-from` le nom complet du conteneur (`<dossier>-murphy-1`).
 
 ## Journaux
 

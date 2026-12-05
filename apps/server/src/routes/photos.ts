@@ -1,6 +1,7 @@
 import { MAX_PHOTO_BYTES, MAX_PHOTO_SIDE, type Photo } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 import { AppError, invalidRequest, notFound } from '../errors.js';
+import { PhotoFileError } from '../photos/files.js';
 import { cleanJpeg } from '../photos/jpeg.js';
 import type { Photos } from '../photos/service.js';
 import { parseId } from './params.js';
@@ -11,6 +12,7 @@ interface PhotoRoutesOptions {
 
 const INVALID_PHOTO = 'La photo doit être un fichier JPEG valide.';
 const NOT_JPEG = 'La photo doit être envoyée en image/jpeg.';
+const DISK_FULL = "Le disque du serveur est plein : la photo n'a pas pu être enregistrée.";
 const PHOTO_TOO_LARGE = `La photo dépasse ${String(MAX_PHOTO_SIDE)} px de côté.`;
 
 /** Photos a minute and per address, far below the limit of the other routes: each one is stored. */
@@ -44,7 +46,14 @@ export const photoRoutes: FastifyPluginCallback<PhotoRoutesOptions> = (app, { ph
       throw invalidRequest(checked.reason === 'too_large' ? PHOTO_TOO_LARGE : INVALID_PHOTO);
     }
     const { width, height } = checked;
-    const { id } = await photos.save(checked.data, { width, height });
+    let id: string;
+    try {
+      ({ id } = await photos.save(checked.data, { width, height }));
+    } catch (error) {
+      if (!(error instanceof PhotoFileError) || error.code !== 'ENOSPC') throw error;
+      request.log.error({ code: error.code }, 'photo not stored');
+      throw new AppError(507, 'internal', DISK_FULL);
+    }
     void reply.code(201);
     return { id, width, height };
   });

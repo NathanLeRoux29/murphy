@@ -38,8 +38,54 @@ export const XMP = segment(
   0xe1,
   ascii('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>lieu</x:xmpmeta>'),
 );
-/** APP2 ICC profile, kept: the colour profile, nothing personal. */
-export const ICC = segment(0xe2, ascii('ICC_PROFILE\0profil'));
+/** APP2 ICC profile, kept: the colour profile, nothing personal. Chunk 1 of 1. */
+export const ICC = segment(0xe2, [...ascii('ICC_PROFILE\0'), 1, 1, ...ascii('profil')]);
+/** A JFIF segment with a thumbnail of 1 x 1 pixel: the picture before a crop, say. */
+export const JFIF_WITH_THUMBNAIL = segment(0xe0, [
+  ...ascii('JFIF\0'),
+  1,
+  1,
+  0,
+  0,
+  1,
+  0,
+  1,
+  1,
+  1,
+  0xaa,
+  0xbb,
+  0xcc,
+]);
+/** A JFIF segment that hides a GPS position after its header. */
+export const JFIF_WITH_GPS = segment(0xe0, [
+  ...ascii('JFIF\0'),
+  1,
+  1,
+  0,
+  0,
+  1,
+  0,
+  1,
+  0,
+  0,
+  ...ascii(FAKE_GPS),
+]);
+/** An Adobe segment that hides text after its header. */
+export const ADOBE_WITH_TEXT = segment(0xee, [
+  ...ascii('Adobe'),
+  0,
+  100,
+  0,
+  0,
+  0,
+  0,
+  1,
+  ...ascii(FAKE_GPS),
+]);
+/** APP14 that is not Adobe's, removed. */
+export const OTHER_APP14 = segment(0xee, ascii('Autre\0texte'));
+/** A restart interval (DRI): two bytes, kept. */
+export const RESTART_INTERVAL = segment(0xdd, [0, 4]);
 /** APP2 that is no ICC profile (FlashPix), removed. */
 export const OTHER_APP2 = segment(0xe2, ascii('FPXR\0autre'));
 /** What a motion photo glues after the end of the image: a video, with its sound. */

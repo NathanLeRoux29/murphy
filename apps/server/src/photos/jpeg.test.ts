@@ -6,10 +6,15 @@ import {
   EXIF_WITH_GPS,
   FAKE_GPS,
   frame,
+  ADOBE_WITH_TEXT,
   ICC,
   IPTC,
   JFIF,
+  JFIF_WITH_GPS,
+  JFIF_WITH_THUMBNAIL,
   MOTION_PHOTO_VIDEO,
+  OTHER_APP14,
+  RESTART_INTERVAL,
   OTHER_APP0,
   OTHER_APP2,
   plainJpeg,
@@ -44,6 +49,66 @@ describe('cleanJpeg', () => {
     expect(data.includes('Exif')).toBe(false);
     // Kept: JFIF, the colour profile, and Adobe's colour coding.
     expect(data).toEqual(buildJpeg({ before: [JFIF, ICC, ADOBE] }));
+  });
+
+  it('rewrites JFIF to its bare header: nothing hidden after it, no thumbnail', () => {
+    for (const app0 of [JFIF_WITH_GPS, JFIF_WITH_THUMBNAIL]) {
+      const data = cleaned(buildJpeg({ before: [app0] }));
+      expect(data.includes(FAKE_GPS)).toBe(false);
+      expect(data).toEqual(buildJpeg({ before: [JFIF] }));
+    }
+  });
+
+  it('cuts Adobe to its header of 12 bytes', () => {
+    const data = cleaned(buildJpeg({ before: [ADOBE_WITH_TEXT] }));
+    expect(data.includes(FAKE_GPS)).toBe(false);
+    expect(data).toEqual(buildJpeg({ before: [ADOBE] }));
+  });
+
+  it.each([
+    ['too short to hold JFIF', segment(0xe0, [...Buffer.from('JFIF\0'), 1, 1])],
+    ['too short to hold Adobe', segment(0xee, [...Buffer.from('Adobe'), 0, 100])],
+    ['an APP14 that is not Adobe', OTHER_APP14],
+    ['an ICC chunk without its numbers', segment(0xe2, [...Buffer.from('ICC_PROFILE\0'), 1])],
+    ['an ICC chunk numbered 0', segment(0xe2, [...Buffer.from('ICC_PROFILE\0'), 0, 1, 7])],
+    ['an ICC chunk past the count', segment(0xe2, [...Buffer.from('ICC_PROFILE\0'), 3, 2, 7])],
+  ])('drops %s', (_name, app) => {
+    expect(cleaned(buildJpeg({ before: [app] }))).toEqual(buildJpeg());
+  });
+
+  it('keeps the chunks of an ICC profile in several parts', () => {
+    const chunks = [1, 2].map((number) =>
+      segment(0xe2, [...Buffer.from('ICC_PROFILE\0'), number, 2, 9, 9]),
+    );
+    expect(cleaned(buildJpeg({ before: chunks }))).toEqual(buildJpeg({ before: chunks }));
+  });
+
+  it('keeps the restart interval', () => {
+    const input = buildJpeg({ before: [RESTART_INTERVAL] });
+    expect(cleaned(input)).toEqual(input);
+  });
+
+  it('drops the JPG and arithmetic table segments (C8, CC) without refusing the file', () => {
+    const input = buildJpeg({ before: [segment(0xc8, [1]), segment(0xcc, [0, 0x11])] });
+    expect(cleaned(input)).toEqual(buildJpeg());
+  });
+
+  it('drops a segment of no payload (length 2)', () => {
+    expect(cleaned(buildJpeg({ before: [segment(0xfe, [])] }))).toEqual(buildJpeg());
+  });
+
+  it('drops the metadata between two scans and after the last one', () => {
+    const body = [...frame(), COMMENT, ...secondScan(), EXIF_WITH_GPS];
+    expect(cleaned(buildJpeg({ body }))).toEqual(
+      buildJpeg({ body: [...frame(), ...secondScan()] }),
+    );
+  });
+
+  it('accepts fill bytes between the scan data and the next marker', () => {
+    const body = [...frame(), Buffer.from([0xff, 0xff]), ...secondScan()];
+    expect(cleaned(buildJpeg({ body }))).toEqual(
+      buildJpeg({ body: [...frame(), ...secondScan()] }),
+    );
   });
 
   it('keeps every scan of a progressive JPEG, with the tables between them', () => {
@@ -123,6 +188,21 @@ describe('cleanJpeg', () => {
     ['a JPEG cut in a segment length', valid.subarray(0, 23)],
     ['a JPEG cut after its start', valid.subarray(0, 2)],
     ['a JPEG cut on fill bytes', Buffer.from([0xff, 0xd8, 0xff, 0xff])],
+    ['a start then an end of image, nothing between', Buffer.from([0xff, 0xd8, 0xff, 0xd9])],
+    [
+      'a frame longer than its components',
+      buildJpeg({ body: [tables, segment(0xc0, [8, 0, 8, 0, 16, 1, 1, 0x11, 0, 0]), ...scan] }),
+    ],
+    [
+      'a frame shorter than its components',
+      buildJpeg({ body: [tables, segment(0xc0, [8, 0, 8, 0, 16, 2, 1, 0x11, 0]), ...scan] }),
+    ],
+    [
+      'a frame without components',
+      buildJpeg({ body: [tables, segment(0xc0, [8, 0, 8, 0, 16, 0]), ...scan] }),
+    ],
+    ['a restart interval of three bytes', buildJpeg({ before: [segment(0xdd, [0, 4, 0])] })],
+    ['a restart interval of one byte', buildJpeg({ before: [segment(0xdd, [4])] })],
     ['bytes where a marker should be', buildJpeg({ before: [Buffer.from([0x00])] })],
     [
       'a segment shorter than its length',

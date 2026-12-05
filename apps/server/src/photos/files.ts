@@ -1,3 +1,4 @@
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -10,7 +11,7 @@ export interface PhotoFiles {
    * failures of this method, `read` and `remove` are `PhotoFileError`s.
    */
   write(id: string, data: Buffer): Promise<void>;
-  /** The file; `undefined` when there is none. */
+  /** The file; `undefined` when there is none, or when a link stands in its place. */
   read(id: string): Promise<Buffer | undefined>;
   /** Erases the file; one already gone is no failure. */
   remove(id: string): Promise<void>;
@@ -23,10 +24,17 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const PHOTO_FILE = new RegExp(`^(${UUID})\\.jpg$`);
 const TEMPORARY_FILE = new RegExp(`^${UUID}\\.jpg\\.tmp$`);
 
-/** The folder of the photos: `photos/`, next to the database file. */
+/**
+ * The folder of the photos: next to the database file, named after it (`murphy.photos/` for
+ * `murphy.sqlite`), so that two databases in one folder never share, nor clean up, their photos.
+ */
 export function photosDirFor(dbPath: string): string {
-  return path.join(path.dirname(dbPath), 'photos');
+  const { dir, name } = path.parse(dbPath);
+  return path.join(dir, `${name}.photos`);
 }
+
+/** Read only, and never through a link put in the place of a photo. */
+const READ_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
 
 /** The code of a system error (`ENOENT`...), if it has one. */
 export function errorCode(error: unknown): string | undefined {
@@ -71,16 +79,31 @@ export function createPhotoFiles(dir: string): PhotoFiles {
         }
         await fs.chmod(temporary, 0o600);
         await fs.rename(temporary, fileOf(id));
+        // The rename itself on the disk too.
+        const folder = await fs.open(dir, 'r');
+        try {
+          await folder.sync();
+        } finally {
+          await folder.close();
+        }
       } catch (error) {
-        await fs.rm(temporary, { force: true });
+        // A cleanup that fails too must not replace the error: its message holds the path.
+        await fs.rm(temporary, { force: true }).catch(() => undefined);
         throw new PhotoFileError(error);
       }
     },
     async read(id) {
       try {
-        return await fs.readFile(fileOf(id));
+        const handle = await fs.open(fileOf(id), READ_FLAGS);
+        try {
+          return await handle.readFile();
+        } finally {
+          await handle.close();
+        }
       } catch (error) {
-        if (errorCode(error) === 'ENOENT') return undefined;
+        // No file, or a link in its place (`ELOOP`): no photo.
+        const code = errorCode(error);
+        if (code === 'ENOENT' || code === 'ELOOP') return undefined;
         throw new PhotoFileError(error);
       }
     },

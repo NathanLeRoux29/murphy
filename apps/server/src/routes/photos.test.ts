@@ -4,7 +4,12 @@ import path from 'node:path';
 import { apiErrorSchema, MAX_PHOTO_BYTES, MAX_PHOTO_SIDE, photoSchema } from '@murphy/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDb } from '../db/client.js';
-import { buildTestApp, migrationsFolder, type TestApp } from '../../test/helpers.js';
+import Fastify from 'fastify';
+import { registerCore } from '../core.js';
+import { PhotoFileError } from '../photos/files.js';
+import type { Photos } from '../photos/service.js';
+import { photoRoutes } from './photos.js';
+import { buildTestApp, migrationsFolder, TEST_TOKEN, type TestApp } from '../../test/helpers.js';
 import {
   buildJpeg,
   COMMENT,
@@ -162,13 +167,16 @@ describe('POST /photos', () => {
 
   it('requires the access code, before reading the body', async () => {
     const test = await buildTestApp();
-    const response = await test.app.inject({
-      method: 'POST',
-      url: '/photos',
-      headers: { 'content-type': 'image/jpeg' },
-      payload: valid,
-    });
-    expect(response.statusCode).toBe(401);
+    // Read, these bodies would give 413 and 400: the 401 comes first.
+    for (const payload of [jpegOfSize(MAX_PHOTO_BYTES + 1), Buffer.from('pas une photo')]) {
+      const response = await test.app.inject({
+        method: 'POST',
+        url: '/photos',
+        headers: { 'content-type': 'image/jpeg' },
+        payload,
+      });
+      expect(response.statusCode).toBe(401);
+    }
     expect(filesIn(test.photosDir)).toEqual([]);
   });
 
@@ -179,6 +187,54 @@ describe('POST /photos', () => {
     expect(limited.statusCode).toBe(429);
     expectError(limited.json(), 'rate_limited', 'Trop de requêtes. Réessaie dans un instant.');
     expect(test.db.photos.ids()).toHaveLength(30);
+  });
+
+  it('counts the photos apart: they spend nothing of the other routes, nor these of them', async () => {
+    const test = await buildTestApp({ options: { rateLimitMax: 3 } });
+    for (let i = 0; i < 5; i += 1) expect((await upload(test, valid)).statusCode).toBe(201);
+    const others: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const response = await test.app.inject({
+        method: 'GET',
+        url: '/health',
+        headers: test.authHeaders,
+      });
+      others.push(response.statusCode);
+    }
+    expect(others).toEqual([200, 200, 200, 429]);
+    expect((await upload(test, valid)).statusCode).toBe(201);
+  });
+
+  it('says in French that the disk is full (507)', async () => {
+    const lines: string[] = [];
+    const app = Fastify({
+      logger: { level: 'error', stream: { write: (line: string) => lines.push(line) } },
+    });
+    onTestFinished(() => app.close());
+    await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+    const full: Photos = {
+      save: () => Promise.reject(new PhotoFileError({ code: 'ENOSPC' })),
+      read: () => Promise.resolve(undefined),
+      eraseFiles: () => Promise.resolve(),
+      start: () => Promise.resolve(),
+      close: () => undefined,
+    };
+    await app.register(photoRoutes, { photos: full });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/photos',
+      headers: { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'image/jpeg' },
+      payload: valid,
+    });
+    expect(response.statusCode).toBe(507);
+    expectError(
+      response.json(),
+      'internal',
+      "Le disque du serveur est plein : la photo n'a pas pu être enregistrée.",
+    );
+    expect(lines.map((line) => JSON.parse(line) as Record<string, unknown>)).toContainEqual(
+      expect.objectContaining({ msg: 'photo not stored', code: 'ENOSPC' }),
+    );
   });
 
   it('drops what follows the end of the image: the video of a motion photo', async () => {
@@ -280,6 +336,23 @@ describe('GET /photos/:id', () => {
     expect(response.statusCode).toBe(500);
     expect(lines.join('\n')).toContain('EISDIR');
     expect(lines.join('\n')).not.toContain(test.photosDir);
+  });
+
+  it('answers 404 when a link stands in the place of the file', async () => {
+    const test = await buildTestApp();
+    const photo = await uploaded(test);
+    const file = path.join(test.photosDir, `${photo.id}.jpg`);
+    const elsewhere = path.join(path.dirname(test.photosDir), 'elsewhere.jpg');
+    fs.writeFileSync(elsewhere, plainJpeg());
+    fs.rmSync(file);
+    fs.symlinkSync(elsewhere, file);
+    const response = await test.app.inject({
+      method: 'GET',
+      url: `/photos/${photo.id}`,
+      headers: test.authHeaders,
+    });
+    expect(response.statusCode).toBe(404);
+    expectError(response.json(), 'not_found', 'Photo introuvable.');
   });
 
   it('answers 404 for an unknown photo, and for one whose file is gone', async () => {

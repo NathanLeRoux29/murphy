@@ -12,8 +12,12 @@ function mode(file: string): number {
 }
 
 describe('photosDirFor', () => {
-  it('puts the photos in a folder next to the database', () => {
-    expect(photosDirFor(path.join('data', 'murphy.sqlite'))).toBe(path.join('data', 'photos'));
+  it('puts the photos in a folder next to the database, named after it', () => {
+    expect(photosDirFor(path.join('data', 'murphy.sqlite'))).toBe(
+      path.join('data', 'murphy.photos'),
+    );
+    expect(photosDirFor(path.join('data', 'essai.sqlite'))).toBe(path.join('data', 'essai.photos'));
+    expect(photosDirFor(path.join('data', 'base'))).toBe(path.join('data', 'base.photos'));
   });
 });
 
@@ -52,6 +56,31 @@ describe('PhotoFiles', () => {
     expect(await files.read(ID)).toBeUndefined();
   });
 
+  it('never follows a link in the place of a photo', async () => {
+    await files.prepare();
+    const elsewhere = path.join(root, 'elsewhere.jpg');
+    fs.writeFileSync(elsewhere, 'not a photo of the server');
+    fs.symlinkSync(elsewhere, path.join(dir, `${ID}.jpg`));
+    expect(await files.read(ID)).toBeUndefined();
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'keeps the PhotoFileError when the temporary file cannot be cleaned up either',
+    async () => {
+      await files.prepare();
+      fs.chmodSync(dir, 0o000);
+      try {
+        const failure = await files
+          .write(ID, Buffer.from('photo'))
+          .catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(PhotoFileError);
+        expect((failure as PhotoFileError).code).toBe('EACCES');
+      } finally {
+        fs.chmodSync(dir, 0o700);
+      }
+    },
+  );
+
   it('removes a photo, and a file already gone is no failure', async () => {
     await files.prepare();
     await files.write(ID, Buffer.from('photo'));
@@ -60,7 +89,7 @@ describe('PhotoFiles', () => {
     await expect(files.remove(ID)).resolves.toBeUndefined();
   });
 
-  it('lets other failures through with their code, never with the path', async () => {
+  it('wraps a failed write in a PhotoFileError with its code, never with the path', async () => {
     const failure = await files.write(ID, Buffer.from('photo')).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(PhotoFileError);
     expect((failure as PhotoFileError).code).toBe('ENOENT');
@@ -73,7 +102,7 @@ describe('PhotoFiles', () => {
     expect(failure.message).toBe('Photo file operation failed (unknown).');
   });
 
-  it('lets other failures through', async () => {
+  it('lets the failures of the read, the erasing and the rename through', async () => {
     // No folder: the write and the read cannot happen.
     await expect(files.write(ID, Buffer.from('photo'))).rejects.toThrow();
     fs.mkdirSync(path.join(dir, `${ID}.jpg`), { recursive: true });
