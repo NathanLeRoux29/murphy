@@ -6,7 +6,7 @@ import { conversationSchema, messageSchema } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDb, MigrationsError } from './client';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
@@ -352,6 +352,118 @@ describe('createDb', { timeout: 20_000 }, () => {
     createDb(file, { migrationsFolder }).close();
     expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  /** The mode of the base and of its write-ahead log files, as SQLite left them on disk. */
+  function modes(file: string) {
+    return ['', '-wal', '-shm'].map((suffix) => fs.statSync(file + suffix).mode & 0o777);
+  }
+
+  /**
+   * Leaves at `file` a base with its -wal and -shm files, as a hard stop does, in the 0644 an
+   * older version gave them. Returns the id of the conversation written only to the -wal file.
+   */
+  function leaveHardStopFiles(file: string): string {
+    const running = path.join(dir, 'running.sqlite');
+    const db = createDb(running, { migrationsFolder });
+    const { id } = db.conversations.create();
+    for (const suffix of ['', '-wal', '-shm']) {
+      fs.copyFileSync(running + suffix, file + suffix);
+      fs.chmodSync(file + suffix, 0o644);
+    }
+    db.close();
+    return id;
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'restricts the write-ahead log files to the owner while the server writes',
+    () => {
+      // Under this umask, a file SQLite created with the default mode would be readable by others.
+      const previous = process.umask(0o022);
+      try {
+        const file = path.join(dir, 'murphy.sqlite');
+        const db = createDb(file, { migrationsFolder });
+        db.conversations.create();
+        expect(modes(file)).toEqual([0o600, 0o600, 0o600]);
+        db.close();
+      } finally {
+        process.umask(previous);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'restricts the write-ahead log files a hard stop left readable by others',
+    () => {
+      const file = path.join(dir, 'murphy.sqlite');
+      const id = leaveHardStopFiles(file);
+
+      const restarted = createDb(file, { migrationsFolder });
+      expect(modes(file)).toEqual([0o600, 0o600, 0o600]);
+      // The log left behind was read back: these files hold the data.
+      expect(restarted.conversations.list().map((conversation) => conversation.id)).toEqual([id]);
+      restarted.close();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'restricts the write-ahead log files next to the real base when DB_PATH is a symbolic link',
+    () => {
+      // SQLite puts the -wal and -shm files next to the file the link points to.
+      fs.mkdirSync(path.join(dir, 'real'));
+      const real = path.join(dir, 'real', 'murphy.sqlite');
+      const id = leaveHardStopFiles(real);
+      const link = path.join(dir, 'murphy.sqlite');
+      fs.symlinkSync(real, link);
+
+      const restarted = createDb(link, { migrationsFolder });
+      expect(modes(real)).toEqual([0o600, 0o600, 0o600]);
+      expect(restarted.conversations.list().map((conversation) => conversation.id)).toEqual([id]);
+      restarted.close();
+    },
+  );
+
+  describe('when a write-ahead log file changes while the base opens', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    /** Makes `chmod` of the -wal file fail with `code`, as if that happened to it meanwhile. */
+    function failChmodOfWal(code: string) {
+      const chmod = fs.chmodSync.bind(fs);
+      vi.spyOn(fs, 'chmodSync').mockImplementation((file, mode) => {
+        if (String(file).endsWith('-wal')) {
+          throw Object.assign(new Error(`${code}: chmod`), { code, syscall: 'chmod' });
+        }
+        chmod(file, mode);
+      });
+    }
+
+    it.skipIf(process.platform === 'win32')(
+      'opens the base when another connection removed the file just before its chmod',
+      () => {
+        const file = path.join(dir, 'murphy.sqlite');
+        const id = leaveHardStopFiles(file);
+        failChmodOfWal('ENOENT');
+
+        const restarted = createDb(file, { migrationsFolder });
+        expect(restarted.conversations.list().map((conversation) => conversation.id)).toEqual([id]);
+        restarted.close();
+      },
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'fails with the error when the chmod is refused, so that startup names the cause',
+      () => {
+        const file = path.join(dir, 'murphy.sqlite');
+        leaveHardStopFiles(file);
+        failChmodOfWal('EPERM');
+
+        expect(() => createDb(file, { migrationsFolder })).toThrow(
+          expect.objectContaining({ code: 'EPERM', syscall: 'chmod' }),
+        );
+      },
+    );
   });
 });
 
