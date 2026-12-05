@@ -29,8 +29,12 @@ import {
   E2E_MEMORY_REPLY,
   E2E_REMEMBER_TRIGGER,
   E2E_REPLY,
+  E2E_SEARCH_DELAY_MS,
+  E2E_SEARCH_FAILED_REPLY,
+  E2E_SEARCH_OUTAGE_TRIGGER,
   E2E_SEARCH_REPLY,
   E2E_SEARCH_TRIGGER,
+  E2E_STEPS_TRIGGER,
   E2E_SECRET_TRIGGER,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
@@ -57,6 +61,7 @@ async function start(host?: string) {
   server = await startE2eServer({
     port: 0,
     loggerStream: silent,
+    searchDelayMs: 0,
     ...(host === undefined ? {} : { host }),
   });
   return { server, url: `http://127.0.0.1:${String(server.port)}` };
@@ -104,10 +109,21 @@ function capturing(fakes: FakeLlm[]) {
   };
 }
 
-/** Starts the e2e server and keeps its fake model, to queue answers and read its requests. */
-async function startWithFake(): Promise<{ fake: FakeLlm; url: string }> {
+/**
+ * Starts the e2e server and keeps its fake model, to queue answers and read its requests. Its web
+ * searches answer at once, unless `searchDelay` keeps the delay the flows get.
+ */
+async function startWithFake({ searchDelay = false }: { searchDelay?: boolean } = {}): Promise<{
+  fake: FakeLlm;
+  url: string;
+}> {
   const fakes: FakeLlm[] = [];
-  server = await startE2eServer({ port: 0, loggerStream: silent, startFake: capturing(fakes) });
+  server = await startE2eServer({
+    port: 0,
+    loggerStream: silent,
+    startFake: capturing(fakes),
+    ...(searchDelay ? {} : { searchDelayMs: 0 }),
+  });
   const [fake] = fakes;
   if (fake === undefined) throw new Error('the fake model should have started');
   return { fake, url: `http://127.0.0.1:${String(server.port)}` };
@@ -135,6 +151,15 @@ function toolResult(fake: FakeLlm): unknown {
     messages: { role: string; content: unknown }[];
   };
   return followUp.messages.find((message) => message.role === 'tool')?.content;
+}
+
+/** The tool events of a stream, in order, without their ids. */
+function toolEvents(events: StreamEvent[]) {
+  return events.flatMap((event) =>
+    event.type === 'tool-start' || event.type === 'tool-result'
+      ? [{ type: event.type, tool: event.tool, state: 'state' in event ? event.state : undefined }]
+      : [],
+  );
 }
 
 /** The actions a stream proposed, in order. */
@@ -289,6 +314,60 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(saved?.sources).toEqual([
       { number: 1, url: first?.url, title: first?.title, site: 'recettes.exemple.test' },
     ]);
+  });
+
+  it('a message asking to take its time: the fake model reads the clock, then searches the web, then cites the first result', async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `${E2E_STEPS_TRIGGER.toUpperCase()} pour chercher une recette de crêpes`,
+    );
+
+    // Two steps, one after the other: the clock, too quick for the status line, then the search.
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: 'datetime', state: undefined },
+      { type: 'tool-result', tool: 'datetime', state: 'done' },
+      { type: 'tool-start', tool: 'web_search', state: undefined },
+      { type: 'tool-result', tool: 'web_search', state: 'done' },
+    ]);
+    const searching = events.flatMap((event) =>
+      event.type === 'tool-start' && event.tool === 'web_search' ? [event.label] : [],
+    );
+    expect(searching).toHaveLength(1);
+    expect(searching[0]).toContain('« recette de crêpes »');
+    expect(text).toBe(E2E_SEARCH_REPLY);
+    expect(events.some((event) => event.type === 'sources')).toBe(true);
+  });
+
+  it(`a web search takes ${String(E2E_SEARCH_DELAY_MS)} ms by default: the status line stays long enough for the flows to see it`, async () => {
+    const { url } = await startWithFake({ searchDelay: true });
+    const started = performance.now();
+
+    const { text } = await sendInNewConversation(
+      url,
+      `${E2E_SEARCH_TRIGGER} une recette de crêpes`,
+    );
+
+    expect(performance.now() - started).toBeGreaterThanOrEqual(E2E_SEARCH_DELAY_MS);
+    expect(text).toBe(E2E_SEARCH_REPLY);
+  });
+
+  it('a web search while SearXNG is down: the step fails, and the fake model says so, citing nothing', async () => {
+    const { fake, url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_SEARCH_OUTAGE_TRIGGER.toUpperCase()} : une recette de crêpes`,
+    );
+
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: 'web_search', state: undefined },
+      { type: 'tool-result', tool: 'web_search', state: 'failed' },
+    ]);
+    expect(text).toBe(E2E_SEARCH_FAILED_REPLY);
+    expect(events.some((event) => event.type === 'sources')).toBe(false);
+    expect(JSON.parse(String(toolResult(fake)))).toMatchObject({ ok: false });
   });
 
   it('a message asking to search the conversations: the fake model finds an earlier one, and cites it', async () => {

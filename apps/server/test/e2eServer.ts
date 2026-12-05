@@ -1,11 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { LogStream } from '../src/app.js';
 import { startServer, type RunningServer } from '../src/start.js';
+import { DATETIME_TOOL_NAME } from '../src/tools/date.js';
 import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../src/tools/searchConversations.js';
+import { SearchError, type SearchService } from '../src/tools/searxng.js';
 import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import {
   FAKE_GITHUB_OUTAGE_WORD,
@@ -41,6 +44,31 @@ const SEARCH_REPLY_CHUNKS = ['Selon une recette fictive, ', 'la pâte repose une
  * the app shows « 1 source ».
  */
 export const E2E_SEARCH_REPLY = SEARCH_REPLY_CHUNKS.join('');
+
+/**
+ * How long each web search of the e2e server takes by default: the status line « Murphy feuillette
+ * le web… » stays long enough for the flows to see it on a slow emulator.
+ */
+export const E2E_SEARCH_DELAY_MS = 6000;
+/** A query holding this word makes the fake SearXNG of the e2e server break down. */
+const SEARCH_OUTAGE_WORD = 'panne';
+/**
+ * Words that make the fake model search the web while the fake SearXNG is down, wherever they
+ * stand in the message, whatever their case: the step fails.
+ */
+export const E2E_SEARCH_OUTAGE_TRIGGER = 'cherche sur internet en panne';
+const SEARCH_OUTAGE_ARGUMENTS = JSON.stringify({
+  query: `recette de crêpes en ${SEARCH_OUTAGE_WORD}`,
+});
+/** Murphy's reply when the web search broke down: it cites nothing. */
+export const E2E_SEARCH_FAILED_REPLY = "Je n'ai pas pu chercher sur internet, réessaie plus tard.";
+
+/**
+ * Words that make the fake model take two steps, wherever they stand in the message, whatever
+ * their case: it reads the clock (too quick for the status line), then searches the web like
+ * `E2E_SEARCH_TRIGGER`, and gets `E2E_SEARCH_REPLY`.
+ */
+export const E2E_STEPS_TRIGGER = 'prends ton temps';
 
 /**
  * Words that make the fake model search the earlier conversations for « crêpes », wherever they
@@ -272,12 +300,26 @@ function asksFor(body: unknown, trigger: string): boolean {
   );
 }
 
+/** A call of `web_search`, its arguments as the model writes them. */
+function webSearchCall(args: string): StreamScenario {
+  return { kind: 'toolCalls', calls: [{ name: WEB_SEARCH_TOOL_NAME, arguments: args }] };
+}
+
+/** The answer after a web search: a text citing the first source, or the breakdown. */
+function afterSearch(result: unknown): StreamScenario {
+  const { ok } = (typeof result === 'object' && result !== null ? result : {}) as { ok?: unknown };
+  return ok === true
+    ? { kind: 'stream', chunks: SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
+    : { kind: 'stream', chunks: [E2E_SEARCH_FAILED_REPLY] };
+}
+
 /**
- * The answer of the fake model to a reply's request: after the results of a web search, a text
- * citing the first source; after a search in the conversations, a text citing the first excerpt,
+ * The answer of the fake model to a reply's request: after the results of a web search,
+ * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a search in the conversations, a text citing the first excerpt,
  * or saying nothing was found; after a result of the memory tool, `afterMemory`; after a result
  * of the test write tool, `afterAction`; after a result of `report_issue`, `afterIssue`; to a
  * message asking for a search, a call to `web_search` or to `search_conversations`; to one asking
+ * to take its time, a call to `datetime`; to one asking
  * to remember, update or forget, a call to `memory`; to one asking for a note, a call to the test
  * write tool; to one reporting a bug or an idea, a call to `report_issue` (`issueRequest`);
  * otherwise `E2E_REPLY`.
@@ -289,8 +331,13 @@ function e2eReply(body: unknown): StreamScenario {
   if (action !== undefined) return afterAction(action);
   const issue = endingResultOf(body, REPORT_ISSUE_TOOL_NAME);
   if (issue !== undefined) return afterIssue(issue);
-  if (endingResultOf(body, WEB_SEARCH_TOOL_NAME) !== undefined) {
-    return { kind: 'stream', chunks: SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS };
+  const search = endingResultOf(body, WEB_SEARCH_TOOL_NAME);
+  if (search !== undefined) return afterSearch(search);
+  if (
+    endingResultOf(body, DATETIME_TOOL_NAME) !== undefined &&
+    lastUserText(body).toLowerCase().includes(E2E_STEPS_TRIGGER)
+  ) {
+    return webSearchCall(SEARCH_ARGUMENTS);
   }
   const conversations = endingResultOf(body, SEARCH_CONVERSATIONS_TOOL_NAME);
   if (conversations !== undefined) {
@@ -298,11 +345,10 @@ function e2eReply(body: unknown): StreamScenario {
       ? { kind: 'stream', chunks: CONVERSATION_SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
       : { kind: 'stream', chunks: [E2E_CONVERSATION_NOT_FOUND_REPLY] };
   }
-  if (asksFor(body, E2E_SEARCH_TRIGGER)) {
-    return {
-      kind: 'toolCalls',
-      calls: [{ name: WEB_SEARCH_TOOL_NAME, arguments: SEARCH_ARGUMENTS }],
-    };
+  if (asksFor(body, E2E_SEARCH_OUTAGE_TRIGGER)) return webSearchCall(SEARCH_OUTAGE_ARGUMENTS);
+  if (asksFor(body, E2E_SEARCH_TRIGGER)) return webSearchCall(SEARCH_ARGUMENTS);
+  if (asksFor(body, E2E_STEPS_TRIGGER)) {
+    return { kind: 'toolCalls', calls: [{ name: DATETIME_TOOL_NAME, arguments: '{}' }] };
   }
   if (asksFor(body, E2E_CONVERSATION_SEARCH_TRIGGER)) {
     return {
@@ -315,6 +361,22 @@ function e2eReply(body: unknown): StreamScenario {
     actionRequest(body) ??
     issueRequest(body) ?? { kind: 'stream', chunks: REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
   );
+}
+
+/**
+ * The fake SearXNG of the e2e server: its results after `delayMs`, or a breakdown for a query
+ * holding `SEARCH_OUTAGE_WORD`.
+ */
+function e2eSearch(delayMs: number): SearchService {
+  const results = fakeSearxng().service;
+  const down = fakeSearxng(new SearchError('unavailable')).service;
+  return {
+    search: async (query, signal) => {
+      // An aborted reply stops the wait at once, as it would a real search.
+      if (delayMs > 0) await sleep(delayMs, undefined, { signal });
+      return (query.includes(SEARCH_OUTAGE_WORD) ? down : results).search(query, signal);
+    },
+  };
 }
 
 /** « Sujet : » and the first words of the message: a title each flow can find in the menu. */
@@ -330,6 +392,8 @@ export interface E2eServerOptions {
   loggerStream?: LogStream;
   /** Test seam: starts the fake model. */
   startFake?: (options: FakeLlmOptions) => Promise<FakeLlm>;
+  /** How long each web search takes: `E2E_SEARCH_DELAY_MS` by default. */
+  searchDelayMs?: number;
 }
 
 export interface E2eServer extends RunningServer {
@@ -340,13 +404,15 @@ export interface E2eServer extends RunningServer {
 /**
  * The real server, wired to an in-process fake model that answers every message with
  * `E2E_REPLY` (a message holding `E2E_SEARCH_TRIGGER` searches the web first, then gets
- * `E2E_SEARCH_REPLY`; one holding `E2E_CONVERSATION_SEARCH_TRIGGER` searches the earlier
+ * `E2E_SEARCH_REPLY`, or `E2E_SEARCH_FAILED_REPLY` when the search broke down
+ * (`E2E_SEARCH_OUTAGE_TRIGGER`); one holding `E2E_STEPS_TRIGGER` reads the clock before the
+ * search; one holding `E2E_CONVERSATION_SEARCH_TRIGGER` searches the earlier
  * conversations for « crêpes », then gets `E2E_CONVERSATION_SEARCH_REPLY`, or
  * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found; one holding a memory trigger makes
  * it remember, update or forget a fact, see `memoryRequest`; one holding `E2E_ACTION_TRIGGER`
  * makes it propose a note through the test write tool, see `actionRequest`; one holding a
  * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`) and titles
- * each conversation, and to a fake SearXNG, a fake page reader and a fake GitHub
+ * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page reader and a fake GitHub
  * (`startFakeGithub`). Its environment is built here, never read from `process.env`: no real
  * model address or key can reach it, nor `SEARXNG_URL`, nor a GitHub token, and no page is
  * fetched from the web. The database lives in a temporary folder, removed on `stop`, or at once
@@ -357,6 +423,7 @@ export async function startE2eServer({
   host = '127.0.0.1',
   loggerStream,
   startFake = startFakeLlm,
+  searchDelayMs = E2E_SEARCH_DELAY_MS,
 }: E2eServerOptions = {}): Promise<E2eServer> {
   const fake = await startFake({
     whenEmpty: {
@@ -393,7 +460,7 @@ export async function startE2eServer({
       // GitHub. The test write tool covers the confirmation of an action; never offered in
       // production.
       {
-        web: { search: fakeSearxng().service, reader: fakePageReader().reader },
+        web: { search: e2eSearch(searchDelayMs), reader: fakePageReader().reader },
         githubApiUrl: github.url,
         extraTools: [createTestWriteTool()],
         ...(loggerStream === undefined ? {} : { loggerStream }),

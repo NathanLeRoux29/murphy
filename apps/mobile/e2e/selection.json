@@ -7,7 +7,8 @@
     "sources": "Sources citées sous une réponse : numéros, pastille et liste",
     "recherche": "Recherche dans les anciennes discussions et retour à la discussion",
     "memoire": "Mémoire : écran Mémoire et ligne « Murphy a retenu » sous une réponse",
-    "signaler": "Signaler : carte d’une issue proposée, « Modifier », création, échec et annulation"
+    "signaler": "Signaler : carte d’une issue proposée, « Modifier », création, échec et annulation",
+    "outils": "Bulles d'outils : ligne d'état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec"
   },
   "paths": {
     "apps/mobile/README.md": [],
@@ -39,203 +40,232 @@
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/app/(drawer)/c/": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/ActionCard.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/ActionCards.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/common.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/CountedField.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/IssueEditPanel.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/useSender.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/format/actionCard.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/BackButton.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/Chevron.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/CitedSources.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/Composer.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/MemoryLineButton.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/MemoryLinePanel.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/MemoryLines.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/MemoryPanel.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/MessageBubble.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/MessageList.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/ToolSteps.tsx": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/components/useFade.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/format/addresses.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/format/conversationSources.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/format/links.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/format/memoryLine.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/format/sites.ts": [
       "discussion",
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ],
     "apps/mobile/src/format/textLength.ts": [
       "reglages",
@@ -243,7 +273,8 @@
       "sources",
       "recherche",
       "memoire",
-      "signaler"
+      "signaler",
+      "outils"
     ]
   },
   "e2eServerFiles": [
@@ -262,11 +293,13 @@
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,
     "message.yaml": 50,
+    "outils-echec.yaml": 70,
+    "outils-etapes.yaml": 80,
     "recherche-discussions.yaml": 100,
     "reglages.yaml": 33,
     "signaler-bug.yaml": 90,
     "signaler-github-injoignable.yaml": 65,
     "signaler-idee-annulee.yaml": 60,
-    "sources.yaml": 65
+    "sources.yaml": 70
   }
 }
