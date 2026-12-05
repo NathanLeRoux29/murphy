@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murphy voit tes photos</title>
+<!-- Maquette validée le 2026-12-05 (étape 7, « Murphy voit tes photos ») : options A (bouton « + » et panneau) et A (grille dans la bulle), petits ajouts compris. En cas d'écart, le design et les issues font foi.
+     Aucune requête externe : police du système, icônes et photos factices dessinées en SVG. Contenus inventés.
+     Déjà décidé (montré, pas proposé) : photos depuis la galerie et l'appareil photo ; 3 photos au plus par message,
+     réduites sur le téléphone avant l'envoi ; photos gardées dans l'historique (copie réduite sur le PC du propriétaire,
+     effacée avec la discussion) ; un message peut être une photo seule ; Murphy répond en texte (Markdown).
+     Choix ouverts : ajout d'une photo (A bouton « + » et panneau du bas, recommandé / B deux icônes directes) ;
+     message envoyé (A vignettes en grille dans la bulle, recommandé / B photos seules au-dessus de la bulle).
+     Sans option : photos prêtes dans la barre, plein écran, cas d'erreur. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--good:#86EFAC;--good-bg:#052E16;--bad:#F87171;--bad-bg:#2a0f0f;--warn:#FCD34D;--warn-bg:#2a2206}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:72ch}
+.lead b{color:var(--ink);font-weight:600}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.toc a:hover{background:var(--bubble)}
+section.part{margin-top:56px;scroll-margin-top:16px}
+section.part>h2{font-size:clamp(24px,3vw,32px);margin:0 0 6px;color:var(--strong);letter-spacing:-.01em}
+section.part>.intro{margin:0;color:var(--muted);max-width:74ch;font-size:15px}
+section.part>.intro b{color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:28px;margin-top:24px}
+.opt h3{font-size:19px;margin:0 0 4px;color:var(--strong);font-weight:700}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:390px}
+.tabs{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap;max-width:390px}
+.tabs button{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 13px system-ui,sans-serif;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+.tlab{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 4px}
+
+/* Téléphone */
+.phone{position:relative;background:var(--bg);border:1px solid var(--line2);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;height:740px;max-width:390px;box-shadow:0 0 0 6px #0d0d0d}
+.app{flex:1;display:flex;flex-direction:column;min-height:0}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex:none}
+.burger{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);background:none;border:0;font:inherit;font-size:20px;margin:-10px;cursor:pointer;border-radius:8px}
+.top .t{font-weight:600;color:var(--strong);font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:10px 12px;max-width:85%;color:var(--ink);font-size:15px;overflow-wrap:anywhere}
+.who{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:var(--strong);margin-top:4px}
+.who svg{width:22px;height:22px;flex:none}
+.ans{font-size:15px;color:var(--ink)}
+.ans p{margin:0 0 8px}
+.ans p:last-child{margin-bottom:0}
+.ans ul,.ans ol{margin:0 0 8px;padding-left:20px}
+.ans strong{color:var(--strong)}
+.ans em{color:var(--muted)}
+.day{align-self:center;font-size:12px;color:var(--muted);font-weight:600;padding:2px 10px;border:1px solid var(--line2);border-radius:999px}
+
+/* Barre de saisie (Composer.tsx : bord borderStrong, rayon composer 12, envoi blanc 44&nbsp;px à droite) */
+.foot{flex:none;padding:8px 12px 14px;display:flex;flex-direction:column;gap:6px}
+.bar{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:8px;display:flex;flex-direction:column;gap:8px}
+.bar:focus-within{border-color:#3a3a3a}
+.tray{display:flex;align-items:flex-end;gap:12px;padding:6px 6px 0}
+.th{position:relative;width:64px;height:64px;flex:none}
+.thv{position:relative;display:block;width:100%;height:100%;padding:0;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--bubble);cursor:pointer}
+.thv svg,.cell svg,.vslide svg{display:block;width:100%;height:100%}
+.th .x{position:absolute;top:-14px;right:-14px;width:44px;height:44px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:pointer;z-index:2;border-radius:50%}
+.th .x span{width:22px;height:22px;border-radius:50%;background:#000000D9;border:1px solid #FFFFFF80;color:#fff;display:grid;place-items:center}
+.th .x svg{width:10px;height:10px}
+.cnt{margin-left:auto;align-self:center;font-size:13px;font-weight:600;color:var(--muted)}
+.line{display:flex;align-items:flex-end;gap:8px}
+.ib{width:44px;height:44px;flex:none;display:grid;place-items:center;border-radius:8px;border:0;background:none;color:var(--ink);cursor:pointer;padding:0}
+.ib svg{width:22px;height:22px}
+.ib:hover{background:var(--bubble)}
+.ib[disabled]{opacity:.4;cursor:not-allowed;background:none}
+.inp{flex:1;min-height:44px;border:0;background:none;color:var(--ink);font:16px system-ui,sans-serif;padding:12px 4px;outline:none}
+.inp::placeholder{color:var(--muted)}
+.send{width:44px;height:44px;flex:none;border-radius:8px;border:0;background:#fff;color:#000;font:800 22px/1 system-ui,sans-serif;cursor:pointer;display:grid;place-items:center;padding:0}
+.send[disabled]{opacity:.4;cursor:not-allowed}
+.hintline{font-size:13px;color:var(--muted);padding:0 4px}
+.notice{border:1px solid var(--line2);background:var(--surface);color:var(--ink);border-radius:8px;padding:10px 12px;font-size:14px;display:flex;flex-direction:column;gap:8px}
+.notice.bad{background:var(--bad-bg);border-color:var(--bad-bg);color:#FCA5A5}
+.notice .b2{align-self:flex-start}
+.ov{position:absolute;inset:0;background:#0000008C;display:grid;place-items:center}
+.ov .spin{border-color:#FFFFFF4D;border-top-color:#fff;width:20px;height:20px}
+
+/* Message envoyé : A grille dans la bulle, B photos seules */
+.me.ph{width:85%;padding:4px}
+.me .cap{padding:6px 8px 4px}
+.grid{display:grid;gap:3px;border-radius:8px;overflow:hidden}
+.grid.n1{aspect-ratio:4/3}
+.grid.n2{grid-template-columns:1fr 1fr;aspect-ratio:2/1}
+.grid.n3{grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;aspect-ratio:3/2}
+.grid.n3 .cell:first-child{grid-row:span 2}
+.cell{position:relative;display:block;width:100%;height:100%;padding:0;border:0;background:var(--bubble);cursor:pointer;overflow:hidden}
+.pics{align-self:flex-end;display:grid;gap:4px;width:85%}
+.pics.n2{grid-template-columns:1fr 1fr;width:70%}
+.pics.n3{grid-template-columns:repeat(3,1fr)}
+.pics .cell{border-radius:10px;aspect-ratio:1}
+.pics.n1 .cell{aspect-ratio:4/3}
+.pics+.me{margin-top:-8px}
+.unsent{align-self:flex-end;display:flex;align-items:center;gap:4px;font-size:13px;color:var(--muted);margin-top:-8px}
+.unsent button{min-height:44px;background:none;border:0;padding:0 4px;color:var(--accent);font:600 13px system-ui,sans-serif;cursor:pointer}
+
+/* Boutons et états (repris de « signaler ») */
+.b1,.b2,.b3{min-height:44px;border-radius:8px;font:600 15px system-ui,sans-serif;padding:0 14px;cursor:pointer}
+.b1{background:#fff;color:#000;border:0}
+.b2{background:none;color:var(--strong);border:1px solid var(--line2)}
+.b3{background:none;color:var(--muted);border:0}
+.spin{width:16px;height:16px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Panneau du bas */
+.veil{position:absolute;inset:0;background:#000000B3;display:flex;flex-direction:column;z-index:20}
+.backdrop{flex:1;background:none;border:0;cursor:default}
+.sheet{background:var(--surface);border-top:1px solid var(--line2);border-radius:14px 14px 0 0;padding:16px 16px 20px;display:flex;flex-direction:column;gap:8px;max-height:88%;overflow-y:auto}
+.sheet .sh{margin:0 0 4px;font-size:16px;font-weight:700;color:var(--strong);outline:none}
+.meta{margin:0;font-size:13px;color:var(--muted)}
+.acts{display:flex;flex-direction:column;margin-top:4px}
+.act{min-height:48px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:8px;background:none;border:0;color:var(--ink);font:600 15px system-ui,sans-serif;text-align:left;cursor:pointer}
+.act:hover{background:var(--bubble)}
+.act svg{width:22px;height:22px;color:var(--accent);flex:none}
+
+/* Plein écran */
+.viewer{position:absolute;inset:0;background:#000;z-index:30;display:flex;flex-direction:column}
+.vtop{display:flex;align-items:center;justify-content:space-between;padding:10px;flex:none}
+.vx{width:44px;height:44px;border-radius:50%;border:0;background:#1A1A1A;color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
+.vx svg{width:16px;height:16px}
+.vcount{font-size:15px;font-weight:600;color:var(--strong)}
+.vpad{width:44px}
+.vstage{flex:1;position:relative;overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.vtrack{display:flex;width:100%;height:100%;transition:transform .25s ease}
+.vslide{flex:0 0 100%;height:100%;padding:0 0 12px}
+.varrow{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;border:0;background:#000000A6;color:#fff;font:400 28px/1 system-ui,sans-serif;display:grid;place-items:center;cursor:pointer;padding:0 0 4px}
+.varrow.prev{left:8px}
+.varrow.next{right:8px}
+.varrow[disabled]{visibility:hidden}
+.vdots{display:flex;justify-content:center;gap:8px;padding:12px 0 20px;flex:none}
+.vdots i{width:7px;height:7px;border-radius:50%;background:#5c5c5c}
+.vdots i.on{background:#fff}
+
+/* Notes */
+.verdict{list-style:none;margin:14px 0 0;padding:0;font-size:14px;max-width:390px}
+.verdict li{padding-left:22px;position:relative;margin-bottom:4px;color:var(--ink)}
+.verdict li::before{position:absolute;left:0;font-weight:800}
+.verdict .p::before{content:"+";color:var(--good)}
+.verdict .m::before{content:"–";color:var(--bad)}
+.note{margin-top:28px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:1240px}
+.note h3{margin:0 0 6px;font-size:17px;color:var(--strong)}
+.note p,.note li{margin:0 0 6px;color:var(--ink);font-size:15px}
+.note ul{margin:0;padding-left:20px}
+.small{margin-top:28px;font-size:13px;color:var(--muted);max-width:90ch}
+.vh,.live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.spin{animation:none}.vtrack{transition:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="gSkyDay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6FA8DC"/><stop offset="1" stop-color="#D6EAF8"/></linearGradient>
+    <linearGradient id="gSkySun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B1F5C"/><stop offset=".6" stop-color="#E8684A"/><stop offset="1" stop-color="#F9B35A"/></linearGradient>
+    <linearGradient id="gSea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2C2A5A"/><stop offset="1" stop-color="#0E1230"/></linearGradient>
+    <linearGradient id="gLake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5C9BC9"/><stop offset="1" stop-color="#2F5F86"/></linearGradient>
+    <radialGradient id="gPlate"><stop offset=".72" stop-color="#FAFAFA"/><stop offset="1" stop-color="#D4D4D4"/></radialGradient>
+  </defs>
+</svg>
+<main class="band">
+<h1>Murphy voit tes photos</h1>
+<p class="lead">Maquette de la fonction « photos » (étape 7). Tu envoies à Murphy <b>jusqu'à 3 photos</b> par message, prises avec l'appareil photo ou choisies dans la galerie, avec ou sans texte. Murphy <b>répond en texte</b> en parlant de ce qu'il voit. Les écrans sont interactifs : touche le «&nbsp;+&nbsp;», les vignettes, les croix et les onglets.</p>
+<ul class="toc">
+<li><a href="#ajouter">1 · Ajouter une photo</a></li>
+<li><a href="#pretes">2 · Photos prêtes à partir</a></li>
+<li><a href="#envoye">3 · Le message envoyé</a></li>
+<li><a href="#grand">4 · Voir en grand</a></li>
+<li><a href="#coince">5 · Quand ça coince</a></li>
+<li><a href="#a11y">Accessibilité</a></li>
+</ul>
+<section class="note">
+<h3>Déjà décidé (montré ici, pas à choisir)</h3>
+<ul>
+<li>Photos depuis la <b>galerie</b> et depuis l'<b>appareil photo</b> ; <b>3 photos au plus</b> par message, réduites sur le téléphone avant l'envoi.</li>
+<li>Les photos restent dans l'historique : une copie réduite est gardée sur ton PC, effacée avec la discussion. En rouvrant une ancienne discussion, tu revois les vignettes.</li>
+<li>Un message peut être une photo seule, sans texte.</li>
+<li>Murphy répond normalement, en texte (Markdown), en parlant de la photo.</li>
+</ul>
+<p>Deux choix restent ouverts, avec deux options chacun : <b>comment ajouter une photo</b> (partie 1) et <b>comment s'affiche le message envoyé</b> (partie 3).</p>
+</section>
+
+<section class="part" id="ajouter">
+<h2>1 · Ajouter une photo</h2>
+<p class="intro">Le point de départ, à gauche du champ. Touche le bouton pour ajouter une photo factice ; tu peux ensuite l'envoyer. La <b>galerie</b> ouvre le sélecteur de photos du téléphone, l'<b>appareil photo</b> ouvre la prise de vue : ici, les deux ajoutent directement une photo dessinée.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A · Un bouton «&nbsp;+&nbsp;»<span class="tag">Recommandé</span></h3>
+    <p>Un seul bouton à gauche du champ. Il ouvre un petit panneau du bas : « Prendre une photo » ou « Choisir dans la galerie ».</p>
+    <div class="phone" id="p1A"></div>
+    <ul class="verdict"><li class="p">Champ moins chargé : le texte garde presque toute la largeur.</li><li class="p">Même panneau du bas que le reste de l'appli.</li><li class="p">Une place toute prête pour un futur « Joindre un document ».</li><li class="m">Un toucher de plus avant de prendre la photo.</li></ul>
+  </div>
+  <div class="opt">
+    <h3>B · Deux icônes directes<span class="tag alt">Autre option</span></h3>
+    <p>L'appareil photo et la galerie, côte à côte à gauche du champ. Un toucher suffit.</p>
+    <div class="phone" id="p1B"></div>
+    <ul class="verdict"><li class="p">Un toucher de moins.</li><li class="p">On voit tout de suite qu'on peut envoyer une photo.</li><li class="m">88&nbsp;px pris sur le champ, à chaque message, même sans photo.</li><li class="m">Trois boutons dans la barre : plus de risque de toucher le mauvais.</li></ul>
+  </div>
+</div>
+<section class="note">
+<h3>Ma recommandation : A, le bouton «&nbsp;+&nbsp;»</h3>
+<p>On écrit bien plus souvent qu'on n'envoie de photo : le champ doit rester large. Le «&nbsp;+&nbsp;» ne coûte qu'un toucher de plus et ouvre le panneau du bas déjà utilisé ailleurs (actions d'une discussion, mémoire). Le panneau rappelle combien de photos tu peux encore ajouter.</p>
+</section>
+</section>
+
+<section class="part" id="pretes">
+<h2>2 · Photos prêtes à partir</h2>
+<p class="intro">Les photos choisies apparaissent en <b>vignettes de 64&nbsp;px</b> en haut de la barre, avant l'envoi. Une croix retire chacune, un compteur dit où tu en es. Dessiné avec le «&nbsp;+&nbsp;» (option A de la partie 1).</p>
+<div class="row">
+  <div class="opt">
+    <div class="tabs" role="group" aria-label="Photos dans la barre">
+      <button type="button" aria-pressed="false" data-p2="0">Aucune</button>
+      <button type="button" aria-pressed="false" data-p2="1">1 photo</button>
+      <button type="button" aria-pressed="true" data-p2="2">2 photos</button>
+      <button type="button" aria-pressed="false" data-p2="3">3 photos, c'est plein</button>
+    </div>
+    <div class="phone" id="p2"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Ce que fait la barre</h3>
+    <ul>
+      <li><b>Vignette</b> : la toucher ouvre la photo en grand (partie 4), pour vérifier avant d'envoyer.</li>
+      <li><b>Croix</b> : « Retirer la photo 1 ». Petit disque de 22&nbsp;px, zone tactile de 44&nbsp;px.</li>
+      <li><b>Compteur</b> « 2/3 » à droite des vignettes.</li>
+      <li><b>À 3 photos</b> : le «&nbsp;+&nbsp;» est grisé et une ligne dit « 3 photos au plus. ».</li>
+      <li><b>Envoyer</b> est actif dès qu'il y a une photo, même sans texte. Juste après le choix, une petite roue tourne le temps de réduire la photo ; l'envoi attend la fin.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="envoye">
+<h2>3 · Le message envoyé</h2>
+<p class="intro">Ta bulle, puis la réponse de Murphy. Choisis le nombre de photos et le moment : <b>envoi en cours</b> (une roue sur chaque vignette), <b>Murphy regarde</b> (sa ligne d'état pendant qu'il réfléchit), puis <b>sa réponse</b>. Tu peux aussi envoyer une photo avec le «&nbsp;+&nbsp;» pour voir l'enchaînement complet.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A · Grille dans la bulle<span class="tag">Recommandé</span></h3>
+    <p>Les photos sont dans ta bulle, au-dessus du texte. 1 photo : toute la largeur de la bulle ; 2 : côte à côte ; 3 : une grande et deux petites.</p>
+    <p class="tlab">Photos</p>
+    <div class="tabs" role="group" aria-label="Nombre de photos, option A">
+      <button type="button" aria-pressed="true" data-n="1">1 photo</button>
+      <button type="button" aria-pressed="false" data-n="2">2 photos</button>
+      <button type="button" aria-pressed="false" data-n="3">3 photos</button>
+      <button type="button" aria-pressed="false" data-n="0">Photo seule</button>
+    </div>
+    <p class="tlab">Moment</p>
+    <div class="tabs" role="group" aria-label="Moment, option A">
+      <button type="button" aria-pressed="false" data-step="sending">Envoi…</button>
+      <button type="button" aria-pressed="false" data-step="looking">Murphy regarde</button>
+      <button type="button" aria-pressed="true" data-step="done">Réponse</button>
+    </div>
+    <div class="phone" id="p3A"></div>
+    <ul class="verdict"><li class="p">Photos et texte forment un seul message, comme ils ont été envoyés.</li><li class="p">« Non envoyé · Réessayer » s'applique à toute la bulle, sans ambiguïté.</li><li class="p">Même largeur maximale que les bulles de texte (85&nbsp;%).</li><li class="m">Les photos sont un peu plus petites (marge de la bulle).</li></ul>
+  </div>
+  <div class="opt">
+    <h3>B · Photos seules au-dessus<span class="tag alt">Autre option</span></h3>
+    <p>Les photos, sans fond, alignées à droite, puis la bulle de texte en dessous.</p>
+    <p class="tlab">Photos</p>
+    <div class="tabs" role="group" aria-label="Nombre de photos, option B">
+      <button type="button" aria-pressed="true" data-n="1">1 photo</button>
+      <button type="button" aria-pressed="false" data-n="2">2 photos</button>
+      <button type="button" aria-pressed="false" data-n="3">3 photos</button>
+      <button type="button" aria-pressed="false" data-n="0">Photo seule</button>
+    </div>
+    <p class="tlab">Moment</p>
+    <div class="tabs" role="group" aria-label="Moment, option B">
+      <button type="button" aria-pressed="false" data-step="sending">Envoi…</button>
+      <button type="button" aria-pressed="false" data-step="looking">Murphy regarde</button>
+      <button type="button" aria-pressed="true" data-step="done">Réponse</button>
+    </div>
+    <div class="phone" id="p3B"></div>
+    <ul class="verdict"><li class="p">Photos un peu plus grandes, look « galerie ».</li><li class="m">Deux blocs pour un seul message : on ne voit pas tout de suite qu'ils vont ensemble.</li><li class="m">Où placer « Non envoyé » ? Sous le texte, loin des photos qui n'ont pas pu partir non plus.</li></ul>
+  </div>
+</div>
+<section class="note">
+<h3>Ma recommandation : A, la grille dans la bulle</h3>
+<p>Un message reste un bloc : ce que tu as envoyé ensemble se lit ensemble, et l'état du message (en cours, non envoyé) le concerne tout entier. La bulle garde son fond <b>#1A1A1A</b>, son rayon de 10&nbsp;px et sa largeur maximale de 85&nbsp;% ; les photos s'y logent avec 4&nbsp;px de marge. Sans texte, la bulle ne contient que la grille.</p>
+<p>Pendant que Murphy réfléchit, sa ligne d'état dit « Murphy regarde ta photo… » (ou « tes photos… » s'il y en a plusieurs), comme « Murphy cherche… » pendant une recherche. Puis il répond normalement, en texte.</p>
+</section>
+</section>
+
+<section class="part" id="grand">
+<h2>4 · Voir une photo en grand</h2>
+<p class="intro">Toucher une vignette, n'importe où (barre, message envoyé, ancienne discussion), ouvre la photo <b>en plein écran sur fond noir</b>. La discussion ci-dessous a été rouverte depuis le menu, trois jours plus tard : les vignettes sont revenues. Le plein écran est ouvert ; ferme-le et touche une autre vignette.</p>
+<div class="row">
+  <div class="opt">
+    <div class="phone" id="p4"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Le plein écran</h3>
+    <ul>
+      <li>La photo entière, sans recadrage, sur fond noir.</li>
+      <li><b>Fermer</b> : la croix en haut (44&nbsp;px) ou le retour du téléphone.</li>
+      <li><b>« 1/3 »</b> en haut ; on passe à la suivante en <b>glissant</b> ou avec les <b>flèches</b> ‹ ›. Pas de compteur ni de flèches pour une seule photo.</li>
+      <li><b>Pas d'appui long</b>, ni ici ni sur les vignettes : pas de menu.</li>
+      <li>Dans une ancienne discussion, les vignettes viennent de la copie réduite gardée sur ton PC. Supprimer la discussion efface aussi ses photos.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="coince">
+<h2>5 · Quand ça coince</h2>
+<p class="intro">Quatre cas, chacun avec un message court et une sortie claire. Choisis un cas, puis essaie : « Réessayer », le «&nbsp;+&nbsp;», la croix.</p>
+<div class="row">
+  <div class="opt">
+    <div class="tabs" role="group" aria-label="Cas d'erreur">
+      <button type="button" aria-pressed="true" data-p5="fail">Envoi échoué</button>
+      <button type="button" aria-pressed="false" data-p5="perm">Appareil photo refusé</button>
+      <button type="button" aria-pressed="false" data-p5="bad">Photo illisible</button>
+      <button type="button" aria-pressed="false" data-p5="max">Une 4ᵉ photo</button>
+    </div>
+    <div class="phone" id="p5"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Ce qui se passe</h3>
+    <ul>
+      <li><b>Envoi échoué</b> : la bulle garde ses vignettes, avec « Non envoyé · Réessayer » dessous, comme un message texte. Les photos restent sur le téléphone jusqu'à ce qu'elles partent ; « Réessayer » renvoie le texte et les photos.</li>
+      <li><b>Appareil photo refusé</b> : sous le champ, « Murphy n'a pas accès à l'appareil photo. Autorise-le dans les réglages du téléphone. » et un bouton <b>Ouvrir les réglages</b>. La galerie reste utilisable : le sélecteur de photos du téléphone ne demande pas d'autorisation.</li>
+      <li><b>Photo illisible ou trop lourde</b>, même après réduction : « Cette photo n'a pas pu être préparée. » La photo n'est pas ajoutée ; les autres restent. Le message disparaît à l'action suivante.</li>
+      <li><b>Une 4ᵉ photo</b> : impossible. Le «&nbsp;+&nbsp;» est grisé avec « 3 photos au plus. » ; dans la galerie, le sélecteur ne laisse cocher que les places restantes.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="a11y">
+<h2>Accessibilité</h2>
+<section class="note" style="margin-top:12px">
+<ul>
+<li>Toutes les zones tactiles font 44&nbsp;px au moins : «&nbsp;+&nbsp;», icônes, croix des vignettes (disque de 22&nbsp;px, zone de 44&nbsp;px), flèches et croix du plein écran, « Réessayer », « Ouvrir les réglages ».</li>
+<li>Boutons-icônes nommés : « Ajouter une photo », « Prendre une photo », « Choisir dans la galerie », « Retirer la photo 1 », « Fermer la photo », « Photo précédente », « Photo suivante ».</li>
+<li>Le compteur est lu « 2 photos sur 3 » ; à 3, le «&nbsp;+&nbsp;» désactivé est décrit par « 3 photos au plus ». Ajout et retrait annoncés poliment (« Photo ajoutée, 2 sur 3 », « Photo 1 retirée »).</li>
+<li>Vignette : rôle bouton, « Photo 2 sur 3, la voir en grand ». Le plein écran est modal, annonce « Photo 2 sur 3 » à chaque changement, se ferme par le retour système ; les flèches remplacent le glissement, que les lecteurs d'écran captent.</li>
+<li>« Murphy regarde ta photo… » est annoncé une fois, comme les étapes des outils ; les erreurs sous le champ le sont aussi.</li>
+<li>Croix blanche sur disque noir à 85&nbsp;% avec un liseré clair : lisible sur une photo claire comme sur une sombre. Roue d'envoi blanche sur voile sombre. Gris #A1A1A1 sur noir : 8 pour 1 ; rose #FCA5A5 sur #2A0F0F : plus de 9 pour 1.</li>
+<li>Si le téléphone demande moins d'animations : les roues ne tournent plus et le passage d'une photo à l'autre est immédiat.</li>
+</ul>
+</section>
+<p class="small">Maquette proposée le 2026-12-05. Contenus inventés ; les photos sont dessinées en SVG, sans aucune vraie photo. Elle suit le style des maquettes de la mémoire et de « signaler » : fond noir, violet pour l'accent, police du système (l'appli garde Plus Jakarta Sans).</p>
+</section>
+</main>
+
+<script>
+{
+const MAX = 3;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const MASCOT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c5.2 0 9.5 3.7 9.5 8.3S17.2 19 12 19c-1 0-2-.1-2.9-.4L4.5 21l1.2-3.8C3.7 15.7 2.5 13.4 2.5 10.8 2.5 6.2 6.8 2.5 12 2.5z" fill="#A78BFA"/><circle cx="9" cy="10.5" r="1.3" fill="#2E1065"/><circle cx="15" cy="10.5" r="1.3" fill="#2E1065"/><path d="M9.5 13.5c1.4 1.2 3.6 1.2 5 0" stroke="#2E1065" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>`;
+const MASCOT_THINK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c5.2 0 9.5 3.7 9.5 8.3S17.2 19 12 19c-1 0-2-.1-2.9-.4L4.5 21l1.2-3.8C3.7 15.7 2.5 13.4 2.5 10.8 2.5 6.2 6.8 2.5 12 2.5z" fill="#A78BFA"/><circle cx="9.8" cy="9.4" r="1.3" fill="#2E1065"/><circle cx="15.8" cy="9.4" r="1.3" fill="#2E1065"/><path d="M10.8 14h2.6" stroke="#2E1065" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>`;
+const ICON_PLUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+const ICON_CAM = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8h3.5l2-3h6l2 3h3.5v11.5h-17z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13.3" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+const ICON_GAL = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="9.5" r="1.6" fill="currentColor"/><path d="M4 17.5l5-5 4 4 2.5-2.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+const ICON_CLOSE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+
+/* ---------- Photos factices, dessinées en SVG ---------- */
+function label(title, box, band, rows) {
+  const lines = rows.map(([k, v, bold], i) => {
+    const y = 160 + i * 28;
+    return `<text x="44" y="${y}" font-size="13"${bold ? ' font-weight="700"' : ''}>${k}</text><text x="256" y="${y}" font-size="13" text-anchor="end"${bold ? ' font-weight="700"' : ''}>${v}</text><line x1="44" y1="${y + 9}" x2="256" y2="${y + 9}" stroke="#999" stroke-width="1"/>`;
+  }).join('');
+  return `<rect width="300" height="400" fill="${box}"/><path d="M0 0h300v30H0z" fill="#00000026"/>
+  <g transform="rotate(-2 150 200)" font-family="system-ui,sans-serif" fill="#111">
+    <rect x="28" y="40" width="244" height="330" rx="6" fill="#FBFAF5"/>
+    <rect x="28" y="40" width="244" height="48" rx="6" fill="${band}"/><rect x="28" y="70" width="244" height="18" fill="${band}"/>
+    <text x="150" y="72" text-anchor="middle" font-size="20" font-weight="800" fill="#fff">${title}</text>
+    <text x="44" y="114" font-size="13" font-weight="700">Valeurs nutritionnelles</text>
+    <text x="44" y="130" font-size="12">pour 100 g</text>
+    <line x1="44" y1="140" x2="256" y2="140" stroke="#111" stroke-width="2.5"/>
+    ${lines}
+  </g>`;
+}
+const P = {
+  pates: { vb: '0 0 400 300', body: `<rect width="400" height="300" fill="#7A5236"/><path d="M0 60H400M0 130H400M0 200H400M0 270H400" stroke="#5E3E28" stroke-width="3"/>
+    <ellipse cx="203" cy="158" rx="140" ry="134" fill="#00000040"/><circle cx="195" cy="150" r="134" fill="url(#gPlate)"/><circle cx="195" cy="150" r="102" fill="none" stroke="#E2E2E2" stroke-width="3"/>
+    <g fill="none" stroke="#F2CC6B" stroke-width="7" stroke-linecap="round"><path d="M130 140c20-40 80-50 110-20s10 70-40 70-70-30-50-60"/><path d="M140 165c10 30 60 45 100 25s40-60 10-85"/><path d="M150 118c30-25 90-20 105 15"/><path d="M122 152c0 35 50 62 95 52"/><path d="M165 102c40-10 80 10 90 45s-20 70-60 72"/><path d="M134 128c-5 40 20 70 70 76"/><path d="M178 196c30 4 62-8 74-34"/></g>
+    <path d="M158 122c25-22 76-16 82 14s-24 52-56 47-47-36-26-61z" fill="#C0392B"/><circle cx="246" cy="170" r="7" fill="#C0392B"/><circle cx="142" cy="178" r="5" fill="#C0392B"/>
+    <g fill="#FFF4CC"><rect x="180" y="134" width="7" height="4" rx="1"/><rect x="200" y="152" width="6" height="4" rx="1"/><rect x="172" y="160" width="5" height="4" rx="1"/><rect x="214" y="136" width="6" height="3" rx="1"/></g>
+    <ellipse cx="204" cy="128" rx="15" ry="7" fill="#2E8B3E" transform="rotate(-30 204 128)"/><ellipse cx="222" cy="126" rx="12" ry="6" fill="#3BA34D" transform="rotate(25 222 126)"/>
+    <g fill="#C8C8C8"><rect x="352" y="70" width="9" height="160" rx="4.5"/><rect x="345" y="30" width="4" height="46" rx="2"/><rect x="352" y="30" width="4" height="46" rx="2"/><rect x="359" y="30" width="4" height="46" rx="2"/><rect x="366" y="30" width="4" height="46" rx="2"/><rect x="345" y="66" width="25" height="10" rx="4"/></g>` },
+  montagne: { vb: '0 0 400 300', body: `<rect width="400" height="300" fill="url(#gSkyDay)"/><circle cx="320" cy="58" r="22" fill="#FFF3C4"/>
+    <path d="M0 190L70 110L120 150L190 58L260 140L310 98L400 170V205H0z" fill="#5D6D7E"/>
+    <path d="M190 58L170 86L182 82L192 92L205 80L215 85z" fill="#fff"/><path d="M70 110L58 125L70 121L80 128L87 120z" fill="#fff"/><path d="M310 98L297 112L310 109L321 116z" fill="#fff"/>
+    <path d="M0 200L60 172L140 190L220 166L300 185L400 176V210H0z" fill="#2E5E3E"/>
+    <rect y="205" width="400" height="95" fill="url(#gLake)"/>
+    <path d="M60 228h80M220 242h120M100 262h60M262 278h90" stroke="#FFFFFF59" stroke-width="3" stroke-linecap="round"/>
+    <g fill="#1F3D2A"><path d="M18 210l12-36 12 36z"/><path d="M40 210l10-28 10 28z"/><path d="M348 210l12-38 12 38z"/><path d="M371 210l9-27 9 27z"/></g>` },
+  coucher: { vb: '0 0 400 300', body: `<rect width="400" height="300" fill="url(#gSkySun)"/>
+    <path d="M250 100h100M280 120h70M40 135h80" stroke="#F4A27A" stroke-width="6" stroke-linecap="round" opacity=".7"/>
+    <circle cx="200" cy="190" r="48" fill="#FFD27A"/>
+    <rect y="190" width="400" height="110" fill="url(#gSea)"/>
+    <g stroke="#F9B35A" stroke-linecap="round" stroke-width="4"><path d="M158 205h84"/><path d="M174 222h52" opacity=".85"/><path d="M184 240h32" opacity=".7"/><path d="M192 258h16" opacity=".55"/></g>
+    <path d="M86 86q8-8 16 0q8-8 16 0M128 66q6-6 12 0q6-6 12 0" stroke="#2A1640" stroke-width="3" fill="none" stroke-linecap="round"/>` },
+  collines: { vb: '0 0 400 300', body: `<rect width="400" height="300" fill="#BFE3F2"/>
+    <g fill="#fff"><ellipse cx="90" cy="62" rx="40" ry="14"/><ellipse cx="115" cy="53" rx="25" ry="14"/><ellipse cx="300" cy="82" rx="36" ry="12"/><ellipse cx="320" cy="75" rx="20" ry="11"/></g>
+    <path d="M0 170Q100 110 200 160T400 140V300H0z" fill="#7FBF6A"/><path d="M0 222Q120 162 240 212T400 200V300H0z" fill="#4E9A4A"/><path d="M0 262Q150 222 300 256T400 250V300H0z" fill="#357A38"/>
+    <path d="M196 300C214 262 172 242 218 214S236 190 226 176" stroke="#E8D9A8" stroke-width="9" fill="none" stroke-linecap="round"/>
+    <g fill="#2B6130"><circle cx="70" cy="196" r="12"/><circle cx="88" cy="200" r="9"/><circle cx="330" cy="210" r="13"/><circle cx="300" cy="150" r="9"/></g>` },
+  granola: { vb: '0 0 300 400', body: label('GRANOLA MIEL', '#C98B2B', '#B4521F', [['Énergie', '468 kcal'], ['Matières grasses', '15 g'], ['Glucides', '68 g'], ['dont sucres', '24 g', true], ['Fibres', '7 g'], ['Protéines', '9 g'], ['Sel', '0,3 g']]) },
+  muesli: { vb: '0 0 300 400', body: label('MUESLI NATURE', '#6E9C5A', '#3F6E36', [['Énergie', '362 kcal'], ['Matières grasses', '6 g'], ['Glucides', '62 g'], ['dont sucres', '9 g', true], ['Fibres', '9 g'], ['Protéines', '11 g'], ['Sel', '0,1 g']]) },
+  ingredients: { vb: '0 0 300 400', body: `<rect width="300" height="400" fill="#3B2618"/><rect x="0" y="0" width="300" height="60" fill="#2A1A10"/>
+    <g transform="rotate(1.5 150 210)" font-family="system-ui,sans-serif" fill="#2A1A10">
+      <rect x="24" y="70" width="252" height="300" rx="8" fill="#F6EBD9"/>
+      <text x="150" y="110" text-anchor="middle" font-size="22" font-weight="800" fill="#7A3E12">Pâte à tartiner</text>
+      <text x="150" y="132" text-anchor="middle" font-size="14" font-style="italic">noisettes &amp; cacao</text>
+      <line x1="44" y1="146" x2="256" y2="146" stroke="#7A3E12" stroke-width="2"/>
+      <text x="44" y="172" font-size="13" font-weight="700">Ingrédients :</text>
+      <g font-size="13"><text x="44" y="194">sucre, huile de tournesol,</text><text x="44" y="214"><tspan font-weight="700">NOISETTES</tspan> 13 %, cacao</text><text x="44" y="234">maigre 7,4 %, <tspan font-weight="700">LAIT</tspan> écrémé</text><text x="44" y="254">en poudre, émulsifiant :</text><text x="44" y="274">lécithine de <tspan font-weight="700">SOJA</tspan>, vanilline.</text></g>
+      <text x="44" y="306" font-size="11">Peut contenir des traces</text><text x="44" y="322" font-size="11">d'autres fruits à coque.</text>
+      <text x="44" y="352" font-size="11" font-weight="700">Poids net : 350 g</text>
+    </g>` },
+};
+const pic = (k, fit = 'slice') => `<svg viewBox="${P[k].vb}" preserveAspectRatio="xMidYMid ${fit}" aria-hidden="true" focusable="false">${P[k].body}</svg>`;
+const POOL = ['pates', 'montagne', 'granola', 'coucher', 'ingredients', 'muesli', 'collines'];
+let poolAt = 0;
+function nextPhoto(taken) {
+  for (let n = 0; n < POOL.length; n++) {
+    const k = POOL[poolAt++ % POOL.length];
+    if (!taken.includes(k)) return k;
+  }
+  return POOL[0];
+}
+
+/* ---------- Scénarios et réponses de Murphy ---------- */
+const SC = {
+  1: { title: 'Calories du midi', photos: ['pates'], text: "J'ai fait ça ce midi. Ça fait à peu près combien de calories ?",
+    reply: `<p>Belle assiette ! On dirait des <strong>spaghettis à la sauce tomate</strong>, avec du parmesan et du basilic. Pour une portion de cette taille, compte à peu près :</p><ul><li>pâtes cuites (250 g environ) : 390 kcal ;</li><li>sauce tomate à l'huile d'olive : 90 kcal ;</li><li>parmesan râpé (une cuillère) : 40 kcal.</li></ul><p>Soit <strong>520 kcal</strong> environ. C'est une estimation à l'œil : la quantité d'huile peut faire varier le total d'une centaine de kcal.</p>` },
+  2: { title: 'Céréales du matin', photos: ['granola', 'muesli'], text: 'Lequel a le moins de sucre ?',
+    reply: `<p>Le <strong>muesli nature</strong> (photo 2) : 9 g de sucres pour 100 g, contre 24 g pour le granola au miel (photo 1).</p><ul><li>Pour un bol de 40 g : environ 4 g de sucres contre 10 g.</li><li>Le granola est aussi plus gras : 15 g de matières grasses pour 100 g, contre 6 g.</li></ul><p>Si tu aimes le croquant du granola, tu peux mélanger les deux moitié-moitié.</p>` },
+  3: { title: "Fond d'écran", photos: ['montagne', 'coucher', 'collines'], text: "Laquelle je mets en fond d'écran ?",
+    reply: `<p>Je prendrais la <strong>2ᵉ</strong>, le coucher de soleil sur la mer :</p><ul><li>ses couleurs chaudes ressortent bien avec le thème sombre ;</li><li>le haut de l'image est calme, donc l'heure et les notifications restent lisibles ;</li><li>la 1ʳᵉ est très belle aussi, mais le sommet tombe pile sous l'horloge.</li></ul><p>La 3ᵉ irait mieux en écran de verrouillage, avec ses grands aplats verts.</p>` },
+  0: { title: 'Pâte à tartiner', photos: ['ingredients'], text: '',
+    reply: `<p>C'est la liste des ingrédients d'une <strong>pâte à tartiner aux noisettes</strong>. Ce qu'il faut retenir :</p><ul><li>le sucre arrive en premier : c'est l'ingrédient principal ;</li><li>allergènes : <strong>noisettes</strong>, <strong>lait</strong> et <strong>soja</strong> (la lécithine) ;</li><li>pas d'huile de palme : c'est de l'huile de tournesol.</li></ul><p>Tu veux que je la compare à une autre ?</p>` },
+};
+const DESC = {
+  pates: 'une assiette de spaghettis à la sauce tomate',
+  granola: "l'étiquette nutritionnelle d'un granola au miel",
+  muesli: "l'étiquette nutritionnelle d'un muesli nature",
+  ingredients: "la liste des ingrédients d'une pâte à tartiner aux noisettes",
+  montagne: 'un lac de montagne au pied de sommets enneigés',
+  coucher: 'un coucher de soleil sur la mer',
+  collines: 'des collines vertes traversées par un chemin',
+};
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+function replyFor(m) {
+  const key = `${m.photos.join(',')}|${m.text}`;
+  for (const s of Object.values(SC)) if (`${s.photos.join(',')}|${s.text}` === key) return s.reply;
+  if (m.photos.length === 0) return `<p>Bien reçu. <em>(Réponse d'exemple pour la maquette.)</em></p>`;
+  if (m.photos.length === 1) {
+    return m.text
+      ? `<p>Sur ta photo, je vois ${DESC[m.photos[0]]}. <em>(Réponse d'exemple : dans l'appli, Murphy répond à ta question en s'appuyant sur la photo.)</em></p>`
+      : `<p>Je vois ${DESC[m.photos[0]]}. Qu'est-ce que tu veux savoir dessus ?</p>`;
+  }
+  return `<p>Je vois bien tes ${m.photos.length} photos :</p><ol>${m.photos.map((k) => `<li>${cap(DESC[k])}</li>`).join('')}</ol><p>${m.text ? "<em>(Réponse d'exemple pour la maquette.)</em>" : "Qu'est-ce que tu veux que je regarde ?"}</p>`;
+}
+const INTRO = () => [
+  { role: 'me', photos: [], text: 'Salut Murphy !', state: 'sent' },
+  { role: 'mu', state: 'done', html: "<p>Salut ! Écris-moi, ou envoie-moi une photo : je te dis ce que j'y vois.</p>" },
+];
+
+/* ---------- Panneau du bas ---------- */
+function openSheet(phone, opener, label, html, handlers) {
+  phone.querySelector(':scope > .veil')?.remove();
+  const v = document.createElement('div');
+  v.className = 'veil';
+  v.innerHTML = `<button type="button" class="backdrop" aria-label="Fermer le panneau"></button><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}">${html}</div>`;
+  phone.appendChild(v);
+  const close = (restore) => { v.remove(); if (restore && opener?.isConnected) opener.focus({ preventScroll: true }); };
+  v.querySelector('.backdrop').onclick = () => close(true);
+  v.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => { close(false); handlers[b.dataset.a]?.(); }; });
+  v.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(true); });
+  v.querySelector('.sh')?.focus({ preventScroll: true });
+}
+
+/* ---------- Plein écran ---------- */
+function openViewer(phone, keys, start, opener, focus = true) {
+  phone.querySelector(':scope > .viewer')?.remove();
+  const n = keys.length;
+  let i = start;
+  const v = document.createElement('div');
+  v.className = 'viewer';
+  v.setAttribute('role', 'dialog');
+  v.setAttribute('aria-modal', 'true');
+  v.innerHTML = `<div class="vtop"><button type="button" class="vx" aria-label="Fermer la photo">${ICON_CLOSE}</button><span class="vcount" aria-live="polite"></span><span class="vpad"></span></div>
+    <div class="vstage"><div class="vtrack">${keys.map((k, j) => `<div class="vslide" role="img" aria-label="Photo ${j + 1} sur ${n}">${pic(k, 'meet')}</div>`).join('')}</div>
+    ${n > 1 ? '<button type="button" class="varrow prev" aria-label="Photo précédente">‹</button><button type="button" class="varrow next" aria-label="Photo suivante">›</button>' : ''}</div>
+    ${n > 1 ? `<div class="vdots" aria-hidden="true">${keys.map(() => '<i></i>').join('')}</div>` : '<div class="vdots"></div>'}`;
+  phone.appendChild(v);
+  const track = v.querySelector('.vtrack');
+  const count = v.querySelector('.vcount');
+  const prev = v.querySelector('.prev');
+  const next = v.querySelector('.next');
+  const stage = v.querySelector('.vstage');
+  const go = (j) => {
+    i = Math.max(0, Math.min(n - 1, j));
+    track.style.transition = reduced() ? 'none' : '';
+    track.style.transform = `translateX(${-i * 100}%)`;
+    count.textContent = n > 1 ? `${i + 1}/${n}` : '';
+    v.setAttribute('aria-label', `Photo ${i + 1} sur ${n}`);
+    if (prev) { prev.disabled = i === 0; next.disabled = i === n - 1; }
+    v.querySelectorAll('.vdots i').forEach((d, k) => d.classList.toggle('on', k === i));
+  };
+  const close = () => { v.remove(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+  v.querySelector('.vx').onclick = close;
+  if (prev) { prev.onclick = () => go(i - 1); next.onclick = () => go(i + 1); }
+  let x0 = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (n < 2 || e.target.closest('button')) return;
+    x0 = e.clientX;
+    stage.setPointerCapture(e.pointerId);
+    track.style.transition = 'none';
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (x0 === null) return;
+    track.style.transform = `translateX(calc(${-i * 100}% + ${e.clientX - x0}px))`;
+  });
+  const end = (e) => {
+    if (x0 === null) return;
+    const dx = e.clientX - x0;
+    x0 = null;
+    go(dx < -40 ? i + 1 : dx > 40 ? i - 1 : i);
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+  v.addEventListener('contextmenu', (e) => e.preventDefault());
+  v.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') close();
+    if (e.key === 'ArrowLeft') go(i - 1);
+    if (e.key === 'ArrowRight') go(i + 1);
+  });
+  go(i);
+  if (focus) v.querySelector('.vx').focus({ preventScroll: true });
+}
+
+/* ---------- Une discussion avec sa barre de saisie ---------- */
+function makeChat(el, o) {
+  el.innerHTML = '<div class="app"></div>';
+  const app = el.firstChild;
+  const st = Object.assign({ title: '', mode: 'A', layout: 'A', msgs: [], photos: [], text: '', notice: null, camDenied: false, badNext: false, failNext: false, replying: false, gen: 0 }, o);
+  const canSend = () => !st.replying && (st.text.trim() !== '' || st.photos.length > 0) && !st.photos.some((p) => p.busy);
+  const say = (t) => { const l = app.querySelector('.live'); if (l) { l.textContent = ''; setTimeout(() => { l.textContent = t; }, 50); } };
+
+  function meHtml(m, mi) {
+    const n = m.photos.length;
+    const cells = m.photos.map((k, i) => `<button type="button" class="cell" data-c="open" data-m="${mi}" data-i="${i}" aria-label="Photo ${i + 1} sur ${n}, la voir en grand">${pic(k)}${m.state === 'sending' ? '<span class="ov"><span class="spin"></span></span>' : ''}</button>`).join('');
+    let h;
+    if (!n) h = `<div class="me">${esc(m.text)}</div>`;
+    else if (st.layout === 'A') h = `<div class="me ph" role="group" aria-label="Ton message, ${n} photo${n > 1 ? 's' : ''}"><div class="grid n${n}">${cells}</div>${m.text ? `<div class="cap">${esc(m.text)}</div>` : ''}</div>`;
+    else h = `<div class="pics n${n}" role="group" aria-label="${n} photo${n > 1 ? 's' : ''} envoyée${n > 1 ? 's' : ''}">${cells}</div>${m.text ? `<div class="me">${esc(m.text)}</div>` : ''}`;
+    if (m.state === 'failed') h += `<div class="unsent"><span>Non envoyé ·</span><button type="button" data-c="retry" data-m="${mi}" aria-label="Réessayer l'envoi">Réessayer</button></div>`;
+    return h;
+  }
+  function msgHtml(m, mi) {
+    if (m.role === 'day') return `<div class="day">${esc(m.text)}</div>`;
+    if (m.role === 'mu') {
+      if (m.state === 'looking') return `<div class="who">${MASCOT_THINK}${m.n > 1 ? 'Murphy regarde tes photos…' : 'Murphy regarde ta photo…'}</div>`;
+      return `<div class="who">${MASCOT}Murphy</div><div class="ans">${m.html}</div>`;
+    }
+    return meHtml(m, mi);
+  }
+  function composer() {
+    const n = st.photos.length;
+    const full = n >= MAX;
+    const hintId = `${el.id}-hint`;
+    const dis = full ? ` disabled aria-describedby="${hintId}"` : '';
+    const tray = n ? `<div class="tray">${st.photos.map((p, i) => `<div class="th"><button type="button" class="thv" data-c="view" data-i="${i}" aria-label="Photo ${i + 1}, la voir en grand">${pic(p.k)}${p.busy ? '<span class="ov"><span class="spin"></span></span>' : ''}</button><button type="button" class="x" data-c="rm" data-i="${i}" aria-label="Retirer la photo ${i + 1}"><span>${ICON_CLOSE}</span></button></div>`).join('')}<span class="cnt"><span aria-hidden="true">${n}/${MAX}</span><span class="vh">${n} photo${n > 1 ? 's' : ''} sur ${MAX}</span></span></div>` : '';
+    const adders = st.mode === 'A'
+      ? `<button type="button" class="ib" data-c="add" aria-label="Ajouter une photo" aria-haspopup="dialog"${dis}>${ICON_PLUS}</button>`
+      : `<button type="button" class="ib" data-c="cam" aria-label="Prendre une photo"${dis}>${ICON_CAM}</button><button type="button" class="ib" data-c="gal" aria-label="Choisir dans la galerie"${dis}>${ICON_GAL}</button>`;
+    const btn = st.replying
+      ? '<button type="button" class="send" data-c="stop" aria-label="Arrêter la réponse">■</button>'
+      : `<button type="button" class="send" data-c="send" aria-label="Envoyer"${canSend() ? '' : ' disabled'}>↑</button>`;
+    let below = '';
+    if (full) below += `<div class="hintline" id="${hintId}">3 photos au plus.</div>`;
+    if (st.notice === 'perm') below += `<div class="notice" role="status"><span>Murphy n'a pas accès à l'appareil photo. Autorise-le dans les réglages du téléphone.</span><button type="button" class="b2" data-c="settings">Ouvrir les réglages</button></div>`;
+    if (st.notice === 'bad') below += `<div class="notice bad" role="alert">Cette photo n'a pas pu être préparée.</div>`;
+    return `<div class="foot"><div class="bar">${tray}<div class="line">${adders}<input class="inp" type="text" aria-label="Message pour Murphy" placeholder="Écris à Murphy…" enterkeyhint="send">${btn}</div></div>${below}</div>`;
+  }
+  function render(focusSel) {
+    const ae = document.activeElement;
+    const inInput = ae && ae.classList && ae.classList.contains('inp') && app.contains(ae);
+    app.innerHTML = `<div class="top"><button type="button" class="burger" aria-label="Ouvrir le menu">☰</button><span class="t">${esc(st.title)}</span></div>
+      <div class="chat">${st.msgs.map(msgHtml).join('')}</div>${composer()}<div class="live" aria-live="polite"></div>`;
+    const inp = app.querySelector('.inp');
+    inp.value = st.text;
+    if (inInput) inp.focus({ preventScroll: true });
+    else if (focusSel) app.querySelector(focusSel)?.focus({ preventScroll: true });
+    const chat = app.querySelector('.chat');
+    const mes = chat.querySelectorAll('.me, .pics');
+    const last = [...mes].filter((x) => !x.previousElementSibling?.classList.contains('pics')).pop();
+    chat.scrollTop = last ? last.offsetTop - chat.offsetTop - 12 : 0;
+  }
+  const addSel = (src) => (st.photos.length >= MAX ? '.inp' : st.mode === 'A' ? '[data-c=add]' : `[data-c=${src}]`);
+  function addPhoto(src) {
+    if (st.photos.length >= MAX) return;
+    if (src === 'cam' && st.camDenied) { st.notice = 'perm'; render(addSel(src)); say("Murphy n'a pas accès à l'appareil photo."); return; }
+    if (st.badNext) { st.badNext = false; st.notice = 'bad'; render(addSel(src)); say("Cette photo n'a pas pu être préparée."); return; }
+    st.notice = null;
+    const p = { k: nextPhoto(st.photos.map((x) => x.k)), busy: true };
+    st.photos.push(p);
+    render(addSel(src));
+    say(`Photo ajoutée, ${st.photos.length} sur ${MAX}`);
+    const g = st.gen;
+    setTimeout(() => { if (st.gen !== g || !st.photos.includes(p)) return; p.busy = false; render(); }, 700);
+  }
+  function removePhoto(i) {
+    st.photos.splice(i, 1);
+    st.notice = null;
+    const n = st.photos.length;
+    render(n ? `[data-c=rm][data-i="${Math.min(i, n - 1)}"]` : addSel('gal'));
+    say(`Photo ${i + 1} retirée`);
+  }
+  function deliver(m) {
+    const g = ++st.gen;
+    setTimeout(() => {
+      if (st.gen !== g) return;
+      if (st.failNext) { st.failNext = false; m.state = 'failed'; st.replying = false; render(); say('Non envoyé'); return; }
+      m.state = 'sent';
+      const r = { role: 'mu', state: 'looking', n: m.photos.length };
+      st.msgs.push(r);
+      render();
+      say(r.n > 1 ? 'Murphy regarde tes photos' : r.n ? 'Murphy regarde ta photo' : 'Murphy réfléchit');
+      setTimeout(() => {
+        if (st.gen !== g) return;
+        r.state = 'done';
+        r.html = replyFor(m);
+        st.replying = false;
+        render();
+        say('Murphy a répondu');
+      }, 1700);
+    }, 1200);
+  }
+  function send() {
+    if (!canSend()) return;
+    const m = { role: 'me', photos: st.photos.map((p) => p.k), text: st.text.trim(), state: 'sending' };
+    st.msgs.push(m);
+    st.photos = [];
+    st.text = '';
+    st.notice = null;
+    st.replying = true;
+    render('.inp');
+    say(m.photos.length ? 'Envoi des photos' : 'Envoi');
+    deliver(m);
+  }
+  function stop() {
+    st.gen++;
+    st.msgs = st.msgs.filter((m) => !(m.role === 'mu' && m.state === 'looking'));
+    st.msgs.forEach((m) => { if (m.state === 'sending') m.state = 'sent'; });
+    st.replying = false;
+    render('[data-c=send]');
+  }
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-c]');
+    if (!b || b.disabled || !app.contains(b)) return;
+    const c = b.dataset.c;
+    const i = Number(b.dataset.i);
+    if (c === 'add') {
+      const left = MAX - st.photos.length;
+      openSheet(el, b, 'Ajouter une photo', `<h4 class="sh" tabindex="-1">Ajouter une photo</h4>
+        <p class="meta">Tu peux encore en ajouter ${left} à ce message.</p>
+        <div class="acts"><button type="button" class="act" data-a="cam">${ICON_CAM}Prendre une photo</button><button type="button" class="act" data-a="gal">${ICON_GAL}Choisir dans la galerie</button></div>`,
+        { cam: () => addPhoto('cam'), gal: () => addPhoto('gal') });
+    }
+    if (c === 'cam' || c === 'gal') addPhoto(c);
+    if (c === 'rm') removePhoto(i);
+    if (c === 'view') openViewer(el, st.photos.map((p) => p.k), i, b);
+    if (c === 'open') openViewer(el, st.msgs[Number(b.dataset.m)].photos, i, b);
+    if (c === 'send') send();
+    if (c === 'stop') stop();
+    if (c === 'retry') { const m = st.msgs[Number(b.dataset.m)]; m.state = 'sending'; st.replying = true; render('.inp'); say('Nouvel essai'); deliver(m); }
+    if (c === 'settings') say('Ouverture des réglages du téléphone');
+  });
+  el.addEventListener('input', (e) => {
+    if (!e.target.classList.contains('inp')) return;
+    st.text = e.target.value;
+    const s = app.querySelector('[data-c=send]');
+    if (s) s.disabled = !canSend();
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.classList.contains('inp')) { e.preventDefault(); send(); }
+  });
+  el.addEventListener('contextmenu', (e) => { if (e.target.closest('.cell, .thv')) e.preventDefault(); });
+  return { st, render };
+}
+
+/* ---------- 1 · Ajouter une photo ---------- */
+makeChat(document.getElementById('p1A'), { title: 'Nouvelle discussion', mode: 'A', msgs: INTRO() }).render();
+makeChat(document.getElementById('p1B'), { title: 'Nouvelle discussion', mode: 'B', msgs: INTRO() }).render();
+
+/* ---------- 2 · Photos prêtes ---------- */
+const c2 = makeChat(document.getElementById('p2'), { title: 'Nouvelle discussion', msgs: INTRO() });
+const READY = ['pates', 'granola', 'coucher'];
+function setP2(n) {
+  c2.st.gen++;
+  c2.st.photos = READY.slice(0, n).map((k) => ({ k, busy: false }));
+  c2.st.text = '';
+  c2.st.notice = null;
+  c2.st.replying = false;
+  c2.st.msgs = INTRO();
+  c2.render();
+  document.querySelectorAll('[data-p2]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p2 === String(n))));
+}
+document.querySelectorAll('[data-p2]').forEach((b) => { b.onclick = () => setP2(Number(b.dataset.p2)); });
+setP2(2);
+
+/* ---------- 3 · Le message envoyé ---------- */
+function setupS3(id, layout) {
+  const el = document.getElementById(id);
+  const opt = el.closest('.opt');
+  const c = makeChat(el, { layout });
+  let n = '1';
+  let step = 'done';
+  const apply = () => {
+    const s = SC[n];
+    c.st.gen++;
+    c.st.title = s.title;
+    c.st.photos = [];
+    c.st.text = '';
+    c.st.replying = step !== 'done';
+    c.st.msgs = [{ role: 'me', photos: [...s.photos], text: s.text, state: step === 'sending' ? 'sending' : 'sent' }];
+    if (step === 'looking') c.st.msgs.push({ role: 'mu', state: 'looking', n: s.photos.length });
+    if (step === 'done') c.st.msgs.push({ role: 'mu', state: 'done', html: s.reply });
+    c.render();
+    opt.querySelectorAll('[data-n]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.n === n)));
+    opt.querySelectorAll('[data-step]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.step === step)));
+  };
+  opt.querySelectorAll('[data-n]').forEach((b) => { b.onclick = () => { n = b.dataset.n; apply(); }; });
+  opt.querySelectorAll('[data-step]').forEach((b) => { b.onclick = () => { step = b.dataset.step; apply(); }; });
+  apply();
+}
+setupS3('p3A', 'A');
+setupS3('p3B', 'B');
+
+/* ---------- 4 · Voir en grand ---------- */
+const p4 = document.getElementById('p4');
+const c4 = makeChat(p4, { title: SC[3].title, msgs: [
+  { role: 'day', text: 'Mercredi 2 décembre' },
+  { role: 'me', photos: [...SC[3].photos], text: SC[3].text, state: 'sent' },
+  { role: 'mu', state: 'done', html: SC[3].reply },
+] });
+c4.render();
+openViewer(p4, SC[3].photos, 0, null, false);
+
+/* ---------- 5 · Quand ça coince ---------- */
+const c5 = makeChat(document.getElementById('p5'), {});
+const CASES = {
+  fail: { title: SC[1].title, msgs: () => [...INTRO(), { role: 'me', photos: [...SC[1].photos], text: SC[1].text, state: 'failed' }], photos: [], notice: null, camDenied: false },
+  perm: { title: 'Nouvelle discussion', msgs: INTRO, photos: [], notice: 'perm', camDenied: true },
+  bad: { title: 'Nouvelle discussion', msgs: INTRO, photos: ['montagne'], notice: 'bad', camDenied: false },
+  max: { title: 'Nouvelle discussion', msgs: INTRO, photos: [...SC[3].photos], notice: null, camDenied: false },
+};
+function setP5(k) {
+  const s = CASES[k];
+  Object.assign(c5.st, { title: s.title, msgs: s.msgs(), photos: s.photos.map((x) => ({ k: x, busy: false })), notice: s.notice, camDenied: s.camDenied, text: '', replying: false, badNext: false, failNext: false });
+  c5.st.gen++;
+  c5.render();
+  document.querySelectorAll('[data-p5]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p5 === k)));
+}
+document.querySelectorAll('[data-p5]').forEach((b) => { b.onclick = () => setP5(b.dataset.p5); });
+setP5('fail');
+}
+</script>
+</body>
+</html>
