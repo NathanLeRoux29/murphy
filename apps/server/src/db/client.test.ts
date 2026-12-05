@@ -353,6 +353,44 @@ describe('createDb', { timeout: 20_000 }, () => {
     expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
   });
+
+  /** The mode of the base and of its write-ahead log files, as SQLite left them on disk. */
+  function modes(file: string) {
+    return ['', '-wal', '-shm'].map((suffix) => fs.statSync(file + suffix).mode & 0o777);
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'restricts the write-ahead log files to the owner while the server writes',
+    () => {
+      const file = path.join(dir, 'murphy.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      db.conversations.create();
+      expect(modes(file)).toEqual([0o600, 0o600, 0o600]);
+      db.close();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'restricts the write-ahead log files a hard stop left readable by others',
+    () => {
+      // A hard stop leaves the -wal and -shm files behind; an older version left them in 0644.
+      const running = path.join(dir, 'running.sqlite');
+      const db = createDb(running, { migrationsFolder });
+      const { id } = db.conversations.create();
+      const file = path.join(dir, 'murphy.sqlite');
+      for (const suffix of ['', '-wal', '-shm']) {
+        fs.copyFileSync(running + suffix, file + suffix);
+        fs.chmodSync(file + suffix, 0o644);
+      }
+      db.close();
+
+      const restarted = createDb(file, { migrationsFolder });
+      expect(modes(file)).toEqual([0o600, 0o600, 0o600]);
+      // The log left behind was read back: these files hold the data.
+      expect(restarted.conversations.list().map((conversation) => conversation.id)).toEqual([id]);
+      restarted.close();
+    },
+  );
 });
 
 describe('Db.transaction', () => {

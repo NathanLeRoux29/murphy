@@ -53,6 +53,11 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   const sqlite = new Database(dbPath);
   if (dbPath !== ':memory:') {
     fs.chmodSync(dbPath, 0o600);
+    // SQLite creates the -wal and -shm files with the mode of the base, but keeps those a hard
+    // stop left behind as they are: they hold recent writes, so they get the same mode.
+    for (const file of [`${dbPath}-wal`, `${dbPath}-shm`]) {
+      if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
+    }
   }
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
