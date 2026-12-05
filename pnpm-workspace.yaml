@@ -25,7 +25,7 @@ catalog:
   typescript: ~6.0.3
   vitest: ^5.1.2
   '@vitest/coverage-v8': ^5.1.2
-  '@types/node': ^24.10.0
+  '@types/node': ^26.6.11
   # Plages d'adresses IP : le serveur (lecteur de pages) et l'appli (sources locales).
   ipaddr.js: ^2.5.0
   # Exactement la version de react-native-marked : la renumérotation des sources (@murphy/shared)
