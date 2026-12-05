@@ -6,5 +6,6 @@ export * from './clientInfo';
 export * from './display';
 export * from './memory';
 export * from './personality';
+export * from './photos';
 export * from './streamEvents';
 export * from './text';
