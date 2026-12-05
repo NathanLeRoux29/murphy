@@ -44,6 +44,15 @@ export interface CreateDbOptions {
   newId?: () => string;
 }
 
+/** A missing file is skipped: SQLite removes the -wal and -shm files when a connection closes. */
+function chmodIfPresent(file: string, mode: number): void {
+  try {
+    fs.chmodSync(file, mode);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
 export function createDb(dbPath: string, options: CreateDbOptions): Db {
   const now = options.now ?? Date.now;
   const newId = options.newId ?? randomUUID;
@@ -54,10 +63,10 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   if (dbPath !== ':memory:') {
     fs.chmodSync(dbPath, 0o600);
     // SQLite creates the -wal and -shm files with the mode of the base, but keeps those a hard
-    // stop left behind as they are: they hold recent writes, so they get the same mode.
-    for (const file of [`${dbPath}-wal`, `${dbPath}-shm`]) {
-      if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
-    }
+    // stop left behind as they are: they hold recent writes, so they get the same mode. They lie
+    // next to the real file when DB_PATH is a symbolic link.
+    const realPath = fs.realpathSync(dbPath);
+    for (const file of [`${realPath}-wal`, `${realPath}-shm`]) chmodIfPresent(file, 0o600);
   }
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
