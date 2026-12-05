@@ -34,8 +34,8 @@ import {
   E2E_SEARCH_OUTAGE_TRIGGER,
   E2E_SEARCH_REPLY,
   E2E_SEARCH_TRIGGER,
-  E2E_STEPS_TRIGGER,
   E2E_SECRET_TRIGGER,
+  E2E_STEPS_TRIGGER,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
   e2eTitle,
@@ -316,12 +316,12 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     ]);
   });
 
-  it('a message asking to take its time: the fake model reads the clock, then searches the web, then cites the first result', async () => {
+  it('a message asking to take its time, a search included: the fake model reads the clock first, then searches the web, then cites the first result', async () => {
     const { url } = await startWithFake();
 
     const { events, text } = await sendInNewConversation(
       url,
-      `${E2E_STEPS_TRIGGER.toUpperCase()} pour chercher une recette de crêpes`,
+      `${E2E_STEPS_TRIGGER.toUpperCase()} et ${E2E_SEARCH_TRIGGER} une recette de crêpes`,
     );
 
     // Two steps, one after the other: the clock, too quick for the status line, then the search.

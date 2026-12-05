@@ -2,7 +2,7 @@
 # « Ce que Murphy a fait » montre la recherche qui n'a pas pu se faire. « cherche sur internet en
 # panne » fait chercher le faux modèle sur un faux SearXNG en panne (E2E_SEARCH_OUTAGE_TRIGGER,
 # dans apps/server/test/e2eServer.ts), qui répond sans source. Le libellé de l'étape est tiré au
-# sort parmi plusieurs : tous commencent par « n'a pas pu ».
+# sort parmi plusieurs (apps/server/src/tools/webSearch.ts) : tous commencent par « n'a pas pu ».
 appId: dev.murphy.app
 name: Outil en échec
 tags:

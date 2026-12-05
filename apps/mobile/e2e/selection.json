@@ -8,7 +8,7 @@
     "recherche": "Recherche dans les anciennes discussions et retour à la discussion",
     "memoire": "Mémoire : écran Mémoire et ligne « Murphy a retenu » sous une réponse",
     "signaler": "Signaler : carte d’une issue proposée, « Modifier », création, échec et annulation",
-    "outils": "Bulles d'outils : ligne d'état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec"
+    "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec"
   },
   "paths": {
     "apps/mobile/README.md": [],

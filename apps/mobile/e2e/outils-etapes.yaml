@@ -20,11 +20,11 @@ env:
 - tapOn: Message pour Murphy
 - inputText: Prends ton temps pour chercher une recette de crepes
 - tapOn: Envoyer
-# La ligne d'état nomme la recherche, deuxième étape de la réponse.
+# La ligne d'état nomme la recherche, deuxième étape de la réponse. Une seule attente : la ligne ne
+# reste que le temps de la recherche.
 - extendedWaitUntil:
-    visible: 'Murphy .*« recette de crêpes ».*'
+    visible: 'Murphy .*« recette de crêpes ».* · étape 2'
     timeout: 20000
-- assertVisible: '.*· étape 2'
 - takeScreenshot: outils-ligne-etat
 # La réponse finale ; la ligne d'état a laissé la place au nom seul.
 - extendedWaitUntil:
