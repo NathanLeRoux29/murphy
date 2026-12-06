@@ -4,6 +4,7 @@ import {
   createMessageRequestSchema,
   MAX_MESSAGE_LENGTH,
   MAX_PHOTOS_PER_MESSAGE,
+  PHOTO_EXPIRED_MESSAGE,
   PLATFORM_HEADER,
   type ClientInfo,
   type Message,
@@ -48,8 +49,6 @@ const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.'
 const INVALID_PHOTO_MESSAGE =
   `Le message doit contenir un texte de ${String(MAX_MESSAGE_LENGTH)} caractères au plus, ` +
   `de 1 à ${String(MAX_PHOTOS_PER_MESSAGE)} photos différentes, ou les deux.`;
-/** A photo unknown or taken: purged after an hour unsent, most likely. The app sends it again. */
-const PHOTO_EXPIRED = 'Une photo a expiré, renvoie-la.';
 
 /**
  * Whether the body of a message names photos, in a list that is not empty: its refusal then speaks
@@ -74,7 +73,8 @@ function appendExchange(
   return db.transaction(() => {
     const user = db.messages.append({ conversationId, role: 'user', content, status: 'complete' });
     for (const [position, photoId] of photoIds.entries()) {
-      if (!db.photos.attach(photoId, user.id, position)) throw invalidRequest(PHOTO_EXPIRED);
+      if (!db.photos.attach(photoId, user.id, position))
+        throw invalidRequest(PHOTO_EXPIRED_MESSAGE);
     }
     return { userMessageId: user.id, assistantMessageId: appendReplyRow(db, conversationId).id };
   });

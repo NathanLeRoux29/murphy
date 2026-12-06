@@ -7,10 +7,12 @@ import {
   MAX_TOOL_CALLS_PER_REPLY,
   messageSchema,
   personalityResponseSchema,
+  photoSchema,
   toolNameSchema,
   type Conversation,
   type HealthResponse,
   type PersonalityResponse,
+  type Photo,
 } from '@murphy/shared';
 import { z } from 'zod';
 
@@ -82,6 +84,11 @@ export interface ApiClient {
   listMessages(id: string): Promise<ServerMessage[]>;
   getPersonality(): Promise<PersonalityResponse>;
   putPersonality(text: string): Promise<PersonalityResponse>;
+  /**
+   * Sends a photo, a JPEG prepared on the phone (`POST /photos`): the server keeps it an hour,
+   * until a message carries it. `signal` aborts it, as a failure `offline`.
+   */
+  uploadPhoto(jpeg: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<Photo>;
 }
 
 export interface ApiClientDeps {
@@ -94,12 +101,19 @@ export interface ApiClientDeps {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/** A photo weighs up to 2 MiB: its upload gets more time than the other requests. */
+const PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
+
 /** A route of the server's contract, with what its answer must be. */
 interface Endpoint extends Route {
   /** The only success status the contract allows for this route. */
   status: number;
   /** A 404 with the error envelope on this route means the conversation does not exist. */
   conversationRoute: boolean;
+  /** Longer than the client's own delay, for a heavy body. */
+  timeoutMs?: number;
+  /** Aborts the request from outside, as a failure `offline`. */
+  signal?: AbortSignal;
 }
 
 /** What a request to the server needs, for the API client and the stream client alike. */
@@ -109,6 +123,8 @@ export interface Route {
   path: string;
   /** Sent as JSON when present. */
   body?: unknown;
+  /** Sent as is, with its media type, when present: a photo. */
+  bytes?: { data: Uint8Array<ArrayBuffer>; type: string };
   /** More headers (`clientHeaders`): they never replace the access code nor the body's type. */
   headers?: Readonly<Record<string, string>>;
 }
@@ -137,7 +153,10 @@ export function buildRequest(
     // A redirect could send the access code or the data to another server: it fails as `offline`.
     redirect: 'error',
   };
-  if (route.body !== undefined) {
+  if (route.bytes !== undefined) {
+    headers['content-type'] = route.bytes.type;
+    init.body = route.bytes.data;
+  } else if (route.body !== undefined) {
     headers['content-type'] = 'application/json';
     init.body = JSON.stringify(route.body);
   }
@@ -178,12 +197,16 @@ export function createRequester(deps: ApiClientDeps): Requester {
       // Unreadable settings: the server cannot be reached. The original error is dropped too.
       throw new ApiError({ kind: 'offline' });
     }
+    const { signal } = endpoint;
+    if (signal?.aborted === true) throw new ApiError({ kind: 'offline' });
     const controller = new AbortController();
     const { url, init } = buildRequest(settings, endpoint, controller.signal);
-
-    const timer = timers.setTimeout(() => {
+    const abort = () => {
       controller.abort();
-    }, timeoutMs);
+    };
+    signal?.addEventListener('abort', abort);
+
+    const timer = timers.setTimeout(abort, endpoint.timeoutMs ?? timeoutMs);
     let response: Response;
     let text: string;
     try {
@@ -195,6 +218,7 @@ export function createRequester(deps: ApiClientDeps): Requester {
       throw new ApiError({ kind: 'offline' });
     } finally {
       timers.clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
     }
 
     if (response.status !== endpoint.status) {
@@ -288,6 +312,18 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         conversationRoute: false,
       });
       return validate(personalityResponseSchema, data);
+    },
+    async uploadPhoto(jpeg, signal) {
+      const data = await request({
+        method: 'POST',
+        path: '/photos',
+        bytes: { data: jpeg, type: 'image/jpeg' },
+        status: 201,
+        conversationRoute: false,
+        timeoutMs: PHOTO_UPLOAD_TIMEOUT_MS,
+        ...(signal !== undefined && { signal }),
+      });
+      return validate(photoSchema, data);
     },
   };
 }

@@ -176,4 +176,21 @@ describe('grille des photos d’un message', () => {
       expect(screen.queryByText('Photo indisponible', { includeHiddenElements: true })).toBeNull();
     });
   });
+
+  describe('photos en cours d’envoi', () => {
+    it('une roue sur chaque photo, dite « en cours d’envoi »', async () => {
+      await render(<PhotoGrid photos={photos(2)} onOpen={jest.fn()} busy />);
+
+      expect(screen.getAllByTestId('photo-busy')).toHaveLength(2);
+      expect(
+        screen.getByRole('button', { name: 'Photo 1 sur 2, en cours d’envoi, la voir en grand' }),
+      ).toBeOnTheScreen();
+    });
+
+    it('sans envoi en cours, aucune roue', async () => {
+      await render(<PhotoGrid photos={photos(2)} onOpen={jest.fn()} />);
+
+      expect(screen.queryByTestId('photo-busy')).toBeNull();
+    });
+  });
 });

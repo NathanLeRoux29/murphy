@@ -41,6 +41,27 @@ describe('app.json', () => {
     expect(expo.plugins).toContainEqual(['expo-secure-store', { faceIDPermission: false }]);
   });
 
+  it('déclare expo-image-picker : l’appareil photo avec un texte en français, sans micro', () => {
+    expect(expo.plugins).toContainEqual([
+      'expo-image-picker',
+      {
+        cameraPermission: 'Murphy utilise l’appareil photo pour que tu lui envoies une photo.',
+        photosPermission: false,
+        microphonePermission: false,
+      },
+    ]);
+  });
+
+  it('ne demande sur Android aucun accès large au stockage : le sélecteur de photos s’en passe', () => {
+    // expo-image-picker et expo-file-system déclarent la lecture et l'écriture du stockage
+    // (Android 12 et avant) : le sélecteur de photos du système et le fournisseur de fichiers de
+    // l'appareil photo n'en ont pas besoin. Seule CAMERA s'ajoute (le micro est bloqué par le greffon).
+    expect(expo.android.blockedPermissions).toEqual([
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+    ]);
+  });
+
   it('ne garde pas la prise en charge du web', () => {
     expect(expo).not.toHaveProperty('web');
   });

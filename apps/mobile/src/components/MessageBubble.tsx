@@ -18,6 +18,8 @@ export interface MessageBubbleProps {
   onResend?: (() => void) | undefined;
   /** The photos of the message, in the order sent: a grid above the text. */
   photos?: readonly PhotoSource[] | undefined;
+  /** Its photos are being sent: a wheel on each one. */
+  sending?: boolean | undefined;
 }
 
 const NO_PHOTOS: readonly PhotoSource[] = [];
@@ -37,6 +39,7 @@ export const MessageBubble = memo(function MessageBubble({
   onCopy,
   onResend,
   photos = NO_PHOTOS,
+  sending = false,
 }: MessageBubbleProps) {
   const key = photosKey(photos);
   // Held like the other states of a cell: reset when it shows other photos (a cell recycled for
@@ -75,7 +78,7 @@ export const MessageBubble = memo(function MessageBubble({
       ) : (
         // Not one element for screen readers: they reach each photo, then the text.
         <View testID="user-message" style={[styles.bubble, styles.withPhotos]}>
-          <PhotoGrid photos={photos} onOpen={open} attempt={attempt} />
+          <PhotoGrid photos={photos} onOpen={open} attempt={attempt} busy={sending} />
           {content !== '' && (
             <Pressable
               accessibilityHint="Appui long pour copier le message"

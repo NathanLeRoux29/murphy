@@ -19,6 +19,7 @@
     "apps/mobile/src/api/": ["*"],
     "apps/mobile/src/navigation/": ["*"],
     "apps/mobile/src/settings/": ["*"],
+    "apps/mobile/src/photos/": ["*"],
     "apps/mobile/src/state/": ["*"],
     "apps/mobile/src/theme.ts": ["*"],
     "apps/mobile/src/fonts.ts": ["*"],
@@ -148,6 +149,38 @@
       "outils"
     ],
     "apps/mobile/src/components/Composer.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils"
+    ],
+    "apps/mobile/src/components/AddPhotoSheet.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils"
+    ],
+    "apps/mobile/src/components/PendingPhotos.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils"
+    ],
+    "apps/mobile/src/components/PhotoIcons.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils"
+    ],
+    "apps/mobile/src/components/usePhotoDraft.ts": [
       "discussion",
       "sources",
       "recherche",

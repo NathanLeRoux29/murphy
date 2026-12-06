@@ -1,8 +1,16 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View, type ImageURISource } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type ImageURISource,
+} from 'react-native';
 
 import type { PhotoSource } from '../api/photos';
-import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
+import { colors, photoOverlayColors, fontFamily, fontSize, radii, spacing } from '../theme';
 
 export interface PhotoGridProps {
   /** One to three photos, in the order sent: from the server, or files of the phone. */
@@ -14,6 +22,8 @@ export interface PhotoGridProps {
    * failure was passing.
    */
   attempt?: number | undefined;
+  /** The photos are being sent (a message written here): a wheel on each one. */
+  busy?: boolean | undefined;
 }
 
 /** Between two photos of the grid, in px (mockup of step 7). */
@@ -70,6 +80,7 @@ interface PhotoCellProps {
   /** Its share of the row or the column. */
   flex: number;
   attempt: number;
+  busy: boolean;
 }
 
 /**
@@ -84,9 +95,10 @@ const PhotoCell = memo(function PhotoCell({
   onOpen,
   flex,
   attempt,
+  busy,
 }: PhotoCellProps) {
   const { source, failed, onError } = usePhotoImage(photo, attempt);
-  const label = photoLabel(index, count);
+  const label = busy ? `${photoLabel(index, count)}, en cours d’envoi` : photoLabel(index, count);
   return (
     <Pressable
       accessibilityRole="button"
@@ -112,6 +124,11 @@ const PhotoCell = memo(function PhotoCell({
           onError={onError}
         />
       )}
+      {busy && (
+        <View testID="photo-busy" style={styles.busy}>
+          <ActivityIndicator size="small" color={photoOverlayColors.spinner} />
+        </View>
+      )}
     </Pressable>
   );
 });
@@ -121,7 +138,12 @@ const PhotoCell = memo(function PhotoCell({
  * A): one photo in 4:3, two side by side in 2:1, three in 3:2, one large on the left and two small
  * ones stacked on the right. Its size is known before any photo loads: nothing jumps.
  */
-export const PhotoGrid = memo(function PhotoGrid({ photos, onOpen, attempt = 0 }: PhotoGridProps) {
+export const PhotoGrid = memo(function PhotoGrid({
+  photos,
+  onOpen,
+  attempt = 0,
+  busy = false,
+}: PhotoGridProps) {
   const count = photos.length;
   // A new photo in a place loads afresh: its cell is not the one of the photo that failed.
   const cells = photos.map((photo, index) => (
@@ -133,6 +155,7 @@ export const PhotoGrid = memo(function PhotoGrid({ photos, onOpen, attempt = 0 }
       onOpen={onOpen}
       flex={count === 3 && index === 0 ? 2 : 1}
       attempt={attempt}
+      busy={busy}
     />
   ));
   return (
@@ -162,6 +185,13 @@ const styles = StyleSheet.create({
   grid: { width: '100%', gap: GAP, borderRadius: radii.photo, overflow: 'hidden' },
   row: { flexDirection: 'row' },
   column: { flex: 1, gap: GAP },
+  /** A dark veil under the wheel of a photo being sent (mockup of step 7). */
+  busy: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: photoOverlayColors.veil,
+  },
   cell: {
     overflow: 'hidden',
     alignItems: 'center',

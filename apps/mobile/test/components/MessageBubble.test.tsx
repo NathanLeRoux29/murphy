@@ -110,6 +110,12 @@ describe('bulle de l’utilisateur avec des photos', () => {
     expect(within(bubble).getAllByRole('button', { name: /la voir en grand$/ })).toHaveLength(3);
   });
 
+  it('pendant l’envoi des photos, une roue sur chacune', async () => {
+    await renderBubble({ photos: photos(2), sending: true });
+
+    expect(within(screen.getByTestId('user-message')).getAllByTestId('photo-busy')).toHaveLength(2);
+  });
+
   it('une photo seule : la bulle ne contient que la grille', async () => {
     await renderBubble({ photos: photos(1) });
 

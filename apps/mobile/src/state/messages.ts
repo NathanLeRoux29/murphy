@@ -1,6 +1,6 @@
 import {
-  createMessageRequestSchema,
   MAX_TOOL_CALLS_PER_REPLY,
+  PHOTO_EXPIRED_MESSAGE,
   renumberCitations,
   type Action,
   type ActionState,
@@ -26,14 +26,18 @@ import {
   type StreamHandlers,
 } from '../api/stream';
 import { systemTimers } from '../api/timers';
+import { deletePhotoFile, readPhotoBytes, type LocalPhoto } from '../photos/files';
+import { PHOTO_UNPREPARED } from '../photos/notices';
 import { useConversationStore } from './conversations';
+import { messageContent } from './messageContent';
 
 /**
  * `streaming` while the reply arrives; `retrying` while a retry waits for its first visible text
- * (the old text stays); `unsent` for a message of the user the server did not get; otherwise the
+ * (the old text stays); `sending` for a message of the user whose photos are being sent, before
+ * the message itself; `unsent` for a message of the user the server did not get; otherwise the
  * status the server saved.
  */
-export type ChatMessageStatus = MessageStatus | 'streaming' | 'retrying' | 'unsent';
+export type ChatMessageStatus = MessageStatus | 'streaming' | 'retrying' | 'sending' | 'unsent';
 
 /**
  * A tool Murphy used during a reply: a tool bubble of the server (its label is ready to show after
@@ -90,6 +94,13 @@ export interface ChatMessage {
    * of the bubble. Absent for a message without any.
    */
   photos?: readonly Photo[];
+  /**
+   * The photos of a message sent here, as prepared on the phone (their files), in order: shown in
+   * the bubble, and sent again by « Réessayer ». Kept until the server holds the message (`start`
+   * of its stream, or a read that shows it): the bubble then shows the server's copies. Absent for
+   * a message without any, and for a message read from the server.
+   */
+  localPhotos?: readonly LocalPhoto[];
 }
 
 interface MessagesState {
@@ -126,20 +137,23 @@ interface MessagesState {
    */
   reload(): Promise<void>;
   /**
-   * Sends a message (trimmed, validated by the shared schema) to the open conversation.
-   * Returns `false`, sending nothing, when the text is empty or too long, the conversation is
-   * not loaded yet, or a reply is coming.
+   * Sends a message (trimmed, validated by the shared schema, `messageContent`) to the open
+   * conversation, with its photos: each one is sent first (`uploadPhoto`), then the message with
+   * their ids. The store owns the files of the photos from then on, and deletes them once they are
+   * no longer needed. Returns `false`, sending nothing, when the text is empty without a photo or
+   * too long, there are too many photos, the conversation is not loaded yet, or a reply is coming.
    */
-  send(content: string): boolean;
+  send(content: string, photos?: readonly LocalPhoto[]): boolean;
   /**
    * Opens a conversation just created here, known to be empty (nothing is read), and sends its
    * first message, like `send`. The reply in progress elsewhere is stopped, as by `open`. Returns
-   * `false`, opening and sending nothing, when the text is empty or too long.
+   * `false`, opening and sending nothing, when `send` would refuse the text and the photos.
    */
-  sendFirst(conversationId: string, content: string): boolean;
+  sendFirst(conversationId: string, content: string, photos?: readonly LocalPhoto[]): boolean;
   /**
-   * Sends an `unsent` message again, as a new message at the end. Returns `false`, sending
-   * nothing, when `key` is not an unsent message or `send` would refuse.
+   * Sends an `unsent` message again, as a new message at the end, all its photos sent again (the
+   * server purges those a message never took). Returns `false`, sending nothing, when `key` is not
+   * an unsent message or `send` would refuse.
    */
   resend(key: string): boolean;
   /**
@@ -213,8 +227,18 @@ type ActionWatchPause = 'background' | 'screen';
 
 export type MessageStore = UseBoundStore<StoreApi<MessagesState>>;
 
+/** The files of the prepared photos: read to send them, deleted once no longer needed. */
+interface PhotoFiles {
+  read(uri: string): Promise<Uint8Array<ArrayBuffer>>;
+  remove(uri: string): void;
+}
+
+const devicePhotoFiles: PhotoFiles = { read: readPhotoBytes, remove: deletePhotoFile };
+
 export interface MessageStoreDeps {
-  api: Pick<ApiClient, 'listMessages'>;
+  api: Pick<ApiClient, 'listMessages' | 'uploadPhoto'>;
+  /** The phone's files by default. */
+  photoFiles?: PhotoFiles;
   stream: StreamDeps;
   timers: Timers;
   /**
@@ -385,14 +409,31 @@ function fromServer(message: ServerMessage): ChatMessage {
 /** A message sent here whose request failed `offline`: the server may hold it or not. */
 interface PendingCheck {
   text: string;
+  /** The ids of its photos, sent before it, in order. */
+  photoIds: readonly string[];
   /** The ids of the messages shown when it was sent. */
   knownIds: ReadonlySet<string>;
 }
 
-/** Whether the server saved it: its last message of the user is this text, and a new one. */
+/**
+ * Whether the server saved it: its last message of the user is a new one, with this text and
+ * these photos.
+ */
 function isSaved(messages: ServerMessage[], check: PendingCheck): boolean {
   const lastUser = messages.findLast((message) => message.role === 'user');
-  return lastUser?.content === check.text && !check.knownIds.has(lastUser.id);
+  if (lastUser?.content !== check.text || check.knownIds.has(lastUser.id)) return false;
+  const photoIds = (lastUser.photos ?? []).map((photo) => photo.id);
+  return (
+    photoIds.length === check.photoIds.length &&
+    photoIds.every((id, index) => id === check.photoIds[index])
+  );
+}
+
+/** Whether the server refused a message because it lost one of its photos. */
+function isPhotoExpired(failure: ApiFailure): boolean {
+  return (
+    failure.kind === 'server' && failure.status === 400 && failure.message === PHOTO_EXPIRED_MESSAGE
+  );
 }
 
 /**
@@ -446,6 +487,19 @@ type ReadResult =
   | { ok: true; messages: ServerMessage[]; seq: number }
   | { ok: false; failure: ApiFailure; conversationId: string };
 
+/** A message of the user sent here, from its photos to its reply. */
+interface OutgoingMessage {
+  conversationId: string;
+  /** Its bubble. */
+  userKey: string;
+  /** The bubble of its reply, added once its photos are sent. */
+  replyKey: string;
+  text: string;
+  localPhotos: readonly LocalPhoto[];
+  /** The ids of the messages shown when it was sent (`PendingCheck`). */
+  knownIds: ReadonlySet<string>;
+}
+
 /** The bubble a reply stream writes to. */
 interface ReplyTarget {
   /** The conversation of the stream. */
@@ -463,6 +517,7 @@ interface ReplyTarget {
 }
 
 export function createMessageStore(deps: MessageStoreDeps): MessageStore {
+  const photoFiles = deps.photoFiles ?? devicePhotoFiles;
   /** Bumped by `open`: the answers and stream events of a conversation left since are ignored. */
   let generation = 0;
   let localCount = 0;
@@ -600,9 +655,40 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       if (changed.length > 0) set({ messages: { ...messages, ...Object.fromEntries(changed) } });
     }
 
+    /** Deletes the files of the photos of these messages, sent here. */
+    function discardPhotos(items: readonly ChatMessage[]): void {
+      for (const item of items) {
+        for (const photo of item.localPhotos ?? []) photoFiles.remove(photo.uri);
+      }
+    }
+
+    /** The server holds the message `key`: its files go, and its bubble shows the server's copies. */
+    function serverHolds(key: string): void {
+      const item = get().messages[key];
+      if (item?.localPhotos === undefined) return;
+      discardPhotos([item]);
+      const held: ChatMessage = { ...item };
+      delete held.localPhotos;
+      set({ messages: { ...get().messages, [key]: held } });
+    }
+
     function fail(failure: ApiFailure, conversationId: string): void {
       set({ error: failureMessage(failure), errorCode: null, errorKind: failure.kind });
       deps.onFailure?.(failure, conversationId);
+    }
+
+    /** The reply, or the upload of its photos, is over for the user: the send button comes back. */
+    function replyOver(): void {
+      active = null;
+      set({ replying: false });
+      // The stream no longer brings the decisions: an action still running is read again, the
+      // count afresh, and a read asked during the reply is done now.
+      polls = 0;
+      if (readAfterReply) {
+        readAfterReply = false;
+        void get().refreshActions();
+      }
+      watchRunning();
     }
 
     /** Whether a send, a resend or a retry may start now. */
@@ -652,6 +738,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const item = local[key];
         return item?.status === 'unsent' ? [item] : [];
       });
+      // The server shows its own copies of the photos sent: the files on the phone go.
+      discardPhotos(Object.values(local).filter((item) => item.status !== 'unsent'));
       const known = shownActions(local);
       set({
         keys: [...messages.map((message) => message.id), ...unsent.map((item) => item.key)],
@@ -830,16 +918,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       /** The reply is over for the user: the send button comes back. */
       function release(): void {
         if (active !== control) return;
-        active = null;
-        set({ replying: false });
-        // The stream no longer brings the decisions: an action still running is read again, the
-        // count afresh, and a read asked during the reply is done now.
-        polls = 0;
-        if (readAfterReply) {
-          readAfterReply = false;
-          void get().refreshActions();
-        }
-        watchRunning();
+        replyOver();
       }
 
       // `open` stops the reply in progress, and a stopped stream reports nothing but `onEnd`;
@@ -849,7 +928,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         onStart({ userMessageId, assistantMessageId }) {
           started = true;
           deps.onSuccess?.();
-          if (userKey !== null) patch(userKey, { id: userMessageId });
+          if (userKey !== null) {
+            patch(userKey, { id: userMessageId });
+            serverHolds(userKey);
+          }
           patch(replyKey, { id: assistantMessageId });
         },
         onDelta(chunk) {
@@ -977,6 +1059,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       actionSeen.clear();
       const previous = active;
       active = null;
+      // The messages left go, unsent ones included: their photos are no longer needed.
+      discardPhotos(Object.values(get().messages));
       set({
         conversationId,
         keys: [],
@@ -990,18 +1074,117 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       previous?.stop();
     }
 
-    function sendText(conversationId: string, text: string): void {
+    /** Sends `text` and its photos (`localPhotos`), as a new message of the user at the end. */
+    function sendText(
+      conversationId: string,
+      text: string,
+      localPhotos: readonly LocalPhoto[] = [],
+    ): void {
       localCount += 1;
       const userKey = `local-user-${String(localCount)}`;
       const replyKey = `local-reply-${String(localCount)}`;
       const knownIds: ReadonlySet<string> = new Set(
         Object.values(get().messages).flatMap((item) => (item.id === null ? [] : [item.id])),
       );
+      const withPhotos = localPhotos.length > 0;
       set({
-        keys: [...get().keys, userKey, replyKey],
+        keys: [...get().keys, userKey],
         messages: {
           ...get().messages,
-          [userKey]: { key: userKey, id: null, role: 'user', content: text, status: 'complete' },
+          [userKey]: {
+            key: userKey,
+            id: null,
+            role: 'user',
+            content: text,
+            status: withPhotos ? 'sending' : 'complete',
+            ...(withPhotos && { localPhotos }),
+          },
+        },
+      });
+      const message = { conversationId, userKey, replyKey, text, localPhotos, knownIds };
+      if (withPhotos) uploadPhotos(message, false);
+      else startReply(message, [], false);
+    }
+
+    /**
+     * Sends the photos of a message, one after the other, then the message (`startReply`). The
+     * send button is a stop button meanwhile: `stop` aborts the upload, and the message is unsent,
+     * as after a failed upload, whose failure shows. `retried`: the photos are sent again because
+     * the server lost one (`isPhotoExpired`).
+     */
+    function uploadPhotos(message: OutgoingMessage, retried: boolean): void {
+      const { conversationId, userKey, localPhotos } = message;
+      const uploadGeneration = generation;
+      const controller = new AbortController();
+      /** The upload is over, as `status`: the send button comes back. */
+      const end = (status: ChatMessageStatus) => {
+        patch(userKey, { status });
+        replyOver();
+      };
+      const control: StreamControl = {
+        stop() {
+          const wasCurrent = current();
+          controller.abort();
+          if (wasCurrent) end('unsent');
+        },
+      };
+      // Still the upload of the open conversation, neither stopped nor left.
+      const current = () => active === control && uploadGeneration === generation;
+      sends += 1;
+      stopPolling();
+      active = control;
+      set({ replying: true, error: null, errorCode: null, errorKind: null });
+
+      void (async () => {
+        const uploaded: Photo[] = [];
+        for (const photo of localPhotos) {
+          let bytes: Uint8Array<ArrayBuffer>;
+          try {
+            bytes = await photoFiles.read(photo.uri);
+          } catch {
+            // The file is gone (the system may clear the cache of an app): nothing can bring it back.
+            if (!current()) return;
+            end('unsent');
+            set({ error: PHOTO_UNPREPARED, errorCode: null, errorKind: null });
+            return;
+          }
+          if (!current()) return;
+          try {
+            uploaded.push(await deps.api.uploadPhoto(bytes, controller.signal));
+          } catch (error) {
+            if (!current()) return;
+            end('unsent');
+            fail(failureOf(error), conversationId);
+            return;
+          }
+        }
+        if (!current()) return;
+        deps.onSuccess?.();
+        active = null;
+        // The server holds them now: the reply knows how many photos it looks at.
+        patch(userKey, { status: 'complete', photos: uploaded });
+        startReply(
+          message,
+          uploaded.map((photo) => photo.id),
+          retried,
+        );
+      })();
+    }
+
+    /**
+     * Sends the message itself, with the ids of its photos, and follows the reply. A message the
+     * server refused because it lost a photo is sent again, photos first, once.
+     */
+    function startReply(
+      message: OutgoingMessage,
+      photoIds: readonly string[],
+      retried: boolean,
+    ): void {
+      const { conversationId, userKey, replyKey, text, knownIds } = message;
+      set({
+        keys: [...get().keys, replyKey],
+        messages: {
+          ...get().messages,
           [replyKey]: {
             key: replyKey,
             id: null,
@@ -1019,16 +1202,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           previousStatus: null,
           onFailure(failure) {
             remove(replyKey);
+            if (!retried && isPhotoExpired(failure)) {
+              patch(userKey, { status: 'sending' });
+              uploadPhotos(message, true);
+              return;
+            }
             fail(failure, conversationId);
             if (failure.kind === 'offline') {
-              checking.set(userKey, { text, knownIds });
+              checking.set(userKey, { text, photoIds, knownIds });
               void confirmUnsent(userKey, failure);
             } else {
               patch(userKey, { status: 'unsent' });
             }
           },
         },
-        (handlers) => sendMessage(deps.stream, conversationId, text, handlers),
+        (handlers) => sendMessage(deps.stream, conversationId, text, handlers, photoIds),
       );
     }
 
@@ -1062,20 +1250,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return read();
       },
 
-      sendFirst(conversationId, content) {
-        const parsed = createMessageRequestSchema.safeParse({ content });
-        if (!parsed.success) return false;
+      sendFirst(conversationId, content, photos = []) {
+        const text = messageContent(content, photos.length);
+        if (text === null) return false;
         // Created here a moment ago: it has no messages to read.
         leave(conversationId, true);
-        sendText(conversationId, parsed.data.content);
+        sendText(conversationId, text, photos);
         return true;
       },
 
-      send(content) {
+      send(content, photos = []) {
         const { conversationId } = get();
-        const parsed = createMessageRequestSchema.safeParse({ content });
-        if (conversationId === null || !canSend() || !parsed.success) return false;
-        sendText(conversationId, parsed.data.content);
+        const text = messageContent(content, photos.length);
+        if (conversationId === null || !canSend() || text === null) return false;
+        sendText(conversationId, text, photos);
         return true;
       },
 
@@ -1084,7 +1272,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const message = messages[key];
         if (conversationId === null || !canSend() || message?.status !== 'unsent') return false;
         remove(key);
-        sendText(conversationId, message.content);
+        sendText(conversationId, message.content, message.localPhotos);
         return true;
       },
 

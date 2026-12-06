@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 
 import {
   colors,
+  photoOverlayColors,
   fontFamily,
   fontSize,
   headerScreenOptions,
@@ -275,5 +276,25 @@ describe('jetons figés', () => {
     expect(() => {
       Object.assign(tokens, { injected: 1 });
     }).toThrow(TypeError);
+  });
+});
+
+describe('photos en attente dans la barre de saisie (maquette de l’étape 7)', () => {
+  it('donne une croix blanche sur un disque noir à 85 % au liseré clair, et une roue sur un voile', () => {
+    expect(photoOverlayColors).toEqual({
+      removeDisc: '#000000D9',
+      removeBorder: '#FFFFFF80',
+      removeCross: colors.textStrong,
+      veil: '#0000008C',
+      spinner: colors.textStrong,
+      dangerText: '#FCA5A5',
+    });
+    expect(Object.isFrozen(photoOverlayColors)).toBe(true);
+  });
+
+  it('l’erreur rose atteint 4.5:1 sur son fond sombre', () => {
+    expect(
+      contrastRatio(photoOverlayColors.dangerText, colors.dangerBackground),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 });

@@ -62,4 +62,22 @@ describe('buildRequest', () => {
     expect(init.body).toBe('{"title":"Crêpes"}');
     expect(new Headers(init.headers).get('content-type')).toBe('application/json');
   });
+
+  it('avec des octets : le corps tel quel, avec son type, jamais un type venu des en-têtes', () => {
+    const data = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const { init } = buildRequest(
+      settings,
+      {
+        method: 'POST',
+        path: '/photos',
+        bytes: { data, type: 'image/jpeg' },
+        headers: { 'Content-Type': 'text/plain' },
+      },
+      new AbortController().signal,
+    );
+    expect(init.body).toBe(data);
+    const headers = new Headers(init.headers);
+    expect(headers.get('content-type')).toBe('image/jpeg');
+    expect(headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
 });
