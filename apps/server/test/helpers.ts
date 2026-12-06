@@ -1,4 +1,7 @@
+import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeStreamEvent, splitSseBlocks, type StreamEvent } from '@murphy/shared';
 import type { FastifyInstance } from 'fastify';
@@ -26,9 +29,13 @@ export interface TestAppOverrides {
   dbOptions?: Partial<CreateDbOptions>;
   /** A database file instead of the in-memory database, to reopen it once closed. */
   dbPath?: string;
+  /** The folder of the photos; a new temporary folder by default, removed after the test. */
+  photosDir?: string;
   /** Environment variables merged into the test config before `loadConfig`. */
   env?: Record<string, string>;
   timers?: Timers;
+  /** The timer of the photos' purge. */
+  photoTimers?: Timers;
   /** The services of web search, fakes only: given, the model is offered `web_search`. */
   web?: WebSearchServices;
   /** Tools offered besides those of production: the test write tool, say. */
@@ -38,6 +45,7 @@ export interface TestAppOverrides {
 export interface TestApp {
   app: FastifyInstance;
   db: Db;
+  photosDir: string;
   authHeaders: { authorization: string };
 }
 
@@ -63,6 +71,15 @@ function testConfig(overrides: TestAppOverrides): Config {
   });
 }
 
+/** A folder of photos of its own, not created yet (the app creates it), removed after the test. */
+function temporaryPhotosDir(): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-test-'));
+  onTestFinished(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  return path.join(root, 'photos');
+}
+
 /** Builds the real app on an in-memory database by default; closed automatically after each test. */
 export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<TestApp> {
   const config = testConfig(overrides);
@@ -73,9 +90,11 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
   onTestFinished(() => {
     db.close();
   });
+  const photosDir = overrides.photosDir ?? temporaryPhotosDir();
   const app = await buildApp({
     config,
     db,
+    photosDir,
     llm: overrides.llm ?? stubLlm(),
     tools: createToolRegistry([
       ...createProductionTools({ web: overrides.web }).all(),
@@ -84,10 +103,11 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),
+    ...(overrides.photoTimers === undefined ? {} : { photoTimers: overrides.photoTimers }),
   });
   // Cleanups run in reverse order: the app closes before the database.
   onTestFinished(() => app.close());
-  return { app, db, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };
+  return { app, db, photosDir, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };
 }
 
 export interface TestServer extends TestApp {

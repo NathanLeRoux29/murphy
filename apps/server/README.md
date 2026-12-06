@@ -19,6 +19,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Mémoire](#mémoire)
 - [Confirmation avant écriture](#confirmation-avant-écriture)
 - [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)
+- [Photos](#photos)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -156,7 +157,7 @@ Le compte rendu n'affiche **ni la clé, ni l'URL, ni le nom d'hôte du modèle**
 
 ## Référence de l'API
 
-Toutes les réponses sont en JSON, sauf les flux de réponse, qui sont en SSE (voir la section suivante).
+Toutes les réponses sont en JSON, sauf les flux de réponse, qui sont en SSE (voir la section suivante), et les photos (`GET /photos/:id`), qui sont en JPEG.
 
 ### Authentification
 
@@ -170,30 +171,34 @@ Le mot `Bearer` peut s'écrire en majuscules ou en minuscules ; il est suivi d'u
 
 ### Limitation de débit
 
-Le serveur accepte **300 requêtes par minute et par adresse IP**, sur toutes les routes. Les requêtes sont comptées **avant** la vérification du code d'accès : les essais avec un mauvais code comptent aussi, ce qui empêche de deviner le code par essais successifs. Au-delà, il répond `429` avec un en-tête `retry-after` (le nombre de secondes à attendre). Les réponses JSON portent les en-têtes `x-ratelimit-limit`, `x-ratelimit-remaining` et `x-ratelimit-reset`.
+Le serveur accepte **300 requêtes par minute et par adresse IP**, sur toutes les routes sauf l'envoi de photos (voir plus bas). Les requêtes sont comptées **avant** la vérification du code d'accès : les essais avec un mauvais code comptent aussi, ce qui empêche de deviner le code par essais successifs. Au-delà, il répond `429` avec un en-tête `retry-after` (le nombre de secondes à attendre). Les réponses JSON portent les en-têtes `x-ratelimit-limit`, `x-ratelimit-remaining` et `x-ratelimit-reset`.
+
+L'envoi d'une photo (`POST /photos`) a sa propre limite, plus basse : **30 photos par minute et par adresse IP**, car chaque photo est écrite sur le disque. Cette route a **son propre compteur, qui remplace le compteur global** pour elle : un envoi de photo ne compte pas dans les 300 requêtes des autres routes, et les autres routes ne comptent pas dans les 30 photos. Les essais avec un mauvais code comptent aussi dans ce compteur.
 
 Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un proxy inverse, toutes les requêtes partageraient la même limite.
 
 ### Routes
 
-| Méthode  | Chemin                              | Rôle                                                                                                | Succès                          |
-| -------- | ----------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                               | `200`                           |
-| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`       | `200`                           |
-| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                         | `201`, la conversation          |
-| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                  | `200`, la conversation          |
-| `DELETE` | `/conversations/:id`                | Supprime la conversation et ses messages ; une réponse en cours est abandonnée                      | `204`, sans corps               |
-| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                        | `200`                           |
-| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…" }`. La réponse arrive en flux SSE.                      | `200`, flux `text/event-stream` |
-| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE. | `200`, flux `text/event-stream` |
-| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                | `200`                           |
-| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                  | `201`, le fait                  |
-| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                           | `200`, le fait                  |
-| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                    | `204`, sans corps               |
-| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                       | `204`, sans corps               |
-| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                              | `200`, `{ "events": [...] }`    |
-| `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                  | `200`, l'action                 |
-| `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`     | `200`, l'action                 |
+| Méthode  | Chemin                              | Rôle                                                                                                | Succès                               |
+| -------- | ----------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                               | `200`                                |
+| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`       | `200`                                |
+| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                         | `201`, la conversation               |
+| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                  | `200`, la conversation               |
+| `DELETE` | `/conversations/:id`                | Supprime la conversation, ses messages et leurs photos ; une réponse en cours est abandonnée        | `204`, sans corps                    |
+| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                        | `200`                                |
+| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…" }`. La réponse arrive en flux SSE.                      | `200`, flux `text/event-stream`      |
+| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE. | `200`, flux `text/event-stream`      |
+| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                | `200`                                |
+| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                  | `201`, le fait                       |
+| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                           | `200`, le fait                       |
+| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                    | `204`, sans corps                    |
+| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                       | `204`, sans corps                    |
+| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                              | `200`, `{ "events": [...] }`         |
+| `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                  | `200`, l'action                      |
+| `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`     | `200`, l'action                      |
+| `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))             | `201`, `{ "id", "width", "height" }` |
+| `GET`    | `/photos/:id`                       | Rend le fichier d'une photo, en `image/jpeg`                                                        | `200`, le fichier                    |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -223,6 +228,7 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 - **Titre** : de 1 à 120 caractères, après le même nettoyage.
 - Les caractères sont comptés en **points de code Unicode** : un emoji simple compte pour 1, même si JavaScript le compte pour 2.
 - Un corps de plus de 1 Mio est refusé (`413`).
+- **Photo** (`POST /photos`) : 2 Mio au plus (2 097 152 octets, `413` au-delà), 4096 px au plus de chaque côté.
 
 ### Erreurs
 
@@ -232,23 +238,29 @@ Toutes les erreurs JSON ont la même forme :
 { "error": { "code": "not_found", "message": "Conversation introuvable." } }
 ```
 
-| Statut | `code`            | Message                                                                                  | Quand                                                                                                                                         |
-| ------ | ----------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                                                  | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                              |
-| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.`                                  | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                 |
-| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`                                      | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                              |
-| `400`  | `invalid_request` | `Requête invalide.`                                                                      | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                    |
-| `413`  | `invalid_request` | `Requête invalide.`                                                                      | Corps de plus de 1 Mio                                                                                                                        |
-| `415`  | `invalid_request` | `Requête invalide.`                                                                      | Type de contenu non pris en charge (utiliser `Content-Type: application/json`)                                                                |
-| `401`  | `unauthorized`    | `Code d'accès incorrect.`                                                                | Code d'accès absent ou incorrect                                                                                                              |
-| `404`  | `not_found`       | `Conversation introuvable.`                                                              | Aucune conversation avec cet identifiant                                                                                                      |
-| `404`  | `not_found`       | `Route introuvable.`                                                                     | Chemin inconnu                                                                                                                                |
-| `409`  | `conflict`        | `Une réponse est déjà en cours.`                                                         | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes. |
-| `409`  | `conflict`        | `Rien à réessayer.`                                                                      | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                           |
-| `409`  | `conflict`        | `Une action de cette conversation est en cours. Réessaie une fois qu'elle est terminée.` | Suppression d'une conversation dont une action s'exécute (voir [Confirmation avant écriture](#confirmation-avant-écriture))                   |
-| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`                                         | Envoi ou reprise pendant l'arrêt du serveur                                                                                                   |
-| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`                                            | Plus de 300 requêtes dans la minute depuis la même adresse IP                                                                                 |
-| `500`  | `internal`        | `Erreur interne du serveur.`                                                             | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                          |
+| Statut | `code`            | Message                                                                                  | Quand                                                                                                                                                                                              |
+| ------ | ----------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de conversation invalide.`                                                  | `:id` n'est pas un UUID. Vérifié avant le corps.                                                                                                                                                   |
+| `400`  | `invalid_request` | `Le message doit contenir entre 1 et 20000 caractères.`                                  | Corps d'envoi absent, sans `content` texte, vide ou trop long                                                                                                                                      |
+| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`                                      | Corps de renommage absent, sans `title` texte, vide ou trop long                                                                                                                                   |
+| `400`  | `invalid_request` | `Requête invalide.`                                                                      | JSON mal formé ou dangereux (`__proto__`…), URL mal formée                                                                                                                                         |
+| `400`  | `invalid_request` | `La photo doit être un fichier JPEG valide.`                                             | Corps de `POST /photos` qui n'est pas un JPEG bien formé (PNG, texte, JPEG tronqué, corps vide…)                                                                                                   |
+| `400`  | `invalid_request` | `La photo dépasse 4096 px de côté.`                                                      | Photo plus large ou plus haute que 4096 px                                                                                                                                                         |
+| `400`  | `invalid_request` | `Identifiant de photo invalide.`                                                         | `:id` de `GET /photos/:id` n'est pas un UUID                                                                                                                                                       |
+| `413`  | `invalid_request` | `Requête invalide.`                                                                      | Corps de plus de 1 Mio (2 Mio pour une photo)                                                                                                                                                      |
+| `415`  | `invalid_request` | `Requête invalide.`                                                                      | Type de contenu non pris en charge (utiliser `Content-Type: application/json`, ou `image/jpeg` pour une photo)                                                                                     |
+| `415`  | `invalid_request` | `La photo doit être envoyée en image/jpeg.`                                              | `POST /photos` sans en-tête `Content-Type`, ou avec un corps JSON (un corps vide envoyé en `image/jpeg` donne le `400` « La photo doit être un fichier JPEG valide. »)                             |
+| `401`  | `unauthorized`    | `Code d'accès incorrect.`                                                                | Code d'accès absent ou incorrect                                                                                                                                                                   |
+| `404`  | `not_found`       | `Conversation introuvable.`                                                              | Aucune conversation avec cet identifiant                                                                                                                                                           |
+| `404`  | `not_found`       | `Route introuvable.`                                                                     | Chemin inconnu                                                                                                                                                                                     |
+| `404`  | `not_found`       | `Photo introuvable.`                                                                     | Aucune photo avec cet identifiant, ou son fichier a disparu                                                                                                                                        |
+| `409`  | `conflict`        | `Une réponse est déjà en cours.`                                                         | Envoi ou reprise pendant qu'une réponse est générée dans la même conversation. Juste après un stop, ce cas peut durer quelques millisecondes.                                                      |
+| `409`  | `conflict`        | `Rien à réessayer.`                                                                      | Reprise alors que la dernière réponse est complète, ou que la conversation est vide                                                                                                                |
+| `409`  | `conflict`        | `Une action de cette conversation est en cours. Réessaie une fois qu'elle est terminée.` | Suppression d'une conversation dont une action s'exécute (voir [Confirmation avant écriture](#confirmation-avant-écriture))                                                                        |
+| `409`  | `conflict`        | `Le serveur s'arrête. Réessaie dans un instant.`                                         | Envoi ou reprise pendant l'arrêt du serveur                                                                                                                                                        |
+| `429`  | `rate_limited`    | `Trop de requêtes. Réessaie dans un instant.`                                            | Plus de 300 requêtes dans la minute depuis la même adresse IP, ou plus de 30 photos                                                                                                                |
+| `500`  | `internal`        | `Erreur interne du serveur.`                                                             | Erreur inattendue (le détail est dans le journal du serveur, jamais dans la réponse)                                                                                                               |
+| `507`  | `internal`        | `Le disque du serveur est plein : la photo n'a pas pu être enregistrée.`                 | Plus de place sur le disque pour écrire le fichier de la photo. Un disque déjà plein peut aussi donner le `500` ci-dessus : l'écriture de la ligne dans SQLite échoue alors avant celle du fichier |
 
 Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
 
@@ -1193,12 +1205,47 @@ Le serveur de bout en bout (`pnpm e2e:serve`) joue la fonction sans jamais joind
 
 Le faux modèle répond « Je te propose cette issue : relis-la, puis crée-la ou annule-la. » quand l'issue est proposée, « Je ne peux pas proposer cette issue : elle contient ce qui ressemble à un code, et le dépôt est public. » quand le filtre des secrets la refuse. Le faux GitHub fait échouer une seule fois la création d'une issue dont le titre contient « panne », comme `test_note`.
 
+## Photos
+
+Le propriétaire peut envoyer des photos à Murphy. L'appli les réduit avant l'envoi ; le serveur les vérifie et les range.
+
+### Envoyer une photo
+
+`POST /photos` prend le fichier JPEG brut, avec `Content-Type: image/jpeg`, pas de JSON ni de formulaire. Le serveur vérifie que c'est bien un JPEG : marqueur de début, segments bien formés, une image de base, étendue ou progressive (les autres sortes sont refusées), marqueur de fin, et une taille lue dans l'en-tête de 1 à 4096 px de chaque côté. Il n'ouvre pas l'image : il lit seulement sa structure.
+
+Il répond `201` avec `{ "id", "width", "height" }`. L'identifiant est tiré au hasard par le serveur ; le fichier est nommé d'après lui, jamais d'après un nom venu du téléphone.
+
+### Métadonnées retirées
+
+Avant d'écrire le fichier, le serveur ne garde que ce qu'il faut pour afficher l'image : l'image elle-même, ses tables, et trois segments qui disent comment lire les couleurs, réduits à cela : APP0 JFIF réécrit à ses 16 octets, sans miniature (une miniature peut montrer l'image d'avant un recadrage), APP14 Adobe coupé à son en-tête, et APP2 profil de couleur ICC, dont l'en-tête de chaque morceau est vérifié. La taille de l'en-tête de l'image et celle de l'intervalle de reprise doivent être exactes. Tout le reste est retiré, même si l'appli l'a déjà fait :
+
+- les segments EXIF (dont la **position GPS**), XMP, IPTC et les commentaires ;
+- tout ce qui suit le marqueur de fin : les « photos animées » de certains téléphones y collent une **vidéo avec le son**.
+
+### Rendre une photo
+
+`GET /photos/:id` rend le fichier en `image/jpeg`, avec le code d'accès comme toute autre route. L'en-tête `cache-control: private, max-age=31536000, immutable` permet à l'appli de garder la photo en cache : le fichier ne change jamais sous son identifiant.
+
+### Photos jamais rattachées
+
+Une photo est envoyée avant le message qui la porte. Si ce message n'arrive jamais (envoi abandonné), la photo reste rattachée à rien : **toutes les 10 minutes**, le serveur efface celles qui ont plus d'une heure, ligne et fichier.
+
+Au démarrage, le serveur fait aussi le ménage : il efface les fichiers sans ligne dans la base, les fichiers temporaires d'une écriture coupée, et les photos rattachées à rien dont le fichier manque. Une photo rattachée à un message dont le fichier manque reste en base : l'appli l'affiche comme une photo qui ne peut pas être chargée. Le journal donne le nombre de fichiers et de lignes effacés.
+
+### Suppression avec la discussion
+
+Supprimer une discussion supprime ses messages, leurs photos et leurs fichiers. Un fichier qui ne peut pas être effacé est noté dans le journal (`photo file not erased`, avec l'identifiant de la photo) sans bloquer la suppression ; il sera effacé au prochain démarrage.
+
 ## Données et sauvegarde
 
 Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
 
 - `apps/server/data/murphy.sqlite` avec la valeur par défaut et les commandes `pnpm` ;
 - `/data/murphy.sqlite` dans le conteneur Docker.
+
+Les photos sont à côté, dans un dossier nommé d'après la base : `murphy.photos/` pour `murphy.sqlite` (`apps/server/data/murphy.photos/`, ou `/data/murphy.photos/` dans le conteneur : le volume `/data` le contient déjà). Deux bases d'un même dossier (`murphy.sqlite` et `essai.sqlite`, par exemple) ont donc chacune leurs photos, et le ménage du démarrage de l'une ne touche jamais celles de l'autre. Le dossier a les droits `700` et chaque photo les droits `600`. **Sauvegarde ce dossier avec la base** : sans lui, les messages gardent leurs photos, mais elles ne s'affichent plus.
+
+Effacer une photo (discussion supprimée, photo jamais rattachée) supprime son fichier, mais **ne l'efface pas physiquement du disque** : comme pour tout fichier supprimé, ses octets peuvent rester sur le disque jusqu'à ce qu'ils soient réécrits. Un disque chiffré protège ces restes.
 
 Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mode WAL (_write-ahead log_) : à côté du fichier, SQLite tient deux fichiers compagnons, `murphy.sqlite-wal` et `murphy.sqlite-shm`. Les dernières écritures peuvent se trouver dans le `-wal` : **copier seulement `murphy.sqlite` pendant que le serveur tourne peut donner une sauvegarde incomplète ou abîmée.**
 
@@ -1231,33 +1278,44 @@ docker cp murphy:/tmp/murphy-sauvegarde.sqlite ./sauvegarde.sqlite
 
 `docker cp` garde les droits du fichier d'origine : la copie sur la machine est donc aussi en `600`. Le fichier de `/tmp` reste dans le conteneur jusqu'à ce qu'il soit recréé, lisible seulement par l'utilisateur du serveur.
 
+Copie ensuite le dossier des photos. Chaque photo est écrite en entier ou pas du tout (fichier temporaire puis renommage) : une copie pendant que le serveur tourne ne prend jamais une photo à moitié écrite.
+
+```bash
+(umask 077 && cp -a apps/server/data/murphy.photos photos-sauvegarde)
+docker cp murphy:/data/murphy.photos ./photos-sauvegarde
+```
+
+La première ligne vaut sans Docker, depuis la racine du dépôt ; la seconde avec Docker.
+
 ### Sauvegarder serveur arrêté
 
-Sans Docker : arrête le serveur (voir [Arrêt du serveur](#arrêt-du-serveur)), puis copie **tous** les fichiers `murphy.sqlite*` du dossier.
+Sans Docker : arrête le serveur (voir [Arrêt du serveur](#arrêt-du-serveur)), puis copie **tous** les fichiers `murphy.sqlite*` du dossier, et le dossier `murphy.photos/`.
 
-Avec Docker : après un `docker stop`, le serveur a fermé la base proprement et le fichier `murphy.sqlite` suffit :
+Avec Docker : après un `docker stop`, le serveur a fermé la base proprement et le fichier `murphy.sqlite` suffit pour la base ; copie aussi le dossier des photos :
 
 ```bash
 docker stop murphy
 docker cp murphy:/data/murphy.sqlite ./sauvegarde.sqlite
+docker cp murphy:/data/murphy.photos ./photos-sauvegarde
 docker start murphy
 ```
 
 ### Restaurer
 
-Sans Docker : arrête le serveur, mets les fichiers `murphy.sqlite-wal` et `murphy.sqlite-shm` de côté s'ils existent, remplace `murphy.sqlite` par la sauvegarde, puis relance le serveur.
+Sans Docker : arrête le serveur, mets les fichiers `murphy.sqlite-wal` et `murphy.sqlite-shm` de côté s'ils existent, remplace `murphy.sqlite` par la sauvegarde et le dossier `murphy.photos/` par celui de la sauvegarde, puis relance le serveur. Au démarrage, le serveur remet le dossier des photos en `700`.
 
 Avec Docker :
 
 ```bash
 docker stop murphy
 docker cp ./sauvegarde.sqlite murphy:/data/murphy.sqlite
+docker cp ./photos-sauvegarde/. murphy:/data/murphy.photos
 docker run --rm --user 0 --volumes-from murphy ghcr.io/<propriétaire>/murphy-server:latest \
-  sh -c 'chown 1000:1000 /data/murphy.sqlite && chmod 600 /data/murphy.sqlite'
+  sh -c 'chown 1000:1000 /data/murphy.sqlite && chmod 600 /data/murphy.sqlite && chown -R 1000:1000 /data/murphy.photos && chmod 700 /data/murphy.photos && find /data/murphy.photos -type f -exec chmod 600 {} +'
 docker start murphy
 ```
 
-`docker cp` garde le propriétaire et les droits du fichier copié depuis la machine. La troisième commande rend le fichier à l'uid 1000 avec les droits `600` ; sans elle, si ton utilisateur n'a pas l'uid 1000, le serveur refuse de démarrer avec « Permission refusée sur la base… ». Avec compose, utilise `docker compose stop`, `cp` et `start` comme dans le tableau plus haut, et donne à `--volumes-from` le nom complet du conteneur (`<dossier>-murphy-1`).
+`docker cp` garde le propriétaire et les droits du fichier copié depuis la machine. La quatrième commande rend la base et le dossier des photos à l'uid 1000, avec les droits `600` pour la base et chaque photo, `700` pour le dossier ; sans elle, si ton utilisateur n'a pas l'uid 1000, le serveur refuse de démarrer avec « Permission refusée sur la base… ». Avec compose, utilise `docker compose stop`, `cp` et `start` comme dans le tableau plus haut, et donne à `--volumes-from` le nom complet du conteneur (`<dossier>-murphy-1`).
 
 ## Journaux
 

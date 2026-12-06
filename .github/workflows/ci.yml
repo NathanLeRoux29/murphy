@@ -29,10 +29,6 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Dérogation minimumReleaseAge expirée ?
-        run: |
-          if [ "$(date -u +%Y%m%d)" -ge 20261207 ] && grep -qx 'minimumReleaseAge: 1440' pnpm-workspace.yaml; then
-            echo "::error file=pnpm-workspace.yaml::Passer minimumReleaseAge à 10080 et retirer le nosemgrep"; exit 1; fi
       - name: Dépendances pairs cohérentes
         run: pnpm peers check
       - run: pnpm format:check

@@ -157,6 +157,25 @@ export const actions = sqliteTable(
   ],
 );
 
+/**
+ * The photos the owner sent: their file lives in the folder `<database>.photos/` next to the
+ * database, named by the id. Attached to nothing until a message takes them; gone with that
+ * message, and so with its conversation (the files are erased by the server, out of the database).
+ */
+export const photos = sqliteTable(
+  'photos',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    /** The size of the stored file, metadata removed. */
+    bytes: integer('bytes').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('photos_message_id_idx').on(table.messageId)],
+);
+
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

@@ -9,6 +9,7 @@ import { FAKE_GITHUB_REPO, FAKE_GITHUB_TOKEN, startFakeGithub } from '../test/fa
 import { fakePageReader } from '../test/fakePageReader.js';
 import { fakeSearxng } from '../test/fakeSearxng.js';
 import { readSse, sseEvents, TEST_TOKEN } from '../test/helpers.js';
+import { plainJpeg } from '../test/jpeg.js';
 import type { AppOptions } from './app.js';
 import { ConfigError } from './config.js';
 import { MigrationsError } from './db/client.js';
@@ -110,6 +111,25 @@ describe('startServer', { timeout: 20_000 }, () => {
       .map((line) => JSON.parse(line) as { msg?: string; port?: number })
       .find((entry) => entry.msg === 'server ready');
     expect(ready?.port).toBe(server.port);
+  });
+
+  it('keeps the photos of two databases of one folder apart: neither erases the other', async () => {
+    const headers = { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'image/jpeg' };
+    const first = await start();
+    const sent = await fetch(`http://127.0.0.1:${String(first.port)}/photos`, {
+      method: 'POST',
+      headers,
+      body: new Uint8Array(plainJpeg()),
+    });
+    expect(sent.status).toBe(201);
+    const { id } = (await sent.json()) as { id: string };
+    const photo = path.join(dir, 'data', 'murphy.photos', `${id}.jpg`);
+    expect(fs.existsSync(photo)).toBe(true);
+
+    // A second server on another database of the same folder: its startup cleans its own photos.
+    await start({ DB_PATH: path.join(dir, 'data', 'essai.sqlite') });
+    expect(fs.existsSync(photo)).toBe(true);
+    expect(fs.readdirSync(path.join(dir, 'data', 'essai.photos'))).toEqual([]);
   });
 
   it('closes the app, then the database, on stop, and reports a clean end', async () => {
