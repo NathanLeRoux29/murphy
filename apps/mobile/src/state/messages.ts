@@ -416,6 +416,11 @@ export function retryableReply({
   return last?.role === 'assistant' && failed ? last.key : null;
 }
 
+/** Whether the reply is coming: a send or a retry. Only then can a tool be at work. */
+export function isLive(status: ChatMessageStatus | undefined): boolean {
+  return status === 'streaming' || status === 'retrying';
+}
+
 /**
  * How many photos the message of the owner that a reply answers carries: the message just before
  * it. 0 for a key that is not a reply, or a reply to a message without any.

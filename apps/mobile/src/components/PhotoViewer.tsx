@@ -28,12 +28,20 @@ export interface PhotoViewerProps {
   initialIndex: number;
   /** The cross, Android's back button and the screen readers' escape gesture. */
   onClose: () => void;
+  /**
+   * Called with the place of each photo that loaded: the grid tries again a photo it could not
+   * load.
+   */
+  onLoaded?: ((index: number) => void) | undefined;
 }
 
 /** The size of a dot of the pagination, in px (mockup of step 7). */
 const DOT_SIZE = 7;
 /** The size of the cross drawn in the close button, in px. */
 const CROSS_SIZE = 16;
+/** The size of the arrows ‹ ›, and their line, in px (mockup of step 7). */
+const ARROW_GLYPH_SIZE = 28;
+const ARROW_GLYPH_LINE = 32;
 
 /** The cross of « Fermer la photo », drawn on a 24 × 24 grid like the mockup's. */
 function Cross() {
@@ -56,6 +64,7 @@ interface PageProps {
   width: number;
   /** Whether it is the photo shown: screen readers reach it only then. */
   current: boolean;
+  onLoaded?: ((index: number) => void) | undefined;
 }
 
 /**
@@ -63,7 +72,7 @@ interface PageProps {
  * the photo shown is read: a screen reader that reached another one would scroll the pages
  * without the counter knowing; it goes through the arrows instead.
  */
-const Page = memo(function Page({ photo, index, count, width, current }: PageProps) {
+const Page = memo(function Page({ photo, index, count, width, current, onLoaded }: PageProps) {
   const { source, failed, onError } = usePhotoImage(photo);
   const label = photoLabel(index, count);
   return (
@@ -85,6 +94,9 @@ const Page = memo(function Page({ photo, index, count, width, current }: PagePro
           accessibilityIgnoresInvertColors
           style={styles.image}
           onError={onError}
+          onLoad={() => {
+            onLoaded?.(index);
+          }}
         />
       )}
     </View>
@@ -119,7 +131,7 @@ function Arrow({ label, glyph, side, onPress }: ArrowProps) {
  * Each change of photo is said politely; when the system asks for fewer animations, the arrows
  * change photo at once and the screen opens without a fade.
  */
-export function PhotoViewer({ photos, initialIndex, onClose }: PhotoViewerProps) {
+export function PhotoViewer({ photos, initialIndex, onClose, onLoaded }: PhotoViewerProps) {
   const count = photos.length;
   const last = Math.max(0, count - 1);
   const clamp = (index: number) => Math.min(last, Math.max(0, index));
@@ -202,6 +214,7 @@ export function PhotoViewer({ photos, initialIndex, onClose }: PhotoViewerProps)
                 count={count}
                 width={width}
                 current={place === index}
+                onLoaded={onLoaded}
               />
             ))}
           </ScrollView>
@@ -288,7 +301,11 @@ const styles = StyleSheet.create({
   },
   arrowLeft: { left: spacing[2] },
   arrowRight: { right: spacing[2] },
-  arrowGlyph: { color: colors.textStrong, fontSize: 28, lineHeight: 32 },
+  arrowGlyph: {
+    color: colors.textStrong,
+    fontSize: ARROW_GLYPH_SIZE,
+    lineHeight: ARROW_GLYPH_LINE,
+  },
   dots: {
     flexDirection: 'row',
     justifyContent: 'center',

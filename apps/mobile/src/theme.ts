@@ -78,6 +78,8 @@ export const photoViewerColors = Object.freeze({
 export const radii = Object.freeze({
   /** Boutons et champs. */
   control: 8,
+  /** Grille des photos d'un message, dans sa bulle. */
+  photo: 8,
   bubble: 10,
   /** Barre de saisie. */
   composer: 12,

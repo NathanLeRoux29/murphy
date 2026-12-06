@@ -182,6 +182,7 @@ describe('formes, espacements et typographie', () => {
   it('nomme les rayons par usage, de 8 à 14 px (spec §3.2)', () => {
     expect(radii).toEqual({
       control: 8,
+      photo: 8,
       bubble: 10,
       composer: 12,
       card: 12,

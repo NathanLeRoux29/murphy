@@ -1,4 +1,5 @@
-import { memo, useCallback, useState } from 'react';
+import { useRecyclingState } from '@shopify/flash-list';
+import { memo, useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { PhotoSource } from '../api/photos';
@@ -21,12 +22,6 @@ export interface MessageBubbleProps {
 
 const NO_PHOTOS: readonly PhotoSource[] = [];
 
-/** The photo shown full screen, and the addresses of the photos it belongs to (`photosKey`). */
-interface Shown {
-  photosKey: string;
-  index: number;
-}
-
 /** The addresses of the photos, in order: the same for the same photos read again. */
 function photosKey(photos: readonly PhotoSource[]): string {
   return photos.map(({ uri }) => uri).join('\n');
@@ -43,17 +38,24 @@ export const MessageBubble = memo(function MessageBubble({
   onResend,
   photos = NO_PHOTOS,
 }: MessageBubbleProps) {
-  const [shown, setShown] = useState<Shown | null>(null);
   const key = photosKey(photos);
+  // Held like the other states of a cell: reset when it shows other photos (a cell recycled for
+  // another message), kept when the same photos are read again. Neither changes its size.
+  const [shown, setShown] = useRecyclingState<number | null>(null, [key]);
+  const [attempt, setAttempt] = useRecyclingState(0, [key]);
   const open = useCallback(
     (index: number) => {
-      setShown({ photosKey: key, index });
+      setShown(index, true);
     },
-    [key],
+    [setShown],
   );
   const close = useCallback(() => {
-    setShown(null);
-  }, []);
+    setShown(null, true);
+  }, [setShown]);
+  // A photo the full screen loaded: the thumbnails that failed try again.
+  const retryFailed = useCallback(() => {
+    setAttempt((value) => value + 1, true);
+  }, [setAttempt]);
   const copy = () => {
     onCopy(content);
   };
@@ -73,7 +75,7 @@ export const MessageBubble = memo(function MessageBubble({
       ) : (
         // Not one element for screen readers: they reach each photo, then the text.
         <View testID="user-message" style={[styles.bubble, styles.withPhotos]}>
-          <PhotoGrid photos={photos} onOpen={open} />
+          <PhotoGrid photos={photos} onOpen={open} attempt={attempt} />
           {content !== '' && (
             <Pressable
               accessibilityHint="Appui long pour copier le message"
@@ -87,10 +89,8 @@ export const MessageBubble = memo(function MessageBubble({
           )}
         </View>
       )}
-      {/* Only for the photos it was opened from, even read again: a cell recycled for another
-          message closes it. */}
-      {shown !== null && shown.photosKey === key && (
-        <PhotoViewer photos={photos} initialIndex={shown.index} onClose={close} />
+      {shown !== null && (
+        <PhotoViewer photos={photos} initialIndex={shown} onClose={close} onLoaded={retryFailed} />
       )}
       {onResend !== undefined && (
         <View style={styles.unsent}>

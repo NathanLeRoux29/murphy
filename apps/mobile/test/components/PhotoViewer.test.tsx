@@ -287,6 +287,24 @@ describe('photo en plein écran', () => {
     ).toBeOnTheScreen();
   });
 
+  it('dit chaque photo chargée, avec sa place', async () => {
+    const onLoaded = jest.fn();
+    await render(
+      <SafeAreaProvider
+        initialMetrics={{ frame: { x: 0, y: 0, width: WIDTH, height: 1334 }, insets: INSETS }}
+      >
+        <PhotoViewer photos={photos(3)} initialIndex={0} onClose={jest.fn()} onLoaded={onLoaded} />
+      </SafeAreaProvider>,
+    );
+
+    await fireEvent(
+      screen.getByTestId('photo-viewer-image-2', { includeHiddenElements: true }),
+      'load',
+    );
+
+    expect(onLoaded).toHaveBeenCalledWith(2);
+  });
+
   it('garde la même source tant que la photo ne change pas : rien n’est rechargé', async () => {
     await renderViewer(3);
     const before = screen.getByTestId('photo-viewer-image-2', { includeHiddenElements: true })

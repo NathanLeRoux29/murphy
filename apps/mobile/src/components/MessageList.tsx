@@ -23,6 +23,7 @@ import { actionCardHandlers } from '../state/actionCard';
 import { useCitedConversationStore } from '../state/citedConversations';
 import { memoryLineActions } from '../state/memoryLine';
 import {
+  isLive,
   photosAnswered,
   retryableReply,
   useChatMessage,
@@ -30,7 +31,7 @@ import {
   type ActionDecision,
 } from '../state/messages';
 import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { AssistantMessage, isLive } from './AssistantMessage';
+import { AssistantMessage } from './AssistantMessage';
 import { MessageBubble } from './MessageBubble';
 import { useFade } from './useFade';
 import { useReducedMotion } from './useReducedMotion';
@@ -150,12 +151,13 @@ const MessageRow = memo(function MessageRow({
     isLive(state.messages[messageKey]?.status) ? photosAnswered(state, messageKey) : 0,
   );
   // Loaded with the settings of now. Built again only when they or the photos change, not when
-  // the same photos are read again from the server: nothing is loaded again.
+  // the same photos are read again from the server: nothing is loaded again. An empty list is no
+  // photo (`''` would split into one empty id).
   const settings = useSettingsStore((state) => state.settings);
-  const photoIds = message?.photos?.map(({ id }) => id).join(' ');
+  const photoIds = message?.photos?.map(({ id }) => id).join(' ') ?? '';
   const photos = useMemo(
     () =>
-      settings == null || photoIds === undefined
+      settings == null || photoIds === ''
         ? undefined
         : photoIds.split(' ').map((id) => photoSource(settings, id)),
     [settings, photoIds],

@@ -13,11 +13,12 @@ import { useMarkdown } from 'react-native-marked';
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
 import type { ActionCardHandlers } from '../state/actionCard';
 import type { MemoryLineActions } from '../state/memoryLine';
-import type {
-  ActionDecision,
-  ActivityStep,
-  ChatMemoryEvent,
-  ChatMessageStatus,
+import {
+  isLive,
+  type ActionDecision,
+  type ActivityStep,
+  type ChatMemoryEvent,
+  type ChatMessageStatus,
 } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { ActionCards } from './ActionCards';
@@ -107,11 +108,6 @@ const AVATAR_SIZE = 24;
 /** Whether Murphy is waiting for the first text: of a reply, or of a retry (old text shown). */
 function isWaiting(content: string, status: ChatMessageStatus): boolean {
   return status === 'retrying' || (status === 'streaming' && content === '');
-}
-
-/** Whether the reply is coming: a send or a retry. Only then can a tool be at work. */
-export function isLive(status: ChatMessageStatus | undefined): boolean {
-  return status === 'streaming' || status === 'retrying';
 }
 
 /**

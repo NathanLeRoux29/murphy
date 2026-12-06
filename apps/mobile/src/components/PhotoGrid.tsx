@@ -9,6 +9,11 @@ export interface PhotoGridProps {
   photos: readonly PhotoSource[];
   /** Called with the place of the photo touched: it opens full screen. */
   onOpen: (index: number) => void;
+  /**
+   * A new value makes the photos that failed try again: the full screen loaded one of them, the
+   * failure was passing.
+   */
+  attempt?: number | undefined;
 }
 
 /** Between two photos of the grid, in px (mockup of step 7). */
@@ -37,9 +42,9 @@ interface PhotoImage {
 /**
  * The source of a photo for an `Image`: the same object while its address and its headers keep
  * their values, so that a photo read again from the server is not loaded again. A failure holds
- * for its source only: another access code tries again.
+ * for its source and its `attempt` only: another access code, or a new attempt, tries again.
  */
-export function usePhotoImage(photo: PhotoSource): PhotoImage {
+export function usePhotoImage(photo: PhotoSource, attempt = 0): PhotoImage {
   const { uri, headers } = photo;
   const headersKey = headers === undefined ? '' : JSON.stringify(headers);
   const source = useMemo<ImageURISource>(
@@ -49,11 +54,12 @@ export function usePhotoImage(photo: PhotoSource): PhotoImage {
         : { uri, headers: JSON.parse(headersKey) as Record<string, string> },
     [uri, headersKey],
   );
-  const [failedSource, setFailedSource] = useState<ImageURISource | null>(null);
+  const [failure, setFailure] = useState<{ source: ImageURISource; attempt: number } | null>(null);
   const onError = useCallback(() => {
-    setFailedSource(source);
-  }, [source]);
-  return { source, failed: failedSource === source, onError };
+    setFailure({ source, attempt });
+  }, [source, attempt]);
+  const failed = failure !== null && failure.source === source && failure.attempt === attempt;
+  return { source, failed, onError };
 }
 
 interface PhotoCellProps {
@@ -63,6 +69,7 @@ interface PhotoCellProps {
   onOpen: (index: number) => void;
   /** Its share of the row or the column. */
   flex: number;
+  attempt: number;
 }
 
 /**
@@ -70,8 +77,15 @@ interface PhotoCellProps {
  * background of the bubbles until it shows. A photo that does not load leaves « Photo
  * indisponible » in its place; it still opens full screen, which tries again.
  */
-const PhotoCell = memo(function PhotoCell({ photo, index, count, onOpen, flex }: PhotoCellProps) {
-  const { source, failed, onError } = usePhotoImage(photo);
+const PhotoCell = memo(function PhotoCell({
+  photo,
+  index,
+  count,
+  onOpen,
+  flex,
+  attempt,
+}: PhotoCellProps) {
+  const { source, failed, onError } = usePhotoImage(photo, attempt);
   const label = photoLabel(index, count);
   return (
     <Pressable
@@ -107,7 +121,7 @@ const PhotoCell = memo(function PhotoCell({ photo, index, count, onOpen, flex }:
  * A): one photo in 4:3, two side by side in 2:1, three in 3:2, one large on the left and two small
  * ones stacked on the right. Its size is known before any photo loads: nothing jumps.
  */
-export const PhotoGrid = memo(function PhotoGrid({ photos, onOpen }: PhotoGridProps) {
+export const PhotoGrid = memo(function PhotoGrid({ photos, onOpen, attempt = 0 }: PhotoGridProps) {
   const count = photos.length;
   // A new photo in a place loads afresh: its cell is not the one of the photo that failed.
   const cells = photos.map((photo, index) => (
@@ -118,6 +132,7 @@ export const PhotoGrid = memo(function PhotoGrid({ photos, onOpen }: PhotoGridPr
       count={count}
       onOpen={onOpen}
       flex={count === 3 && index === 0 ? 2 : 1}
+      attempt={attempt}
     />
   ));
   return (
@@ -144,7 +159,7 @@ export const PhotoGrid = memo(function PhotoGrid({ photos, onOpen }: PhotoGridPr
 });
 
 const styles = StyleSheet.create({
-  grid: { width: '100%', gap: GAP, borderRadius: radii.control, overflow: 'hidden' },
+  grid: { width: '100%', gap: GAP, borderRadius: radii.photo, overflow: 'hidden' },
   row: { flexDirection: 'row' },
   column: { flex: 1, gap: GAP },
   cell: {

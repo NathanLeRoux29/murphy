@@ -27,7 +27,7 @@ describe('grille des photos d’un message', () => {
     expect(screen.getByTestId('photo-grid')).toHaveStyle({
       width: '100%',
       aspectRatio: 4 / 3,
-      borderRadius: radii.control,
+      borderRadius: radii.photo,
       overflow: 'hidden',
     });
     expect(cell(0, 1)).toBeOnTheScreen();

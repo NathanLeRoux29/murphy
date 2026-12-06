@@ -799,6 +799,15 @@ describe('photos des messages', () => {
     expect(screen.queryByTestId('photo-grid')).toBeNull();
   });
 
+  it('une liste de photos vide compte comme aucune photo : ni grille, ni vignette fantôme', async () => {
+    showMessages({ ...chat('u1', 'user', 'Question'), photos: [] });
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Question')).toBeOnTheScreen();
+    expect(screen.queryByTestId('photo-grid')).toBeNull();
+    expect(screen.queryByTestId('photo-image-0')).toBeNull();
+  });
+
   it('la réponse qui attend dit « Murphy regarde tes photos… » selon le message d’avant', async () => {
     showMessages(
       { ...chat('u1', 'user', ''), photos: [photo(1)] },

@@ -13,6 +13,7 @@ import {
   ACTION_POLL_MS,
   createMessageStore,
   DELTA_FLUSH_MS,
+  isLive,
   MAX_ACTION_POLLS,
   photosAnswered,
   SOURCES_FLUSH_MS,
@@ -3653,6 +3654,19 @@ describe('carte d’action', () => {
 
     expect(lastActions(harness)).toEqual([pending]);
   });
+});
+
+describe('réponse en cours', () => {
+  it.each(['streaming', 'retrying'] as const)('« %s » : la réponse arrive', (status) => {
+    expect(isLive(status)).toBe(true);
+  });
+
+  it.each(['complete', 'interrupted', 'error', 'unsent', undefined] as const)(
+    '« %s » : aucune réponse n’arrive',
+    (status) => {
+      expect(isLive(status)).toBe(false);
+    },
+  );
 });
 
 describe('photos du message auquel répond Murphy', () => {

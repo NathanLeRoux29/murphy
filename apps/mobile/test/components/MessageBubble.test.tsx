@@ -180,6 +180,35 @@ describe('bulle de l’utilisateur avec des photos', () => {
     expect(screen.getByText('2/2')).toBeOnTheScreen();
   });
 
+  it('une cellule recyclée vers un autre message puis rendue au premier ne rouvre pas la photo', async () => {
+    await renderBubble({ photos: photos(2) });
+    await fireEvent.press(thumbnail(0, 2));
+
+    await screen.rerender(
+      inSafeArea(<MessageBubble content="" onCopy={jest.fn()} photos={photos(2, 'autre')} />),
+    );
+    await screen.rerender(
+      inSafeArea(<MessageBubble content="" onCopy={jest.fn()} photos={photos(2)} />),
+    );
+
+    expect(screen.queryByTestId('photo-viewer')).toBeNull();
+  });
+
+  it('une vignette en échec revient quand la photo a pu se charger en grand', async () => {
+    await renderBubble({ photos: photos(2) });
+    await fireEvent(screen.getByTestId('photo-image-0'), 'error');
+    expect(screen.queryByTestId('photo-image-0')).toBeNull();
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Photo 1 sur 2, indisponible, la voir en grand' }),
+    );
+    await fireEvent(screen.getByTestId('photo-viewer-image-0'), 'load');
+    await fireEvent.press(screen.getByRole('button', { name: 'Fermer la photo' }));
+
+    expect(screen.getByTestId('photo-image-0')).toBeOnTheScreen();
+    expect(thumbnail(0, 2)).toBeOnTheScreen();
+  });
+
   it('une cellule recyclée pour un autre message ne garde pas la photo en grand', async () => {
     await renderBubble({ photos: photos(2) });
     await fireEvent.press(thumbnail(0, 2));
