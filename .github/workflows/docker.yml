@@ -2,10 +2,22 @@ name: Docker
 
 # Image du serveur. Sur une PR : construction seule, sans publication.
 # Sur main : construction et publication sur ghcr.io/<propriétaire>/murphy-server.
-# Ce workflow ne fait pas partie des contrôles obligatoires de dev et main.
+# Ce workflow ne fait pas partie des contrôles obligatoires de dev et main : sur une PR, il ne tourne
+# que si un fichier lu par l'image change (le serveur, packages/shared, les dépendances, ce workflow).
+# Sur main, l'image est toujours construite et publiée.
 
 on:
   pull_request:
+    paths:
+      - 'apps/server/**'
+      - 'packages/shared/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig.base.json'
+      - '.dockerignore'
+      - '.github/workflows/docker.yml'
+      - '!**/*.md'
   push:
     branches: [main]
 

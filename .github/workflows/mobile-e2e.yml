@@ -11,30 +11,29 @@ name: Mobile E2E
 #   ignoré (« skipped »), jamais en échec. Seuls les parcours des écrans touchés tournent (voir
 #   apps/mobile/scripts/e2eSelection.ts et la table apps/mobile/e2e/selection.json) ; si la PR ne
 #   touche pas l'appli, rien ne tourne et le job `e2e` réussit (« rien à jouer ») ;
-# - sur dev, après chaque fusion qui touche l'appli, le serveur ou leurs dépendances : tous les
-#   parcours. Ses caches servent ensuite à toutes les PR (un cache enregistré sur une PR ne sert qu'à
-#   cette PR) ;
-# - en lancement manuel : tous les parcours.
+# - une fois par nuit sur dev (choix du propriétaire : plus à chaque fusion), seulement si dev a reçu
+#   depuis le dernier run réussi des commits qui touchent l'appli, packages/shared, les dépendances
+#   ou configs de la racine, ce workflow ou le serveur de bout en bout. Les parcours des écrans
+#   touchés tournent alors, choisis comme sur une PR ; sinon, rien ne tourne et le job `e2e` réussit
+#   aussitôt. Un changement seulement côté serveur (hors serveur de bout en bout) ne joue rien. Les
+#   caches de ce run servent ensuite à toutes les PR (un cache enregistré sur une PR ne sert qu'à
+#   cette PR). GitHub coupe les schedules d'un dépôt public resté 60 jours sans activité : les
+#   réactiver alors dans l'onglet Actions ;
+# - en lancement manuel (« Run workflow », par exemple à la fin d'une grosse étape) : tous les
+#   parcours.
 #
 # Les jobs : `sélection` choisit les parcours et les répartit par durée ; `apk` construit l'APK une
 # fois (ou le reprend du cache si ses sources n'ont pas changé) ; `avd` vérifie l'instantané de
-# l'émulateur ; un à quatre jobs `parcours` jouent chacun leur part sur leur émulateur ; `e2e`
+# l'émulateur ; un à six jobs `parcours` jouent chacun leur part sur leur émulateur ; `e2e`
 # réunit les résultats et échoue si un seul morceau échoue ou est annulé.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-  # Sur dev : l'appli, le serveur, packages/shared, ce workflow et les fichiers de la racine
-  # (dépendances, configs) hors documentation, comme pour une PR, plus tout le serveur.
-  push:
-    branches: [dev]
-    paths:
-      - 'apps/mobile/**'
-      - 'apps/server/**'
-      - 'packages/shared/**'
-      - '.github/workflows/mobile-e2e.yml'
-      - '*'
-      - '!*.md'
+  # La nuit, heure de Paris : 1 h 17 UTC, soit 2 h 17 en hiver et 3 h 17 en été. Un schedule ne tourne
+  # que sur la branche par défaut (dev).
+  schedule:
+    - cron: '17 1 * * *'
   workflow_dispatch:
 
 permissions:
@@ -78,28 +77,61 @@ jobs:
       (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # actions: read : la nuit, lire le dernier run réussi de ce workflow sur dev.
+    permissions:
+      actions: read
+      contents: read
     outputs:
       run: ${{ steps.select.outputs.run }}
       tags: ${{ steps.select.outputs.tags }}
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
       # Sur une PR, le commit vérifié est la fusion de la PR dans sa base : son premier parent est la
-      # base, et leur différence est exactement ce que la PR change.
+      # base, et leur différence est exactement ce que la PR change. La nuit, tout l'historique : le
+      # dernier run réussi peut remonter à plusieurs commits.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'schedule' && '0' || '2' }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+      # La nuit : les fichiers changés sur dev depuis le commit du dernier run réussi de ce workflow
+      # sur dev (de nuit, manuel, ou après une fusion avant ce changement ; jamais celui d'une PR). Un
+      # run de nuit qui n'a rien joué compte aussi : rien de l'appli n'avait changé avant lui. Sans
+      # run réussi retrouvé, tous les fichiers du dépôt comptent, et tout tourne. Le jeton ne sert
+      # qu'à cette étape, séparée du script de sélection.
+      - name: Dernier run réussi sur dev
+        id: reference
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mobile-e2e.yml/runs?branch=dev&status=success&per_page=50" \
+            --jq '[.workflow_runs[] | select(.event != "pull_request")][0].head_sha // empty')
+          echo "Commit du dernier run réussi : ${base:-aucun}"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
       - name: Choix et répartition des parcours
         id: select
         env:
           EVENT: ${{ github.event_name }}
+          BASE: ${{ steps.reference.outputs.sha }}
+        # core.quotePath=false : un nom accentué reste tel quel, au lieu d'être mis entre guillemets
+        # et codé en octal (il ne correspondrait plus à aucun chemin de l'appli).
         run: |
           changed="$RUNNER_TEMP/fichiers-modifies.txt"
           if [ "$EVENT" = pull_request ]; then
-            git diff --name-only --no-renames HEAD^1 HEAD > "$changed"
+            git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$changed"
+          elif [ "$EVENT" = schedule ]; then
+            base=$BASE
+            if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+              echo "Dernier run réussi sur dev : $base"
+              git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD > "$changed"
+            else
+              echo 'Aucun run réussi retrouvé sur dev : tous les fichiers comptent.'
+              git -c core.quotePath=false ls-files > "$changed"
+            fi
+            cat "$changed"
           else
             : > "$changed"
           fi
@@ -441,7 +473,7 @@ jobs:
           if [ "$SELECTION" != success ]; then echo "::error::sélection : $SELECTION"; exit 1; fi
           case "$RUN" in
             true) ;;
-            false) echo "Rien à jouer : la PR ne touche aucun écran de l'appli."; exit 0 ;;
+            false) echo "Rien à jouer : les changements ne touchent aucun écran de l'appli."; exit 0 ;;
             *) echo "::error::sortie run inattendue : '$RUN'"; exit 1 ;;
           esac
           echo "apk : $APK, avd : $AVD, parcours : $PARCOURS"

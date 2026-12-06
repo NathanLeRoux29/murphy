@@ -1,12 +1,13 @@
 // Choix et répartition des parcours Maestro du CI (.github/workflows/mobile-e2e.yml).
 //
-// Sur une PR, seuls les parcours des écrans touchés tournent : la table apps/mobile/e2e/selection.json
+// Sur une PR, et la nuit sur dev (`schedule`, d'après les fichiers changés depuis le dernier run
+// réussi), seuls les parcours des écrans touchés tournent : la table apps/mobile/e2e/selection.json
 // associe des chemins à des tags, et chaque parcours porte ses tags dans son en-tête. Tout tourne dès
 // qu'un fichier commun change, ou qu'un fichier de l'appli n'est couvert par aucune entrée de la
-// table. Rien ne tourne si la PR ne touche ni l'appli, ni packages/shared, ni les dépendances, ni les
-// configs racine, ni ce workflow, ni le serveur de bout en bout (e2eServerFiles de la table). Sur
-// dev et en lancement manuel, tout tourne.
-// Les parcours retenus sont ensuite répartis par durée mesurée entre un à quatre émulateurs, avec au
+// table. Rien ne tourne si les changements ne touchent ni l'appli, ni packages/shared, ni les
+// dépendances, ni les configs racine, ni ce workflow, ni le serveur de bout en bout (e2eServerFiles
+// de la table). En lancement manuel, tout tourne.
+// Les parcours retenus sont ensuite répartis par durée mesurée entre un à six émulateurs, avec au
 // moins deux parcours par émulateur.
 //
 // Lancé par le CI avec Node, sans dépendance :
@@ -21,7 +22,7 @@ export const ALL_TAGS = '*';
 
 const E2E_DIR = 'apps/mobile/e2e';
 const TABLE_FILE = `${E2E_DIR}/selection.json`;
-const MAX_SHARDS = 4;
+const MAX_SHARDS = 6;
 /** Durée de parcours visée par émulateur : au-delà, un émulateur de plus fait gagner du temps. */
 const TARGET_SECONDS_PER_SHARD = 150;
 const MIN_FLOWS_PER_SHARD = 2;
@@ -35,9 +36,9 @@ export interface SelectionTable {
   paths: Record<string, string[]>;
   /**
    * Le serveur de bout en bout et ses faux services, dont les parcours attendent les réponses. Le
-   * reste du serveur n'en fait pas partie : une PR seulement côté serveur ne joue rien, et l'e2e de
-   * dev la vérifie après sa fusion. Le CI (ci.yml) lit aussi cette liste : la changer fait jouer
-   * tous les tests unitaires, dont celui qui la compare aux imports.
+   * reste du serveur n'en fait pas partie : un changement seulement côté serveur ne joue rien, ni
+   * sur sa PR ni la nuit ; le lancement manuel joue tout. Le CI (ci.yml) lit aussi cette liste : la
+   * changer fait jouer tous les tests unitaires, dont celui qui la compare aux imports.
    */
   e2eServerFiles: string[];
   /** Durée mesurée de chaque parcours en CI, en secondes, pour la répartition. */
@@ -97,12 +98,16 @@ export function selectFlows(input: {
 }): Selection {
   const { event, changedFiles, table, flows } = input;
   const every = flows.map((flow) => flow.file);
-  if (event !== 'pull_request') {
+  if (event !== 'pull_request' && event !== 'schedule') {
     return { flows: every, tags: [], reason: `${event} : tous les parcours tournent.` };
   }
   const appFiles = changedFiles.filter((file) => concernsApp(file, table));
   if (appFiles.length === 0) {
-    return { flows: [], tags: [], reason: "La PR ne touche pas l'appli : rien à jouer." };
+    const reason =
+      event === 'schedule'
+        ? "Rien de l'appli n'a changé sur dev depuis le dernier run réussi : rien à jouer."
+        : "La PR ne touche pas l'appli : rien à jouer.";
+    return { flows: [], tags: [], reason };
   }
   const tags = new Set<string>();
   for (const file of appFiles) {
@@ -128,7 +133,7 @@ export function selectFlows(input: {
 }
 
 /**
- * Répartit les parcours entre un à quatre émulateurs, sans morceau vide : le plus long parcours va
+ * Répartit les parcours entre un à six émulateurs, sans morceau vide : le plus long parcours va
  * au morceau le moins chargé (LPT). Chaque émulateur reçoit au moins deux parcours : démarrer un
  * émulateur de plus coûte plus que le parcours qu'il prendrait.
  */

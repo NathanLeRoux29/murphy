@@ -23,14 +23,34 @@ jobs:
       contents: read
       security-events: write
     steps:
+      # fetch-depth 2 : sur une PR, le commit vérifié est la fusion de la PR dans sa base, son premier
+      # parent (HEAD^1) est la base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
+      # Une PR qui ne change que des fichiers Markdown n'a rien à analyser : CodeQL (JavaScript et
+      # TypeScript, plus le code des pages HTML) ne lit aucun fichier Markdown. Le job réussit alors
+      # sans analyse, pour que le contrôle obligatoire ne reste pas en attente. Différence vide : on
+      # analyse ; illisible : l'étape échoue, le job aussi. Les pages HTML de docs/ restent analysées.
+      - name: Fichiers modifiés
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          printf '%s\n' "$changed"
+          code=$(grep -vE '\.md$' <<< "$changed" || [ $? -eq 1 ])
+          if [ -n "$changed" ] && [ -z "$code" ]; then
+            echo "Markdown seul : pas d'analyse CodeQL."
+            echo 'markdown=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: steps.changes.outputs.markdown != 'true'
         with:
           languages: javascript-typescript
           queries: security-and-quality
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: steps.changes.outputs.markdown != 'true'
 
   semgrep:
     runs-on: ubuntu-latest
