@@ -25,8 +25,3 @@ reason = "minimatch 9 et 10, dépendance transitive de Jest (via glob et test-ex
 id = "GHSA-c6wh-w8c3-cv3g"
 effectiveUntil = 2027-03-06
 reason = "glob 7, 10 et 13, dépendance transitive de Jest (test-exclude, babel-plugin-istanbul, @jest/reporters, jest-config, jest-runtime) : outillage de test, jamais embarqué dans l'appli. Le correctif est la version majeure 14, que Jest n'accepte pas. La faille ne touche que les motifs « ignore » absolus quand le dossier racine contient des accolades : les motifs et les dossiers viennent de la configuration du dépôt, pas d'un attaquant."
-
-[[IgnoredVulns]]
-id = "GHSA-3924-r96c-gp9w"
-effectiveUntil = 2026-12-14
-reason = "minimatch 11.0.9, dépendance transitive d'ESLint (@eslint/config-array) : outillage de développement, jamais embarqué dans l'appli. Le correctif 11.0.10 (publié le 2026-11-30) ne passe minimumReleaseAge que le 2026-12-07 : montée suivie par l'issue #227. La faille demande une clé __proto__ dans les options passées à minimatch, que la configuration du dépôt ne contient pas."
