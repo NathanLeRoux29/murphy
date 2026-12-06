@@ -148,6 +148,33 @@ describe('MessageStore (in memory)', () => {
     bystander.expectUntouched();
   });
 
+  it('list gives each message of the owner its photos, in order, and nothing to the others', () => {
+    const bystander = seedBystander();
+    const { id } = db.conversations.create();
+    const append = (role: 'user' | 'assistant', content: string = role) =>
+      db.messages.append({ conversationId: id, role, content, status: 'complete' });
+    const withPhotos = append('user', '');
+    append('assistant');
+    const plain = append('user');
+    const first = db.photos.create({ width: 1600, height: 1200, bytes: 10 });
+    const second = db.photos.create({ width: 900, height: 1600, bytes: 10 });
+    db.photos.attach(second.id, withPhotos.id, 0);
+    db.photos.attach(first.id, withPhotos.id, 1);
+    const listed = db.messages.list(id);
+    expect(listed.map((message) => message.photos)).toEqual([
+      [
+        { id: second.id, width: 900, height: 1600 },
+        { id: first.id, width: 1600, height: 1200 },
+      ],
+      undefined,
+      undefined,
+    ]);
+    expect(listed.map((message) => messageSchema.parse(message))).toEqual(listed);
+    expect(listed[2]).toEqual(plain);
+    expect(listed[2]).not.toHaveProperty('photos');
+    bystander.expectUntouched();
+  });
+
   it('list and last follow seq, not id or date', () => {
     // ids decrease and the clock goes backwards: ordering by id or createdAt would reverse the result.
     const reversed = createDb(':memory:', {

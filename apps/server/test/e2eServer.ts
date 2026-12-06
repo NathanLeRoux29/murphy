@@ -17,7 +17,13 @@ import {
   startFakeGithub,
   type FakeGithub,
 } from './fakeGithub.js';
-import { startFakeLlm, type FakeLlm, type FakeLlmOptions, type StreamScenario } from './fakeLlm.js';
+import {
+  lastUserImages,
+  startFakeLlm,
+  type FakeLlm,
+  type FakeLlmOptions,
+  type StreamScenario,
+} from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
 import { createTestWriteTool, TEST_OUTAGE_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
@@ -226,12 +232,30 @@ function roleOf(message: unknown): unknown {
     : undefined;
 }
 
-/** The text of the last user message of a chat completion request, or '' if there is none. */
+/**
+ * The text of the last user message of a chat completion request, or '' if there is none: its
+ * text parts, line by line, for a message that carries photos.
+ */
 function lastUserText(body: unknown): string {
   const last: unknown = messagesOf(body).findLast((message) => roleOf(message) === 'user');
   // The server sends the title prompt as plain text.
   const { content } = (last ?? {}) as { content?: unknown };
-  return typeof content === 'string' ? content : '';
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as unknown[])
+    .flatMap((part) => {
+      const { type, text } = (typeof part === 'object' && part !== null ? part : {}) as {
+        type?: unknown;
+        text?: unknown;
+      };
+      return type === 'text' && typeof text === 'string' ? [text] : [];
+    })
+    .join('\n');
+}
+
+/** What the fake model answers to a message that carries `count` photos, whatever its text. */
+export function e2ePhotoReply(count: number): string {
+  return `Je vois ${String(count)} ${count > 1 ? 'photos' : 'photo'}`;
 }
 
 /**
@@ -319,8 +343,8 @@ function afterSearch(result: unknown): StreamScenario {
  * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a
  * search in the conversations, a text citing the first excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
- * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message asking to take its
- * time, a call to `datetime`; to one asking for a search, a call to `web_search` or to
+ * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
+ * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`; to one asking for a search, a call to `web_search` or to
  * `search_conversations`; to one asking to remember, update or forget, a call to `memory`; to one
  * asking for a note, a call to the test write tool; to one reporting a bug or an idea, a call to
  * `report_issue` (`issueRequest`); otherwise `E2E_REPLY`.
@@ -345,6 +369,10 @@ function e2eReply(body: unknown): StreamScenario {
     return foundExcerpts(conversations)
       ? { kind: 'stream', chunks: CONVERSATION_SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
       : { kind: 'stream', chunks: [E2E_CONVERSATION_NOT_FOUND_REPLY] };
+  }
+  const photos = lastUserImages(body);
+  if (roleOf(messagesOf(body).at(-1)) === 'user' && photos > 0) {
+    return { kind: 'stream', chunks: [e2ePhotoReply(photos)] };
   }
   if (asksFor(body, E2E_STEPS_TRIGGER)) {
     return { kind: 'toolCalls', calls: [{ name: DATETIME_TOOL_NAME, arguments: '{}' }] };
@@ -412,7 +440,8 @@ export interface E2eServer extends RunningServer {
  * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found; one holding a memory trigger makes
  * it remember, update or forget a fact, see `memoryRequest`; one holding `E2E_ACTION_TRIGGER`
  * makes it propose a note through the test write tool, see `actionRequest`; one holding a
- * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`) and titles
+ * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`; one that
+ * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
  * reader and a fake GitHub (`startFakeGithub`). Its environment is built here, never read from
  * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, nor a GitHub

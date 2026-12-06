@@ -2241,6 +2241,7 @@ describe('shutting down', () => {
       activeReplies,
       titles: new TitleGenerations(),
       actionWatchers: new ActionWatchers(),
+      photos: { read: () => Promise.resolve(undefined) },
       replySettings: {
         idleTimeoutMs: 1_000,
         pingIntervalMs: 1_000,

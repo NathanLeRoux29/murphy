@@ -53,6 +53,14 @@ export function fallbackTitle(firstUserMessage: string): string {
   return shortened(line, FALLBACK_LENGTH + 1);
 }
 
+/**
+ * The title of a conversation started by photos alone, without text: there is nothing to ask the
+ * model about.
+ */
+export function photoTitle(count: number): string {
+  return count > 1 ? 'Photos' : 'Photo';
+}
+
 /** Quotes, emphasis and a final period around the title, until none is left. */
 function stripWrappers(value: string): string {
   let current = collapseSpaces(value.replace(/["«»“”„‟]/g, ''));

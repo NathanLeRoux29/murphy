@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { startFakeLlm, type FakeLlm } from '../../test/fakeLlm.js';
 import { manualTimers } from '../../test/timers.js';
 import { createLlmClient, type LlmClient } from './client.js';
-import { cleanTitle, fallbackTitle, generateTitle } from './title.js';
+import { cleanTitle, fallbackTitle, generateTitle, photoTitle } from './title.js';
 
 const QUESTION = 'Comment faire une tarte au citron meringuée ?';
 const TIMEOUT_MS = 1_000;
@@ -12,6 +12,14 @@ const TIMEOUT_MS = 1_000;
 function length(value: string): number {
   return Array.from(value).length;
 }
+
+describe('photoTitle', () => {
+  it('names a conversation started by photos alone: « Photo », « Photos » from two on', () => {
+    expect(photoTitle(1)).toBe('Photo');
+    expect(photoTitle(2)).toBe('Photos');
+    expect(photoTitle(3)).toBe('Photos');
+  });
+});
 
 describe('fallbackTitle', () => {
   it('keeps a short message as it is', () => {

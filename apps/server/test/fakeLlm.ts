@@ -413,3 +413,28 @@ export async function closedPortUrl(): Promise<string> {
   });
   return `http://127.0.0.1:${String(CLOSED_PORT)}/v1`;
 }
+
+/**
+ * How many images the last message of the owner of a chat request carries: its `image_url` parts,
+ * as the real protocol sends the photos. 0 for a text, or for a body that is no chat request. For
+ * a `whenEmpty` answer that depends on the photos received.
+ */
+export function lastUserImages(body: unknown): number {
+  const { messages } = (typeof body === 'object' && body !== null ? body : {}) as {
+    messages?: unknown;
+  };
+  if (!Array.isArray(messages)) return 0;
+  const last = (messages as unknown[]).findLast(
+    (message) =>
+      typeof message === 'object' &&
+      message !== null &&
+      (message as { role?: unknown }).role === 'user',
+  ) as { content?: unknown } | undefined;
+  if (!Array.isArray(last?.content)) return 0;
+  return (last.content as unknown[]).filter(
+    (part) =>
+      typeof part === 'object' &&
+      part !== null &&
+      (part as { type?: unknown }).type === 'image_url',
+  ).length;
+}

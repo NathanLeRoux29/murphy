@@ -11,6 +11,7 @@ import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
 import type { ActionWatchers } from '../actions/watchers.js';
+import type { Photos } from '../photos/service.js';
 import {
   streamAssistantReply,
   type ActiveReplies,
@@ -28,6 +29,8 @@ interface MessageRoutesOptions {
   titles: TitleGenerations;
   actionWatchers: ActionWatchers;
   replySettings: ReplySettings;
+  /** Where the replies read the photos the model sees. */
+  photos: Pick<Photos, 'read'>;
 }
 
 /** The rows a reply works on, prepared under the conversation's lock. */
@@ -38,10 +41,32 @@ interface ReplyRows {
   previous?: PreviousReply;
 }
 
-/** Saves the user message and its reply row: both or neither. */
-function appendExchange(db: Db, conversationId: string, content: string): ReplyRows {
+const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
+const INVALID_PHOTO_MESSAGE =
+  'Le message doit contenir un texte de 20000 caractères au plus, de 1 à 3 photos différentes, ou les deux.';
+/** A photo unknown or taken: purged after an hour unsent, most likely. The app sends it again. */
+const PHOTO_EXPIRED = 'Une photo a expiré, renvoie-la.';
+
+/** Whether the body of a message names photos: its refusal then speaks of them. */
+function namesPhotos(body: unknown): boolean {
+  return typeof body === 'object' && body !== null && 'photos' in body;
+}
+
+/**
+ * Saves the user message, its photos in the order given, and its reply row: all or nothing. A
+ * photo unknown or already taken is a French 400.
+ */
+function appendExchange(
+  db: Db,
+  conversationId: string,
+  content: string,
+  photoIds: readonly string[],
+): ReplyRows {
   return db.transaction(() => {
     const user = db.messages.append({ conversationId, role: 'user', content, status: 'complete' });
+    for (const [position, photoId] of photoIds.entries()) {
+      if (!db.photos.attach(photoId, user.id, position)) throw invalidRequest(PHOTO_EXPIRED);
+    }
     return { userMessageId: user.id, assistantMessageId: appendReplyRow(db, conversationId).id };
   });
 }
@@ -108,7 +133,7 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
 
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app,
-  { db, llm, activeReplies, titles, actionWatchers, replySettings },
+  { db, llm, activeReplies, titles, actionWatchers, replySettings, photos },
   done,
 ) => {
   /**
@@ -160,6 +185,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         log: request.log,
         conversationId,
         client: clientInfo(request),
+        readPhoto: (photoId) => photos.read(photoId),
       }),
     );
   }
@@ -168,10 +194,11 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const conversationId = parseId(request.params);
     const body = createMessageRequestSchema.safeParse(request.body);
     if (!body.success) {
-      throw invalidRequest('Le message doit contenir entre 1 et 20000 caractères.');
+      throw invalidRequest(namesPhotos(request.body) ? INVALID_PHOTO_MESSAGE : INVALID_MESSAGE);
     }
+    const { content, photos = [] } = body.data;
     await replyInConversation(request, reply, conversationId, () =>
-      appendExchange(db, conversationId, body.data.content),
+      appendExchange(db, conversationId, content, photos),
     );
   });
 

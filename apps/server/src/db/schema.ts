@@ -172,6 +172,8 @@ export const photos = sqliteTable(
     /** The size of the stored file, metadata removed. */
     bytes: integer('bytes').notNull(),
     createdAt: integer('created_at').notNull(),
+    /** Its place among the photos of its message, from 0, in the order sent; `null` until then. */
+    position: integer('position'),
   },
   (table) => [index('photos_message_id_idx').on(table.messageId)],
 );

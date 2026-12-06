@@ -40,6 +40,7 @@ describe('PhotoStore', () => {
       messageId: null,
       ...SIZE,
       createdAt: 1_000,
+      position: null,
     });
     expect(db.photos.get(photo.id)).toEqual(photo);
     expect(db.photos.get(UNKNOWN_ID)).toBeUndefined();
@@ -49,7 +50,7 @@ describe('PhotoStore', () => {
     const photo = db.photos.create(SIZE);
     const messageId = userMessage();
     expect(db.photos.attach(photo.id, messageId)).toBe(true);
-    expect(db.photos.get(photo.id)?.messageId).toBe(messageId);
+    expect(db.photos.get(photo.id)).toMatchObject({ messageId, position: 0 });
     expect(db.photos.attach(photo.id, userMessage())).toBe(false);
     expect(db.photos.get(photo.id)?.messageId).toBe(messageId);
     expect(db.photos.attach(UNKNOWN_ID, messageId)).toBe(false);
@@ -106,6 +107,38 @@ describe('PhotoStore', () => {
       [first.id, second.id].sort(),
     );
     expect(db.photos.idsInConversation(UNKNOWN_ID)).toEqual([]);
+  });
+
+  it('lists the photos of each message of a conversation, in the order given at attachment', () => {
+    const conversationId = db.conversations.create().id;
+    const first = userMessage(conversationId);
+    const second = userMessage(conversationId);
+    const a = db.photos.create({ width: 1, height: 2, bytes: 3 });
+    const b = db.photos.create({ width: 4, height: 5, bytes: 6 });
+    const c = db.photos.create(SIZE);
+    const d = db.photos.create(SIZE);
+    // Sent b, c, a: the order of the message, not that of the uploads.
+    db.photos.attach(b.id, first, 0);
+    db.photos.attach(c.id, first, 1);
+    db.photos.attach(a.id, first, 2);
+    db.photos.attach(d.id, second, 0);
+    db.photos.attach(db.photos.create(SIZE).id, userMessage(), 0);
+    db.photos.create(SIZE);
+
+    expect(db.photos.byConversation(conversationId)).toEqual(
+      new Map([
+        [
+          first,
+          [
+            { id: b.id, width: 4, height: 5 },
+            { id: c.id, width: 640, height: 480 },
+            { id: a.id, width: 1, height: 2 },
+          ],
+        ],
+        [second, [{ id: d.id, width: 640, height: 480 }]],
+      ]),
+    );
+    expect(db.photos.byConversation(UNKNOWN_ID)).toEqual(new Map());
   });
 
   it('loses the rows of a conversation deleted, its messages with them', () => {

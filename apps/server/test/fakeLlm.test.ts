@@ -3,7 +3,13 @@ import { streamText, tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createChatModel, QUIET } from '../src/llm/client.js';
-import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
+import {
+  closedPortUrl,
+  lastUserImages,
+  startFakeLlm,
+  type FakeLlm,
+  type FakeLlmTimers,
+} from './fakeLlm.js';
 
 /**
  * Timers handed to the fake. They pass through to the real ones until `hold()` is called; after
@@ -867,6 +873,65 @@ describe('whenEmpty', () => {
         choices: { message: { content: string } }[];
       };
       expect(json.choices[0]?.message.content).toBe('titre');
+    } finally {
+      await scripted.close();
+    }
+  });
+});
+
+describe('lastUserImages', () => {
+  const image = { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/' } };
+
+  it('counts the images of the last message of the owner, as the real protocol sends them', () => {
+    const body = {
+      messages: [
+        { role: 'system', content: 'Consignes.' },
+        { role: 'user', content: [image, image, image] },
+        { role: 'assistant', content: 'Vu.' },
+        { role: 'user', content: [image, image, { type: 'text', text: 'Et là ?' }] },
+      ],
+    };
+    expect(lastUserImages(body)).toBe(2);
+  });
+
+  it('gives 0 for a text, a body without messages, or anything else', () => {
+    expect(lastUserImages(streamBody)).toBe(0);
+    expect(lastUserImages({ messages: [{ role: 'user', content: [{ type: 'text' }] }] })).toBe(0);
+    expect(lastUserImages({ messages: 'non' })).toBe(0);
+    expect(lastUserImages('pas un objet')).toBe(0);
+    expect(lastUserImages({ messages: [null, { role: 'user', content: [null, 3] }] })).toBe(0);
+  });
+
+  it('receives the photos the SDK sends: the fake model can answer from their number', async () => {
+    const scripted = await startFakeLlm({
+      whenEmpty: {
+        stream: (body) => ({
+          kind: 'stream',
+          chunks: [`${String(lastUserImages(body))} image(s)`],
+        }),
+      },
+    });
+    try {
+      const photo = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+      const result = streamText({
+        ...QUIET,
+        model: createChatModel({
+          baseUrl: scripted.baseUrl,
+          apiKey: 'cle-de-test',
+          model: 'm',
+          idleTimeoutMs: 1_000,
+        }),
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image', image: photo, mediaType: 'image/jpeg' },
+              { type: 'image', image: photo, mediaType: 'image/jpeg' },
+            ],
+          },
+        ],
+      });
+      expect(await result.text).toBe('2 image(s)');
     } finally {
       await scripted.close();
     }

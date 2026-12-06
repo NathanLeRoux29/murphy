@@ -508,6 +508,44 @@ describe('réponses du serveur', () => {
     await expect(client.listMessages(ID)).resolves.toEqual([withSources, message]);
   });
 
+  it('lit un message avec ses photos, dans l’ordre d’envoi', async () => {
+    const photos = [
+      { id: '00000000-0000-4000-8000-0000000000a2', width: 900, height: 1600 },
+      { id: '00000000-0000-4000-8000-0000000000a1', width: 1600, height: 1200 },
+    ];
+    const withPhotos = { ...message, content: '', photos };
+    const { client } = setup(() => json({ messages: [withPhotos, message] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withPhotos, message]);
+  });
+
+  it.each([
+    ['une liste illisible', 'pas une liste'],
+    ['une photo sans identifiant', [{ width: 10, height: 10 }]],
+    [
+      'une photo de taille nulle',
+      [{ id: '00000000-0000-4000-8000-0000000000a1', width: 0, height: 10 }],
+    ],
+    [
+      'plus de 3 photos',
+      [1, 2, 3, 4].map((n) => ({
+        id: `00000000-0000-4000-8000-0000000000a${String(n)}`,
+        width: 10,
+        height: 10,
+      })),
+    ],
+  ])(
+    'lit le message sans ses photos quand elles sont illisibles (%s), sans rejeter la liste',
+    async (_case, photos) => {
+      const { client } = setup(() => json({ messages: [{ ...message, photos }, message] }));
+
+      const messages = await client.listMessages(ID);
+
+      expect(messages).toEqual([message, message]);
+      expect(messages[0]?.photos).toBeUndefined();
+    },
+  );
+
   it('donne invalid-response pour une 404 sans l’enveloppe', async () => {
     const { client } = setup(
       () => new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } }),

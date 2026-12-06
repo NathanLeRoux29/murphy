@@ -52,10 +52,16 @@ export class ToolLabelError extends Error {
   }
 }
 
-export interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-}
+/**
+ * A part of a message of the owner that carries photos: a text, or a photo as its bytes, never as
+ * an address (the SDK would go and fetch it).
+ */
+export type ChatContentPart =
+  { type: 'text'; text: string } | { type: 'image'; image: Buffer; mediaType: 'image/jpeg' };
+
+/** A message of the history: a text, or a list of parts for a message of the owner with photos. */
+export type ChatMessage =
+  { role: 'user'; content: string | ChatContentPart[] } | { role: 'assistant'; content: string };
 
 /**
  * `tool-start` and `tool-result` frame one tool run, under an id of the server (a UUID, never the

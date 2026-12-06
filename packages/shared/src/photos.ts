@@ -16,3 +16,6 @@ export const photoSchema = z.object({
 });
 
 export type Photo = z.infer<typeof photoSchema>;
+
+/** The most photos one message carries. */
+export const MAX_PHOTOS_PER_MESSAGE = 3;
