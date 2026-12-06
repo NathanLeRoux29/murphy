@@ -71,6 +71,25 @@ describe('sélection des parcours e2e', () => {
     expect(selection.reason).not.toBe('');
   });
 
+  // La nuit, sur dev : la liste des fichiers changés depuis le dernier run réussi.
+  it('choisit la nuit comme sur une PR, d’après les changements depuis le dernier run réussi', () => {
+    expect(select(['apps/mobile/src/app/memory.tsx'], 'schedule').tags).toEqual(['memoire']);
+    expect(select(['packages/shared/src/api.ts'], 'schedule').flows).toEqual(everyFlow);
+    expect(select(['apps/server/test/e2eServer.ts'], 'schedule').flows).toEqual(everyFlow);
+  });
+
+  it.each([
+    ['le serveur seul', ['apps/server/src/server.ts']],
+    ['la documentation', ['docs/superpowers/plans/feuille-de-route.md']],
+    ["les tests unitaires de l'appli", ['apps/mobile/test/a.test.ts']],
+    ['aucun changement', []],
+  ])('ne joue rien la nuit pour %s', (_case, changedFiles) => {
+    const selection = select(changedFiles, 'schedule');
+
+    expect(selection.flows).toEqual([]);
+    expect(selection.reason).not.toMatch(/\bPR\b/);
+  });
+
   it("ne joue que les parcours de l'écran Mémoire pour une PR sur cet écran", () => {
     const selection = select([
       'apps/mobile/src/app/memory.tsx',
@@ -165,16 +184,16 @@ describe('répartition des parcours', () => {
     expect(Math.max(...totals)).toBeLessThanOrEqual(225);
   });
 
-  it('ne dépasse jamais quatre émulateurs', () => {
+  it('ne dépasse jamais six émulateurs', () => {
     const many = Object.fromEntries(
-      Array.from({ length: 12 }, (_, i) => [`f${String(i)}.yaml`, 100]),
+      Array.from({ length: 18 }, (_, i) => [`f${String(i)}.yaml`, 100]),
     );
     const shards = planShards(
       Object.keys(many).map((name) => `apps/mobile/e2e/${name}`),
       many,
     );
 
-    expect(shards).toHaveLength(4);
+    expect(shards).toHaveLength(6);
     expect(shards.every((shard) => shard.length === 3)).toBe(true);
   });
 

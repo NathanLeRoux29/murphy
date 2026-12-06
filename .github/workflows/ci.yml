@@ -12,9 +12,16 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Le contrôle obligatoire `quality` réunit deux jobs lancés en parallèle, chacun sur sa machine :
-# `vérifications` (format, lint, types, Knip, secretlint…) et `tests` (tests, couverture,
-# performance du serveur, SonarCloud). Il échoue si l'un d'eux échoue, est annulé ou n'a pas tourné.
+# Le contrôle obligatoire `quality` réunit des jobs lancés en parallèle, chacun sur sa machine :
+# `vérifications` (format, lint, types, Knip, secretlint…) et les deux morceaux de `tests` (l'appli,
+# puis le serveur et les autres paquets : tests, couverture, performance du serveur), plus SonarCloud
+# quand il est configuré. Il échoue si l'un d'eux échoue, est annulé ou n'a pas tourné.
+#
+# Sur une PR, le commit vérifié est la fusion de la PR dans sa base : son premier parent (HEAD^1) est
+# la base, et leur différence est exactement ce que la PR change (d'où `fetch-depth: 2`). Une PR qui
+# ne change que de la documentation (fichiers Markdown, dossier docs/) ne lance ni lint, ni types,
+# ni Knip, ni tests : ces fichiers n'entrent dans aucun d'eux. Le format et secretlint tournent
+# toujours. Les jobs réussissent alors vite : `quality` ne reste jamais en attente.
 jobs:
   checks:
     name: vérifications
@@ -22,7 +29,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
+      # Sortie `docs=true` seulement si la différence n'est pas vide et ne contient que de la
+      # documentation. Différence vide : tout tourne ; illisible : l'étape échoue, le job aussi.
+      - name: Fichiers modifiés
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          printf '%s\n' "$changed"
+          if [ -n "$changed" ] && ! grep -qvE '^docs/|\.md$' <<< "$changed"; then
+            echo 'Documentation seule : format et secretlint seulement.'
+            echo 'docs=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -30,21 +50,36 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Dépendances pairs cohérentes
+        if: steps.changes.outputs.docs != 'true'
         run: pnpm peers check
       - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm knip
+      - if: steps.changes.outputs.docs != 'true'
+        run: pnpm lint
+      - if: steps.changes.outputs.docs != 'true'
+        run: pnpm typecheck
+      - if: steps.changes.outputs.docs != 'true'
+        run: pnpm knip
       - run: pnpm secretlint
 
+  # Deux morceaux sur deux machines : l'appli (Jest) et le reste (Vitest : serveur, shared et tout
+  # nouveau paquet). Ils tournaient l'un après l'autre sur la même machine.
   tests:
+    name: tests (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      # Chaque morceau va au bout : un échec ne cache pas les résultats de l'autre.
+      fail-fast: false
+      matrix:
+        part: [appli, serveur]
     env:
+      PART: ${{ matrix.part }}
       SONAR_ENABLED: ${{ secrets.SONAR_TOKEN != '' }}
+    outputs:
+      sonar: ${{ steps.scope.outputs.sonar }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -53,51 +88,120 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # Sur une PR, les tests et la couverture ne tournent que pour les paquets touchés et ceux qui
-      # en dépendent (`...[HEAD^1]` : le commit vérifié est la fusion de la PR dans sa base, son
-      # premier parent est la base ; `!murphy` écarte la racine, dont le script relancerait tout).
-      # Tout tourne sur dev et main, et dès qu'un fichier hors des paquets et de docs/ change :
-      # racine, pnpm-lock.yaml, pnpm-workspace.yaml, configs partagées, workflows. Le serveur de
-      # bout en bout (e2eServerFiles de apps/mobile/e2e/selection.json) fait aussi tout tourner :
-      # l'appli n'importe pas le serveur, mais ses tests vérifient cette liste et l'e2e s'en sert.
+      # en dépendent (`...[HEAD^1]`, sans compter les fichiers Markdown ; `!murphy` écarte la racine,
+      # dont le script relancerait tout). Tout tourne sur dev et main, et dès qu'un fichier hors des
+      # paquets et de docs/ change (Markdown à part) : racine, pnpm-lock.yaml, pnpm-workspace.yaml,
+      # configs partagées, workflows. Le serveur de bout en bout (e2eServerFiles de
+      # apps/mobile/e2e/selection.json) fait aussi tout tourner : l'appli n'importe pas le serveur,
+      # mais ses tests vérifient cette liste et l'e2e s'en sert. Chaque morceau garde ensuite ses
+      # paquets : @murphy/mobile pour l'appli, tous les autres pour le serveur.
       - name: Paquets à tester
         id: scope
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo 'Tous les paquets.'; exit 0
-          fi
-          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
-          printf '%s\n' "$changed"
-          if grep -qvE '^(apps/[^/]+/|packages/[^/]+/|docs/)' <<< "$changed"; then
-            echo 'Un fichier commun change : tous les paquets.'
-          elif grep -qxFf <(jq -r '.e2eServerFiles[]' apps/mobile/e2e/selection.json) <<< "$changed"; then
-            echo 'Le serveur de bout en bout change : tous les paquets.'
+          set -o pipefail
+          echo "sonar=$SONAR_ENABLED" >> "$GITHUB_OUTPUT"
+          scope=all
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            printf '%s\n' "$changed"
+            code=$(grep -vE '\.md$' <<< "$changed" || true)
+            if [ -n "$changed" ] && [ -z "$code" ]; then
+              echo 'Markdown seul : aucun test.'; scope=none
+            elif grep -qvE '^(apps/[^/]+/|packages/[^/]+/|docs/)' <<< "$code"; then
+              echo 'Un fichier commun change : tous les paquets.'
+            elif grep -qxFf <(jq -r '.e2eServerFiles[]' apps/mobile/e2e/selection.json) <<< "$code"; then
+              echo 'Le serveur de bout en bout change : tous les paquets.'
+            else
+              echo 'Paquets touchés et ceux qui en dépendent.'; scope=touched
+            fi
           else
-            echo 'filter=...[HEAD^1]' >> "$GITHUB_OUTPUT"
-            echo 'Paquets touchés et ceux qui en dépendent :'
-            pnpm --filter '...[HEAD^1]' --filter '!murphy' ls --depth -1
+            echo 'Tous les paquets.'
           fi
+          case "$scope" in
+            all) json=$(pnpm -r --filter '!murphy' ls --depth -1 --json) ;;
+            touched) json=$(pnpm --filter '...[HEAD^1]' --filter '!murphy' --changed-files-ignore-pattern '**/*.md' ls --depth -1 --json) ;;
+            none) json='[]' ;;
+          esac
+          if [ "$PART" = appli ]; then keep=(-x); else keep=(-vx); fi
+          packages=$(jq -r '.[].name' <<< "$json" | { grep "${keep[@]}" '@murphy/mobile' || true; } | paste -sd ' ' -)
+          if [ "$scope" = all ] && [ -z "$packages" ]; then
+            echo "::error::Aucun paquet trouvé pour le morceau « $PART »."; exit 1
+          fi
+          echo "Paquets du morceau « $PART » : ${packages:-aucun}"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+      # Cache de transformation de Jest (le code de l'appli et des modules React Native compilé par
+      # Babel). Jest le relit d'après le contenu de chaque fichier et sa configuration : une entrée
+      # périmée n'est jamais utilisée. Enregistré seulement sur dev et main, lu par les PR.
+      - name: Cache de Jest (lecture)
+        id: jest-cache
+        if: matrix.part == 'appli' && steps.scope.outputs.packages != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache
+          key: jest-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/jest.config.js') }}
+          restore-keys: jest-${{ runner.os }}-
       # Un paquet à la fois : Vitest et Jest prennent déjà chacun tous les processeurs. Lancés
       # ensemble, ils se les disputaient, et des tests du serveur passaient de 0,1 s à plus de 10 s.
       # `--no-bail` : un paquet en échec n'empêche pas les suivants de tourner et de donner leurs
       # résultats ; l'étape échoue quand même à la fin.
       - name: Tests et couverture
         env:
-          FILTER: ${{ steps.scope.outputs.filter }}
+          PACKAGES: ${{ steps.scope.outputs.packages }}
         run: |
           echo "Processeurs : $(nproc)"
-          if [ -z "$FILTER" ]; then pnpm -r --workspace-concurrency=1 --no-bail test:coverage; else pnpm --filter "$FILTER" --filter '!murphy' --workspace-concurrency=1 --no-bail run --if-present test:coverage; fi
+          if [ -z "$PACKAGES" ]; then echo 'Aucun paquet à tester dans ce morceau.'; exit 0; fi
+          filters=(); for p in $PACKAGES; do filters+=(--filter "$p"); done
+          extra=(); if [ "$PART" = appli ]; then extra=(--cacheDirectory "$RUNNER_TEMP/jest-cache"); fi
+          pnpm "${filters[@]}" --workspace-concurrency=1 --no-bail run test:coverage "${extra[@]}"
       - name: Performance du serveur
+        if: matrix.part == 'serveur'
         env:
-          FILTER: ${{ steps.scope.outputs.filter }}
+          PACKAGES: ${{ steps.scope.outputs.packages }}
         run: |
-          if [ -z "$FILTER" ]; then pnpm --filter @murphy/server perf; else pnpm --filter "$FILTER" --filter '!murphy' run --if-present perf; fi
-      - name: Clés SonarCloud en minuscules
+          if [ -z "$PACKAGES" ]; then echo 'Aucun paquet à mesurer.'; exit 0; fi
+          filters=(); for p in $PACKAGES; do filters+=(--filter "$p"); done
+          pnpm "${filters[@]}" run --if-present perf
+      - name: Cache de Jest (enregistrement)
+        if: github.event_name != 'pull_request' && matrix.part == 'appli' && steps.jest-cache.outcome == 'success' && steps.jest-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache
+          key: ${{ steps.jest-cache.outputs.cache-primary-key }}
+      # sonar-project.properties garde les chemins depuis la racine du dépôt (apps/…/coverage/…),
+      # même quand un morceau n'a qu'un seul fichier de couverture.
+      - name: Couverture pour SonarCloud
         if: env.SONAR_ENABLED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: couverture-${{ matrix.part }}
+          path: |
+            sonar-project.properties
+            apps/*/coverage/lcov.info
+            packages/*/coverage/lcov.info
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # SonarCloud lit la couverture des deux morceaux. Ignoré tant que le secret SONAR_TOKEN manque.
+  sonar:
+    name: SonarCloud
+    needs: tests
+    if: needs.tests.outputs.sonar == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Couverture des morceaux de tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: couverture-*
+          merge-multiple: true
+      - name: Clés SonarCloud en minuscules
         run: echo "SONAR_ORG=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
       - name: SonarCloud
-        if: env.SONAR_ENABLED == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -107,15 +211,17 @@ jobs:
             -Dsonar.projectKey=${{ env.SONAR_ORG }}_${{ github.event.repository.name }}
 
   quality:
-    needs: [checks, tests]
+    needs: [checks, tests, sonar]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # SonarCloud peut être ignoré (pas de secret), jamais en échec ni annulé.
       - name: Résultat des vérifications et des tests
         env:
           CHECKS: ${{ needs.checks.result }}
           TESTS: ${{ needs.tests.result }}
+          SONAR: ${{ needs.sonar.result }}
         run: |
-          echo "vérifications : $CHECKS, tests : $TESTS"
-          [ "$CHECKS" = success ] && [ "$TESTS" = success ]
+          echo "vérifications : $CHECKS, tests : $TESTS, SonarCloud : $SONAR"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ] && { [ "$SONAR" = success ] || [ "$SONAR" = skipped ]; }
