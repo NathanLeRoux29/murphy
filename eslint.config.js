@@ -13,6 +13,8 @@ export default defineConfig([
     '**/.expo/',
     '**/android/',
     '**/ios/',
+    // Copies de travail des agents (.claude/worktrees/) : un autre dépôt, déjà vérifié par sa PR.
+    '.claude/',
   ]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,

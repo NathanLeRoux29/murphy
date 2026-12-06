@@ -1,0 +1,42 @@
+# Un outil en échec : le bouton sous la réponse dit « 1 étape · 1 échec », et la liste
+# « Ce que Murphy a fait » montre la recherche qui n'a pas pu se faire. « cherche sur internet en
+# panne » fait chercher le faux modèle sur un faux SearXNG en panne (E2E_SEARCH_OUTAGE_TRIGGER,
+# dans apps/server/test/e2eServer.ts), qui répond sans source. Le libellé de l'étape est tiré au
+# sort parmi plusieurs (apps/server/src/tools/webSearch.ts) : tous commencent par « n'a pas pu ».
+appId: dev.murphy.app
+name: Outil en échec
+tags:
+  - outils
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Cherche sur internet en panne une recette de crepes
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: ".*Je n'ai pas pu chercher sur internet.*"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: steps-button
+    timeout: 15000
+- assertVisible: '1 étape · 1 échec'
+# Aucune source : la recherche n'a rien trouvé.
+- assertNotVisible:
+    id: sources-pill
+- takeScreenshot: outils-echec
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    visible:
+      id: steps-list
+    timeout: 15000
+- assertVisible: Ce que Murphy a fait
+- assertVisible:
+    id: step-label
+    text: "N'a pas pu .*« recette de crêpes en panne ».*"
+- takeScreenshot: outils-echec-liste

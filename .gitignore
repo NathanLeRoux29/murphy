@@ -20,6 +20,9 @@ expo-env.d.ts
 .idea/
 *.swp
 .claude/settings.local.json
+# Copies de travail et fichiers temporaires des agents : jamais suivis, jamais vérifiés
+.claude/worktrees/
+.claude/tmp/
 
 # Secrets et données locales : ne jamais committer
 .env

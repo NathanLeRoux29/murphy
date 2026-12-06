@@ -1,0 +1,65 @@
+# Une réponse en deux étapes : pendant la recherche, la ligne d'état « Murphy … « recette de
+# crêpes »… · étape 2 » remplace le nom ; une fois la réponse venue, le bouton « 2 étapes » déplie
+# et replie « Ce que Murphy a fait ». « prends ton temps » fait regarder l'heure au faux modèle
+# (une étape trop rapide pour la ligne d'état, comptée quand même), puis chercher sur le faux
+# SearXNG (E2E_STEPS_TRIGGER, dans apps/server/test/e2eServer.ts). Chaque recherche du serveur de
+# bout en bout dure quelques secondes (E2E_SEARCH_DELAY_MS) : la ligne d'état reste à l'écran le
+# temps de la voir. Le libellé de chaque étape est tiré au sort parmi plusieurs : seule la
+# recherche citée est vérifiée.
+appId: dev.murphy.app
+name: Étapes d'une réponse
+tags:
+  - outils
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Prends ton temps pour chercher une recette de crepes
+- tapOn: Envoyer
+# La ligne d'état nomme la recherche, deuxième étape de la réponse. Une seule attente : la ligne ne
+# reste que le temps de la recherche.
+- extendedWaitUntil:
+    visible: 'Murphy .*« recette de crêpes ».* · étape 2'
+    timeout: 20000
+- takeScreenshot: outils-ligne-etat
+# La réponse finale ; la ligne d'état a laissé la place au nom seul.
+- extendedWaitUntil:
+    visible: '.*la pâte repose une heure.*'
+    timeout: 20000
+- assertNotVisible: '.*· étape 2'
+- extendedWaitUntil:
+    visible:
+      id: steps-button
+    timeout: 15000
+- assertVisible: '2 étapes'
+- assertNotVisible: Ce que Murphy a fait
+# Le bouton déplie la liste : les deux étapes, dont la recherche.
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    visible:
+      id: steps-list
+    timeout: 15000
+- assertVisible: Ce que Murphy a fait
+- assertVisible:
+    id: step-label
+    index: 1
+- assertNotVisible:
+    id: step-label
+    index: 2
+- assertVisible:
+    id: step-label
+    text: '.*« recette de crêpes ».*'
+- takeScreenshot: outils-etapes
+# Il la replie.
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    notVisible:
+      id: steps-list
+    timeout: 15000
+- assertNotVisible: Ce que Murphy a fait
