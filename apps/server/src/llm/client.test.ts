@@ -215,6 +215,41 @@ describe('streamChat', () => {
     });
   });
 
+  it('sends the photos of a message as JPEG images in base64, beside its text', async () => {
+    const photo = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const dataUrl = `data:image/jpeg;base64,${photo.toString('base64')}`;
+    await consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image', image: photo, mediaType: 'image/jpeg' },
+              { type: 'text', text: 'Regarde.' },
+            ],
+          },
+          { role: 'assistant', content: 'Joli.' },
+          { role: 'user', content: [{ type: 'image', image: photo, mediaType: 'image/jpeg' }] },
+        ],
+        signal: signal(),
+      }),
+    );
+
+    const { messages } = fake.requests[0]?.body as { messages: unknown[] };
+    expect(messages.slice(1)).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: dataUrl } },
+          { type: 'text', text: 'Regarde.' },
+        ],
+      },
+      { role: 'assistant', content: 'Joli.' },
+      { role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }] },
+    ]);
+  });
+
   it('sends the instructions given for this call, not a fixed prompt', async () => {
     await streamHistory(client, 'Tu es direct et efficace.');
 

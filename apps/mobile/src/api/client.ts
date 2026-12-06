@@ -58,7 +58,16 @@ const activitySchema = z
   .optional()
   .catch(undefined);
 
-const serverMessageSchema = messageSchema.extend({ activity: activitySchema });
+/**
+ * The photos of a message, read like its tool steps: a list the app cannot read is dropped with
+ * its message kept, so the conversation stays readable.
+ */
+const photosSchema = messageSchema.shape.photos.catch(undefined);
+
+const serverMessageSchema = messageSchema.extend({
+  activity: activitySchema,
+  photos: photosSchema,
+});
 const serverMessageListSchema = z.object({ messages: z.array(serverMessageSchema) });
 
 /** A message as the app reads it from the server. */

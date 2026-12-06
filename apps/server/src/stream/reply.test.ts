@@ -543,6 +543,8 @@ async function setup(
     userMessageId: user.id,
     assistantMessageId: assistant.id,
     client: {},
+    // No message of these tests carries a photo.
+    readPhoto: () => Promise.resolve(undefined),
   };
   const start: StreamEvent = {
     type: 'start',
@@ -2646,7 +2648,7 @@ describe('streamAssistantReply, citing sources', () => {
 
     const history = calls[1]?.messages ?? [];
     expect(history.map(({ role }) => role)).toEqual(['user', 'assistant', 'user']);
-    const previous = history[1]?.content ?? '';
+    const previous = history[1]?.role === 'assistant' ? history[1].content : '';
     expect(previous.startsWith('Doux [1], venteux [2].')).toBe(true);
     // Source 2 as the owner sees it is page 1, under number 2 in the history too.
     expect(previous).toContain(`{"number":2,"url":"${page(1).url}"`);

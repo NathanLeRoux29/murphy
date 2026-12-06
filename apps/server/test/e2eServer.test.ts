@@ -38,6 +38,7 @@ import {
   E2E_STEPS_TRIGGER,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
+  e2ePhotoReply,
   e2eTitle,
   startE2eServer,
 } from './e2eServer.js';
@@ -45,6 +46,7 @@ import { FAKE_GITHUB_OUTAGE_WORD } from './fakeGithub.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
 import { readSse } from './helpers.js';
+import { plainJpeg } from './jpeg.js';
 import { TEST_OUTAGE_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
 
 const silent = { write: () => undefined };
@@ -145,6 +147,29 @@ async function sendIn(url: string, id: string, content: string) {
   return { events, text };
 }
 
+/** Sends a photo to the e2e server, as the app does before its message; returns its id. */
+async function uploadE2ePhoto(url: string): Promise<string> {
+  const response = await fetch(`${url}/photos`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${E2E_ACCESS_TOKEN}`, 'content-type': 'image/jpeg' },
+    body: new Uint8Array(plainJpeg()),
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+/** Sends `content` with photos in the conversation `id` and reads the whole reply. */
+async function sendWithPhotos(url: string, id: string, content: string, photos: string[]) {
+  const events = await readSse(
+    await call(`${url}/conversations/${id}/messages`, {
+      method: 'POST',
+      body: { content, photos },
+    }),
+  );
+  const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+  return { events, text };
+}
+
 /** What the fake model got back from the tool it called, in its request after the call. */
 function toolResult(fake: FakeLlm): unknown {
   const followUp = fake.requests.filter((request) => request.stream)[1]?.body as {
@@ -218,6 +243,16 @@ describe('e2eTitle', () => {
         { role: 'user', content: 'premier message' },
         { role: 'assistant', content: 'réponse' },
         { role: 'user', content: '  un   deux trois quatre ' },
+      ],
+    };
+    expect(e2eTitle(body)).toBe('Sujet : un deux trois');
+  });
+
+  it('reads the text of a message made of parts, photos beside it', () => {
+    const image = { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/' } };
+    const body = {
+      messages: [
+        { role: 'user', content: [image, { type: 'text', text: 'un deux trois quatre' }] },
       ],
     };
     expect(e2eTitle(body)).toBe('Sujet : un deux trois');
@@ -675,6 +710,38 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
 
     expect(text).toBe(E2E_REPLY);
     expect(events.some((event) => event.type === 'sources')).toBe(false);
+  });
+
+  it('a photo sent alone: the fake model says it sees 1 photo, and the conversation is « Photo »', async () => {
+    const { url } = await start();
+    const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
+    const { id } = (await created.json()) as { id: string };
+    const photo = await uploadE2ePhoto(url);
+
+    const events = await readSse(
+      await call(`${url}/conversations/${id}/messages`, {
+        method: 'POST',
+        body: { photos: [photo] },
+      }),
+    );
+
+    const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+    expect(text).toBe('Je vois 1 photo');
+    expect(text).toBe(e2ePhotoReply(1));
+    expect(events).toContainEqual({ type: 'title', title: 'Photo' });
+  });
+
+  it('two photos and a text: the fake model sees 2 photos, whatever the text asks', async () => {
+    const { url } = await start();
+    const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
+    const { id } = (await created.json()) as { id: string };
+    const photos = [await uploadE2ePhoto(url), await uploadE2ePhoto(url)];
+
+    const { text } = await sendWithPhotos(url, id, 'Lesquelles ?', photos);
+
+    expect(text).toBe('Je vois 2 photos');
+    // The next message, without photo, gets the usual reply.
+    expect((await sendIn(url, id, 'Merci')).text).toBe(E2E_REPLY);
   });
 
   it.skipIf(externalAddress === undefined)(

@@ -19,6 +19,7 @@ import {
   renameConversationRequestSchema,
 } from './api';
 import { MAX_DISPLAY_TEXT_LENGTH } from './display';
+import { MAX_PHOTOS_PER_MESSAGE } from './photos';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
@@ -407,5 +408,107 @@ describe('enums and limits', () => {
   it('pins the length limits', () => {
     expect(MAX_MESSAGE_LENGTH).toBe(20000);
     expect(MAX_TITLE_LENGTH).toBe(120);
+  });
+});
+
+describe('photos of a message', () => {
+  const photoId = (n: number) => `00000000-0000-4000-8000-0000000000a${String(n)}`;
+  const photo = (n: number) => ({ id: photoId(n), width: 1600, height: 1200 });
+
+  describe('createMessageRequestSchema', () => {
+    it('pins the most photos of a message', () => {
+      expect(MAX_PHOTOS_PER_MESSAGE).toBe(3);
+    });
+
+    it('accepts no photo, an empty list, one photo and three, in the order given', () => {
+      expect(createMessageRequestSchema.parse({ content: 'Salut' })).toEqual({ content: 'Salut' });
+      expect(createMessageRequestSchema.parse({ content: 'Salut', photos: [] })).toEqual({
+        content: 'Salut',
+        photos: [],
+      });
+      expect(createMessageRequestSchema.parse({ content: 'Vois', photos: [photoId(1)] })).toEqual({
+        content: 'Vois',
+        photos: [photoId(1)],
+      });
+      const three = [photoId(3), photoId(1), photoId(2)];
+      expect(createMessageRequestSchema.parse({ content: 'Regarde', photos: three })).toEqual({
+        content: 'Regarde',
+        photos: three,
+      });
+    });
+
+    it('refuses a fourth photo', () => {
+      const four = [1, 2, 3, 4].map(photoId);
+      expect(() => createMessageRequestSchema.parse({ content: 'Salut', photos: four })).toThrow(
+        ZodError,
+      );
+    });
+
+    it('refuses the same photo twice', () => {
+      const twice = [photoId(1), photoId(1)];
+      expect(() => createMessageRequestSchema.parse({ content: 'Salut', photos: twice })).toThrow(
+        ZodError,
+      );
+    });
+
+    it('refuses a photo id that is not a uuid', () => {
+      expect(() => createMessageRequestSchema.parse({ content: 'Salut', photos: ['42'] })).toThrow(
+        ZodError,
+      );
+    });
+
+    it('takes a photo without text: absent, empty or blank, the text reads as empty', () => {
+      const photos = [photoId(1)];
+      expect(createMessageRequestSchema.parse({ photos })).toEqual({ content: '', photos });
+      expect(createMessageRequestSchema.parse({ content: '', photos })).toEqual({
+        content: '',
+        photos,
+      });
+      expect(createMessageRequestSchema.parse({ content: ' \n ', photos })).toEqual({
+        content: '',
+        photos,
+      });
+    });
+
+    it('still refuses a message with neither text nor photo', () => {
+      expect(() => createMessageRequestSchema.parse({})).toThrow(ZodError);
+      expect(() => createMessageRequestSchema.parse({ content: '', photos: [] })).toThrow(ZodError);
+    });
+
+    it('still refuses a text too long, with photos', () => {
+      const content = 'a'.repeat(MAX_MESSAGE_LENGTH + 1);
+      expect(() => createMessageRequestSchema.parse({ content, photos: [photoId(1)] })).toThrow(
+        ZodError,
+      );
+    });
+  });
+
+  describe('messageSchema', () => {
+    const message = {
+      id: ID,
+      conversationId: OTHER_ID,
+      role: 'user',
+      content: '',
+      status: 'complete',
+      createdAt: DATE,
+    };
+
+    it('reads the photos of a message, in order', () => {
+      const photos = [photo(2), photo(1)];
+      expect(messageSchema.parse({ ...message, photos }).photos).toEqual(photos);
+    });
+
+    it('reads a message without photos as before', () => {
+      expect(messageSchema.parse(message).photos).toBeUndefined();
+    });
+
+    it('refuses more than three photos, or an invalid one', () => {
+      expect(() => messageSchema.parse({ ...message, photos: [1, 2, 3, 4].map(photo) })).toThrow(
+        ZodError,
+      );
+      expect(() =>
+        messageSchema.parse({ ...message, photos: [{ ...photo(1), width: 0 }] }),
+      ).toThrow(ZodError);
+    });
   });
 });

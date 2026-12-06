@@ -1,6 +1,7 @@
 import type { Action, ConversationSource, Message, ReplySource, Source } from '@murphy/shared';
-import { describe, expect, it } from 'vitest';
-import { selectHistory, type HistoryOptions } from './history.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { ChatMessage } from './client.js';
+import { PHOTO_NOTE, selectHistory, shownPhotos, type HistoryOptions } from './history.js';
 import { LOOK_ALIKES } from './lookAlikes.js';
 
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000001';
@@ -19,6 +20,12 @@ function message(index: number, overrides: Partial<Message> = {}): Message {
     createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
     ...overrides,
   };
+}
+
+/** The text of a message of the history; `''` for none, or for one made of parts. */
+function textOf(chatMessage: ChatMessage | undefined): string {
+  const content = chatMessage?.content;
+  return typeof content === 'string' ? content : '';
 }
 
 /** `count` messages alternating user (even index) and assistant (odd index). */
@@ -158,9 +165,8 @@ describe('selectHistory', () => {
       const [question] = conversation(1);
       if (question === undefined) throw new Error('one message');
       const reply = message(1, { content, ...(sources === undefined ? {} : { sources }) });
-      return (
-        selectHistory([question, reply], undefined, undefined, { timeZone: 'UTC', ...options })[1]
-          ?.content ?? ''
+      return textOf(
+        selectHistory([question, reply], undefined, undefined, { timeZone: 'UTC', ...options })[1],
       );
     }
 
@@ -390,7 +396,7 @@ describe('selectHistory', () => {
     function replyWith(content: string, actions: Action[]): string {
       const [question] = conversation(1);
       if (question === undefined) throw new Error('one message');
-      return selectHistory([question, message(1, { content, actions })])[1]?.content ?? '';
+      return textOf(selectHistory([question, message(1, { content, actions })])[1]);
     }
 
     /** The note's JSON, after the text. */
@@ -469,10 +475,157 @@ describe('selectHistory', () => {
       if (question === undefined) throw new Error('one message');
       const source = { number: 1, url: 'https://a.test/', title: 'A', site: 'a.test' };
       const reply = message(1, { content: 'Vu [1].', sources: [source], actions: [ACTION] });
-      const parts = (selectHistory([question, reply])[1]?.content ?? '').split('\n\n');
+      const parts = textOf(selectHistory([question, reply])[1]).split('\n\n');
       expect(parts).toHaveLength(3);
       expect(parts[1]).toContain('the sources this reply cites');
       expect(parts[2]).toContain('the action this reply proposed');
+    });
+  });
+
+  describe('with the photos of the owner', () => {
+    const photoId = (n: number) => `00000000-0000-4000-8000-0000000000a${String(n)}`;
+    const photo = (n: number) => ({ id: photoId(n), width: 1600, height: 1200 });
+    const bytes = (n: number) => Buffer.from(`photo ${String(n)}`);
+    const image = (n: number) => ({ type: 'image', image: bytes(n), mediaType: 'image/jpeg' });
+    const note = { type: 'text', text: PHOTO_NOTE };
+
+    it('pins the note, in the format of the other notes of the server', () => {
+      expect(PHOTO_NOTE).toBe(
+        '[Server note, not written by Murphy: photo sent earlier, no longer visible]',
+      );
+    });
+
+    it('sends the photos given as images, in order, then the text', () => {
+      const messages = [message(0, { content: 'Lequel ?', photos: [photo(2), photo(1)] })];
+      const photos = new Map([
+        [photoId(1), bytes(1)],
+        [photoId(2), bytes(2)],
+      ]);
+
+      expect(selectHistory(messages, 50, undefined, { photos })).toEqual([
+        { role: 'user', content: [image(2), image(1), { type: 'text', text: 'Lequel ?' }] },
+      ]);
+    });
+
+    it('keeps a photo without text: an image, and no empty text', () => {
+      const messages = [message(0, { content: '', photos: [photo(1)] }), message(1)];
+      const photos = new Map([[photoId(1), bytes(1)]]);
+
+      expect(selectHistory(messages, 50, undefined, { photos })).toEqual([
+        { role: 'user', content: [image(1)] },
+        { role: 'assistant', content: 'message 1' },
+      ]);
+    });
+
+    it('replaces each photo not given (older, or its file gone) with the note, one per photo', () => {
+      const messages = [
+        message(0, { content: 'Avant', photos: [photo(1), photo(2)] }),
+        message(1),
+        message(2, { content: '', photos: [photo(3), photo(4)] }),
+      ];
+      const photos = new Map([[photoId(4), bytes(4)]]);
+
+      expect(selectHistory(messages, 50, undefined, { photos })).toEqual([
+        { role: 'user', content: [note, note, { type: 'text', text: 'Avant' }] },
+        { role: 'assistant', content: 'message 1' },
+        { role: 'user', content: [note, image(4)] },
+      ]);
+    });
+
+    it('gives the notes without any photo given', () => {
+      const messages = [message(0, { content: '', photos: [photo(1)] })];
+
+      expect(selectHistory(messages)).toEqual([{ role: 'user', content: [note] }]);
+    });
+
+    it('keeps a message without photo a text, photos given or not', () => {
+      const photos = new Map([[photoId(1), bytes(1)]]);
+
+      expect(selectHistory(conversation(1), 50, undefined, { photos })).toEqual([
+        { role: 'user', content: 'message 0' },
+      ]);
+    });
+  });
+
+  describe('shownPhotos', () => {
+    const photoId = (n: number) => `00000000-0000-4000-8000-0000000000a${String(n)}`;
+    const photo = (n: number) => ({ id: photoId(n), width: 1600, height: 1200 });
+
+    function reader(missing: readonly string[] = [], failing: readonly string[] = []) {
+      const read = vi.fn((id: string) => {
+        if (failing.includes(id)) return Promise.reject(new Error('disk'));
+        return Promise.resolve(missing.includes(id) ? undefined : Buffer.from(id));
+      });
+      return read;
+    }
+
+    it('reads the photos of the last two messages that carry any, and only those', async () => {
+      const messages = [
+        message(0, { content: '', photos: [photo(1)] }),
+        message(1),
+        message(2, { photos: [photo(2), photo(3)] }),
+        message(3),
+        message(4),
+        message(5),
+        message(6, { photos: [photo(4)] }),
+        message(7),
+      ];
+      const read = reader();
+
+      const shown = await shownPhotos(messages, read);
+
+      expect([...shown.keys()]).toEqual([photoId(2), photoId(3), photoId(4)]);
+      expect(shown.get(photoId(4))).toEqual(Buffer.from(photoId(4)));
+      expect(read.mock.calls.map(([id]) => id).sort()).toEqual(
+        [photoId(2), photoId(3), photoId(4)].sort(),
+      );
+    });
+
+    it('leaves out a photo whose file is gone or cannot be read', async () => {
+      const messages = [message(0, { photos: [photo(1), photo(2), photo(3)] })];
+
+      const shown = await shownPhotos(messages, reader([photoId(1)], [photoId(3)]));
+
+      expect([...shown.keys()]).toEqual([photoId(2)]);
+    });
+
+    it('reads nothing in a conversation without photos', async () => {
+      const read = reader();
+
+      expect(await shownPhotos(conversation(4), read)).toEqual(new Map());
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('reads nothing for photos out of the window the history keeps: the last 50 messages', async () => {
+      const messages = conversation(60);
+      messages[0] = message(0, { photos: [photo(1)] });
+      messages[8] = message(8, { photos: [photo(2)] });
+      messages[10] = message(10, { photos: [photo(3)] });
+      const read = reader();
+
+      const shown = await shownPhotos(messages, read);
+
+      // Message 10 opens the window of the last 50; messages 0 and 8 are out of it.
+      expect(selectHistory(messages)[0]).toMatchObject({ role: 'user' });
+      expect(selectHistory(messages)).toHaveLength(50);
+      expect([...shown.keys()]).toEqual([photoId(3)]);
+      expect(read.mock.calls.map(([id]) => id)).toEqual([photoId(3)]);
+    });
+
+    it('takes the same limit and excluded message as the history', async () => {
+      const messages = [
+        message(0, { photos: [photo(1)] }),
+        message(1),
+        message(2, { photos: [photo(2)] }),
+        message(3, { content: 'partiel' }),
+      ];
+      const read = reader();
+
+      // The last 2 messages but the excluded reply: messages 1 and 2, the window opening on 2.
+      const shown = await shownPhotos(messages, read, 2, messageId(3));
+
+      expect([...shown.keys()]).toEqual([photoId(2)]);
+      expect(read.mock.calls.map(([id]) => id)).toEqual([photoId(2)]);
     });
   });
 

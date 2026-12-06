@@ -10,8 +10,8 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
-import { selectHistory } from '../llm/history.js';
-import { generateTitle } from '../llm/title.js';
+import { selectHistory, shownPhotos } from '../llm/history.js';
+import { generateTitle, photoTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
@@ -218,6 +218,11 @@ export interface ReplyContext extends ReplySettings {
   /** What the app said of itself with the request (`clientInfoSchema`): for an action's card. */
   client: ClientInfo;
   /**
+   * Reads the file of a photo the model sees (`shownPhotos`); `undefined` when it is gone, the
+   * model then gets the note.
+   */
+  readPhoto: (photoId: string) => Promise<Buffer | undefined>;
+  /**
    * What the row held before, when the reply regenerates it (retry): kept as it
    * was if the reply ends without any new text. Absent for a new row.
    */
@@ -338,9 +343,22 @@ function previousReplyTools(messages: Message[], userMessageId: string): string[
  * answered: only that reply may name the conversation. Decided from the stored
  * messages, so a retry of the first exchange qualifies too.
  */
-function firstQuestionOf(messages: Message[], userMessageId: string): string | undefined {
+function firstQuestionOf(messages: Message[], userMessageId: string): Message | undefined {
   const first = messages.find((message) => message.role === 'user');
-  return first?.id === userMessageId ? first.content : undefined;
+  return first?.id === userMessageId ? first : undefined;
+}
+
+/**
+ * The title of the conversation its first question names: asked of the model from its text, or
+ * « Photo » for photos without text, without asking anything.
+ */
+function titleOf(context: ReplyContext, { content, photos = [] }: Message, signal: AbortSignal) {
+  if (content === '' && photos.length > 0) return Promise.resolve(photoTitle(photos.length));
+  return generateTitle(context.llm, content, {
+    signal,
+    timeoutMs: context.titleTimeoutMs,
+    timers: context.timers,
+  });
 }
 
 /**
@@ -348,16 +366,12 @@ function firstQuestionOf(messages: Message[], userMessageId: string): string | u
  * `title` event is sent only then. Returns whether it was saved. A title
  * abandoned because the server shuts down is not saved.
  */
-async function nameConversation(context: ReplyContext, firstQuestion: string): Promise<boolean> {
+async function nameConversation(context: ReplyContext, firstQuestion: Message): Promise<boolean> {
   const { db, conversationId } = context;
   // Renamed or deleted meanwhile: there is nothing to name.
   if (db.conversations.get(conversationId)?.title !== null) return false;
   const named = context.titles.run(conversationId, async (signal) => {
-    const title = await generateTitle(context.llm, firstQuestion, {
-      signal,
-      timeoutMs: context.titleTimeoutMs,
-      timers: context.timers,
-    });
+    const title = await titleOf(context, firstQuestion, signal);
     if (signal.aborted) return false;
     // False when the conversation was renamed or deleted during the generation.
     if (!db.conversations.setTitleIfEmpty(conversationId, title)) return false;
@@ -411,7 +425,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   let unexpected: { error: unknown } | undefined;
   let pingTimer: unknown;
   let idleTimer: unknown;
-  let firstQuestion: string | undefined;
+  let firstQuestion: Message | undefined;
   const activity = new ReplyActivity();
   // The sources this reply sees, numbered for it alone: the next reply starts from 1 again.
   const sources = new ReplySources();
@@ -449,7 +463,9 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const messages = selectHistory(history, undefined, assistantMessageId, {
         conversationExists: (id) => db.conversations.get(id) !== undefined,
+        photos: await shownPhotos(history, context.readPhoto, undefined, assistantMessageId),
       });
+      const holdsPhotos = history.some(({ photos }) => photos !== undefined && photos.length > 0);
       const offered = (name: string): boolean => context.tools.some((tool) => tool.name === name);
       // The card as the reply starts, under refs that hold for this reply only.
       const memory = new ReplyMemory({
@@ -477,6 +493,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
           memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
+          photos: holdsPhotos,
         }),
         messages,
         signal: controller.signal,

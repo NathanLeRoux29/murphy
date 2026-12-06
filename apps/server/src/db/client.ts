@@ -93,7 +93,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   };
   const memory = createMemoryStore(db, now, newId, afterErase);
   const actions = createActionStore(db, now, newId);
-  const messages = createMessageStore(db, now, newId, { memory, actions });
+  const photos = createPhotoStore(db, now, newId);
+  const messages = createMessageStore(db, now, newId, { memory, actions, photos });
   // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server,
   // and so was an action still being carried out.
   messages.cancelRunningActivity();
@@ -103,7 +104,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     messages,
     memory,
     actions,
-    photos: createPhotoStore(db, now, newId),
+    photos,
     settings: createSettingStore(db),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),
