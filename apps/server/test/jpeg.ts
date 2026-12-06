@@ -82,8 +82,8 @@ export const ADOBE_WITH_TEXT = segment(0xee, [
   1,
   ...ascii(FAKE_GPS),
 ]);
-/** APP14 that is not Adobe's, removed. */
-export const OTHER_APP14 = segment(0xee, ascii('Autre\0texte'));
+/** APP14 that is not Adobe's, removed: as long as Adobe's header, so only its name tells it. */
+export const OTHER_APP14 = segment(0xee, ascii('Autre\0texte de test'));
 /** A restart interval (DRI): two bytes, kept. */
 export const RESTART_INTERVAL = segment(0xdd, [0, 4]);
 /** APP2 that is no ICC profile (FlashPix), removed. */

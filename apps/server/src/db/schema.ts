@@ -159,8 +159,8 @@ export const actions = sqliteTable(
 
 /**
  * The photos the owner sent: their file lives in the folder `<database>.photos/` next to the
- * database, named by the id. Attached to nothing until a message takes them; gone with that message, and so with
- * its conversation (the files are erased by the server, out of the database).
+ * database, named by the id. Attached to nothing until a message takes them; gone with that
+ * message, and so with its conversation (the files are erased by the server, out of the database).
  */
 export const photos = sqliteTable(
   'photos',

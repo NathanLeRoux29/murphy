@@ -47,8 +47,8 @@ export interface AppDeps {
    */
   db: Db;
   /**
-   * The folder of the photos' files (`murphy.photos/` next to `murphy.sqlite` in production): created at
-   * startup, readable by the server alone.
+   * The folder of the photos' files (`murphy.photos/` next to `murphy.sqlite` in production):
+   * created at startup, readable by the server alone.
    */
   photosDir: string;
   llm: LlmClient;
@@ -127,7 +127,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const timers = deps.timers ?? systemTimers;
   const photos = createPhotos({
     db: deps.db,
-    files: createPhotoFiles(deps.photosDir),
+    files: createPhotoFiles(deps.photosDir, { log: app.log }),
     timers: deps.photoTimers ?? systemTimers,
     log: app.log,
   });

@@ -51,6 +51,32 @@ describe('PhotoFiles', () => {
     expect(await files.read(ID)).toEqual(Buffer.from('photo'));
   });
 
+  it('syncs the folder once the file is renamed', async () => {
+    const synced: string[] = [];
+    const spied = createPhotoFiles(dir, {
+      syncFolder: (folder) => {
+        synced.push(folder);
+        expect(fs.readdirSync(folder)).toEqual([`${ID}.jpg`]);
+        return Promise.resolve();
+      },
+    });
+    await spied.prepare();
+    await spied.write(ID, Buffer.from('photo'));
+    expect(synced).toEqual([dir]);
+  });
+
+  it('keeps a photo whose folder cannot be synced, and logs the code alone', async () => {
+    const warnings: unknown[] = [];
+    const unsynced = createPhotoFiles(dir, {
+      log: { warn: (details, message) => warnings.push({ ...details, message }) },
+      syncFolder: () => Promise.reject(Object.assign(new Error(`EIO: ${dir}`), { code: 'EIO' })),
+    });
+    await unsynced.prepare();
+    await expect(unsynced.write(ID, Buffer.from('photo'))).resolves.toBeUndefined();
+    expect(fs.readdirSync(dir)).toEqual([`${ID}.jpg`]);
+    expect(warnings).toEqual([{ code: 'EIO', message: 'photo folder not synced' }]);
+  });
+
   it('reads nothing for a photo without a file', async () => {
     await files.prepare();
     expect(await files.read(ID)).toBeUndefined();

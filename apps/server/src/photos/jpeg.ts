@@ -3,7 +3,9 @@
  * the image, and copies only what a decoder needs, so that no metadata (the GPS position of an
  * EXIF segment first) is ever stored.
  *
- * Bytes hidden inside the tables (DQT, DHT) are still possible: only a malicious client could put
+ * The frame header (SOF), the scan headers (SOS) and the restart interval (DRI) must have their
+ * exact length: nothing can hide after their fields. Bytes hidden inside the tables (DQT, DHT) are
+ * still possible: only a malicious client could put
  * some there, and it could already hide them in the compressed data, which no check can tell from
  * the image.
  */
@@ -100,7 +102,8 @@ function endOfScan(input: Buffer, from: number): number | undefined {
  * frame (baseline, extended or progressive) before the first scan), reads its size, and returns a
  * copy holding only the frame, its tables, its scans, and APP0 JFIF, APP2 ICC profile and APP14
  * Adobe cut to what says how to read the colours: every other segment and the bytes after the end
- * of the image (the video of a motion photo) are dropped. A well-formed JPEG with a side over `maxSide` is `too_large`.
+ * of the image (the video of a motion photo) are dropped. A well-formed JPEG with a side over
+ * `maxSide` is `too_large`.
  */
 export function cleanJpeg(input: Buffer, maxSide: number): JpegCheck {
   if (input.length < 2 || input[0] !== 0xff || input[1] !== SOI) return INVALID;
@@ -145,7 +148,10 @@ export function cleanJpeg(input: Buffer, maxSide: number): JpegCheck {
       size = { width, height };
       parts.push(bytes);
     } else if (marker === SOS) {
-      if (size === undefined) return INVALID;
+      // Exactly its components, 2 bytes each, from 1 to 4, then 3 bytes of spectral selection.
+      const components = payload.length >= 1 ? payload.readUInt8(0) : 0;
+      if (size === undefined || components < 1 || components > 4) return INVALID;
+      if (payload.length !== 4 + 2 * components) return INVALID;
       const end = endOfScan(input, pos);
       if (end === undefined) return INVALID;
       parts.push(bytes, input.subarray(pos, end));
@@ -160,7 +166,7 @@ export function cleanJpeg(input: Buffer, maxSide: number): JpegCheck {
       const kept = keptApplication(marker, payload);
       if (kept !== undefined) parts.push(kept);
     }
-    // Anything else is dropped: the other APPn segments (EXIF, XMP, IPTC, FlashPix...), the comments
-    // (`FE`), and the extensions no decoder of a photo needs.
+    // Anything else is dropped: the other APPn segments (EXIF, XMP, IPTC, FlashPix...), the
+    // comments (`FE`), and the extensions no decoder of a photo needs.
   }
 }

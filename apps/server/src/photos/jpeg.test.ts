@@ -213,6 +213,66 @@ describe('cleanJpeg', () => {
     ['a restart marker outside a scan', buildJpeg({ before: [Buffer.from([0xff, 0xd0])] })],
     ['an end of image before any scan', buildJpeg({ body: [tables, sof] })],
     ['a scan before the frame', buildJpeg({ body: [tables, ...scan, sof] })],
+    [
+      'a scan header followed by hidden bytes',
+      buildJpeg({
+        body: [
+          tables,
+          sof,
+          scan[0] ?? Buffer.alloc(0),
+          segment(0xda, [1, 1, 0, 0, 63, 0, ...Buffer.from(FAKE_GPS)]),
+          scan[2] ?? Buffer.alloc(0),
+        ],
+      }),
+    ],
+    [
+      'a scan header shorter than its components',
+      buildJpeg({
+        body: [
+          tables,
+          sof,
+          scan[0] ?? Buffer.alloc(0),
+          segment(0xda, [2, 1, 0, 0, 63, 0]),
+          scan[2] ?? Buffer.alloc(0),
+        ],
+      }),
+    ],
+    [
+      'a scan header without components',
+      buildJpeg({
+        body: [
+          tables,
+          sof,
+          scan[0] ?? Buffer.alloc(0),
+          segment(0xda, [0, 0, 63, 0]),
+          scan[2] ?? Buffer.alloc(0),
+        ],
+      }),
+    ],
+    [
+      'a scan header of five components',
+      buildJpeg({
+        body: [
+          tables,
+          sof,
+          scan[0] ?? Buffer.alloc(0),
+          segment(0xda, [5, ...Array.from({ length: 10 }, () => 1), 0, 63, 0]),
+          scan[2] ?? Buffer.alloc(0),
+        ],
+      }),
+    ],
+    [
+      'an empty scan header',
+      buildJpeg({
+        body: [
+          tables,
+          sof,
+          scan[0] ?? Buffer.alloc(0),
+          segment(0xda, []),
+          scan[2] ?? Buffer.alloc(0),
+        ],
+      }),
+    ],
     ['two frames', buildJpeg({ body: [tables, sof, sof, ...scan] })],
     [
       'a frame too short to hold a size',

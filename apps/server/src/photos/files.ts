@@ -58,7 +58,30 @@ export class PhotoFileError extends Error {
   }
 }
 
-export function createPhotoFiles(dir: string): PhotoFiles {
+/** Where a folder that could not be synced is told; satisfied by Fastify's logger. */
+export interface PhotoFilesLog {
+  warn(details: object, message: string): void;
+}
+
+/** Puts the entries of a folder (a rename, say) on the disk. */
+async function syncFolder(folder: string): Promise<void> {
+  const handle = await fs.open(folder, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+export function createPhotoFiles(
+  dir: string,
+  options: {
+    log?: PhotoFilesLog;
+    /** Test seam: the real sync of the folder by default. */
+    syncFolder?: (folder: string) => Promise<void>;
+  } = {},
+): PhotoFiles {
+  const sync = options.syncFolder ?? syncFolder;
   const fileOf = (id: string) => path.join(dir, `${id}.jpg`);
   return {
     async prepare() {
@@ -79,17 +102,17 @@ export function createPhotoFiles(dir: string): PhotoFiles {
         }
         await fs.chmod(temporary, 0o600);
         await fs.rename(temporary, fileOf(id));
-        // The rename itself on the disk too.
-        const folder = await fs.open(dir, 'r');
-        try {
-          await folder.sync();
-        } finally {
-          await folder.close();
-        }
       } catch (error) {
         // A cleanup that fails too must not replace the error: its message holds the path.
         await fs.rm(temporary, { force: true }).catch(() => undefined);
         throw new PhotoFileError(error);
+      }
+      // The rename itself on the disk too. The file is already whole under its name: a sync that
+      // fails is logged, by its code alone, and the photo is kept.
+      try {
+        await sync(dir);
+      } catch (error) {
+        options.log?.warn({ code: errorCode(error) }, 'photo folder not synced');
       }
     },
     async read(id) {
