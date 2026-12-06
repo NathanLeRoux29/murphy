@@ -595,6 +595,38 @@ describe('selectHistory', () => {
       expect(await shownPhotos(conversation(4), read)).toEqual(new Map());
       expect(read).not.toHaveBeenCalled();
     });
+
+    it('reads nothing for photos out of the window the history keeps: the last 50 messages', async () => {
+      const messages = conversation(60);
+      messages[0] = message(0, { photos: [photo(1)] });
+      messages[8] = message(8, { photos: [photo(2)] });
+      messages[10] = message(10, { photos: [photo(3)] });
+      const read = reader();
+
+      const shown = await shownPhotos(messages, read);
+
+      // Message 10 opens the window of the last 50; messages 0 and 8 are out of it.
+      expect(selectHistory(messages)[0]).toMatchObject({ role: 'user' });
+      expect(selectHistory(messages)).toHaveLength(50);
+      expect([...shown.keys()]).toEqual([photoId(3)]);
+      expect(read.mock.calls.map(([id]) => id)).toEqual([photoId(3)]);
+    });
+
+    it('takes the same limit and excluded message as the history', async () => {
+      const messages = [
+        message(0, { photos: [photo(1)] }),
+        message(1),
+        message(2, { photos: [photo(2)] }),
+        message(3, { content: 'partiel' }),
+      ];
+      const read = reader();
+
+      // The last 2 messages but the excluded reply: messages 1 and 2, the window opening on 2.
+      const shown = await shownPhotos(messages, read, 2, messageId(3));
+
+      expect([...shown.keys()]).toEqual([photoId(2)]);
+      expect(read.mock.calls.map(([id]) => id)).toEqual([photoId(2)]);
+    });
   });
 
   it('does not modify its input', () => {

@@ -199,15 +199,18 @@ describe('photos in a message', () => {
       expectNothingSaved(server, id, [photo]);
     });
 
-    it('refuses an empty text without photo, with the message of a text', async () => {
+    it('refuses an empty text without photo, with the message of a text, even with an empty list', async () => {
       const server = await startTestServer();
       const { id } = server.db.conversations.create();
 
       await expectInvalid(await post(server, id, { content: ' ' }), INVALID_MESSAGE);
       await expectInvalid(await post(server, id, {}), INVALID_MESSAGE);
+      // No photo named: the message stays the one of a text, as before photos.
+      await expectInvalid(await post(server, id, { content: '', photos: [] }), INVALID_MESSAGE);
+      await expectInvalid(await post(server, id, { content: '', photos: 'non' }), INVALID_MESSAGE);
       await expectInvalid(
-        await post(server, id, { content: '', photos: [] }),
-        INVALID_PHOTO_MESSAGE,
+        await post(server, id, { content: 'a'.repeat(20_001), photos: [] }),
+        INVALID_MESSAGE,
       );
       expectNothingSaved(server, id, []);
     });

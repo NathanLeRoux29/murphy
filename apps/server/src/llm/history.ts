@@ -231,16 +231,39 @@ function hasContent({ content, actions, photos }: Message): boolean {
  */
 const SHOWN_PHOTO_MESSAGES = 2;
 
+/** How many non-empty messages the model receives of a conversation, at most. */
+const HISTORY_LIMIT = 50;
+
+/**
+ * The messages the model receives from a conversation: the last `limit` non-empty messages,
+ * without `excludeId` (the reply being generated), starting with a user message.
+ */
+function historyWindow(
+  messages: readonly Message[],
+  limit: number,
+  excludeId: string | undefined,
+): Message[] {
+  const usable = messages.filter((message) => message.id !== excludeId && hasContent(message));
+  // Not `slice(-limit)`: `slice(-0)` would keep everything.
+  const recent = usable.slice(Math.max(0, usable.length - limit));
+  const firstUser = recent.findIndex((message) => message.role === 'user');
+  return firstUser === -1 ? [] : recent.slice(firstUser);
+}
+
 /**
  * The bytes of the photos the model sees: those of the last `SHOWN_PHOTO_MESSAGES` messages that
- * carry any, read by `read`. A photo whose file is gone, or cannot be read, is left out: the model
- * gets the note instead.
+ * carry any, among the messages `selectHistory` keeps with the same `limit` and `excludeId`, read
+ * by `read`. A photo whose file is gone, or cannot be read, is left out: the model gets the note
+ * instead.
  */
 export async function shownPhotos(
   messages: readonly Message[],
   read: (photoId: string) => Promise<Buffer | undefined>,
+  limit = HISTORY_LIMIT,
+  excludeId?: string,
 ): Promise<Map<string, Buffer>> {
-  const ids = messages
+  // The window of `selectHistory`: a photo out of it never reaches the model, nor is it read.
+  const ids = historyWindow(messages, limit, excludeId)
     .filter(({ role, photos }) => role === 'user' && photos !== undefined && photos.length > 0)
     .slice(-SHOWN_PHOTO_MESSAGES)
     .flatMap(({ photos }) => (photos ?? []).map(({ id }) => id));
@@ -279,7 +302,7 @@ export interface HistoryOptions {
  */
 export function selectHistory(
   messages: readonly Message[],
-  limit = 50,
+  limit = HISTORY_LIMIT,
   excludeId?: string,
   {
     timeZone = serverTimeZone(),
@@ -287,12 +310,7 @@ export function selectHistory(
     photos = new Map(),
   }: HistoryOptions = {},
 ): ChatMessage[] {
-  const usable = messages.filter((message) => message.id !== excludeId && hasContent(message));
-  // Not `slice(-limit)`: `slice(-0)` would keep everything.
-  const recent = usable.slice(Math.max(0, usable.length - limit));
-  const firstUser = recent.findIndex((message) => message.role === 'user');
-  if (firstUser === -1) return [];
-  return recent.slice(firstUser).map((message): ChatMessage => {
+  return historyWindow(messages, limit, excludeId).map((message): ChatMessage => {
     if (message.role === 'user') return { role: 'user', content: userContentOf(message, photos) };
     return {
       role: 'assistant',

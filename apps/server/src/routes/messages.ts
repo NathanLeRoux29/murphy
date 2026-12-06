@@ -51,9 +51,14 @@ const INVALID_PHOTO_MESSAGE =
 /** A photo unknown or taken: purged after an hour unsent, most likely. The app sends it again. */
 const PHOTO_EXPIRED = 'Une photo a expiré, renvoie-la.';
 
-/** Whether the body of a message names photos: its refusal then speaks of them. */
+/**
+ * Whether the body of a message names photos, in a list that is not empty: its refusal then speaks
+ * of them. Any other body gets the refusal of a text, as before photos.
+ */
 function namesPhotos(body: unknown): boolean {
-  return typeof body === 'object' && body !== null && 'photos' in body;
+  if (typeof body !== 'object' || body === null) return false;
+  const { photos } = body as { photos?: unknown };
+  return Array.isArray(photos) && photos.length > 0;
 }
 
 /**

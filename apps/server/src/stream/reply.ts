@@ -463,7 +463,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const messages = selectHistory(history, undefined, assistantMessageId, {
         conversationExists: (id) => db.conversations.get(id) !== undefined,
-        photos: await shownPhotos(history, context.readPhoto),
+        photos: await shownPhotos(history, context.readPhoto, undefined, assistantMessageId),
       });
       const holdsPhotos = history.some(({ photos }) => photos !== undefined && photos.length > 0);
       const offered = (name: string): boolean => context.tools.some((tool) => tool.name === name);
