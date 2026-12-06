@@ -13,11 +13,12 @@ import { useMarkdown } from 'react-native-marked';
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
 import type { ActionCardHandlers } from '../state/actionCard';
 import type { MemoryLineActions } from '../state/memoryLine';
-import type {
-  ActionDecision,
-  ActivityStep,
-  ChatMemoryEvent,
-  ChatMessageStatus,
+import {
+  isLive,
+  type ActionDecision,
+  type ActivityStep,
+  type ChatMemoryEvent,
+  type ChatMessageStatus,
 } from '../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { ActionCards } from './ActionCards';
@@ -87,6 +88,11 @@ export interface AssistantMessageProps {
   actionHandlers?: ActionCardHandlers | undefined;
   /** The decisions being sent, by action id, as the store holds them (`sendingActions`). */
   sendingActions?: Readonly<Record<string, ActionDecision>> | undefined;
+  /**
+   * How many photos the message of the owner it answers carries: while Murphy waits for the
+   * first text, the status line reads « Murphy regarde ta photo… » (or « tes photos… »).
+   */
+  photoCount?: number | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -102,11 +108,6 @@ const AVATAR_SIZE = 24;
 /** Whether Murphy is waiting for the first text: of a reply, or of a retry (old text shown). */
 function isWaiting(content: string, status: ChatMessageStatus): boolean {
   return status === 'retrying' || (status === 'streaming' && content === '');
-}
-
-/** Whether the reply is coming: a send or a retry. Only then can a tool be at work. */
-function isLive(status: ChatMessageStatus): boolean {
-  return status === 'streaming' || status === 'retrying';
 }
 
 /**
@@ -182,6 +183,36 @@ function useStepAnnouncements(
   }, [steps, live, startedKey, label, messageKey]);
 }
 
+/** What Murphy does while he waits for the first text of a reply to photos, after « Murphy ». */
+function lookingLabel(photoCount: number): string {
+  return photoCount > 1 ? 'regarde tes photos' : 'regarde ta photo';
+}
+
+/**
+ * Says « Murphy regarde ta photo » once per reply coming, like the start of a tool: when the cell
+ * of a reply just sent shows the line, be it a new cell or one recycled from another message (as
+ * FlashList often does for the last one), or when « Réessayer » starts; not again when the line
+ * comes back after a tool.
+ */
+function useLookingAnnouncement(
+  label: string | undefined,
+  live: boolean,
+  messageKey: string | undefined,
+): void {
+  const said = useRef<{ messageKey: string | undefined; done: boolean } | null>(null);
+  useEffect(() => {
+    if (said.current === null || said.current.messageKey !== messageKey) {
+      said.current = { messageKey, done: false };
+    }
+    if (!live) {
+      said.current.done = false;
+    } else if (label !== undefined && !said.current.done) {
+      said.current.done = true;
+      announcePolitely(`Murphy ${label}`);
+    }
+  }, [label, live, messageKey]);
+}
+
 function ignore(): void {
   // No list to show or hide: the pill and the numbers do nothing.
 }
@@ -230,6 +261,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   actions = NO_ACTIONS,
   actionHandlers,
   sendingActions,
+  photoCount = 0,
 }: AssistantMessageProps) {
   const live = isLive(status);
   // The step of the status line, and the step the mascot works for: the date and the time are
@@ -269,14 +301,21 @@ export const AssistantMessage = memo(function AssistantMessage({
   const waiting = isWaiting(content, status);
   const accessory =
     working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
-  // While there is no new text to read: the tool at work, or the mood of Murphy (he thinks, or
-  // works for a tool too quick to name). Once the text has come, the cell reads what it holds: the
-  // header, tool at work included, then the text, which a label would hide.
+  // While Murphy thinks before the first text of a reply to photos: no tool at work, not even one
+  // too quick to name.
+  const looking =
+    waiting && working === undefined && photoCount > 0 ? lookingLabel(photoCount) : undefined;
+  useLookingAnnouncement(looking, live, messageKey);
+  // While there is no new text to read: the tool at work, the photos he looks at, or the mood of
+  // Murphy (he thinks, or works for a tool too quick to name). Once the text has come, the cell
+  // reads what it holds: the header, tool at work included, then the text, which a label would hide.
   const cellLabel = !waiting
     ? undefined
     : current !== undefined
       ? `Murphy ${current.step.label}`
-      : MURPHY_LABELS[mood];
+      : looking !== undefined
+        ? `Murphy ${looking}`
+        : MURPHY_LABELS[mood];
   // « N étapes » once no tool runs any more and the text has come (or the reply ended).
   const showSteps = activity.length > 0 && working === undefined && !waiting;
   // The same element while nothing in it changes: the row of the sources (`memo`) is not drawn
@@ -315,10 +354,11 @@ export const AssistantMessage = memo(function AssistantMessage({
                 )}
               </>
             )}
+            {looking !== undefined && <Text style={styles.status}>{` ${looking}…`}</Text>}
           </Text>
         </View>
         {content !== '' && elements}
-        {waiting && current === undefined && (
+        {waiting && current === undefined && looking === undefined && (
           // The cell already says that Murphy thinks: the dots are for the eye only.
           <Text
             accessibilityElementsHidden

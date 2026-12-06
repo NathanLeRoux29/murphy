@@ -8,6 +8,7 @@ import {
   mascotColors,
   MIN_TOUCH,
   navigationTheme,
+  photoViewerColors,
   radii,
   sourceColors,
   spacing,
@@ -110,6 +111,22 @@ describe('couleurs du thème (spec §3.2)', () => {
   });
 });
 
+describe('couleurs du plein écran des photos (maquette du 2026-12-05)', () => {
+  it('reprend la maquette : disques de la croix et des flèches, points gris et point blanc', () => {
+    expect(photoViewerColors).toEqual({
+      closeDisc: '#1A1A1A',
+      arrowDisc: '#000000A6',
+      dot: '#5C5C5C',
+      dotCurrent: '#FFFFFF',
+    });
+  });
+
+  it('les points se voient sur le fond noir (3:1), le point courant se distingue des autres', () => {
+    expect(contrastRatio(photoViewerColors.dot, colors.background)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(photoViewerColors.dotCurrent, photoViewerColors.dot)).toBeGreaterThan(3);
+  });
+});
+
 describe('couleurs de la mascotte (spec §3.1)', () => {
   it('donne une bulle violette, un visage sombre et des joues roses', () => {
     expect(mascotColors).toEqual({
@@ -165,6 +182,7 @@ describe('formes, espacements et typographie', () => {
   it('nomme les rayons par usage, de 8 à 14 px (spec §3.2)', () => {
     expect(radii).toEqual({
       control: 8,
+      photo: 8,
       bubble: 10,
       composer: 12,
       card: 12,

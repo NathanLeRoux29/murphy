@@ -13,8 +13,11 @@ import {
   ACTION_POLL_MS,
   createMessageStore,
   DELTA_FLUSH_MS,
+  isLive,
   MAX_ACTION_POLLS,
+  photosAnswered,
   SOURCES_FLUSH_MS,
+  type ChatMessage,
   type MessageStore,
   type MessageStoreDeps,
 } from '../../src/state/messages';
@@ -164,6 +167,26 @@ describe('ouverture d’une conversation', () => {
       ['assistant', 'Voici…', 'complete'],
     ]);
     expect(state.messages[history[0]?.id ?? '']).toMatchObject({ id: history[0]?.id });
+  });
+
+  it('garde les photos d’un message du propriétaire, dans l’ordre d’envoi ; sans photo, aucune liste', async () => {
+    const photos = [
+      { id: '00000000-0000-4000-8000-0000000000a2', width: 900, height: 1600 },
+      { id: '00000000-0000-4000-8000-0000000000a1', width: 1600, height: 1200 },
+    ];
+    const withPhotos = { ...message('user', ''), photos };
+    const reply = message('assistant', 'Deux étiquettes.');
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [withPhotos, reply] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    const { messages } = harness.store.getState();
+    expect(messages[withPhotos.id]?.photos).toEqual(photos);
+    expect(messages[reply.id]).not.toHaveProperty('photos');
   });
 
   it('charge une conversation encore vide', async () => {
@@ -3630,5 +3653,67 @@ describe('carte d’action', () => {
     await stale;
 
     expect(lastActions(harness)).toEqual([pending]);
+  });
+});
+
+describe('réponse en cours', () => {
+  it.each(['streaming', 'retrying'] as const)('« %s » : la réponse arrive', (status) => {
+    expect(isLive(status)).toBe(true);
+  });
+
+  it.each(['complete', 'interrupted', 'error', 'unsent', undefined] as const)(
+    '« %s » : aucune réponse n’arrive',
+    (status) => {
+      expect(isLive(status)).toBe(false);
+    },
+  );
+});
+
+describe('photos du message auquel répond Murphy', () => {
+  const photo = (n: number) => ({
+    id: `00000000-0000-4000-8000-0000000000b${String(n)}`,
+    width: 1600,
+    height: 1200,
+  });
+
+  function item(
+    key: string,
+    role: 'user' | 'assistant',
+    more: Partial<ChatMessage> = {},
+  ): ChatMessage {
+    return { key, id: key, role, content: '', status: 'complete', ...more };
+  }
+
+  function state(...items: ChatMessage[]) {
+    return {
+      keys: items.map(({ key }) => key),
+      messages: Object.fromEntries(items.map((entry) => [entry.key, entry])),
+    };
+  }
+
+  it('compte les photos du message du propriétaire juste avant la réponse', () => {
+    const conversation = state(
+      item('u1', 'user', { photos: [photo(1)] }),
+      item('a1', 'assistant'),
+      item('u2', 'user', { photos: [photo(2), photo(3)] }),
+      item('a2', 'assistant', { status: 'streaming' }),
+    );
+
+    expect(photosAnswered(conversation, 'a1')).toBe(1);
+    expect(photosAnswered(conversation, 'a2')).toBe(2);
+  });
+
+  it('donne 0 sans photo, pour une réponse en tête, un message du propriétaire ou une clé inconnue', () => {
+    const conversation = state(
+      item('a0', 'assistant'),
+      item('u1', 'user'),
+      item('a1', 'assistant'),
+      item('u2', 'user', { photos: [photo(1)] }),
+    );
+
+    expect(photosAnswered(conversation, 'a0')).toBe(0);
+    expect(photosAnswered(conversation, 'a1')).toBe(0);
+    expect(photosAnswered(conversation, 'u2')).toBe(0);
+    expect(photosAnswered(conversation, 'inconnue')).toBe(0);
   });
 });

@@ -271,6 +271,40 @@ describe('conversation chargée', () => {
     expect(keys.map((key) => messages[key]?.content)).toEqual(history.map((m) => m.content));
   });
 
+  it('rouverte, montre les photos de l’historique ; toucher une vignette l’ouvre en grand', async () => {
+    const photos = [
+      { id: '00000000-0000-4000-8000-0000000000d1', width: 1600, height: 1200 },
+      { id: '00000000-0000-4000-8000-0000000000d2', width: 1200, height: 1600 },
+    ];
+    const server = startServer((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({
+            messages: [
+              { ...message('user', 'Lequel a le moins de sucre ?'), photos },
+              message('assistant', 'Le muesli.'),
+            ],
+          })
+        : undefined,
+    );
+
+    await openChat();
+    expect(await screen.findByText('Lequel a le moins de sucre ?')).toBeOnTheScreen();
+
+    const bubble = screen.getByTestId('user-message');
+    expect(within(bubble).getByTestId('photo-image-0').props).toMatchObject({
+      source: {
+        uri: `${TEST_SETTINGS.serverUrl}/photos/${photos[0]?.id ?? ''}`,
+        headers: { Authorization: `Bearer ${TEST_SETTINGS.accessToken}` },
+      },
+    });
+    await fireEvent.press(
+      within(bubble).getByRole('button', { name: 'Photo 2 sur 2, la voir en grand' }),
+    );
+    expect(await screen.findByText('2/2')).toBeOnTheScreen();
+    // Une photo se charge par l'Image de React Native, jamais par l'appli elle-même.
+    expect(server.requests.some((request) => request.path.startsWith('/photos/'))).toBe(false);
+  });
+
   it('montre le titre de la conversation dans l’en-tête', async () => {
     startServer();
 

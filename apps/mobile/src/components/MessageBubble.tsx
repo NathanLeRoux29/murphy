@@ -1,7 +1,11 @@
-import { memo } from 'react';
+import { useRecyclingState } from '@shopify/flash-list';
+import { memo, useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import type { PhotoSource } from '../api/photos';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { PhotoGrid } from './PhotoGrid';
+import { PhotoViewer } from './PhotoViewer';
 
 export interface MessageBubbleProps {
   content: string;
@@ -12,28 +16,82 @@ export interface MessageBubbleProps {
    * bubble, and « Réessayer » calls it.
    */
   onResend?: (() => void) | undefined;
+  /** The photos of the message, in the order sent: a grid above the text. */
+  photos?: readonly PhotoSource[] | undefined;
 }
 
-/** A message of the user: a bubble on the right, its text as typed (no Markdown). */
+const NO_PHOTOS: readonly PhotoSource[] = [];
+
+/** The addresses of the photos, in order: the same for the same photos read again. */
+function photosKey(photos: readonly PhotoSource[]): string {
+  return photos.map(({ uri }) => uri).join('\n');
+}
+
+/**
+ * A message of the user: a bubble on the right, its text as typed (no Markdown). Its photos make
+ * a grid in the bubble, above the text (mockup of step 7, option A); touching one opens it full
+ * screen. A long press on the text copies it; on a photo, it does nothing.
+ */
 export const MessageBubble = memo(function MessageBubble({
   content,
   onCopy,
   onResend,
+  photos = NO_PHOTOS,
 }: MessageBubbleProps) {
+  const key = photosKey(photos);
+  // Held like the other states of a cell: reset when it shows other photos (a cell recycled for
+  // another message), kept when the same photos are read again. Neither changes its size.
+  const [shown, setShown] = useRecyclingState<number | null>(null, [key]);
+  const [attempt, setAttempt] = useRecyclingState(0, [key]);
+  const open = useCallback(
+    (index: number) => {
+      setShown(index, true);
+    },
+    [setShown],
+  );
+  const close = useCallback(() => {
+    setShown(null, true);
+  }, [setShown]);
+  // A photo the full screen loaded: the thumbnails that failed try again.
+  const retryFailed = useCallback(() => {
+    setAttempt((value) => value + 1, true);
+  }, [setAttempt]);
+  const copy = () => {
+    onCopy(content);
+  };
   return (
     <>
-      <Pressable
-        testID="user-message"
-        style={styles.bubble}
-        accessibilityHint="Appui long pour copier le message"
-        onLongPress={() => {
-          onCopy(content);
-        }}
-      >
-        <Text selectable={false} style={styles.text}>
-          {content}
-        </Text>
-      </Pressable>
+      {photos.length === 0 ? (
+        <Pressable
+          testID="user-message"
+          style={styles.bubble}
+          accessibilityHint="Appui long pour copier le message"
+          onLongPress={copy}
+        >
+          <Text selectable={false} style={styles.text}>
+            {content}
+          </Text>
+        </Pressable>
+      ) : (
+        // Not one element for screen readers: they reach each photo, then the text.
+        <View testID="user-message" style={[styles.bubble, styles.withPhotos]}>
+          <PhotoGrid photos={photos} onOpen={open} attempt={attempt} />
+          {content !== '' && (
+            <Pressable
+              accessibilityHint="Appui long pour copier le message"
+              style={styles.caption}
+              onLongPress={copy}
+            >
+              <Text selectable={false} style={styles.text}>
+                {content}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+      {shown !== null && (
+        <PhotoViewer photos={photos} initialIndex={shown} onClose={close} onLoaded={retryFailed} />
+      )}
       {onResend !== undefined && (
         <View style={styles.unsent}>
           <Text accessibilityLiveRegion="polite" style={styles.unsentText}>
@@ -64,6 +122,9 @@ const styles = StyleSheet.create({
     borderRadius: radii.bubble,
     backgroundColor: colors.userBubble,
   },
+  /** As wide as a bubble may be, the photos 4 px from its edge (mockup of step 7). */
+  withPhotos: { width: '85%', paddingHorizontal: spacing[1], paddingVertical: spacing[1] },
+  caption: { paddingHorizontal: spacing[2], paddingTop: spacing[1], paddingBottom: spacing[1] },
   text: {
     color: colors.text,
     fontFamily: fontFamily.regular,

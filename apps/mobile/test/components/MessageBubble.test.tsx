@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import type { ReactElement } from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import type { PhotoSource } from '../../src/api/photos';
 import { MessageBubble } from '../../src/components/MessageBubble';
-import { colors, MIN_TOUCH, radii } from '../../src/theme';
+import { colors, MIN_TOUCH, radii, spacing } from '../../src/theme';
 
 describe('bulle de l’utilisateur', () => {
   it('est à droite, sur le fond des bulles, avec le texte tel quel', async () => {
@@ -44,5 +47,185 @@ describe('bulle de l’utilisateur', () => {
 
     expect(onResend).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Une question')).toBeOnTheScreen();
+  });
+});
+
+describe('bulle de l’utilisateur avec des photos', () => {
+  const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+  const HEADERS = { Authorization: 'Bearer code-de-test' };
+
+  function photos(count: number, prefix = 'p'): PhotoSource[] {
+    return Array.from({ length: count }, (_, index) => ({
+      uri: `http://h:3000/photos/${prefix}${String(index + 1)}`,
+      headers: HEADERS,
+    }));
+  }
+
+  function inSafeArea(bubble: ReactElement) {
+    return (
+      <SafeAreaProvider
+        initialMetrics={{ frame: { x: 0, y: 0, width: 400, height: 800 }, insets: INSETS }}
+      >
+        {bubble}
+      </SafeAreaProvider>
+    );
+  }
+
+  async function renderBubble(
+    props: Partial<Parameters<typeof MessageBubble>[0]> & { photos: readonly PhotoSource[] },
+  ) {
+    const onCopy = jest.fn();
+    await render(inSafeArea(<MessageBubble content="" onCopy={onCopy} {...props} />));
+    return onCopy;
+  }
+
+  function thumbnail(index: number, count: number) {
+    return screen.getByRole('button', {
+      name: `Photo ${String(index + 1)} sur ${String(count)}, la voir en grand`,
+    });
+  }
+
+  it('garde le fond et le rayon des bulles, à 85 % de large, les photos à 4 px du bord', async () => {
+    await renderBubble({ photos: photos(2), content: 'Lequel a le moins de sucre ?' });
+
+    // Each side set: `paddingHorizontal` of a text bubble would win over a plain `padding`.
+    expect(screen.getByTestId('user-message')).toHaveStyle({
+      alignSelf: 'flex-end',
+      width: '85%',
+      paddingHorizontal: spacing[1],
+      paddingVertical: spacing[1],
+      backgroundColor: colors.userBubble,
+      borderRadius: radii.bubble,
+    });
+  });
+
+  it('met la grille au-dessus du texte, dans la même bulle', async () => {
+    await renderBubble({ photos: photos(3), content: 'Laquelle en fond d’écran ?' });
+
+    const bubble = screen.getByTestId('user-message');
+    expect(within(bubble).getByTestId('photo-grid')).toBeOnTheScreen();
+    expect(within(bubble).getByText('Laquelle en fond d’écran ?')).toBeOnTheScreen();
+    const tree = JSON.stringify(screen.toJSON());
+    expect(tree.indexOf('photo-grid')).toBeLessThan(tree.indexOf('Laquelle en fond d’écran ?'));
+    expect(within(bubble).getAllByRole('button', { name: /la voir en grand$/ })).toHaveLength(3);
+  });
+
+  it('une photo seule : la bulle ne contient que la grille', async () => {
+    await renderBubble({ photos: photos(1) });
+
+    const bubble = screen.getByTestId('user-message');
+    expect(within(bubble).getByTestId('photo-grid')).toBeOnTheScreen();
+    expect(within(bubble).queryAllByText(/./)).toHaveLength(0);
+  });
+
+  it('un appui long sur le texte le copie', async () => {
+    const onCopy = await renderBubble({ photos: photos(1), content: 'Combien de calories ?' });
+
+    await fireEvent(screen.getByText('Combien de calories ?'), 'longPress');
+
+    expect(onCopy).toHaveBeenCalledWith('Combien de calories ?');
+  });
+
+  it('un appui long sur une photo ne copie rien, ni n’ouvre la photo', async () => {
+    const onCopy = await renderBubble({ photos: photos(2), content: 'Lequel ?' });
+
+    await fireEvent(thumbnail(0, 2), 'longPress');
+
+    expect(onCopy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('photo-viewer')).toBeNull();
+  });
+
+  it('sans texte, un appui long sur la bulle ne copie rien', async () => {
+    const onCopy = await renderBubble({ photos: photos(1) });
+
+    await fireEvent(screen.getByTestId('user-message'), 'longPress');
+
+    expect(onCopy).not.toHaveBeenCalled();
+  });
+
+  it('toucher une photo l’ouvre en grand, à sa place ; la croix la ferme', async () => {
+    await renderBubble({ photos: photos(3), content: 'Laquelle ?' });
+
+    await fireEvent.press(thumbnail(1, 3));
+
+    expect(screen.getByTestId('photo-viewer')).toBeOnTheScreen();
+    expect(screen.getByText('2/3')).toBeOnTheScreen();
+    expect(screen.getByTestId('photo-viewer-image-1').props).toMatchObject({
+      source: { uri: 'http://h:3000/photos/p2', headers: HEADERS },
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Fermer la photo' }));
+
+    expect(screen.queryByTestId('photo-viewer')).toBeNull();
+  });
+
+  it('le retour d’Android ferme la photo en grand', async () => {
+    await renderBubble({ photos: photos(1) });
+    await fireEvent.press(thumbnail(0, 1));
+
+    await fireEvent(screen.getByTestId('photo-viewer'), 'requestClose');
+
+    expect(screen.queryByTestId('photo-viewer')).toBeNull();
+  });
+
+  it('les mêmes photos relues du serveur, dans un nouveau tableau, gardent la photo en grand', async () => {
+    await renderBubble({ photos: photos(2) });
+    await fireEvent.press(thumbnail(1, 2));
+
+    await screen.rerender(
+      inSafeArea(<MessageBubble content="" onCopy={jest.fn()} photos={photos(2)} />),
+    );
+
+    expect(screen.getByTestId('photo-viewer')).toBeOnTheScreen();
+    expect(screen.getByText('2/2')).toBeOnTheScreen();
+  });
+
+  it('une cellule recyclée vers un autre message puis rendue au premier ne rouvre pas la photo', async () => {
+    await renderBubble({ photos: photos(2) });
+    await fireEvent.press(thumbnail(0, 2));
+
+    await screen.rerender(
+      inSafeArea(<MessageBubble content="" onCopy={jest.fn()} photos={photos(2, 'autre')} />),
+    );
+    await screen.rerender(
+      inSafeArea(<MessageBubble content="" onCopy={jest.fn()} photos={photos(2)} />),
+    );
+
+    expect(screen.queryByTestId('photo-viewer')).toBeNull();
+  });
+
+  it('une vignette en échec revient quand la photo a pu se charger en grand', async () => {
+    await renderBubble({ photos: photos(2) });
+    await fireEvent(screen.getByTestId('photo-image-0'), 'error');
+    expect(screen.queryByTestId('photo-image-0')).toBeNull();
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Photo 1 sur 2, indisponible, la voir en grand' }),
+    );
+    await fireEvent(screen.getByTestId('photo-viewer-image-0'), 'load');
+    await fireEvent.press(screen.getByRole('button', { name: 'Fermer la photo' }));
+
+    expect(screen.getByTestId('photo-image-0')).toBeOnTheScreen();
+    expect(thumbnail(0, 2)).toBeOnTheScreen();
+  });
+
+  it('une cellule recyclée pour un autre message ne garde pas la photo en grand', async () => {
+    await renderBubble({ photos: photos(2) });
+    await fireEvent.press(thumbnail(0, 2));
+
+    await screen.rerender(
+      inSafeArea(<MessageBubble content="" onCopy={jest.fn()} photos={photos(2, 'autre')} />),
+    );
+
+    expect(screen.queryByTestId('photo-viewer')).toBeNull();
+  });
+
+  it('un message non envoyé garde « Non envoyé · Réessayer » sous la bulle', async () => {
+    const onResend = jest.fn();
+    await renderBubble({ photos: photos(1), onResend });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Réessayer l’envoi' }));
+
+    expect(onResend).toHaveBeenCalledTimes(1);
   });
 });
