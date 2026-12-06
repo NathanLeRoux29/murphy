@@ -19,6 +19,9 @@ updates:
       # typescript-eslint ne supporte pas encore TypeScript 7
       - dependency-name: typescript
         update-types: ['version-update:semver-major']
+      # Les types de Node suivent la version majeure de Node fixée par .nvmrc (24)
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
       # Appli mobile : ces paquets suivent le SDK Expo et ne se mettent à jour qu'avec
       # `npx expo install --fix`, à chaque nouveau SDK. Sinon, leurs versions ne correspondent plus au SDK.
       - dependency-name: expo
