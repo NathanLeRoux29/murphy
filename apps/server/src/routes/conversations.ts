@@ -7,6 +7,7 @@ import {
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest, notFound } from '../errors.js';
+import type { Photos } from '../photos/service.js';
 import type { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { parseId, requireConversation } from './params.js';
 
@@ -14,6 +15,7 @@ interface ConversationRoutesOptions {
   db: Db;
   activeReplies: ActiveReplies;
   titles: TitleGenerations;
+  photos: Photos;
 }
 
 const ACTION_RUNNING =
@@ -21,7 +23,7 @@ const ACTION_RUNNING =
 
 export const conversationRoutes: FastifyPluginCallback<ConversationRoutesOptions> = (
   app,
-  { db, activeReplies, titles },
+  { db, activeReplies, titles, photos },
   done,
 ) => {
   app.get('/conversations', (): ConversationListResponse => ({
@@ -44,7 +46,7 @@ export const conversationRoutes: FastifyPluginCallback<ConversationRoutesOptions
     return renamed;
   });
 
-  app.delete('/conversations/:id', (request, reply) => {
+  app.delete('/conversations/:id', async (request, reply) => {
     const id = parseId(request.params);
     // Its tool may be writing outside: the action and its result must outlive the request.
     if (db.actions.runningIn(id)) throw conflict(ACTION_RUNNING);
@@ -52,7 +54,10 @@ export const conversationRoutes: FastifyPluginCallback<ConversationRoutesOptions
     activeReplies.abort(id);
     // So does a title being generated: it would have no conversation to name.
     titles.abort(id);
+    // Their rows go with the messages; their files are erased once the conversation is gone.
+    const photoIds = db.photos.idsInConversation(id);
     if (!db.conversations.remove(id)) throw notFound('Conversation introuvable.');
+    await photos.eraseFiles(photoIds);
     return reply.code(204).send();
   });
 

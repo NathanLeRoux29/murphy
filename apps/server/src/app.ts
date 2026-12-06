@@ -12,6 +12,9 @@ import { healthRoutes } from './routes/health.js';
 import { memoryRoutes } from './routes/memory.js';
 import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
+import { photoRoutes } from './routes/photos.js';
+import { createPhotoFiles } from './photos/files.js';
+import { createPhotos } from './photos/service.js';
 import { ActionRuns } from './actions/runs.js';
 import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
@@ -43,6 +46,11 @@ export interface AppDeps {
    * `await app.close()` first, then `db.close()`.
    */
   db: Db;
+  /**
+   * The folder of the photos' files (`murphy.photos/` next to `murphy.sqlite` in production):
+   * created at startup, readable by the server alone.
+   */
+  photosDir: string;
   llm: LlmClient;
   /**
    * The tools the model may call in every reply. No default: the caller decides where web search
@@ -53,6 +61,11 @@ export interface AppDeps {
   loggerStream?: LogStream;
   /** The timers of the replies and of the shutdown deadline; the global ones by default. */
   timers?: Timers;
+  /**
+   * The timer of the photos' purge; the global ones by default. Apart from `timers`, so that the
+   * tests of the replies count their own timers only.
+   */
+  photoTimers?: Timers;
   /** Called on close when the shutdown deadline is reached before every reply has ended. */
   onShutdownDeadline?: () => void;
 }
@@ -112,6 +125,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   acceptEmptyJsonBody(app);
   await app.register(healthRoutes, { model: deps.config.llm.model });
   const timers = deps.timers ?? systemTimers;
+  const photos = createPhotos({
+    db: deps.db,
+    files: createPhotoFiles(deps.photosDir, { log: app.log }),
+    timers: deps.photoTimers ?? systemTimers,
+    log: app.log,
+  });
   const activeReplies = new ActiveReplies();
   // A reply frees its lock at `done`, before its title is generated: the titles have their own registry.
   const titles = new TitleGenerations();
@@ -121,6 +140,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
+    photos.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
     await settlesWithin(actionRuns.close(), options.actionGraceMs, timers);
@@ -132,7 +152,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       deps.onShutdownDeadline?.();
     }
   });
-  await app.register(conversationRoutes, { db: deps.db, activeReplies, titles });
+  await app.register(conversationRoutes, { db: deps.db, activeReplies, titles, photos });
+  await app.register(photoRoutes, { photos });
   await app.register(messageRoutes, {
     db: deps.db,
     llm: deps.llm,
@@ -155,5 +176,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     runs: actionRuns,
     watchers: actionWatchers,
   });
+  // Last, once the close hook that stops its purge is in place, and before any request: the files
+  // without a row, the photos attached to nothing for an hour, and so on, are erased.
+  await photos.start();
   return app;
 }
