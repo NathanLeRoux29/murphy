@@ -21,11 +21,11 @@ export interface PhotoStore {
   create(input: { width: number; height: number; bytes: number }): StoredPhoto;
   get(id: string): StoredPhoto | undefined;
   /**
-   * Gives a photo attached to nothing to `messageId`, at `position` among its photos (from 0, the
-   * first by default); `false` when the photo is unknown or already taken. An unknown message
-   * breaks the foreign key: that throws.
+   * Gives a photo attached to nothing to `messageId`, at `position` among its photos (from 0);
+   * `false` when the photo is unknown or already taken. An unknown message breaks the foreign
+   * key: that throws.
    */
-  attach(id: string, messageId: string, position?: number): boolean;
+  attach(id: string, messageId: string, position: number): boolean;
   /** The photos of each message of a conversation that has any, in the order they were sent. */
   byConversation(conversationId: string): Map<string, Photo[]>;
   /** The photos attached to nothing, the oldest first, with their age by the store's clock. */
@@ -55,7 +55,7 @@ export function createPhotoStore(
     get(id) {
       return db.select().from(photos).where(eq(photos.id, id)).get();
     },
-    attach(id, messageId, position = 0) {
+    attach(id, messageId, position) {
       const result = db
         .update(photos)
         .set({ messageId, position })

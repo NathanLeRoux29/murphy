@@ -344,10 +344,11 @@ function afterSearch(result: unknown): StreamScenario {
  * search in the conversations, a text citing the first excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
  * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
- * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`; to one asking for a search, a call to `web_search` or to
- * `search_conversations`; to one asking to remember, update or forget, a call to `memory`; to one
- * asking for a note, a call to the test write tool; to one reporting a bug or an idea, a call to
- * `report_issue` (`issueRequest`); otherwise `E2E_REPLY`.
+ * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`;
+ * to one asking for a search, a call to `web_search` or to `search_conversations`; to one asking
+ * to remember, update or forget, a call to `memory`; to one asking for a note, a call to the test
+ * write tool; to one reporting a bug or an idea, a call to `report_issue` (`issueRequest`);
+ * otherwise `E2E_REPLY`.
  */
 function e2eReply(body: unknown): StreamScenario {
   const memory = endingResultOf(body, MEMORY_TOOL_NAME);

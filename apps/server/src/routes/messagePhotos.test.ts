@@ -298,6 +298,30 @@ describe('photos in a message', () => {
       ]);
     });
 
+    it('gives the note for a photo whose file cannot be read, and logs its code, never a path', async () => {
+      const lines: string[] = [];
+      const server = await startTestServer({
+        logLevel: 'info',
+        loggerStream: { write: (line: string) => void lines.push(line) },
+      });
+      const { id } = server.db.conversations.create();
+      const broken = await uploadPhoto(server);
+      // A folder in place of the file: opening works, reading fails (`EISDIR`).
+      const file = path.join(server.photosDir, `${broken.id}.jpg`);
+      fs.rmSync(file);
+      fs.mkdirSync(file);
+
+      expectCompleted(await readSse(await post(server, id, { photos: [broken.id] })));
+
+      // A single text part goes as a plain text: the provider flattens it.
+      expect(lastHistory(server)).toEqual([{ role: 'user', content: PHOTO_NOTE }]);
+      const entries = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(entries.filter((entry) => entry.msg === 'photo file not read')).toEqual([
+        expect.objectContaining({ level: 40, photoId: broken.id, code: 'EISDIR' }),
+      ]);
+      expect(lines.join('\n')).not.toContain(server.photosDir);
+    });
+
     it('adds the photo rules to the instructions only in a conversation that holds photos', async () => {
       const server = await startTestServer();
       const plain = server.db.conversations.create();

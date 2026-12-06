@@ -378,7 +378,7 @@ describe('the photos attached to nothing', () => {
     const test = await buildTestApp({ photoTimers, dbOptions: { now: () => clock } });
     const loose = await uploaded(test);
     const attached = await uploaded(test);
-    test.db.photos.attach(attached.id, userMessage(test));
+    test.db.photos.attach(attached.id, userMessage(test), 0);
 
     // 50 minutes later, five rounds: none is an hour old.
     clock = 50 * MINUTE;
@@ -439,8 +439,8 @@ describe('the photos at startup', () => {
       content: 'Regarde',
       status: 'complete',
     }).id;
-    db.photos.attach(kept.id, messageId);
-    db.photos.attach(attachedWithoutFile.id, messageId);
+    db.photos.attach(kept.id, messageId, 0);
+    db.photos.attach(attachedWithoutFile.id, messageId, 0);
     clock = 10;
     const recent = db.photos.create(size);
     db.close();
@@ -496,9 +496,9 @@ describe('deleting a conversation', () => {
     const second = await uploaded(test);
     const elsewhere = await uploaded(test);
     const loose = await uploaded(test);
-    test.db.photos.attach(first.id, userMessage(test, conversationId));
-    test.db.photos.attach(second.id, userMessage(test, conversationId));
-    test.db.photos.attach(elsewhere.id, userMessage(test));
+    test.db.photos.attach(first.id, userMessage(test, conversationId), 0);
+    test.db.photos.attach(second.id, userMessage(test, conversationId), 0);
+    test.db.photos.attach(elsewhere.id, userMessage(test), 0);
 
     const response = await test.app.inject({
       method: 'DELETE',
@@ -518,7 +518,7 @@ describe('deleting a conversation', () => {
     });
     const conversationId = test.db.conversations.create().id;
     const photo = await uploaded(test);
-    test.db.photos.attach(photo.id, userMessage(test, conversationId));
+    test.db.photos.attach(photo.id, userMessage(test, conversationId), 0);
     // A folder in the place of the file: it cannot be unlinked.
     const file = path.join(test.photosDir, `${photo.id}.jpg`);
     fs.rmSync(file);

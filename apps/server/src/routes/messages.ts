@@ -2,6 +2,8 @@ import {
   APP_VERSION_HEADER,
   clientInfoSchema,
   createMessageRequestSchema,
+  MAX_MESSAGE_LENGTH,
+  MAX_PHOTOS_PER_MESSAGE,
   PLATFORM_HEADER,
   type ClientInfo,
   type Message,
@@ -11,6 +13,7 @@ import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
 import type { ActionWatchers } from '../actions/watchers.js';
+import { errorCode } from '../photos/files.js';
 import type { Photos } from '../photos/service.js';
 import {
   streamAssistantReply,
@@ -43,7 +46,8 @@ interface ReplyRows {
 
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
 const INVALID_PHOTO_MESSAGE =
-  'Le message doit contenir un texte de 20000 caractères au plus, de 1 à 3 photos différentes, ou les deux.';
+  `Le message doit contenir un texte de ${String(MAX_MESSAGE_LENGTH)} caractères au plus, ` +
+  `de 1 à ${String(MAX_PHOTOS_PER_MESSAGE)} photos différentes, ou les deux.`;
 /** A photo unknown or taken: purged after an hour unsent, most likely. The app sends it again. */
 const PHOTO_EXPIRED = 'Une photo a expiré, renvoie-la.';
 
@@ -185,7 +189,15 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         log: request.log,
         conversationId,
         client: clientInfo(request),
-        readPhoto: (photoId) => photos.read(photoId),
+        readPhoto: async (photoId) => {
+          try {
+            return await photos.read(photoId);
+          } catch (error) {
+            // The model gets the note; the log gets the code of the error alone, never a path.
+            request.log.warn({ photoId, code: errorCode(error) }, 'photo file not read');
+            return undefined;
+          }
+        },
       }),
     );
   }
