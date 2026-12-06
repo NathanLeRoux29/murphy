@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Murphy et ton agenda Google</title>
-<!-- Maquette proposée le 2026-12-05 (étape 5, « Agenda Google »), à valider par le propriétaire. Rien n'est décidé tant qu'elle n'est pas validée.
+<!-- Maquette proposée le 2026-12-05 (étape 5, « Agenda Google »), validée par le propriétaire le 2026-12-06.
      Aucune requête externe : police du système, icônes dessinées en SVG. Contenus inventés.
-     Proposé (montré, à valider) : Murphy lit tous les agendas du compte (principal, partagés, anniversaires) ; il crée, modifie
+     Validé : Murphy lit tous les agendas du compte (principal, partagés, anniversaires) ; il crée, modifie
      et supprime des événements, chaque écriture passant par une carte de confirmation, asynchrone comme celle des issues
      (on peut quitter et revenir, « Réessayer » si Google ne répond pas) ; une création va dans l'agenda principal sauf si
      le propriétaire en nomme un autre ; les heures suivent le fuseau de l'agenda Google ; la connexion au compte Google se
      fait une fois depuis le PC, l'appli ne montre que l'état dans les Réglages.
-     Choix ouvert : carte de création (A compacte, recommandée / B mini-calendrier).
-     À proposer : suppression d'un événement récurrent (« Seulement celui-ci / Tous les suivants »).
+     Carte de création : A (compacte) retenue ; B (mini-calendrier) laissée affichée, non retenue.
+     Validé aussi : suppression d'un événement récurrent (« Seulement celui-ci » par défaut / « Tous les suivants »).
+     Rappels : ceux par défaut de l'agenda Google, aucun réglage sur la carte ni dans le panneau. Invités et Google Meet : hors de l'étape.
      Sans option : lecture, modification, suppression, panneau « Modifier », Réglages, cas d'erreur. -->
 <style>
 :root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--good:#86EFAC;--good-bg:#052E16;--bad:#F87171;--bad-bg:#2a0f0f;--warn:#FCD34D;--warn-bg:#2a2206}
@@ -209,7 +210,7 @@ select.field{appearance:auto}
 <body>
 <main class="band">
 <h1>Murphy et ton agenda Google</h1>
-<p class="lead">Maquette de l'étape 5 « Agenda Google », <b>proposée pour validation</b>. Murphy <b>lit</b> ton agenda et te <b>propose</b> d'y créer, modifier ou supprimer des événements ; rien ne change dans Google Agenda tant que tu n'as pas confirmé dans une <b>carte</b>, comme pour les issues. Les écrans sont interactifs : touche les boutons, les onglets et les lignes.</p>
+<p class="lead">Maquette de l'étape 5 « Agenda Google », <b>validée par le propriétaire le 2026-12-06</b>, avec la carte de création A. Murphy <b>lit</b> ton agenda et te <b>propose</b> d'y créer, modifier ou supprimer des événements ; rien ne change dans Google Agenda tant que tu n'as pas confirmé dans une <b>carte</b>, comme pour les issues. Les écrans sont interactifs : touche les boutons, les onglets et les lignes.</p>
 <ul class="toc">
 <li><a href="#lire">1 · Lire l'agenda</a></li>
 <li><a href="#creer">2 · Créer un événement</a></li>
@@ -221,7 +222,7 @@ select.field{appearance:auto}
 <li><a href="#a11y">Accessibilité</a></li>
 </ul>
 <section class="note">
-<h3>Déjà proposé (montré ici, à valider lundi)</h3>
+<h3>Validé le 2026-12-06</h3>
 <ul>
 <li>Murphy <b>lit tous les agendas</b> du compte : le tien (Perso, l'agenda principal), ceux qu'on te partage (Famille) et les anniversaires. Dans ses réponses, il donne le nom de l'agenda en discret.</li>
 <li>Il <b>crée, modifie et supprime</b> des événements. <b>Chaque écriture passe par une carte de confirmation</b>, la même que pour les issues, et sur le même modèle : tu peux quitter la discussion et revenir plus tard, la carte attend ; si Google ne répond pas, la proposition est gardée avec « Réessayer ».</li>
@@ -229,7 +230,7 @@ select.field{appearance:auto}
 <li>Les heures suivent le <b>fuseau horaire de ton agenda Google</b>, pas celui du téléphone.</li>
 <li>La connexion au compte Google se fait <b>une seule fois, depuis le PC</b>, avec le guide d'installation. Rien ne se passe dans l'appli pour ça : les Réglages montrent seulement « Agenda Google : connecté » ou « non connecté, voir le guide ».</li>
 </ul>
-<p>Un choix reste ouvert, avec deux options : <b>la carte de création</b> (partie 2). Une proposition en plus : <b>la suppression d'un événement qui se répète</b> (partie 4).</p>
+<p>Carte de création : <b>A, la carte compacte</b>, retenue (partie 2) ; la carte B reste affichée pour mémoire, non retenue. La <b>suppression d'un événement qui se répète</b> est validée (partie 4). Les <b>rappels</b> restent ceux réglés par défaut dans ton agenda Google : aucun réglage sur la carte. Les <b>invités</b> et <b>Google Meet</b> sont hors de cette étape.</p>
 </section>
 
 <section class="part" id="lire">
@@ -267,11 +268,11 @@ select.field{appearance:auto}
 
 <section class="part" id="creer">
 <h2>2 · Créer un événement</h2>
-<p class="intro">Tu demandes un ajout, Murphy regarde la journée, puis propose l'événement dans une carte sous sa réponse. <b>Rien n'est ajouté à Google Agenda</b> tant que tu n'as pas appuyé sur « Créer ». Deux formes possibles pour la carte ; essaie les deux avec et sans conflit.</p>
+<p class="intro">Tu demandes un ajout, Murphy regarde la journée, puis propose l'événement dans une carte sous sa réponse. <b>Rien n'est ajouté à Google Agenda</b> tant que tu n'as pas appuyé sur « Créer ». Deux formes étaient proposées pour la carte : <b>A est retenue</b>, B reste affichée pour mémoire.</p>
 <div class="row">
   <div class="opt">
-    <h3>A · Carte compacte<span class="tag">Recommandé</span></h3>
-    <p>Titre, date et heures, lieu facultatif, agenda, rappel éventuel. Un conflit s'écrit en jaune : « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h ».</p>
+    <h3>A · Carte compacte<span class="tag">Retenue</span></h3>
+    <p>Titre, date et heures, lieu facultatif, agenda. Un conflit s'écrit en jaune : « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h ».</p>
     <div class="tabs" role="group" aria-label="Exemple, option A">
       <button type="button" aria-pressed="true" data-cf="yes">Avec conflit</button>
       <button type="button" aria-pressed="false" data-cf="no">Sans conflit</button>
@@ -280,7 +281,7 @@ select.field{appearance:auto}
     <ul class="verdict"><li class="p">Sobre : se lit d'un coup d'œil, comme la carte des issues.</li><li class="p">Même composant que « signaler », avec des lignes en plus.</li><li class="p">Le conflit est écrit en toutes lettres : un lecteur d'écran le lit tel quel.</li><li class="m">On ne voit pas le reste de la journée.</li></ul>
   </div>
   <div class="opt">
-    <h3>B · Carte mini-calendrier<span class="tag alt">Autre option</span></h3>
+    <h3>B · Carte mini-calendrier<span class="tag alt">Non retenue</span></h3>
     <p>Un bout de la journée dessiné : l'événement proposé en violet, les événements voisins en gris. Le conflit se voit.</p>
     <div class="tabs" role="group" aria-label="Exemple, option B">
       <button type="button" aria-pressed="true" data-cf="yes">Avec conflit</button>
@@ -291,8 +292,8 @@ select.field{appearance:auto}
   </div>
 </div>
 <section class="note">
-<h3>Ma recommandation : A, la carte compacte</h3>
-<p>Elle reprend la carte des issues telle quelle, avec quatre lignes à icône (heure, lieu, agenda, rappel) à la place du texte. Quand l'événement en chevauche un autre, un avertissement jaune « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h » s'affiche au-dessus des boutons, et Murphy le dit aussi dans sa réponse. S'il y en a plusieurs : « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h et 1 autre ». Le conflit n'empêche rien : c'est toi qui décides. Trois boutons : <b>Créer</b> (blanc, l'action principale), <b>Modifier</b>, <b>Annuler</b>.</p>
+<h3>Retenue le 2026-12-06 : A, la carte compacte</h3>
+<p>Elle reprend la carte des issues telle quelle, avec des lignes à icône (heure, lieu, agenda, et la description s'il y en a une) à la place du texte. Pas de ligne de rappel : l'événement garde les rappels par défaut de ton agenda Google. Quand l'événement en chevauche un autre, un avertissement jaune « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h » s'affiche au-dessus des boutons, et Murphy le dit aussi dans sa réponse. S'il y en a plusieurs : « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h et 1 autre ». Le conflit n'empêche rien : c'est toi qui décides. Trois boutons : <b>Créer</b> (blanc, l'action principale), <b>Modifier</b>, <b>Annuler</b>.</p>
 </section>
 
 <div class="row">
@@ -350,7 +351,7 @@ select.field{appearance:auto}
 
 <section class="part" id="supprimer">
 <h2>4 · Supprimer un événement</h2>
-<p class="intro">Une carte en <b>rouge discret</b> : « Supprimer “Dîner chez Léa” ? ». L'événement est <b>rappelé en entier</b> (date, heures, lieu, agenda, rappel, description) pour être sûr de supprimer le bon. Le bouton dit « Supprimer » ; il n'y a <b>pas de « Modifier »</b> : pour changer d'avis sur l'événement visé, tu le dis à Murphy.</p>
+<p class="intro">Une carte en <b>rouge discret</b> : « Supprimer “Dîner chez Léa” ? ». L'événement est <b>rappelé en entier</b> (date, heures, lieu, agenda, description) pour être sûr de supprimer le bon. Le bouton dit « Supprimer » ; il n'y a <b>pas de « Modifier »</b> : pour changer d'avis sur l'événement visé, tu le dis à Murphy.</p>
 <div class="row">
   <div class="opt">
     <p class="tlab">Événement</p>
@@ -368,7 +369,7 @@ select.field{appearance:auto}
   </div>
   <div class="opt" style="align-self:center">
     <section class="note" style="margin-top:0">
-    <h3>Un événement qui se répète<span class="tag prop">À proposer</span></h3>
+    <h3>Un événement qui se répète<span class="tag">Validé</span></h3>
     <ul>
       <li>La carte ajoute une ligne « Chaque semaine, le mardi » et un choix : <b>Seulement celui-ci</b> (par défaut) ou <b>Tous les suivants</b>. Le titre suit le choix.</li>
       <li>Pas de « Toute la série » : effacer aussi les séances passées n'apporte rien et ne se rattrape pas.</li>
@@ -382,7 +383,7 @@ select.field{appearance:auto}
 
 <section class="part" id="panneau">
 <h2>5 · Le panneau « Modifier »</h2>
-<p class="intro">« Modifier » ouvre un panneau du bas, le même que celui des issues : titre, date, heure de début, heure de fin ou durée, toute la journée, lieu, agenda, rappel, description. « Enregistrer » met la carte à jour ; elle attend toujours ton « Créer ». Essaie : passe le garagiste à 16&nbsp;h, et l'avertissement disparaît.</p>
+<p class="intro">« Modifier » ouvre un panneau du bas, le même que celui des issues : titre, date, heure de début, heure de fin ou durée, toute la journée, lieu, agenda, description. « Enregistrer » met la carte à jour ; elle attend toujours ton « Créer ». Essaie : passe le garagiste à 16&nbsp;h, et l'avertissement disparaît.</p>
 <div class="row">
   <div class="opt">
     <div class="phone" id="pE"></div>
@@ -395,7 +396,7 @@ select.field{appearance:auto}
       <li><b>Toute la journée</b> : un interrupteur, qui cache les heures.</li>
       <li><b>Heure de fin</b> ou <b>Durée</b> (30&nbsp;min, 1&nbsp;h, 1&nbsp;h&nbsp;30, 2&nbsp;h) : tu choisis comment tu penses, la carte montre toujours début et fin.</li>
       <li><b>Agenda</b> : la liste des agendas où Murphy peut écrire. Anniversaires n'y est pas : il est en lecture seule.</li>
-      <li><b>Rappel</b> : ajouté au panneau parce que la carte le montre. Par défaut, celui de l'agenda Google.</li>
+      <li><b>Pas de rappel</b> : l'événement garde les rappels réglés par défaut dans ton agenda Google (décision du 2026-12-06).</li>
       <li>Le chevauchement est recalculé à l'enregistrement. Une fin avant le début bloque « Enregistrer » avec un message.</li>
     </ul>
     </section>
@@ -460,8 +461,8 @@ select.field{appearance:auto}
 <section class="note" style="margin-top:12px">
 <ul>
 <li>La carte est une région nommée par son action et son contenu : « Nouvel événement : Garagiste, mardi 8 décembre, de 14 h 30 à 15 h 30 ». Ses boutons font 44&nbsp;px au moins.</li>
-<li>Les icônes des lignes (heure, lieu, agenda, rappel) sont décoratives ; chaque ligne se lit par son texte. L'« avant → après » est lu « Avant : …. Après : … » ; le barré ne passe pas que par l'œil.</li>
-<li>L'avertissement de chevauchement est écrit, pas seulement coloré. Dans l'option B, le dessin de la journée a une description complète.</li>
+<li>Les icônes des lignes (heure, lieu, agenda, description) sont décoratives ; chaque ligne se lit par son texte. L'« avant → après » est lu « Avant : …. Après : … » ; le barré ne passe pas que par l'œil.</li>
+<li>L'avertissement de chevauchement est écrit, pas seulement coloré. Dans l'option B (non retenue), le dessin de la journée avait une description complète.</li>
 <li>Le résultat est annoncé poliment une fois : « Événement créé », « Google Agenda ne répond pas, ta proposition est gardée ».</li>
 <li>La ligne réduite est un bouton de 44&nbsp;px, étiquette complète (« Créé : Garagiste, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail ») ; le détail s'ouvre en panneau modal, fermé par le retour système.</li>
 <li>Le panneau « Modifier » est modal ; « Toute la journée » est un interrupteur annoncé « activé / désactivé » ; le retour système ferme sans rien changer.</li>
@@ -469,7 +470,7 @@ select.field{appearance:auto}
 <li>Si le téléphone demande moins d'animations, les roues ne tournent plus.</li>
 </ul>
 </section>
-<p class="small">Maquette proposée le 2026-12-05. Contenus inventés : prénoms, lieux et rendez-vous sont fictifs. Elle suit le style des maquettes de « signaler » et des photos : fond noir, violet pour l'accent, police du système (l'appli garde Plus Jakarta Sans).</p>
+<p class="small">Maquette proposée le 2026-12-05, validée le 2026-12-06 (carte A). Contenus inventés : prénoms, lieux et rendez-vous sont fictifs. Elle suit le style des maquettes de « signaler » et des photos : fond noir, violet pour l'accent, police du système (l'appli garde Plus Jakarta Sans).</p>
 </section>
 </main>
 
@@ -483,7 +484,6 @@ const ST = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="r
 const ICON_CAL = SVG(`<rect x="3.5" y="5" width="17" height="15.5" rx="2" ${ST}/><path d="M3.5 10h17M8 3v4M16 3v4" ${ST}/>`);
 const ICON_CLOCK = SVG(`<circle cx="12" cy="12" r="8.5" ${ST}/><path d="M12 7.5V12l3 2" ${ST}/>`);
 const ICON_PIN = SVG(`<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z" ${ST}/><circle cx="12" cy="10" r="2.3" ${ST}/>`);
-const ICON_BELL = SVG(`<path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15z" ${ST}/><path d="M10 20.5a2 2 0 004 0" ${ST}/>`);
 const ICON_TEXT = SVG(`<path d="M5 7h14M5 12h14M5 17h9" ${ST}/>`);
 const ICON_REPEAT = SVG(`<path d="M17 3l3 3-3 3" ${ST}/><path d="M4 11V9a3 3 0 013-3h13M7 21l-3-3 3-3" ${ST}/><path d="M20 13v2a3 3 0 01-3 3H4" ${ST}/>`);
 const ICON_EDIT = SVG(`<path d="M4 20h4L19 9l-4-4L4 16z" ${ST}/><path d="M13.5 6.5l4 4" ${ST}/>`);
@@ -529,10 +529,10 @@ function clashes(t, self) {
 }
 
 /* ---------- Événements proposés ---------- */
-const garage = (conflict) => ({ kind: 'create', title: 'Garagiste : révision de la voiture', date: '2026-12-08', start: conflict ? '14:30' : '10:30', end: conflict ? '15:30' : '11:30', allDay: false, place: 'Garage du centre', cal: 'perso', remind: '30 min avant', desc: '' });
-const dentist = () => ({ kind: 'update', title: 'Dentiste', before: { date: '2026-12-08', start: '14:00', end: '15:00', allDay: false }, after: { date: '2026-12-11', start: '09:00', end: '10:00', allDay: false }, place: 'Cabinet dentaire', cal: 'perso', remind: '1 h avant', desc: '' });
-const dinner = () => ({ kind: 'delete', title: 'Dîner chez Léa', date: '2026-12-12', start: '20:00', end: '23:00', allDay: false, place: 'Chez Léa', cal: 'perso', remind: '1 h avant', desc: 'Apporter le dessert.' });
-const swim = () => ({ kind: 'delete', title: 'Natation', date: '2026-12-08', start: '08:30', end: '09:30', allDay: false, place: 'Piscine municipale', cal: 'sport', remind: '', desc: '', recur: 'Chaque semaine, le mardi', scope: 'one' });
+const garage = (conflict) => ({ kind: 'create', title: 'Garagiste : révision de la voiture', date: '2026-12-08', start: conflict ? '14:30' : '10:30', end: conflict ? '15:30' : '11:30', allDay: false, place: 'Garage du centre', cal: 'perso', desc: '' });
+const dentist = () => ({ kind: 'update', title: 'Dentiste', before: { date: '2026-12-08', start: '14:00', end: '15:00', allDay: false }, after: { date: '2026-12-11', start: '09:00', end: '10:00', allDay: false }, place: 'Cabinet dentaire', cal: 'perso', desc: '' });
+const dinner = () => ({ kind: 'delete', title: 'Dîner chez Léa', date: '2026-12-12', start: '20:00', end: '23:00', allDay: false, place: 'Chez Léa', cal: 'perso', desc: 'Apporter le dessert.' });
+const swim = () => ({ kind: 'delete', title: 'Natation', date: '2026-12-08', start: '08:30', end: '09:30', allDay: false, place: 'Piscine municipale', cal: 'sport', desc: '', recur: 'Chaque semaine, le mardi', scope: 'one' });
 
 const K = {
   create: { head: 'Nouvel événement', icon: ICON_CAL, go: 'Créer', busy: 'Création dans Google Agenda…', okLead: 'Créé', okStatus: (ev) => `✓ Créé dans ${CALS[ev.cal].name} le 7 déc. à 10:12`, offLead: 'Annulé', offStatus: "Tu as annulé. Rien n'a été ajouté à ton agenda.", done: 'Événement créé' },
@@ -562,7 +562,6 @@ function rows(ev, layout) {
   if (ev.place) r.push(row(ICON_PIN, esc(ev.place)));
   const c = CALS[ev.cal];
   r.push(row(calDot(ev.cal), `Agenda ${c.name}${c.note ? ` <span class="q">(${c.note})</span>` : ''}`));
-  if (ev.remind) r.push(row(ICON_BELL, `Rappel ${esc(ev.remind)}`));
   if (ev.desc) r.push(row(ICON_TEXT, esc(ev.desc)));
   return `<div class="erows">${r.join('')}</div>`;
 }
@@ -740,7 +739,6 @@ const optOf = (id) => document.getElementById(id).closest('.opt');
 
 /* ---------- Panneau « Modifier » ---------- */
 const DURS = [['30', '30 min'], ['60', '1 h'], ['90', '1 h 30'], ['120', '2 h']];
-const REMINDS = ['', '10 min avant', '30 min avant', '1 h avant', '1 jour avant'];
 function openEdit(phone, ev, after, opener) {
   const t = target(ev);
   const p = `e${uid++}`;
@@ -772,8 +770,6 @@ function openEdit(phone, ev, after, opener) {
     <label class="lab" for="${p}g">Agenda</label>
     <select class="field" id="${p}g">${WRITABLE.map((k) => `<option value="${k}"${k === ev.cal ? ' selected' : ''}>${CALS[k].name}${CALS[k].note ? ` (${CALS[k].note})` : ''}</option>`).join('')}</select>
     <div class="hint">Anniversaires n'est pas dans la liste : il est en lecture seule.</div>
-    <label class="lab" for="${p}r">Rappel</label>
-    <select class="field" id="${p}r">${REMINDS.map((r) => `<option value="${r}"${r === ev.remind ? ' selected' : ''}>${r || 'Aucun'}</option>`).join('')}</select>
     <label class="lab" for="${p}x">Description</label>
     <textarea class="field" id="${p}x" placeholder="Facultatif">${esc(ev.desc)}</textarea>
     <div class="sherr" role="alert"></div>
@@ -808,7 +804,6 @@ function openEdit(phone, ev, after, opener) {
     t.end = end;
     ev.place = $(`#${p}l`).value.trim();
     ev.cal = $(`#${p}g`).value;
-    ev.remind = $(`#${p}r`).value;
     ev.desc = $(`#${p}x`).value.trim();
     close(false);
     after();
@@ -860,8 +855,8 @@ const createCfg = (conflict, layout) => ({
   layout,
   me: `Ajoute le garagiste mardi à ${conflict ? '14 h 30' : '10 h 30'}, pour une heure, au garage du centre. Rappelle-le-moi 30 min avant.`,
   ans: conflict
-    ? "<p>Voici ce que je te propose. Attention : ça chevauche ton rendez-vous chez le dentiste. Rien n'est ajouté tant que tu n'as pas appuyé sur « Créer ».</p>"
-    : "<p>Voici ce que je te propose. Rien n'est ajouté tant que tu n'as pas appuyé sur « Créer ».</p>",
+    ? "<p>Voici ce que je te propose. Attention : ça chevauche ton rendez-vous chez le dentiste. Pour le rappel, ce sera celui réglé par défaut dans ton agenda Google. Rien n'est ajouté tant que tu n'as pas appuyé sur « Créer ».</p>"
+    : "<p>Voici ce que je te propose. Pour le rappel, ce sera celui réglé par défaut dans ton agenda Google. Rien n'est ajouté tant que tu n'as pas appuyé sur « Créer ».</p>",
   ev: () => garage(conflict),
 });
 for (const [id, layout] of [['pA', 'A'], ['pB', 'B']]) {

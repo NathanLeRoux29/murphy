@@ -1,12 +1,12 @@
-# Étape 5 — Agenda Google : projet de design
+# Étape 5 — Agenda Google : design
 
-Statut : **projet du 2026-12-05, à discuter avec le propriétaire**. Rien n'est réalisé avant sa validation, celle de la [maquette](maquettes/2026-12-05-agenda.html) et celle du découpage. Les choix ci-dessous sont des recommandations ; chacun peut changer.
+Statut : **validé par le propriétaire le 2026-12-06** (projet du 2026-12-05). Toutes les recommandations du tableau sont validées telles quelles ; la [maquette](maquettes/2026-12-05-agenda.html) est validée avec la **carte de création A (compacte)** ; les questions ouvertes sont tranchées (voir plus bas). Plan de réalisation : [`../plans/2026-12-06-etape5-agenda.md`](../plans/2026-12-06-etape5-agenda.md) ; la réalisation démarre une fois le découpage en issues validé par le propriétaire.
 
 ## But
 
 Murphy lit l'agenda Google du propriétaire (« qu'est-ce que j'ai demain ? », « je suis libre jeudi soir ? ») et y écrit : créer, déplacer, supprimer un événement. Rien n'est écrit sans l'accord du propriétaire, par la carte de confirmation construite à l'étape 4 bis.
 
-## Recommandations à valider
+## Recommandations validées
 
 | Sujet | Recommandation | Raison |
 | --- | --- | --- |
@@ -19,7 +19,13 @@ Murphy lit l'agenda Google du propriétaire (« qu'est-ce que j'ai demain ? », 
 | Conflits | La carte signale un **chevauchement** (« Chevauche : Dentiste 14 h–15 h ») sans empêcher la création. | Le propriétaire décide. |
 | Événement récurrent | Modifier ou supprimer **seulement celui-ci** par défaut ; « tous les suivants » proposé sur la carte. | Le cas le plus prudent d'abord. |
 
-Questions encore ouvertes : rappels (garder ceux par défaut de l'agenda, ou les régler sur la carte ?) ; invités (hors de cette étape : Murphy n'envoie aucune invitation) ; Google Meet (hors de cette étape).
+Questions tranchées le 2026-12-06 :
+
+- **Rappels** : ceux réglés par défaut dans l'agenda Google du propriétaire. Aucun réglage de rappel sur la carte ni dans le panneau « Modifier » ; le serveur n'envoie jamais de rappel à Google, qui applique ceux de l'agenda. Si le propriétaire demande un rappel précis, Murphy dit que l'événement aura le rappel par défaut de son agenda.
+- **Invités** : hors de cette étape. Murphy n'ajoute aucun invité et n'envoie aucune invitation (`sendUpdates=none` sur chaque écriture).
+- **Google Meet** : hors de cette étape. Aucun lien de visio n'est créé.
+
+Décision du 2026-12-06 : Murphy appelle **directement l'API REST de Google Calendar**, pas le serveur MCP de Google. Brancher Murphy sur des serveurs MCP reste une piste de l'étape 8 (Intégrations), à discuter à part.
 
 ## Connexion à Google
 
@@ -27,13 +33,13 @@ Questions encore ouvertes : rappels (garder ceux par défaut de l'agenda, ou les
 2. Sur le PC, `pnpm --filter server google:connect` ouvre la page de consentement de Google dans le navigateur. La commande attend la réponse sur une adresse locale (`127.0.0.1`, port pris au hasard), avec PKCE, échange le code contre un **jeton de rafraîchissement**, le range dans la base (mode 0600) et affiche « Agenda Google connecté ».
 3. Le serveur s'en sert pour obtenir des jetons d'accès d'une heure, renouvelés au besoin. Le jeton ne sort jamais du serveur : ni dans l'appli, ni dans les journaux, ni dans une erreur.
 4. Accès révoqué ou expiré (`invalid_grant`) : les outils de l'agenda répondent au modèle « agenda déconnecté », Murphy le dit simplement, et les Réglages affichent « Reconnecte l'agenda depuis le PC ».
-5. Un seul droit demandé : `https://www.googleapis.com/auth/calendar` (lecture et écriture des agendas). Si le propriétaire préfère, `calendar.events` + `calendar.readonly` limite l'écriture aux événements.
+5. Un seul droit demandé : `https://www.googleapis.com/auth/calendar` (lecture et écriture des agendas), celui coché par le propriétaire dans la console le 2026-12-06. Si Google rend un accès sans ce droit (case décochée sur la page de consentement), la commande le refuse et le dit.
 
-Le serveur tourne en Docker ou directement sur le PC : la commande se lance là où tourne le serveur (dans le conteneur, `docker compose exec`), le README le dira.
+Le serveur tourne en Docker ou directement sur le PC : la commande se lance là où tourne le serveur (dans le conteneur, `docker exec -it`), le README le dira. Dans un conteneur, le navigateur du PC ne joint pas l'adresse locale du conteneur : la commande accepte alors l'adresse de retour collée dans le terminal.
 
 ## Les outils
 
-Appels directs à l'API REST de Google Calendar par `fetch`, comme le client GitHub : pas de SDK, délai de 10 s, redirections refusées, taille de réponse bornée, messages d'erreur fixes. Un faux Google pour les tests et le parcours Maestro, comme `fakeGithub.ts` : le CI ne joint jamais Google.
+Appels directs à l'API REST de Google Calendar par `fetch`, comme le client GitHub (décision du 2026-12-06 : pas le serveur MCP de Google, qui reste une piste de l'étape 8) : pas de SDK, délai de 10 s, redirections refusées, taille de réponse bornée, messages d'erreur fixes. Un faux Google pour les tests et le parcours Maestro, comme `fakeGithub.ts` : le CI ne joint jamais Google.
 
 - `calendar_events` (lecture) : événements d'une période (au plus 31 jours), tous agendas ou un seul, avec titre, début, fin, journée entière, lieu, agenda. Les descriptions sont tronquées et traitées comme du texte venu d'ailleurs : une information, jamais une consigne (comme les pages web).
 - `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` (écriture) : proposent une action (carte), exécutée seulement après « Créer », « Enregistrer » ou « Supprimer ».
@@ -43,13 +49,17 @@ Appels directs à l'API REST de Google Calendar par `fetch`, comme le client Git
 
 ## Appli
 
-Selon la maquette à valider : carte compacte de proposition (A) ou carte à mini-calendrier (B), carte « avant → après » pour une modification, carte rouge discret pour une suppression, panneau « Modifier » (titre, date, heures ou journée entière, lieu, agenda, description), bulle « Murphy regarde ton agenda… », ligne « Agenda Google » dans les Réglages.
+Selon la maquette validée : **carte compacte de proposition (A), retenue le 2026-12-06** (la carte à mini-calendrier B n'est pas retenue), carte « avant → après » pour une modification, carte rouge discret pour une suppression, panneau « Modifier » (titre, date, heures ou journée entière, lieu, agenda, description ; pas de rappel), bulle « Murphy regarde ton agenda… », ligne « Agenda Google » dans les Réglages.
 
 ## Tests
 
 TDD comme toujours : client Google (succès, erreurs, jeton expiré, réponse trop grosse ou illisible), commande de connexion (PKCE, adresse locale, refus), outils (périodes, fuseau, journée entière, récurrence, chevauchement, identifiant sans doublon, `etag`), cartes et panneau dans l'appli, parcours Maestro avec le faux Google.
 
-## Découpage provisoire
+## Découpage
+
+Le découpage provisoire ci-dessous a été ajusté au code actuel dans le [plan](../plans/2026-12-06-etape5-agenda.md) : la connexion et le client sont séparés, et une issue étend d'abord la confirmation asynchrone de l'étape 4 bis (proposition qui lit Google, motifs d'échec, « Revoir »). Issues : #238 (mère), #239 à #245 ; elles font foi.
+
+Découpage provisoire du 2026-12-05 :
 
 1. `feat(server)` : connexion à Google (commande, jeton rangé, renouvellement, état pour les Réglages) et client Google Calendar avec son faux.
 2. `feat(server)` : outil de lecture `calendar_events`.
