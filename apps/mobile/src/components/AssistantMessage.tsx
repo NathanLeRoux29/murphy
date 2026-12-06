@@ -110,7 +110,7 @@ function isWaiting(content: string, status: ChatMessageStatus): boolean {
 }
 
 /** Whether the reply is coming: a send or a retry. Only then can a tool be at work. */
-function isLive(status: ChatMessageStatus): boolean {
+export function isLive(status: ChatMessageStatus | undefined): boolean {
   return status === 'streaming' || status === 'retrying';
 }
 
@@ -194,8 +194,9 @@ function lookingLabel(photoCount: number): string {
 
 /**
  * Says « Murphy regarde ta photo » once per reply coming, like the start of a tool: when the cell
- * of a reply just sent mounts with the line, or when « Réessayer » starts; not again when the line
- * comes back after a tool. A cell recycled for another message does not say what it shows.
+ * of a reply just sent shows the line, be it a new cell or one recycled from another message (as
+ * FlashList often does for the last one), or when « Réessayer » starts; not again when the line
+ * comes back after a tool.
  */
 function useLookingAnnouncement(
   label: string | undefined,
@@ -204,10 +205,8 @@ function useLookingAnnouncement(
 ): void {
   const said = useRef<{ messageKey: string | undefined; done: boolean } | null>(null);
   useEffect(() => {
-    if (said.current === null) {
+    if (said.current === null || said.current.messageKey !== messageKey) {
       said.current = { messageKey, done: false };
-    } else if (said.current.messageKey !== messageKey) {
-      said.current = { messageKey, done: label !== undefined };
     }
     if (!live) {
       said.current.done = false;

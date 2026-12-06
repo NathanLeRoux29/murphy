@@ -65,9 +65,10 @@ export const sourceColors = Object.freeze({
 
 /**
  * Plein écran d'une photo (maquette de l'étape 7, validée par le propriétaire), sur le fond noir :
- * disque sombre des flèches, posé sur la photo, et points de pagination.
+ * disque de la croix, disque sombre des flèches, posé sur la photo, et points de pagination.
  */
 export const photoViewerColors = Object.freeze({
+  closeDisc: colors.userBubble,
   /** Noir à 65 % : la flèche blanche se lit sur une photo claire comme sur une sombre. */
   arrowDisc: '#000000A6',
   dot: '#5C5C5C',

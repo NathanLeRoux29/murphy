@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   Image,
   Modal,
@@ -18,7 +18,7 @@ import Svg, { Path } from 'react-native-svg';
 import type { PhotoSource } from '../api/photos';
 import { colors, fontFamily, fontSize, MIN_TOUCH, photoViewerColors, spacing } from '../theme';
 import { announcePolitely } from './announcePolitely';
-import { photoLabel } from './PhotoGrid';
+import { photoLabel, usePhotoImage } from './PhotoGrid';
 import { useReducedMotion } from './useReducedMotion';
 
 export interface PhotoViewerProps {
@@ -54,17 +54,25 @@ interface PageProps {
   index: number;
   count: number;
   width: number;
+  /** Whether it is the photo shown: screen readers reach it only then. */
+  current: boolean;
 }
 
-/** One photo, whole on the black background; « Photo indisponible » when it does not load. */
-function Page({ photo, index, count, width }: PageProps) {
-  const [failed, setFailed] = useState(false);
+/**
+ * One photo, whole on the black background; « Photo indisponible » when it does not load. Only
+ * the photo shown is read: a screen reader that reached another one would scroll the pages
+ * without the counter knowing; it goes through the arrows instead.
+ */
+const Page = memo(function Page({ photo, index, count, width, current }: PageProps) {
+  const { source, failed, onError } = usePhotoImage(photo);
   const label = photoLabel(index, count);
   return (
     <View
       accessible
       accessibilityRole="image"
       accessibilityLabel={failed ? `${label}, indisponible` : label}
+      accessibilityElementsHidden={!current}
+      importantForAccessibility={current ? 'auto' : 'no-hide-descendants'}
       style={[styles.page, { width }]}
     >
       {failed ? (
@@ -72,18 +80,16 @@ function Page({ photo, index, count, width }: PageProps) {
       ) : (
         <Image
           testID={`photo-viewer-image-${String(index)}`}
-          source={{ ...photo, ...(photo.headers && { headers: { ...photo.headers } }) }}
+          source={source}
           resizeMode="contain"
           accessibilityIgnoresInvertColors
           style={styles.image}
-          onError={() => {
-            setFailed(true);
-          }}
+          onError={onError}
         />
       )}
     </View>
   );
-}
+});
 
 interface ArrowProps {
   label: string;
@@ -195,6 +201,7 @@ export function PhotoViewer({ photos, initialIndex, onClose }: PhotoViewerProps)
                 index={place}
                 count={count}
                 width={width}
+                current={place === index}
               />
             ))}
           </ScrollView>
@@ -254,7 +261,7 @@ const styles = StyleSheet.create({
     borderRadius: MIN_TOUCH / 2,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.userBubble,
+    backgroundColor: photoViewerColors.closeDisc,
   },
   count: { color: colors.textStrong, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   /** As wide as the cross: the counter stays in the middle. */

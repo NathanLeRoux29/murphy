@@ -1,5 +1,5 @@
-import { memo, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, View, type ImageURISource } from 'react-native';
 
 import type { PhotoSource } from '../api/photos';
 import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
@@ -21,9 +21,39 @@ function ignore(): void {
   // A long press on a photo does nothing: no menu, and the text of the bubble is not copied.
 }
 
-/** The words a screen reader says of a photo: its place, then what touching it does. */
+/** The words a screen reader says of a photo: its place among the photos of the message. */
 export function photoLabel(index: number, count: number): string {
   return `Photo ${String(index + 1)} sur ${String(count)}`;
+}
+
+/** What an `Image` loads a photo from, and whether it failed to. */
+interface PhotoImage {
+  source: ImageURISource;
+  /** The load of this very source failed: « Photo indisponible » shows instead. */
+  failed: boolean;
+  onError: () => void;
+}
+
+/**
+ * The source of a photo for an `Image`: the same object while its address and its headers keep
+ * their values, so that a photo read again from the server is not loaded again. A failure holds
+ * for its source only: another access code tries again.
+ */
+export function usePhotoImage(photo: PhotoSource): PhotoImage {
+  const { uri, headers } = photo;
+  const headersKey = headers === undefined ? '' : JSON.stringify(headers);
+  const source = useMemo<ImageURISource>(
+    () =>
+      headersKey === ''
+        ? { uri }
+        : { uri, headers: JSON.parse(headersKey) as Record<string, string> },
+    [uri, headersKey],
+  );
+  const [failedSource, setFailedSource] = useState<ImageURISource | null>(null);
+  const onError = useCallback(() => {
+    setFailedSource(source);
+  }, [source]);
+  return { source, failed: failedSource === source, onError };
 }
 
 interface PhotoCellProps {
@@ -40,12 +70,15 @@ interface PhotoCellProps {
  * background of the bubbles until it shows. A photo that does not load leaves « Photo
  * indisponible » in its place; it still opens full screen, which tries again.
  */
-function PhotoCell({ photo, index, count, onOpen, flex }: PhotoCellProps) {
-  const [failed, setFailed] = useState(false);
+const PhotoCell = memo(function PhotoCell({ photo, index, count, onOpen, flex }: PhotoCellProps) {
+  const { source, failed, onError } = usePhotoImage(photo);
+  const label = photoLabel(index, count);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${photoLabel(index, count)}, ${failed ? 'indisponible' : 'la voir en grand'}`}
+      accessibilityLabel={
+        failed ? `${label}, indisponible, la voir en grand` : `${label}, la voir en grand`
+      }
       style={[styles.cell, { flex }]}
       onPress={() => {
         onOpen(index);
@@ -57,19 +90,17 @@ function PhotoCell({ photo, index, count, onOpen, flex }: PhotoCellProps) {
       ) : (
         <Image
           testID={`photo-image-${String(index)}`}
-          source={{ ...photo, ...(photo.headers && { headers: { ...photo.headers } }) }}
+          source={source}
           resizeMode="cover"
           resizeMethod="resize"
           accessibilityIgnoresInvertColors
           style={StyleSheet.absoluteFill}
-          onError={() => {
-            setFailed(true);
-          }}
+          onError={onError}
         />
       )}
     </Pressable>
   );
-}
+});
 
 /**
  * The photos of a message, in a grid that fills the width it is given (mockup of step 7, option

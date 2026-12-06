@@ -112,8 +112,9 @@ describe('couleurs du thème (spec §3.2)', () => {
 });
 
 describe('couleurs du plein écran des photos (maquette du 2026-12-05)', () => {
-  it('reprend la maquette : disque des flèches noir à 65 %, points gris et point blanc', () => {
+  it('reprend la maquette : disques de la croix et des flèches, points gris et point blanc', () => {
     expect(photoViewerColors).toEqual({
+      closeDisc: '#1A1A1A',
       arrowDisc: '#000000A6',
       dot: '#5C5C5C',
       dotCurrent: '#FFFFFF',

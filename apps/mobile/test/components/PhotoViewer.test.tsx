@@ -84,12 +84,28 @@ describe('photo en plein écran', () => {
   it('montre chaque photo entière, sans recadrage, chargée avec ses en-têtes', async () => {
     await renderViewer(2);
 
-    expect(screen.getByTestId('photo-viewer-image-1').props).toMatchObject({
+    expect(
+      screen.getByTestId('photo-viewer-image-1', { includeHiddenElements: true }).props,
+    ).toMatchObject({
       source: { uri: 'http://h:3000/photos/2', headers: HEADERS },
       resizeMode: 'contain',
     });
     expect(screen.getByRole('image', { name: 'Photo 1 sur 2' })).toHaveStyle({ width: WIDTH });
-    expect(screen.getByRole('image', { name: 'Photo 2 sur 2' })).toBeOnTheScreen();
+  });
+
+  it('seule la photo montrée est lue : le lecteur d’écran passe par les flèches', async () => {
+    await renderViewer(3);
+
+    expect(screen.getByRole('image', { name: 'Photo 1 sur 3' })).toBeOnTheScreen();
+    expect(screen.queryByRole('image', { name: 'Photo 2 sur 3' })).toBeNull();
+    expect(
+      screen.getByRole('image', { name: 'Photo 2 sur 3', includeHiddenElements: true }),
+    ).toHaveProp('importantForAccessibility', 'no-hide-descendants');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Photo suivante' }));
+
+    expect(screen.queryByRole('image', { name: 'Photo 1 sur 3' })).toBeNull();
+    expect(screen.getByRole('image', { name: 'Photo 2 sur 3' })).toBeOnTheScreen();
   });
 
   it('défile page par page, à l’horizontale, sans barre de défilement', async () => {
@@ -266,6 +282,28 @@ describe('photo en plein écran', () => {
       color: colors.textSecondary,
     });
     expect(screen.getByRole('image', { name: 'Photo 1 sur 2, indisponible' })).toBeOnTheScreen();
-    expect(screen.getByTestId('photo-viewer-image-1')).toBeOnTheScreen();
+    expect(
+      screen.getByTestId('photo-viewer-image-1', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
+  });
+
+  it('garde la même source tant que la photo ne change pas : rien n’est rechargé', async () => {
+    await renderViewer(3);
+    const before = screen.getByTestId('photo-viewer-image-2', { includeHiddenElements: true })
+      .props['source'] as unknown;
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Photo suivante' }));
+
+    expect(
+      screen.getByTestId('photo-viewer-image-2', { includeHiddenElements: true }).props['source'],
+    ).toBe(before);
+  });
+
+  it('la croix de fermeture est un disque sombre', async () => {
+    await renderViewer(1);
+
+    expect(screen.getByRole('button', { name: 'Fermer la photo' })).toHaveStyle({
+      backgroundColor: photoViewerColors.closeDisc,
+    });
   });
 });

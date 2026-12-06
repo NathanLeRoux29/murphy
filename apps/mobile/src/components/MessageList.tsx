@@ -28,10 +28,9 @@ import {
   useChatMessage,
   useMessageStore,
   type ActionDecision,
-  type ChatMessageStatus,
 } from '../state/messages';
 import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { AssistantMessage } from './AssistantMessage';
+import { AssistantMessage, isLive } from './AssistantMessage';
 import { MessageBubble } from './MessageBubble';
 import { useFade } from './useFade';
 import { useReducedMotion } from './useReducedMotion';
@@ -81,11 +80,6 @@ function sendingFor(
 
 function retry(): void {
   useMessageStore.getState().retry();
-}
-
-/** Whether a reply is coming in the message: a send or a retry. */
-function isLive(status: ChatMessageStatus | undefined): boolean {
-  return status === 'streaming' || status === 'retrying';
 }
 
 function openCitedConversation(source: ConversationSource): void {
@@ -155,16 +149,16 @@ const MessageRow = memo(function MessageRow({
   const photoCount = useMessageStore((state) =>
     isLive(state.messages[messageKey]?.status) ? photosAnswered(state, messageKey) : 0,
   );
-  // Loaded with the settings of now; the same array while neither changes, so that a photo open
-  // full screen stays open.
+  // Loaded with the settings of now. Built again only when they or the photos change, not when
+  // the same photos are read again from the server: nothing is loaded again.
   const settings = useSettingsStore((state) => state.settings);
-  const serverPhotos = message?.photos;
+  const photoIds = message?.photos?.map(({ id }) => id).join(' ');
   const photos = useMemo(
     () =>
-      settings == null || serverPhotos === undefined
+      settings == null || photoIds === undefined
         ? undefined
-        : serverPhotos.map(({ id }) => photoSource(settings, id)),
-    [settings, serverPhotos],
+        : photoIds.split(' ').map((id) => photoSource(settings, id)),
+    [settings, photoIds],
   );
   // Reset when the cell is recycled for another message: its list of sources starts closed, and
   // no source of another message stays highlighted.

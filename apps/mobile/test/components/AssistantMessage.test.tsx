@@ -1797,12 +1797,19 @@ describe('ligne d’état « Murphy regarde ta photo… »', () => {
       expect(announce).toHaveBeenCalledWith('Murphy regarde ta photo', { queue: true });
     });
 
-    it('pas dite pour une cellule recyclée vers un autre message qui attend', async () => {
+    it('dite aussi sans clé de message, hors de la liste', async () => {
+      await render(reply({ messageKey: undefined }));
+
+      expect(announce).toHaveBeenCalledTimes(1);
+    });
+
+    it('dite aussi quand la nouvelle réponse arrive dans une cellule recyclée', async () => {
       await render(reply({ messageKey: 'r1', content: 'Fini', status: 'complete' }));
 
       await screen.rerender(reply({ messageKey: 'r2' }));
 
-      expect(announce).not.toHaveBeenCalled();
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith('Murphy regarde ta photo', { queue: true });
     });
   });
 });

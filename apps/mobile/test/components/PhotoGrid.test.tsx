@@ -122,7 +122,9 @@ describe('grille des photos d’un message', () => {
         fontSize: fontSize.caption,
       });
       expect(screen.queryByTestId('photo-image-0')).toBeNull();
-      expect(screen.getByRole('button', { name: 'Photo 1 sur 2, indisponible' })).toBeOnTheScreen();
+      expect(
+        screen.getByRole('button', { name: 'Photo 1 sur 2, indisponible, la voir en grand' }),
+      ).toBeOnTheScreen();
       // L'autre photo n'est pas touchée.
       expect(screen.getByTestId('photo-image-1')).toBeOnTheScreen();
     });
@@ -132,9 +134,34 @@ describe('grille des photos d’un message', () => {
       await render(<PhotoGrid photos={photos(1)} onOpen={onOpen} />);
       await fireEvent(screen.getByTestId('photo-image-0'), 'error');
 
-      await fireEvent.press(screen.getByRole('button', { name: 'Photo 1 sur 1, indisponible' }));
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Photo 1 sur 1, indisponible, la voir en grand' }),
+      );
 
       expect(onOpen).toHaveBeenCalledWith(0);
+    });
+
+    it('un nouveau code d’accès la charge de nouveau, à la même adresse', async () => {
+      await render(<PhotoGrid photos={photos(1)} onOpen={jest.fn()} />);
+      await fireEvent(screen.getByTestId('photo-image-0'), 'error');
+
+      const renewed = [
+        { uri: 'http://h:3000/photos/1', headers: { Authorization: 'Bearer neuf' } },
+      ];
+      await screen.rerender(<PhotoGrid photos={renewed} onOpen={jest.fn()} />);
+
+      expect(screen.getByTestId('photo-image-0').props).toMatchObject({
+        source: { uri: 'http://h:3000/photos/1', headers: { Authorization: 'Bearer neuf' } },
+      });
+    });
+
+    it('les mêmes photos relues ne sont pas rechargées : leur source reste la même', async () => {
+      await render(<PhotoGrid photos={photos(2)} onOpen={jest.fn()} />);
+      const before = screen.getByTestId('photo-image-1').props['source'] as unknown;
+
+      await screen.rerender(<PhotoGrid photos={photos(2)} onOpen={jest.fn()} />);
+
+      expect(screen.getByTestId('photo-image-1').props['source']).toBe(before);
     });
 
     it('une autre photo à la même place est chargée de nouveau', async () => {

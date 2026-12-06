@@ -15,19 +15,21 @@ export interface MessageBubbleProps {
    * bubble, and « Réessayer » calls it.
    */
   onResend?: (() => void) | undefined;
-  /**
-   * The photos of the message, in the order sent: a grid above the text. The same array while
-   * the message stays the same, so that the photo open full screen stays open.
-   */
+  /** The photos of the message, in the order sent: a grid above the text. */
   photos?: readonly PhotoSource[] | undefined;
 }
 
 const NO_PHOTOS: readonly PhotoSource[] = [];
 
-/** The photo shown full screen, and the photos it belongs to. */
+/** The photo shown full screen, and the addresses of the photos it belongs to (`photosKey`). */
 interface Shown {
-  photos: readonly PhotoSource[];
+  photosKey: string;
   index: number;
+}
+
+/** The addresses of the photos, in order: the same for the same photos read again. */
+function photosKey(photos: readonly PhotoSource[]): string {
+  return photos.map(({ uri }) => uri).join('\n');
 }
 
 /**
@@ -42,11 +44,12 @@ export const MessageBubble = memo(function MessageBubble({
   photos = NO_PHOTOS,
 }: MessageBubbleProps) {
   const [shown, setShown] = useState<Shown | null>(null);
+  const key = photosKey(photos);
   const open = useCallback(
     (index: number) => {
-      setShown({ photos, index });
+      setShown({ photosKey: key, index });
     },
-    [photos],
+    [key],
   );
   const close = useCallback(() => {
     setShown(null);
@@ -84,8 +87,9 @@ export const MessageBubble = memo(function MessageBubble({
           )}
         </View>
       )}
-      {/* Only for the photos it was opened from: a cell recycled for another message closes it. */}
-      {shown !== null && shown.photos === photos && (
+      {/* Only for the photos it was opened from, even read again: a cell recycled for another
+          message closes it. */}
+      {shown !== null && shown.photosKey === key && (
         <PhotoViewer photos={photos} initialIndex={shown.index} onClose={close} />
       )}
       {onResend !== undefined && (

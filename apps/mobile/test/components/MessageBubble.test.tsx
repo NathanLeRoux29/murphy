@@ -168,6 +168,18 @@ describe('bulle de l’utilisateur avec des photos', () => {
     expect(screen.queryByTestId('photo-viewer')).toBeNull();
   });
 
+  it('les mêmes photos relues du serveur, dans un nouveau tableau, gardent la photo en grand', async () => {
+    await renderBubble({ photos: photos(2) });
+    await fireEvent.press(thumbnail(1, 2));
+
+    await screen.rerender(
+      inSafeArea(<MessageBubble content="" onCopy={jest.fn()} photos={photos(2)} />),
+    );
+
+    expect(screen.getByTestId('photo-viewer')).toBeOnTheScreen();
+    expect(screen.getByText('2/2')).toBeOnTheScreen();
+  });
+
   it('une cellule recyclée pour un autre message ne garde pas la photo en grand', async () => {
     await renderBubble({ photos: photos(2) });
     await fireEvent.press(thumbnail(0, 2));
