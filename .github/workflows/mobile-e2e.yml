@@ -116,18 +116,20 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ steps.reference.outputs.sha }}
+        # core.quotePath=false : un nom accentué reste tel quel, au lieu d'être mis entre guillemets
+        # et codé en octal (il ne correspondrait plus à aucun chemin de l'appli).
         run: |
           changed="$RUNNER_TEMP/fichiers-modifies.txt"
           if [ "$EVENT" = pull_request ]; then
-            git diff --name-only --no-renames HEAD^1 HEAD > "$changed"
+            git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$changed"
           elif [ "$EVENT" = schedule ]; then
             base=$BASE
             if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
               echo "Dernier run réussi sur dev : $base"
-              git diff --name-only --no-renames "$base" HEAD > "$changed"
+              git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD > "$changed"
             else
               echo 'Aucun run réussi retrouvé sur dev : tous les fichiers comptent.'
-              git ls-files > "$changed"
+              git -c core.quotePath=false ls-files > "$changed"
             fi
             cat "$changed"
           else
