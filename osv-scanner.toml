@@ -20,3 +20,8 @@ reason = "glob 13, dépendance transitive de Jest (@jest/reporters, jest-config,
 id = "GHSA-c859-jr93-m5j4"
 effectiveUntil = 2027-03-01
 reason = "minimatch 9 et 10, dépendance transitive de Jest (via glob et test-exclude) et de @expo/fingerprint : outillage de construction et de test, jamais embarqué dans l'appli. Le correctif est la version majeure 11, que ces paquets n'acceptent pas. La faille touche minimatch.escape(), que le code du dépôt n'appelle pas, sur des chemins venus de la configuration du dépôt."
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+effectiveUntil = 2027-03-06
+reason = "glob 7, 10 et 13, dépendance transitive de Jest (test-exclude, babel-plugin-istanbul, @jest/reporters, jest-config, jest-runtime) : outillage de test, jamais embarqué dans l'appli. Le correctif est la version majeure 14, que Jest n'accepte pas. La faille ne touche que les motifs « ignore » absolus quand le dossier racine contient des accolades : les motifs et les dossiers viennent de la configuration du dépôt, pas d'un attaquant."
