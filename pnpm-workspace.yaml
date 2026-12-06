@@ -7,11 +7,13 @@ allowBuilds:
   esbuild: false
   lefthook: false
 strictDepBuilds: true
-# Temporaire : le lockfile contient des paquets publiés il y a moins de 7 jours (fin nov. 2026).
-# Passer à 10080 (7 jours, aligné sur le cooldown Dependabot) à partir du 2026-12-06 — voir l'issue #1
-# (cross-spawn 7.1.2, correctif de sécurité, publié le 2026-11-29).
-# nosemgrep: package_managers.pnpm.pnpm-missing-minimum-release-age.pnpm-minimum-release-age
-minimumReleaseAge: 1440
+# Une version n'est installée que 7 jours après sa publication, comme le délai de Dependabot.
+minimumReleaseAge: 10080
+# Seules versions du lockfile de moins de 7 jours le 2026-12-06 (publiées le 2026-11-30 à 11 h 02 UTC) :
+# sans effet dès le 2026-12-07 à 11 h 03 UTC, à retirer ensuite (#1).
+minimumReleaseAgeExclude:
+  - tldts@7.6.4
+  - tldts-core@7.6.4
 blockExoticSubdeps: true
 # Les paquets `ai` et `tsdown` proposent des « skills » pour agents : refusées, une dépendance ne donne pas d'instructions aux agents.
 permissions:
