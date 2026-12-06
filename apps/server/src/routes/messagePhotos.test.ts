@@ -315,7 +315,7 @@ describe('photos in a message', () => {
 
       // A single text part goes as a plain text: the provider flattens it.
       expect(lastHistory(server)).toEqual([{ role: 'user', content: PHOTO_NOTE }]);
-      const entries = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      const entries = lines.map((line) => JSON.parse(line) as { msg?: unknown });
       expect(entries.filter((entry) => entry.msg === 'photo file not read')).toEqual([
         expect.objectContaining({ level: 40, photoId: broken.id, code: 'EISDIR' }),
       ]);
