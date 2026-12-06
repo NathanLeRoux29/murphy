@@ -32,14 +32,17 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       # Sortie `docs=true` seulement si la différence n'est pas vide et ne contient que de la
-      # documentation. Différence vide : tout tourne ; illisible : l'étape échoue, le job aussi.
+      # documentation : Markdown, et pages et images de docs/ (un script de docs/ compterait comme du
+      # code). Différence vide : tout tourne ; illisible : l'étape échoue, le job aussi. `[ $? -eq 1 ]`
+      # n'accepte que « aucune ligne » de grep, pas une erreur.
       - name: Fichiers modifiés
         id: changes
         if: github.event_name == 'pull_request'
         run: |
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           printf '%s\n' "$changed"
-          if [ -n "$changed" ] && ! grep -qvE '^docs/|\.md$' <<< "$changed"; then
+          code=$(grep -vE '\.md$|^docs/.*\.(html|png|jpe?g|svg|webp)$' <<< "$changed" || [ $? -eq 1 ])
+          if [ -n "$changed" ] && [ -z "$code" ]; then
             echo 'Documentation seule : format et secretlint seulement.'
             echo 'docs=true' >> "$GITHUB_OUTPUT"
           fi
@@ -106,7 +109,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
             printf '%s\n' "$changed"
-            code=$(grep -vE '\.md$' <<< "$changed" || true)
+            code=$(grep -vE '\.md$' <<< "$changed" || [ $? -eq 1 ])
             if [ -n "$changed" ] && [ -z "$code" ]; then
               echo 'Markdown seul : aucun test.'; scope=none
             elif grep -qvE '^(apps/[^/]+/|packages/[^/]+/|docs/)' <<< "$code"; then
@@ -125,7 +128,7 @@ jobs:
             none) json='[]' ;;
           esac
           if [ "$PART" = appli ]; then keep=(-x); else keep=(-vx); fi
-          packages=$(jq -r '.[].name' <<< "$json" | { grep "${keep[@]}" '@murphy/mobile' || true; } | paste -sd ' ' -)
+          packages=$(jq -r '.[].name' <<< "$json" | { grep "${keep[@]}" '@murphy/mobile' || [ $? -eq 1 ]; } | paste -sd ' ' -)
           if [ "$scope" = all ] && [ -z "$packages" ]; then
             echo "::error::Aucun paquet trouvé pour le morceau « $PART »."; exit 1
           fi
@@ -189,6 +192,7 @@ jobs:
     needs: tests
     if: needs.tests.outputs.sonar == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -13,10 +13,12 @@ name: Mobile E2E
 #   touche pas l'appli, rien ne tourne et le job `e2e` réussit (« rien à jouer ») ;
 # - une fois par nuit sur dev (choix du propriétaire : plus à chaque fusion), seulement si dev a reçu
 #   depuis le dernier run réussi des commits qui touchent l'appli, packages/shared, les dépendances
-#   ou configs de la racine, ce workflow ou le serveur de bout en bout. Les parcours des écrans touchés tournent alors, choisis comme sur
-#   une PR ; sinon, rien ne tourne et le job `e2e` réussit aussitôt. Un changement seulement côté
-#   serveur (hors serveur de bout en bout) ne joue rien. Les caches de ce run servent ensuite à
-#   toutes les PR (un cache enregistré sur une PR ne sert qu'à cette PR) ;
+#   ou configs de la racine, ce workflow ou le serveur de bout en bout. Les parcours des écrans
+#   touchés tournent alors, choisis comme sur une PR ; sinon, rien ne tourne et le job `e2e` réussit
+#   aussitôt. Un changement seulement côté serveur (hors serveur de bout en bout) ne joue rien. Les
+#   caches de ce run servent ensuite à toutes les PR (un cache enregistré sur une PR ne sert qu'à
+#   cette PR). GitHub coupe les schedules d'un dépôt public resté 60 jours sans activité : les
+#   réactiver alors dans l'onglet Actions ;
 # - en lancement manuel (« Run workflow », par exemple à la fin d'une grosse étape) : tous les
 #   parcours.
 #
@@ -97,19 +99,29 @@ jobs:
       # La nuit : les fichiers changés sur dev depuis le commit du dernier run réussi de ce workflow
       # sur dev (de nuit, manuel, ou après une fusion avant ce changement ; jamais celui d'une PR). Un
       # run de nuit qui n'a rien joué compte aussi : rien de l'appli n'avait changé avant lui. Sans
-      # run réussi retrouvé, tous les fichiers du dépôt comptent, et tout tourne.
+      # run réussi retrouvé, tous les fichiers du dépôt comptent, et tout tourne. Le jeton ne sert
+      # qu'à cette étape, séparée du script de sélection.
+      - name: Dernier run réussi sur dev
+        id: reference
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mobile-e2e.yml/runs?branch=dev&status=success&per_page=50" \
+            --jq '[.workflow_runs[] | select(.event != "pull_request")][0].head_sha // empty')
+          echo "Commit du dernier run réussi : ${base:-aucun}"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
       - name: Choix et répartition des parcours
         id: select
         env:
           EVENT: ${{ github.event_name }}
-          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.reference.outputs.sha }}
         run: |
           changed="$RUNNER_TEMP/fichiers-modifies.txt"
           if [ "$EVENT" = pull_request ]; then
             git diff --name-only --no-renames HEAD^1 HEAD > "$changed"
           elif [ "$EVENT" = schedule ]; then
-            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mobile-e2e.yml/runs?branch=dev&status=success&per_page=50" \
-              --jq '[.workflow_runs[] | select(.event != "pull_request")][0].head_sha // empty')
+            base=$BASE
             if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
               echo "Dernier run réussi sur dev : $base"
               git diff --name-only --no-renames "$base" HEAD > "$changed"

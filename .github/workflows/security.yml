@@ -39,7 +39,8 @@ jobs:
         run: |
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           printf '%s\n' "$changed"
-          if [ -n "$changed" ] && ! grep -qvE '\.md$' <<< "$changed"; then
+          code=$(grep -vE '\.md$' <<< "$changed" || [ $? -eq 1 ])
+          if [ -n "$changed" ] && [ -z "$code" ]; then
             echo "Markdown seul : pas d'analyse CodeQL."
             echo 'markdown=true' >> "$GITHUB_OUTPUT"
           fi
