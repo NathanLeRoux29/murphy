@@ -5,7 +5,7 @@ import {
   type ListRenderItem,
 } from '@shopify/flash-list';
 import { isWebSource, type Action, type ConversationSource } from '@murphy/shared';
-import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Animated,
   Pressable,
@@ -17,14 +17,18 @@ import {
 } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
+import { photoSource } from '../api/photos';
+import { useSettingsStore } from '../settings/store';
 import { actionCardHandlers } from '../state/actionCard';
 import { useCitedConversationStore } from '../state/citedConversations';
 import { memoryLineActions } from '../state/memoryLine';
 import {
+  photosAnswered,
   retryableReply,
   useChatMessage,
   useMessageStore,
   type ActionDecision,
+  type ChatMessageStatus,
 } from '../state/messages';
 import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AssistantMessage } from './AssistantMessage';
@@ -77,6 +81,11 @@ function sendingFor(
 
 function retry(): void {
   useMessageStore.getState().retry();
+}
+
+/** Whether a reply is coming in the message: a send or a retry. */
+function isLive(status: ChatMessageStatus | undefined): boolean {
+  return status === 'streaming' || status === 'retrying';
 }
 
 function openCitedConversation(source: ConversationSource): void {
@@ -141,6 +150,22 @@ const MessageRow = memo(function MessageRow({
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
+  // The photos of the message the reply answers: a number, so the cell renders again only when
+  // it changes. Read while the reply is coming only: the line « regarde ta photo » shows then.
+  const photoCount = useMessageStore((state) =>
+    isLive(state.messages[messageKey]?.status) ? photosAnswered(state, messageKey) : 0,
+  );
+  // Loaded with the settings of now; the same array while neither changes, so that a photo open
+  // full screen stays open.
+  const settings = useSettingsStore((state) => state.settings);
+  const serverPhotos = message?.photos;
+  const photos = useMemo(
+    () =>
+      settings == null || serverPhotos === undefined
+        ? undefined
+        : serverPhotos.map(({ id }) => photoSource(settings, id)),
+    [settings, serverPhotos],
+  );
   // Reset when the cell is recycled for another message: its list of sources starts closed, and
   // no source of another message stays highlighted.
   const [sourcesExpanded, setSourcesExpanded] = useRecyclingState(false, [messageKey]);
@@ -196,6 +221,7 @@ const MessageRow = memo(function MessageRow({
         content={message.content}
         onCopy={onCopy}
         onResend={message.status === 'unsent' ? resend : undefined}
+        photos={photos}
       />
     ) : (
       <AssistantMessage
@@ -221,6 +247,7 @@ const MessageRow = memo(function MessageRow({
         actions={message.actions}
         actionHandlers={actionCardHandlers}
         sendingActions={sendingActions}
+        photoCount={photoCount}
       />
     );
   return (

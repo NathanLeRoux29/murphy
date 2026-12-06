@@ -211,6 +211,22 @@
       "signaler",
       "outils"
     ],
+    "apps/mobile/src/components/PhotoGrid.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils"
+    ],
+    "apps/mobile/src/components/PhotoViewer.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils"
+    ],
     "apps/mobile/src/components/ToolSteps.tsx": [
       "discussion",
       "sources",

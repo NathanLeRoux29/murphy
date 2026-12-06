@@ -8,6 +8,7 @@ import {
   mascotColors,
   MIN_TOUCH,
   navigationTheme,
+  photoViewerColors,
   radii,
   sourceColors,
   spacing,
@@ -107,6 +108,21 @@ describe('couleurs du thème (spec §3.2)', () => {
   it('l’accent atteint 3:1 sur le fond et sur la surface', () => {
     expect(contrastRatio(colors.accent, colors.background)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(colors.accent, colors.surface)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('couleurs du plein écran des photos (maquette du 2026-12-05)', () => {
+  it('reprend la maquette : disque des flèches noir à 65 %, points gris et point blanc', () => {
+    expect(photoViewerColors).toEqual({
+      arrowDisc: '#000000A6',
+      dot: '#5C5C5C',
+      dotCurrent: '#FFFFFF',
+    });
+  });
+
+  it('les points se voient sur le fond noir (3:1), le point courant se distingue des autres', () => {
+    expect(contrastRatio(photoViewerColors.dot, colors.background)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(photoViewerColors.dotCurrent, photoViewerColors.dot)).toBeGreaterThan(3);
   });
 });
 

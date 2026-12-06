@@ -4,9 +4,11 @@ import type { Ref } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
 import { MessageList } from '../../src/components/MessageList';
+import { useSettingsStore } from '../../src/settings/store';
 import { useMessageStore, type ActivityStep, type ChatMessage } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
+import { TEST_SETTINGS } from '../secureStore';
 
 /** Each time a reply's Markdown is prepared again, to be rendered whole. */
 const mockReplyMarkdown = jest.fn();
@@ -754,5 +756,88 @@ describe('bouton « tout en bas »', () => {
     });
 
     expect(scrollButton()).toBeNull();
+  });
+});
+
+describe('photos des messages', () => {
+  const photo = (n: number) => ({
+    id: `00000000-0000-4000-8000-0000000000c${String(n)}`,
+    width: 1600,
+    height: 1200,
+  });
+  const initialSettings = useSettingsStore.getState().settings;
+
+  beforeEach(() => {
+    useSettingsStore.setState({ settings: TEST_SETTINGS });
+  });
+
+  afterAll(() => {
+    useSettingsStore.setState({ settings: initialSettings });
+  });
+
+  it('montre les photos d’un message en grille, chargées du serveur avec le code d’accès', async () => {
+    showMessages(
+      { ...chat('u1', 'user', 'Lequel ?'), photos: [photo(1), photo(2)] },
+      chat('a1', 'assistant', 'Le muesli.'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByTestId('photo-grid')).toBeOnTheScreen();
+    expect(screen.getByTestId('photo-image-1').props).toMatchObject({
+      source: {
+        uri: `${TEST_SETTINGS.serverUrl}/photos/${photo(2).id}`,
+        headers: { Authorization: `Bearer ${TEST_SETTINGS.accessToken}` },
+      },
+    });
+    expect(screen.getByText('Lequel ?')).toBeOnTheScreen();
+  });
+
+  it('un message sans photo garde sa bulle de texte', async () => {
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Question')).toBeOnTheScreen();
+    expect(screen.queryByTestId('photo-grid')).toBeNull();
+  });
+
+  it('la réponse qui attend dit « Murphy regarde tes photos… » selon le message d’avant', async () => {
+    showMessages(
+      { ...chat('u1', 'user', ''), photos: [photo(1)] },
+      chat('a1', 'assistant', 'Une assiette de pâtes.'),
+      { ...chat('u2', 'user', 'Et celles-ci ?'), photos: [photo(2), photo(3)] },
+      chat('a2', 'assistant', '', 'streaming'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Murphy regarde tes photos…')).toBeOnTheScreen();
+    expect(screen.queryByText('Murphy regarde ta photo…')).toBeNull();
+  });
+
+  it('pendant « Réessayer » aussi', async () => {
+    showMessages(
+      { ...chat('u1', 'user', ''), photos: [photo(1)] },
+      chat('a1', 'assistant', 'Une assiette.', 'retrying'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Murphy regarde ta photo…')).toBeOnTheScreen();
+  });
+
+  it('suit les réglages : un nouveau code d’accès charge les photos avec lui', async () => {
+    showMessages({ ...chat('u1', 'user', ''), photos: [photo(1)] });
+    await render(<MessageList onCopy={jest.fn()} />);
+    expect(await screen.findByTestId('photo-image-0')).toBeOnTheScreen();
+
+    await act(() => {
+      useSettingsStore.setState({
+        settings: { serverUrl: 'http://192.168.1.20:3000', accessToken: 'nouveau-code-de-test' },
+      });
+    });
+
+    expect(screen.getByTestId('photo-image-0').props).toMatchObject({
+      source: {
+        uri: `http://192.168.1.20:3000/photos/${photo(1).id}`,
+        headers: { Authorization: 'Bearer nouveau-code-de-test' },
+      },
+    });
   });
 });

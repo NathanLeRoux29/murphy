@@ -63,6 +63,17 @@ export const sourceColors = Object.freeze({
   letter: '#000000',
 } as const);
 
+/**
+ * Plein écran d'une photo (maquette de l'étape 7, validée par le propriétaire), sur le fond noir :
+ * disque sombre des flèches, posé sur la photo, et points de pagination.
+ */
+export const photoViewerColors = Object.freeze({
+  /** Noir à 65 % : la flèche blanche se lit sur une photo claire comme sur une sombre. */
+  arrowDisc: '#000000A6',
+  dot: '#5C5C5C',
+  dotCurrent: colors.textStrong,
+} as const);
+
 export const radii = Object.freeze({
   /** Boutons et champs. */
   control: 8,

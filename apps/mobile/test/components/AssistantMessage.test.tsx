@@ -1671,3 +1671,138 @@ describe('carte d’action', () => {
     expect(screen.queryByTestId('action-card')).toBeNull();
   });
 });
+
+describe('ligne d’état « Murphy regarde ta photo… »', () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+  beforeEach(() => {
+    announce.mockReset();
+    announce.mockImplementation(() => undefined);
+  });
+
+  afterAll(() => {
+    announce.mockRestore();
+  });
+
+  type Props = Parameters<typeof AssistantMessage>[0];
+
+  function reply(props: Partial<Props> = {}) {
+    return (
+      <AssistantMessage
+        messageKey="r1"
+        content=""
+        status="streaming"
+        photoCount={1}
+        onCopy={jest.fn()}
+        {...props}
+      />
+    );
+  }
+
+  it('une photo : « Murphy regarde ta photo… » tant que rien n’est arrivé, Murphy réfléchit', async () => {
+    await render(reply());
+
+    expect(screen.getByText('Murphy regarde ta photo…')).toBeOnTheScreen();
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy regarde ta photo')).toBe(
+      screen.getByTestId('assistant-message'),
+    );
+    expectSilentMascot();
+    // La ligne d'état remplace les points de l'attente.
+    expect(screen.queryByText('…', { includeHiddenElements: true })).toBeNull();
+  });
+
+  it('plusieurs photos : « Murphy regarde tes photos… »', async () => {
+    await render(reply({ photoCount: 3 }));
+
+    expect(screen.getByText('Murphy regarde tes photos…')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy regarde tes photos')).toBe(
+      screen.getByTestId('assistant-message'),
+    );
+  });
+
+  it('aussi pendant « Réessayer », l’ancien texte restant dessous', async () => {
+    await render(reply({ content: 'Une ancienne réponse', status: 'retrying', photoCount: 2 }));
+
+    expect(screen.getByText('Murphy regarde tes photos…')).toBeOnTheScreen();
+    expect(screen.getByText('Une ancienne réponse')).toBeOnTheScreen();
+  });
+
+  it('s’efface dès le premier texte', async () => {
+    await render(reply());
+
+    await screen.rerender(reply({ content: 'Belle assiette !' }));
+
+    expect(screen.queryByText(/regarde/)).toBeNull();
+    expect(screen.getByText('Murphy')).toBeOnTheScreen();
+  });
+
+  it('un outil au travail prend la ligne', async () => {
+    await render(reply({ activity: [{ label: 'cherche « pâtes »', state: 'running' }] }));
+
+    expect(screen.getByText('Murphy cherche « pâtes »…')).toBeOnTheScreen();
+    expect(screen.queryByText(/regarde/)).toBeNull();
+  });
+
+  it.each([
+    ['sans photo', { photoCount: 0 }],
+    ['sans nombre de photos', { photoCount: undefined }],
+  ])('%s, Murphy réfléchit comme avant', async (_case, props) => {
+    await render(reply(props));
+
+    expect(screen.queryByText(/regarde/)).toBeNull();
+    expect(screen.getByLabelText('Murphy réfléchit')).toBeOnTheScreen();
+  });
+
+  it.each(['complete', 'interrupted', 'error'] as const)(
+    'une réponse %s ne regarde plus rien',
+    async (status) => {
+      await render(reply({ status, photoCount: 2 }));
+
+      expect(screen.queryByText(/regarde/)).toBeNull();
+    },
+  );
+
+  describe('annonce', () => {
+    it('dite une fois, poliment, dès que la réponse attend', async () => {
+      await render(reply({ photoCount: 2 }));
+      expect(announce).toHaveBeenCalledWith('Murphy regarde tes photos', { queue: true });
+
+      await screen.rerender(reply({ photoCount: 2 }));
+      await screen.rerender(reply({ photoCount: 2, content: 'Je vois' }));
+
+      expect(announce).toHaveBeenCalledTimes(1);
+    });
+
+    it('pas dite de nouveau quand la ligne revient après un outil', async () => {
+      await render(reply());
+      await screen.rerender(
+        reply({ activity: [{ label: 'cherche « pâtes »', state: 'running' }] }),
+      );
+      announce.mockClear();
+
+      await screen.rerender(reply({ activity: [{ label: 'a cherché « pâtes »', state: 'done' }] }));
+
+      expect(screen.getByText('Murphy regarde ta photo…')).toBeOnTheScreen();
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it('dite de nouveau quand « Réessayer » repart', async () => {
+      await render(reply({ content: 'Je vois', status: 'interrupted' }));
+      expect(announce).not.toHaveBeenCalled();
+
+      await screen.rerender(reply({ content: 'Je vois', status: 'retrying' }));
+
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith('Murphy regarde ta photo', { queue: true });
+    });
+
+    it('pas dite pour une cellule recyclée vers un autre message qui attend', async () => {
+      await render(reply({ messageKey: 'r1', content: 'Fini', status: 'complete' }));
+
+      await screen.rerender(reply({ messageKey: 'r2' }));
+
+      expect(announce).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -9,6 +9,7 @@ import {
   type MemoryOrigin,
   type MessageRole,
   type MessageStatus,
+  type Photo,
   type ReplySource,
   type StreamErrorCode,
 } from '@murphy/shared';
@@ -84,6 +85,11 @@ export interface ChatMessage {
    * reply. Absent when it proposed none.
    */
   actions?: readonly Action[];
+  /**
+   * The photos of a message of the owner, in the order sent, as the server holds them: the grid
+   * of the bubble. Absent for a message without any.
+   */
+  photos?: readonly Photo[];
 }
 
 interface MessagesState {
@@ -352,7 +358,7 @@ function addMemoryEvent(
 }
 
 function fromServer(message: ServerMessage): ChatMessage {
-  return withActions(
+  const item = withActions(
     withMemory(
       withActivity(
         withSources(
@@ -372,6 +378,8 @@ function fromServer(message: ServerMessage): ChatMessage {
     ),
     message.actions ?? [],
   );
+  const photos = message.photos ?? [];
+  return photos.length > 0 ? { ...item, photos } : item;
 }
 
 /** A message sent here whose request failed `offline`: the server may hold it or not. */
@@ -406,6 +414,26 @@ export function retryableReply({
   const last = key === undefined ? undefined : messages[key];
   const failed = last?.status === 'error' || last?.status === 'interrupted';
   return last?.role === 'assistant' && failed ? last.key : null;
+}
+
+/**
+ * How many photos the message of the owner that a reply answers carries: the message just before
+ * it. 0 for a key that is not a reply, or a reply to a message without any.
+ */
+export function photosAnswered(
+  {
+    keys,
+    messages,
+  }: {
+    keys: readonly string[];
+    messages: Readonly<Record<string, ChatMessage>>;
+  },
+  replyKey: string,
+): number {
+  if (messages[replyKey]?.role !== 'assistant') return 0;
+  const index = keys.lastIndexOf(replyKey);
+  const answered = index > 0 ? messages[keys[index - 1] ?? ''] : undefined;
+  return answered?.role === 'user' ? (answered.photos?.length ?? 0) : 0;
 }
 
 /** The answer of a read still current: the messages, or a failure and the conversation read. */
