@@ -1,7 +1,8 @@
-import type { Action } from '@murphy/shared';
+import type { Action, ActionProposal } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { migrationsFolder } from '../../test/helpers.js';
+import { manualTimers } from '../../test/timers.js';
 import { createTestWriteTool, TEST_WRITE_TOOL_NAME } from '../../test/testWriteTool.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
@@ -9,9 +10,11 @@ import {
   ACTION_PROPOSED,
   ACTION_UNAVAILABLE,
   ONE_ACTION_PER_REPLY,
+  PROPOSAL_TIMEOUT_MS,
   ProposalRefusal,
+  ProposalUnavailable,
 } from './proposeAction.js';
-import { toSdkTools, type ToolDefinition } from './registry.js';
+import { toSdkTools, type ToolContext, type ToolDefinition } from './registry.js';
 
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
@@ -46,6 +49,7 @@ describe('a write tool called by the model', () => {
     input: unknown,
     definition: ToolDefinition = createTestWriteTool(),
     emit: (action: Action) => void = (action) => proposed.push(action),
+    context: Partial<ToolContext> = {},
   ): Promise<unknown> {
     const tools = toSdkTools(
       [definition],
@@ -53,6 +57,7 @@ describe('a write tool called by the model', () => {
         db,
         conversationId,
         actions: { messageId, proposed: emit, client: {}, previousTools: [], toolsUsed: () => [] },
+        ...context,
       }),
     );
     const tool = tools[definition.name];
@@ -171,6 +176,127 @@ describe('a write tool called by the model', () => {
     expect(action?.proposal).toEqual({ title: 'Courses', detail: `Tamponnée : ${conversationId}` });
   });
 
+  it('awaits the server arguments when their collection reads a service', async () => {
+    const parameters = z.object({ title: z.string(), body: z.string(), stamp: z.string() });
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      parameters,
+      proposal: (args) => {
+        const { title, stamp } = args as z.output<typeof parameters>;
+        return { title, detail: `Tamponnée : ${stamp}` };
+      },
+      serverArgs: { key: 'stamp', collect: (context) => Promise.resolve(context.conversationId) },
+    };
+    const result = await call({ ...NOTE, stamp: 'du modèle' }, definition);
+
+    expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
+    const [action] = db.actions.byMessage(conversationId).get(messageId) ?? [];
+    expect(action?.args).toEqual({ ...NOTE, stamp: conversationId });
+    expect(action?.proposal).toEqual({ title: 'Courses', detail: `Tamponnée : ${conversationId}` });
+  });
+
+  it('awaits a card that a service builds, and saves the action once it came', async () => {
+    let build: (card: ActionProposal) => void = () => undefined;
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposal: () =>
+        new Promise<ActionProposal>((resolve) => {
+          build = resolve;
+        }),
+    };
+    const calling = call(NOTE, definition);
+    build({ title: 'Note', detail: 'Lue sur le service.' });
+
+    expect(await calling).toEqual({ ok: true, value: ACTION_PROPOSED });
+    const [action] = db.actions.byMessage(conversationId).get(messageId) ?? [];
+    expect(action?.proposal).toEqual({ title: 'Note', detail: 'Lue sur le service.' });
+    expect(proposed).toEqual([action]);
+  });
+
+  it('checks the one-action rule before reading any service', async () => {
+    const collect = vi.fn(() => 'du serveur');
+    const parameters = z.object({ title: z.string(), body: z.string(), stamp: z.string() });
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      parameters,
+      serverArgs: { key: 'stamp', collect },
+    };
+    await call(NOTE, definition);
+    collect.mockClear();
+
+    const second = await call({ ...NOTE, stamp: 'du modèle' }, definition);
+    expect(collect).not.toHaveBeenCalled();
+    expect(refusal((second as { error: unknown }).error)).toEqual({
+      why: ONE_ACTION_PER_REPLY,
+      action: {
+        tool: TEST_WRITE_TOOL_NAME,
+        untrustedTitle: 'Note : Courses',
+        state: 'pending',
+        outcome: 'Still waiting for the owner: nothing is done.',
+      },
+    });
+    expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
+    expect(proposed).toHaveLength(1);
+  });
+
+  it('proposes nothing when the service the card reads is unavailable, and tells the model why', async () => {
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposal: () => {
+        throw new ProposalUnavailable(
+          'Not proposed: the calendar service cannot be reached. Nothing was done.',
+          "Le service n'est pas joignable. Réessaie dans un instant.",
+        );
+      },
+    };
+    const result = await call(NOTE, definition);
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'Not proposed: the calendar service cannot be reached. Nothing was done.',
+    });
+    expect(db.actions.byMessage(conversationId).size).toBe(0);
+    expect(proposed).toEqual([]);
+  });
+
+  it('proposes nothing either when the awaited card is refused', async () => {
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposal: () =>
+        Promise.reject(new ProposalRefusal('Not proposed: tell the owner.', 'Refusé.')),
+    };
+    expect(await call(NOTE, definition)).toEqual({
+      ok: false,
+      error: 'Not proposed: tell the owner.',
+    });
+    expect(db.actions.byMessage(conversationId).size).toBe(0);
+    expect(proposed).toEqual([]);
+  });
+
+  it('proposes nothing once the deadline of a proposal passed, without the tool ending', async () => {
+    const timers = manualTimers();
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposal: () => new Promise<ActionProposal>(() => undefined),
+    };
+    const calling = call(NOTE, definition, undefined, { timers });
+    // The call of the model starts the deadline only once it reached the proposal.
+    await vi.waitFor(() => {
+      expect(timers.pending()).toBe(1);
+    });
+    timers.advance(PROPOSAL_TIMEOUT_MS);
+
+    expect(await calling).toEqual({
+      ok: false,
+      error:
+        'Not proposed: the service it reads did not answer in time. Nothing was done, nothing ' +
+        'was proposed. Tell the owner, and propose it again later.',
+    });
+    expect(db.actions.byMessage(conversationId).size).toBe(0);
+    expect(proposed).toEqual([]);
+    expect(timers.pending()).toBe(0);
+  });
+
   it('proposes nothing, and tells the model why, when the card refuses the arguments', async () => {
     const definition: ToolDefinition = {
       ...createTestWriteTool(),
@@ -185,6 +311,38 @@ describe('a write tool called by the model', () => {
     expect(db.actions.byMessage(conversationId).size).toBe(0);
     expect(proposed).toEqual([]);
   });
+
+  it('adds the note the tool built for the model, its keys marked as information', async () => {
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposedNote: () => ({ untrustedOverlap: 'Dentiste 14 h – 15 h' }),
+    };
+    const result = await call(NOTE, definition);
+
+    expect(result).toEqual({
+      ok: true,
+      value: `${ACTION_PROPOSED} ${JSON.stringify({ untrustedOverlap: 'Dentiste 14 h – 15 h' })}`,
+    });
+  });
+
+  it.each([
+    ['a note that is no object', 'Chevauche : dentiste.'],
+    ['a note whose key says nothing of its source', { overlap: 'Dentiste.' }],
+    ['a note that is a list', ['Dentiste.']],
+  ] as const)(
+    'fails on %s: whatever it cites, the model must know where it comes from',
+    async (_name, note) => {
+      const definition: ToolDefinition = {
+        ...createTestWriteTool(),
+        proposedNote: () => note,
+      };
+      expect(await call(NOTE, definition)).toEqual({
+        ok: false,
+        error: 'Tool failed',
+        outage: true,
+      });
+    },
+  );
 
   it('proposes nothing once the reply is gone', async () => {
     db.conversations.remove(conversationId);

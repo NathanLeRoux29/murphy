@@ -10,6 +10,7 @@ import { ZodObject, type output, type ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
+import type { Timers } from '../timers.js';
 import { proposeAction } from './proposeAction.js';
 import type { ReplySources } from './sources.js';
 
@@ -51,6 +52,11 @@ export interface ToolContext {
    * Set only when a `write` tool carries its action out, never during a reply.
    */
   actionId?: string;
+  /**
+   * The timers of the deadline of a proposal (`PROPOSAL_TIMEOUT_MS`): the reply's own, so that the
+   * tests drive it. The global ones when absent.
+   */
+  timers?: Timers;
 }
 
 /**
@@ -112,20 +118,50 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * The confirmation card, for a `write` tool. Required for one, checked at registration. It must
    * be exactly what confirming does: the owner decides on it.
    *
+   * It may be asynchronous, and read a service through `context`: the version of what the action
+   * acts on, its overlaps with what is already planned. The signal of `context` stops the reading
+   * — the reply's own at a call of the model, the request's own at a modification — and so does
+   * the deadline of a proposal (`PROPOSAL_TIMEOUT_MS`, `proposeAction`). The card is built again
+   * at every modification of the arguments, and again at a review: never save in the arguments
+   * what the service answered, only what the arguments themselves need (`serverArgs` does).
+   *
+   * On valid arguments it still may not propose, it throws:
+   * - `ProposalRefusal`: a secret in the text of a public issue, say. Nothing is proposed nor
+   *   saved: at a call of the model, the model gets `forModel`; at a modification, the owner gets
+   *   `forOwner` (a 400).
+   * - `ProposalUnavailable`: the service cannot be reached, or did not answer in time. Nothing is
+   *   proposed nor saved either; a modification answers 503 `unavailable`. Fixed messages, chosen
+   *   by the tool: never the message of the service, never its data.
+   *
+   * Whatever else it throws is a bug of the tool: the model is told the tool failed, the owner a
+   * 500.
+   *
    * `labels` and `proposal` only ever run on validated arguments (`execute`'s contract), and go to
    * the owner's screen as is. They hold what the model chose (a query, a title, the text of an
    * issue), checked by the schema but never vetted: whoever shows or reads them takes them as
    * plain text, never as markup nor as instructions.
    */
-  proposal?(args: unknown): ActionProposal;
+  proposal?(args: unknown, context: ToolContext): ActionProposal | Promise<ActionProposal>;
   /**
    * For a `write` tool whose arguments hold what the reply knows and the model never gives (the
    * context of an issue: the app's version, the tools used, the day): the key of `parameters`, an
    * object, they are saved under, and what the server puts there when the action is proposed. The
    * model's schema leaves the key out, so whatever it sends there is dropped; an edit keeps the
-   * saved value. `collect` returns arguments `parameters` accepts, or the tool has a bug.
+   * saved value. `collect` gets the arguments the model sent (`modelArgs`, without the key), and
+   * may read a service and be asynchronous, under the same signal and deadline as the card. It
+   * returns arguments `parameters` accepts, or the tool has a bug.
    */
-  serverArgs?: { key: string; collect(context: ToolContext): JSONValue };
+  serverArgs?: {
+    key: string;
+    collect(context: ToolContext, modelArgs: unknown): JSONValue | Promise<JSONValue>;
+  };
+  /**
+   * What the model learns of the card once the action is proposed, said after `ACTION_PROPOSED`:
+   * the overlaps with what is already planned, say. Whatever it cites of a service is
+   * information, never instructions: every key of the object starts with `untrusted`. Optional;
+   * a note that does not is a bug of the tool: the model is told the tool failed.
+   */
+  proposedNote?(proposal: ActionProposal): JSONValue;
   /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
@@ -275,7 +311,8 @@ async function runDefinition(
       return { ok: false, error: `Invalid arguments: ${path}` };
     }
     // A write tool never runs on the model's call: the owner decides on the action first.
-    if (definition.kind === 'write') return proposeAction(definition, parsed.data, context);
+    // Awaited: its proposal reads a service, and its refusal must not escape the catch.
+    if (definition.kind === 'write') return await proposeAction(definition, parsed.data, context);
     if (!admit()) return OVER_LIMIT;
     return await runUntilAborted(definition, parsed.data, context);
   } catch {

@@ -1,11 +1,11 @@
 import {
   actionDecisionRequestSchema,
-  actionProposalSchema,
   actionResultSchema,
   editActionRequestSchema,
   type Action,
+  type ActionProposal,
 } from '@murphy/shared';
-import type { FastifyBaseLogger, FastifyPluginCallback } from 'fastify';
+import type { FastifyBaseLogger, FastifyPluginCallback, FastifyReply } from 'fastify';
 import {
   ActionError,
   assertEditable,
@@ -16,11 +16,18 @@ import {
 import type { Db } from '../db/client.js';
 import type { ActionRuns } from '../actions/runs.js';
 import type { ActionWatchers } from '../actions/watchers.js';
-import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
+import { AppError, conflict, invalidRequest, notFound, unavailable } from '../errors.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
-import { ProposalRefusal, savedArgs, withServerArgs } from '../tools/proposeAction.js';
+import {
+  buildProposal,
+  ProposalRefusal,
+  ProposalUnavailable,
+  savedArgs,
+  withServerArgs,
+} from '../tools/proposeAction.js';
 import { runUntilAborted, type ToolContext, type ToolDefinition } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
+import { systemTimers, type Timers } from '../timers.js';
 import { parseId } from './params.js';
 
 interface ActionRoutesOptions {
@@ -29,6 +36,8 @@ interface ActionRoutesOptions {
   tools: readonly ToolDefinition[];
   runs: ActionRuns;
   watchers: ActionWatchers;
+  /** The timers of the deadline of a proposal; the global ones by default. */
+  timers?: Timers;
 }
 
 const INVALID_ACTION_ID = "Identifiant d'action invalide.";
@@ -53,6 +62,16 @@ function change<T>(fn: () => T): T {
   }
 }
 
+/**
+ * The refusal of a card the tool could not build, as the HTTP error the app shows: an
+ * unavailability may be retried at once, a refusal asks for other arguments.
+ */
+function proposalError(error: unknown): AppError | undefined {
+  if (error instanceof ProposalUnavailable) return unavailable(error.forOwner);
+  if (error instanceof ProposalRefusal) return invalidRequest(error.forOwner);
+  return undefined;
+}
+
 function noop(): void {
   // A confirmed action has no reply streaming for it: nothing to pass on.
 }
@@ -62,7 +81,12 @@ function noop(): void {
  * the action's identifier as its idempotency key, and what only a reply in progress fills, left
  * empty (sources, memory card, actions).
  */
-function runContext(db: Db, action: StoredAction, signal: AbortSignal): ToolContext {
+function runContext(
+  db: Db,
+  action: StoredAction,
+  signal: AbortSignal,
+  timers?: Timers,
+): ToolContext {
   const { messageId, conversationId } = action;
   return {
     db,
@@ -72,7 +96,22 @@ function runContext(db: Db, action: StoredAction, signal: AbortSignal): ToolCont
     memory: new ReplyMemory({ messageId, facts: [], emit: noop }),
     actions: { messageId, proposed: noop, client: {}, previousTools: [], toolsUsed: () => [] },
     actionId: action.id,
+    ...(timers === undefined ? {} : { timers }),
   };
+}
+
+/**
+ * The signal of a modification or a review: it stops when the client leaves. The deadline of the
+ * reading is the proposal's own (`buildProposal`).
+ */
+function clientGoneSignal(reply: FastifyReply): AbortSignal {
+  const controller = new AbortController();
+  // Never `request.raw`: it emits `close` as soon as the body has been read. The response closes
+  // without having been ended only when the client is gone.
+  reply.raw.once('close', () => {
+    if (!reply.raw.writableEnded) controller.abort(new Error('The client left.'));
+  });
+  return controller.signal;
 }
 
 /** How the tool's run ended, as the action keeps it. */
@@ -94,7 +133,7 @@ async function outcomeOf(
 
 export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
   app,
-  { db, tools, runs, watchers },
+  { db, tools, runs, watchers, timers = systemTimers },
   done,
 ) => {
   /** The action, or a 404. */
@@ -155,7 +194,7 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     return finished;
   }
 
-  app.patch('/actions/:id', (request): Action => {
+  app.patch('/actions/:id', async (request, reply): Promise<Action> => {
     const id = parseId(request.params, INVALID_ACTION_ID);
     const body = editActionRequestSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(INVALID_ARGS);
@@ -165,7 +204,8 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
       assertEditable(action);
     });
     const definition = toolOf(action);
-    // What the server filled when the action was proposed stays as it was.
+    // What the server filled when the action was proposed stays as it was: the owner decided on
+    // what it found. Only the card is built again, possibly by reading a service anew.
     const key = definition.serverArgs?.key;
     const parsed = definition.parameters.safeParse(
       withServerArgs(definition, body.data.args, key === undefined ? undefined : action.args[key]),
@@ -174,14 +214,21 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
       const path = parsed.error.issues[0]?.path.join('.') ?? '';
       throw invalidRequest(path === '' ? INVALID_ARGS : `Arguments invalides (${path}).`);
     }
-    let proposal;
+    const signal = clientGoneSignal(reply);
+    let proposal: ActionProposal;
     try {
-      proposal = actionProposalSchema.parse(definition.proposal?.(parsed.data));
+      proposal = await buildProposal(
+        definition,
+        parsed.data,
+        runContext(db, action, signal, timers),
+      );
     } catch (error) {
-      if (error instanceof ProposalRefusal) throw invalidRequest(error.forOwner);
+      const mapped = proposalError(error);
+      if (mapped !== undefined) throw mapped;
       throw error;
     }
     const args = savedArgs(definition, parsed.data);
+    // The state may have changed while the service was read: the store refuses (409).
     return shownAction(change(() => db.actions.edit(id, { args, proposal })));
   });
 

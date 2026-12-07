@@ -3,6 +3,7 @@ import {
   apiErrorSchema,
   messageListResponseSchema,
   type Action,
+  type ActionProposal,
   type StreamEvent,
 } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,7 +25,12 @@ import {
 } from '../../test/testWriteTool.js';
 import { shownAction } from '../db/actions.js';
 import type { Db } from '../db/client.js';
-import { ProposalRefusal } from '../tools/proposeAction.js';
+import {
+  PROPOSAL_TIMEOUT_MS,
+  ProposalRefusal,
+  ProposalUnavailable,
+} from '../tools/proposeAction.js';
+import type { Timers } from '../timers.js';
 import type { ToolContext, ToolDefinition, ToolResult } from '../tools/registry.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
@@ -288,6 +294,157 @@ describe('action routes', () => {
         'conflict',
         "Cette action n'est plus disponible.",
       );
+    });
+
+    /**
+     * The test write tool, its card and its server arguments read from a service, awaited. The
+     * action is seeded with the server arguments the tool filled at its proposal.
+     */
+    async function slowSetup({
+      proposal,
+      collect = () => Promise.resolve('du serveur'),
+      timers,
+    }: {
+      proposal?: ToolDefinition['proposal'];
+      collect?: NonNullable<ToolDefinition['serverArgs']>['collect'];
+      timers?: Timers;
+    } = {}) {
+      const parameters = z.object({
+        title: z.string().min(1),
+        body: z.string(),
+        stamp: z.string().optional(),
+      });
+      const definition: ToolDefinition = {
+        ...createTestWriteTool(),
+        parameters,
+        proposal:
+          proposal ??
+          ((args) => {
+            const { title, body, stamp } = args as z.output<typeof parameters>;
+            return { title, detail: `${body} (${stamp ?? 'rien'})` };
+          }),
+        serverArgs: { key: 'stamp', collect },
+      };
+      const test = await startTestServer({
+        extraTools: [definition],
+        ...(timers === undefined ? {} : { timers }),
+      });
+      const { action } = seedAction(test.db, { ...NOTE, stamp: 'du serveur' } as TestNote);
+      test.db.actions.edit(action.id, {
+        args: { ...NOTE, stamp: 'du serveur' },
+        proposal: { title: NOTE.title, detail: `${NOTE.body} (du serveur)` },
+      });
+      const edit = (args: object) =>
+        test.app.inject({
+          method: 'PATCH',
+          url: `/actions/${action.id}`,
+          headers: test.authHeaders,
+          payload: { args },
+        });
+      return { ...test, action, edit };
+    }
+
+    it('rebuilds the card from a service the tool read again, awaited', async () => {
+      const t = await slowSetup({
+        proposal: async (args) => {
+          const { title, body, stamp } = args as { title: string; body: string; stamp?: string };
+          // Awaited: the route must hold the card for a service that answers late.
+          await Promise.resolve();
+          return { title, detail: `${body} (reçu : ${stamp ?? 'rien'})` };
+        },
+      });
+      const response = await t.edit({ title: 'Marché', body: 'Pommes.' });
+
+      expect(response.statusCode).toBe(200);
+      expect(actionSchema.parse(response.json())).toMatchObject({
+        args: { title: 'Marché', body: 'Pommes.', stamp: 'du serveur' },
+        proposal: { title: 'Marché', detail: 'Pommes. (reçu : du serveur)' },
+      });
+    });
+
+    it('answers 503 unavailable, with the message of the tool, when the service the card reads is down', async () => {
+      const t = await slowSetup({
+        proposal: () => {
+          throw new ProposalUnavailable(
+            'Not proposed: the service is down. Nothing was done.',
+            'Le service est en panne. Réessaie dans un instant.',
+          );
+        },
+      });
+      expectError(
+        await t.edit({ title: 'Marché', body: 'Pommes.' }),
+        503,
+        'unavailable',
+        'Le service est en panne. Réessaie dans un instant.',
+      );
+      expect(t.db.actions.get(t.action.id)?.state).toBe('pending');
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...NOTE, stamp: 'du serveur' });
+    });
+
+    it('answers 503 unavailable once the deadline of the reading passed, without the tool ending', async () => {
+      const fakeTimers = manualTimers();
+      const t = await slowSetup({
+        proposal: () => new Promise(() => undefined),
+        timers: fakeTimers,
+      });
+      const editing = t.edit({ title: 'Marché', body: 'Pommes.' });
+      // The route starts the deadline only once it reached the proposal.
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(PROPOSAL_TIMEOUT_MS);
+
+      expectError(
+        await editing,
+        503,
+        'unavailable',
+        "Le service n'a pas répondu à temps. Réessaie dans un instant.",
+      );
+      expect(t.db.actions.get(t.action.id)?.state).toBe('pending');
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...NOTE, stamp: 'du serveur' });
+    });
+
+    it('keeps no deadline timer once the card is rebuilt', async () => {
+      const fakeTimers = manualTimers();
+      const t = await slowSetup({ timers: fakeTimers });
+      await t.edit({ title: 'Marché', body: 'Pommes.' });
+
+      expect(fakeTimers.pending()).toBe(0);
+    });
+
+    it('stops reading the service when the client leaves, and keeps the action pending', async () => {
+      const seen: AbortSignal[] = [];
+      const t = await slowSetup({
+        proposal: (_args, context) =>
+          new Promise<ActionProposal>((_resolve, reject) => {
+            seen.push(context.signal);
+            context.signal.addEventListener(
+              'abort',
+              () => {
+                reject(new Error('left'));
+              },
+              { once: true },
+            );
+          }),
+      });
+      const client = new AbortController();
+      const response = fetch(`${t.url}/actions/${t.action.id}`, {
+        method: 'PATCH',
+        headers: { ...t.authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ args: { title: 'Marché', body: 'Pommes.' } }),
+        signal: client.signal,
+      }).catch(() => undefined);
+      await vi.waitFor(() => {
+        expect(seen).toHaveLength(1);
+      });
+      client.abort();
+      await vi.waitFor(() => {
+        expect(seen[0]?.aborted).toBe(true);
+      });
+      await response;
+
+      expect(t.db.actions.get(t.action.id)?.state).toBe('pending');
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...NOTE, stamp: 'du serveur' });
     });
   });
 
