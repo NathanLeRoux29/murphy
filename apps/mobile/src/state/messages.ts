@@ -1199,6 +1199,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       } else if (item !== undefined) {
         const unsent: ChatMessage = { ...item, status: 'unsent', localPhotos: left };
         if (left.length === 0) delete unsent.localPhotos;
+        // The server's copies of an earlier upload (a photo it lost since) are not what is left:
+        // the bubble shows the photos left, which « Réessayer » sends again.
+        delete unsent.photos;
         set({ messages: { ...get().messages, [userKey]: unsent } });
       }
       replyOver();

@@ -255,6 +255,29 @@ describe('envoi d’un message avec des photos', () => {
     expect(messagePosts(harness)[0]?.body).toEqual({ content: 'Regarde', photos: [photoId(1)] });
   });
 
+  it('photo disparue avant le renvoi d’une photo expirée : la bulle ne garde pas les copies du serveur', async () => {
+    const disk: { files?: Map<string, Uint8Array<ArrayBuffer>> } = {};
+    const harness = setup((request) => {
+      if (request.path !== MESSAGES_PATH || request.method !== 'POST') return undefined;
+      // Le serveur a perdu la photo, et le système a vidé le cache du téléphone entre-temps.
+      disk.files?.delete(PHOTO_A.uri);
+      return envelope(400, 'invalid_request', PHOTO_EXPIRED_MESSAGE);
+    });
+    disk.files = harness.files;
+    await openConversation(harness);
+
+    harness.store.getState().send('Et ça ?', [PHOTO_A]);
+
+    await waitFor(() => {
+      expect(lastUser(harness.store)?.status).toBe('unsent');
+    });
+    expect(lastUser(harness.store)).not.toHaveProperty('localPhotos');
+    expect(lastUser(harness.store)).not.toHaveProperty('photos');
+    expect(harness.store.getState().error).toBe(
+      'Une photo n’est plus sur le téléphone : elle a été retirée du message.',
+    );
+  });
+
   it('plusieurs photos disparues : le message le dit au pluriel', async () => {
     const harness = setup();
     await openConversation(harness);
