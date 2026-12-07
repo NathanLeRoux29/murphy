@@ -81,7 +81,7 @@ function memoryFingerprint(store: Db): string {
 }
 
 /** The prompt of one generation: the day, the season and the facts, in French. */
-export function greetingPrompt(date: string, facts: readonly string[]): string {
+function greetingPrompt(date: string, facts: readonly string[]): string {
   return [
     `Date : ${formatFrenchDate(date)}`,
     `Saison : ${seasonOf(date)}`,

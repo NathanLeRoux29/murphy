@@ -13,7 +13,7 @@ export function previousDay(date: string): string {
 }
 
 /** A `AAAA-MM-JJ` date that exists: February keeps its 29th only in leap years. */
-export function isCalendarDate(value: string): boolean {
+function isCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = Date.parse(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed) && utcDate(parsed) === value;
