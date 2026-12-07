@@ -4,12 +4,14 @@ import { registerCore } from './core.js';
 import type { Db } from './db/client.js';
 import { acceptEmptyJsonBody } from './jsonBody.js';
 import { clientErrorHandler, frameworkErrorHandler } from './errors.js';
+import { createGreetings } from './greetings/service.js';
 import { buildLoggerOptions } from './logger.js';
 import type { CalendarClient } from './google/calendar.js';
 import type { LlmClient } from './llm/client.js';
 import { actionRoutes } from './routes/actions.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { conversationRoutes } from './routes/conversations.js';
+import { greetingRoutes } from './routes/greetings.js';
 import { healthRoutes } from './routes/health.js';
 import { memoryRoutes } from './routes/memory.js';
 import { messageRoutes } from './routes/messages.js';
@@ -144,9 +146,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const actionWatchers = new ActionWatchers();
   // The actions being carried out: a shutdown lets them end, then aborts the others and waits.
   const actionRuns = new ActionRuns();
+  // The greetings of the day, prepared in the background when a date asks for them.
+  const greetings = createGreetings({ db: deps.db, llm: deps.llm, timers, log: app.log });
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
+    // The greetings' generation in flight is aborted at once; waited for below, like the replies.
+    const greetingsClosed = greetings.close();
     photos.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
@@ -158,6 +164,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       app.log.warn({ pending }, 'shutdown deadline reached');
       deps.onShutdownDeadline?.();
     }
+    await settlesWithin(greetingsClosed, options.shutdownTimeoutMs, timers);
   });
   await app.register(conversationRoutes, { db: deps.db, activeReplies, titles, photos });
   await app.register(photoRoutes, { photos });
@@ -178,6 +185,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
   await app.register(personalityRoutes, { db: deps.db });
   await app.register(memoryRoutes, { db: deps.db });
+  await app.register(greetingRoutes, { greetings });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
   await app.register(actionRoutes, {
     db: deps.db,

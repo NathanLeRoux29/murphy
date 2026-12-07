@@ -168,8 +168,10 @@ const factColumns = {
 };
 
 /**
- * `afterErase` runs once a fact's text is erased (a fact removed, the card cleared), outside any
- * transaction: it takes the text out of the write-ahead log too.
+ * `afterErase` runs once a fact's text has left the card or has been rewritten (a fact removed or
+ * corrected, the card cleared, a fact rewritten, forgotten, replaced or taken back by an undo),
+ * outside any transaction: it takes the text out of the write-ahead log too, and tells what kept
+ * copies of the card (the greeting batches) to let them go.
  */
 export function createMemoryStore(
   db: DrizzleDb,
@@ -411,10 +413,13 @@ export function createMemoryStore(
     },
     correct(id, text) {
       const checked = checkedText(text);
-      return db.transaction(() => {
+      const fact = db.transaction(() => {
         const row = requireRow(id);
         return toFact(rewriteFact(row, checked, row.origin === 'manual' ? 'manual' : 'said'));
       });
+      // The old text left the card.
+      afterErase();
+      return fact;
     },
     remove(id) {
       const removed = db.transaction(() => {
@@ -449,7 +454,7 @@ export function createMemoryStore(
     },
     update({ messageId, factId, text, origin }) {
       const checked = checkedText(text);
-      return db.transaction(() => {
+      const written = db.transaction(() => {
         conversationOf(messageId);
         const before = requireRow(factId);
         const row = rewriteFact(before, checked, origin);
@@ -465,34 +470,48 @@ export function createMemoryStore(
         });
         return { fact: toFact(row), event };
       });
+      // The old text left the card.
+      afterErase();
+      return written;
     },
     forget({ messageId, factId }) {
-      return db.transaction(() => {
+      const forgotten = db.transaction(() => {
         conversationOf(messageId);
         const row = requireRow(factId);
         deleteFact(row.id);
         return { event: forgottenEvent(messageId, row) };
       });
+      // The fact's text left the card.
+      afterErase();
+      return forgotten;
     },
     replace({ messageId, factId, text, origin }) {
       const checked = checkedText(text);
-      return db.transaction(() => {
-        const conversationId = conversationOf(messageId);
-        const old = requireRow(factId);
-        deleteFact(old.id);
-        const row = insertFact({ text: checked, origin, conversationId });
-        const forgotten = forgottenEvent(messageId, old, row.id);
-        return { fact: toFact(row), events: [forgotten, savedEvent(messageId, row)] };
-      });
+      const replaced = db.transaction<{ fact: MemoryFact; events: [MemoryEvent, MemoryEvent] }>(
+        () => {
+          const conversationId = conversationOf(messageId);
+          const old = requireRow(factId);
+          deleteFact(old.id);
+          const row = insertFact({ text: checked, origin, conversationId });
+          const forgotten = forgottenEvent(messageId, old, row.id);
+          return { fact: toFact(row), events: [forgotten, savedEvent(messageId, row)] };
+        },
+      );
+      // The old fact's text left the card.
+      afterErase();
+      return replaced;
     },
     undo(eventId) {
-      return db.transaction(() => {
+      const undone = db.transaction(() => {
         const event = db.select().from(memoryEvents).where(eq(memoryEvents.id, eventId)).get();
         if (event === undefined) {
           throw new MemoryError('event_not_found', MESSAGES.eventNotFound);
         }
         return undoEvent(event);
       });
+      // Whatever the event, its text may have come back or left: the card changed either way.
+      afterErase();
+      return undone;
     },
     eventsByMessage(conversationId) {
       const rows = db

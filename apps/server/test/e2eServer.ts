@@ -2,8 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { GREETING_PERIODS, type GreetingPeriod } from '@murphy/shared';
 import type { LogStream } from '../src/app.js';
 import { createDb } from '../src/db/client.js';
+import { GREETING_MARKER } from '../src/greetings/instructions.js';
 import { MIGRATIONS_FOLDER } from '../src/migrations.js';
 import { startServer, type RunningServer } from '../src/start.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../src/tools/calendarEvents.js';
@@ -508,6 +510,46 @@ export function e2eTitle(body: unknown): string {
   return `Sujet : ${words.join(' ')}`;
 }
 
+/**
+ * The greetings the fake model prepares: three pairs per period, in French, deterministic, so
+ * that the flows can wait for them on screen. Never depends on the prompt.
+ */
+export const E2E_GREETINGS: readonly (readonly [GreetingPeriod, string, string])[] = [
+  ['morning', 'Bonjour !', 'Bien dormi ?'],
+  ['morning', 'Salut, belle journée !', 'On commence par quoi ?'],
+  ['morning', 'Coucou !', 'Café d’abord, ou on attaque direct ?'],
+  ['midday', 'Bon appétit !', 'Une question entre deux bouchées ?'],
+  ['midday', 'Midi !', 'On parle de quoi en mangeant ?'],
+  ['midday', 'Une matinée de faite !', 'Comment ça avance ?'],
+  ['afternoon', 'Bon après-midi !', 'Besoin d’une pause ?'],
+  ['afternoon', 'Salut !', 'On avance sur quelque chose ?'],
+  ['afternoon', 'Un café virtuel ?', 'Dis-moi où tu en es.'],
+  ['evening', 'Bonsoir !', 'Ta journée s’est bien passée ?'],
+  ['evening', 'Soirée tranquille ?', 'Un film ou une discussion ?'],
+  ['evening', 'Me voilà !', 'On raconte la journée ?'],
+  ['night', 'Encore debout ?', 'Je suis là, dis-moi tout.'],
+  ['night', 'Bonne nuit quand tu veux.', 'Je veille.'],
+  ['night', 'Pas dormi ?', 'On parle un peu, si tu veux.'],
+];
+
+/** Whether the request asks for a batch of greetings: only their instructions hold the marker. */
+function isGreetingRequest(body: unknown): boolean {
+  return JSON.stringify(body).includes(GREETING_MARKER);
+}
+
+/** The batch of greetings as the fake model answers it, always the same. */
+export function e2eGreetingsBatch(): string {
+  const byPeriod = new Map(GREETING_PERIODS.map((period) => [period, [] as string[][]]));
+  for (const [period, title, subtitle] of E2E_GREETINGS) {
+    byPeriod.get(period)?.push([title, subtitle]);
+  }
+  return JSON.stringify({
+    greetings: GREETING_PERIODS.flatMap((period) =>
+      (byPeriod.get(period) ?? []).map(([title, subtitle]) => ({ period, title, subtitle })),
+    ),
+  });
+}
+
 export interface E2eServerOptions {
   port?: number;
   /** `127.0.0.1` by default: the emulator reaches the host loopback at 10.0.2.2. */
@@ -565,7 +607,10 @@ export async function startE2eServer({
   const fake = await startFake({
     whenEmpty: {
       stream: e2eReply,
-      json: (body) => ({ kind: 'json', content: e2eTitle(body) }),
+      json: (body) =>
+        isGreetingRequest(body)
+          ? { kind: 'json', content: e2eGreetingsBatch() }
+          : { kind: 'json', content: e2eTitle(body) },
     },
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));

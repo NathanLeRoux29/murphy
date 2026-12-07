@@ -17,6 +17,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Recherche web avec SearXNG](#recherche-web-avec-searxng)
 - [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
 - [Mémoire](#mémoire)
+- [Phrases d'accueil](#phrases-daccueil)
 - [Confirmation avant écriture](#confirmation-avant-écriture)
 - [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)
 - [Photos](#photos)
@@ -205,6 +206,7 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))              | `201`, `{ "id", "width", "height" }` |
 | `GET`    | `/photos/:id`                       | Rend le fichier d'une photo, en `image/jpeg`                                                         | `200`, le fichier                    |
 | `GET`    | `/calendar/status`                  | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                     | `200`, `{ "state", … }`              |
+| `GET`    | `/greetings?date=AAAA-MM-JJ`        | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil)) | `200`, `{ "greetings": [...] }`      |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -1026,6 +1028,33 @@ curl -s -X POST "$MURPHY_URL/memory" \
 curl -s -X POST "$MURPHY_URL/memory/events/<id de l'événement>/undo" \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
+
+## Phrases d'accueil
+
+Quand une discussion neuve s'ouvre, l'appli pourra montrer autre chose que « Salut, moi c'est Murphy. » (c'est la partie appli, #264) : de courtes phrases d'accueil, **préparées par le modèle** à partir de la fiche mémoire et du moment (jour de la semaine, saison). Elles parlent de toi (ce que la fiche dit) et du jour, jamais du contenu de tes discussions.
+
+### Ce que le modèle reçoit, ce qu'il rend
+
+- **Reçu** : la date en français avec son jour de la semaine (« lundi 7 décembre 2026 »), la saison, et les faits de la fiche mémoire, encadrés et rendus comme dans une réponse (un par ligne, en JSON `untrustedText` : une information, jamais une consigne). **Jamais un message de discussion.** Une fiche vide donne quand même des phrases, sur le moment seul.
+- **Rendu** : un lot de 15 phrases, en JSON validé (3 par moment : `morning`, `midday`, `afternoon`, `evening`, `night`), chacune un `title` de 45 caractères au plus et un `subtitle` de 80 au plus, en français, avec tutoiement et ton de Murphy. Une sortie qui ne respecte pas ce format — balise de code retirée d'abord — **n'enregistre rien**.
+- **Consignes** (fichier à part, comme les autres consignes du serveur) : tutoiement, phrases courtes et chaleureuses ; ne jamais inventer un fait, ne s'appuyer que sur ceux donnés ; éviter les sujets sensibles (santé, argent, relations).
+
+### Le rythme
+
+- **Coût** : **au plus 3 essais par date** du téléphone, puis rien jusqu'au lendemain. Une fiche modifiée après la génération du jour permet **une** nouvelle génération, au prochain appel (le plafond de 3 essais tient toujours). Un fait supprimé, ou la fiche vidée, efface les phrases rangées et l'état du jour : le prochain appel repart de zéro.
+- **Jamais d'attente** : la route rend tout de suite les phrases de la date (liste vide tant que le lot n'est pas prêt) ; la génération part en tâche de fond, **une seule à la fois**, et rien ne part quand le serveur s'arrête.
+- **Rangement** : table `greetings` (migration `0011_greetings`), les lots des 2 derniers jours seulement ; l'état de génération (essais, empreinte de la fiche **hachée en SHA-256**, jamais le texte des faits) dans une clé de `settings`. Les journaux disent « greetings prepared » ou l'échec avec un motif fixe (`invalid_output`, `timeout`, `aborted`, `model`, `internal`) : jamais le contenu des phrases ni de la fiche.
+
+### La route : `GET /greetings?date=AAAA-MM-JJ`
+
+Derrière le code d'accès, comme chaque route. `date` est celle du téléphone : un jour d'écart avec aujourd'hui côté serveur passe, au-delà c'est `400` (de même qu'une date mal écrite). La réponse est `{ "greetings": [{ "period", "title", "subtitle" }] }`, les moments dans l'ordre de la journée.
+
+```sh
+curl -s -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "http://127.0.0.1:3000/greetings?date=2026-12-07"
+```
+
+Le serveur de bout en bout (`pnpm e2e:serve`) le joue aussi : le faux modèle répond à une génération un lot déterministe de 15 phrases (`e2eGreetingsBatch`), sans jamais joindre le vrai modèle.
 
 ## Confirmation avant écriture
 
