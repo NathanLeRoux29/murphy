@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakePageReader } from '../../test/fakePageReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
-import type { CalendarClient } from '../google/calendar.js';
+import type { WritableCalendarClient } from '../google/calendar.js';
 import { createProductionTools } from './production.js';
 
 const fetchStub = vi.fn();
@@ -27,15 +27,29 @@ describe('createProductionTools', () => {
     expect(names).toEqual(['datetime', 'search_conversations', 'memory']);
   });
 
-  it('adds the reading tool of the agenda when it is given the calendar', () => {
-    const calendar: CalendarClient = {
+  it('adds the reading tool of the agenda and the three writes when it is given the calendar', () => {
+    const calendar: WritableCalendarClient = {
       listCalendars: () => Promise.resolve([]),
       listEvents: () => Promise.resolve({ events: [], more: false }),
+      getEvent: () => Promise.resolve(undefined),
+      insertEvent: () => Promise.reject(new Error('unused')),
+      patchEvent: () => Promise.reject(new Error('unused')),
+      deleteEvent: () => Promise.resolve(),
+      moveEvent: () => Promise.reject(new Error('unused')),
+      instances: () => Promise.resolve([]),
     };
     const names = createProductionTools({ calendar })
       .all()
       .map((tool) => tool.name);
-    expect(names).toEqual(['datetime', 'search_conversations', 'memory', 'calendar_events']);
+    expect(names).toEqual([
+      'datetime',
+      'search_conversations',
+      'memory',
+      'calendar_events',
+      'calendar_create_event',
+      'calendar_update_event',
+      'calendar_delete_event',
+    ]);
   });
 
   it('adds report_issue, last, when it is given the issues of the repository', () => {

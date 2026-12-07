@@ -4,6 +4,11 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
 import { MAX_MEMORY_FACTS, type Action, type MemoryFact, type StreamEvent } from '@murphy/shared';
+import {
+  CALENDAR_CREATE_TOOL_NAME,
+  CALENDAR_DELETE_TOOL_NAME,
+  CALENDAR_UPDATE_TOOL_NAME,
+} from '../src/tools/calendarWrite.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import {
@@ -47,6 +52,14 @@ import {
   E2E_SEARCH_TRIGGER,
   E2E_SECRET_TRIGGER,
   E2E_STEPS_TRIGGER,
+  E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
+  E2E_CALENDAR_CREATE_OVERLAP_TRIGGER,
+  E2E_CALENDAR_CREATE_TRIGGER,
+  E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER,
+  E2E_CALENDAR_DELETE_TRIGGER,
+  E2E_CALENDAR_UPDATE_TRIGGER,
+  E2E_CALENDAR_WRITE_REPLY,
+  E2E_CALENDAR_CHANGED_WORD,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
   e2eGreetingsBatch,
@@ -341,6 +354,9 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'search_conversations',
       'memory',
       'calendar_events',
+      CALENDAR_CREATE_TOOL_NAME,
+      CALENDAR_UPDATE_TOOL_NAME,
+      CALENDAR_DELETE_TOOL_NAME,
       'web_search',
       'read_page',
       REPORT_ISSUE_TOOL_NAME,
@@ -657,6 +673,182 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(memoryEvents(events)).toEqual([]);
     expect(await memoryCard(url)).toEqual([]);
     expect(await lastMessage(url, id)).not.toHaveProperty('memory');
+  });
+
+  it('a message asking to add an event: the fake model reads the day, proposes the creation, and the owner creates it', async () => {
+    const { url } = await startWithFake();
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_CREATE_TRIGGER}`,
+    );
+
+    expect(text).toBe(E2E_CALENDAR_WRITE_REPLY);
+    const action = onlyAction(events);
+    expect(action.tool).toBe(CALENDAR_CREATE_TOOL_NAME);
+    expect(action.state).toBe('pending');
+    // The card is a creation, with the calendar named and its color, and the writable calendars.
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'create',
+      event: {
+        title: 'Garagiste',
+        start: '2026-01-15T10:30',
+        end: '2026-01-15T11:30',
+        allDay: false,
+        calendar: { name: 'Agenda principal', primary: true },
+      },
+      timeZone: 'Europe/Paris',
+    });
+    expect(action.proposal.calendar?.overlaps).toBeUndefined();
+    // No Google id reaches what the model chose, only the references; the server keeps its own
+    // under its key, for the run.
+    expect(JSON.stringify({ ...action.args, google: undefined })).not.toContain('@exemple.test');
+
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Événement créé', url: expect.stringContaining('https://') as unknown },
+    });
+    // The messages of the conversation show it, for an app that reloads.
+    expect(await lastMessage(url, id)).toMatchObject({
+      actions: [{ id: action.id, state: 'done' }],
+    });
+  });
+
+  it('a creation that overlaps: the card says what it would cross, and never blocks it', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_CREATE_OVERLAP_TRIGGER}`,
+    );
+    const action = onlyAction(events);
+    expect(action.proposal.calendar?.overlaps).toMatchObject({
+      count: 1,
+      items: [{ title: 'Musculation', start: '2026-01-15T09:00', end: '2026-01-15T10:00' }],
+    });
+    expect(
+      await (
+        await call(`${url}/actions/${action.id}/decision`, {
+          method: 'POST',
+          body: { decision: 'confirm' },
+        })
+      ).json(),
+    ).toMatchObject({ state: 'done' });
+  });
+
+  it('a creation whose first write breaks down: the retry creates it, once', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_CREATE_OUTAGE_TRIGGER}`,
+    );
+    const action = onlyAction(events);
+    const decide = (decision: string) =>
+      call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'failed',
+      failure: 'outage',
+    });
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Événement créé', url: expect.any(String) as unknown },
+    });
+  });
+
+  it('a message asking to move an event later: the card says what changes, and the owner applies it', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(url, `Stp, ${E2E_CALENDAR_UPDATE_TRIGGER}`);
+    const action = onlyAction(events);
+    expect(action.tool).toBe(CALENDAR_UPDATE_TOOL_NAME);
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'update',
+      event: { title: 'Musculation', start: '2026-01-15T11:00', end: '2026-01-15T12:00' },
+      before: { start: '2026-01-15T09:00', end: '2026-01-15T10:00' },
+    });
+
+    expect(
+      await (
+        await call(`${url}/actions/${action.id}/decision`, {
+          method: 'POST',
+          body: { decision: 'confirm' },
+        })
+      ).json(),
+    ).toMatchObject({
+      state: 'done',
+      result: { label: 'Événement modifié' },
+    });
+  });
+
+  it('a change refused because the event moved elsewhere: « Revoir » reopens it, and the retry applies it', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_UPDATE_TRIGGER} ${E2E_CALENDAR_CHANGED_WORD}`,
+    );
+    const action = onlyAction(events);
+    const decide = (decision: string) =>
+      call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'failed',
+      failure: 'changed',
+    });
+    const reviewed = (await (await decide('review')).json()) as Record<string, unknown>;
+    expect(reviewed).toMatchObject({ state: 'pending' });
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Événement modifié' },
+    });
+  });
+
+  it('a message asking to delete the holidays: the card recalls them in full, and the owner deletes them', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(url, `Stp, ${E2E_CALENDAR_DELETE_TRIGGER}`);
+    const action = onlyAction(events);
+    expect(action.tool).toBe(CALENDAR_DELETE_TOOL_NAME);
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'delete',
+      event: { title: 'Vacances à la mer', start: '2026-01-16', end: '2026-01-17', allDay: true },
+    });
+
+    expect(
+      await (
+        await call(`${url}/actions/${action.id}/decision`, {
+          method: 'POST',
+          body: { decision: 'confirm' },
+        })
+      ).json(),
+    ).toMatchObject({
+      state: 'done',
+      result: { label: 'Événement supprimé' },
+    });
+  });
+
+  it('a message asking to delete one occurrence of the workshop: the card offers the scope', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER}`,
+    );
+    const action = onlyAction(events);
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'delete',
+      event: { title: 'Atelier', start: '2026-01-15T14:00', end: '2026-01-15T15:00' },
+      recurrence: 'Chaque semaine, le jeudi',
+      scope: 'one',
+    });
+
+    expect(
+      await (
+        await call(`${url}/actions/${action.id}/decision`, {
+          method: 'POST',
+          body: { decision: 'confirm' },
+        })
+      ).json(),
+    ).toMatchObject({ state: 'done', result: { label: 'Événement supprimé' } });
   });
 
   it('a message asking for a note: Murphy proposes it on a card, nothing done, then the owner confirms it', async () => {

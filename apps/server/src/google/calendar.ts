@@ -78,7 +78,7 @@ export interface CalendarEvent {
 }
 
 /** An event to create: what the model chose, with the zone of the calendar on its times. */
-export interface NewCalendarEvent {
+interface NewCalendarEvent {
   /** The identifier chosen by the server, for a creation that may be tried again. */
   id?: string;
   summary?: string;
@@ -91,7 +91,7 @@ export interface NewCalendarEvent {
 }
 
 /** The fields an update changes: a field given as `''` is cleared, as Google's patch does. */
-export interface CalendarEventPatch {
+interface CalendarEventPatch {
   summary?: string;
   start?: { date?: string; dateTime?: string; timeZone?: string };
   end?: { date?: string; dateTime?: string; timeZone?: string };
@@ -102,7 +102,7 @@ export interface CalendarEventPatch {
 }
 
 /** The window of a read of the occurrences of a series: instants in RFC 3339, both optional. */
-export interface InstancesWindow {
+interface InstancesWindow {
   timeMin?: string;
   timeMax?: string;
 }

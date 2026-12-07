@@ -1,9 +1,4 @@
-import {
-  CALENDAR_COLOR_PATTERN,
-  calendarCardSchema,
-  type CalendarCard,
-  type CalendarCardEvent,
-} from '@murphy/shared';
+import { CALENDAR_COLOR_PATTERN, type CalendarCard, type CalendarCardEvent } from '@murphy/shared';
 
 import { dayBounds, offsetAt } from './calendarEvents.js';
 import { localDateTime } from './date.js';
@@ -31,10 +26,7 @@ export const MAX_EVENT_DESCRIPTION_LENGTH = 2000;
 export const MAX_EVENT_DAYS = 31;
 
 /** The overlaps the card shows; the count says how many there were in all. */
-export const SHOWN_OVERLAPS = 3;
-
-/** How a proposal answers, when the model called it and the card refused. */
-export class CardRefusal extends Error {}
+const SHOWN_OVERLAPS = 3;
 
 /**
  * One calendar of the snapshot the server took at the proposal: everything the tools need of the
@@ -60,7 +52,7 @@ export interface CalendarSnapshot {
 }
 
 /** The name of a calendar as the owner reads it, an address never in it. */
-export function calendarLabel(name: string, id: string, primary: boolean): string {
+function calendarLabel(name: string, id: string, primary: boolean): string {
   if (name.includes('@') || name === id) return primary ? 'Agenda principal' : 'Agenda partagé';
   return name;
 }
@@ -124,7 +116,7 @@ export function instantOfStamp(stamp: string, zone: string): number | undefined 
 }
 
 /** The instant an event starts or ends at, from the values Google gave; `undefined` without. */
-export function instantOfEvent(given: {
+function instantOfEvent(given: {
   date?: string | undefined;
   dateTime?: string | undefined;
 }): number | undefined {
@@ -168,6 +160,14 @@ export function dayAfter(day: string): string {
     .slice(0, 10);
 }
 
+/** The day before `day`. */
+export function dayBefore(day: string): string {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (date ?? 1) - 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
 /** The times of an instant in `zone`, `2026-12-08T14:30`; `undefined` without an instant. */
 export function stampOf(dateTime: string | undefined, zone: string): string | undefined {
   if (dateTime === undefined) return undefined;
@@ -178,7 +178,7 @@ export function stampOf(dateTime: string | undefined, zone: string): string | un
 }
 
 /** The window of events a read of the calendars covers, as Google asks its bounds. */
-export function overlapWindow(
+function overlapWindow(
   start: string,
   end: string,
   allDay: boolean,
@@ -298,40 +298,6 @@ function isExcluded(
     return true;
   }
   return false;
-}
-
-/** An event of the card, from the values Google holds or the model chose. */
-export function cardEventOf(
-  values: {
-    summary?: string | undefined;
-    start: { date?: string | undefined; dateTime?: string | undefined };
-    end: { date?: string | undefined; dateTime?: string | undefined };
-    location?: string | undefined;
-    description?: string | undefined;
-  },
-  entry: SnapshotEntry,
-  zone: string,
-): CalendarCardEvent {
-  const allDay = values.start.date !== undefined;
-  const start = allDay ? (values.start.date ?? '') : (stampOf(values.start.dateTime, zone) ?? '');
-  let end: string;
-  if (allDay) {
-    // The card ends on the last day, included, as Google's own end is the day after.
-    end = dayAfter(values.end.date ?? '');
-  } else {
-    end = stampOf(values.end.dateTime, zone) ?? '';
-  }
-  return calendarCardSchema.shape.event.parse({
-    ...(values.summary === undefined ? {} : { title: shortened(values.summary, 200) }),
-    start,
-    end,
-    allDay,
-    ...(values.location === undefined ? {} : { location: shortened(values.location, 200) }),
-    ...(values.description === undefined
-      ? {}
-      : { description: shortened(values.description, 2000) }),
-    calendar: cardCalendarOf(entry),
-  });
 }
 
 /** The day as the card and the detail say it: « mardi 8 décembre ». */

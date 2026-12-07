@@ -206,6 +206,14 @@ const defaultEvents = (): FakeEvent[] => [
   },
   {
     calendarId: 'proprietaire@exemple.test',
+    id: 'serie-atelier',
+    summary: 'Atelier',
+    starts: new Date('2026-01-15T14:00:00+01:00'),
+    ends: new Date('2026-01-15T15:00:00+01:00'),
+    recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TH'],
+  },
+  {
+    calendarId: 'proprietaire@exemple.test',
     id: 'evt-instance-1',
     summary: 'Atelier',
     starts: new Date('2026-01-15T14:00:00+01:00'),

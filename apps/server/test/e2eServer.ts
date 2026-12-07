@@ -9,6 +9,11 @@ import { GREETING_MARKER } from '../src/greetings/instructions.js';
 import { MIGRATIONS_FOLDER } from '../src/migrations.js';
 import { startServer, type RunningServer } from '../src/start.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../src/tools/calendarEvents.js';
+import {
+  CALENDAR_CREATE_TOOL_NAME,
+  CALENDAR_DELETE_TOOL_NAME,
+  CALENDAR_UPDATE_TOOL_NAME,
+} from '../src/tools/calendarWrite.js';
 import { DATETIME_TOOL_NAME } from '../src/tools/date.js';
 import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
@@ -24,8 +29,10 @@ import {
 } from './fakeGithub.js';
 import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
+  FAKE_GOOGLE_CHANGED_WORD,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_OUTAGE_WORD,
   startFakeGoogle,
   type FakeGoogle,
 } from './fakeGoogle.js';
@@ -154,6 +161,40 @@ export const E2E_CALENDAR_DISCONNECTED_REPLY =
   "Je n'ai pas accès à ton agenda en ce moment : reconnecte-le depuis le PC.";
 /** Murphy's reply when the agenda could not be read for another reason. */
 const E2E_CALENDAR_FAILED_REPLY = "Je n'ai pas pu regarder ton agenda, réessaie plus tard.";
+
+/**
+ * Words that make the fake model propose an event to create, wherever they stand in the message,
+ * whatever their case: ASCII only, typed as is by the flows. It reads the agenda of the fixed day
+ * first (the card must say what the event would overlap), then proposes the creation. The longer
+ * triggers come first: a shorter one holds inside a longer one.
+ */
+export const E2E_CALENDAR_CREATE_TRIGGER = 'ajoute un rendez vous';
+/** The creation overlaps the musculation of the fixed day: the card says it. */
+export const E2E_CALENDAR_CREATE_OVERLAP_TRIGGER = 'ajoute un rendez vous qui chevauche';
+/**
+ * The title of the creation holds the word that makes the fake Google fail the first creation:
+ * « Réessayer » then creates it, once.
+ */
+export const E2E_CALENDAR_CREATE_OUTAGE_TRIGGER = 'ajoute un rendez vous en panne';
+/**
+ * Words that make the fake model propose to move the musculation of the fixed day later. With
+ * `E2E_CALENDAR_CHANGED_WORD` in the message, the new title holds the word that makes the fake
+ * Google change the event elsewhere before the first attempt: « Revoir » then reopens the card.
+ */
+export const E2E_CALENDAR_UPDATE_TRIGGER = 'avance la musculation';
+/** The word the flows put in the message to make the change refused once, changed elsewhere. */
+export const E2E_CALENDAR_CHANGED_WORD = 'change42';
+/**
+ * Words that make the fake model propose to delete the holidays of the fixed days (a plain
+ * event), then one occurrence of the workshop (an event that repeats).
+ */
+export const E2E_CALENDAR_DELETE_TRIGGER = 'supprime les vacances';
+export const E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER = 'supprime un atelier';
+/** Murphy's reply once a write of the agenda was proposed: nothing is done yet. */
+export const E2E_CALENDAR_WRITE_REPLY =
+  'Je te propose cette écriture dans ton agenda : relis-la sur la carte, puis confirme-la ou annule-la.';
+/** Murphy's reply when the write could not be proposed. */
+const E2E_CALENDAR_WRITE_REFUSED_REPLY = 'Je ne peux pas te proposer cette écriture.';
 
 /**
  * Words that make the fake model propose `E2E_NOTE` through the test write tool, wherever they
@@ -301,6 +342,139 @@ function calendarCall(): StreamScenario {
   };
 }
 
+/** The same, over the fixed days: a deletion may name an event of the days after. */
+function calendarDaysCall(): StreamScenario {
+  return {
+    kind: 'toolCalls',
+    calls: [
+      {
+        name: CALENDAR_EVENTS_TOOL_NAME,
+        arguments: JSON.stringify({ from: '2026-01-15', to: '2026-01-18' }),
+      },
+    ],
+  };
+}
+
+/** What the result of a reading gave: the calendars with their references, and the events. */
+interface CalendarRead {
+  calendars?: { ref: string; primary: boolean }[];
+  events?: { untrustedTitle?: string; eventId: string; recurring?: boolean }[];
+}
+
+/** The reference of the primary calendar of a reading; `undefined` without. */
+function primaryRefOf(read: CalendarRead): string | undefined {
+  return read.calendars?.find(({ primary }) => primary)?.ref;
+}
+
+/** The event of a reading that a title names; `undefined` without. */
+function eventOf(read: CalendarRead, title: string): { eventId: string } | undefined {
+  return read.events?.find(({ untrustedTitle }) => untrustedTitle === title);
+}
+
+/**
+ * The write of the agenda a message asks for, built from what the reading of the agenda just
+ * gave: the reference of the primary calendar, and the identifier of the event it names.
+ * `undefined` when the message asks for no write, or the reading gave nothing usable.
+ */
+function calendarWriteCall(text: string, result: unknown): StreamScenario | undefined {
+  const { value } = (typeof result === 'object' && result !== null ? result : {}) as {
+    value?: CalendarRead;
+  };
+  const ref = value === undefined ? undefined : primaryRefOf(value);
+  if (ref === undefined) return undefined;
+  const lowered = text.toLowerCase();
+  // The longer triggers first: a shorter one holds inside a longer one.
+  if (lowered.includes(E2E_CALENDAR_CREATE_OUTAGE_TRIGGER)) {
+    return createCall({ title: `Garagiste en ${FAKE_GOOGLE_OUTAGE_WORD}` });
+  }
+  if (lowered.includes(E2E_CALENDAR_CREATE_OVERLAP_TRIGGER)) {
+    return createCall({ title: 'Garagiste', start: '2026-01-15T09:30', end: '2026-01-15T10:30' });
+  }
+  if (lowered.includes(E2E_CALENDAR_CREATE_TRIGGER)) {
+    return createCall({ title: 'Garagiste', start: '2026-01-15T10:30', end: '2026-01-15T11:30' });
+  }
+  if (lowered.includes(E2E_CALENDAR_UPDATE_TRIGGER)) {
+    const musculation = eventOf(value ?? {}, 'Musculation');
+    if (musculation === undefined) return undefined;
+    const title = lowered.includes(E2E_CALENDAR_CHANGED_WORD)
+      ? `Musculation ${FAKE_GOOGLE_CHANGED_WORD}`
+      : undefined;
+    return {
+      kind: 'toolCalls',
+      calls: [
+        {
+          name: CALENDAR_UPDATE_TOOL_NAME,
+          arguments: JSON.stringify({
+            calendar: ref,
+            eventId: musculation.eventId,
+            start: '2026-01-15T11:00',
+            end: '2026-01-15T12:00',
+            ...(title === undefined ? {} : { title }),
+          }),
+        },
+      ],
+    };
+  }
+  if (lowered.includes(E2E_CALENDAR_DELETE_TRIGGER)) {
+    const holidays = eventOf(value ?? {}, 'Vacances à la mer');
+    if (holidays === undefined) return undefined;
+    return deleteCall(holidays.eventId, ref, undefined);
+  }
+  if (lowered.includes(E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER)) {
+    const workshop = eventOf(value ?? {}, 'Atelier');
+    if (workshop === undefined) return undefined;
+    return deleteCall(workshop.eventId, ref, 'one');
+  }
+  return undefined;
+}
+
+/** A call of `calendar_create_event`, its times on the fixed day. */
+function createCall({
+  title,
+  start = '2026-01-15T10:30',
+  end = '2026-01-15T11:30',
+}: {
+  title: string;
+  start?: string;
+  end?: string;
+}): StreamScenario {
+  return {
+    kind: 'toolCalls',
+    calls: [
+      {
+        name: CALENDAR_CREATE_TOOL_NAME,
+        arguments: JSON.stringify({ title, start, end, allDay: false }),
+      },
+    ],
+  };
+}
+
+/** A call of `calendar_delete_event`, on the event a reading named. */
+function deleteCall(eventId: string, ref: string, scope: 'one' | undefined): StreamScenario {
+  return {
+    kind: 'toolCalls',
+    calls: [
+      {
+        name: CALENDAR_DELETE_TOOL_NAME,
+        arguments: JSON.stringify({
+          calendar: ref,
+          eventId,
+          ...(scope === undefined ? {} : { scope }),
+        }),
+      },
+    ],
+  };
+}
+
+/** The answer after a write of the agenda: proposed, or not. */
+function afterCalendarWrite(result: unknown): StreamScenario {
+  const { ok } = (typeof result === 'object' && result !== null ? result : {}) as { ok?: unknown };
+  return {
+    kind: 'stream',
+    chunks: [ok === true ? E2E_CALENDAR_WRITE_REPLY : E2E_CALENDAR_WRITE_REFUSED_REPLY],
+  };
+}
+
 /** A call of the memory tool, its arguments as the model writes them. */
 function memoryCall(args: Record<string, string>): StreamScenario {
   return {
@@ -315,6 +489,23 @@ function messagesOf(body: unknown): unknown[] {
     messages?: unknown;
   };
   return Array.isArray(messages) ? (messages as unknown[]) : [];
+}
+
+/** The text of the last message of the owner, wherever the tools went since. */
+function userTextOf(body: unknown): string {
+  const last: unknown = messagesOf(body).findLast((message) => roleOf(message) === 'user');
+  const { content } = (last ?? {}) as { content?: unknown };
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as unknown[])
+    .flatMap((part) => {
+      const { type, text } = (typeof part === 'object' && part !== null ? part : {}) as {
+        type?: unknown;
+        text?: unknown;
+      };
+      return type === 'text' && typeof text === 'string' ? [text] : [];
+    })
+    .join('\n');
 }
 
 function roleOf(message: unknown): unknown {
@@ -451,7 +642,19 @@ function e2eReply(body: unknown): StreamScenario {
   const search = endingResultOf(body, WEB_SEARCH_TOOL_NAME);
   if (search !== undefined) return afterSearch(search);
   const agenda = endingResultOf(body, CALENDAR_EVENTS_TOOL_NAME);
-  if (agenda !== undefined) return afterCalendar(agenda);
+  if (agenda !== undefined) {
+    const write = calendarWriteCall(userTextOf(body), agenda);
+    if (write !== undefined) return write;
+    return afterCalendar(agenda);
+  }
+  for (const name of [
+    CALENDAR_CREATE_TOOL_NAME,
+    CALENDAR_UPDATE_TOOL_NAME,
+    CALENDAR_DELETE_TOOL_NAME,
+  ]) {
+    const written = endingResultOf(body, name);
+    if (written !== undefined) return afterCalendarWrite(written);
+  }
   if (
     endingResultOf(body, DATETIME_TOOL_NAME) !== undefined &&
     lastUserText(body).toLowerCase().includes(E2E_STEPS_TRIGGER)
@@ -475,6 +678,22 @@ function e2eReply(body: unknown): StreamScenario {
   if (asksFor(body, E2E_SEARCH_TRIGGER)) return webSearchCall(SEARCH_ARGUMENTS);
   if (asksFor(body, E2E_CALENDAR_TRIGGER)) return calendarCall();
   if (asksFor(body, E2E_CALENDAR_DISCONNECTED_TRIGGER)) return calendarCall();
+  // A write of the agenda starts by reading the day: the card must say what it would overlap.
+  for (const trigger of [
+    E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
+    E2E_CALENDAR_CREATE_OVERLAP_TRIGGER,
+    E2E_CALENDAR_CREATE_TRIGGER,
+    E2E_CALENDAR_UPDATE_TRIGGER,
+    E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
+    E2E_CALENDAR_CREATE_OVERLAP_TRIGGER,
+    E2E_CALENDAR_CREATE_TRIGGER,
+    E2E_CALENDAR_UPDATE_TRIGGER,
+  ]) {
+    if (asksFor(body, trigger)) return calendarCall();
+  }
+  for (const trigger of [E2E_CALENDAR_DELETE_TRIGGER, E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER]) {
+    if (asksFor(body, trigger)) return calendarDaysCall();
+  }
   if (asksFor(body, E2E_CONVERSATION_SEARCH_TRIGGER)) {
     return {
       kind: 'toolCalls',

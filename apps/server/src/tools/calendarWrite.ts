@@ -8,6 +8,7 @@ import type { JSONValue } from 'ai';
 import { z } from 'zod';
 
 import {
+  dayBefore,
   CALENDAR_WRITE_DISCONNECTED,
   CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
   CALENDAR_WRITE_UNAVAILABLE,
@@ -59,7 +60,7 @@ const STAMP = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
 const EVENT_ID = /^[A-Za-z0-9_-]{1,1024}$/;
 
 /** How long a run of a confirmed write may take, all requests to Google together. */
-export const CALENDAR_EXECUTION_TIMEOUT_MS = 25_000;
+const CALENDAR_EXECUTION_TIMEOUT_MS = 25_000;
 
 // For the model, fixed: what it may propose, and what it may not.
 const UNKNOWN_CALENDAR =
@@ -533,12 +534,18 @@ function doneCreate(created: CalendarEvent | undefined): ToolResult {
   };
 }
 
-/** The stamp of a start or an end of an event Google holds, in the zone the tools follow. */
+/**
+ * The stamp of a start or an end of an event Google holds, in the zone the tools follow. For an
+ * all-day event, the start is its first day and the end its last day, included — Google's own end
+ * is the day after.
+ */
 function stampOfEvent(
   given: { date?: string | undefined; dateTime?: string | undefined },
   zone: string,
+  end: boolean,
 ): string | undefined {
-  return given.date ?? stampOf(given.dateTime, zone);
+  if (given.date !== undefined) return end ? dayBefore(given.date) : given.date;
+  return stampOf(given.dateTime, zone);
 }
 
 /**
@@ -583,8 +590,8 @@ async function collectTargetArgs(
     }
     const zone = snapshot.timeZone;
     const allDay = event.start.date !== undefined;
-    const start = stampOfEvent(event.start, zone);
-    const end = stampOfEvent(event.end, zone);
+    const start = stampOfEvent(event.start, zone, false);
+    const end = stampOfEvent(event.end, zone, true);
     if (start === undefined || end === undefined) {
       throw new ProposalRefusal(UNREADABLE_EVENT, UNREADABLE_EVENT_FOR_OWNER);
     }
@@ -765,8 +772,8 @@ function matches(
   },
   zone: string,
 ): boolean {
-  const start = stampOfEvent(read.start, zone);
-  const end = stampOfEvent(read.end, zone);
+  const start = stampOfEvent(read.start, zone, false);
+  const end = stampOfEvent(read.end, zone, true);
   return (
     (read.summary ?? undefined) === (requested.title ?? undefined) &&
     start === requested.start &&
