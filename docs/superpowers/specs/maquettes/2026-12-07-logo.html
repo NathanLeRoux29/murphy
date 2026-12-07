@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logo de Murphy</title>
+<!-- Maquette validée le 2026-12-07 : option A (fond noir). La mascotte actuelle (bulle violette, humeur « content ») devient le logo de l'appli.
+     Aucune requête externe : police du système, tout est dessiné en SVG, d'après apps/mobile/src/components/Murphy.tsx.
+     Déjà décidé (montré, pas proposé) : la mascotte telle qu'elle est dans l'appli, humeur « content », sans accessoire.
+     Choix ouvert : le fond de l'icône (A noir, recommandé / B violet sombre / C violet vif, mascotte inversée).
+     Sans option : icône adaptative Android (formes de masque), icône monochrome (thème Android 13+), écran de démarrage. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--bubble:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:56px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead,.intro{margin:0;color:var(--muted);max-width:74ch}
+.lead b,.intro b{color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:390px}
+.big{width:200px;height:200px;border-radius:44px;overflow:hidden;box-shadow:0 0 0 1px #ffffff14}
+.masks{display:flex;gap:14px;margin-top:16px;align-items:center;flex-wrap:wrap}
+.masks figure{margin:0;text-align:center;font-size:12px;color:var(--muted)}
+.m{width:72px;height:72px;overflow:hidden;box-shadow:0 0 0 1px #ffffff14}
+.circle{border-radius:50%}.squircle{border-radius:30%}.square{border-radius:12%}
+/* Écran d'accueil factice */
+.home{margin-top:16px;width:340px;max-width:100%;border-radius:22px;padding:20px 16px;display:grid;grid-template-columns:repeat(4,1fr);gap:16px 8px;
+  background:radial-gradient(120% 90% at 20% 0%,#3b2f5c,#151122 55%,#0b0b10)}
+.home.light{background:radial-gradient(120% 90% at 20% 0%,#f3e8ff,#dbeafe 60%,#e5e7eb)}
+.app{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;color:#fff}
+.home.light .app{color:#111}
+.app .ic{width:52px;height:52px;border-radius:50%;overflow:hidden}
+.ph{background:#ffffff22}.home.light .ph{background:#00000018}
+.note{font-size:13px;color:var(--muted);margin:8px 0 0;max-width:390px}
+.split{display:flex;gap:28px;flex-wrap:wrap;margin-top:24px}
+.phone{width:200px;height:400px;border-radius:28px;background:#000;box-shadow:0 0 0 1px #ffffff1f;display:flex;align-items:center;justify-content:center}
+code{font-size:13px;background:var(--bubble);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<div class="band">
+<h1>Logo de Murphy</h1>
+<p class="lead">La mascotte de l'appli, la bulle violette qui sourit, devient l'icône sur l'écran d'accueil du téléphone, à la place du logo Expo par défaut. <b>Un seul choix :</b> la couleur du fond de l'icône. Le dessin de la mascotte ne change pas.</p>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- La mascotte « content », grille 100 × 100, comme dans Murphy.tsx. -->
+    <g id="murphy">
+      <g fill="var(--body,#A78BFA)">
+        <path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/>
+        <path d="M22 66 L16 94 L46 72 Z"/>
+      </g>
+      <circle cx="38" cy="38" r="7" fill="var(--face,#2E1065)"/>
+      <circle cx="62" cy="38" r="7" fill="var(--face,#2E1065)"/>
+      <path d="M41 50 Q50 60 59 50" stroke="var(--face,#2E1065)" stroke-width="6.5" stroke-linecap="round" fill="none"/>
+      <circle cx="25" cy="50" r="6" fill="var(--cheek,#F9A8D4)"/>
+      <circle cx="75" cy="50" r="6" fill="var(--cheek,#F9A8D4)"/>
+    </g>
+    <!-- Icône complète : fond + mascotte dans la zone sûre (66 % centraux de l'icône adaptative). -->
+    <symbol id="iconA" viewBox="0 0 108 108"><rect width="108" height="108" fill="#000"/><use href="#murphy" transform="translate(23 23) scale(.62)"/></symbol>
+    <symbol id="iconB" viewBox="0 0 108 108"><rect width="108" height="108" fill="#2A2140"/><use href="#murphy" transform="translate(23 23) scale(.62)"/></symbol>
+    <symbol id="iconC" viewBox="0 0 108 108"><rect width="108" height="108" fill="#A78BFA"/><use href="#murphy" transform="translate(23 23) scale(.62)" style="--body:#2E1065;--face:#A78BFA;--cheek:#F9A8D4"/></symbol>
+    <symbol id="mono" viewBox="0 0 108 108"><rect width="108" height="108" fill="#d9ccff"/>
+      <g transform="translate(23 23) scale(.62)">
+        <path fill="#3b2a73" d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z M22 66 L16 94 L46 72 Z"/>
+        <circle cx="38" cy="38" r="7" fill="#d9ccff"/><circle cx="62" cy="38" r="7" fill="#d9ccff"/>
+        <path d="M41 50 Q50 60 59 50" stroke="#d9ccff" stroke-width="6.5" stroke-linecap="round" fill="none"/>
+      </g></symbol>
+  </defs>
+</svg>
+
+<h2>Le fond de l'icône</h2>
+<p class="intro">Android découpe l'icône selon le téléphone (rond, carré arrondi…) : la mascotte reste dans la zone centrale, qui n'est jamais coupée. Chaque option est montrée en grand, sous trois formes, puis sur un écran d'accueil sombre et clair.</p>
+
+<div class="row">
+  <div class="opt">
+    <h3>A — Fond noir<span class="tag">Retenue</span></h3>
+    <p>Le noir de l'appli, la bulle violette dessus : l'icône ressemble exactement à ce qu'on voit dans les discussions. Se détache bien sur un fond d'écran clair ; sur un fond très sombre, c'est la bulle qui porte l'icône.</p>
+    <svg class="big" role="img" aria-label="Icône A : mascotte violette sur fond noir"><use href="#iconA"/></svg>
+    <div class="masks">
+      <figure><svg class="m circle" aria-hidden="true"><use href="#iconA"/></svg><figcaption>Rond</figcaption></figure>
+      <figure><svg class="m squircle" aria-hidden="true"><use href="#iconA"/></svg><figcaption>Arrondi</figcaption></figure>
+      <figure><svg class="m square" aria-hidden="true"><use href="#iconA"/></svg><figcaption>Carré</figcaption></figure>
+    </div>
+  </div>
+  <div class="opt">
+    <h3>B — Fond violet sombre<span class="tag alt">Non retenue</span></h3>
+    <p>Le violet sombre de l'appli (celui des sources mises en évidence) : plus coloré que le noir, la bulle reste violette et lisible.</p>
+    <svg class="big" role="img" aria-label="Icône B : mascotte violette sur fond violet sombre"><use href="#iconB"/></svg>
+    <div class="masks">
+      <figure><svg class="m circle" aria-hidden="true"><use href="#iconB"/></svg><figcaption>Rond</figcaption></figure>
+      <figure><svg class="m squircle" aria-hidden="true"><use href="#iconB"/></svg><figcaption>Arrondi</figcaption></figure>
+      <figure><svg class="m square" aria-hidden="true"><use href="#iconB"/></svg><figcaption>Carré</figcaption></figure>
+    </div>
+  </div>
+  <div class="opt">
+    <h3>C — Fond violet vif<span class="tag alt">Non retenue</span></h3>
+    <p>Le fond prend le violet de la mascotte, et la bulle passe en violet foncé avec un visage violet clair. Très visible, mais la mascotte n'a plus ses couleurs de l'appli.</p>
+    <svg class="big" role="img" aria-label="Icône C : mascotte violet foncé sur fond violet vif"><use href="#iconC"/></svg>
+    <div class="masks">
+      <figure><svg class="m circle" aria-hidden="true"><use href="#iconC"/></svg><figcaption>Rond</figcaption></figure>
+      <figure><svg class="m squircle" aria-hidden="true"><use href="#iconC"/></svg><figcaption>Arrondi</figcaption></figure>
+      <figure><svg class="m square" aria-hidden="true"><use href="#iconC"/></svg><figcaption>Carré</figcaption></figure>
+    </div>
+  </div>
+</div>
+
+<h2>Sur l'écran d'accueil</h2>
+<p class="intro">Taille réelle approximative d'une icône Android, entre des applis factices (ronds gris).</p>
+<div class="row">
+  <div><h3>Fond d'écran sombre</h3>
+    <div class="home" aria-label="Écran d'accueil sombre">
+      <div class="app"><svg class="ic" aria-hidden="true"><use href="#iconA"/></svg>A</div>
+      <div class="app"><svg class="ic" aria-hidden="true"><use href="#iconB"/></svg>B</div>
+      <div class="app"><svg class="ic" aria-hidden="true"><use href="#iconC"/></svg>C</div>
+      <div class="app"><div class="ic ph"></div>Appli</div>
+      <div class="app"><div class="ic ph"></div>Appli</div><div class="app"><div class="ic ph"></div>Appli</div><div class="app"><div class="ic ph"></div>Appli</div><div class="app"><div class="ic ph"></div>Appli</div>
+    </div></div>
+  <div><h3>Fond d'écran clair</h3>
+    <div class="home light" aria-label="Écran d'accueil clair">
+      <div class="app"><svg class="ic" aria-hidden="true"><use href="#iconA"/></svg>A</div>
+      <div class="app"><svg class="ic" aria-hidden="true"><use href="#iconB"/></svg>B</div>
+      <div class="app"><svg class="ic" aria-hidden="true"><use href="#iconC"/></svg>C</div>
+      <div class="app"><div class="ic ph"></div>Appli</div>
+      <div class="app"><div class="ic ph"></div>Appli</div><div class="app"><div class="ic ph"></div>Appli</div><div class="app"><div class="ic ph"></div>Appli</div><div class="app"><div class="ic ph"></div>Appli</div>
+    </div></div>
+</div>
+
+<h2>Sans option : icône monochrome et démarrage</h2>
+<p class="intro">Avec les <b>icônes à thème</b> d'Android 13+ (Samsung : « Icônes à thème »), Android recolore une silhouette : la bulle pleine avec les yeux et le sourire évidés. Au <b>démarrage</b> de l'appli, la mascotte seule, centrée sur le noir, comme aujourd'hui avec le logo Expo.</p>
+<div class="split">
+  <figure style="margin:0"><svg class="m circle" style="width:96px;height:96px" role="img" aria-label="Icône monochrome à thème"><use href="#mono"/></svg><figcaption class="note">Icône à thème (couleurs choisies par Android)</figcaption></figure>
+  <figure style="margin:0"><div class="phone" role="img" aria-label="Écran de démarrage : mascotte sur fond noir"><svg width="90" height="90" viewBox="0 0 100 100" aria-hidden="true"><use href="#murphy"/></svg></div><figcaption class="note">Écran de démarrage</figcaption></figure>
+</div>
+<p class="note">Fichiers concernés une fois validé : <code>icon.png</code>, <code>android-icon-foreground.png</code>, <code>android-icon-background.png</code>, <code>android-icon-monochrome.png</code>, <code>splash-icon.png</code> (générés depuis le dessin de la mascotte), donc un nouvel APK.</p>
+</div>
+</body>
+</html>
