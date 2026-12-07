@@ -1,0 +1,31 @@
+<!-- Icône de l'appli : mascotte sur fond noir (maquette du 2026-12-07, option A).
+     La mascotte est celle de src/components/Murphy.tsx, humeur « content », sans accessoire :
+      - bulle et queue : #A78BFA (theme.ts, mascotColors.body) ;
+      - yeux et bouche : #2E1065 (mascotColors.face) ;
+      - joues : #F9A8D4 (mascotColors.cheek).
+     Grille de la mascotte : 100 × 100, posée dans les 62 % centraux d'une icône de 108 × 108
+     (translate(23 23) scale(.62)), comme la maquette : les masques ronds des lanceurs
+     préservent ce centre (la pointe de la queue le dépasse d'à peine plus d'un dp).
+     Générée en PNG par scripts/generateIcons.mjs (pnpm icons). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <rect width="108" height="108" fill="#000000" />
+  <g transform="translate(23 23) scale(.62)">
+    <g fill="#A78BFA">
+      <path
+        d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"
+      />
+      <path d="M22 66 L16 94 L46 72 Z" />
+    </g>
+    <circle cx="38" cy="38" r="7" fill="#2E1065" />
+    <circle cx="62" cy="38" r="7" fill="#2E1065" />
+    <path
+      d="M41 50 Q50 60 59 50"
+      stroke="#2E1065"
+      stroke-width="6.5"
+      stroke-linecap="round"
+      fill="none"
+    />
+    <circle cx="25" cy="50" r="6" fill="#F9A8D4" />
+    <circle cx="75" cy="50" r="6" fill="#F9A8D4" />
+  </g>
+</svg>
