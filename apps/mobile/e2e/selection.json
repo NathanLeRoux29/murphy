@@ -368,6 +368,7 @@
     "apps/server/scripts/e2e-serve.ts",
     "apps/server/test/e2eServer.ts",
     "apps/server/test/fakeGithub.ts",
+    "apps/server/test/fakeGoogle.ts",
     "apps/server/test/fakeLlm.ts",
     "apps/server/test/fakePageReader.ts",
     "apps/server/test/fakeSearxng.ts",

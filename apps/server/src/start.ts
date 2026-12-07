@@ -107,6 +107,7 @@ export async function startServer(
         ...createProductionTools({
           web: webSearchServices(config, options.web, log),
           issues: repositoryIssues(config, options.githubApiUrl),
+          calendar,
         }).all(),
         ...(options.extraTools ?? []),
       ]),

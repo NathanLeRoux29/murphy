@@ -1,4 +1,6 @@
 import { storedSourceUrls } from '../db/storedSources.js';
+import type { CalendarClient } from '../google/calendar.js';
+import { createCalendarEventsTool } from './calendarEvents.js';
 import { createDateTimeTool } from './date.js';
 import type { IssueTracker } from './github.js';
 import { createMemoryTool } from './memory.js';
@@ -10,11 +12,13 @@ import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
 
 /**
  * The services Murphy's tools run on. Without `web`, there is no web search nor page read at all;
- * without `issues` (the repository's, on GitHub), no `report_issue`.
+ * without `issues` (the repository's, on GitHub), no `report_issue`; without `calendar` (the
+ * owner's Google Calendar), no `calendar_events`.
  */
 export interface ToolServices {
   web?: WebSearchServices | undefined;
   issues?: IssueTracker | undefined;
+  calendar?: CalendarClient | undefined;
 }
 
 /**
@@ -23,11 +27,12 @@ export interface ToolServices {
  * search (`WEB_SEARCH_INSTRUCTIONS`). The search in the earlier conversations and the memory are
  * always there: they run on the database alone.
  */
-export function createProductionTools({ web, issues }: ToolServices): ToolRegistry {
+export function createProductionTools({ web, issues, calendar }: ToolServices): ToolRegistry {
   return createToolRegistry([
     createDateTimeTool(),
     createSearchConversationsTool(),
     createMemoryTool(),
+    ...(calendar === undefined ? [] : [createCalendarEventsTool({ calendar })]),
     // Together or not at all: the rules of both come with web_search (`chatInstructions`).
     // read_page may also open again the sources stored with the conversation's replies.
     ...(web === undefined

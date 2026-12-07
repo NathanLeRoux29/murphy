@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakePageReader } from '../../test/fakePageReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
+import type { CalendarClient } from '../google/calendar.js';
 import { createProductionTools } from './production.js';
 
 const fetchStub = vi.fn();
@@ -24,6 +25,17 @@ describe('createProductionTools', () => {
       .all()
       .map((tool) => tool.name);
     expect(names).toEqual(['datetime', 'search_conversations', 'memory']);
+  });
+
+  it('adds the reading tool of the agenda when it is given the calendar, and nothing without it', () => {
+    const calendar: CalendarClient = {
+      listCalendars: () => Promise.resolve([]),
+      listEvents: () => Promise.resolve([]),
+    };
+    const names = createProductionTools({ calendar })
+      .all()
+      .map((tool) => tool.name);
+    expect(names).toEqual(['datetime', 'search_conversations', 'memory', 'calendar_events']);
   });
 
   it('adds report_issue, last, when it is given the issues of the repository', () => {

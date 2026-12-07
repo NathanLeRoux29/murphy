@@ -17,6 +17,8 @@ import { createTestWriteTool, TEST_WRITE_TOOL_NAME } from '../../test/testWriteT
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
 import {
+  CALENDAR_INSTRUCTIONS,
+  CALENDAR_UNAVAILABLE,
   CONVERSATION_SEARCH_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
@@ -24,6 +26,8 @@ import {
   REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
 } from '../llm/chatInstructions.js';
+import { createCalendarEventsTool } from '../tools/calendarEvents.js';
+import type { CalendarClient } from '../google/calendar.js';
 import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import { createDateTimeTool } from '../tools/date.js';
@@ -623,7 +627,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -635,7 +639,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -645,7 +649,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -658,7 +662,7 @@ describe('streamAssistantReply', () => {
 
     const card = memoryCardSection([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -777,7 +781,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -788,7 +792,21 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
+    );
+  });
+
+  it('adds the rules of the agenda when calendar_events is offered, instead of the line saying it is not wired', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const calendar: CalendarClient = {
+      listCalendars: () => Promise.reject(new Error('unused')),
+      listEvents: () => Promise.reject(new Error('unused')),
+    };
+    const t = await setup(llm, { tools: [createCalendarEventsTool({ calendar })] });
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${CALENDAR_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 

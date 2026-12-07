@@ -40,6 +40,7 @@ import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
+  CALENDAR_UNAVAILABLE,
   REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
 } from '../llm/chatInstructions.js';
@@ -799,7 +800,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = request?.body as { messages: { role: string; content: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -856,7 +857,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -874,7 +875,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
 
     // The change during the reply is accepted and does not abort it: the reply
@@ -890,7 +891,7 @@ describe('POST /conversations/:id/messages', () => {
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
     expect(next.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 });
@@ -1297,7 +1298,7 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
@@ -1318,7 +1319,7 @@ describe("Murphy's tools", () => {
     expect(messages.filter((message) => message.role === 'system')).toEqual([
       {
         role: 'system',
-        content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+        content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       },
     ]);
   });

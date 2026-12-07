@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startFakeGoogle, type FakeGoogle } from '../../test/fakeGoogle.js';
 import { startLocalHttpServer } from '../../test/httpServer.js';
 import type { GoogleAccess } from './access.js';
-import { createCalendarClient, primaryTimeZone, type CalendarClient } from './calendar.js';
+import {
+  createCalendarClient,
+  primaryTimeZone,
+  type CalendarClient,
+  type EventsPeriod,
+} from './calendar.js';
 import { createGoogleHttp, GoogleError } from './http.js';
 
 describe('the calendar client', () => {
@@ -167,5 +172,168 @@ describe('primaryTimeZone', () => {
   it('is null without a primary calendar, or without its zone', () => {
     expect(primaryTimeZone([{ ...calendar, primary: false }])).toBeNull();
     expect(primaryTimeZone([{ ...calendar, primary: true, timeZone: null }])).toBeNull();
+  });
+});
+
+describe('listEvents', () => {
+  const PERIOD: EventsPeriod = {
+    timeMin: '2026-01-15T00:00:00+01:00',
+    timeMax: '2026-01-16T00:00:00+01:00',
+    timeZone: 'Europe/Paris',
+  };
+  let fake: FakeGoogle;
+  let client: CalendarClient;
+  const signal = new AbortController().signal;
+
+  beforeEach(async () => {
+    fake = await startFakeGoogle();
+    client = createCalendarClient({
+      access: {
+        accessToken: () => Promise.resolve(fake.issueAccessToken()),
+        forget: () => undefined,
+      },
+      http: createGoogleHttp(),
+      apiUrl: fake.apiUrl,
+    });
+  });
+  afterEach(() => fake.close());
+
+  const eventRequests = () =>
+    fake.requests.filter((request) => request.url.pathname.includes('/events'));
+
+  it('reads the events of one calendar, asking Google in its parameters', async () => {
+    const events = await client.listEvents('proprietaire@exemple.test', PERIOD, signal);
+    expect(events.map(({ id, summary, status }) => ({ id, summary, status }))).toEqual([
+      { id: 'evt-musculation', summary: 'Musculation', status: 'confirmed' },
+      { id: 'evt-refusee', summary: 'Repas des voisins', status: 'confirmed' },
+      { id: 'evt-instance-1', summary: 'Atelier', status: 'confirmed' },
+      { id: 'evt-invitation', summary: 'Réunion de quartier', status: 'confirmed' },
+      { id: 'evt-annule', summary: 'Match annulé', status: 'cancelled' },
+    ]);
+    const [request] = eventRequests();
+    expect(request?.url.pathname).toBe('/calendar/v3/calendars/proprietaire%40exemple.test/events');
+    expect(Object.fromEntries(request?.url.searchParams ?? new URLSearchParams())).toEqual({
+      singleEvents: 'true',
+      orderBy: 'startTime',
+      maxResults: '250',
+      timeZone: 'Europe/Paris',
+      timeMin: '2026-01-15T00:00:00+01:00',
+      timeMax: '2026-01-16T00:00:00+01:00',
+    });
+    expect(request?.headers.authorization).toBe(`Bearer ${fake.accessTokens[0] ?? ''}`);
+  });
+
+  it('keeps what the tools need of each event, an invitation understood', async () => {
+    const events = await client.listEvents('proprietaire@exemple.test', PERIOD, signal);
+    expect(events).toEqual([
+      {
+        id: 'evt-musculation',
+        status: 'confirmed',
+        summary: 'Musculation',
+        start: { dateTime: '2026-01-15T09:00:00+01:00' },
+        end: { dateTime: '2026-01-15T10:00:00+01:00' },
+        location: 'Salle du port',
+        description: 'Apporter la serviette.',
+      },
+      {
+        id: 'evt-refusee',
+        status: 'confirmed',
+        summary: 'Repas des voisins',
+        start: { dateTime: '2026-01-15T12:00:00+01:00' },
+        end: { dateTime: '2026-01-15T13:00:00+01:00' },
+        self: { organizer: false, responseStatus: 'declined' },
+      },
+      {
+        id: 'evt-instance-1',
+        status: 'confirmed',
+        summary: 'Atelier',
+        start: { dateTime: '2026-01-15T14:00:00+01:00' },
+        end: { dateTime: '2026-01-15T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      },
+      {
+        id: 'evt-invitation',
+        status: 'confirmed',
+        summary: 'Réunion de quartier',
+        start: { dateTime: '2026-01-15T18:00:00+01:00' },
+        end: { dateTime: '2026-01-15T19:00:00+01:00' },
+        self: { organizer: false, responseStatus: 'accepted' },
+      },
+      {
+        id: 'evt-annule',
+        status: 'cancelled',
+        summary: 'Match annulé',
+        start: { dateTime: '2026-01-15T20:00:00+01:00' },
+        end: { dateTime: '2026-01-15T21:00:00+01:00' },
+      },
+    ]);
+  });
+
+  it('reads the all-day events with their dates, the end excluded as Google gives it', async () => {
+    const events = await client.listEvents(
+      'proprietaire@exemple.test',
+      {
+        ...PERIOD,
+        timeMax: '2026-01-19T00:00:00+01:00',
+      },
+      signal,
+    );
+    const holidays = events.find(({ id }) => id === 'evt-vacances');
+    expect(holidays).toMatchObject({
+      start: { date: '2026-01-16' },
+      end: { date: '2026-01-18' },
+    });
+  });
+
+  it('does not read another calendar than the one asked, by its encoded id', async () => {
+    const family = await client.listEvents('famille@group.calendar.exemple.test', PERIOD, signal);
+    expect(family.map(({ id, summary }) => ({ id, summary }))).toEqual([
+      { id: 'evt-repas', summary: 'Repas de famille' },
+      { id: 'evt-piege', summary: 'Rappel' },
+    ]);
+    expect(eventRequests()).toHaveLength(1);
+  });
+
+  it('leaves out the events it cannot read, keeping the others', async () => {
+    fake.events.push(
+      {
+        calendarId: 'proprietaire@exemple.test',
+        summary: 'Sans identifiant',
+        starts: new Date(0),
+        ends: new Date(0),
+      },
+      { calendarId: 'proprietaire@exemple.test', id: 'sans-debut', summary: 'Sans début' },
+      {
+        calendarId: 'proprietaire@exemple.test',
+        id: 'evt-valide',
+        summary: 'Gardé',
+        starts: new Date('2026-01-15T08:00:00+01:00'),
+        ends: new Date('2026-01-15T08:30:00+01:00'),
+      },
+    );
+    const events = await client.listEvents('proprietaire@exemple.test', PERIOD, signal);
+    expect(events.some(({ id }) => id === 'evt-valide')).toBe(true);
+    expect(events.some(({ summary }) => summary === 'Sans identifiant')).toBe(false);
+    expect(events.some(({ id }) => id === 'sans-debut')).toBe(false);
+  });
+
+  it('fails as unavailable on an unknown calendar, without leaking its id in the message', async () => {
+    const error: unknown = await client
+      .listEvents('inconnu@exemple.test', PERIOD, signal)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GoogleError);
+    expect(error).toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('fails on an error answer, and passes the abort on', async () => {
+    fake.failures.push('error');
+    await expect(
+      client.listEvents('proprietaire@exemple.test', PERIOD, signal),
+    ).rejects.toMatchObject({ reason: 'unavailable' });
+    const controller = new AbortController();
+    controller.abort(new Error('stop'));
+    await expect(
+      client.listEvents('proprietaire@exemple.test', PERIOD, controller.signal),
+    ).rejects.toThrow('stop');
   });
 });

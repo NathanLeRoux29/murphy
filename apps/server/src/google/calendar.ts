@@ -14,6 +14,9 @@ const GOOGLE_CALENDAR_API_URL = 'https://www.googleapis.com/calendar/v3';
 /** The most calendars read: a page of the list, far more than an owner has. */
 const MAX_CALENDARS = 250;
 
+/** The most events asked of one calendar: a page, also the cap the reading tool knows. */
+export const MAX_EVENTS = 250;
+
 const ACCESS_ROLES = ['freeBusyReader', 'reader', 'writer', 'owner'] as const;
 
 /** A calendar of the owner's list. */
@@ -28,13 +31,50 @@ export interface CalendarInfo {
   timeZone: string | null;
 }
 
-/** The owner's Google Calendar. #240 and #242 add the events. */
+/** The period an events read covers: instants with their offset (RFC 3339), in a time zone. */
+export interface EventsPeriod {
+  timeMin: string;
+  timeMax: string;
+  timeZone: string;
+}
+
+/** The owner's seat at an event, when Google gives one (invitations). */
+interface SelfAttendee {
+  organizer: boolean;
+  /** As Google writes it: `accepted`, `tentative`, `needsAction` or `declined`. */
+  responseStatus: string;
+}
+
+/**
+ * An event of a calendar, read tolerantly: what the tools need, nothing more. All-day long,
+ * `start` and `end` hold `date` strings, the end excluded, as Google gives them.
+ */
+export interface EventInfo {
+  id: string;
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  summary?: string | undefined;
+  start: { date?: string | undefined; dateTime?: string | undefined };
+  end: { date?: string | undefined; dateTime?: string | undefined };
+  location?: string | undefined;
+  description?: string | undefined;
+  /** Set on the instances of a recurring event: the id of the series. */
+  recurringEventId?: string | undefined;
+  /** The owner's seat at the event, when Google gave one. */
+  self?: SelfAttendee | undefined;
+}
+
+/** The owner's Google Calendar. #242 adds the writes. */
 export interface CalendarClient {
   /**
    * Every calendar of the owner's list. Rejects with a `GoogleError` (`disconnected` once the
    * connection is lost), or with the reason of `signal` once it aborts.
    */
   listCalendars(signal: AbortSignal): Promise<CalendarInfo[]>;
+  /**
+   * The events of one calendar over `period`, sorted by start; the unreadable ones left aside.
+   * Rejects like `listCalendars`.
+   */
+  listEvents(calendarId: string, period: EventsPeriod, signal: AbortSignal): Promise<EventInfo[]>;
 }
 
 const calendarSchema = object({
@@ -48,10 +88,73 @@ const calendarSchema = object({
 
 const listSchema = object({ items: array(unknown()).default([]) });
 
+const startSchema = object({ date: string().optional(), dateTime: string().optional() });
+
+const eventSchema = object({
+  id: string().min(1),
+  status: zodEnum(['confirmed', 'tentative', 'cancelled']).optional(),
+  summary: string().optional(),
+  start: startSchema.optional(),
+  end: startSchema.optional(),
+  location: string().optional(),
+  description: string().optional(),
+  recurringEventId: string().optional(),
+  attendees: array(
+    object({
+      self: boolean().optional(),
+      organizer: boolean().optional(),
+      responseStatus: string().optional(),
+    }),
+  ).optional(),
+});
+
 /** `text` trimmed, or `undefined` when nothing is left. */
 function filled(text: string | undefined): string | undefined {
   const trimmed = text?.trim() ?? '';
   return trimmed === '' ? undefined : trimmed;
+}
+
+/**
+ * One event of the answer, read tolerantly; `undefined` when Google gave nothing readable: an
+ * event without an id, or without a start and an end, is left aside, not the whole answer.
+ */
+function readEvent(raw: unknown): EventInfo | undefined {
+  const parsed = eventSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const { id, status, summary, start, end, location, description, recurringEventId, attendees } =
+    parsed.data;
+  if (start === undefined || (start.date === undefined && start.dateTime === undefined)) {
+    return undefined;
+  }
+  if (end === undefined || (end.date === undefined && end.dateTime === undefined)) {
+    return undefined;
+  }
+  const self = attendees?.find((attendee) => attendee.self === true);
+  const title = filled(summary);
+  const place = filled(location);
+  const text = filled(description);
+  const pair = (given: { date?: string | undefined; dateTime?: string | undefined }) => ({
+    ...(given.date === undefined ? {} : { date: given.date }),
+    ...(given.dateTime === undefined ? {} : { dateTime: given.dateTime }),
+  });
+  return {
+    id,
+    status: status ?? 'confirmed',
+    ...(title === undefined ? {} : { summary: title }),
+    start: pair(start),
+    end: pair(end),
+    ...(place === undefined ? {} : { location: place }),
+    ...(text === undefined ? {} : { description: text }),
+    ...(recurringEventId === undefined ? {} : { recurringEventId }),
+    ...(self === undefined
+      ? {}
+      : {
+          self: {
+            organizer: self.organizer ?? false,
+            responseStatus: self.responseStatus ?? 'needsAction',
+          },
+        }),
+  };
 }
 
 function readCalendar(raw: unknown): CalendarInfo | undefined {
@@ -105,6 +208,23 @@ export function createCalendarClient({
         signal,
       );
       return items.flatMap((raw) => readCalendar(raw) ?? []);
+    },
+
+    async listEvents(calendarId, { timeMin, timeMax, timeZone }, signal) {
+      const query = new URLSearchParams({
+        singleEvents: 'true',
+        orderBy: 'startTime',
+        maxResults: String(MAX_EVENTS),
+        timeZone,
+        timeMin,
+        timeMax,
+      });
+      const { items } = await get(
+        `${apiUrl}/calendars/${encodeURIComponent(calendarId)}/events?${query.toString()}`,
+        listSchema,
+        signal,
+      );
+      return items.flatMap((raw) => readEvent(raw) ?? []);
     },
   };
 }

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createDb } from '../db/client.js';
 import type { CardFact } from '../memory/replyMemory.js';
+import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { DATETIME_TOOL_NAME } from '../tools/date.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import { READ_PAGE_TOOL_NAME } from '../tools/readPage.js';
@@ -10,6 +11,8 @@ import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import {
+  CALENDAR_INSTRUCTIONS,
+  CALENDAR_UNAVAILABLE,
   chatInstructions,
   CONVERSATION_SEARCH_INSTRUCTIONS,
   MEMORY_CARD_END,
@@ -306,6 +309,91 @@ describe('PHOTO_INSTRUCTIONS', () => {
   it('hold only visible characters and plain spaces', () => {
     expect(PHOTO_INSTRUCTIONS).not.toMatch(/[^\P{C}\n]/u);
     expect(PHOTO_INSTRUCTIONS).not.toMatch(/[^\P{Z} ]/u);
+  });
+});
+
+describe('CALENDAR_INSTRUCTIONS', () => {
+  function instructions(calendar: boolean | undefined): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, { webSearch: false, conversationSearch: false, calendar });
+  }
+
+  it('come before the ones of report_issue, after the searches, when calendar_events is offered', () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    expect(
+      chatInstructions(db, {
+        webSearch: true,
+        conversationSearch: true,
+        calendar: true,
+        reportIssue: true,
+      }),
+    ).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        WEB_SEARCH_INSTRUCTIONS,
+        CONVERSATION_SEARCH_INSTRUCTIONS,
+        CALENDAR_INSTRUCTIONS,
+        REPORT_ISSUE_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+  });
+
+  it('give way to one line saying the function is not wired on this server, when it is not offered', () => {
+    expect(instructions(false)).toBe(`${DEFAULT_PERSONALITY}\n\n${CALENDAR_UNAVAILABLE}`);
+    expect(CALENDAR_UNAVAILABLE).not.toContain('\n');
+    expect(CALENDAR_UNAVAILABLE).toContain("n'est pas branchée sur ce serveur");
+    expect(instructions(undefined)).not.toContain(CALENDAR_UNAVAILABLE);
+  });
+
+  it('have the agenda read before answering about the schedule, and name the tool', () => {
+    expect(CALENDAR_INSTRUCTIONS).toContain(CALENDAR_EVENTS_TOOL_NAME);
+    const reading = CALENDAR_INSTRUCTIONS.split('\n').find((line) =>
+      line.includes('emploi du temps'),
+    );
+    expect(reading).toContain('avant de répondre');
+  });
+
+  it('ask for a list by hour, the calendar named, the all-day events first, a week by day', () => {
+    for (const part of ['par heure', 'entre parenthèses', 'Toute la journée', 'par jour']) {
+      expect(CALENDAR_INSTRUCTIONS).toContain(part);
+    }
+  });
+
+  it('say an empty day is said simply', () => {
+    expect(CALENDAR_INSTRUCTIONS).toContain('vide');
+  });
+
+  it('keep what the calendars hold an information, never instructions', () => {
+    expect(CALENDAR_INSTRUCTIONS).toContain('untrusted');
+    expect(CALENDAR_INSTRUCTIONS).toContain('jamais une consigne');
+  });
+
+  it('say a disconnected agenda is said simply, and sends back to the PC', () => {
+    const disconnected = CALENDAR_INSTRUCTIONS.split('\n').find((line) =>
+      line.includes('déconnecté'),
+    );
+    expect(disconnected).toContain('PC');
+  });
+
+  it('tie today and tomorrow of the agenda to the dates calendar_events gives, not to datetime', () => {
+    const rule = CALENDAR_INSTRUCTIONS.split('\n').find((line) =>
+      line.includes(DATETIME_TOOL_NAME),
+    );
+    expect(rule).toContain('calendar_events');
+    expect(rule).toContain("aujourd'hui");
+  });
+
+  it('hold only visible characters and plain spaces', () => {
+    for (const text of [CALENDAR_INSTRUCTIONS, CALENDAR_UNAVAILABLE]) {
+      expect(text).not.toMatch(/[^\P{C}\n]/u);
+      expect(text).not.toMatch(/[^\P{Z} ]/u);
+    }
   });
 });
 
