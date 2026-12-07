@@ -20,6 +20,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Confirmation avant écriture](#confirmation-avant-écriture)
 - [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)
 - [Photos](#photos)
+- [Agenda Google](#agenda-google)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -49,20 +50,22 @@ cp .env.example .env
 
 Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est jamais committé** : il est ignoré par Git, car il contient la clé du modèle et le code d'accès.
 
-| Variable              | Rôle                                                                                                           | Règle                                                                                                                                                                                                                        | Par défaut             |
-| --------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `LLM_BASE_URL`        | Adresse de l'API du modèle, compatible OpenAI                                                                  | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe.                         | aucune                 |
-| `LLM_API_KEY`         | Clé d'API du modèle                                                                                            | Obligatoire, non vide, sans espace                                                                                                                                                                                           | aucune                 |
-| `LLM_MODEL`           | Nom du modèle (par exemple `glm-5`)                                                                            | Obligatoire, non vide                                                                                                                                                                                                        | aucune                 |
-| `ACCESS_TOKEN`        | Code d'accès que l'appli (ou `curl`) doit présenter                                                            | Obligatoire. Au moins 6 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                                                       | aucune                 |
-| `PORT`                | Port d'écoute                                                                                                  | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                                            | `3000`                 |
-| `HOST`                | Adresse d'écoute                                                                                               | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                                                   | `0.0.0.0`              |
-| `DB_PATH`             | Chemin du fichier SQLite                                                                                       | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                                               | `./data/murphy.sqlite` |
-| `LLM_IDLE_TIMEOUT_MS` | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée                            | Entier de 1 à 2147483647                                                                                                                                                                                                     | `60000` (60 s)         |
-| `LOG_LEVEL`           | Niveau des journaux                                                                                            | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                                               | `info`                 |
-| `SEARXNG_URL`         | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                                   | Facultative. Adresse de base, sans `/search`. URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)). | aucune                 |
-| `GITHUB_TOKEN`        | Jeton GitHub à grain fin des issues du dépôt, pour [signaler un bug ou une idée](#signaler-un-bug-ou-une-idée) | Facultative, sans espace, avec `GITHUB_REPO`. Absentes ou vides toutes les deux : Murphy ne propose pas d'issue.                                                                                                             | aucune                 |
-| `GITHUB_REPO`         | Le dépôt des issues, sous la forme `proprietaire/depot`                                                        | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                             | aucune                 |
+| Variable               | Rôle                                                                                                           | Règle                                                                                                                                                                                                                        | Par défaut             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `LLM_BASE_URL`         | Adresse de l'API du modèle, compatible OpenAI                                                                  | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe.                         | aucune                 |
+| `LLM_API_KEY`          | Clé d'API du modèle                                                                                            | Obligatoire, non vide, sans espace                                                                                                                                                                                           | aucune                 |
+| `LLM_MODEL`            | Nom du modèle (par exemple `glm-5`)                                                                            | Obligatoire, non vide                                                                                                                                                                                                        | aucune                 |
+| `ACCESS_TOKEN`         | Code d'accès que l'appli (ou `curl`) doit présenter                                                            | Obligatoire. Au moins 6 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                                                       | aucune                 |
+| `PORT`                 | Port d'écoute                                                                                                  | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                                            | `3000`                 |
+| `HOST`                 | Adresse d'écoute                                                                                               | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                                                   | `0.0.0.0`              |
+| `DB_PATH`              | Chemin du fichier SQLite                                                                                       | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                                               | `./data/murphy.sqlite` |
+| `LLM_IDLE_TIMEOUT_MS`  | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée                            | Entier de 1 à 2147483647                                                                                                                                                                                                     | `60000` (60 s)         |
+| `LOG_LEVEL`            | Niveau des journaux                                                                                            | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                                               | `info`                 |
+| `SEARXNG_URL`          | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                                   | Facultative. Adresse de base, sans `/search`. URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)). | aucune                 |
+| `GITHUB_TOKEN`         | Jeton GitHub à grain fin des issues du dépôt, pour [signaler un bug ou une idée](#signaler-un-bug-ou-une-idée) | Facultative, sans espace, avec `GITHUB_REPO`. Absentes ou vides toutes les deux : Murphy ne propose pas d'issue.                                                                                                             | aucune                 |
+| `GITHUB_REPO`          | Le dépôt des issues, sous la forme `proprietaire/depot`                                                        | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                             | aucune                 |
+| `GOOGLE_CLIENT_ID`     | ID du client OAuth « Application de bureau » de l'[agenda Google](#agenda-google)                              | Facultative, sans espace, avec `GOOGLE_CLIENT_SECRET`. Absentes ou vides toutes les deux : Murphy n'a pas accès à l'agenda.                                                                                                  | aucune                 |
+| `GOOGLE_CLIENT_SECRET` | Code secret de ce client                                                                                       | Facultative, sans espace, avec `GOOGLE_CLIENT_ID`                                                                                                                                                                            | aucune                 |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
@@ -86,16 +89,18 @@ La commande affiche un code de 32 caractères (lettres, chiffres, `-` et `_`). C
 
 Toutes les commandes se lancent depuis `apps/server`. Depuis la racine du dépôt, la forme `pnpm --filter @murphy/server <commande>` fait la même chose.
 
-| Commande           | Ce qu'elle fait                                                                                                                                                                                                                                                                                                      | Depuis la racine                           |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `pnpm dev`         | Lance le serveur depuis les sources et le relance à chaque modification. Lit `.env`, qui doit exister.                                                                                                                                                                                                               | `pnpm --filter @murphy/server dev`         |
-| `pnpm test`        | Lance les tests du serveur. Ils utilisent un faux modèle local : ils n'appellent jamais le vrai modèle et n'ont pas besoin de `.env`.                                                                                                                                                                                | `pnpm test` (tous les packages)            |
-| `pnpm perf`        | Mesure le délai que le serveur ajoute avant le premier mot, face au faux modèle. Échoue si la médiane dépasse 50 ms. Mesure aussi l'index de la recherche dans les discussions sur 20 000 messages : échoue si la suppression d'une discussion de 100 messages dépasse 50 ms, ou une fin de réponse 2 ms en médiane. | `pnpm --filter @murphy/server perf`        |
-| `pnpm smoke`       | Teste le **vrai** modèle configuré dans `.env` (voir la section suivante). À lancer à la main seulement.                                                                                                                                                                                                             | `pnpm smoke`                               |
-| `pnpm e2e:serve`   | Lance le serveur des tests de bout en bout de l'appli, sur le faux modèle, avec une base temporaire et un code d'accès de test, sur `127.0.0.1:3000`. Ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement (voir [`apps/mobile/README.md`](../mobile/README.md#tests-de-bout-en-bout-maestro)).  | `pnpm --filter @murphy/server e2e:serve`   |
-| `pnpm build`       | Construit `dist/server.js`, un seul fichier prêt à lancer.                                                                                                                                                                                                                                                           | `pnpm --filter @murphy/server build`       |
-| `pnpm start`       | Lance le serveur construit (`dist/server.js`). Lit `.env` s'il existe ; sinon, les variables doivent être dans l'environnement. Le dossier `drizzle/` doit rester à côté de `dist/`.                                                                                                                                 | `pnpm --filter @murphy/server start`       |
-| `pnpm db:generate` | Génère une migration SQL dans `drizzle/` après une modification de `src/db/schema.ts`. Sans modification, elle affiche `No schema changes, nothing to migrate`.                                                                                                                                                      | `pnpm --filter @murphy/server db:generate` |
+| Commande                 | Ce qu'elle fait                                                                                                                                                                                                                                                                                                      | Depuis la racine                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `pnpm dev`               | Lance le serveur depuis les sources et le relance à chaque modification. Lit `.env`, qui doit exister.                                                                                                                                                                                                               | `pnpm --filter @murphy/server dev`               |
+| `pnpm test`              | Lance les tests du serveur. Ils utilisent un faux modèle local : ils n'appellent jamais le vrai modèle et n'ont pas besoin de `.env`.                                                                                                                                                                                | `pnpm test` (tous les packages)                  |
+| `pnpm perf`              | Mesure le délai que le serveur ajoute avant le premier mot, face au faux modèle. Échoue si la médiane dépasse 50 ms. Mesure aussi l'index de la recherche dans les discussions sur 20 000 messages : échoue si la suppression d'une discussion de 100 messages dépasse 50 ms, ou une fin de réponse 2 ms en médiane. | `pnpm --filter @murphy/server perf`              |
+| `pnpm smoke`             | Teste le **vrai** modèle configuré dans `.env` (voir la section suivante). À lancer à la main seulement.                                                                                                                                                                                                             | `pnpm smoke`                                     |
+| `pnpm e2e:serve`         | Lance le serveur des tests de bout en bout de l'appli, sur le faux modèle, avec une base temporaire et un code d'accès de test, sur `127.0.0.1:3000`. Ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement (voir [`apps/mobile/README.md`](../mobile/README.md#tests-de-bout-en-bout-maestro)).  | `pnpm --filter @murphy/server e2e:serve`         |
+| `pnpm build`             | Construit `dist/server.js`, un seul fichier prêt à lancer, et les commandes de l'agenda (`dist/google-connect.js`, `dist/google-disconnect.js`).                                                                                                                                                                     | `pnpm --filter @murphy/server build`             |
+| `pnpm start`             | Lance le serveur construit (`dist/server.js`). Lit `.env` s'il existe ; sinon, les variables doivent être dans l'environnement. Le dossier `drizzle/` doit rester à côté de `dist/`.                                                                                                                                 | `pnpm --filter @murphy/server start`             |
+| `pnpm google:connect`    | Connecte l'agenda Google (voir [Agenda Google](#agenda-google)). Lit `.env` s'il existe.                                                                                                                                                                                                                             | `pnpm --filter @murphy/server google:connect`    |
+| `pnpm google:disconnect` | Révoque l'accès à l'agenda Google et l'efface de la base. Lit `.env` s'il existe.                                                                                                                                                                                                                                    | `pnpm --filter @murphy/server google:disconnect` |
+| `pnpm db:generate`       | Génère une migration SQL dans `drizzle/` après une modification de `src/db/schema.ts`. Sans modification, elle affiche `No schema changes, nothing to migrate`.                                                                                                                                                      | `pnpm --filter @murphy/server db:generate`       |
 
 Deux commandes utiles en plus : `pnpm test:coverage` (tests avec mesure de la couverture) et `pnpm typecheck` (vérification des types). À la racine, `pnpm check` lance toutes les vérifications du dépôt.
 
@@ -199,6 +204,7 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`      | `200`, l'action                      |
 | `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))              | `201`, `{ "id", "width", "height" }` |
 | `GET`    | `/photos/:id`                       | Rend le fichier d'une photo, en `image/jpeg`                                                         | `200`, le fichier                    |
+| `GET`    | `/calendar/status`                  | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                     | `200`, `{ "state", … }`              |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -1264,6 +1270,121 @@ Le faux modèle des tests (`test/fakeLlm.ts`) compte les images du dernier messa
 
 Supprimer une discussion supprime ses messages, leurs photos et leurs fichiers. Un fichier qui ne peut pas être effacé est noté dans le journal (`photo file not erased`, avec l'identifiant de la photo) sans bloquer la suppression ; il sera effacé au prochain démarrage.
 
+## Agenda Google
+
+Murphy lit et modifie l'agenda Google du propriétaire en appelant directement l'API REST de Google Calendar. La connexion se fait **une seule fois, depuis le PC** (ou dans le conteneur), avec la commande `google:connect` ; l'appli ne fait que montrer l'état de l'agenda dans les Réglages. Cette partie du serveur range la connexion et donne l'état de l'agenda ; les outils de lecture et d'écriture viennent ensuite.
+
+Sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`, aucun outil de l'agenda n'est proposé à Murphy, et `GET /calendar/status` répond `disconnected`.
+
+### Créer le projet Google Cloud, pas à pas
+
+À faire une fois, sur le PC (environ 10 minutes). Aucune carte bancaire n'est demandée pour l'API Google Calendar.
+
+1. Ouvre la console Google Cloud (console.cloud.google.com) avec le compte Google de l'agenda.
+2. En haut, menu des projets › **Nouveau projet** › nom : `Murphy` › **Créer**, puis sélectionne ce projet.
+3. Menu ☰ › **API et services** › **Bibliothèque** › cherche **Google Calendar API** › **Activer**.
+4. Menu ☰ › **API et services** › **Écran de consentement OAuth** (ou **Google Auth Platform**) › **Commencer** :
+   - nom de l'appli : `Murphy` ; adresse d'assistance : la tienne ;
+   - audience : **Externe** ;
+   - coordonnées : les tiennes ; accepte les conditions › **Créer**.
+5. Dans **Accès aux données** › **Ajouter ou supprimer des champs d'application** › coche `.../auth/calendar` (API Google Calendar) › **Mettre à jour** › **Enregistrer**. C'est le seul droit que Murphy demande : lire et écrire dans tes agendas.
+6. Dans **Audience** › **Publier l'application** › confirme : le statut passe à **En production**. Sinon, l'accès expire tous les 7 jours. Ne demande pas de validation : l'appli reste « non vérifiée », c'est normal pour une appli personnelle.
+7. Dans **Clients** › **Créer un client** › type **Application de bureau** › nom : `Murphy PC` › **Créer** : copie l'**ID client** et le **code secret du client**.
+
+Les noms des menus de la console changent de temps en temps : si un intitulé diffère, cherche l'équivalent (« Google Auth Platform » a remplacé une partie de « Écran de consentement OAuth » en 2025).
+
+### Où mettre les identifiants
+
+- **Serveur lancé sur le PC** : dans `apps/server/.env`, puis relance le serveur :
+
+  ```bash
+  GOOGLE_CLIENT_ID=<l'ID client>
+  GOOGLE_CLIENT_SECRET=<le code secret du client>
+  ```
+
+- **Serveur dans Docker** : les deux mêmes lignes dans le fichier d'environnement du conteneur (celui de `--env-file`, par exemple `~/murphy/murphy.env`, voir [Lancer le conteneur](#lancer-le-conteneur)), puis **recrée le conteneur** (`docker rm -f murphy`, puis la même commande `docker run`) : un conteneur ne relit pas son fichier d'environnement en redémarrant.
+
+Les deux vont ensemble : l'un sans l'autre, le serveur refuse de démarrer et nomme la variable manquante. Ils ne vont **que** dans `.env` ou le fichier du conteneur, jamais dans le dépôt, une discussion, une issue ou une PR. Pour un client « Application de bureau », Google ne considère pas le secret comme confidentiel, mais il n'est jamais journalisé ni affiché.
+
+### Connecter l'agenda
+
+Sur le PC, serveur allumé ou non, depuis la racine du dépôt :
+
+```bash
+pnpm --filter @murphy/server google:connect
+```
+
+Dans Docker, la commande se lance **dans le conteneur**, là où est la base :
+
+```bash
+docker exec -it murphy node dist/google-connect.js
+```
+
+La commande :
+
+1. affiche l'adresse de la page de consentement de Google et essaie de l'ouvrir dans le navigateur (`xdg-open`, `open` ou `explorer.exe`, lancés sans shell ; dans un conteneur, rien ne s'ouvre : copie l'adresse affichée dans le navigateur du PC) ;
+2. sur la page de Google, choisis le compte, clique **Paramètres avancés** › **Accéder à Murphy (non sécurisé)** (l'avertissement « appli non vérifiée », normal pour une appli personnelle), puis accepte l'accès à l'agenda **en laissant la case de l'agenda cochée** ;
+3. Google renvoie le navigateur vers une adresse locale que la commande écoute (`http://127.0.0.1:<port>`, port pris au hasard). Sur le PC, la page affiche « Agenda Google connecté, tu peux fermer cette page » et le terminal « Agenda Google connecté. » ;
+4. **dans Docker**, le navigateur du PC ne joint pas l'adresse locale du conteneur : la page de retour ne s'affiche pas (« connexion refusée »). Ce n'est pas grave : copie l'adresse de la barre du navigateur (elle commence par `http://127.0.0.1:` et contient `code=` et `state=`), colle-la dans le terminal de la commande, puis Entrée. Le terminal affiche « Agenda Google connecté. ».
+
+Le serveur, s'il tourne, prend la nouvelle connexion à la prochaine demande, sans redémarrage.
+
+La commande et le serveur doivent tourner avec le **même code** : après une mise à jour du dépôt, redémarre d'abord le serveur, puis connecte l'agenda.
+
+Messages d'échec possibles, chacun avec un code de sortie non nul, sans rien ranger :
+
+| Message                                                    | Ce qu'il veut dire                                                                            |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| « Accès refusé sur la page de Google : rien n'a changé. »  | Tu as refusé sur la page de Google.                                                           |
+| « L'accès à l'agenda n'a pas été accordé… »                | La case de l'agenda était décochée : relance et laisse-la cochée.                             |
+| « Google a refusé le code : relance la commande. »         | Le code a expiré (quelques minutes) ou ne correspond pas à cette connexion.                   |
+| « Google ne répond pas, réessaie… »                        | Google injoignable ou en erreur ; vérifie aussi `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. |
+| « Pas de réponse de Google en 5 minutes… »                 | Personne n'a répondu sur la page de Google : la commande s'arrête au bout de 5 minutes.       |
+| « La connexion n'a pas pu être enregistrée dans la base… » | La base a refusé l'écriture : vérifie `DB_PATH` (droits, disque).                             |
+| « GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent… »     | Les identifiants ne sont pas dans la configuration lue par la commande.                       |
+
+La commande lit la même configuration que le serveur : `apps/server/.env` sur le PC (s'il existe), l'environnement du conteneur dans Docker. Elle ouvre la base de `DB_PATH` à côté du serveur, sans toucher aux réponses ni aux actions en cours.
+
+### Ce que fait la connexion
+
+- **PKCE et `state`** : la commande tire au hasard un vérificateur PKCE (seul son défi `S256` part vers la page de Google) et un `state`. Seule une réponse qui rapporte ce `state` est acceptée, par l'adresse locale comme collée dans le terminal. L'adresse locale n'écoute que sur `127.0.0.1`, répond `404` à tout le reste, ne répond qu'une fois, avec `cache-control: no-store` et sans aucun jeton dans la page, puis se ferme.
+- Paramètres de consentement : `response_type=code`, `scope=https://www.googleapis.com/auth/calendar`, `access_type=offline` et `prompt=consent` (Google donne un nouveau jeton de rafraîchissement à chaque connexion).
+- Le **jeton de rafraîchissement** est rangé dans la base (table `google_connection`, une seule ligne), avec le droit accordé et la date de connexion. La base a les droits `600`, comme ses fichiers compagnons. Le jeton n'est jamais journalisé, jamais renvoyé par une route, jamais mis dans une erreur ni dans un message au modèle : seul le corps des requêtes vers Google le porte. Un jeton remplacé ou effacé ne reste ni dans le fichier ni dans le journal WAL.
+- Rien n'est rangé si Google ne donne pas le droit de l'agenda, ou pas de jeton de rafraîchissement : la commande l'explique.
+- Le **jeton d'accès** (une heure) ne vit qu'en mémoire : le serveur le renouvelle une minute avant son expiration, un seul renouvellement à la fois. Il relit la connexion à chaque demande : une connexion effacée n'est plus utilisée, une nouvelle remplace l'ancienne. Un `401` de l'agenda fait renouveler le jeton d'accès une fois, pas plus.
+- Chaque requête vers Google a **10 s** au plus, réponse lue comprise ; une redirection n'est jamais suivie ; la réponse est bornée (4 Mio) et vérifiée. Les erreurs ont un message fixe, sans jeton ni réponse de Google.
+
+### Accès expiré, reconnexion
+
+Google retire l'accès de temps en temps : mot de passe du compte changé, accès retiré depuis le compte Google, jeton trop ancien. Le renouvellement reçoit alors `invalid_grant` : la connexion passe à `expired`, le journal le dit (`google calendar connection expired`, sans jeton), et les Réglages affichent « Reconnecte l'agenda depuis le PC ». Pour reconnecter, relance simplement `google:connect` : la nouvelle connexion remplace l'ancienne, sans redémarrer le serveur. Une autre erreur de Google est une panne passagère : elle ne touche pas à la connexion.
+
+### Déconnecter l'agenda
+
+```bash
+pnpm --filter @murphy/server google:disconnect     # sur le PC
+docker exec murphy node dist/google-disconnect.js   # dans Docker
+```
+
+La commande révoque le jeton chez Google, puis efface la connexion de la base : « Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC. ». Si Google répond que le jeton n'existe plus chez lui (« Agenda Google déconnecté : accès déjà retiré chez Google, effacé sur le PC. ») — accès retiré depuis le compte Google ou déconnexion refaite — l'accès est effacé sur le PC et la commande se termine bien. Si Google ne répond pas, la connexion est effacée quand même, et la commande dit de retirer aussi Murphy des accès du compte Google (page « Sécurité » du compte, connexions à des applications tierces), avec un code de sortie non nul. Elle n'a pas besoin de `GOOGLE_CLIENT_ID` ni de `GOOGLE_CLIENT_SECRET`.
+
+### État de l'agenda : `GET /calendar/status`
+
+Derrière le code d'accès, comme les autres routes. Réponses (schéma `calendarStatusResponseSchema` de `packages/shared`) :
+
+- `{ "state": "disconnected" }` : jamais connecté, déconnecté, ou `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` absents ;
+- `{ "state": "expired" }` : Google a retiré l'accès, à reconnecter depuis le PC ;
+- `{ "state": "connected", "connectedAt", "timeZone", "calendars" }` : la date de connexion (ISO, UTC), le fuseau de l'agenda principal, et les agendas du compte, le principal en premier, chacun `{ "name", "primary", "readOnly" }` (`readOnly` : Murphy peut le lire, pas y écrire). `name` est le nom donné par le propriétaire dans Google Agenda, sinon celui de l'agenda, 200 caractères au plus.
+
+Le serveur demande la liste des agendas à Google à chaque appel : le renouvellement du jeton d'accès et la liste partagent **un même délai de 10 s au total**. Si Google ne répond pas à temps ou répond une erreur, la réponse reste `connected`, avec `connectedAt` mais **sans** `timeZone` ni `calendars`, et le journal le note (`google calendar unavailable`, avec le motif). Si Google refuse le jeton pendant l'appel, la réponse est `expired`.
+
+```bash
+curl -s -H "Authorization: Bearer $ACCESS_TOKEN" http://127.0.0.1:3000/calendar/status
+```
+
+### Tests et faux Google
+
+Les tests ne joignent jamais Google : ils passent par un **faux Google** local (`test/fakeGoogle.ts`) qui joue la page de consentement (avec vérification de PKCE), le point d'échange des jetons (code, rafraîchissement, `invalid_grant` à la demande), la révocation et la liste des agendas, avec des pannes à la demande (erreur, pas de réponse, réponse illisible, réponse retenue). `startServer` accepte ses adresses (`googleOAuthUrl`, `googleApiUrl`), comme `githubApiUrl` pour le faux GitHub.
+
 ## Données et sauvegarde
 
 Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
@@ -1277,7 +1398,7 @@ Effacer une photo (discussion supprimée, photo jamais rattachée) supprime son 
 
 Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mode WAL (_write-ahead log_) : à côté du fichier, SQLite tient deux fichiers compagnons, `murphy.sqlite-wal` et `murphy.sqlite-shm`. Les dernières écritures peuvent se trouver dans le `-wal` : **copier seulement `murphy.sqlite` pendant que le serveur tourne peut donner une sauvegarde incomplète ou abîmée.**
 
-Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits.
+Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits. Quand l'[agenda Google](#agenda-google) est connecté, la base contient aussi son jeton de rafraîchissement : une sauvegarde donne accès à l'agenda, garde-la comme la base elle-même.
 
 À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`). L'index de la recherche dans les anciennes discussions est dans le même fichier : la migration qui le crée y range tous les messages existants, ce qui peut prendre quelques secondes au premier démarrage sur une grosse base. La fiche mémoire d'une base plus ancienne commence vide.
 

@@ -6,6 +6,7 @@ import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createActionStore, type ActionStore } from './actions';
 import { createConversationStore, type ConversationStore } from './conversations';
+import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
 import { createMemoryStore, type MemoryStore } from './memory';
 import { createMessageStore, type MessageStore } from './messages';
 import { createPhotoStore, type PhotoStore } from './photos';
@@ -24,6 +25,8 @@ export interface Db {
   /** The photos the owner sent; their files are the caller's (see `photos/files.ts`). */
   photos: PhotoStore;
   settings: SettingStore;
+  /** The connection to the owner's Google Calendar, one at most. */
+  googleConnection: GoogleConnectionStore;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
    * if it throws (the error is rethrown). `fn` must be synchronous.
@@ -45,6 +48,12 @@ export interface CreateDbOptions {
   migrationsFolder: string;
   now?: () => number;
   newId?: () => string;
+  /**
+   * Whether the work a hard stop of the server left running (tool bubbles, actions) is ended at
+   * once; `true` by default. A command opened beside the running server (`google:connect`) passes
+   * `false`: that work belongs to the server, still running.
+   */
+  recoverInterrupted?: boolean;
 }
 
 /** A missing file is skipped: SQLite removes the -wal and -shm files when a connection closes. */
@@ -97,8 +106,10 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   const messages = createMessageStore(db, now, newId, { memory, actions, photos });
   // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server,
   // and so was an action still being carried out.
-  messages.cancelRunningActivity();
-  actions.failRunning();
+  if (options.recoverInterrupted ?? true) {
+    messages.cancelRunningActivity();
+    actions.failRunning();
+  }
   return {
     conversations: createConversationStore(db, now, newId, afterErase),
     messages,
@@ -106,6 +117,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     actions,
     photos,
     settings: createSettingStore(db),
+    googleConnection: createGoogleConnectionStore(db, now, afterErase),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),
     close: () => {

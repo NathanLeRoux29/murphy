@@ -1,10 +1,11 @@
 import type { AddressInfo } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { buildApp, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
+import { createGoogleCalendar } from './google/calendar.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
+import { MIGRATIONS_FOLDER } from './migrations.js';
 import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
 import { createProductionTools } from './tools/production.js';
@@ -13,9 +14,6 @@ import { createSearxngClient } from './tools/searxng.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import type { ExtractionLog } from './web/extraction.js';
 import { createPageReader } from './web/pageReader.js';
-
-// Right from `src/start.ts` as from the bundled `dist/server.js`.
-const MIGRATIONS_FOLDER = fileURLToPath(new URL('../drizzle', import.meta.url));
 
 interface StopResult {
   /** The shutdown deadline was reached: some replies had not ended when the database closed. */
@@ -35,12 +33,16 @@ export interface StartOptions {
   /**
    * Test seams: the model client built from the config, the services of web search (given, they
    * turn web search on whatever `SEARXNG_URL` says), the address of GitHub's API (a fake GitHub;
-   * `report_issue` still needs `GITHUB_TOKEN` and `GITHUB_REPO`), tools offered besides those of
-   * production (the test write tool of the end-to-end server), and the app's default options.
+   * `report_issue` still needs `GITHUB_TOKEN` and `GITHUB_REPO`), the addresses of Google's OAuth
+   * endpoints and calendar API (a fake Google; the calendar still needs `GOOGLE_CLIENT_ID` and
+   * `GOOGLE_CLIENT_SECRET`), tools offered besides those of production (the test write tool of the
+   * end-to-end server), and the app's default options.
    */
   llm?: LlmClient;
   web?: WebSearchServices;
   githubApiUrl?: string;
+  googleOAuthUrl?: string;
+  googleApiUrl?: string;
   extraTools?: readonly ToolDefinition[];
   options?: Partial<AppOptions>;
 }
@@ -85,6 +87,16 @@ export async function startServer(
       app?.log.warn(details, message);
     },
   };
+  const calendar =
+    config.google === null
+      ? undefined
+      : createGoogleCalendar({
+          db,
+          google: config.google,
+          oauthUrl: options.googleOAuthUrl,
+          apiUrl: options.googleApiUrl,
+          log: { warn: (message) => app?.log.warn(message) },
+        });
   try {
     app = await buildApp({
       config,
@@ -98,6 +110,7 @@ export async function startServer(
         }).all(),
         ...(options.extraTools ?? []),
       ]),
+      ...(calendar === undefined ? {} : { calendar }),
       onShutdownDeadline: () => {
         deadlineReached = true;
       },

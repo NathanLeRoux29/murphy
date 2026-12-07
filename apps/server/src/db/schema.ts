@@ -178,6 +178,28 @@ export const photos = sqliteTable(
   (table) => [index('photos_message_id_idx').on(table.messageId)],
 );
 
+/**
+ * The connection to the owner's Google Calendar, one row at most (`id` is always 1), written by
+ * the `google:connect` command and read by the server. The refresh token never leaves the server:
+ * no log, no route, no error, no message to the model holds it; only the body of the requests to
+ * Google's token endpoint does. `expired` once Google refused it (`invalid_grant`).
+ */
+export const googleConnection = sqliteTable(
+  'google_connection',
+  {
+    id: integer('id').primaryKey(),
+    refreshToken: text('refresh_token').notNull(),
+    /** The rights Google granted, space-separated, as its token endpoint gave them. */
+    scope: text('scope').notNull(),
+    state: text('state', { enum: ['connected', 'expired'] }).notNull(),
+    connectedAt: integer('connected_at').notNull(),
+  },
+  (table) => [
+    check('google_connection_single_row', sql`${table.id} = 1`),
+    check('google_connection_state_check', sql`${table.state} IN ('connected', 'expired')`),
+  ],
+);
+
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

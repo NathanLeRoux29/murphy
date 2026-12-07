@@ -5,8 +5,10 @@ import type { Db } from './db/client.js';
 import { acceptEmptyJsonBody } from './jsonBody.js';
 import { clientErrorHandler, frameworkErrorHandler } from './errors.js';
 import { buildLoggerOptions } from './logger.js';
+import type { CalendarClient } from './google/calendar.js';
 import type { LlmClient } from './llm/client.js';
 import { actionRoutes } from './routes/actions.js';
+import { calendarRoutes } from './routes/calendar.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { healthRoutes } from './routes/health.js';
 import { memoryRoutes } from './routes/memory.js';
@@ -57,6 +59,11 @@ export interface AppDeps {
    * runs (SearXNG in production, a fake in the tests).
    */
   tools: ToolRegistry;
+  /**
+   * The owner's Google Calendar, built from `config.google`; none when it is not configured, and
+   * `GET /calendar/status` then answers `disconnected`.
+   */
+  calendar?: CalendarClient;
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
   /** The timers of the replies and of the shutdown deadline; the global ones by default. */
@@ -171,6 +178,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
   await app.register(personalityRoutes, { db: deps.db });
   await app.register(memoryRoutes, { db: deps.db });
+  await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
   await app.register(actionRoutes, {
     db: deps.db,
     tools: deps.tools.all(),

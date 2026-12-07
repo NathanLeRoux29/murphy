@@ -1,0 +1,184 @@
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  FAKE_GOOGLE_CALENDAR_SCOPE,
+  FAKE_GOOGLE_CLIENT_ID,
+  FAKE_GOOGLE_CLIENT_SECRET,
+  startFakeGoogle,
+  type FakeGoogle,
+} from './fakeGoogle.js';
+
+const VERIFIER = 'v'.repeat(43);
+const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url');
+const REDIRECT = 'http://127.0.0.1:9/';
+
+describe('the fake Google', () => {
+  let google: FakeGoogle;
+
+  beforeEach(async () => {
+    google = await startFakeGoogle();
+  });
+  afterEach(() => google.close());
+
+  function consentUrl(overrides: Record<string, string> = {}): string {
+    const query = new URLSearchParams({
+      response_type: 'code',
+      client_id: FAKE_GOOGLE_CLIENT_ID,
+      redirect_uri: REDIRECT,
+      scope: FAKE_GOOGLE_CALENDAR_SCOPE,
+      access_type: 'offline',
+      prompt: 'consent',
+      code_challenge: CHALLENGE,
+      code_challenge_method: 'S256',
+      state: 'etat',
+      ...overrides,
+    });
+    return `${google.consentUrl}?${query.toString()}`;
+  }
+
+  /** Where the consent page sends the browser back. */
+  async function consent(overrides: Record<string, string> = {}): Promise<URL> {
+    const response = await fetch(consentUrl(overrides), { redirect: 'manual' });
+    expect(response.status).toBe(302);
+    return new URL(response.headers.get('location') ?? '');
+  }
+
+  const token = (form: Record<string, string>) =>
+    fetch(`${google.oauthUrl}/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: FAKE_GOOGLE_CLIENT_ID,
+        client_secret: FAKE_GOOGLE_CLIENT_SECRET,
+        ...form,
+      }),
+    });
+
+  async function exchange(code: string, verifier = VERIFIER): Promise<Response> {
+    return token({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      redirect_uri: REDIRECT,
+    });
+  }
+
+  it('sends the browser back with a code and the state', async () => {
+    const back = await consent();
+    expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
+    expect(back.searchParams.get('state')).toBe('etat');
+    expect(back.searchParams.get('code')).toMatch(/.+/);
+  });
+
+  it('sends the browser back with access_denied when the owner refuses', async () => {
+    google.consent = 'deny';
+    const back = await consent();
+    expect(back.searchParams.get('error')).toBe('access_denied');
+    expect(back.searchParams.get('code')).toBeNull();
+  });
+
+  it.each([
+    ['a plain challenge', { code_challenge_method: 'plain' }],
+    ['another client', { client_id: 'autre' }],
+    ['no offline access', { access_type: 'online' }],
+    ['an address that is not local', { redirect_uri: 'https://exemple.test/' }],
+  ])('refuses a consent with %s', async (_, overrides) => {
+    const response = await fetch(consentUrl(overrides), { redirect: 'manual' });
+    expect(response.status).toBe(400);
+  });
+
+  it('exchanges a code once, with the verifier of its challenge', async () => {
+    const code = (await consent()).searchParams.get('code') ?? '';
+    expect((await exchange(code, 'w'.repeat(43))).status).toBe(400);
+    const answer = await exchange(code);
+    expect(answer.status).toBe(200);
+    const body = (await answer.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      scope: FAKE_GOOGLE_CALENDAR_SCOPE,
+      token_type: 'Bearer',
+      expires_in: 3599,
+    });
+    expect(google.refreshTokens).toEqual([body['refresh_token']]);
+    expect(google.accessTokens).toEqual([body['access_token']]);
+    expect((await exchange(code)).status).toBe(400);
+  });
+
+  it('grants another right, or no refresh token, when asked', async () => {
+    google.consent = 'without-calendar';
+    let code = (await consent()).searchParams.get('code') ?? '';
+    expect(((await (await exchange(code)).json()) as { scope: string }).scope).toBe('openid');
+    google.consent = 'without-refresh-token';
+    code = (await consent()).searchParams.get('code') ?? '';
+    expect(await (await exchange(code)).json()).not.toHaveProperty('refresh_token');
+  });
+
+  it('refreshes, revokes, and refuses a revoked token with invalid_grant', async () => {
+    const code = (await consent()).searchParams.get('code') ?? '';
+    const { refresh_token: refresh } = (await (await exchange(code)).json()) as {
+      refresh_token: string;
+    };
+    expect((await token({ grant_type: 'refresh_token', refresh_token: refresh })).status).toBe(200);
+    const revoke = await fetch(`${google.oauthUrl}/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refresh }),
+    });
+    expect(revoke.status).toBe(200);
+    expect(google.revoked).toEqual([refresh]);
+    const refused = await token({ grant_type: 'refresh_token', refresh_token: refresh });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: 'invalid_grant' });
+  });
+
+  it('answers invalid_token to the revocation of a token it no longer knows, as Google does', async () => {
+    const response = await fetch(`${google.oauthUrl}/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: 'faux-rafraichir-deja-revoque' }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'invalid_token' });
+    expect(google.revoked).toEqual([]);
+  });
+
+  it('refuses another client secret', async () => {
+    const response = await token({ client_secret: 'autre', grant_type: 'refresh_token' });
+    expect(response.status).toBe(401);
+  });
+
+  it('lists the calendars with a valid access token only', async () => {
+    const list = (accessToken: string) =>
+      fetch(`${google.apiUrl}/users/me/calendarList`, {
+        headers: { authorization: `Bearer ${accessToken}` },
+      });
+    expect((await list('inconnu')).status).toBe(401);
+    const accessToken = google.issueAccessToken();
+    const answer = await list(accessToken);
+    expect(answer.status).toBe(200);
+    expect(((await answer.json()) as { items: unknown[] }).items).toEqual(google.calendars);
+    google.expireAccessTokens();
+    expect((await list(accessToken)).status).toBe(401);
+  });
+
+  it('fails on demand: invalid_grant, an error, an unreadable answer', async () => {
+    google.failures.push('invalid_grant', 'error', 'unreadable');
+    expect(await (await token({ grant_type: 'refresh_token' })).json()).toEqual({
+      error: 'invalid_grant',
+    });
+    expect((await token({ grant_type: 'refresh_token' })).status).toBe(500);
+    expect(await (await token({ grant_type: 'refresh_token' })).text()).toBe('<html>');
+  });
+
+  it('holds a delayed request until released', async () => {
+    google.failures.push('delay');
+    let answered = false;
+    const pending = fetch(`${google.apiUrl}/users/me/calendarList`).then((response) => {
+      answered = true;
+      return response.status;
+    });
+    await expect.poll(() => google.requests.length).toBe(1);
+    expect(answered).toBe(false);
+    google.release();
+    expect(await pending).toBe(401);
+  });
+});

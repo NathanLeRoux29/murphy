@@ -18,3 +18,6 @@ export const systemTimers: Timers = {
     clearInterval(handle as TimerHandle);
   },
 };
+
+/** The signal of requests never aborted from the outside: each one has its own delay. */
+export const NEVER = new AbortController().signal;

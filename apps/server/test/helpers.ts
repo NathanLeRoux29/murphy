@@ -9,6 +9,7 @@ import { onTestFinished } from 'vitest';
 import { buildApp, type AppOptions, type LogStream } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
+import { createGoogleCalendar } from '../src/google/calendar.js';
 import { createLlmClient, type LlmClient } from '../src/llm/client.js';
 import type { Timers } from '../src/timers.js';
 import { createProductionTools } from '../src/tools/production.js';
@@ -40,6 +41,11 @@ export interface TestAppOverrides {
   web?: WebSearchServices;
   /** Tools offered besides those of production: the test write tool, say. */
   extraTools?: readonly ToolDefinition[];
+  /**
+   * The addresses of a fake Google (`startFakeGoogle`): with `GOOGLE_CLIENT_ID` and its secret in
+   * `env`, the calendar goes there, on `timers` when given.
+   */
+  google?: { oauthUrl: string; apiUrl: string };
 }
 
 export interface TestApp {
@@ -91,6 +97,18 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     db.close();
   });
   const photosDir = overrides.photosDir ?? temporaryPhotosDir();
+  // The calendar reports in the app's log, which comes with the app: nothing is read before.
+  const built: { app?: FastifyInstance } = {};
+  const calendar =
+    config.google === null || overrides.google === undefined
+      ? undefined
+      : createGoogleCalendar({
+          db,
+          google: config.google,
+          ...overrides.google,
+          timers: overrides.timers,
+          log: { warn: (message) => built.app?.log.warn(message) },
+        });
   const app = await buildApp({
     config,
     db,
@@ -100,11 +118,13 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
       ...createProductionTools({ web: overrides.web }).all(),
       ...(overrides.extraTools ?? []),
     ]),
+    ...(calendar === undefined ? {} : { calendar }),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),
     ...(overrides.photoTimers === undefined ? {} : { photoTimers: overrides.photoTimers }),
   });
+  built.app = app;
   // Cleanups run in reverse order: the app closes before the database.
   onTestFinished(() => app.close());
   return { app, db, photosDir, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };

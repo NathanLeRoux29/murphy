@@ -10,23 +10,37 @@ const common = {
   dts: false,
 } satisfies UserConfig;
 
+/** The bundles of the server and of its commands: each one a single file at the root of `dist/`. */
+const serverBundle = {
+  ...common,
+  // `dist/<name>.js`: the package is ESM.
+  fixedExtension: false,
+  deps: {
+    // The workspace package is shipped as TypeScript sources: it must be bundled.
+    alwaysBundle: ['@murphy/shared'],
+    // Native module: installed at deployment with the other `dependencies`, never bundled.
+    neverBundle: ['better-sqlite3'],
+    // Nothing else from node_modules is bundled: every import left is a runtime dependency.
+    // `marked` is the shared package's own (the renumbering of the sources), never imported
+    // by the server itself: bundled with it, pure JavaScript.
+    onlyBundle: ['marked'],
+  },
+} satisfies UserConfig;
+
 export default defineConfig([
+  { ...serverBundle, name: 'server', entry: { server: 'src/server.ts' } },
+  // The commands of the Google Calendar, run where the server runs, in the image too
+  // (`docker exec -it murphy node dist/google-connect.js`): one config each, so that no chunk is
+  // shared, and `../drizzle` is right from each of them.
   {
-    ...common,
-    name: 'server',
-    entry: { server: 'src/server.ts' },
-    // `dist/server.js`: the package is ESM.
-    fixedExtension: false,
-    deps: {
-      // The workspace package is shipped as TypeScript sources: it must be bundled.
-      alwaysBundle: ['@murphy/shared'],
-      // Native module: installed at deployment with the other `dependencies`, never bundled.
-      neverBundle: ['better-sqlite3'],
-      // Nothing else from node_modules is bundled: every import left is a runtime dependency.
-      // `marked` is the shared package's own (the renumbering of the sources), never imported
-      // by the server itself: bundled with it, pure JavaScript.
-      onlyBundle: ['marked'],
-    },
+    ...serverBundle,
+    name: 'google-connect',
+    entry: { 'google-connect': 'src/google/connectCli.ts' },
+  },
+  {
+    ...serverBundle,
+    name: 'google-disconnect',
+    entry: { 'google-disconnect': 'src/google/disconnectCli.ts' },
   },
   {
     ...common,

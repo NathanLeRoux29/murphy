@@ -31,6 +31,11 @@ export interface Config {
    * its issues; `null` turns `report_issue` off. The token goes to GitHub only, never to a log.
    */
   readonly github: { readonly token: string; readonly repo: string } | null;
+  /**
+   * The OAuth client (« Application de bureau ») of the owner's Google Calendar; `null` turns the
+   * calendar off. The secret goes to Google's token endpoint only, never to a log.
+   */
+  readonly google: { readonly clientId: string; readonly clientSecret: string } | null;
 }
 
 /**
@@ -142,11 +147,16 @@ const schema = z
     // Both or neither: report_issue stays off without them.
     GITHUB_TOKEN: secret.optional(),
     GITHUB_REPO: text.regex(REPOSITORY, 'doit être de la forme proprietaire/depot').optional(),
+    // Both or neither: the calendar stays off without them.
+    GOOGLE_CLIENT_ID: secret.optional(),
+    GOOGLE_CLIENT_SECRET: secret.optional(),
   })
   .superRefine((values, ctx) => {
     const pairs = [
       ['GITHUB_TOKEN', 'GITHUB_REPO'],
       ['GITHUB_REPO', 'GITHUB_TOKEN'],
+      ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+      ['GOOGLE_CLIENT_SECRET', 'GOOGLE_CLIENT_ID'],
     ] as const;
     for (const [given, missing] of pairs) {
       if (values[given] !== undefined && values[missing] === undefined) {
@@ -164,6 +174,8 @@ const OPTIONAL_VARIABLES = [
   'SEARXNG_URL',
   'GITHUB_TOKEN',
   'GITHUB_REPO',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
 ];
 
 /** Names of every environment variable `loadConfig` reads. */
@@ -204,5 +216,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       values.GITHUB_TOKEN === undefined || values.GITHUB_REPO === undefined
         ? null
         : Object.freeze({ token: values.GITHUB_TOKEN, repo: values.GITHUB_REPO }),
+    google:
+      values.GOOGLE_CLIENT_ID === undefined || values.GOOGLE_CLIENT_SECRET === undefined
+        ? null
+        : Object.freeze({
+            clientId: values.GOOGLE_CLIENT_ID,
+            clientSecret: values.GOOGLE_CLIENT_SECRET,
+          }),
   });
 }

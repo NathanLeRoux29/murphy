@@ -10,7 +10,8 @@ interface ByteReader {
 /**
  * The bytes of a response body, read through `reader`, `null` once they go past `maxBytes`: the
  * rest is then not even read, and the body is cancelled. No reader (no body) is an empty body.
- * The page reader and the SearXNG client each turn `null` into their own failure.
+ * Its callers — the page reader, the SearXNG, GitHub and Google clients (through
+ * `readResponseAtMost`) — each turn `null` into their own failure.
  */
 export async function readAtMost(
   reader: ByteReader | undefined,
@@ -31,4 +32,20 @@ export async function readAtMost(
     }
   }
   return Buffer.concat(chunks, size);
+}
+
+/**
+ * The bytes of a fetch response, `null` once they go past `maxBytes`, whether the size was
+ * announced (`content-length`) or only read: the body is then not read any further, and cancelled.
+ * The GitHub, SearXNG and Google clients each turn `null` into their own failure.
+ */
+export async function readResponseAtMost(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel();
+    return null;
+  }
+  return readAtMost(response.body?.getReader(), maxBytes);
 }

@@ -1,7 +1,7 @@
 import { array, number, object, string, unknown, url } from 'zod';
 
 import { systemTimers, type Timers } from '../timers.js';
-import { readAtMost } from '../web/boundedBody.js';
+import { readResponseAtMost } from '../web/boundedBody.js';
 
 /** GitHub's API, unless a test gives its fake (`startFakeGithub`). */
 const GITHUB_API_URL = 'https://api.github.com';
@@ -78,11 +78,7 @@ const issueSchema = object({
 });
 
 async function readJson(response: Response): Promise<unknown> {
-  if (Number(response.headers.get('content-length')) > MAX_RESPONSE_BYTES) {
-    await response.body?.cancel();
-    throw new GithubError('unreadable');
-  }
-  const bytes = await readAtMost(response.body?.getReader(), MAX_RESPONSE_BYTES);
+  const bytes = await readResponseAtMost(response, MAX_RESPONSE_BYTES);
   if (bytes === null) throw new GithubError('unreadable');
   try {
     return JSON.parse(Buffer.from(bytes).toString('utf8'));
