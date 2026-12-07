@@ -302,6 +302,22 @@ describe('la table et les parcours du dépôt', () => {
     expect(planShards(selection.flows, table.durations)).toHaveLength(1);
   });
 
+  it.each([
+    'apps/mobile/src/components/Composer.tsx',
+    'apps/mobile/src/components/AddPhotoSheet.tsx',
+    'apps/mobile/src/components/PendingPhotos.tsx',
+    'apps/mobile/src/components/MessageBubble.tsx',
+    'apps/mobile/src/components/PhotoGrid.tsx',
+    'apps/mobile/src/components/PhotoViewer.tsx',
+    'apps/mobile/e2e/photo-de-test.png',
+  ])('une PR sur %s joue le parcours des photos', (file) => {
+    expect(flowsOf(file)).toContain('apps/mobile/e2e/photos.yaml');
+  });
+
+  it("l'image de test du parcours des photos ne joue que lui", () => {
+    expect(flowsOf('apps/mobile/e2e/photo-de-test.png')).toEqual(['apps/mobile/e2e/photos.yaml']);
+  });
+
   it('chaque fichier de src/ fait jouer au moins un parcours', () => {
     for (const file of sources) {
       expect([file, flowsOf(file).length > 0]).toEqual([file, true]);

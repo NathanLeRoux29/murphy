@@ -8,11 +8,13 @@
     "recherche": "Recherche dans les anciennes discussions et retour à la discussion",
     "memoire": "Mémoire : écran Mémoire et ligne « Murphy a retenu » sous une réponse",
     "signaler": "Signaler : carte d’une issue proposée, « Modifier », création, échec et annulation",
-    "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec"
+    "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec",
+    "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran"
   },
   "paths": {
     "apps/mobile/README.md": [],
     "apps/mobile/test/": [],
+    "apps/mobile/e2e/photo-de-test.png": ["photos"],
     "apps/mobile/src/app/_layout.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/_layout.tsx": ["*"],
     "apps/mobile/src/app/settings.tsx": ["*"],
@@ -42,7 +44,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/app/(drawer)/c/": [
       "discussion",
@@ -50,7 +53,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/ActionCard.tsx": [
       "discussion",
@@ -58,7 +62,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/ActionCards.tsx": [
       "discussion",
@@ -66,7 +71,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/common.ts": [
       "discussion",
@@ -74,7 +80,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/CountedField.tsx": [
       "discussion",
@@ -82,7 +89,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/IssueEditPanel.tsx": [
       "discussion",
@@ -90,7 +98,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/useSender.ts": [
       "discussion",
@@ -98,7 +107,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/format/actionCard.ts": [
       "discussion",
@@ -106,7 +116,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
@@ -114,7 +125,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -122,7 +134,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/BackButton.tsx": [
       "discussion",
@@ -130,7 +143,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/Chevron.tsx": [
       "discussion",
@@ -138,7 +152,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/CitedSources.tsx": [
       "discussion",
@@ -146,7 +161,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/Composer.tsx": [
       "discussion",
@@ -154,7 +170,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
@@ -162,7 +179,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/PendingPhotos.tsx": [
       "discussion",
@@ -170,7 +188,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/PhotoIcons.tsx": [
       "discussion",
@@ -178,7 +197,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/usePhotoDraft.ts": [
       "discussion",
@@ -186,7 +206,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
@@ -194,7 +215,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/MemoryLineButton.tsx": [
       "discussion",
@@ -202,7 +224,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/MemoryLinePanel.tsx": [
       "discussion",
@@ -210,7 +233,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/MemoryLines.tsx": [
       "discussion",
@@ -218,7 +242,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/MemoryPanel.tsx": [
       "discussion",
@@ -226,7 +251,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/MessageBubble.tsx": [
       "discussion",
@@ -234,7 +260,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/MessageList.tsx": [
       "discussion",
@@ -242,7 +269,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/PhotoGrid.tsx": [
       "discussion",
@@ -250,7 +278,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/PhotoViewer.tsx": [
       "discussion",
@@ -258,7 +287,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/ToolSteps.tsx": [
       "discussion",
@@ -266,7 +296,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/components/useFade.ts": [
       "discussion",
@@ -274,7 +305,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/format/addresses.ts": [
       "discussion",
@@ -282,7 +314,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/format/conversationSources.ts": [
       "discussion",
@@ -290,7 +323,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/format/links.ts": [
       "discussion",
@@ -298,7 +332,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/format/memoryLine.ts": [
       "discussion",
@@ -306,7 +341,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/format/sites.ts": [
       "discussion",
@@ -314,7 +350,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ],
     "apps/mobile/src/format/textLength.ts": [
       "reglages",
@@ -323,7 +360,8 @@
       "recherche",
       "memoire",
       "signaler",
-      "outils"
+      "outils",
+      "photos"
     ]
   },
   "e2eServerFiles": [
@@ -344,6 +382,7 @@
     "message.yaml": 50,
     "outils-echec.yaml": 70,
     "outils-etapes.yaml": 80,
+    "photos.yaml": 70,
     "recherche-discussions.yaml": 100,
     "reglages.yaml": 33,
     "signaler-bug.yaml": 90,
