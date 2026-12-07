@@ -221,7 +221,7 @@ function checkedNote(note: JSONValue, name: string): JSONValue {
     if (!key.startsWith('untrusted')) {
       throw new Error(`A proposed note whose keys do not say untrusted…: ${name}`);
     }
-    marked[key] = neutralized(value);
+    marked[key] = neutralized(value as JSONValue);
   }
   return marked;
 }

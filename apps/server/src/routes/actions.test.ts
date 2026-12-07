@@ -260,6 +260,24 @@ describe('action routes', () => {
       return { ...test, action, edit };
     }
 
+    it('answers with the message of a target no longer there, at an edit too', async () => {
+      const t = await setup();
+      const { action } = seedAction(t.db, {
+        title: `En ${TEST_CHANGED_WORD} ${TEST_GONE_WORD}`,
+        body: 'Lait.',
+      });
+      // The owner edits the title to the one the service no longer knows.
+      expectError(
+        await t.edit(action.id, {
+          args: { title: `En ${TEST_GONE_WORD}`, body: 'Pommes.' },
+        }),
+        400,
+        'invalid_request',
+        "Ce que l'action visait n'est plus là.",
+      );
+      expect(t.db.actions.get(action.id)).toMatchObject({ state: 'pending' });
+    });
+
     it('keeps the arguments the server filled, whatever the edit sends under their key', async () => {
       const t = await stampedSetup();
       for (const args of [

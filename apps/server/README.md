@@ -1102,9 +1102,9 @@ Chaque route répond avec l'action (sans la réponse ni la discussion auxquelles
 
 ### Serveur de bout en bout
 
-Le serveur de bout en bout (`pnpm e2e:serve`) propose l'outil de test `test_note`, jamais enregistré en production : un message qui contient « propose une note » fait proposer au faux modèle la note « Courses » (« Lait, beurre et farine. »), qui répond « Je te propose cette note : confirme-la ou annule-la. ». Le titre de la note porte ce que l'outil en fait :
+Le serveur de bout en bout (`pnpm e2e:serve`) propose l'outil de test `test_note`, jamais enregistré en production : un message qui contient « propose une note » fait proposer au faux modèle la note « Courses » (« Lait, beurre et farine. »), qui répond « Je te propose cette note : confirme-la ou annule-la. ». Le titre de la note porte ce que l'outil en fait, par un mot inventé qui ne peut pas se trouver dans un vrai titre (`PANNE42`, `DECONNECTE42`, `CHANGE42`, `DISPARU42`, `INDISPONIBLE42`, `LENTE42`) :
 
-- « propose une note en panne » : le titre contient « panne » — la première confirmation échoue (`failed`, motif `outage`), la suivante réussit, sans écrire la note deux fois ;
+- « propose une note en panne » : la première confirmation échoue (`failed`, motif `outage`), la suivante réussit, sans écrire la note deux fois ;
 - « propose une note deconnectee » : motif `disconnected`, une fois ;
 - « propose une note change » : motif `changed`, une fois — « Revoir » rouvre la carte sur ce que le service dit maintenant, et la confirmation suivante réussit ;
 - « propose une note disparue » : motif `gone`, à chaque essai ;
