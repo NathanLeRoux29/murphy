@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { MAX_TOOL_CALLS_PER_REPLY, messageSchema } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { shownAction } from './actions';
 import { createDb, type Db } from './client';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
@@ -134,13 +135,15 @@ describe('MessageStore (in memory)', () => {
     const quiet = append('assistant');
     const proposing = append('assistant');
     const proposal = { title: 'Noter « lait »', detail: 'Ajouter « lait » à la liste.' };
-    const { messageId, conversationId, ...action } = db.actions.propose({
+    const stored = db.actions.propose({
       messageId: proposing.id,
       tool: 'shopping',
       args: { item: 'lait' },
       proposal,
     });
-    expect([messageId, conversationId]).toEqual([proposing.id, id]);
+    expect([stored.messageId, stored.conversationId]).toEqual([proposing.id, id]);
+    // As the app reads it: without the reply, nor the version of the row.
+    const action = shownAction(stored);
     const listed = db.messages.list(id);
     expect(listed.map((message) => message.actions)).toEqual([undefined, undefined, [action]]);
     expect(listed.map((message) => messageSchema.parse(message))).toEqual(listed);

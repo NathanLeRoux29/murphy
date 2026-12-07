@@ -410,7 +410,8 @@ describe('selectHistory', () => {
       [
         'failed',
         'Not confirmed: the run failed or was cut short, and may have been carried out all ' +
-          'the same. Never say it is done, nor that nothing was done. The owner may retry it.',
+          'the same. Never say it is done, nor that nothing was done. The owner may retry it, ' +
+          'or review it when the reason is changed: why it failed, when known, follows in failure.',
       ],
       [
         'cancelled',
@@ -426,6 +427,23 @@ describe('selectHistory', () => {
         state,
         outcome,
       });
+    });
+
+    it('tells the reason of a failure, and leaves it out when there is none', () => {
+      const changed = replyWith('Voilà.', [{ ...ACTION, state: 'failed', failure: 'changed' }]);
+      expect(noteOf(changed)).toEqual({
+        tool: 'report_issue',
+        untrustedTitle: ACTION.proposal.title,
+        state: 'failed',
+        failure: 'changed',
+        outcome:
+          'Not confirmed: the run failed or was cut short, and may have been carried out all ' +
+          'the same. Never say it is done, nor that nothing was done. The owner may retry it, ' +
+          'or review it when the reason is changed: why it failed, when known, follows in failure.',
+      });
+      expect(noteOf(replyWith('Voilà.', [{ ...ACTION, state: 'failed' }]))).not.toHaveProperty(
+        'failure',
+      );
     });
 
     it('gives the result of an action done', () => {

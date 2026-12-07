@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import {
   actionDecisionRequestSchema,
+  actionFailureSchema,
   actionProposalSchema,
   actionResultSchema,
   actionSchema,
@@ -60,6 +61,30 @@ describe('actionSchema', () => {
     ['a proposal without a detail', { proposal: { title: 'Titre' } }],
   ])('rejects an action with %s', (_name, fields) => {
     expect(() => actionSchema.parse({ ...pending, ...fields })).toThrow(ZodError);
+  });
+});
+
+describe('actionFailureSchema', () => {
+  it('pins the reasons a carried-out action may have failed', () => {
+    expect(actionFailureSchema.options).toEqual(['outage', 'disconnected', 'changed', 'gone']);
+  });
+
+  it('takes a failed action with its reason', () => {
+    const failed = { ...pending, state: 'failed', failure: 'changed' };
+    expect(actionSchema.parse(failed)).toEqual(failed);
+  });
+
+  it('reads a reason a newer server saved as none, and the action stays readable', () => {
+    const failed = { ...pending, state: 'failed', failure: 'postponed' };
+    expect(actionSchema.parse(failed)).toEqual({ ...pending, state: 'failed' });
+    expect(messageActionsSchema.parse([failed])).toEqual([{ ...pending, state: 'failed' }]);
+  });
+
+  it('reads a failed action without any reason as before', () => {
+    expect(actionSchema.parse({ ...pending, state: 'failed' })).toEqual({
+      ...pending,
+      state: 'failed',
+    });
   });
 });
 
@@ -122,12 +147,15 @@ describe('the bodies of the action routes', () => {
     }
   });
 
-  it('takes a decision: confirm or cancel', () => {
+  it('takes a decision: confirm, cancel or review', () => {
     expect(actionDecisionRequestSchema.parse({ decision: 'confirm' })).toEqual({
       decision: 'confirm',
     });
     expect(actionDecisionRequestSchema.parse({ decision: 'cancel' })).toEqual({
       decision: 'cancel',
+    });
+    expect(actionDecisionRequestSchema.parse({ decision: 'review' })).toEqual({
+      decision: 'review',
     });
     expect(() => actionDecisionRequestSchema.parse({ decision: 'approve' })).toThrow(ZodError);
     expect(() => actionDecisionRequestSchema.parse({})).toThrow(ZodError);

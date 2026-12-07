@@ -103,6 +103,7 @@ export const apiErrorCodeSchema = z.enum([
   'not_found',
   'conflict',
   'rate_limited',
+  'unavailable',
   'internal',
 ]);
 export const apiErrorSchema = z.object({

@@ -3,6 +3,7 @@ import {
   apiErrorSchema,
   messageListResponseSchema,
   type Action,
+  type ActionProposal,
   type StreamEvent,
 } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,9 @@ import { manualTimers } from '../../test/timers.js';
 import {
   createTestWriteTool,
   noteWriter,
+  TEST_CHANGED_WORD,
+  TEST_DISCONNECTED_WORD,
+  TEST_GONE_WORD,
   TEST_OUTAGE_WORD,
   TEST_WRITE_TOOL_NAME,
   TestNotebook,
@@ -24,7 +28,15 @@ import {
 } from '../../test/testWriteTool.js';
 import { shownAction } from '../db/actions.js';
 import type { Db } from '../db/client.js';
-import { ProposalRefusal } from '../tools/proposeAction.js';
+import type { FastifyReply } from 'fastify';
+import {
+  PROPOSAL_TIMEOUT_MS,
+  ProposalGone,
+  ProposalRefusal,
+  ProposalUnavailable,
+} from '../tools/proposeAction.js';
+import { clientGoneSignal } from './actions.js';
+import type { Timers } from '../timers.js';
 import type { ToolContext, ToolDefinition, ToolResult } from '../tools/registry.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
@@ -248,6 +260,24 @@ describe('action routes', () => {
       return { ...test, action, edit };
     }
 
+    it('answers with the message of a target no longer there, at an edit too', async () => {
+      const t = await setup();
+      const { action } = seedAction(t.db, {
+        title: `En ${TEST_CHANGED_WORD} ${TEST_GONE_WORD}`,
+        body: 'Lait.',
+      });
+      // The owner edits the title to the one the service no longer knows.
+      expectError(
+        await t.edit(action.id, {
+          args: { title: `En ${TEST_GONE_WORD}`, body: 'Pommes.' },
+        }),
+        400,
+        'invalid_request',
+        "Ce que l'action visait n'est plus là.",
+      );
+      expect(t.db.actions.get(action.id)).toMatchObject({ state: 'pending' });
+    });
+
     it('keeps the arguments the server filled, whatever the edit sends under their key', async () => {
       const t = await stampedSetup();
       for (const args of [
@@ -288,6 +318,194 @@ describe('action routes', () => {
         'conflict',
         "Cette action n'est plus disponible.",
       );
+    });
+
+    /**
+     * The test write tool, its card and its server arguments read from a service, awaited. The
+     * action is seeded with the server arguments the tool filled at its proposal.
+     */
+    async function slowSetup({
+      proposal,
+      collect = () => Promise.resolve('du serveur'),
+      timers,
+    }: {
+      proposal?: ToolDefinition['proposal'];
+      collect?: NonNullable<ToolDefinition['serverArgs']>['collect'];
+      timers?: Timers;
+    } = {}) {
+      const parameters = z.object({
+        title: z.string().min(1),
+        body: z.string(),
+        stamp: z.string().optional(),
+      });
+      const definition: ToolDefinition = {
+        ...createTestWriteTool(),
+        parameters,
+        proposal:
+          proposal ??
+          ((args) => {
+            const { title, body, stamp } = args as z.output<typeof parameters>;
+            return { title, detail: `${body} (${stamp ?? 'rien'})` };
+          }),
+        serverArgs: { key: 'stamp', collect },
+      };
+      const test = await startTestServer({
+        extraTools: [definition],
+        ...(timers === undefined ? {} : { timers }),
+      });
+      const { action } = seedAction(test.db, { ...NOTE, stamp: 'du serveur' } as TestNote);
+      test.db.actions.edit(action.id, {
+        args: { ...NOTE, stamp: 'du serveur' },
+        proposal: { title: NOTE.title, detail: `${NOTE.body} (du serveur)` },
+      });
+      const edit = (args: object) =>
+        test.app.inject({
+          method: 'PATCH',
+          url: `/actions/${action.id}`,
+          headers: test.authHeaders,
+          payload: { args },
+        });
+      return { ...test, action, edit };
+    }
+
+    it('rebuilds the card from a service the tool read again, awaited', async () => {
+      const t = await slowSetup({
+        proposal: async (args) => {
+          const { title, body, stamp } = args as { title: string; body: string; stamp?: string };
+          // Awaited: the route must hold the card for a service that answers late.
+          await Promise.resolve();
+          return { title, detail: `${body} (reçu : ${stamp ?? 'rien'})` };
+        },
+      });
+      const response = await t.edit({ title: 'Marché', body: 'Pommes.' });
+
+      expect(response.statusCode).toBe(200);
+      expect(actionSchema.parse(response.json())).toMatchObject({
+        args: { title: 'Marché', body: 'Pommes.', stamp: 'du serveur' },
+        proposal: { title: 'Marché', detail: 'Pommes. (reçu : du serveur)' },
+      });
+    });
+
+    it('answers 503 unavailable, with the message of the tool, when the service the card reads is down', async () => {
+      const t = await slowSetup({
+        proposal: () => {
+          throw new ProposalUnavailable(
+            'Not proposed: the service is down. Nothing was done.',
+            'Le service est en panne. Réessaie dans un instant.',
+          );
+        },
+      });
+      expectError(
+        await t.edit({ title: 'Marché', body: 'Pommes.' }),
+        503,
+        'unavailable',
+        'Le service est en panne. Réessaie dans un instant.',
+      );
+      expect(t.db.actions.get(t.action.id)?.state).toBe('pending');
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...NOTE, stamp: 'du serveur' });
+    });
+
+    it('answers 503 unavailable once the deadline of the reading passed, without the tool ending', async () => {
+      const fakeTimers = manualTimers();
+      const t = await slowSetup({
+        proposal: () => new Promise(() => undefined),
+        timers: fakeTimers,
+      });
+      const editing = t.edit({ title: 'Marché', body: 'Pommes.' });
+      // The route starts the deadline only once it reached the proposal.
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(PROPOSAL_TIMEOUT_MS);
+
+      expectError(
+        await editing,
+        503,
+        'unavailable',
+        "Le service n'a pas répondu à temps. Réessaie dans un instant.",
+      );
+      expect(t.db.actions.get(t.action.id)?.state).toBe('pending');
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...NOTE, stamp: 'du serveur' });
+    });
+
+    it('keeps no deadline timer once the card is rebuilt', async () => {
+      const fakeTimers = manualTimers();
+      const t = await slowSetup({ timers: fakeTimers });
+      await t.edit({ title: 'Marché', body: 'Pommes.' });
+
+      expect(fakeTimers.pending()).toBe(0);
+    });
+
+    it('refuses an edit whose action changed while the service was read', async () => {
+      let go: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      let entered = 0;
+      const t = await slowSetup({
+        proposal: async (args) => {
+          entered += 1;
+          // Only the first edit waits for its service; the second one goes through.
+          if (entered === 1) await gate;
+          const { title, body, stamp } = args as { title: string; body: string; stamp?: string };
+          return { title, detail: `${body} (${stamp ?? 'rien'})` };
+        },
+      });
+      // The first edit reads the action, then waits for its slow service.
+      const first = t.edit({ title: 'Marché', body: 'Pommes.' });
+      await vi.waitFor(() => {
+        expect(entered).toBe(1);
+      });
+      // A second one goes through while the first one still waits.
+      const second = await t.edit({ title: 'Poires', body: 'Poires.' });
+      expect(second.statusCode).toBe(200);
+      go();
+
+      expectError(
+        await first,
+        409,
+        'conflict',
+        'Cette action a changé pendant la lecture du service. Réessaie.',
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({
+        state: 'pending',
+        args: { title: 'Poires', body: 'Poires.', stamp: 'du serveur' },
+      });
+    });
+
+    it('stops reading the service when the client leaves, and keeps the action pending', async () => {
+      const seen: AbortSignal[] = [];
+      const t = await slowSetup({
+        proposal: (_args, context) =>
+          new Promise<ActionProposal>((_resolve, reject) => {
+            seen.push(context.signal);
+            context.signal.addEventListener(
+              'abort',
+              () => {
+                reject(new Error('left'));
+              },
+              { once: true },
+            );
+          }),
+      });
+      const client = new AbortController();
+      const response = fetch(`${t.url}/actions/${t.action.id}`, {
+        method: 'PATCH',
+        headers: { ...t.authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ args: { title: 'Marché', body: 'Pommes.' } }),
+        signal: client.signal,
+      }).catch(() => undefined);
+      await vi.waitFor(() => {
+        expect(seen).toHaveLength(1);
+      });
+      client.abort();
+      await vi.waitFor(() => {
+        expect(seen[0]?.aborted).toBe(true);
+      });
+      await response;
+
+      expect(t.db.actions.get(t.action.id)?.state).toBe('pending');
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...NOTE, stamp: 'du serveur' });
     });
   });
 
@@ -345,6 +563,43 @@ describe('action routes', () => {
       expect(run).toHaveBeenCalledTimes(2);
     });
 
+    it.each(['outage', 'disconnected', 'changed', 'gone'] as const)(
+      'records the reason of a failure, shows it in the messages, and clears it at the next attempt: %s',
+      async (failure) => {
+        const results: ToolResult[] = [
+          { ok: false, error: 'Down.', failure },
+          { ok: true, value: { label: 'Notée' } },
+        ];
+        const run = vi.fn(() => {
+          const result = results.shift();
+          if (result === undefined) throw new Error('No more results.');
+          return Promise.resolve(result);
+        });
+        const t = await setup(run);
+        const { conversationId, action } = seedAction(t.db);
+
+        expect((await t.confirm(action.id)).json()).toEqual({
+          ...action,
+          state: 'failed',
+          failure,
+        });
+        expect(await t.actionsOf(conversationId)).toEqual([
+          undefined,
+          [{ ...action, state: 'failed', failure }],
+        ]);
+        // A new attempt knows no reason, whatever it ends with.
+        expect((await t.confirm(action.id)).json()).toEqual({
+          ...action,
+          state: 'done',
+          result: { label: 'Notée' },
+        });
+        expect(await t.actionsOf(conversationId)).toEqual([
+          undefined,
+          [{ ...action, state: 'done', result: { label: 'Notée' } }],
+        ]);
+      },
+    );
+
     it('fails when the tool throws, keeping its message out of the answer', async () => {
       const t = await setup(() => Promise.reject(new Error('secret du propriétaire')));
       const { action } = seedAction(t.db);
@@ -358,6 +613,36 @@ describe('action routes', () => {
       const t = await setup();
       const { action } = seedAction(t.db, { title: `En ${TEST_OUTAGE_WORD}`, body: 'Lait.' });
       expect(actionSchema.parse((await t.confirm(action.id)).json()).state).toBe('failed');
+    });
+
+    it.each([
+      [TEST_OUTAGE_WORD, 'outage'],
+      [TEST_DISCONNECTED_WORD, 'disconnected'],
+      [TEST_CHANGED_WORD, 'changed'],
+    ] as const)(
+      'fails once per action, with the reason its title names: %s',
+      async (word, failure) => {
+        const t = await setup();
+        const { action } = seedAction(t.db, { title: `En ${word}`, body: 'Lait.' });
+
+        expect((await t.confirm(action.id)).json()).toMatchObject({ state: 'failed', failure });
+        // The next attempt goes through: the reason was for that attempt alone.
+        expect((await t.confirm(action.id)).json()).toMatchObject({ state: 'done' });
+      },
+    );
+
+    it('fails gone, every time, for a note that is no longer there', async () => {
+      const t = await setup();
+      const { action } = seedAction(t.db, { title: `En ${TEST_GONE_WORD}`, body: 'Lait.' });
+
+      expect((await t.confirm(action.id)).json()).toMatchObject({
+        state: 'failed',
+        failure: 'gone',
+      });
+      expect((await t.confirm(action.id)).json()).toMatchObject({
+        state: 'failed',
+        failure: 'gone',
+      });
     });
 
     it('sends once at a time: a second confirmation during the run is refused', async () => {
@@ -409,7 +694,7 @@ describe('action routes', () => {
           await t.decide(action.id, payload),
           400,
           'invalid_request',
-          'Décision invalide : confirm ou cancel.',
+          'Décision invalide : confirm, cancel ou review.',
         );
         expect(t.db.actions.get(action.id)?.state).toBe('pending');
       },
@@ -557,6 +842,369 @@ describe('action routes', () => {
     });
   });
 
+  describe('POST /actions/:id/decision review', () => {
+    /** The note of a review setup, whose title makes the default run fail of the reason changed. */
+    const REVIEW_NOTE: TestNote = { title: `En ${TEST_CHANGED_WORD}`, body: 'Lait.' };
+
+    /**
+     * The app with the test tool, its server arguments counted at each collection, and an action
+     * failed of the reason `changed`.
+     */
+    async function reviewSetup({
+      proposal,
+      collect,
+      timers,
+    }: {
+      proposal?: ToolDefinition['proposal'];
+      collect?: NonNullable<ToolDefinition['serverArgs']>['collect'];
+      timers?: Timers;
+    } = {}) {
+      let collectCalls = 0;
+      const parameters = z.object({
+        title: z.string().min(1),
+        body: z.string(),
+        stamp: z.string().optional(),
+      });
+      const definition: ToolDefinition = {
+        ...createTestWriteTool(),
+        parameters,
+        proposal:
+          proposal ??
+          ((args) => {
+            const { title, body, stamp } = args as z.output<typeof parameters>;
+            return { title, detail: `${body} (${stamp ?? 'rien'})` };
+          }),
+        serverArgs: {
+          key: 'stamp',
+          collect:
+            collect ??
+            (() => {
+              collectCalls += 1;
+              return `du serveur ${String(collectCalls)}`;
+            }),
+        },
+      };
+      const test = await startTestServer({
+        extraTools: [definition],
+        ...(timers === undefined ? {} : { timers }),
+      });
+      const { conversationId, action: pending } = seedAction(test.db, REVIEW_NOTE);
+      // What the server filled at the proposal, as it stands when the review starts.
+      test.db.actions.edit(pending.id, {
+        args: { ...REVIEW_NOTE, stamp: 'lu avant' },
+        proposal: { title: REVIEW_NOTE.title, detail: `${REVIEW_NOTE.body} (lu avant)` },
+      });
+      const decided = await test.app.inject({
+        method: 'POST',
+        url: `/actions/${pending.id}/decision`,
+        headers: test.authHeaders,
+        payload: { decision: 'confirm' },
+      });
+      const failed = actionSchema.parse(decided.json());
+      if (failed.state !== 'failed' || failed.failure !== 'changed') {
+        throw new Error('The action did not fail of the reason changed.');
+      }
+      const decide = (id: string, decision: string) =>
+        test.app.inject({
+          method: 'POST',
+          url: `/actions/${id}/decision`,
+          headers: test.authHeaders,
+          payload: { decision },
+        });
+      const actionsOf = async (conversationId: string) => {
+        const response = await test.app.inject({
+          method: 'GET',
+          url: `/conversations/${conversationId}/messages`,
+          headers: test.authHeaders,
+        });
+        return messageListResponseSchema.parse(response.json()).messages.map((m) => m.actions);
+      };
+      return {
+        ...test,
+        conversationId,
+        action: failed,
+        review: () => decide(pending.id, 'review'),
+        confirm: (id: string) => decide(id, 'confirm'),
+        actionsOf,
+      };
+    }
+
+    it('reopens it: pending again, the server arguments collected anew, the card built again', async () => {
+      const t = await reviewSetup();
+      const response = await t.review();
+
+      expect(response.statusCode).toBe(200);
+      const reviewed = actionSchema.parse(response.json());
+      expect(reviewed).toMatchObject({
+        state: 'pending',
+        args: { ...REVIEW_NOTE, stamp: 'du serveur 1' },
+        proposal: { title: REVIEW_NOTE.title, detail: `${REVIEW_NOTE.body} (du serveur 1)` },
+      });
+      expect(reviewed.failure).toBeUndefined();
+      expect(await t.actionsOf(t.conversationId)).toEqual([undefined, [reviewed]]);
+      // The owner decides again on what the service says now: the retry goes through.
+      expect((await t.confirm(reviewed.id)).json()).toMatchObject({ state: 'done' });
+    });
+
+    it('refuses to review an action that is not failed of the reason changed', async () => {
+      const t = await setup();
+      const pending = seedAction(t.db).action;
+      expectError(
+        await t.decide(pending.id, { decision: 'review' }),
+        409,
+        'conflict',
+        'Cette action attend encore ta décision.',
+      );
+      expect((await t.confirm(pending.id)).json()).toMatchObject({ state: 'done' });
+      expectError(
+        await t.decide(pending.id, { decision: 'review' }),
+        409,
+        'conflict',
+        'Cette action est déjà faite.',
+      );
+
+      const failedOutage = seedAction(t.db, {
+        title: `En ${TEST_OUTAGE_WORD}`,
+        body: 'Lait.',
+      }).action;
+      await t.confirm(failedOutage.id);
+      expectError(
+        await t.decide(failedOutage.id, { decision: 'review' }),
+        409,
+        'conflict',
+        "Cette action n'est pas en échec d'un changement.",
+      );
+      expect((await t.cancel(failedOutage.id)).json()).toMatchObject({ state: 'cancelled' });
+      expectError(
+        await t.decide(failedOutage.id, { decision: 'review' }),
+        409,
+        'conflict',
+        'Cette action est annulée.',
+      );
+    });
+
+    it('answers 404 for an unknown action', async () => {
+      const t = await setup();
+      expectError(
+        await t.decide(UNKNOWN_ID, { decision: 'review' }),
+        404,
+        'not_found',
+        'Action introuvable.',
+      );
+    });
+
+    it('refuses a review while the action runs: one decision at a time', async () => {
+      let finish: (result: ToolResult) => void = () => undefined;
+      const run = vi.fn(
+        () =>
+          new Promise<ToolResult>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const t = await setup(run);
+      const { action } = seedAction(t.db);
+      const confirming = t.confirm(action.id);
+      await vi.waitFor(() => {
+        expect(run).toHaveBeenCalledOnce();
+      });
+
+      expectError(
+        await t.decide(action.id, { decision: 'review' }),
+        409,
+        'conflict',
+        CONFLICTS.running,
+      );
+      finish({ ok: true, value: { label: 'Notée' } });
+      expect((await confirming).json()).toMatchObject({ state: 'done' });
+      // Only the confirmation carried the action out.
+      expect(run).toHaveBeenCalledOnce();
+    });
+
+    it('lets a confirmation win over a review still reading its service', async () => {
+      let go: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      let entered = 0;
+      const t = await reviewSetup({
+        proposal: async (args) => {
+          entered += 1;
+          // Only the review waits for its service.
+          if (entered === 1) await gate;
+          const { title, body, stamp } = args as {
+            title: string;
+            body: string;
+            stamp?: string;
+          };
+          return { title, detail: `${body} (${stamp ?? 'rien'})` };
+        },
+      });
+      const reviewing = t.review();
+      await vi.waitFor(() => {
+        expect(entered).toBe(1);
+      });
+      // The owner confirms while the review still reads: the confirmation wins, the run happens
+      // once, and the review finds an action no longer failed of the reason changed.
+      expect((await t.confirm(t.action.id)).json()).toMatchObject({ state: 'done' });
+      go();
+
+      expectError(
+        await reviewing,
+        409,
+        'conflict',
+        "Cette action a changé d'état pendant la relecture. Réessaie.",
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'done' });
+    });
+
+    it('answers 503 unavailable when the service cannot be read, and keeps the action as it was', async () => {
+      const t = await reviewSetup({
+        proposal: () => {
+          throw new ProposalUnavailable(
+            'Not proposed: the service is down. Nothing was done.',
+            'Le service est en panne. Réessaie dans un instant.',
+          );
+        },
+      });
+      expectError(
+        await t.review(),
+        503,
+        'unavailable',
+        'Le service est en panne. Réessaie dans un instant.',
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'failed', failure: 'changed' });
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...REVIEW_NOTE, stamp: 'lu avant' });
+    });
+
+    it('keeps the action failed of the reason gone when the tool says the target is no longer there', async () => {
+      const t = await reviewSetup({
+        proposal: () => {
+          throw new ProposalGone(
+            'Not proposed: what the action acts on is no longer there.',
+            "Cet événement n'est plus dans ton agenda.",
+          );
+        },
+      });
+      const response = await t.review();
+
+      expect(response.statusCode).toBe(200);
+      expect(actionSchema.parse(response.json())).toMatchObject({
+        state: 'failed',
+        failure: 'gone',
+      });
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'failed', failure: 'gone' });
+      expect(await t.actionsOf(t.conversationId)).toEqual([
+        undefined,
+        [{ ...t.action, failure: 'gone' }],
+      ]);
+    });
+
+    it('refuses to review an action whose tool is no longer offered', async () => {
+      const plain = await buildTestApp();
+      const { action } = seedAction(plain.db);
+      plain.db.actions.start(action.id);
+      plain.db.actions.finish(action.id, { state: 'failed', failure: 'changed' });
+      expectError(
+        await plain.app.inject({
+          method: 'POST',
+          url: `/actions/${action.id}/decision`,
+          headers: plain.authHeaders,
+          payload: { decision: 'review' },
+        }),
+        409,
+        'conflict',
+        "Cette action n'est plus disponible.",
+      );
+    });
+
+    it('answers 503 unavailable once the deadline of the review passed, without the tool ending', async () => {
+      const fakeTimers = manualTimers();
+      const t = await reviewSetup({
+        proposal: () => new Promise<ActionProposal>(() => undefined),
+        timers: fakeTimers,
+      });
+      const reviewing = t.review();
+      // The route starts the deadline only once it reached the proposal.
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(PROPOSAL_TIMEOUT_MS);
+
+      expectError(
+        await reviewing,
+        503,
+        'unavailable',
+        "Le service n'a pas répondu à temps. Réessaie dans un instant.",
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'failed', failure: 'changed' });
+    });
+
+    it('passes a review taken while the reply streams into its stream', async () => {
+      const fakeTimers = manualTimers();
+      const server = await startTestServer({
+        extraTools: [createTestWriteTool()],
+        fakeTimers,
+      });
+      const { id: conversationId } = server.db.conversations.create();
+      const changedNote = { ...NOTE, title: `En ${TEST_CHANGED_WORD}` };
+      server.fake.enqueueStream(
+        {
+          kind: 'toolCalls',
+          calls: [{ name: TEST_WRITE_TOOL_NAME, arguments: JSON.stringify(changedNote) }],
+        },
+        { kind: 'stream', chunks: ['Confirme-la.'], firstChunkDelayMs: 1_000 },
+      );
+      const response = await fetch(`${server.url}/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        headers: { ...server.authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ content: 'Note les courses.' }),
+      });
+      const events = sseEvents(response);
+      const seen: StreamEvent[] = [];
+      let proposed: Action | undefined;
+      while (proposed === undefined) {
+        const next = await events.next();
+        if (next.done === true) throw new Error('The stream ended before the proposal.');
+        seen.push(next.value);
+        if (next.value.type === 'action-proposed') proposed = next.value.action;
+      }
+
+      const decide = async (decision: string) => {
+        const decided = await fetch(`${server.url}/actions/${proposed.id}/decision`, {
+          method: 'POST',
+          headers: { ...server.authHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({ decision }),
+        });
+        return actionSchema.parse(await decided.json());
+      };
+      expect((await decide('confirm')).state).toBe('failed');
+      const reviewed = await decide('review');
+      expect(reviewed.state).toBe('pending');
+      expect((await decide('confirm')).state).toBe('done');
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(1_000);
+      for await (const event of events) seen.push(event);
+
+      expect(seen.filter((event) => event.type.startsWith('action-'))).toEqual([
+        { type: 'action-proposed', action: proposed },
+        { type: 'action-decided', action: { ...proposed, state: 'running' } },
+        { type: 'action-decided', action: { ...proposed, state: 'failed', failure: 'changed' } },
+        { type: 'action-decided', action: reviewed },
+        { type: 'action-decided', action: { ...reviewed, state: 'running' } },
+        {
+          type: 'action-decided',
+          action: {
+            ...reviewed,
+            state: 'done',
+            result: { label: `Note « En ${TEST_CHANGED_WORD} » enregistrée` },
+          },
+        },
+      ]);
+    });
+  });
+
   it('passes a decision taken while the reply streams into its stream', async () => {
     const fakeTimers = manualTimers();
     const server = await startTestServer({
@@ -609,5 +1257,25 @@ describe('action routes', () => {
       { type: 'action-decided', action: { ...proposed, state: 'running' } },
       { type: 'action-decided', action: done },
     ]);
+  });
+});
+
+describe('clientGoneSignal', () => {
+  /** The slice of a reply that `clientGoneSignal` watches. */
+  function reply(destroyed: boolean): FastifyReply {
+    return { raw: { destroyed, once: vi.fn() } } as unknown as FastifyReply;
+  }
+
+  it('stops at once when the client is already gone', () => {
+    const signal = clientGoneSignal(reply(true));
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('waits for the client while it is still there', () => {
+    const raw = { destroyed: false, once: vi.fn() };
+    const signal = clientGoneSignal({ raw } as unknown as FastifyReply);
+    expect(signal.aborted).toBe(false);
+    // The leaving is watched on the response, never on the request.
+    expect(raw.once).toHaveBeenCalledWith('close', expect.any(Function));
   });
 });

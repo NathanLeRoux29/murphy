@@ -396,6 +396,7 @@ describe('enums and limits', () => {
       'not_found',
       'conflict',
       'rate_limited',
+      'unavailable',
       'internal',
     ]);
   });

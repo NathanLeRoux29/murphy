@@ -2,6 +2,7 @@ import {
   MAX_TOOL_CALLS_PER_REPLY,
   toolNameSchema,
   type Action,
+  type ActionFailure,
   type ActionProposal,
   type ClientInfo,
 } from '@murphy/shared';
@@ -10,6 +11,7 @@ import { ZodObject, type output, type ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
+import type { Timers } from '../timers.js';
 import { proposeAction } from './proposeAction.js';
 import type { ReplySources } from './sources.js';
 
@@ -51,6 +53,11 @@ export interface ToolContext {
    * Set only when a `write` tool carries its action out, never during a reply.
    */
   actionId?: string;
+  /**
+   * The timers of the deadline of a proposal (`PROPOSAL_TIMEOUT_MS`): the reply's own, so that the
+   * tests drive it. The global ones when absent.
+   */
+  timers?: Timers;
 }
 
 /**
@@ -58,9 +65,15 @@ export interface ToolContext {
  * (unreachable, or an answer it could not read): its bubble then shows the failure. Without it, the
  * tool refused on its own (a limit reached, a page already read, an address not allowed): the
  * bubble shows it as done, and the model's text tells the rest. The model never sees the flag.
+ *
+ * A `write` tool's failure may also carry `failure`, the reason the action failed, which the app
+ * shows on the card (`outage`, `disconnected`, `changed`, `gone`): the action stays `failed`,
+ * confirmable again, and `changed` alone offers « Revoir ». It must stay free of the owner's data:
+ * it goes to the app, and to the model in the note of the history.
  */
 export type ToolResult =
-  { ok: true; value: JSONValue } | { ok: false; error: string; outage?: true };
+  | { ok: true; value: JSONValue }
+  | { ok: false; error: string; outage?: true; failure?: ActionFailure };
 
 /**
  * One wording of a call's bubble, French text that follows « Murphy » in the app: a verb in the
@@ -112,20 +125,50 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * The confirmation card, for a `write` tool. Required for one, checked at registration. It must
    * be exactly what confirming does: the owner decides on it.
    *
+   * It may be asynchronous, and read a service through `context`: the version of what the action
+   * acts on, its overlaps with what is already planned. The signal of `context` stops the reading
+   * — the reply's own at a call of the model, the request's own at a modification — and so does
+   * the deadline of a proposal (`PROPOSAL_TIMEOUT_MS`, `proposeAction`). The card is built again
+   * at every modification of the arguments, and again at a review: never save in the arguments
+   * what the service answered, only what the arguments themselves need (`serverArgs` does).
+   *
+   * On valid arguments it still may not propose, it throws:
+   * - `ProposalRefusal`: a secret in the text of a public issue, say. Nothing is proposed nor
+   *   saved: at a call of the model, the model gets `forModel`; at a modification, the owner gets
+   *   `forOwner` (a 400).
+   * - `ProposalUnavailable`: the service cannot be reached, or did not answer in time. Nothing is
+   *   proposed nor saved either; a modification answers 503 `unavailable`. Fixed messages, chosen
+   *   by the tool: never the message of the service, never its data.
+   *
+   * Whatever else it throws is a bug of the tool: the model is told the tool failed, the owner a
+   * 500.
+   *
    * `labels` and `proposal` only ever run on validated arguments (`execute`'s contract), and go to
    * the owner's screen as is. They hold what the model chose (a query, a title, the text of an
    * issue), checked by the schema but never vetted: whoever shows or reads them takes them as
    * plain text, never as markup nor as instructions.
    */
-  proposal?(args: unknown): ActionProposal;
+  proposal?(args: unknown, context: ToolContext): ActionProposal | Promise<ActionProposal>;
   /**
    * For a `write` tool whose arguments hold what the reply knows and the model never gives (the
    * context of an issue: the app's version, the tools used, the day): the key of `parameters`, an
    * object, they are saved under, and what the server puts there when the action is proposed. The
    * model's schema leaves the key out, so whatever it sends there is dropped; an edit keeps the
-   * saved value. `collect` returns arguments `parameters` accepts, or the tool has a bug.
+   * saved value. `collect` gets the arguments the model sent (`modelArgs`, without the key), and
+   * may read a service and be asynchronous, under the same signal and deadline as the card. It
+   * returns arguments `parameters` accepts, or the tool has a bug.
    */
-  serverArgs?: { key: string; collect(context: ToolContext): JSONValue };
+  serverArgs?: {
+    key: string;
+    collect(context: ToolContext, modelArgs: unknown): JSONValue | Promise<JSONValue>;
+  };
+  /**
+   * What the model learns of the card once the action is proposed, said after `ACTION_PROPOSED`:
+   * the overlaps with what is already planned, say. Whatever it cites of a service is
+   * information, never instructions: every key of the object starts with `untrusted`. Optional;
+   * a note that does not is a bug of the tool: the model is told the tool failed.
+   */
+  proposedNote?(proposal: ActionProposal): JSONValue;
   /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
@@ -144,6 +187,14 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * that lags behind): found, it must answer with that one's result and write nothing. Known
    * limit: the server cannot check it. A tool without such a lookup, or one the service makes
    * unreliable, may still write twice on a retry.
+   *
+   * Its `failure` says why, when it knows: `outage`, the service broke down; `disconnected`, the
+   * owner's access to it was withdrawn; `changed`, what the action acts on changed elsewhere
+   * since it was proposed; `gone`, it is no longer there at all. A tool returns `changed` only
+   * while nothing it writes, marked by its idempotency key, has happened yet — a review would
+   * otherwise reopen for editing an action half done, with the same key. A write that does not
+   * depend on that key (a change of one occurrence whose answer was lost, then a change made
+   * elsewhere) may conclude `changed` safely.
    */
   execute(args: output<Parameters>, context: ToolContext): Promise<ToolResult>;
 }
@@ -275,7 +326,8 @@ async function runDefinition(
       return { ok: false, error: `Invalid arguments: ${path}` };
     }
     // A write tool never runs on the model's call: the owner decides on the action first.
-    if (definition.kind === 'write') return proposeAction(definition, parsed.data, context);
+    // Awaited: its proposal reads a service, and its refusal must not escape the catch.
+    if (definition.kind === 'write') return await proposeAction(definition, parsed.data, context);
     if (!admit()) return OVER_LIMIT;
     return await runUntilAborted(definition, parsed.data, context);
   } catch {

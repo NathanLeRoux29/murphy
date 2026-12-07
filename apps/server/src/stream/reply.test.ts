@@ -917,7 +917,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     // The tools run against the reply's database and conversation, and number their pages in the
-    // reply's sources.
+    // reply's sources. The reply's timers carry the deadline of a proposal.
     expect(llm.calls[0]?.tools).toEqual({
       definitions: tools,
       db: t.db,
@@ -931,6 +931,7 @@ describe('streamAssistantReply', () => {
         previousTools: [],
         toolsUsed: expect.any(Function) as unknown,
       },
+      timers: t.context.timers,
     });
   });
 

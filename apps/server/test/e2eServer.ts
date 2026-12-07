@@ -36,7 +36,16 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
-import { createTestWriteTool, TEST_OUTAGE_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
+import {
+  createTestWriteTool,
+  TEST_CHANGED_WORD,
+  TEST_DISCONNECTED_WORD,
+  TEST_GONE_WORD,
+  TEST_OUTAGE_WORD,
+  TEST_SLOW_WORD,
+  TEST_UNAVAILABLE_WORD,
+  TEST_WRITE_TOOL_NAME,
+} from './testWriteTool.js';
 
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
@@ -150,10 +159,21 @@ const E2E_CALENDAR_FAILED_REPLY = "Je n'ai pas pu regarder ton agenda, réessaie
  */
 export const E2E_ACTION_TRIGGER = 'propose une note';
 /**
- * Words that make it propose the same note, its title naming a breakdown: confirming it fails
- * until the owner edits the title.
+ * Words that make it propose the same note, its title naming what the test tool does with it:
+ * a breakdown at the first confirmation (`E2E_ACTION_OUTAGE_TRIGGER`), an access withdrawn
+ * (`…_DISCONNECTED_TRIGGER`), a change made elsewhere (`…_CHANGED_TRIGGER`, whose review the
+ * owner may ask for), a note no longer there (`…_GONE_TRIGGER`), a card the service cannot
+ * build (`…_UNAVAILABLE_TRIGGER`, nothing proposed), a card that takes its time
+ * (`…_ASYNC_TRIGGER`).
  */
 export const E2E_ACTION_OUTAGE_TRIGGER = 'propose une note en panne';
+export const E2E_ACTION_DISCONNECTED_TRIGGER = 'propose une note deconnectee';
+export const E2E_ACTION_CHANGED_TRIGGER = 'propose une note change';
+export const E2E_ACTION_GONE_TRIGGER = 'propose une note disparue';
+export const E2E_ACTION_UNAVAILABLE_TRIGGER = 'propose une note indisponible';
+export const E2E_ACTION_ASYNC_TRIGGER = 'propose une note lente';
+/** A card the owner may review, whose target is no longer there when they ask for the review. */
+export const E2E_ACTION_REVIEW_GONE_TRIGGER = 'propose une note change disparue';
 /** The note the fake model proposes. */
 export const E2E_NOTE = { title: 'Courses', body: 'Lait, beurre et farine.' };
 /** Murphy's reply once the note is proposed: nothing is done yet. */
@@ -229,9 +249,23 @@ function afterIssue(result: unknown): StreamScenario {
 /** The call of the test write tool a message asks for, if any. */
 function actionRequest(body: unknown): StreamScenario | undefined {
   if (!asksFor(body, E2E_ACTION_TRIGGER)) return undefined;
-  const note = asksFor(body, E2E_ACTION_OUTAGE_TRIGGER)
-    ? { ...E2E_NOTE, title: `${E2E_NOTE.title} en ${TEST_OUTAGE_WORD}` }
-    : E2E_NOTE;
+  // The longest trigger first: a shorter one holds inside a longer one.
+  const title = asksFor(body, E2E_ACTION_REVIEW_GONE_TRIGGER)
+    ? `${E2E_NOTE.title} ${TEST_CHANGED_WORD} ${TEST_GONE_WORD}`
+    : asksFor(body, E2E_ACTION_OUTAGE_TRIGGER)
+      ? `${E2E_NOTE.title} en ${TEST_OUTAGE_WORD}`
+      : asksFor(body, E2E_ACTION_DISCONNECTED_TRIGGER)
+        ? `${E2E_NOTE.title} ${TEST_DISCONNECTED_WORD}`
+        : asksFor(body, E2E_ACTION_CHANGED_TRIGGER)
+          ? `${E2E_NOTE.title} ${TEST_CHANGED_WORD}`
+          : asksFor(body, E2E_ACTION_GONE_TRIGGER)
+            ? `${E2E_NOTE.title} ${TEST_GONE_WORD}`
+            : asksFor(body, E2E_ACTION_UNAVAILABLE_TRIGGER)
+              ? `${E2E_NOTE.title} ${TEST_UNAVAILABLE_WORD}`
+              : asksFor(body, E2E_ACTION_ASYNC_TRIGGER)
+                ? `${E2E_NOTE.title} ${TEST_SLOW_WORD}`
+                : E2E_NOTE.title;
+  const note = { ...E2E_NOTE, title };
   return {
     kind: 'toolCalls',
     calls: [{ name: TEST_WRITE_TOOL_NAME, arguments: JSON.stringify(note) }],
@@ -504,7 +538,9 @@ export interface E2eServer extends RunningServer {
  * « crêpes », then gets `E2E_CONVERSATION_SEARCH_REPLY`, or
  * `E2E_CONVERSATION_NOT_FOUND_REPLY` when nothing was found; one holding a memory trigger makes
  * it remember, update or forget a fact, see `memoryRequest`; one holding `E2E_ACTION_TRIGGER`
- * makes it propose a note through the test write tool, see `actionRequest`; one holding a
+ * makes it propose a note through the test write tool, its title naming what the tool does with
+ * it (a breakdown, an access withdrawn, a change made elsewhere, a note no longer there, a card
+ * the service cannot build, a card that takes its time), see `actionRequest`; one holding a
  * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`; one holding
  * `E2E_CALENDAR_TRIGGER` makes it read the agenda with `calendar_events` on the fixed day of the
  * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
