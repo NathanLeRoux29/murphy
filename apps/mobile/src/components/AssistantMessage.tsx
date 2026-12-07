@@ -1,6 +1,7 @@
 import type { Action, ConversationSource, ReplySource } from '@murphy/shared';
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -28,6 +29,7 @@ import { markdownStyles, markdownTheme, REPLY_PADDING, replyMarkdown } from './m
 import { MemoryLines } from './MemoryLines';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 import { StepList, StepsButton } from './ToolSteps';
+import { useReducedMotion } from './useReducedMotion';
 
 export interface AssistantMessageProps {
   /** The text, its citations numbered as `sources` numbers them. */
@@ -112,12 +114,15 @@ function isWaiting(content: string, status: ChatMessageStatus): boolean {
 
 /**
  * Murphy works while a tool runs, thinks until the first text of the reply (and between two
- * tools), then is happy; a reply in error (the model failed or timed out) makes him `oups`.
+ * tools), writes while the rest of the reply comes in (#261), then is happy; a reply in error
+ * (the model failed or timed out) makes him `oups`.
  */
 function moodOf(content: string, status: ChatMessageStatus, working: boolean): MurphyMood {
   if (status === 'error') return 'oups';
   if (working) return 'travaille';
-  return isWaiting(content, status) ? 'reflechit' : 'content';
+  if (isWaiting(content, status)) return 'reflechit';
+  if (status === 'streaming' && content !== '') return 'ecrit';
+  return 'content';
 }
 
 const NO_SOURCES: readonly ReplySource[] = [];
@@ -217,6 +222,82 @@ function ignore(): void {
   // No list to show or hide: the pill and the numbers do nothing.
 }
 
+/** How long one breath of « réfléchit… », and half of one blink of the caret, take (#261). */
+const BREATHE_MS = 1100;
+const BLINK_MS = 500;
+
+/**
+ * « réfléchit… » after the name, instead of the three dots of before (#261): its opacity breathes
+ * gently, in a loop, native driver. The animated element is a view of its own, beside the name —
+ * a text nested in another has no native view for the driver to run on. Hidden from screen
+ * readers: the cell already says that Murphy thinks. Still when the system asks for fewer
+ * animations. No props, so that it does not redraw while the text grows.
+ */
+const ThinkingStatus = memo(function ThinkingStatus() {
+  const reduceMotion = useReducedMotion();
+  const [breath] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    breath.setValue(1);
+    if (reduceMotion) return undefined;
+    const breathe = Animated.loop(
+      Animated.sequence([
+        Animated.timing(breath, { toValue: 0.45, duration: BREATHE_MS, useNativeDriver: true }),
+        Animated.timing(breath, { toValue: 1, duration: BREATHE_MS, useNativeDriver: true }),
+      ]),
+    );
+    breathe.start();
+    return () => {
+      breathe.stop();
+    };
+  }, [breath, reduceMotion]);
+  return (
+    <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.afterName, { opacity: breath }]}
+    >
+      <Text style={[styles.status, styles.nameLike]}>réfléchit…</Text>
+    </Animated.View>
+  );
+});
+
+/**
+ * The caret that waits for the rest of the text, at the end of the reply (#261): a purple block,
+ * of the height of a line, blinking in steps (shown, then gone, sharp cuts) while the reply comes
+ * in, gone at the end, at the stop and at the error. For the eyes only: hidden from screen
+ * readers, which read the text as it comes. Shown, without blinking, when the system asks for
+ * fewer animations.
+ */
+const Caret = memo(function Caret() {
+  const reduceMotion = useReducedMotion();
+  const [blink] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    blink.setValue(1);
+    if (reduceMotion) return undefined;
+    // A step of the mockup, not a fade: held shown, cut, held gone, cut back.
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.delay(BLINK_MS),
+        Animated.timing(blink, { toValue: 0, duration: 1, useNativeDriver: true }),
+        Animated.delay(BLINK_MS),
+        Animated.timing(blink, { toValue: 1, duration: 1, useNativeDriver: true }),
+      ]),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+    };
+  }, [blink, reduceMotion]);
+  return (
+    <Animated.View
+      testID="reply-caret"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.caret, { opacity: blink }]}
+    />
+  );
+});
+
 /** The accessibility action that shows source n: the name it goes by, and what it says. */
 function sourceAction({ number }: ReplySource): AccessibilityActionInfo {
   return { name: `source-${String(number)}`, label: `Afficher la source ${String(number)}` };
@@ -299,6 +380,9 @@ export const AssistantMessage = memo(function AssistantMessage({
   const note = noteOf(content, status);
   const mood = moodOf(content, status, working !== undefined);
   const waiting = isWaiting(content, status);
+  // The caret waits for the rest of the text while the reply comes in: gone at the end, at the
+  // stop and at the error (#261).
+  const writing = status === 'streaming' && content !== '';
   const accessory =
     working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
   // While Murphy thinks before the first text of a reply to photos: no tool at work, not even one
@@ -344,30 +428,36 @@ export const AssistantMessage = memo(function AssistantMessage({
       >
         <View style={styles.header}>
           <Murphy mood={mood} accessory={accessory} size={AVATAR_SIZE} accessible={false} />
-          <Text style={styles.name} numberOfLines={2}>
-            Murphy
-            {current !== undefined && (
-              <>
-                <Text style={styles.status}>{` ${current.step.label}…`}</Text>
-                {current.number > 1 && (
-                  <Text style={styles.count}>{` · étape ${String(current.number)}`}</Text>
-                )}
-              </>
+          <View style={styles.nameLine}>
+            <Text style={styles.name} numberOfLines={2}>
+              Murphy
+              {current !== undefined && (
+                <>
+                  <Text style={styles.status}>{` ${current.step.label}…`}</Text>
+                  {current.number > 1 && (
+                    <Text style={styles.count}>{` · étape ${String(current.number)}`}</Text>
+                  )}
+                </>
+              )}
+              {looking !== undefined && <Text style={styles.status}>{` ${looking}…`}</Text>}
+            </Text>
+            {/* What the mascot's mood already says, beside the name and hidden from screen
+            readers — a nested text could be neither animated natively nor hidden (#261). While a
+            quiet tool runs, the mascot works: no « réfléchit… » behind its back. */}
+            {mood === 'ecrit' && (
+              <Text
+                style={[styles.status, styles.nameLike, styles.afterName]}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                écrit…
+              </Text>
             )}
-            {looking !== undefined && <Text style={styles.status}>{` ${looking}…`}</Text>}
-          </Text>
+            {mood === 'reflechit' && looking === undefined && <ThinkingStatus />}
+          </View>
         </View>
         {content !== '' && elements}
-        {waiting && current === undefined && looking === undefined && (
-          // The cell already says that Murphy thinks: the dots are for the eye only.
-          <Text
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={styles.secondary}
-          >
-            …
-          </Text>
-        )}
+        {writing && <Caret />}
         {note !== null && <Text style={styles.secondary}>{note}</Text>}
       </Pressable>
       {/* Outside the cell, like « Réessayer »: a screen reader reaches the pill and each source. */}
@@ -415,6 +505,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 const styles = StyleSheet.create({
   message: { paddingHorizontal: REPLY_PADDING, paddingVertical: spacing[2] },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] },
+  /** The name and the status beside it: the animated or hidden statuses need a view of their
+   * own, out of the name's text (#261). */
+  nameLine: { flexDirection: 'row', flexShrink: 1, alignItems: 'baseline' },
   name: {
     flexShrink: 1,
     color: colors.textStrong,
@@ -423,12 +516,25 @@ const styles = StyleSheet.create({
   },
   /** The tool at work, after « Murphy » (mockup B). */
   status: { color: colors.textSecondary, fontFamily: fontFamily.medium },
+  /** A status shown beside the name, not nested in it (#261): it takes the look it had when it
+   * inherited the name's, a space's width apart. */
+  nameLike: { fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  afterName: { marginLeft: spacing[1] },
   /** « · étape 2 »: quieter still. */
   count: { color: colors.textSecondary, fontFamily: fontFamily.regular },
   secondary: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
     fontSize: fontSize.body,
+  },
+  /** The caret of a reply that keeps coming (#261): a purple block, of the height of a line. */
+  caret: {
+    width: 9,
+    height: 17,
+    borderRadius: 2,
+    backgroundColor: colors.accent,
+    alignSelf: 'flex-start',
+    marginLeft: 2,
   },
   retry: {
     alignSelf: 'flex-start',

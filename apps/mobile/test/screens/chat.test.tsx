@@ -552,7 +552,7 @@ describe('envoi', () => {
     expect(screen.getByText('A lu la page recettes.exemple.test')).toBeOnTheScreen();
   });
 
-  it('Murphy réfléchit de l’envoi au premier delta, puis il est content', async () => {
+  it('Murphy réfléchit de l’envoi au premier delta, puis il écrit', async () => {
     const server = startServer();
     await openChat();
     await waitForHistory();
@@ -569,12 +569,13 @@ describe('envoi', () => {
     stream.push(delta('Oui.'));
     expect(await screen.findByText('Oui.')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
-    // La réponse de l'historique et la nouvelle.
+    // La réponse de l'historique reste contente ; la nouvelle écrit encore son texte (#261).
     expect(
       within(screen.getByTestId('message-list')).getAllByTestId('murphy-content', {
         includeHiddenElements: true,
       }),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    expect(screen.queryByTestId('murphy-ecrit', { includeHiddenElements: true })).toBeOnTheScreen();
     expect(screen.queryByTestId('murphy-reflechit', { includeHiddenElements: true })).toBeNull();
   });
 

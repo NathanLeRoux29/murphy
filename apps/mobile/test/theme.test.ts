@@ -138,6 +138,8 @@ describe('couleurs de la mascotte (spec §3.1)', () => {
       sleep: '#A1A1A1',
       tool: '#EDEDED',
       toolFill: '#000000',
+      thought: '#A1A1A1',
+      pencil: '#EDEDED',
     });
   });
 
