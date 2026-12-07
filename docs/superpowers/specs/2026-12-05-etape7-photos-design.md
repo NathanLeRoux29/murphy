@@ -39,7 +39,7 @@ Options écartées : deux icônes directes à côté du champ (B) ; photos seule
 ### Envoi et rangement
 
 - `POST /photos` : corps brut `image/jpeg`, **2 Mo au plus**. Le serveur vérifie que c'est bien un JPEG (marqueurs de début et de fin, dimensions lues dans l'en-tête, 4096 px au plus de chaque côté) et **retire les segments de métadonnées** (EXIF, XMP, commentaires ; le profil de couleur ICC est gardé) et **tout ce qui suit la fin de l'image** (les « photos animées » y collent une vidéo avec le son), par sécurité, même si l'appli a déjà réencodé la photo. Réponse : `{ id, width, height }`.
-- Fichiers dans un dossier `photos/` à côté de la base, au **mode 0600** comme elle, nommés par leur identifiant (jamais par un nom venu du téléphone).
+- Fichiers dans un dossier à côté de la base, nommé d'après elle (`murphy.photos/` pour `murphy.sqlite`, pour que deux bases d'un même dossier ne partagent jamais leurs photos), au **mode 0600** comme elle, nommés par leur identifiant (jamais par un nom venu du téléphone).
 - Table `photos` : `id`, `message_id` (nul tant que la photo n'est rattachée à aucun message), `width`, `height`, `bytes`, `created_at`. Supprimer une discussion supprime ses messages, leurs photos et leurs fichiers.
 - Une photo envoyée mais jamais rattachée (message abandonné) est effacée après **une heure** (purge toutes les 10 minutes) ; au démarrage, le serveur efface aussi les fichiers sans ligne et les lignes non rattachées sans fichier. Une photo rattachée dont le fichier manque reste en base : l'appli montre une erreur discrète et le modèle reçoit la note.
 - `GET /photos/:id` : rend le fichier, avec le code d'accès comme toute autre route, et un cache privé. Une photo inconnue répond 404.
