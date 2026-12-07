@@ -6,6 +6,7 @@ import { SPLASH_IMAGE_WIDTH, StartupSplash } from '../../src/components/StartupS
 import { colors } from '../../src/theme';
 
 jest.mock('expo-splash-screen', () => ({
+  setOptions: jest.fn(),
   hide: jest.fn(),
 }));
 
@@ -35,6 +36,7 @@ describe('écran de démarrage dessiné par l’appli', () => {
     jest.useFakeTimers();
     isReduceMotionEnabled.mockResolvedValue(false);
     jest.mocked(SplashScreen.hide).mockClear();
+    jest.mocked(SplashScreen.setOptions).mockClear();
   });
 
   afterEach(() => {
@@ -96,6 +98,19 @@ describe('écran de démarrage dessiné par l’appli', () => {
     expect(SplashScreen.hide).toHaveBeenCalledTimes(1);
   });
 
+  it('annule le fondu de l’écran natif avant de le cacher, pour que le remplacement ne se voie pas', async () => {
+    await render(<StartupSplash onDone={jest.fn()} />);
+
+    // Par défaut, l'écran natif s'efface en 400 ms (Android) pendant que celui-ci apparaît déjà :
+    // deux mascottes se superposeraient. `duration: 0` rend l'échange instantané.
+    expect(SplashScreen.setOptions).toHaveBeenCalledWith({ duration: 0 });
+    const setOptionsOrder = jest.mocked(SplashScreen.setOptions).mock.invocationCallOrder[0];
+    const hideOrder = jest.mocked(SplashScreen.hide).mock.invocationCallOrder[0];
+    expect(setOptionsOrder).toBeDefined();
+    expect(hideOrder).toBeDefined();
+    expect(setOptionsOrder ?? Infinity).toBeLessThan(hideOrder ?? -Infinity);
+  });
+
   it('laisse le clin d’œil se jouer, puis s’efface vers l’appli', async () => {
     const onDone = jest.fn();
     await render(<StartupSplash onDone={onDone} />);
@@ -116,19 +131,22 @@ describe('écran de démarrage dessiné par l’appli', () => {
     expect(overlayStyle().opacity).toBe(0);
   });
 
-  it('s’efface tout de suite quand le système demande moins d’animations', async () => {
+  it('sans clin d’œil non plus : l’image reste un instant, puis un seul fondu', async () => {
     isReduceMotionEnabled.mockResolvedValue(true);
     const onDone = jest.fn();
     await render(<StartupSplash onDone={onDone} />);
     await settle();
 
+    // L'image fixe reste d'abord posée, comme la maquette du « fondu seul ».
     await act(() => {
-      jest.advanceTimersByTime(100);
+      jest.advanceTimersByTime(280);
     });
     expect(onDone).not.toHaveBeenCalled();
+    expect(overlayStyle().opacity).toBe(1);
 
+    // Puis le fondu, seul, et l'appli prend la suite.
     await act(() => {
-      jest.advanceTimersByTime(160);
+      jest.advanceTimersByTime(280);
     });
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(overlayStyle().opacity).toBe(0);

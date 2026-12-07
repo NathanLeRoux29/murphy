@@ -543,15 +543,16 @@ export const Murphy = memo(function Murphy({
   );
 });
 
-// The startup wink (issue #267), after the maquette of 2026-12-07: the eye closes a moment, the
-// smile widens, a small bounce, then the screen fades to the app. About 0.8 s added in total.
-/** How long the drawn screen stays still once it replaced the native one, then how long the eye takes to close, stays closed, and to open again. */
-const WINK_DELAY_MS = 200;
+// The startup wink (issue #267), after the maquette of 2026-12-07: a still image for a moment
+// (the maquette's « 0–0,5 s démarrage fixe »), the eye closes a moment, the smile widens, a small
+// bounce, then the screen fades to the app. About 0.9 s added in total.
+/** How long the drawn screen stays still once it replaced the native one, before the wink. */
+export const STILL_MS = 300;
 const BLINK_IN_MS = 100;
 const BLINK_HOLD_MS = 150;
 const BLINK_OUT_MS = 100;
 /** When the eye is open again: what covers the mascot may start fading from then on. */
-export const WINK_ENDS_MS = WINK_DELAY_MS + BLINK_IN_MS + BLINK_HOLD_MS + BLINK_OUT_MS;
+export const WINK_ENDS_MS = STILL_MS + BLINK_IN_MS + BLINK_HOLD_MS + BLINK_OUT_MS;
 /** How much the mascot grows at the top of the wink, pivoting near its base (50 % 80 %). */
 const BOUNCE_SCALE = 1.06;
 
@@ -569,11 +570,11 @@ export const MurphyWink = memo(function MurphyWink({ size }: { size: number }) {
     if (reduceMotion) return undefined;
     const eyeTimer = setTimeout(() => {
       setWinking(true);
-    }, WINK_DELAY_MS + BLINK_IN_MS);
+    }, STILL_MS + BLINK_IN_MS);
     // The bounce: it grows as the eye closes, and settles as it opens again. The JS driver: a
     // single one-shot animation, on one small view, for a fraction of a second (see `useFade`).
     const bounceAnimation = Animated.sequence([
-      Animated.delay(WINK_DELAY_MS),
+      Animated.delay(STILL_MS),
       Animated.timing(bounce, {
         toValue: BOUNCE_SCALE,
         duration: BLINK_IN_MS + BLINK_HOLD_MS / 2,

@@ -604,9 +604,9 @@ describe('mascotte du démarrage (clin d’œil)', () => {
     await render(<MurphyWink size={48} />);
     await settle();
 
-    // L'œil se ferme ~0,3 s après que l'écran dessiné a remplacé le natif…
+    // L'œil se ferme ~0,4 s après que l'écran dessiné a remplacé le natif, après l'image fixe…
     await act(() => {
-      jest.advanceTimersByTime(300);
+      jest.advanceTimersByTime(400);
     });
     expect(openEyes()).toHaveLength(1);
     expect(closedEye()).toBe(true);
@@ -626,12 +626,12 @@ describe('mascotte du démarrage (clin d’œil)', () => {
     await settle();
 
     await act(() => {
-      jest.advanceTimersByTime(375);
+      jest.advanceTimersByTime(475);
     });
     expect(bounceScale()).toBeCloseTo(1.06, 5);
 
     await act(() => {
-      jest.advanceTimersByTime(325);
+      jest.advanceTimersByTime(225);
     });
     expect(bounceScale()).toBe(1);
   });

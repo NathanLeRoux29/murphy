@@ -17,6 +17,7 @@ import { fetch as appFetch } from '../src/api/fetch';
 import { fontMap } from '../src/fonts';
 import { useSettingsStore } from '../src/settings/store';
 import { useConversationStore } from '../src/state/conversations';
+import { useMessageStore } from '../src/state/messages';
 import { colors, fontFamily } from '../src/theme';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
@@ -36,6 +37,7 @@ jest.mock('expo-font', () => ({
   useFonts: jest.fn(),
 }));
 jest.mock('expo-splash-screen', () => ({
+  setOptions: jest.fn(),
   preventAutoHideAsync: jest.fn(() => Promise.resolve(true)),
   hide: jest.fn(),
 }));
@@ -251,9 +253,23 @@ describe('layout racine', () => {
 
   describe('écran de démarrage dessiné par l’appli', () => {
     const isReduceMotionEnabled = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled');
+    // Les événements d'AppState, drivés à la main par le test du retour depuis l'arrière-plan ;
+    // l'implémentation réelle n'a pas d'abonnement utilisable sous Jest.
+    const changes: ((state: AppStateStatus) => void)[] = [];
+    const appStateEvents = jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((type, handler) => {
+        if (type === 'change') changes.push(handler);
+        return { remove: jest.fn() };
+      });
 
     beforeEach(() => {
       isReduceMotionEnabled.mockResolvedValue(false);
+      changes.length = 0;
+    });
+
+    afterAll(() => {
+      appStateEvents.mockRestore();
     });
 
     it('recouvre l’accueil une fois l’appli prête, joue le clin d’œil, puis le révèle', async () => {
@@ -278,27 +294,30 @@ describe('layout racine', () => {
 
     it('ne revient pas au retour depuis l’arrière-plan : le clin d’œil ne joue qu’au lancement', async () => {
       mockedUseFonts.mockReturnValue([true, null]);
-      const changes: ((state: AppStateStatus) => void)[] = [];
-      jest.spyOn(AppState, 'addEventListener').mockImplementation((type, handler) => {
-        if (type === 'change') changes.push(handler);
-        return { remove: jest.fn() };
-      });
+      // Une preuve que le retour au premier plan a vraiment traversé les écouteurs de l'appli :
+      // le suivi d'action en arrière-plan a repris, signe que le chemin complet a été pris.
+      const resumeActionWatch = jest.spyOn(useMessageStore.getState(), 'resumeActionWatch');
+      try {
+        await renderRouter('./src/app');
+        await act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+        expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
 
-      await renderRouter('./src/app');
-      await act(() => {
-        jest.advanceTimersByTime(1000);
-      });
-      expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
+        // Un vrai aller-retour : l'appli passe en arrière-plan, puis revient au premier plan.
+        await act(() => {
+          for (const change of changes) change('background');
+        });
+        await act(() => {
+          for (const change of changes) change('active');
+        });
 
-      await act(() => {
-        for (const change of changes) change('background');
-      });
-      await act(() => {
-        for (const change of changes) change('active');
-      });
-
-      expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
-      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+        expect(resumeActionWatch).toHaveBeenCalledWith('background');
+        expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
+        expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+      } finally {
+        resumeActionWatch.mockRestore();
+      }
     });
 
     it('en animations réduites, l’efface sans clin d’œil, et l’appli reste utilisable', async () => {
@@ -307,6 +326,13 @@ describe('layout racine', () => {
 
       await renderRouter('./src/app');
 
+      expect(
+        screen.getByTestId('startup-splash', { includeHiddenElements: true }),
+      ).toBeOnTheScreen();
+      // L'image fixe reste d'abord posée, puis le fondu seul l'efface.
+      await act(() => {
+        jest.advanceTimersByTime(300);
+      });
       expect(
         screen.getByTestId('startup-splash', { includeHiddenElements: true }),
       ).toBeOnTheScreen();

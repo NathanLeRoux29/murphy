@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { Animated, StyleSheet } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 
-import { WINK_ENDS_MS, MurphyWink } from './Murphy';
+import { STILL_MS, WINK_ENDS_MS, MurphyWink } from './Murphy';
 import { useReducedMotion } from './useReducedMotion';
 import { colors } from '../theme';
 
@@ -13,8 +13,7 @@ import { colors } from '../theme';
  */
 export const SPLASH_IMAGE_WIDTH = 100;
 
-/** A last beat after the wink, then how long the fade to the app takes (maquette of 2026-12-07). */
-const FADE_GAP_MS = 100;
+/** How long the fade to the app takes (maquette of 2026-12-07). */
 const FADE_MS = 250;
 
 interface StartupSplashProps {
@@ -24,25 +23,30 @@ interface StartupSplashProps {
 
 /**
  * The screen that replaces the native splash screen once the app is ready: the same black ground
- * and the same mascot, at the same size and position, which winks (see `MurphyWink`) and fades to
- * the app. It plays once per cold launch: it is mounted only there, and never again while the app
- * stays open, even coming back from the background. It keeps no toucher and says nothing to the
- * screen readers: nothing useful to announce, the app behind is the one that speaks.
+ * and the same mascot, at the same size and position, which stays still a moment, winks (see
+ * `MurphyWink`) and fades to the app. It plays once per cold launch: it is mounted only there,
+ * and never again while the app stays open, even coming back from the background. It keeps no
+ * toucher and says nothing to the screen readers: nothing useful to announce, the app behind is
+ * the one that speaks.
  */
 export function StartupSplash({ onDone }: StartupSplashProps) {
   const reduceMotion = useReducedMotion();
   const [opacity] = useState(() => new Animated.Value(1));
 
   // L'écran natif est caché seulement une fois le dessin posé : sinon, le temps que React le
-  // peigne, un écran noir ou l'appli pouvait passer entre les deux.
+  // peigne, un écran noir ou l'appli pouvait passer entre les deux. Et il est caché sans fondu :
+  // par défaut il s'efface en 400 ms (Android) pendant que celui-ci apparaît déjà, et deux
+  // mascottes se superposeraient — `duration: 0` rend l'échange instantané, invisible.
   useLayoutEffect(() => {
+    SplashScreen.setOptions({ duration: 0 });
     SplashScreen.hide();
   }, []);
 
   // The JS driver: a single one-shot fade, on one view, for a fraction of a second (see `useFade`).
+  // After the still image; with the wink when animations are allowed, without it otherwise.
   useEffect(() => {
     const fade = Animated.sequence([
-      Animated.delay(reduceMotion ? 0 : WINK_ENDS_MS + FADE_GAP_MS),
+      Animated.delay(reduceMotion ? STILL_MS : WINK_ENDS_MS),
       Animated.timing(opacity, { toValue: 0, duration: FADE_MS, useNativeDriver: false }),
     ]);
     fade.start(({ finished }) => {
