@@ -8,9 +8,14 @@ import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import {
   E2E_ACCESS_TOKEN,
+  E2E_ACTION_ASYNC_TRIGGER,
+  E2E_ACTION_CHANGED_TRIGGER,
+  E2E_ACTION_DISCONNECTED_TRIGGER,
+  E2E_ACTION_GONE_TRIGGER,
   E2E_ACTION_OUTAGE_TRIGGER,
   E2E_ACTION_REPLY,
   E2E_ACTION_TRIGGER,
+  E2E_ACTION_UNAVAILABLE_TRIGGER,
   E2E_BUG,
   E2E_BUG_OUTAGE_TRIGGER,
   E2E_BUG_TRIGGER,
@@ -47,7 +52,7 @@ import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from '
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
 import { readSse } from './helpers.js';
 import { plainJpeg } from './jpeg.js';
-import { TEST_OUTAGE_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
+import { TEST_OUTAGE_WORD, TEST_SLOW_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
 
 const silent = { write: () => undefined };
 
@@ -611,6 +616,55 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       args: action.args,
     });
   });
+
+  it('a note whose card the service cannot build: nothing proposed, and Murphy says so', async () => {
+    const { url } = await startWithFake();
+    const { id, events, text } = await sendInNewConversation(url, E2E_ACTION_UNAVAILABLE_TRIGGER);
+
+    expect(text).toBe('Je ne peux pas te proposer de note.');
+    expect(proposedActions(events)).toEqual([]);
+    expect(await lastMessage(url, id)).not.toHaveProperty('actions');
+  });
+
+  it('a note whose card takes its time: the proposal still comes, before the text', async () => {
+    const { url } = await startWithFake();
+    const { id, events, text } = await sendInNewConversation(url, E2E_ACTION_ASYNC_TRIGGER);
+
+    expect(text).toBe(E2E_ACTION_REPLY);
+    const action = onlyAction(events);
+    expect(action).toMatchObject({
+      tool: TEST_WRITE_TOOL_NAME,
+      state: 'pending',
+      args: { ...E2E_NOTE, title: `${E2E_NOTE.title} ${TEST_SLOW_WORD}` },
+    });
+    // The card was in the stream before the reply began: the app shows it while Murphy speaks.
+    const proposedAt = events.findIndex((event) => event.type === 'action-proposed');
+    const firstTextAt = events.findIndex((event) => event.type === 'delta');
+    expect(proposedAt).toBeGreaterThanOrEqual(0);
+    expect(firstTextAt).toBeGreaterThan(proposedAt);
+    expect(await lastMessage(url, id)).toMatchObject({ actions: [action] });
+  });
+
+  it.each([
+    [E2E_ACTION_DISCONNECTED_TRIGGER, 'disconnected'],
+    [E2E_ACTION_CHANGED_TRIGGER, 'changed'],
+    [E2E_ACTION_GONE_TRIGGER, 'gone'],
+  ] as const)(
+    'a note that fails with a named reason: %s, shown to the owner',
+    async (trigger, failure) => {
+      const { url } = await startWithFake();
+      const { id, events } = await sendInNewConversation(url, trigger);
+      const action = onlyAction(events);
+      const decide = (decision: string) =>
+        call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+      expect(await (await decide('confirm')).json()).toMatchObject({ state: 'failed', failure });
+      // The messages of the conversation show it, for an app that reloads.
+      expect(await lastMessage(url, id)).toMatchObject({
+        actions: [{ id: action.id, state: 'failed', failure }],
+      });
+    },
+  );
 
   it('the next message tells the model what became of the action, in a server note', async () => {
     const { fake, url } = await startWithFake();

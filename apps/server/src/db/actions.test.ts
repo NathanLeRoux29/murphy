@@ -199,6 +199,23 @@ describe('ActionStore', () => {
       expect(db.actions.cancel(action.id).state).toBe('cancelled');
     });
 
+    it('records the reason of a failure with it, and clears it at the next attempt', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      expect(db.actions.finish(action.id, { state: 'failed', failure: 'changed' })).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'changed',
+      });
+      // A new attempt reads none, and leaves none when it fails without a reason.
+      expect(db.actions.start(action.id)).toEqual({ ...action, state: 'running' });
+      expect(db.actions.finish(action.id, { state: 'failed' })).toEqual({
+        ...action,
+        state: 'failed',
+      });
+    });
+
     it('finishes only a running action: anything else is left as it is', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);
@@ -265,6 +282,45 @@ describe('ActionStore', () => {
       expect(db.actions.byMessage(one.conversationId)).toEqual(
         new Map([[one.messageId, [shownAction(action)]]]),
       );
+    });
+
+    it('reads an action whose reason of failure is unknown as one without any', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-actions-'));
+      try {
+        const file = path.join(dir, 'murphy.sqlite');
+        const onFile = createDb(file, { migrationsFolder, newId: makeIds() });
+        const { id: conversationId } = onFile.conversations.create();
+        const reply = onFile.messages.append({
+          conversationId,
+          role: 'assistant',
+          content: 'Je te le propose.',
+          status: 'complete',
+        });
+        const action = onFile.actions.propose({
+          messageId: reply.id,
+          tool: 'shopping',
+          args: ARGS,
+          proposal: PROPOSAL,
+        });
+        onFile.actions.start(action.id);
+        onFile.actions.finish(action.id, { state: 'failed', failure: 'changed' });
+        // As a newer server would have written it: past this one's own check.
+        const raw = new Database(file);
+        raw.pragma('ignore_check_constraints = ON');
+        raw.prepare('UPDATE actions SET failure = ? WHERE id = ?').run('postponed', action.id);
+        raw.pragma('ignore_check_constraints = OFF');
+        raw.close();
+
+        const read = onFile.actions.get(action.id);
+        if (read === undefined) throw new Error('The action was not read.');
+        expect(read.state).toBe('failed');
+        expect(read.failure).toBeUndefined();
+        // The conversation stays readable: the action is kept, without its unknown reason.
+        expect(onFile.actions.byMessage(conversationId).get(reply.id)).toEqual([shownAction(read)]);
+        onFile.close();
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it('leaves out an action it cannot read, never the conversation', () => {

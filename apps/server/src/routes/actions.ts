@@ -122,11 +122,16 @@ async function outcomeOf(
 ): Promise<ActionOutcome> {
   try {
     const result = await runUntilAborted(definition, args, context);
-    if (!result.ok) return { state: 'failed' };
+    if (!result.ok) {
+      return result.failure === undefined
+        ? { state: 'failed' }
+        : { state: 'failed', failure: result.failure };
+    }
     const shownResult = actionResultSchema.safeParse(result.value);
     return shownResult.success ? { state: 'done', result: shownResult.data } : { state: 'done' };
   } catch {
-    // Its message may hold the owner's data: never logged, never answered.
+    // Its message may hold the owner's data: never logged, never answered. A failure without
+    // a reason: the tool said nothing of it.
     return { state: 'failed' };
   }
 }

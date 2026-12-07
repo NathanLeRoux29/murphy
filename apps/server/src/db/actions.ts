@@ -2,6 +2,7 @@ import {
   actionSchema,
   type Action,
   type ActionArgs,
+  type ActionFailure,
   type ActionProposal,
   type ActionResult,
   type ActionState,
@@ -35,15 +36,33 @@ export interface StoredAction extends Action {
 }
 
 /** The action as the app reads it: without the reply it belongs to. */
-export function shownAction({ id, tool, state, proposal, args, result }: StoredAction): Action {
-  return { id, tool, state, proposal, args, ...(result === undefined ? {} : { result }) };
+export function shownAction({
+  id,
+  tool,
+  state,
+  proposal,
+  args,
+  result,
+  failure,
+}: StoredAction): Action {
+  return {
+    id,
+    tool,
+    state,
+    proposal,
+    args,
+    ...(result === undefined ? {} : { result }),
+    ...(failure === undefined ? {} : { failure }),
+  };
 }
 
 /**
  * How a run ended: done, with what it left for the app, or failed, its result not confirmed (the
- * service broke down or the run was cut short, after writing or not).
+ * service broke down or the run was cut short, after writing or not), with the reason the tool
+ * gave, when it knows one.
  */
-export type ActionOutcome = { state: 'done'; result?: ActionResult } | { state: 'failed' };
+export type ActionOutcome =
+  { state: 'done'; result?: ActionResult } | { state: 'failed'; failure?: ActionFailure };
 
 export interface ActionStore {
   /**
@@ -136,6 +155,7 @@ function toAction(row: Row): Action | undefined {
     proposal: readJson(row.proposal),
     args: readJson(row.args),
     ...(result === undefined ? {} : { result }),
+    ...(row.failure === null ? {} : { failure: row.failure }),
   });
   return parsed.success ? parsed.data : undefined;
 }
@@ -235,15 +255,18 @@ export function createActionStore(
       );
     },
     start(id) {
-      return transition(id, OPEN, { state: 'running' });
+      // A new attempt knows no reason of failure yet: the last one is gone with it.
+      return transition(id, OPEN, { state: 'running', failure: null });
     },
     finish(id, outcome) {
       const result = outcome.state === 'done' ? outcome.result : undefined;
+      const failure = outcome.state === 'failed' ? outcome.failure : undefined;
       const [row] = db
         .update(actions)
         .set({
           state: outcome.state,
           result: result === undefined ? null : JSON.stringify(result),
+          failure: failure ?? null,
           updatedAt: now(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))

@@ -2,6 +2,7 @@ import {
   MAX_TOOL_CALLS_PER_REPLY,
   toolNameSchema,
   type Action,
+  type ActionFailure,
   type ActionProposal,
   type ClientInfo,
 } from '@murphy/shared';
@@ -64,9 +65,15 @@ export interface ToolContext {
  * (unreachable, or an answer it could not read): its bubble then shows the failure. Without it, the
  * tool refused on its own (a limit reached, a page already read, an address not allowed): the
  * bubble shows it as done, and the model's text tells the rest. The model never sees the flag.
+ *
+ * A `write` tool's failure may also carry `failure`, the reason the action failed, which the app
+ * shows on the card (`outage`, `disconnected`, `changed`, `gone`): the action stays `failed`,
+ * confirmable again, and `changed` alone offers « Revoir ». It must stay free of the owner's data:
+ * it goes to the app, and to the model in the note of the history.
  */
 export type ToolResult =
-  { ok: true; value: JSONValue } | { ok: false; error: string; outage?: true };
+  | { ok: true; value: JSONValue }
+  | { ok: false; error: string; outage?: true; failure?: ActionFailure };
 
 /**
  * One wording of a call's bubble, French text that follows « Murphy » in the app: a verb in the
@@ -180,6 +187,14 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * that lags behind): found, it must answer with that one's result and write nothing. Known
    * limit: the server cannot check it. A tool without such a lookup, or one the service makes
    * unreliable, may still write twice on a retry.
+   *
+   * Its `failure` says why, when it knows: `outage`, the service broke down; `disconnected`, the
+   * owner's access to it was withdrawn; `changed`, what the action acts on changed elsewhere
+   * since it was proposed; `gone`, it is no longer there at all. A tool returns `changed` only
+   * while nothing it writes, marked by its idempotency key, has happened yet — a review would
+   * otherwise reopen for editing an action half done, with the same key. A write that does not
+   * depend on that key (a change of one occurrence whose answer was lost, then a change made
+   * elsewhere) may conclude `changed` safely.
    */
   execute(args: output<Parameters>, context: ToolContext): Promise<ToolResult>;
 }

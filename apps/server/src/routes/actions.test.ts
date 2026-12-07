@@ -18,6 +18,9 @@ import { manualTimers } from '../../test/timers.js';
 import {
   createTestWriteTool,
   noteWriter,
+  TEST_CHANGED_WORD,
+  TEST_DISCONNECTED_WORD,
+  TEST_GONE_WORD,
   TEST_OUTAGE_WORD,
   TEST_WRITE_TOOL_NAME,
   TestNotebook,
@@ -502,6 +505,43 @@ describe('action routes', () => {
       expect(run).toHaveBeenCalledTimes(2);
     });
 
+    it.each(['outage', 'disconnected', 'changed', 'gone'] as const)(
+      'records the reason of a failure, shows it in the messages, and clears it at the next attempt: %s',
+      async (failure) => {
+        const results: ToolResult[] = [
+          { ok: false, error: 'Down.', failure },
+          { ok: true, value: { label: 'Notée' } },
+        ];
+        const run = vi.fn(() => {
+          const result = results.shift();
+          if (result === undefined) throw new Error('No more results.');
+          return Promise.resolve(result);
+        });
+        const t = await setup(run);
+        const { conversationId, action } = seedAction(t.db);
+
+        expect((await t.confirm(action.id)).json()).toEqual({
+          ...action,
+          state: 'failed',
+          failure,
+        });
+        expect(await t.actionsOf(conversationId)).toEqual([
+          undefined,
+          [{ ...action, state: 'failed', failure }],
+        ]);
+        // A new attempt knows no reason, whatever it ends with.
+        expect((await t.confirm(action.id)).json()).toEqual({
+          ...action,
+          state: 'done',
+          result: { label: 'Notée' },
+        });
+        expect(await t.actionsOf(conversationId)).toEqual([
+          undefined,
+          [{ ...action, state: 'done', result: { label: 'Notée' } }],
+        ]);
+      },
+    );
+
     it('fails when the tool throws, keeping its message out of the answer', async () => {
       const t = await setup(() => Promise.reject(new Error('secret du propriétaire')));
       const { action } = seedAction(t.db);
@@ -515,6 +555,36 @@ describe('action routes', () => {
       const t = await setup();
       const { action } = seedAction(t.db, { title: `En ${TEST_OUTAGE_WORD}`, body: 'Lait.' });
       expect(actionSchema.parse((await t.confirm(action.id)).json()).state).toBe('failed');
+    });
+
+    it.each([
+      [TEST_OUTAGE_WORD, 'outage'],
+      [TEST_DISCONNECTED_WORD, 'disconnected'],
+      [TEST_CHANGED_WORD, 'changed'],
+    ] as const)(
+      'fails once per action, with the reason its title names: %s',
+      async (word, failure) => {
+        const t = await setup();
+        const { action } = seedAction(t.db, { title: `En ${word}`, body: 'Lait.' });
+
+        expect((await t.confirm(action.id)).json()).toMatchObject({ state: 'failed', failure });
+        // The next attempt goes through: the reason was for that attempt alone.
+        expect((await t.confirm(action.id)).json()).toMatchObject({ state: 'done' });
+      },
+    );
+
+    it('fails gone, every time, for a note that is no longer there', async () => {
+      const t = await setup();
+      const { action } = seedAction(t.db, { title: `En ${TEST_GONE_WORD}`, body: 'Lait.' });
+
+      expect((await t.confirm(action.id)).json()).toMatchObject({
+        state: 'failed',
+        failure: 'gone',
+      });
+      expect((await t.confirm(action.id)).json()).toMatchObject({
+        state: 'failed',
+        failure: 'gone',
+      });
     });
 
     it('sends once at a time: a second confirmation during the run is refused', async () => {
