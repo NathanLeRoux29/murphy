@@ -8,7 +8,7 @@ import {
 import type { JSONValue } from 'ai';
 
 import { ActionError, shownAction } from '../db/actions.js';
-import { toldAction } from '../llm/history.js';
+import { toldAction, withoutServerNotes } from '../llm/history.js';
 import { systemTimers, type Timers } from '../timers.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
@@ -214,12 +214,26 @@ function checkedNote(note: JSONValue, name: string): JSONValue {
   if (typeof note !== 'object' || note === null || Array.isArray(note)) {
     throw new Error(`A proposed note that is no object: ${name}`);
   }
-  for (const key of Object.keys(note)) {
+  const marked: Record<string, JSONValue> = {};
+  for (const [key, value] of Object.entries(note)) {
     if (!key.startsWith('untrusted')) {
       throw new Error(`A proposed note whose keys do not say untrusted…: ${name}`);
     }
+    marked[key] = neutralized(value);
   }
-  return note;
+  return marked;
+}
+
+/** The text of the note as the model reads it: nothing of a service may instruct it. */
+function neutralized(value: JSONValue): JSONValue {
+  if (typeof value === 'string') return withoutServerNotes(value);
+  if (Array.isArray(value)) return value.map((item) => neutralized(item as JSONValue));
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, neutralized(item as JSONValue)]),
+    );
+  }
+  return value;
 }
 
 /**
@@ -264,6 +278,12 @@ export async function proposeAction(
     if (error instanceof ProposalGone) return { ok: false, error: error.forModel };
     throw error;
   }
+  // The note is built and checked before anything is saved: a note that fails leaves no card
+  // pending, and the model learns of it alone.
+  const note =
+    definition.proposedNote === undefined
+      ? undefined
+      : checkedNote(definition.proposedNote(proposal), definition.name);
   let action;
   try {
     action = db.actions.propose({
@@ -283,12 +303,8 @@ export async function proposeAction(
   } catch {
     // The stream is broken: nothing listens any more. The card shows on reload.
   }
-  const note = definition.proposedNote?.(proposal);
   return {
     ok: true,
-    value:
-      note === undefined
-        ? ACTION_PROPOSED
-        : `${ACTION_PROPOSED} ${JSON.stringify(checkedNote(note, definition.name))}`,
+    value: note === undefined ? ACTION_PROPOSED : `${ACTION_PROPOSED} ${JSON.stringify(note)}`,
   };
 }
