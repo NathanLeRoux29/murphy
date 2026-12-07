@@ -13,6 +13,7 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
+import type { Timers } from '../timers.js';
 import {
   toolCallCounter,
   toSdkTools,
@@ -93,6 +94,8 @@ interface ChatTools {
   memory: ReplyMemory;
   /** The reply's own: the reply a write tool's proposal belongs to, and how the app hears of it. */
   actions: ReplyActions;
+  /** The reply's own: the timers of the deadline of a proposal; the global ones by default. */
+  timers?: Timers;
 }
 
 /**
@@ -344,6 +347,7 @@ function toolLoop(tools: ChatTools, signal: AbortSignal) {
     sources: tools.sources,
     memory: tools.memory,
     actions: tools.actions,
+    ...(tools.timers === undefined ? {} : { timers: tools.timers }),
   });
   return {
     tools: sdkTools,

@@ -184,6 +184,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     tools: deps.tools.all(),
     runs: actionRuns,
     watchers: actionWatchers,
+    timers,
   });
   // Last, once the close hook that stops its purge is in place, and before any request: the files
   // without a row, the photos attached to nothing for an hour, and so on, are erased.

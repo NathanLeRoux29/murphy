@@ -1106,7 +1106,8 @@ describe('streamChat with tools: rounds and failures', () => {
       new ReplySources(),
       replyMemory(),
       {
-        db: { actions: { propose } } as unknown as Db,
+        // `byMessage`: the one-action rule is checked before anything else.
+        db: { actions: { propose, byMessage: () => new Map() } } as unknown as Db,
         actions: { ...REPLY_ACTIONS, proposed },
       },
     );

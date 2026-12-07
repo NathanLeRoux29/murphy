@@ -488,6 +488,60 @@ describe('createDb', { timeout: 20_000 }, () => {
   });
 });
 
+describe('the upgrade to the failure column', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-db-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('keeps the actions of a database from before it, with no reason, and checks the column', () => {
+    const file = path.join(dir, 'upgrade.sqlite');
+    // A database of the previous version: every migration but the last, and an action of then.
+    const before = new Database(file);
+    for (const name of fs
+      .readdirSync(migrationsFolder)
+      .filter((name) => name.endsWith('.sql') && name < '0010')
+      .sort()) {
+      before.exec(fs.readFileSync(path.join(migrationsFolder, name), 'utf8'));
+    }
+    before.exec(
+      "INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('c1', NULL, 0, 0)",
+    );
+    before.exec(
+      'INSERT INTO messages (id, conversation_id, role, content, status, created_at, seq) ' +
+        "VALUES ('m1', 'c1', 'assistant', 'Je te le propose.', 'complete', 0, 1)",
+    );
+    before.exec(
+      'INSERT INTO actions (id, message_id, tool, state, args, proposal, created_at, updated_at) ' +
+        "VALUES ('a1', 'm1', 'report_issue', 'failed', '{}', " +
+        '\'{"title":"T","detail":"D"}\', 0, 0)',
+    );
+    before.close();
+
+    const upgraded = new Database(file);
+    upgraded.exec(fs.readFileSync(path.join(migrationsFolder, '0010_actions_failure.sql'), 'utf8'));
+    const kept = upgraded.prepare("SELECT * FROM actions WHERE id = 'a1'").get() as {
+      state: string;
+      failure: string | null;
+    };
+    // What it held is untouched, and no reason of failure came with it.
+    expect(kept).toMatchObject({ id: 'a1', tool: 'report_issue', state: 'failed' });
+    expect(kept.failure).toBeNull();
+    // The column is checked from then on.
+    expect(() =>
+      upgraded.prepare("UPDATE actions SET failure = 'weird' WHERE id = 'a1'").run(),
+    ).toThrow(/CHECK/);
+    expect(() =>
+      upgraded.prepare("UPDATE actions SET failure = 'changed' WHERE id = 'a1'").run(),
+    ).not.toThrow();
+    upgraded.close();
+  });
+});
+
 describe('Db.transaction', () => {
   function seed() {
     const db = createDb(':memory:', { migrationsFolder, now: () => 1_000, newId: makeIds() });

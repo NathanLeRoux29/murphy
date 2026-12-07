@@ -38,6 +38,11 @@ export function rateLimited(): AppError {
   return new AppError(429, 'rate_limited', 'Trop de requêtes. Réessaie dans un instant.');
 }
 
+/** A service the server had to read, and that did not answer: the app may retry at once. */
+export function unavailable(message: string): AppError {
+  return new AppError(503, 'unavailable', message);
+}
+
 /** The status of an error raised by Fastify itself (invalid JSON, 413, 415...), if 4xx. */
 function fastifyClientErrorStatus(error: unknown): number | undefined {
   if (typeof error !== 'object' || error === null) return undefined;

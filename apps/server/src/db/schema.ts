@@ -145,6 +145,14 @@ export const actions = sqliteTable(
     proposal: text('proposal').notNull(),
     /** JSON of the result of an action done, `{ label, url? }`; null otherwise. */
     result: text('result'),
+    /**
+     * Why an action `failed` failed, as its tool said it: `outage`, `disconnected`, `changed` or
+     * `gone`; null for any other state, and for a failure without a reason. Cleared when the
+     * action is started again.
+     */
+    failure: text('failure', {
+      enum: ['outage', 'disconnected', 'changed', 'gone'],
+    }),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
@@ -153,6 +161,10 @@ export const actions = sqliteTable(
     check(
       'actions_state_check',
       sql`${table.state} IN ('pending', 'running', 'done', 'failed', 'cancelled')`,
+    ),
+    check(
+      'actions_failure_check',
+      sql`${table.failure} IS NULL OR ${table.failure} IN ('outage', 'disconnected', 'changed', 'gone')`,
     ),
   ],
 );

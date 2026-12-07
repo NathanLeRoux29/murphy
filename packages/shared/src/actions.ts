@@ -17,6 +17,13 @@ export function isKnownActionState(state: unknown): boolean {
   return KNOWN_ACTION_STATES.has(state);
 }
 
+/**
+ * Why a carried-out action failed, as its tool says it: `outage`, the service broke down;
+ * `disconnected`, the owner's access to it was withdrawn; `changed`, what the action acted on
+ * changed elsewhere since it was proposed; `gone`, it is no longer there at all.
+ */
+export const actionFailureSchema = z.enum(['outage', 'disconnected', 'changed', 'gone']);
+
 /** The longest detail of a card, in code points once trimmed: the text of an issue, say. */
 export const MAX_ACTION_DETAIL_LENGTH = 10_000;
 
@@ -61,6 +68,11 @@ export const actionSchema = z.object({
   args: actionArgsSchema,
   /** Once `done`, when the tool gave one. */
   result: actionResultSchema.optional(),
+  /**
+   * Once `failed`, why, as its tool says it. Read with tolerance: a reason this version does not
+   * know, or one that is damaged, reads as none, and the action stays readable.
+   */
+  failure: actionFailureSchema.optional().catch(undefined),
 });
 
 /**
@@ -80,10 +92,17 @@ export const messageActionsSchema = readEach(actionSchema).optional().catch(unde
 /** New arguments for an action, validated again by its tool's schema. */
 export const editActionRequestSchema = z.object({ args: actionArgsSchema });
 
-/** `confirm` carries the action out on its saved arguments; `cancel` drops it. */
-export const actionDecisionRequestSchema = z.object({ decision: z.enum(['confirm', 'cancel']) });
+/**
+ * `confirm` carries the action out on its saved arguments; `cancel` drops it; `review` rereads
+ * the service and rebuilds the card of a `failed` action whose reason is `changed`, which goes
+ * back to `pending` (the owner reads the current version and decides again).
+ */
+export const actionDecisionRequestSchema = z.object({
+  decision: z.enum(['confirm', 'cancel', 'review']),
+});
 
 export type ActionState = z.infer<typeof actionStateSchema>;
+export type ActionFailure = z.infer<typeof actionFailureSchema>;
 export type ActionProposal = z.infer<typeof actionProposalSchema>;
 export type ActionResult = z.infer<typeof actionResultSchema>;
 export type ActionArgs = z.infer<typeof actionArgsSchema>;
