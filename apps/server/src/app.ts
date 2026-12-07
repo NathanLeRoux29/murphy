@@ -151,8 +151,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
-    // The greetings' generation in flight is aborted, and waited for like the replies.
-    await greetings.close();
+    // The greetings' generation in flight is aborted at once; waited for below, like the replies.
+    const greetingsClosed = greetings.close();
     photos.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
@@ -164,6 +164,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       app.log.warn({ pending }, 'shutdown deadline reached');
       deps.onShutdownDeadline?.();
     }
+    await settlesWithin(greetingsClosed, options.shutdownTimeoutMs, timers);
   });
   await app.register(conversationRoutes, { db: deps.db, activeReplies, titles, photos });
   await app.register(photoRoutes, { photos });

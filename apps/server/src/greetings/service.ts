@@ -2,8 +2,9 @@ import { greetingBatchSchema, type GreetingsResponse } from '@murphy/shared';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/client.js';
 import { GREETINGS_STATE_KEY } from '../db/greetings.js';
-import { MEMORY_CARD_END, MEMORY_CARD_START } from '../llm/chatInstructions.js';
+import { memoryCardSection } from '../llm/chatInstructions.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
+import type { CardFact } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { formatFrenchDate, previousDay, seasonOf, utcDate } from './dates.js';
 import { GREETING_INSTRUCTIONS } from './instructions.js';
@@ -90,21 +91,18 @@ function memoryFingerprint(store: Db): string {
   return createHash('sha256').update(listed).digest('hex');
 }
 
-/** The prompt of one generation: the day, the season, and the facts framed like the card of the chat. */
-function greetingPrompt(date: string, facts: readonly string[]): string {
+/** The prompt of one generation: the day, the season, and the card framed exactly like the chat's. */
+function greetingPrompt(date: string, card: readonly CardFact[]): string {
   return [
     `Date : ${formatFrenchDate(date)}`,
     `Saison : ${seasonOf(date)}`,
-    MEMORY_CARD_START,
-    ...(facts.length === 0
-      ? ['(fiche vide)']
-      : facts.map((fact) => JSON.stringify({ untrustedText: fact }))),
-    MEMORY_CARD_END,
+    memoryCardSection(card),
   ].join('\n');
 }
 
 /** Why a generation stopped, for the log: never a content, only a fixed motif. */
-type GreetingFailure = 'timeout' | 'aborted' | 'model' | 'internal' | 'invalid_output';
+type GreetingFailure =
+  'timeout' | 'aborted' | 'model' | 'internal' | 'invalid_output' | 'card_changed';
 
 /** The model's answer as JSON, or `undefined`: a syntax error is one invalid output more. */
 function parseAnswer(raw: string): unknown {
@@ -165,15 +163,24 @@ export function createGreetings(deps: {
     try {
       // The attempt is consumed before the call: a crash or a shutdown mid-way leaves it counted.
       writeState(date, { attempts: previous.attempts + 1, memory: previous.memory });
-      const prompt = greetingPrompt(
-        date,
-        db.memory.list().map((fact) => fact.text),
-      );
+      // The card as the chat reads it, the oldest fact first under `f1`.
+      const card: CardFact[] = [...db.memory.list()].reverse().map((fact, index) => ({
+        ref: `f${String(index + 1)}`,
+        origin: fact.origin,
+        text: fact.text,
+      }));
+      const prompt = greetingPrompt(date, card);
       const signal = AbortSignal.any([timeout.signal, own.signal]);
       const raw = await llm.complete({ instructions: GREETING_INSTRUCTIONS, prompt, signal });
       const parsed = greetingBatchSchema.safeParse(parseAnswer(raw));
       if (!parsed.success) {
         log.warn({ reason: 'invalid_output' satisfies GreetingFailure }, 'greetings not prepared');
+        return;
+      }
+      // The card may have lost a fact, or changed, while the model was answering: a batch built
+      // on the card of before is never recorded.
+      if (memoryFingerprint(db) !== fingerprint) {
+        log.warn({ reason: 'card_changed' satisfies GreetingFailure }, 'greetings not prepared');
         return;
       }
       db.transaction(() => {

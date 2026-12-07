@@ -168,10 +168,10 @@ describe('greetings service', () => {
     h.db.memory.add('Aime les crêpes');
     h.greetings.forDate(TODAY);
     const prompt = h.calls[0]?.prompt ?? '';
-    // The facts go framed like the card of the chat: data, never instructions.
+    // The facts go framed exactly like the card of the chat: data, never instructions.
     expect(prompt).toContain('--- Début de la fiche mémoire');
     expect(prompt).toContain('--- Fin de la fiche mémoire ---');
-    expect(prompt).toContain('{"untrustedText":"Aime les crêpes"}');
+    expect(prompt).toContain('{"ref":"f1","origin":"manual","untrustedText":"Aime les crêpes"}');
     expect(prompt).not.toContain('choucroute');
     expect(prompt).not.toContain('message privé');
     h.respond(batchJson('Titre'));
@@ -367,6 +367,161 @@ describe('greetings service', () => {
     >;
     expect(state['2026-12-04']).toBeUndefined();
     expect(state[TODAY]?.attempts).toBe(1);
+  });
+
+  it('records nothing when the card lost a fact while the model was answering', async () => {
+    const h = harness();
+    const fact = h.db.memory.add('Aime les crêpes');
+    h.greetings.forDate(TODAY);
+    h.db.memory.remove(fact.id);
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings not prepared',
+          details: { reason: 'card_changed' },
+        }),
+      );
+    });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+  });
+
+  it('records nothing either when the card was cleared while the model was answering', async () => {
+    const h = harness();
+    h.db.memory.add('Aime les crêpes');
+    h.greetings.forDate(TODAY);
+    h.db.memory.clear();
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings not prepared',
+          details: { reason: 'card_changed' },
+        }),
+      );
+    });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+  });
+
+  it('forgets the greetings when a fact is corrected', async () => {
+    const h = harness();
+    const fact = h.db.memory.add('Aime les crêpes');
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    h.db.memory.correct(fact.id, 'Aime les gaufres');
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    expect(h.attempts()).toBe(0);
+  });
+
+  it('forgets the greetings of every kept date when a fact is corrected', async () => {
+    const h = harness();
+    const fact = h.db.memory.add('Aime les crêpes');
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    h.db.greetings.saveBatch('2026-12-06', [
+      { period: 'morning', title: 'Hier', subtitle: 'Hier' },
+      { period: 'morning', title: 'Hier', subtitle: 'Hier' },
+      { period: 'morning', title: 'Hier', subtitle: 'Hier' },
+    ]);
+    h.db.greetings.saveBatch('2026-12-08', [
+      { period: 'morning', title: 'Demain', subtitle: 'Demain' },
+      { period: 'morning', title: 'Demain', subtitle: 'Demain' },
+      { period: 'morning', title: 'Demain', subtitle: 'Demain' },
+    ]);
+    h.db.memory.correct(fact.id, 'Aime les gaufres');
+    expect(h.db.greetings.listForDate('2026-12-06')).toEqual([]);
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    expect(h.db.greetings.listForDate('2026-12-08')).toEqual([]);
+  });
+
+  it('forgets the greetings when Murphy changes the card during a reply', async () => {
+    const h = harness();
+    const conversation = h.db.conversations.create();
+    const message = h.db.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: 'Noté.',
+      status: 'complete',
+    });
+    const fact = h.db.memory.add('Aime les crêpes');
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    // Une réécriture par Murphy : les phrases peuvent venir du fait d'avant.
+    h.db.memory.update({
+      messageId: message.id,
+      factId: fact.id,
+      text: 'Aime les gaufres',
+      origin: 'said',
+    });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    expect(h.attempts()).toBe(0);
+  });
+
+  it('forgets the greetings when Murphy forgets, replaces, or takes a fact back', async () => {
+    const h = harness();
+    const conversation = h.db.conversations.create();
+    const message = h.db.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: 'Noté.',
+      status: 'complete',
+    });
+    // Un fait retenu pendant la réponse, puis annulé : les phrases vont avec.
+    const remembered = h.db.memory.remember({
+      messageId: message.id,
+      text: 'Part en juillet',
+      origin: 'said',
+    });
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    h.db.memory.undo(remembered.event.id);
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    expect(h.attempts()).toBe(0);
+    // Murphy oublie un fait : les phrases repartent avec.
+    h.db.memory.remember({ messageId: message.id, text: 'Part en août', origin: 'said' });
+    h.greetings.forDate(TODAY);
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    h.respond(batchJson('Second'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    const fact = h.db.memory.list()[0];
+    if (fact === undefined) throw new Error('the fact should be on the card');
+    h.db.memory.forget({ messageId: message.id, factId: fact.id });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    // Et un remplacement : l'ancien fait quitte la fiche.
+    h.db.memory.remember({ messageId: message.id, text: 'Part en septembre', origin: 'said' });
+    h.greetings.forDate(TODAY);
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(3);
+    });
+    h.respond(batchJson('Troisième'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    const other = h.db.memory.list()[0];
+    if (other === undefined) throw new Error('the fact should be on the card');
+    h.db.memory.replace({
+      messageId: message.id,
+      factId: other.id,
+      text: 'Part en octobre',
+      origin: 'said',
+    });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
   });
 
   it('close() waits for the generation in flight, and nothing starts afterwards', async () => {
