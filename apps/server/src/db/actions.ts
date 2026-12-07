@@ -33,6 +33,11 @@ export class ActionError extends Error {
 export interface StoredAction extends Action {
   messageId: string;
   conversationId: string;
+  /**
+   * The version of the row, moved by every change of it: what a modification or a review read
+   * before waiting for its service, to refuse the write if the action changed meanwhile.
+   */
+  updatedAt: number;
 }
 
 /** The action as the app reads it: without the reply it belongs to. */
@@ -78,9 +83,14 @@ export interface ActionStore {
   get(id: string): StoredAction | undefined;
   /**
    * New arguments, and the card built from them, while `pending` only: the state stays. A failed
-   * action is refused, its result not being confirmed.
+   * action is refused, its result not being confirmed. With `readAt`, the version the route read
+   * before waiting for its service: the edit is refused if the action changed since (an edit
+   * that would win over another one, made meanwhile).
    */
-  edit(id: string, change: { args: ActionArgs; proposal: ActionProposal }): StoredAction;
+  edit(
+    id: string,
+    change: { args: ActionArgs; proposal: ActionProposal; readAt?: number },
+  ): StoredAction;
   /**
    * `pending` or `failed` → `running`, in one statement: of two confirmations at once, only one
    * gets the action to run.
@@ -98,11 +108,18 @@ export interface ActionStore {
   /**
    * A review: `failed` of the reason `changed` → `pending`, with the arguments collected again
    * and the card built again, its reason gone, in one statement: whatever changed the action
-   * meanwhile (a confirmation, a cancellation) refuses it.
+   * meanwhile (a confirmation, a cancellation, another review) refuses it. With `readAt`, the
+   * version the route read before waiting for its service, refused too if it moved.
    */
-  review(id: string, change: { args: ActionArgs; proposal: ActionProposal }): StoredAction;
-  /** A failed action of the reason `changed` whose target is no longer there: the reason `gone`. */
-  markGone(id: string): StoredAction;
+  review(
+    id: string,
+    change: { args: ActionArgs; proposal: ActionProposal; readAt?: number },
+  ): StoredAction;
+  /**
+   * A failed action of the reason `changed` whose target is no longer there: the reason `gone`.
+   * With `readAt`, refused if the action changed since the route read it.
+   */
+  markGone(id: string, readAt?: number): StoredAction;
   /**
    * Whether an action of the conversation is running: its tool may be writing outside, so the
    * conversation must stay until the action ends.
@@ -151,6 +168,9 @@ const REVIEW_CONFLICTS: Record<ActionState, string> = {
   ...CONFLICTS,
   failed: "Cette action n'est pas en échec d'un changement.",
 };
+
+/** A write the route had read the action for, and that changed while its service was read. */
+const EDIT_RACED = 'Cette action a changé pendant la lecture du service. Réessaie.';
 
 /**
  * Refuses an action that may no longer be edited, as the store would: for a route to answer with
@@ -212,7 +232,7 @@ export function createActionStore(
     if (action === undefined || conversationId === undefined) {
       throw new Error('Unreadable action.');
     }
-    return { ...action, messageId: row.messageId, conversationId };
+    return { ...action, messageId: row.messageId, conversationId, updatedAt: row.updatedAt };
   }
 
   /** The action, or the refusal of a transition from the state it is in. */
@@ -227,6 +247,18 @@ export function createActionStore(
     const row = rowOf(id);
     if (row === undefined) throw new ActionError('not_found', NOT_FOUND);
     throw new ActionError('conflict', REVIEW_CHANGED);
+  }
+
+  /** An edit that found the action other than it was read as. */
+  function refuseEdit(id: string): never {
+    const row = rowOf(id);
+    if (row === undefined) throw new ActionError('not_found', NOT_FOUND);
+    // A state other than `pending` speaks for itself; a lost edit on an action still `pending`
+    // is a race: what the route had read changed while its service was being read.
+    throw new ActionError(
+      'conflict',
+      row.state === 'pending' ? EDIT_RACED : EDIT_CONFLICTS[row.state],
+    );
   }
 
   /** Changes an action in one of `from`, and returns it; refuses otherwise. */
@@ -280,13 +312,21 @@ export function createActionStore(
       const row = rowOf(id);
       return row === undefined ? undefined : stored(row);
     },
-    edit(id, { args, proposal }) {
-      return transition(
-        id,
-        EDITABLE,
-        { args: JSON.stringify(args), proposal: JSON.stringify(proposal) },
-        EDIT_CONFLICTS,
-      );
+    edit(id, { args, proposal, readAt }) {
+      const [row] = db
+        .update(actions)
+        .set({ args: JSON.stringify(args), proposal: JSON.stringify(proposal), updatedAt: now() })
+        .where(
+          and(
+            eq(actions.id, id),
+            inArray(actions.state, EDITABLE),
+            ...(readAt === undefined ? [] : [eq(actions.updatedAt, readAt)]),
+          ),
+        )
+        .returning()
+        .all();
+      if (row === undefined) refuseEdit(id);
+      return stored(row);
     },
     start(id) {
       // A new attempt knows no reason of failure yet: the last one is gone with it.
@@ -325,17 +365,31 @@ export function createActionStore(
           failure: null,
           updatedAt: now(),
         })
-        .where(and(eq(actions.id, id), eq(actions.state, 'failed'), eq(actions.failure, 'changed')))
+        .where(
+          and(
+            eq(actions.id, id),
+            eq(actions.state, 'failed'),
+            eq(actions.failure, 'changed'),
+            ...(change.readAt === undefined ? [] : [eq(actions.updatedAt, change.readAt)]),
+          ),
+        )
         .returning()
         .all();
       if (row === undefined) refuseReview(id);
       return stored(row);
     },
-    markGone(id) {
+    markGone(id, readAt) {
       const [row] = db
         .update(actions)
         .set({ failure: 'gone', updatedAt: now() })
-        .where(and(eq(actions.id, id), eq(actions.state, 'failed'), eq(actions.failure, 'changed')))
+        .where(
+          and(
+            eq(actions.id, id),
+            eq(actions.state, 'failed'),
+            eq(actions.failure, 'changed'),
+            ...(readAt === undefined ? [] : [eq(actions.updatedAt, readAt)]),
+          ),
+        )
         .returning()
         .all();
       if (row === undefined) refuseReview(id);

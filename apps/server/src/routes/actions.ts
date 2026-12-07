@@ -238,7 +238,10 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     }
     const args = savedArgs(definition, parsed.data);
     // The state may have changed while the service was read: the store refuses (409).
-    return shownAction(change(() => db.actions.edit(id, { args, proposal })));
+    // Read before the service was: an action changed meanwhile refuses the edit (409).
+    return shownAction(
+      change(() => db.actions.edit(id, { args, proposal, readAt: action.updatedAt })),
+    );
   });
 
   /**
@@ -260,14 +263,18 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
       built = await reviewProposal(definition, action.args, runContext(db, action, signal, timers));
     } catch (error) {
       if (error instanceof ProposalGone) {
-        return decided(change(() => db.actions.markGone(action.id)));
+        return decided(change(() => db.actions.markGone(action.id, action.updatedAt)));
       }
       const mapped = proposalError(error);
       if (mapped !== undefined) throw mapped;
       throw error;
     }
     const args = savedArgs(definition, built.args);
-    return decided(change(() => db.actions.review(action.id, { args, proposal: built.proposal })));
+    return decided(
+      change(() =>
+        db.actions.review(action.id, { args, proposal: built.proposal, readAt: action.updatedAt }),
+      ),
+    );
   }
 
   app.post('/actions/:id/decision', async (request, reply): Promise<Action> => {

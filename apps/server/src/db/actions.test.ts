@@ -16,6 +16,7 @@ const PROPOSAL: ActionProposal = {
   detail: 'Ajouter « lait » à la liste.',
 };
 const ARGS = { item: 'lait' };
+const EDIT_RACED = 'Cette action a changé pendant la lecture du service. Réessaie.';
 
 function makeIds() {
   let counter = 0;
@@ -83,6 +84,7 @@ describe('ActionStore', () => {
         args: ARGS,
         messageId,
         conversationId,
+        updatedAt: expect.any(Number) as unknown,
       });
       expect(actionSchema.parse(action)).toBeDefined();
       expect(db.actions.get(action.id)).toEqual(action);
@@ -103,12 +105,43 @@ describe('ActionStore', () => {
   });
 
   describe('edit', () => {
+    it('refuses an edit raced by a change made while the service was read', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      const readAt = action.updatedAt;
+      // What another edit wrote while the first request was waiting for its service.
+      db.actions.edit(action.id, { args: { item: 'beurre' }, proposal: PROPOSAL });
+      const error = caught(() =>
+        db.actions.edit(action.id, { args: ARGS, proposal: PROPOSAL, readAt }),
+      );
+      expect(error.reason).toBe('conflict');
+      expect(error.message).toBe(EDIT_RACED);
+      expect(db.actions.get(action.id)?.args).toEqual({ item: 'beurre' });
+    });
+
+    it('accepts an edit whose action is still what was read', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      expect(
+        db.actions.edit(action.id, {
+          args: { item: 'beurre' },
+          proposal: PROPOSAL,
+          readAt: action.updatedAt,
+        }).args,
+      ).toEqual({ item: 'beurre' });
+    });
+
     it('replaces the arguments and the card of a pending action, its state kept', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);
       const proposal = { title: 'Noter « beurre »', detail: 'Ajouter « beurre ».' };
       const edited = db.actions.edit(action.id, { args: { item: 'beurre' }, proposal });
-      expect(edited).toEqual({ ...action, args: { item: 'beurre' }, proposal });
+      expect(edited).toEqual({
+        ...action,
+        args: { item: 'beurre' },
+        proposal,
+        updatedAt: expect.any(Number) as unknown,
+      });
       expect(db.actions.get(action.id)).toEqual(edited);
     });
 
@@ -169,7 +202,11 @@ describe('ActionStore', () => {
     it('starts a pending action: running, once only', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);
-      expect(db.actions.start(action.id)).toEqual({ ...action, state: 'running' });
+      expect(db.actions.start(action.id)).toEqual({
+        ...action,
+        state: 'running',
+        updatedAt: expect.any(Number) as unknown,
+      });
       const error = caught(() => db.actions.start(action.id));
       expect(error.reason).toBe('conflict');
       expect(error.message).toBe(CONFLICTS.running);
@@ -184,6 +221,7 @@ describe('ActionStore', () => {
         ...action,
         state: 'done',
         result,
+        updatedAt: expect.any(Number) as unknown,
       });
       expect(refusal(() => db.actions.start(action.id))).toBe('conflict');
       expect(refusal(() => db.actions.cancel(action.id))).toBe('conflict');
@@ -207,12 +245,18 @@ describe('ActionStore', () => {
         ...action,
         state: 'failed',
         failure: 'changed',
+        updatedAt: expect.any(Number) as unknown,
       });
       // A new attempt reads none, and leaves none when it fails without a reason.
-      expect(db.actions.start(action.id)).toEqual({ ...action, state: 'running' });
+      expect(db.actions.start(action.id)).toEqual({
+        ...action,
+        state: 'running',
+        updatedAt: expect.any(Number) as unknown,
+      });
       expect(db.actions.finish(action.id, { state: 'failed' })).toEqual({
         ...action,
         state: 'failed',
+        updatedAt: expect.any(Number) as unknown,
       });
     });
 
@@ -238,7 +282,11 @@ describe('ActionStore', () => {
       const action = propose(messageId);
       db.actions.start(action.id);
       db.actions.finish(action.id, { state: 'failed', failure: 'changed' });
-      expect(db.actions.cancel(action.id)).toEqual({ ...action, state: 'cancelled' });
+      expect(db.actions.cancel(action.id)).toEqual({
+        ...action,
+        state: 'cancelled',
+        updatedAt: expect.any(Number) as unknown,
+      });
     });
 
     it('refuses to cancel a running action', () => {
@@ -332,6 +380,30 @@ describe('ActionStore', () => {
           caught(() => db.actions.review(action.id, { args: ARGS, proposal: PROPOSAL })).reason,
         ).toBe('conflict');
         expect(db.actions.get(action.id)?.state).toBe('running');
+      });
+
+      it('refuses a review raced on the version the route read, state and reason alike', () => {
+        const action = changedAction();
+        const readAt = db.actions.get(action.id)?.updatedAt;
+        if (readAt === undefined) throw new Error('No version.');
+        // Another attempt, state and reason left as they were, its version moved.
+        db.actions.start(action.id);
+        db.actions.finish(action.id, { state: 'failed', failure: 'changed' });
+        expect(
+          caught(() => db.actions.review(action.id, { args: ARGS, proposal: PROPOSAL, readAt }))
+            .reason,
+        ).toBe('conflict');
+        expect(db.actions.get(action.id)).toMatchObject({ state: 'failed', failure: 'changed' });
+      });
+
+      it('refuses a reason gone raced on the version the route read', () => {
+        const action = changedAction();
+        const readAt = db.actions.get(action.id)?.updatedAt;
+        if (readAt === undefined) throw new Error('No version.');
+        db.actions.start(action.id);
+        db.actions.finish(action.id, { state: 'failed', failure: 'changed' });
+        expect(caught(() => db.actions.markGone(action.id, readAt)).reason).toBe('conflict');
+        expect(db.actions.get(action.id)).toMatchObject({ state: 'failed', failure: 'changed' });
       });
 
       it('keeps the action failed, of the reason gone, when the target is no longer there', () => {

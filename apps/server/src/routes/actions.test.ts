@@ -416,6 +416,43 @@ describe('action routes', () => {
       expect(fakeTimers.pending()).toBe(0);
     });
 
+    it('refuses an edit whose action changed while the service was read', async () => {
+      let go: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      let entered = 0;
+      const t = await slowSetup({
+        proposal: async (args) => {
+          entered += 1;
+          // Only the first edit waits for its service; the second one goes through.
+          if (entered === 1) await gate;
+          const { title, body, stamp } = args as { title: string; body: string; stamp?: string };
+          return { title, detail: `${body} (${stamp ?? 'rien'})` };
+        },
+      });
+      // The first edit reads the action, then waits for its slow service.
+      const first = t.edit({ title: 'Marché', body: 'Pommes.' });
+      await vi.waitFor(() => {
+        expect(entered).toBe(1);
+      });
+      // A second one goes through while the first one still waits.
+      const second = await t.edit({ title: 'Poires', body: 'Poires.' });
+      expect(second.statusCode).toBe(200);
+      go();
+
+      expectError(
+        await first,
+        409,
+        'conflict',
+        'Cette action a changé pendant la lecture du service. Réessaie.',
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({
+        state: 'pending',
+        args: { title: 'Poires', body: 'Poires.', stamp: 'du serveur' },
+      });
+    });
+
     it('stops reading the service when the client leaves, and keeps the action pending', async () => {
       const seen: AbortSignal[] = [];
       const t = await slowSetup({
