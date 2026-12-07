@@ -38,13 +38,18 @@ export class GoogleError extends Error {
 }
 
 /**
- * One request: a `POST` of `form` (`application/x-www-form-urlencoded`, the way of OAuth) when
- * given, a `GET` otherwise. `accessToken` goes in the `authorization` header only.
+ * One request: a `POST` of `form` (`application/x-www-form-urlencoded`, the way of OAuth), a
+ * `POST`, `PATCH` or `DELETE` of `json` for a write of the calendar, a `GET` otherwise.
+ * `accessToken` goes in the `authorization` header only; `ifMatch`, the version of an event, in
+ * `If-Match`.
  */
-interface GoogleRequest {
+export interface GoogleRequest {
   url: string;
+  method?: 'POST' | 'PATCH' | 'DELETE';
   form?: Readonly<Record<string, string>>;
+  json?: unknown;
   accessToken?: string;
+  ifMatch?: string;
 }
 
 /** The requests to Google, OAuth and the calendar alike: injected, so that tests use a fake. */
@@ -84,7 +89,7 @@ async function failureOf(response: Response): Promise<GoogleError> {
 export function createGoogleHttp({ timers = systemTimers }: { timers?: Timers } = {}): GoogleHttp {
   /** Carries the request out, then `read` reads its 2xx answer, all within the delay. */
   async function request<T>(
-    { url, form, accessToken }: GoogleRequest,
+    { url, method, form, json, accessToken, ifMatch }: GoogleRequest,
     signal: AbortSignal,
     read: (response: Response) => Promise<T>,
   ): Promise<T> {
@@ -94,14 +99,23 @@ export function createGoogleHttp({ timers = systemTimers }: { timers?: Timers } 
     }, GOOGLE_TIMEOUT_MS);
     try {
       const response = await fetch(url, {
-        method: form === undefined ? 'GET' : 'POST',
+        method: form === undefined ? (method ?? 'GET') : 'POST',
         headers: {
           accept: 'application/json',
           'user-agent': 'murphy-server',
           ...(accessToken === undefined ? {} : { authorization: `Bearer ${accessToken}` }),
-          ...(form === undefined ? {} : { 'content-type': 'application/x-www-form-urlencoded' }),
+          ...(ifMatch === undefined ? {} : { 'if-match': ifMatch }),
+          ...(form === undefined
+            ? json === undefined
+              ? {}
+              : { 'content-type': 'application/json' }
+            : { 'content-type': 'application/x-www-form-urlencoded' }),
         },
-        ...(form === undefined ? {} : { body: new URLSearchParams(form).toString() }),
+        ...(form === undefined
+          ? json === undefined
+            ? {}
+            : { body: JSON.stringify(json) }
+          : { body: new URLSearchParams(form).toString() }),
         redirect: 'error',
         signal: AbortSignal.any([signal, timeout.signal]),
       });

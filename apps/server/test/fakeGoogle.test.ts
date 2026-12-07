@@ -4,6 +4,7 @@ import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_OUTAGE_WORD,
   startFakeGoogle,
   type FakeGoogle,
 } from './fakeGoogle.js';
@@ -180,5 +181,59 @@ describe('the fake Google', () => {
     expect(answered).toBe(false);
     google.release();
     expect(await pending).toBe(401);
+  });
+});
+
+describe('the fake Google, writing', () => {
+  let google: FakeGoogle;
+
+  beforeEach(async () => {
+    google = await startFakeGoogle();
+  });
+  afterEach(() => google.close());
+
+  const bearer = () => `Bearer ${google.issueAccessToken()}`;
+
+  const create = async (body: Record<string, unknown>, calendar = 'proprietaire@exemple.test') =>
+    fetch(`${google.apiUrl}/calendars/${encodeURIComponent(calendar)}/events?sendUpdates=none`, {
+      method: 'POST',
+      headers: { authorization: bearer(), 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('creates an event, with an identifier of its own when the request gave none', async () => {
+    const response = await create({ summary: 'Sans identifiant' });
+    expect(response.status).toBe(200);
+    const created = (await response.json()) as { id?: string; etag?: string; htmlLink?: string };
+    expect(created.id).toMatch(/^faux-evenement-/);
+    expect(created.etag).toMatch(/^"/);
+    expect(created.htmlLink).toMatch(/^https:\/\/calendar\.google\.com\//);
+    expect(google.events.some(({ id }) => id === created.id)).toBe(true);
+  });
+
+  it('answers 409 when the identifier is already taken, and writes nothing', async () => {
+    const response = await create({ id: 'evt-musculation', summary: 'Doublon' });
+    expect(response.status).toBe(409);
+    expect(google.events.some(({ summary }) => summary === 'Doublon')).toBe(false);
+  });
+
+  it(`breaks down at the first creation of a summary holding ${FAKE_GOOGLE_OUTAGE_WORD}, once`, async () => {
+    const body = { summary: `Rendez-vous en ${FAKE_GOOGLE_OUTAGE_WORD}` };
+    expect((await create(body)).status).toBe(503);
+    const again = await create(body);
+    expect(again.status).toBe(200);
+    const created = (await again.json()) as { id?: string };
+    expect(created.id).toBeTruthy();
+    // The breakdown happened once: a further event of the same name is created at once.
+    expect((await create(body)).status).toBe(200);
+  });
+
+  it('answers 401 without a valid access token, on a write like on a read', async () => {
+    const response = await fetch(`${google.apiUrl}/calendars/proprietaire%40exemple.test/events`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(response.status).toBe(401);
   });
 });

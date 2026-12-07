@@ -46,6 +46,7 @@ const CALENDARS = [
     primary: true,
     accessRole: 'owner',
     timeZone: 'Europe/Paris',
+    color: '#039BE5',
   },
   {
     id: 'famille@group.calendar.exemple.test',
@@ -53,6 +54,7 @@ const CALENDARS = [
     primary: false,
     accessRole: 'writer',
     timeZone: 'Europe/Paris',
+    color: '#9A69C7',
   },
   {
     id: 'anniversaires@group.v.calendar.exemple.test',
@@ -60,6 +62,7 @@ const CALENDARS = [
     primary: false,
     accessRole: 'reader',
     timeZone: 'UTC',
+    color: null,
   },
 ] as const;
 
@@ -567,6 +570,7 @@ describe('createCalendarEventsTool: what the model receives', () => {
         primary: false,
         accessRole: 'writer',
         timeZone: 'Europe/Paris',
+        color: '#9A69C7',
       },
       {
         id: 'jours-feries@group.calendar.exemple.test',
@@ -574,6 +578,7 @@ describe('createCalendarEventsTool: what the model receives', () => {
         primary: false,
         accessRole: 'reader',
         timeZone: 'Europe/Paris',
+        color: null,
       },
     ];
     const client: CalendarClient = {
@@ -711,6 +716,7 @@ describe('createCalendarEventsTool: the caps', () => {
         primary: index === 0,
         accessRole: 'owner',
         timeZone: 'UTC',
+        color: null,
       }),
     );
     const { stub, tool } = setup(calendars);
