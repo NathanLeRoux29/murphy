@@ -1,10 +1,22 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
+import { AccessibilityInfo } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import type { PhotoSource } from '../../src/api/photos';
 import { MessageBubble } from '../../src/components/MessageBubble';
 import { colors, MIN_TOUCH, radii, spacing } from '../../src/theme';
+
+const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+/** What screen readers were told, in order. */
+function announced(): string[] {
+  return announce.mock.calls.map(([text]) => text);
+}
+
+beforeEach(() => {
+  announce.mockClear();
+});
 
 describe('bulle de l’utilisateur', () => {
   it('est à droite, sur le fond des bulles, avec le texte tel quel', async () => {
@@ -47,6 +59,16 @@ describe('bulle de l’utilisateur', () => {
 
     expect(onResend).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Une question')).toBeOnTheScreen();
+  });
+
+  it('toucher « Réessayer » dit « Nouvel essai » au lecteur d’écran, une seule fois', async () => {
+    const onResend = jest.fn();
+    await render(<MessageBubble content="Une question" onCopy={jest.fn()} onResend={onResend} />);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Réessayer l’envoi' }));
+
+    expect(announced()).toEqual(['Nouvel essai']);
+    expect(onResend).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -265,6 +287,16 @@ describe('bulle de l’utilisateur avec des photos', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Réessayer l’envoi' }));
 
+    expect(onResend).toHaveBeenCalledTimes(1);
+  });
+
+  it('toucher « Réessayer » d’un message avec photo dit « Nouvel essai », une seule fois', async () => {
+    const onResend = jest.fn();
+    await renderBubble({ photos: photos(1), onResend });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Réessayer l’envoi' }));
+
+    expect(announced()).toEqual(['Nouvel essai']);
     expect(onResend).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { PhotoSource } from '../api/photos';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { announcePolitely } from './announcePolitely';
 import { PhotoGrid } from './PhotoGrid';
 import { PhotoViewer } from './PhotoViewer';
 
@@ -69,6 +70,11 @@ export const MessageBubble = memo(function MessageBubble({
   const copy = () => {
     onCopy(content);
   };
+  // The touch may resend text or photos: screen readers are told the new attempt, once per touch.
+  const resend = () => {
+    announcePolitely('Nouvel essai');
+    onResend?.();
+  };
   return (
     <>
       {photos.length === 0 ? (
@@ -111,7 +117,7 @@ export const MessageBubble = memo(function MessageBubble({
             accessibilityRole="button"
             accessibilityLabel="Réessayer l’envoi"
             style={styles.resend}
-            onPress={onResend}
+            onPress={resend}
           >
             <Text style={styles.resendText}>Réessayer</Text>
           </Pressable>
