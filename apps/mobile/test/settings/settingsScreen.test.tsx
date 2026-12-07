@@ -1224,6 +1224,18 @@ describe('ligne Agenda Google', () => {
     ).toBeOnTheScreen();
   });
 
+  it('montre le détail connecté sans titre « Agendas lus » quand le compte n’en liste aucun', async () => {
+    serveCalendar({ state: 'connected', connectedAt: CONNECTED_AT, calendars: [] });
+    seedSettings();
+    await openSettings();
+
+    await press('Agenda Google, connecté. Voir le détail');
+
+    const sheet = screen.getByTestId('calendar-detail-sheet');
+    expect(within(sheet).queryByText('Agendas lus')).toBeNull();
+    expect(within(sheet).getByText(/Connecté depuis le .+2026\./)).toBeOnTheScreen();
+  });
+
   it('ouvre le détail connecté sans le détail de Google : la date et une phrase courte', async () => {
     serveCalendar({ state: 'connected', connectedAt: CONNECTED_AT });
     seedSettings();

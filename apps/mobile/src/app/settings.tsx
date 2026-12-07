@@ -8,13 +8,13 @@ import { calendarApi, memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
+import { CalendarPanel } from '../components/CalendarPanel';
 import { factsOutOf, fillRatio } from '../format/memory';
 import { openMemory } from '../navigation/openMemory';
 import { defaultServerUrl } from '../settings/defaultServerUrl';
 import { useSettingsStore } from '../settings/store';
 import { validateSettings } from '../settings/validation';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { CalendarPanel } from '../components/CalendarPanel';
 
 type Result = { ok: boolean; message: string } | null;
 

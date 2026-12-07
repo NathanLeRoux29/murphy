@@ -85,7 +85,8 @@ function ConnectedBody({
         </Text>
       ) : (
         <>
-          <Text style={styles.heading}>Agendas lus</Text>
+          {/* An empty account shows no heading: a title with no line under it would look broken. */}
+          {status.calendars.length > 0 && <Text style={styles.heading}>Agendas lus</Text>}
           {status.calendars.map((calendar) => (
             <Text key={calendar.name} style={sheetStyles.body}>
               {calendarLine(calendar)}
