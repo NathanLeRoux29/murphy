@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ProposalUnavailable } from '../src/tools/proposeAction.js';
+import { ProposalGone, ProposalUnavailable } from '../src/tools/proposeAction.js';
 import { systemTimers, type Timers } from '../src/timers.js';
 import type { ToolContext, ToolDefinition, ToolResult } from '../src/tools/registry.js';
 
@@ -35,6 +35,16 @@ export const TEST_UNAVAILABLE_WORD = 'indisponible';
  */
 export const TEST_SLOW_WORD = 'lente';
 export const TEST_SLOW_PROPOSAL_MS = 150;
+
+/**
+ * A title holding `TEST_GONE_WORD` and built more than once — a review, after a first proposal
+ * — says that what the action acted on is no longer there: the action stays `failed`, of the
+ * reason `gone`. With `TEST_CHANGED_WORD` beside it, the review is permitted at all.
+ */
+const TEST_GONE_FOR_MODEL =
+  'Not proposed: what the action acted on is no longer there. Tell the owner, and propose ' +
+  'something else.';
+const TEST_GONE_FOR_OWNER = "Ce que l'action visait n'est plus là.";
 
 // For the model, fixed: nothing of the service's own words, nor of the arguments.
 const TEST_UNAVAILABLE_FOR_MODEL =
@@ -88,7 +98,8 @@ function wait(ms: number, timers?: Timers): Promise<void> {
 /**
  * Writes the note in `notebook` under the action's key, as the write contract asks: never twice
  * for one action. Fails, writing nothing, as the title of the note says it (`TEST_OUTAGE_WORD`
- * and the other words), and says why.
+ * and the other words), and says why. `TEST_CHANGED_WORD` comes before `TEST_GONE_WORD`: a note
+ * named by both fails of the reason `changed`, and its review says `gone`.
  */
 export function noteWriter(notebook: TestNotebook): RunNote {
   return (note, { actionId }) => {
@@ -96,9 +107,6 @@ export function noteWriter(notebook: TestNotebook): RunNote {
       return Promise.resolve({ ok: false, error: 'Notebook unavailable.', outage: true });
     }
     const title = note.title.toLowerCase();
-    if (title.includes(TEST_GONE_WORD)) {
-      return Promise.resolve({ ok: false, error: 'The note is gone.', failure: 'gone' });
-    }
     if (title.includes(TEST_OUTAGE_WORD) && notebook.breaksDown(actionId)) {
       return Promise.resolve({
         ok: false,
@@ -121,6 +129,9 @@ export function noteWriter(notebook: TestNotebook): RunNote {
         failure: 'changed',
       });
     }
+    if (title.includes(TEST_GONE_WORD)) {
+      return Promise.resolve({ ok: false, error: 'The note is gone.', failure: 'gone' });
+    }
     return Promise.resolve(notebook.write(actionId, note));
   };
 }
@@ -139,6 +150,7 @@ export interface TestWriteToolOptions {
  */
 export function createTestWriteTool({ run, build }: TestWriteToolOptions = {}): ToolDefinition {
   const notebook = new TestNotebook();
+  const builds = new Map<string, number>();
   const definition: ToolDefinition<typeof parameters> = {
     name: TEST_WRITE_TOOL_NAME,
     description: 'Test only: write a note in the notebook, once the owner confirmed it.',
@@ -150,6 +162,11 @@ export function createTestWriteTool({ run, build }: TestWriteToolOptions = {}): 
       const title = note.title.toLowerCase();
       if (title.includes(TEST_UNAVAILABLE_WORD)) {
         throw new ProposalUnavailable(TEST_UNAVAILABLE_FOR_MODEL, TEST_UNAVAILABLE_FOR_OWNER);
+      }
+      const built = (builds.get(title) ?? 0) + 1;
+      builds.set(title, built);
+      if (title.includes(TEST_GONE_WORD) && built > 1) {
+        throw new ProposalGone(TEST_GONE_FOR_MODEL, TEST_GONE_FOR_OWNER);
       }
       if (title.includes(TEST_SLOW_WORD)) {
         await wait(TEST_SLOW_PROPOSAL_MS, context.timers);

@@ -46,6 +46,21 @@ export class ProposalUnavailable extends Error {
 }
 
 /**
+ * Thrown by a `write` tool's `proposal` when what the action acts on is no longer there: nothing
+ * is proposed (the model gets `forModel` at a call of the tool, the owner a 400 with `forOwner`
+ * at a modification); at a review, the action stays `failed`, with the reason `gone`.
+ */
+export class ProposalGone extends Error {
+  constructor(
+    readonly forModel: string,
+    readonly forOwner: string,
+  ) {
+    super(forModel);
+    this.name = 'ProposalGone';
+  }
+}
+
+/**
  * How long a proposal, a modification or a review may take all told, whatever the number of
  * requests to the service: under the deadlines of the app (`ACTION_TIMEOUT_MS`, 30 s).
  */
@@ -138,8 +153,9 @@ export function savedArgs(definition: ToolDefinition, args: unknown): ActionArgs
 
 /**
  * The card of a modification or a review, built again by the tool on the arguments at hand, under
- * the signal and the deadline of the request. Whatever the tool threw but a refusal or an
- * unavailability comes back: a bug of the tool, or a deadline of its own that passed.
+ * the signal and the deadline of the request. Whatever the tool threw but a refusal, an
+ * unavailability or a target gone comes back: a bug of the tool, or a deadline of its own that
+ * passed.
  */
 export async function buildProposal(
   definition: ToolDefinition,
@@ -150,6 +166,42 @@ export async function buildProposal(
   return underDeadline(context, async (scoped) =>
     actionProposalSchema.parse(await definition.proposal?.(args, scoped)),
   );
+}
+
+/** The arguments of an action without what the server filled: what the model would have sent. */
+function withoutServerArgs(definition: ToolDefinition, args: ActionArgs): unknown {
+  const { serverArgs } = definition;
+  if (serverArgs === undefined) return args;
+  return Object.fromEntries(Object.entries(args).filter(([key]) => key !== serverArgs.key));
+}
+
+/**
+ * The proposal of a review: the server arguments collected anew from the arguments saved, and the
+ * card built again, under the request's signal and the deadline of a proposal. `ProposalGone`
+ * says what the action acted on is no longer there; the action then stays `failed`, with the
+ * reason `gone`.
+ */
+export async function reviewProposal(
+  definition: ToolDefinition,
+  saved: ActionArgs,
+  context: ToolContext,
+): Promise<{ args: unknown; proposal: ActionProposal }> {
+  if (definition.proposal === undefined) throw new Error(`No proposal: ${definition.name}`);
+  return underDeadline(context, async (scoped) => {
+    const modelArgs = withoutServerArgs(definition, saved);
+    const collected =
+      definition.serverArgs === undefined
+        ? undefined
+        : await definition.serverArgs.collect(scoped, modelArgs);
+    const args =
+      definition.serverArgs === undefined
+        ? modelArgs
+        : definition.parameters.parse(withServerArgs(definition, modelArgs, collected));
+    return {
+      args,
+      proposal: actionProposalSchema.parse(await definition.proposal?.(args, scoped)),
+    };
+  });
 }
 
 /** The refusal of a second action in one reply, as the model reads it: why, then the first one. */
@@ -209,6 +261,7 @@ export async function proposeAction(
   } catch (error) {
     if (error instanceof ProposalUnavailable) return { ok: false, error: error.forModel };
     if (error instanceof ProposalRefusal) return { ok: false, error: error.forModel };
+    if (error instanceof ProposalGone) return { ok: false, error: error.forModel };
     throw error;
   }
   let action;

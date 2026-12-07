@@ -30,6 +30,7 @@ import { shownAction } from '../db/actions.js';
 import type { Db } from '../db/client.js';
 import {
   PROPOSAL_TIMEOUT_MS,
+  ProposalGone,
   ProposalRefusal,
   ProposalUnavailable,
 } from '../tools/proposeAction.js';
@@ -636,7 +637,7 @@ describe('action routes', () => {
           await t.decide(action.id, payload),
           400,
           'invalid_request',
-          'Décision invalide : confirm ou cancel.',
+          'Décision invalide : confirm, cancel ou review.',
         );
         expect(t.db.actions.get(action.id)?.state).toBe('pending');
       },
@@ -781,6 +782,305 @@ describe('action routes', () => {
       expect(held.signal?.aborted).toBe(true);
       expect(stateAtClose).toBe('failed');
       await response.catch(() => undefined);
+    });
+  });
+
+  describe('POST /actions/:id/decision review', () => {
+    /** The note of a review setup, whose title makes the default run fail of the reason changed. */
+    const REVIEW_NOTE: TestNote = { title: `En ${TEST_CHANGED_WORD}`, body: 'Lait.' };
+
+    /**
+     * The app with the test tool, its server arguments counted at each collection, and an action
+     * failed of the reason `changed`.
+     */
+    async function reviewSetup({
+      proposal,
+      collect,
+      timers,
+    }: {
+      proposal?: ToolDefinition['proposal'];
+      collect?: NonNullable<ToolDefinition['serverArgs']>['collect'];
+      timers?: Timers;
+    } = {}) {
+      let collectCalls = 0;
+      const parameters = z.object({
+        title: z.string().min(1),
+        body: z.string(),
+        stamp: z.string().optional(),
+      });
+      const definition: ToolDefinition = {
+        ...createTestWriteTool(),
+        parameters,
+        proposal:
+          proposal ??
+          ((args) => {
+            const { title, body, stamp } = args as z.output<typeof parameters>;
+            return { title, detail: `${body} (${stamp ?? 'rien'})` };
+          }),
+        serverArgs: {
+          key: 'stamp',
+          collect:
+            collect ??
+            (() => {
+              collectCalls += 1;
+              return `du serveur ${String(collectCalls)}`;
+            }),
+        },
+      };
+      const test = await startTestServer({
+        extraTools: [definition],
+        ...(timers === undefined ? {} : { timers }),
+      });
+      const { conversationId, action: pending } = seedAction(test.db, REVIEW_NOTE);
+      // What the server filled at the proposal, as it stands when the review starts.
+      test.db.actions.edit(pending.id, {
+        args: { ...REVIEW_NOTE, stamp: 'lu avant' },
+        proposal: { title: REVIEW_NOTE.title, detail: `${REVIEW_NOTE.body} (lu avant)` },
+      });
+      const decided = await test.app.inject({
+        method: 'POST',
+        url: `/actions/${pending.id}/decision`,
+        headers: test.authHeaders,
+        payload: { decision: 'confirm' },
+      });
+      const failed = actionSchema.parse(decided.json());
+      if (failed.state !== 'failed' || failed.failure !== 'changed') {
+        throw new Error('The action did not fail of the reason changed.');
+      }
+      const decide = (id: string, decision: string) =>
+        test.app.inject({
+          method: 'POST',
+          url: `/actions/${id}/decision`,
+          headers: test.authHeaders,
+          payload: { decision },
+        });
+      const actionsOf = async (conversationId: string) => {
+        const response = await test.app.inject({
+          method: 'GET',
+          url: `/conversations/${conversationId}/messages`,
+          headers: test.authHeaders,
+        });
+        return messageListResponseSchema.parse(response.json()).messages.map((m) => m.actions);
+      };
+      return {
+        ...test,
+        conversationId,
+        action: failed,
+        review: () => decide(pending.id, 'review'),
+        confirm: (id: string) => decide(id, 'confirm'),
+        actionsOf,
+      };
+    }
+
+    it('reopens it: pending again, the server arguments collected anew, the card built again', async () => {
+      const t = await reviewSetup();
+      const response = await t.review();
+
+      expect(response.statusCode).toBe(200);
+      const reviewed = actionSchema.parse(response.json());
+      expect(reviewed).toMatchObject({
+        state: 'pending',
+        args: { ...REVIEW_NOTE, stamp: 'du serveur 1' },
+        proposal: { title: REVIEW_NOTE.title, detail: `${REVIEW_NOTE.body} (du serveur 1)` },
+      });
+      expect(reviewed.failure).toBeUndefined();
+      expect(await t.actionsOf(t.conversationId)).toEqual([undefined, [reviewed]]);
+      // The owner decides again on what the service says now: the retry goes through.
+      expect((await t.confirm(reviewed.id)).json()).toMatchObject({ state: 'done' });
+    });
+
+    it('refuses to review an action that is not failed of the reason changed', async () => {
+      const t = await setup();
+      const pending = seedAction(t.db).action;
+      expectError(
+        await t.decide(pending.id, { decision: 'review' }),
+        409,
+        'conflict',
+        'Cette action attend encore ta décision.',
+      );
+      expect((await t.confirm(pending.id)).json()).toMatchObject({ state: 'done' });
+      expectError(
+        await t.decide(pending.id, { decision: 'review' }),
+        409,
+        'conflict',
+        'Cette action est déjà faite.',
+      );
+
+      const failedOutage = seedAction(t.db, {
+        title: `En ${TEST_OUTAGE_WORD}`,
+        body: 'Lait.',
+      }).action;
+      await t.confirm(failedOutage.id);
+      expectError(
+        await t.decide(failedOutage.id, { decision: 'review' }),
+        409,
+        'conflict',
+        "Cette action n'est pas en échec d'un changement.",
+      );
+      expect((await t.cancel(failedOutage.id)).json()).toMatchObject({ state: 'cancelled' });
+      expectError(
+        await t.decide(failedOutage.id, { decision: 'review' }),
+        409,
+        'conflict',
+        'Cette action est annulée.',
+      );
+    });
+
+    it('answers 404 for an unknown action', async () => {
+      const t = await setup();
+      expectError(
+        await t.decide(UNKNOWN_ID, { decision: 'review' }),
+        404,
+        'not_found',
+        'Action introuvable.',
+      );
+    });
+
+    it('answers 503 unavailable when the service cannot be read, and keeps the action as it was', async () => {
+      const t = await reviewSetup({
+        proposal: () => {
+          throw new ProposalUnavailable(
+            'Not proposed: the service is down. Nothing was done.',
+            'Le service est en panne. Réessaie dans un instant.',
+          );
+        },
+      });
+      expectError(
+        await t.review(),
+        503,
+        'unavailable',
+        'Le service est en panne. Réessaie dans un instant.',
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'failed', failure: 'changed' });
+      expect(t.db.actions.get(t.action.id)?.args).toEqual({ ...REVIEW_NOTE, stamp: 'lu avant' });
+    });
+
+    it('keeps the action failed of the reason gone when the tool says the target is no longer there', async () => {
+      const t = await reviewSetup({
+        proposal: () => {
+          throw new ProposalGone(
+            'Not proposed: what the action acts on is no longer there.',
+            "Cet événement n'est plus dans ton agenda.",
+          );
+        },
+      });
+      const response = await t.review();
+
+      expect(response.statusCode).toBe(200);
+      expect(actionSchema.parse(response.json())).toMatchObject({
+        state: 'failed',
+        failure: 'gone',
+      });
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'failed', failure: 'gone' });
+      expect(await t.actionsOf(t.conversationId)).toEqual([
+        undefined,
+        [{ ...t.action, failure: 'gone' }],
+      ]);
+    });
+
+    it('refuses to review an action whose tool is no longer offered', async () => {
+      const plain = await buildTestApp();
+      const { action } = seedAction(plain.db);
+      plain.db.actions.start(action.id);
+      plain.db.actions.finish(action.id, { state: 'failed', failure: 'changed' });
+      expectError(
+        await plain.app.inject({
+          method: 'POST',
+          url: `/actions/${action.id}/decision`,
+          headers: plain.authHeaders,
+          payload: { decision: 'review' },
+        }),
+        409,
+        'conflict',
+        "Cette action n'est plus disponible.",
+      );
+    });
+
+    it('answers 503 unavailable once the deadline of the review passed, without the tool ending', async () => {
+      const fakeTimers = manualTimers();
+      const t = await reviewSetup({
+        proposal: () => new Promise<ActionProposal>(() => undefined),
+        timers: fakeTimers,
+      });
+      const reviewing = t.review();
+      // The route starts the deadline only once it reached the proposal.
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(PROPOSAL_TIMEOUT_MS);
+
+      expectError(
+        await reviewing,
+        503,
+        'unavailable',
+        "Le service n'a pas répondu à temps. Réessaie dans un instant.",
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'failed', failure: 'changed' });
+    });
+
+    it('passes a review taken while the reply streams into its stream', async () => {
+      const fakeTimers = manualTimers();
+      const server = await startTestServer({
+        extraTools: [createTestWriteTool()],
+        fakeTimers,
+      });
+      const { id: conversationId } = server.db.conversations.create();
+      const changedNote = { ...NOTE, title: `En ${TEST_CHANGED_WORD}` };
+      server.fake.enqueueStream(
+        {
+          kind: 'toolCalls',
+          calls: [{ name: TEST_WRITE_TOOL_NAME, arguments: JSON.stringify(changedNote) }],
+        },
+        { kind: 'stream', chunks: ['Confirme-la.'], firstChunkDelayMs: 1_000 },
+      );
+      const response = await fetch(`${server.url}/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        headers: { ...server.authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ content: 'Note les courses.' }),
+      });
+      const events = sseEvents(response);
+      const seen: StreamEvent[] = [];
+      let proposed: Action | undefined;
+      while (proposed === undefined) {
+        const next = await events.next();
+        if (next.done === true) throw new Error('The stream ended before the proposal.');
+        seen.push(next.value);
+        if (next.value.type === 'action-proposed') proposed = next.value.action;
+      }
+
+      const decide = async (decision: string) => {
+        const decided = await fetch(`${server.url}/actions/${proposed.id}/decision`, {
+          method: 'POST',
+          headers: { ...server.authHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({ decision }),
+        });
+        return actionSchema.parse(await decided.json());
+      };
+      expect((await decide('confirm')).state).toBe('failed');
+      const reviewed = await decide('review');
+      expect(reviewed.state).toBe('pending');
+      expect((await decide('confirm')).state).toBe('done');
+      await vi.waitFor(() => {
+        expect(fakeTimers.pending()).toBe(1);
+      });
+      fakeTimers.advance(1_000);
+      for await (const event of events) seen.push(event);
+
+      expect(seen.filter((event) => event.type.startsWith('action-'))).toEqual([
+        { type: 'action-proposed', action: proposed },
+        { type: 'action-decided', action: { ...proposed, state: 'running' } },
+        { type: 'action-decided', action: { ...proposed, state: 'failed', failure: 'changed' } },
+        { type: 'action-decided', action: reviewed },
+        { type: 'action-decided', action: { ...reviewed, state: 'running' } },
+        {
+          type: 'action-decided',
+          action: {
+            ...reviewed,
+            state: 'done',
+            result: { label: `Note « En ${TEST_CHANGED_WORD} » enregistrée` },
+          },
+        },
+      ]);
     });
   });
 

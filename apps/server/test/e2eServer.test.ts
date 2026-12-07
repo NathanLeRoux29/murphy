@@ -16,6 +16,7 @@ import {
   E2E_ACTION_REPLY,
   E2E_ACTION_TRIGGER,
   E2E_ACTION_UNAVAILABLE_TRIGGER,
+  E2E_ACTION_REVIEW_GONE_TRIGGER,
   E2E_BUG,
   E2E_BUG_OUTAGE_TRIGGER,
   E2E_BUG_TRIGGER,
@@ -52,7 +53,12 @@ import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from '
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
 import { readSse } from './helpers.js';
 import { plainJpeg } from './jpeg.js';
-import { TEST_OUTAGE_WORD, TEST_SLOW_WORD, TEST_WRITE_TOOL_NAME } from './testWriteTool.js';
+import {
+  TEST_CHANGED_WORD,
+  TEST_OUTAGE_WORD,
+  TEST_SLOW_WORD,
+  TEST_WRITE_TOOL_NAME,
+} from './testWriteTool.js';
 
 const silent = { write: () => undefined };
 
@@ -665,6 +671,43 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       });
     },
   );
+
+  it('a note that changed elsewhere: the review reopens it, and the retry succeeds', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(url, E2E_ACTION_CHANGED_TRIGGER);
+    const action = onlyAction(events);
+    const decide = (decision: string) =>
+      call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'failed',
+      failure: 'changed',
+    });
+    const reviewed = (await (await decide('review')).json()) as Record<string, unknown>;
+    expect(reviewed).toMatchObject({ state: 'pending' });
+    expect(reviewed).not.toHaveProperty('failure');
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'done',
+      result: { label: `Note « ${E2E_NOTE.title} ${TEST_CHANGED_WORD} » enregistrée` },
+    });
+  });
+
+  it('a review whose target is no longer there: the action stays failed, of the reason gone', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(url, E2E_ACTION_REVIEW_GONE_TRIGGER);
+    const action = onlyAction(events);
+    const decide = (decision: string) =>
+      call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'failed',
+      failure: 'changed',
+    });
+    expect(await (await decide('review')).json()).toMatchObject({
+      state: 'failed',
+      failure: 'gone',
+    });
+  });
 
   it('the next message tells the model what became of the action, in a server note', async () => {
     const { fake, url } = await startWithFake();

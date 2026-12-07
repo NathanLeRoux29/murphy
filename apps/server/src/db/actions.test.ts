@@ -256,6 +256,100 @@ describe('ActionStore', () => {
       expect(db.actions.get(running.id)?.state).toBe('failed');
       expect(db.actions.get(pending.id)?.state).toBe('pending');
     });
+
+    describe('the review', () => {
+      /** A failed action of the reason `changed`, as a tool that saw a change elsewhere left it. */
+      function changedAction() {
+        const { messageId } = seedReply();
+        const action = propose(messageId);
+        db.actions.start(action.id);
+        db.actions.finish(action.id, { state: 'failed', failure: 'changed' });
+        return action;
+      }
+
+      it('reopens a failed action of the reason changed: pending again, new arguments, no reason', () => {
+        const action = changedAction();
+        const args = { item: 'beurre' };
+        const proposal = { title: 'Noter « beurre »', detail: 'Ajouter « beurre » à la liste.' };
+        const reviewed = db.actions.review(action.id, { args, proposal });
+        expect(shownAction(reviewed)).toEqual({
+          ...shownAction(action),
+          state: 'pending',
+          args,
+          proposal,
+        });
+        expect(reviewed.failure).toBeUndefined();
+        expect(reviewed.result).toBeUndefined();
+        // The owner decides again: confirmed, cancelled, edited.
+        expect(db.actions.start(reviewed.id).state).toBe('running');
+      });
+
+      it.each(['pending', 'running', 'done', 'cancelled'] as const)(
+        'refuses to review an action %s, whatever the store read before',
+        (state) => {
+          const { messageId } = seedReply();
+          const action = propose(messageId);
+          if (state === 'running') db.actions.start(action.id);
+          if (state === 'done') {
+            db.actions.start(action.id);
+            db.actions.finish(action.id, { state: 'done' });
+          }
+          if (state === 'cancelled') db.actions.cancel(action.id);
+          const error = caught(() =>
+            db.actions.review(action.id, { args: ARGS, proposal: PROPOSAL }),
+          );
+          expect(error.reason).toBe('conflict');
+        },
+      );
+
+      it.each(['outage', 'disconnected', 'gone'] as const)(
+        'refuses to review a failed action of the reason %s',
+        (failure) => {
+          const { messageId } = seedReply();
+          const action = propose(messageId);
+          db.actions.start(action.id);
+          db.actions.finish(action.id, { state: 'failed', failure });
+          expect(
+            caught(() => db.actions.review(action.id, { args: ARGS, proposal: PROPOSAL })).reason,
+          ).toBe('conflict');
+          expect(db.actions.get(action.id)).toMatchObject({ state: 'failed', failure });
+        },
+      );
+
+      it('refuses a review whose action changed since the service was read', () => {
+        const action = changedAction();
+        // A confirmation that came while the service was being read: the transition finds nothing.
+        db.actions.start(action.id);
+        expect(
+          caught(() => db.actions.review(action.id, { args: ARGS, proposal: PROPOSAL })).reason,
+        ).toBe('conflict');
+        expect(db.actions.get(action.id)?.state).toBe('running');
+      });
+
+      it('keeps the action failed, of the reason gone, when the target is no longer there', () => {
+        const action = changedAction();
+        expect(db.actions.markGone(action.id)).toMatchObject({ state: 'failed', failure: 'gone' });
+        // Gone is final: no review any more, a cancel still.
+        expect(
+          caught(() => db.actions.review(action.id, { args: ARGS, proposal: PROPOSAL })).reason,
+        ).toBe('conflict');
+        expect(db.actions.cancel(action.id).state).toBe('cancelled');
+      });
+
+      it('refuses to mark gone an action that changed since the service was read', () => {
+        const action = changedAction();
+        db.actions.start(action.id);
+        expect(caught(() => db.actions.markGone(action.id)).reason).toBe('conflict');
+        expect(db.actions.get(action.id)).toMatchObject({ state: 'running' });
+      });
+
+      it('refuses an unknown action', () => {
+        expect(
+          refusal(() => db.actions.review(UNKNOWN_ID, { args: ARGS, proposal: PROPOSAL })),
+        ).toBe('not_found');
+        expect(refusal(() => db.actions.markGone(UNKNOWN_ID))).toBe('not_found');
+      });
+    });
   });
 
   describe('runningIn', () => {

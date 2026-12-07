@@ -9,6 +9,7 @@ import type { FastifyBaseLogger, FastifyPluginCallback, FastifyReply } from 'fas
 import {
   ActionError,
   assertEditable,
+  assertReviewable,
   shownAction,
   type ActionOutcome,
   type StoredAction,
@@ -20,8 +21,10 @@ import { AppError, conflict, invalidRequest, notFound, unavailable } from '../er
 import { ReplyMemory } from '../memory/replyMemory.js';
 import {
   buildProposal,
+  ProposalGone,
   ProposalRefusal,
   ProposalUnavailable,
+  reviewProposal,
   savedArgs,
   withServerArgs,
 } from '../tools/proposeAction.js';
@@ -42,7 +45,7 @@ interface ActionRoutesOptions {
 
 const INVALID_ACTION_ID = "Identifiant d'action invalide.";
 const INVALID_ARGS = 'Arguments invalides.';
-const INVALID_DECISION = 'Décision invalide : confirm ou cancel.';
+const INVALID_DECISION = 'Décision invalide : confirm, cancel ou review.';
 const UNAVAILABLE = "Cette action n'est plus disponible.";
 const NOT_FOUND = 'Action introuvable.';
 const SHUTTING_DOWN = "Le serveur s'arrête. Réessaie dans un instant.";
@@ -64,10 +67,11 @@ function change<T>(fn: () => T): T {
 
 /**
  * The refusal of a card the tool could not build, as the HTTP error the app shows: an
- * unavailability may be retried at once, a refusal asks for other arguments.
+ * unavailability may be retried at once, a refusal or a target gone asks for other arguments.
  */
 function proposalError(error: unknown): AppError | undefined {
   if (error instanceof ProposalUnavailable) return unavailable(error.forOwner);
+  if (error instanceof ProposalGone) return invalidRequest(error.forOwner);
   if (error instanceof ProposalRefusal) return invalidRequest(error.forOwner);
   return undefined;
 }
@@ -237,12 +241,42 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     return shownAction(change(() => db.actions.edit(id, { args, proposal })));
   });
 
-  app.post('/actions/:id/decision', async (request): Promise<Action> => {
+  /**
+   * Rebuilds the card of a failed action whose target changed elsewhere, from what the service
+   * says now: the server arguments collected anew, the action back to `pending`, without any
+   * reason. The reading comes first, then the transition of the store: whatever changed the
+   * action meanwhile refuses the review (409).
+   */
+  async function review(action: StoredAction, reply: FastifyReply): Promise<Action> {
+    change(() => {
+      assertReviewable(action);
+    });
+    const definition = toolOf(action);
+    const parsed = definition.parameters.safeParse(action.args);
+    if (!parsed.success) throw conflict(UNAVAILABLE);
+    const signal = clientGoneSignal(reply);
+    let built;
+    try {
+      built = await reviewProposal(definition, action.args, runContext(db, action, signal, timers));
+    } catch (error) {
+      if (error instanceof ProposalGone) {
+        return decided(change(() => db.actions.markGone(action.id)));
+      }
+      const mapped = proposalError(error);
+      if (mapped !== undefined) throw mapped;
+      throw error;
+    }
+    const args = savedArgs(definition, built.args);
+    return decided(change(() => db.actions.review(action.id, { args, proposal: built.proposal })));
+  }
+
+  app.post('/actions/:id/decision', async (request, reply): Promise<Action> => {
     const id = parseId(request.params, INVALID_ACTION_ID);
     const body = actionDecisionRequestSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(INVALID_DECISION);
     if (body.data.decision === 'cancel') return decided(change(() => db.actions.cancel(id)));
     const action = requireAction(id);
+    if (body.data.decision === 'review') return review(action, reply);
     const finished = await carryOut(action, toolOf(action), request.log);
     // Only `finish` could miss it, and nothing else ends a running action: never, in practice.
     if (finished === undefined) throw notFound(NOT_FOUND);

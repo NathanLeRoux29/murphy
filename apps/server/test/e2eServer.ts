@@ -138,6 +138,8 @@ export const E2E_ACTION_CHANGED_TRIGGER = 'propose une note change';
 export const E2E_ACTION_GONE_TRIGGER = 'propose une note disparue';
 export const E2E_ACTION_UNAVAILABLE_TRIGGER = 'propose une note indisponible';
 export const E2E_ACTION_ASYNC_TRIGGER = 'propose une note lente';
+/** A card the owner may review, whose target is no longer there when they ask for the review. */
+export const E2E_ACTION_REVIEW_GONE_TRIGGER = 'propose une note change disparue';
 /** The note the fake model proposes. */
 export const E2E_NOTE = { title: 'Courses', body: 'Lait, beurre et farine.' };
 /** Murphy's reply once the note is proposed: nothing is done yet. */
@@ -213,19 +215,22 @@ function afterIssue(result: unknown): StreamScenario {
 /** The call of the test write tool a message asks for, if any. */
 function actionRequest(body: unknown): StreamScenario | undefined {
   if (!asksFor(body, E2E_ACTION_TRIGGER)) return undefined;
-  const title = asksFor(body, E2E_ACTION_OUTAGE_TRIGGER)
-    ? `${E2E_NOTE.title} en ${TEST_OUTAGE_WORD}`
-    : asksFor(body, E2E_ACTION_DISCONNECTED_TRIGGER)
-      ? `${E2E_NOTE.title} ${TEST_DISCONNECTED_WORD}`
-      : asksFor(body, E2E_ACTION_CHANGED_TRIGGER)
-        ? `${E2E_NOTE.title} ${TEST_CHANGED_WORD}`
-        : asksFor(body, E2E_ACTION_GONE_TRIGGER)
-          ? `${E2E_NOTE.title} ${TEST_GONE_WORD}`
-          : asksFor(body, E2E_ACTION_UNAVAILABLE_TRIGGER)
-            ? `${E2E_NOTE.title} ${TEST_UNAVAILABLE_WORD}`
-            : asksFor(body, E2E_ACTION_ASYNC_TRIGGER)
-              ? `${E2E_NOTE.title} ${TEST_SLOW_WORD}`
-              : E2E_NOTE.title;
+  // The longest trigger first: a shorter one holds inside a longer one.
+  const title = asksFor(body, E2E_ACTION_REVIEW_GONE_TRIGGER)
+    ? `${E2E_NOTE.title} ${TEST_CHANGED_WORD} ${TEST_GONE_WORD}`
+    : asksFor(body, E2E_ACTION_OUTAGE_TRIGGER)
+      ? `${E2E_NOTE.title} en ${TEST_OUTAGE_WORD}`
+      : asksFor(body, E2E_ACTION_DISCONNECTED_TRIGGER)
+        ? `${E2E_NOTE.title} ${TEST_DISCONNECTED_WORD}`
+        : asksFor(body, E2E_ACTION_CHANGED_TRIGGER)
+          ? `${E2E_NOTE.title} ${TEST_CHANGED_WORD}`
+          : asksFor(body, E2E_ACTION_GONE_TRIGGER)
+            ? `${E2E_NOTE.title} ${TEST_GONE_WORD}`
+            : asksFor(body, E2E_ACTION_UNAVAILABLE_TRIGGER)
+              ? `${E2E_NOTE.title} ${TEST_UNAVAILABLE_WORD}`
+              : asksFor(body, E2E_ACTION_ASYNC_TRIGGER)
+                ? `${E2E_NOTE.title} ${TEST_SLOW_WORD}`
+                : E2E_NOTE.title;
   const note = { ...E2E_NOTE, title };
   return {
     kind: 'toolCalls',

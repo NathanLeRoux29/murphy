@@ -96,6 +96,14 @@ export interface ActionStore {
    */
   failRunning(): void;
   /**
+   * A review: `failed` of the reason `changed` → `pending`, with the arguments collected again
+   * and the card built again, its reason gone, in one statement: whatever changed the action
+   * meanwhile (a confirmation, a cancellation) refuses it.
+   */
+  review(id: string, change: { args: ActionArgs; proposal: ActionProposal }): StoredAction;
+  /** A failed action of the reason `changed` whose target is no longer there: the reason `gone`. */
+  markGone(id: string): StoredAction;
+  /**
    * Whether an action of the conversation is running: its tool may be writing outside, so the
    * conversation must stay until the action ends.
    */
@@ -119,6 +127,9 @@ const CONFLICTS: Record<ActionState, string> = {
   cancelled: 'Cette action est annulée.',
 };
 
+/** A review, or the reason `gone`, found another state than the one the service was read for. */
+const REVIEW_CHANGED = "Cette action a changé d'état pendant la relecture. Réessaie.";
+
 /** The states an action may be confirmed or cancelled from. */
 const OPEN: ActionState[] = ['pending', 'failed'];
 
@@ -135,6 +146,12 @@ const EDIT_CONFLICTS: Record<ActionState, string> = {
     "Le résultat de cette action n'est pas confirmé : annule-la, puis redemande-la si besoin.",
 };
 
+/** Why a review is refused, by state: only a failed action of the reason changed may be reopened. */
+const REVIEW_CONFLICTS: Record<ActionState, string> = {
+  ...CONFLICTS,
+  failed: "Cette action n'est pas en échec d'un changement.",
+};
+
 /**
  * Refuses an action that may no longer be edited, as the store would: for a route to answer with
  * its state before looking at anything else of the request.
@@ -142,6 +159,16 @@ const EDIT_CONFLICTS: Record<ActionState, string> = {
 export function assertEditable(action: Action): void {
   if (!EDITABLE.includes(action.state)) {
     throw new ActionError('conflict', EDIT_CONFLICTS[action.state]);
+  }
+}
+
+/**
+ * Refuses an action a review may not reopen, as the store would: the route answers with its
+ * state before reading the service again.
+ */
+export function assertReviewable(action: Action): void {
+  if (action.state !== 'failed' || action.failure !== 'changed') {
+    throw new ActionError('conflict', REVIEW_CONFLICTS[action.state]);
   }
 }
 
@@ -193,6 +220,13 @@ export function createActionStore(
     const row = rowOf(id);
     if (row === undefined) throw new ActionError('not_found', NOT_FOUND);
     throw new ActionError('conflict', conflicts[row.state]);
+  }
+
+  /** A review, or a reason `gone`, that found the action other than it was read as. */
+  function refuseReview(id: string): never {
+    const row = rowOf(id);
+    if (row === undefined) throw new ActionError('not_found', NOT_FOUND);
+    throw new ActionError('conflict', REVIEW_CHANGED);
   }
 
   /** Changes an action in one of `from`, and returns it; refuses otherwise. */
@@ -279,6 +313,32 @@ export function createActionStore(
     },
     failRunning() {
       db.update(actions).set({ state: 'failed' }).where(eq(actions.state, 'running')).run();
+    },
+    review(id, change) {
+      const [row] = db
+        .update(actions)
+        .set({
+          state: 'pending',
+          args: JSON.stringify(change.args),
+          proposal: JSON.stringify(change.proposal),
+          failure: null,
+          updatedAt: now(),
+        })
+        .where(and(eq(actions.id, id), eq(actions.state, 'failed'), eq(actions.failure, 'changed')))
+        .returning()
+        .all();
+      if (row === undefined) refuseReview(id);
+      return stored(row);
+    },
+    markGone(id) {
+      const [row] = db
+        .update(actions)
+        .set({ failure: 'gone', updatedAt: now() })
+        .where(and(eq(actions.id, id), eq(actions.state, 'failed'), eq(actions.failure, 'changed')))
+        .returning()
+        .all();
+      if (row === undefined) refuseReview(id);
+      return stored(row);
     },
     runningIn(conversationId) {
       const running = db
