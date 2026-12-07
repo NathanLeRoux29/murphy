@@ -1,8 +1,11 @@
 import { GREETING_PERIODS, type Greeting } from '@murphy/shared';
 import { eq, lt, sql } from 'drizzle-orm';
-import { previousDay, utcDate } from '../greetings/dates.js';
+import { previousDay, utcDate } from '../greetings/dates';
 import type { DrizzleDb } from './client';
-import { greetings } from './schema';
+import { greetings, settings } from './schema';
+
+/** The settings key where the greetings keep their generation state. */
+export const GREETINGS_STATE_KEY = 'greetings';
 
 export interface GreetingStore {
   /** The greetings of a date, each period in order, its greetings in insertion order. */
@@ -13,11 +16,20 @@ export interface GreetingStore {
    * ahead, which the phone may have asked for.
    */
   saveBatch(date: string, batch: readonly Greeting[]): void;
+  /**
+   * Erases every greeting and the generation state, in one transaction: the memory card lost a
+   * fact or was cleared, and a greeting may come from the fact that is gone.
+   */
+  forgetAll(): void;
 }
 
 const PERIOD_INDEX = new Map(GREETING_PERIODS.map((period, index) => [period, index]));
 
-export function createGreetingStore(db: DrizzleDb, now: () => number, newId: () => string) {
+export function createGreetingStore(
+  db: DrizzleDb,
+  now: () => number,
+  newId: () => string,
+): GreetingStore {
   const today = () => utcDate(now());
   return {
     listForDate(date: string): Greeting[] {
@@ -52,6 +64,12 @@ export function createGreetingStore(db: DrizzleDb, now: () => number, newId: () 
             .values({ id: newId(), date, period, title, subtitle, createdAt })
             .run();
         }
+      });
+    },
+    forgetAll(): void {
+      db.transaction(() => {
+        db.delete(greetings).run();
+        db.delete(settings).where(eq(settings.key, GREETINGS_STATE_KEY)).run();
       });
     },
   };

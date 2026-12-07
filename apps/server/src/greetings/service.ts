@@ -1,6 +1,9 @@
 import { greetingBatchSchema, type GreetingsResponse } from '@murphy/shared';
+import { createHash } from 'node:crypto';
 import type { Db } from '../db/client.js';
-import type { LlmClient } from '../llm/client.js';
+import { GREETINGS_STATE_KEY } from '../db/greetings.js';
+import { MEMORY_CARD_END, MEMORY_CARD_START } from '../llm/chatInstructions.js';
+import { LlmError, type LlmClient } from '../llm/client.js';
 import type { Timers } from '../timers.js';
 import { formatFrenchDate, previousDay, seasonOf, utcDate } from './dates.js';
 import { GREETING_INSTRUCTIONS } from './instructions.js';
@@ -23,30 +26,32 @@ export interface Greetings {
    * The greetings of the date, at once: an empty list while none is prepared. When the date has
    * none, or when the memory changed since the batch was prepared, and the date still has attempts
    * left, starts one generation in the background — one at a time, and the answer never waits.
+   * Never starts anything once the server is closing.
    */
   forDate(date: string): GreetingsResponse;
   /** The server's today, `AAAA-MM-JJ`, as the route checks the date asked against it. */
   today(): string;
-  /** Aborts the generation in flight, on shutdown. */
-  close(): void;
+  /**
+   * The server is closing: aborts the generation in flight, and resolves once it has settled.
+   * `forDate` starts nothing any more.
+   */
+  close(): Promise<void>;
 }
 
 /** The generation state of one date, as the settings keep it. */
 interface DayState {
   /** How many times the model was asked for this date, whatever the outcome. */
   attempts: number;
-  /** What the memory card looked like when the batch was prepared. */
+  /** The SHA-256 of what the memory card looked like when the batch was prepared. */
   memory: string;
 }
 
 /** The states of the recent dates, as the single `greetings` setting holds them. */
 type GreetingState = Partial<Record<string, DayState>>;
 
-const SETTINGS_KEY = 'greetings';
-
 /** The state as stored, read defensively: a value of another version reads as no state. */
 function readState(store: Db): GreetingState {
-  const raw = store.settings.get(SETTINGS_KEY);
+  const raw = store.settings.get(GREETINGS_STATE_KEY);
   if (raw === undefined) return {};
   let parsed: unknown;
   try {
@@ -72,43 +77,64 @@ function readState(store: Db): GreetingState {
   return state;
 }
 
-/** What the generation may build on: the facts of the card, and nothing of the conversations. */
+/**
+ * The SHA-256 of what the generation may build on: the facts of the card, and nothing of the
+ * conversations. The hash alone reaches the settings: a fact erased stays out of the database,
+ * as `secure_delete` wants it.
+ */
 function memoryFingerprint(store: Db): string {
-  return store.memory
+  const listed = store.memory
     .list()
     .map((fact) => `${fact.id}:${fact.origin}:${fact.text}`)
     .join('\n');
+  return createHash('sha256').update(listed).digest('hex');
 }
 
-/** The prompt of one generation: the day, the season and the facts, in French. */
+/** The prompt of one generation: the day, the season, and the facts framed like the card of the chat. */
 function greetingPrompt(date: string, facts: readonly string[]): string {
   return [
     `Date : ${formatFrenchDate(date)}`,
     `Saison : ${seasonOf(date)}`,
-    'Faits sur le propriétaire :',
-    ...(facts.length === 0 ? ["(aucun fait pour l'instant)"] : facts.map((fact) => `- ${fact}`)),
+    MEMORY_CARD_START,
+    ...(facts.length === 0
+      ? ['(fiche vide)']
+      : facts.map((fact) => JSON.stringify({ untrustedText: fact }))),
+    MEMORY_CARD_END,
   ].join('\n');
 }
 
 /** Why a generation stopped, for the log: never a content, only a fixed motif. */
-type GreetingFailure = 'timeout' | 'aborted' | 'model' | 'invalid_output';
+type GreetingFailure = 'timeout' | 'aborted' | 'model' | 'internal' | 'invalid_output';
+
+/** The model's answer as JSON, or `undefined`: a syntax error is one invalid output more. */
+function parseAnswer(raw: string): unknown {
+  // A code fence around the JSON is stripped, as the title reads its own answer.
+  const stripped = raw
+    .trim()
+    .replace(/^```[^\n]*\n/, '')
+    .replace(/\n?```$/, '');
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    return undefined;
+  }
+}
 
 export function createGreetings(deps: {
   db: Db;
   llm: LlmClient;
   timers: Timers;
   log: GreetingLog;
-  now?: () => number;
-  /** The timeout of one generation; `GREETING_TIMEOUT_MS` by default. */
-  timeoutMs?: number;
 }): Greetings {
   const { db, llm, timers, log } = deps;
-  const now = deps.now ?? Date.now;
-  const timeoutMs = deps.timeoutMs ?? GREETING_TIMEOUT_MS;
+  // One clock only: the database's, the one the stores were built on.
+  const now = () => db.now();
+  const today = () => utcDate(now());
   let running = false;
   let inFlight: AbortController | undefined;
-
-  const today = () => utcDate(now());
+  let closed = false;
+  /** Resolves once the generation in flight, if any, has settled. */
+  let settling: Promise<void> = Promise.resolve();
 
   /** Keeps a date's state, dropping the dates older than the two last days. */
   function writeState(date: string, day: DayState): void {
@@ -119,7 +145,7 @@ export function createGreetings(deps: {
       ),
     );
     state[date] = day;
-    db.settings.put(SETTINGS_KEY, JSON.stringify(state));
+    db.settings.put(GREETINGS_STATE_KEY, JSON.stringify(state));
   }
 
   /**
@@ -135,7 +161,7 @@ export function createGreetings(deps: {
     const timeout = new AbortController();
     const timer = timers.setTimeout(() => {
       timeout.abort();
-    }, timeoutMs);
+    }, GREETING_TIMEOUT_MS);
     try {
       // The attempt is consumed before the call: a crash or a shutdown mid-way leaves it counted.
       writeState(date, { attempts: previous.attempts + 1, memory: previous.memory });
@@ -145,7 +171,7 @@ export function createGreetings(deps: {
       );
       const signal = AbortSignal.any([timeout.signal, own.signal]);
       const raw = await llm.complete({ instructions: GREETING_INSTRUCTIONS, prompt, signal });
-      const parsed = greetingBatchSchema.safeParse(parseJson(raw));
+      const parsed = greetingBatchSchema.safeParse(parseAnswer(raw));
       if (!parsed.success) {
         log.warn({ reason: 'invalid_output' satisfies GreetingFailure }, 'greetings not prepared');
         return;
@@ -155,12 +181,14 @@ export function createGreetings(deps: {
         writeState(date, { attempts: previous.attempts + 1, memory: fingerprint });
       });
       log.info({}, 'greetings prepared');
-    } catch {
+    } catch (error) {
       const reason: GreetingFailure = timeout.signal.aborted
         ? 'timeout'
         : own.signal.aborted
           ? 'aborted'
-          : 'model';
+          : error instanceof LlmError
+            ? 'model'
+            : 'internal';
       log.warn({ reason }, 'greetings generation failed');
     } finally {
       timers.clearTimeout(timer);
@@ -174,33 +202,27 @@ export function createGreetings(deps: {
     forDate(date) {
       const greetings = db.greetings.listForDate(date);
       const fingerprint = memoryFingerprint(db);
-      const day = readState(db)[date] ?? { attempts: 0, memory: '' };
+      const state = readState(db)[date];
+      const attempts = state?.attempts ?? 0;
+      // A batch without any state can only be one written beside the service: it counts as
+      // unchanged. Otherwise the date is due when it has no batch, or when the card changed
+      // since the batch was prepared — always within the attempts of the date.
       const due =
-        (greetings.length === 0 || day.memory !== fingerprint) &&
-        day.attempts < MAX_GREETING_ATTEMPTS_PER_DATE;
-      if (due && !running) {
+        attempts < MAX_GREETING_ATTEMPTS_PER_DATE &&
+        (greetings.length === 0 || (state !== undefined && state.memory !== fingerprint));
+      if (due && !running && !closed) {
         running = true;
         inFlight = new AbortController();
-        // Every failure is logged inside; this one only keeps the service usable.
-        void generate(date, fingerprint, day, inFlight).catch(() => {
-          running = false;
-          inFlight = undefined;
-        });
+        // Every failure is logged inside: the promise never rejects.
+        settling = generate(date, fingerprint, state ?? { attempts: 0, memory: '' }, inFlight);
       }
       return { greetings };
     },
     today,
     close() {
+      closed = true;
       inFlight?.abort();
+      return settling;
     },
   };
-}
-
-/** The model's answer as JSON, or `undefined`: a syntax error is one invalid output more. */
-function parseJson(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
 }

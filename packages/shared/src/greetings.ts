@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isVisibleText } from './text';
 
 /**
  * The periods of the day the greetings come in, in order. `morning` runs to
@@ -14,16 +15,22 @@ export type GreetingPeriod = (typeof GREETING_PERIODS)[number];
 export const MAX_GREETING_TITLE_LENGTH = 45;
 export const MAX_GREETING_SUBTITLE_LENGTH = 80;
 
+// One line, everything visible: the rule of every text shown as plain text.
+const greetingLineSchema = (max: number) =>
+  z.string().trim().min(1).max(max).refine(isVisibleText, {
+    error: 'A line break or a hidden character in the greeting.',
+  });
+
 /** The greeting Murphy shows for a period when a new conversation opens. */
 export const greetingSchema = z.object({
   period: greetingPeriodSchema,
-  title: z.string().trim().min(1).max(MAX_GREETING_TITLE_LENGTH),
-  subtitle: z.string().trim().min(1).max(MAX_GREETING_SUBTITLE_LENGTH),
+  title: greetingLineSchema(MAX_GREETING_TITLE_LENGTH),
+  subtitle: greetingLineSchema(MAX_GREETING_SUBTITLE_LENGTH),
 });
 
 export type Greeting = z.infer<typeof greetingSchema>;
 
-/** The most greetings one period takes, as the model is asked to prepare. */
+/** How many greetings one period takes, as the model is asked to prepare. */
 export const GREETINGS_PER_PERIOD = 3;
 
 /**
@@ -42,7 +49,9 @@ export const greetingBatchSchema = z.object({
             greetings.filter((greeting) => greeting.period === period).length ===
             GREETINGS_PER_PERIOD,
         ),
-      { error: 'Not exactly three greetings per period.' },
+      {
+        error: `Not exactly ${String(GREETINGS_PER_PERIOD)} greetings per period.`,
+      },
     ),
 });
 

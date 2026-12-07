@@ -30,6 +30,8 @@ export interface Db {
   googleConnection: GoogleConnectionStore;
   /** The greeting batches Murphy prepared, two days at most. */
   greetings: GreetingStore;
+  /** The clock every store was built on: the one a service reads, never a second clock. */
+  now(): number;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
    * if it throws (the error is rethrown). `fn` must be synchronous.
@@ -103,7 +105,12 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   const afterErase = () => {
     if (!sqlite.inTransaction) sqlite.pragma('wal_checkpoint(TRUNCATE)');
   };
-  const memory = createMemoryStore(db, now, newId, afterErase);
+  const greetings = createGreetingStore(db, now, newId);
+  const memory = createMemoryStore(db, now, newId, () => {
+    // The card lost a fact or was cleared: a greeting may come from the fact that is gone.
+    greetings.forgetAll();
+    afterErase();
+  });
   const actions = createActionStore(db, now, newId);
   const photos = createPhotoStore(db, now, newId);
   const messages = createMessageStore(db, now, newId, { memory, actions, photos });
@@ -121,7 +128,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     photos,
     settings: createSettingStore(db),
     googleConnection: createGoogleConnectionStore(db, now, afterErase),
-    greetings: createGreetingStore(db, now, newId),
+    greetings,
+    now,
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),
     close: () => {

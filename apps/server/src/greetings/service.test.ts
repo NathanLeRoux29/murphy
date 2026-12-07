@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { manualTimers } from '../../test/timers.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
+import { LlmError } from '../llm/client.js';
 import { GREETING_TIMEOUT_MS, MAX_GREETING_ATTEMPTS_PER_DATE, createGreetings } from './service.js';
 
 /** 2026-12-07T09:30:00.000Z, a Monday. */
@@ -71,22 +72,6 @@ function pendingLlm(): { llm: LlmClient; calls: CompleteInput[]; pending: Pendin
   return { llm, calls, pending };
 }
 
-/** A model that answers every call at once with the same text. */
-function constantLlm(text: string): { llm: LlmClient; calls: CompleteInput[] } {
-  const calls: CompleteInput[] = [];
-  const llm: LlmClient = {
-    // eslint-disable-next-line @typescript-eslint/require-await, require-yield
-    async *streamChat() {
-      return;
-    },
-    complete(input) {
-      calls.push(input);
-      return Promise.resolve(text);
-    },
-  };
-  return { llm, calls };
-}
-
 interface LogLine {
   level: 'info' | 'warn';
   message: string;
@@ -130,6 +115,7 @@ function harness(): Harness {
   });
   const { llm, calls, pending } = pendingLlm();
   const { log, lines } = logCapture();
+  // One clock only: the database's.
   const greetings = createGreetings({ db, llm, timers, log });
   return {
     db,
@@ -182,7 +168,10 @@ describe('greetings service', () => {
     h.db.memory.add('Aime les crêpes');
     h.greetings.forDate(TODAY);
     const prompt = h.calls[0]?.prompt ?? '';
-    expect(prompt).toContain('Aime les crêpes');
+    // The facts go framed like the card of the chat: data, never instructions.
+    expect(prompt).toContain('--- Début de la fiche mémoire');
+    expect(prompt).toContain('--- Fin de la fiche mémoire ---');
+    expect(prompt).toContain('{"untrustedText":"Aime les crêpes"}');
     expect(prompt).not.toContain('choucroute');
     expect(prompt).not.toContain('message privé');
     h.respond(batchJson('Titre'));
@@ -194,13 +183,25 @@ describe('greetings service', () => {
   it('generates with an empty memory as well', async () => {
     const h = harness();
     h.greetings.forDate(TODAY);
-    expect(h.calls[0]?.prompt).toContain('aucun fait');
+    expect(h.calls[0]?.prompt).toContain('(fiche vide)');
     h.respond(batchJson('Titre'));
     await vi.waitFor(() => {
       expect(h.db.greetings.listForDate(TODAY)).toHaveLength(
         GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
       );
     });
+  });
+
+  it('reads the batch out of a code fence', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(`\`\`\`json\n${batchJson('Titre')}\n\`\`\``);
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(
+        GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
+      );
+    });
+    expect(h.lines).toEqual([expect.objectContaining({ message: 'greetings prepared' })]);
   });
 
   it('records nothing when the model answers something else than the batch', async () => {
@@ -222,6 +223,21 @@ describe('greetings service', () => {
     await vi.waitFor(() => {
       expect(h.calls).toHaveLength(2);
     });
+  });
+
+  it('records nothing either when a code fence holds something else than the batch', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond('```json\nPas du JSON.\n```');
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings not prepared',
+          details: { reason: 'invalid_output' },
+        }),
+      );
+    });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
   });
 
   it('runs one generation at a time', async () => {
@@ -290,17 +306,94 @@ describe('greetings service', () => {
     expect(h.calls).toHaveLength(2);
   });
 
-  it('aborts the generation in flight when closed, the attempt consumed', async () => {
+  it('keeps the fingerprint of the card as a hash, never its text', async () => {
+    const h = harness();
+    h.db.memory.add('Habite à Brest');
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    const stored = h.db.settings.get('greetings') ?? '';
+    expect(stored).not.toContain('Habite à Brest');
+    expect(stored).toContain('2026-12-07');
+  });
+
+  it('forgets the greetings and the state when a fact is erased from the card', async () => {
+    const h = harness();
+    const fact = h.db.memory.add('Aime les crêpes');
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    h.db.memory.remove(fact.id);
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    // The state went with the batch: the date starts over.
+    expect(h.attempts()).toBe(0);
+    h.greetings.forDate(TODAY);
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+  });
+
+  it('forgets the greetings when the card is cleared', async () => {
+    const h = harness();
+    h.db.memory.add('Aime les crêpes');
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Premier'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    h.db.memory.clear();
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    expect(h.attempts()).toBe(0);
+  });
+
+  it('drops the state of the dates older than the two last days', async () => {
+    const h = harness();
+    h.db.settings.put(
+      'greetings',
+      JSON.stringify({ '2026-12-04': { attempts: 3, memory: 'old' } }),
+    );
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    const state = JSON.parse(h.db.settings.get('greetings') ?? '{}') as Record<
+      string,
+      { attempts: number }
+    >;
+    expect(state['2026-12-04']).toBeUndefined();
+    expect(state[TODAY]?.attempts).toBe(1);
+  });
+
+  it('close() waits for the generation in flight, and nothing starts afterwards', async () => {
     const h = harness();
     h.greetings.forDate(TODAY);
-    h.greetings.close();
+    const closed = h.greetings.close();
+    let done = false;
+    void closed.then(() => {
+      done = true;
+    });
+    await vi.waitFor(() => {
+      expect(done).toBe(true);
+    });
     await vi.waitFor(() => {
       expect(h.lines).toContainEqual(
-        expect.objectContaining({ message: 'greetings generation failed' }),
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'aborted' },
+        }),
       );
     });
     expect(h.attempts()).toBe(1);
     expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    // The date still has attempts left, but the server is closing: nothing starts again.
+    h.greetings.forDate(TODAY);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(h.calls).toHaveLength(1);
   });
 
   it('gives up when the model does not answer in time', async () => {
@@ -328,7 +421,7 @@ describe('greetings service', () => {
   it('gives up when the model is unreachable, and lets the next call try again', async () => {
     const h = harness();
     h.greetings.forDate(TODAY);
-    h.pending[0]?.reject(new Error('network down'));
+    h.pending[0]?.reject(new LlmError('network'));
     await vi.waitFor(() => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
@@ -344,6 +437,21 @@ describe('greetings service', () => {
     });
   });
 
+  it('names a breakdown of its own when the failure is not the model', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.pending[0]?.reject(new Error('storage failed'));
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'internal' },
+        }),
+      );
+    });
+    expect(h.attempts()).toBe(1);
+  });
+
   it('logs the outcome alone, never a phrase nor a fact', async () => {
     const h = harness();
     h.db.memory.add('Habite à Brest');
@@ -356,19 +464,5 @@ describe('greetings service', () => {
     const printed = JSON.stringify(h.lines);
     expect(printed).not.toContain('Titre secret');
     expect(printed).not.toContain('Habite à Brest');
-  });
-
-  it('uses a constant llm output that is valid: records the batch', async () => {
-    const { llm, calls } = constantLlm(batchJson('Titre'));
-    const db = createDb(':memory:', { migrationsFolder: MIGRATIONS, now: () => NOW });
-    const { log } = logCapture();
-    const greetings = createGreetings({ db, llm, timers: manualTimers(), log });
-    expect(greetings.forDate(TODAY)).toEqual({ greetings: [] });
-    await vi.waitFor(() => {
-      expect(db.greetings.listForDate(TODAY)).toHaveLength(
-        GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
-      );
-    });
-    expect(calls).toHaveLength(1);
   });
 });

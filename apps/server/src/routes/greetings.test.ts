@@ -9,7 +9,9 @@ import { buildTestApp } from '../../test/helpers.js';
 import { utcDate } from '../greetings/dates.js';
 import type { LlmClient } from '../llm/client.js';
 
-const TODAY = utcDate(Date.now());
+/** 2026-12-07T09:30:00.000Z: the clock of the database, and so of the route, is fixed. */
+const NOW = Date.UTC(2026, 11, 7, 9, 30);
+const TODAY = utcDate(NOW);
 
 const dayOffset = (days: number): string =>
   utcDate(Date.parse(`${TODAY}T00:00:00Z`) + days * 24 * 60 * 60 * 1000);
@@ -72,7 +74,7 @@ async function get(test: Awaited<ReturnType<typeof buildTestApp>>, url: string) 
 
 describe('GET /greetings', () => {
   it('asks for the access code, like every route', async () => {
-    const { app } = await buildTestApp();
+    const { app } = await buildTestApp({ dbOptions: { now: () => NOW } });
     const response = await app.inject({ method: 'GET', url: `/greetings?date=${TODAY}` });
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({
@@ -81,7 +83,7 @@ describe('GET /greetings', () => {
   });
 
   it('refuses a date that is not a real AAAA-MM-JJ day', async () => {
-    const test = await buildTestApp();
+    const test = await buildTestApp({ dbOptions: { now: () => NOW } });
     for (const date of ['garbage', '12/07/2026', '2026-13-01', '2026-02-30', '2026-12-7', '']) {
       const response = await get(test, `/greetings?date=${encodeURIComponent(date)}`);
       expect(response.statusCode).toBe(400);
@@ -92,7 +94,7 @@ describe('GET /greetings', () => {
   });
 
   it('refuses a date more than one day away from the server today', async () => {
-    const test = await buildTestApp();
+    const test = await buildTestApp({ dbOptions: { now: () => NOW } });
     for (const date of [dayOffset(2), dayOffset(-2), '2020-01-01']) {
       const response = await get(test, `/greetings?date=${date}`);
       expect(response.statusCode).toBe(400);
@@ -103,7 +105,7 @@ describe('GET /greetings', () => {
   });
 
   it('takes the day of today, yesterday and tomorrow', async () => {
-    const test = await buildTestApp();
+    const test = await buildTestApp({ dbOptions: { now: () => NOW } });
     for (const date of [TODAY, dayOffset(-1), dayOffset(1)]) {
       const response = await get(test, `/greetings?date=${date}`);
       expect(response.statusCode).toBe(200);

@@ -47,6 +47,36 @@ describe('greeting schemas', () => {
     );
   });
 
+  it('refuses a title or a subtitle that a reader cannot see whole on one line', () => {
+    const hidden = [
+      'Sur deux\nlignes',
+      'Retour\rà la ligne',
+      'Contrôle \u0007 sonore',
+      'Sens \u202e inversé',
+      'Largeur \u200b nulle',
+      'Séparateur \u2028 de ligne',
+      'Braille \u2800 vide',
+    ];
+    for (const title of hidden) {
+      expect(
+        greetingSchema.safeParse({ period: 'morning', title, subtitle: 'Bien dormi ?' }).success,
+      ).toBe(false);
+    }
+    for (const subtitle of hidden) {
+      expect(
+        greetingSchema.safeParse({ period: 'morning', title: 'Bonjour !', subtitle }).success,
+      ).toBe(false);
+    }
+    // Ce que l'appli et les scripts ont besoin de garder reste pris.
+    expect(
+      greetingSchema.safeParse({
+        period: 'morning',
+        title: 'Famille \u200d soudée',
+        subtitle: 'Cœur \ufe0f rouge',
+      }).success,
+    ).toBe(true);
+  });
+
   it('trims the title and the subtitle', () => {
     expect(
       greetingSchema.parse({
