@@ -1,4 +1,3 @@
-import { createMessageRequestSchema } from '@murphy/shared';
 import {
   router,
   useFocusEffect,
@@ -15,7 +14,9 @@ import { MenuButton } from '../../components/MenuButton';
 import { MessageBubble } from '../../components/MessageBubble';
 import { Murphy } from '../../components/Murphy';
 import { useKeyboardShown } from '../../components/useKeyboardShown';
+import type { LocalPhoto } from '../../photos/files';
 import { useConversationStore, type ActionResult } from '../../state/conversations';
+import { messageContent } from '../../state/messageContent';
 import { useMessageStore } from '../../state/messages';
 import { colors, fontFamily, fontSize, spacing } from '../../theme';
 
@@ -26,18 +27,15 @@ const MASCOT_SIZE = 96;
 type FailedCreation = Extract<ActionResult<unknown>, { ok: false }>;
 
 /**
- * The first message, before it reaches a conversation: `sending` while the conversation is being
- * created; `unsent` when the creation failed (`failed`, cleared once the screen is left), or when
- * the user left the screen meanwhile (`conversationId`, the conversation created for it).
+ * The first message, before it reaches a conversation, with its photos: `sending` while the
+ * conversation is being created; `unsent` when the creation failed (`failed`, cleared once the
+ * screen is left), or when the user left the screen meanwhile (`conversationId`, the conversation
+ * created for it).
  */
-type FirstMessage =
-  | { text: string; status: 'sending' }
-  | {
-      text: string;
-      status: 'unsent';
-      conversationId: string | null;
-      failed: FailedCreation | null;
-    };
+type FirstMessage = { text: string; photos: readonly LocalPhoto[] } & (
+  | { status: 'sending' }
+  | { status: 'unsent'; conversationId: string | null; failed: FailedCreation | null }
+);
 
 function stop(): void {
   // No reply comes on this screen: the input bar never shows its stop button here.
@@ -116,14 +114,17 @@ export default function NewConversationScreen() {
   );
 
   /**
-   * Sends `text` to the conversation just created through the message store (its stream starts
-   * before the conversation is on screen, so no event is lost), then opens it.
+   * Sends `text` and its photos to the conversation just created through the message store (its
+   * stream starts before the conversation is on screen, so no event is lost), then opens it.
    */
-  const deliver = useCallback((conversationId: string, text: string) => {
-    useMessageStore.getState().sendFirst(conversationId, text);
-    setFirst(null);
-    router.navigate({ pathname: '/c/[id]', params: { id: conversationId } });
-  }, []);
+  const deliver = useCallback(
+    (conversationId: string, text: string, photos: readonly LocalPhoto[]) => {
+      useMessageStore.getState().sendFirst(conversationId, text, photos);
+      setFirst(null);
+      router.navigate({ pathname: '/c/[id]', params: { id: conversationId } });
+    },
+    [],
+  );
 
   /**
    * Creates the conversation, then delivers `text`. A failed creation leaves the message unsent
@@ -133,22 +134,28 @@ export default function NewConversationScreen() {
    * `false`, doing nothing, while a creation is under way.
    */
   const begin = useCallback(
-    (text: string): boolean => {
+    (text: string, photos: readonly LocalPhoto[]): boolean => {
       if (creating.current) return false;
       creating.current = true;
       const leavesAtStart = leaves.current;
-      setFirst({ text, status: 'sending' });
+      setFirst({ text, photos, status: 'sending' });
       void useConversationStore
         .getState()
         .create()
         .then((created) => {
           creating.current = false;
           if (!created.ok) {
-            setFirst({ text, status: 'unsent', conversationId: null, failed: created });
+            setFirst({ text, photos, status: 'unsent', conversationId: null, failed: created });
           } else if (leaves.current !== leavesAtStart) {
-            setFirst({ text, status: 'unsent', conversationId: created.value.id, failed: null });
+            setFirst({
+              text,
+              photos,
+              status: 'unsent',
+              conversationId: created.value.id,
+              failed: null,
+            });
           } else {
-            deliver(created.value.id, text);
+            deliver(created.value.id, text, photos);
           }
         });
       return true;
@@ -157,12 +164,12 @@ export default function NewConversationScreen() {
   );
 
   const send = useCallback(
-    (content: string): boolean => {
-      // A message not sent waits for « Réessayer »: the new text stays in the input bar.
+    (content: string, photos: readonly LocalPhoto[]): boolean => {
+      // A message not sent waits for « Réessayer »: the new text and photos stay in the input bar.
       if (first?.status === 'unsent') return false;
       // The bubble shows the text as sent: trimmed.
-      const parsed = createMessageRequestSchema.safeParse({ content });
-      return parsed.success && begin(parsed.data.content);
+      const text = messageContent(content, photos.length);
+      return text !== null && begin(text, photos);
     },
     [begin, first],
   );
@@ -190,11 +197,13 @@ export default function NewConversationScreen() {
         <MessageBubble
           content={first.text}
           onCopy={ignoreCopy}
+          photos={first.photos}
+          sending={first.status === 'sending'}
           onResend={
             first.status === 'unsent'
               ? () => {
-                  if (first.conversationId === null) begin(first.text);
-                  else deliver(first.conversationId, first.text);
+                  if (first.conversationId === null) begin(first.text, first.photos);
+                  else deliver(first.conversationId, first.text, first.photos);
                 }
               : undefined
           }

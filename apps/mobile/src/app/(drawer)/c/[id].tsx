@@ -10,6 +10,7 @@ import { Composer } from '../../../components/Composer';
 import { MenuButton } from '../../../components/MenuButton';
 import { MessageList } from '../../../components/MessageList';
 import { uuidParam } from '../../../navigation/params';
+import type { LocalPhoto } from '../../../photos/files';
 import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
@@ -25,8 +26,8 @@ function KeepAwakeWhileReplying() {
   return null;
 }
 
-function send(text: string): boolean {
-  return useMessageStore.getState().send(text);
+function send(text: string, photos: readonly LocalPhoto[]): boolean {
+  return useMessageStore.getState().send(text, photos);
 }
 
 function stop(): void {

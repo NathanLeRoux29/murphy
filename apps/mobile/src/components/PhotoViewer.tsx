@@ -13,12 +13,12 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 
 import type { PhotoSource } from '../api/photos';
 import { colors, fontFamily, fontSize, MIN_TOUCH, photoViewerColors, spacing } from '../theme';
 import { announcePolitely } from './announcePolitely';
 import { photoLabel, usePhotoImage } from './PhotoGrid';
+import { CloseIcon } from './PhotoIcons';
 import { useReducedMotion } from './useReducedMotion';
 
 export interface PhotoViewerProps {
@@ -42,20 +42,6 @@ const CROSS_SIZE = 16;
 /** The size of the arrows ‹ ›, and their line, in px (mockup of step 7). */
 const ARROW_GLYPH_SIZE = 28;
 const ARROW_GLYPH_LINE = 32;
-
-/** The cross of « Fermer la photo », drawn on a 24 × 24 grid like the mockup's. */
-function Cross() {
-  return (
-    <Svg width={CROSS_SIZE} height={CROSS_SIZE} viewBox="0 0 24 24">
-      <Path
-        d="M6 6l12 12M18 6L6 18"
-        stroke={colors.textStrong}
-        strokeWidth={2.6}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
 
 interface PageProps {
   photo: PhotoSource;
@@ -183,7 +169,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, onLoaded }: PhotoVi
             style={styles.close}
             onPress={onClose}
           >
-            <Cross />
+            <CloseIcon size={CROSS_SIZE} color={colors.textStrong} />
           </Pressable>
           {several && (
             <Text accessibilityLabel={photoLabel(index, count)} style={styles.count}>

@@ -792,6 +792,40 @@ describe('photos des messages', () => {
     expect(screen.getByText('Lequel ?')).toBeOnTheScreen();
   });
 
+  it('un message envoyé d’ici montre ses photos depuis le téléphone, une roue pendant leur envoi', async () => {
+    const local = (n: number) => ({
+      uri: `file:///cache/${String(n)}.jpg`,
+      width: 1600,
+      height: 1200,
+    });
+    showMessages({
+      ...chat('local-user-1', 'user', 'Lequel ?', 'sending'),
+      id: null,
+      localPhotos: [local(1), local(2)],
+    });
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByTestId('photo-image-1')).toHaveProp('source', {
+      uri: 'file:///cache/2.jpg',
+    });
+    expect(screen.getAllByTestId('photo-busy')).toHaveLength(2);
+
+    await act(() => {
+      showMessages({
+        ...chat('local-user-1', 'user', 'Lequel ?'),
+        id: null,
+        localPhotos: [local(1), local(2)],
+        photos: [photo(1), photo(2)],
+      });
+    });
+
+    // Reçues par le serveur : toujours celles du téléphone, sans rien charger, sans roue.
+    expect(screen.getByTestId('photo-image-1')).toHaveProp('source', {
+      uri: 'file:///cache/2.jpg',
+    });
+    expect(screen.queryByTestId('photo-busy')).toBeNull();
+  });
+
   it('un message sans photo garde sa bulle de texte', async () => {
     await render(<MessageList onCopy={jest.fn()} />);
 

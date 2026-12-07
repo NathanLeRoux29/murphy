@@ -1,25 +1,43 @@
-import { createMessageRequestSchema } from '@murphy/shared';
+import { MAX_PHOTOS_PER_MESSAGE } from '@murphy/shared';
 import { memo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import type { LocalPhoto } from '../photos/files';
+import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../photos/notices';
+import { messageContent } from '../state/messageContent';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { AddPhotoSheet } from './AddPhotoSheet';
+import { announcePolitely } from './announcePolitely';
+import { PendingPhotos } from './PendingPhotos';
+import { PlusIcon } from './PhotoIcons';
+import { PhotoViewer } from './PhotoViewer';
+import { usePhotoDraft } from './usePhotoDraft';
 
 export interface ComposerProps {
   /** A reply is coming: the send button is a stop button. */
   replying: boolean;
-  /** Sends the text; returns `false` when it was not sent (the text then stays). */
-  onSend: (text: string) => boolean;
+  /**
+   * Sends the text and the photos, ready; returns `false` when they were not sent (they then
+   * stay). Once sent, the files of the photos belong to the message.
+   */
+  onSend: (text: string, photos: readonly LocalPhoto[]) => boolean;
   onStop: () => void;
   /** Called with the text each time the user changes it. */
   onTextChange?: (text: string) => void;
 }
 
+/** The most photos of a message, as written in the bar. */
+const MAX_PHOTOS = String(MAX_PHOTOS_PER_MESSAGE);
+
 /** About six lines: the field grows with the text up to this height, then scrolls. */
 const MAX_INPUT_HEIGHT = 160;
 
 /**
- * The input bar. Typing stays possible during a reply, to prepare the next message; sending
- * comes back with `done`. The text state lives here: typing renders only this bar.
+ * The input bar: the « + » that adds photos (mockup of step 7), the field and the send button,
+ * with the photos waiting above them. Typing and adding photos stay possible during a reply, to
+ * prepare the next message; sending comes back with `done`. The text and the photos live here:
+ * typing renders only this bar. A message may be photos without text; it leaves once every photo
+ * is prepared.
  */
 export const Composer = memo(function Composer({
   replying,
@@ -28,68 +46,148 @@ export const Composer = memo(function Composer({
   onTextChange,
 }: ComposerProps) {
   const [text, setText] = useState('');
-  // Same rule as the server: 1 to 20 000 code points once trimmed.
-  const canSend = createMessageRequestSchema.safeParse({ content: text }).success;
+  const [sheetOpen, setSheetOpen] = useState(false);
+  /** The ready photo shown full screen, by its place among the ready ones. */
+  const [shown, setShown] = useState<number | null>(null);
+  const draft = usePhotoDraft();
+  const count = draft.photos.length;
+  const full = count >= MAX_PHOTOS_PER_MESSAGE;
+  // Same rule as the server: up to 20 000 code points once trimmed, not empty without a photo.
+  const canSend = draft.allReady && messageContent(text, count) !== null;
 
   return (
-    <View style={styles.bar}>
-      <TextInput
-        accessibilityLabel="Message pour Murphy"
-        style={styles.input}
-        value={text}
-        onChangeText={(value) => {
-          setText(value);
-          onTextChange?.(value);
-        }}
-        placeholder="Écris à Murphy…"
-        placeholderTextColor={colors.textSecondary}
-        multiline
-      />
-      {replying ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Arrêter la réponse"
-          style={styles.button}
-          onPress={onStop}
-        >
-          <Text style={styles.icon}>■</Text>
-        </Pressable>
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Envoyer"
-          accessibilityState={{ disabled: !canSend }}
-          disabled={!canSend}
-          style={[styles.button, !canSend && styles.disabled]}
-          onPress={() => {
-            if (onSend(text)) setText('');
+    <View style={styles.composer}>
+      <View style={styles.bar}>
+        {count > 0 && (
+          <PendingPhotos photos={draft.photos} onRemove={draft.remove} onOpen={setShown} />
+        )}
+        <View style={styles.line}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Ajouter une photo"
+            accessibilityHint={full ? `${MAX_PHOTOS} photos au plus` : undefined}
+            accessibilityState={{ disabled: full }}
+            disabled={full}
+            style={[styles.add, full && styles.disabled]}
+            onPress={() => {
+              draft.clearNotice();
+              setSheetOpen(true);
+            }}
+          >
+            <PlusIcon size={22} color={colors.text} />
+          </Pressable>
+          <TextInput
+            accessibilityLabel="Message pour Murphy"
+            style={styles.input}
+            value={text}
+            onChangeText={(value) => {
+              setText(value);
+              draft.clearNotice();
+              onTextChange?.(value);
+            }}
+            placeholder="Écris à Murphy…"
+            placeholderTextColor={colors.textSecondary}
+            multiline
+          />
+          {replying ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Arrêter la réponse"
+              style={styles.button}
+              onPress={onStop}
+            >
+              <Text style={styles.icon}>■</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Envoyer"
+              accessibilityState={{ disabled: !canSend }}
+              disabled={!canSend}
+              style={[styles.button, !canSend && styles.disabled]}
+              onPress={() => {
+                if (!onSend(text, draft.ready)) return;
+                if (draft.ready.length > 0) announcePolitely('Envoi des photos');
+                setText('');
+                draft.handOver();
+              }}
+            >
+              <Text style={styles.icon}>↑</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+      {full && <Text style={styles.hint}>{MAX_PHOTOS} photos au plus.</Text>}
+      {draft.notice === 'camera-denied' && (
+        <View style={styles.notice}>
+          <Text style={styles.noticeText}>
+            {CAMERA_DENIED} Autorise-le dans les réglages du téléphone.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Ouvrir les réglages"
+            style={styles.settings}
+            onPress={() => {
+              void Linking.openSettings();
+            }}
+          >
+            <Text style={styles.settingsText}>Ouvrir les réglages</Text>
+          </Pressable>
+        </View>
+      )}
+      {draft.notice === 'unprepared' && (
+        <View style={[styles.notice, styles.noticeBad]}>
+          <Text style={[styles.noticeText, styles.noticeBadText]}>{PHOTO_UNPREPARED}</Text>
+        </View>
+      )}
+      {shown !== null && draft.ready.length > 0 && (
+        <PhotoViewer
+          photos={draft.ready}
+          initialIndex={Math.min(shown, draft.ready.length - 1)}
+          onClose={() => {
+            setShown(null);
           }}
-        >
-          <Text style={styles.icon}>↑</Text>
-        </Pressable>
+        />
+      )}
+      {sheetOpen && (
+        <AddPhotoSheet
+          room={MAX_PHOTOS_PER_MESSAGE - count}
+          onClose={() => {
+            setSheetOpen(false);
+          }}
+          onPick={(source) => {
+            setSheetOpen(false);
+            void draft.add(source);
+          }}
+        />
       )}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  composer: { gap: spacing[1], marginHorizontal: spacing[3], marginTop: spacing[2] },
   bar: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
     gap: spacing[2],
-    marginHorizontal: spacing[3],
-    marginTop: spacing[2],
     padding: spacing[2],
     borderWidth: 1,
     borderColor: colors.borderStrong,
     borderRadius: radii.composer,
     backgroundColor: colors.surface,
   },
+  line: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing[2] },
+  add: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.control,
+  },
   input: {
     flex: 1,
     minHeight: MIN_TOUCH,
     maxHeight: MAX_INPUT_HEIGHT,
-    paddingHorizontal: spacing[2],
+    paddingHorizontal: spacing[1],
     paddingVertical: spacing[3],
     color: colors.text,
     fontFamily: fontFamily.regular,
@@ -105,4 +203,36 @@ const styles = StyleSheet.create({
   },
   disabled: { opacity: 0.4 },
   icon: { color: colors.onPrimaryButton, fontFamily: fontFamily.bold, fontSize: fontSize.title },
+  hint: {
+    paddingHorizontal: spacing[1],
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  notice: {
+    gap: spacing[2],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    backgroundColor: colors.surface,
+  },
+  noticeBad: { borderColor: colors.dangerBackground, backgroundColor: colors.dangerBackground },
+  noticeText: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
+  noticeBadText: { color: colors.dangerSoft },
+  settings: {
+    alignSelf: 'flex-start',
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: spacing[3],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+  },
+  settingsText: {
+    color: colors.textStrong,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
 });

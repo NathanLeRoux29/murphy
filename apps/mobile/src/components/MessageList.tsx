@@ -155,13 +155,17 @@ const MessageRow = memo(function MessageRow({
   // photo (`''` would split into one empty id).
   const settings = useSettingsStore((state) => state.settings);
   const photoIds = message?.photos?.map(({ id }) => id).join(' ') ?? '';
-  const photos = useMemo(
+  const serverPhotos = useMemo(
     () =>
       settings == null || photoIds === ''
         ? undefined
         : photoIds.split(' ').map((id) => photoSource(settings, id)),
     [settings, photoIds],
   );
+  // A message sent here shows its photos from the phone until the server's copies are read:
+  // nothing to load, and the same photos while they are sent, refused or received.
+  const localPhotos = message?.localPhotos;
+  const photos = localPhotos ?? serverPhotos;
   // Reset when the cell is recycled for another message: its list of sources starts closed, and
   // no source of another message stays highlighted.
   const [sourcesExpanded, setSourcesExpanded] = useRecyclingState(false, [messageKey]);
@@ -218,6 +222,8 @@ const MessageRow = memo(function MessageRow({
         onCopy={onCopy}
         onResend={message.status === 'unsent' ? resend : undefined}
         photos={photos}
+        sending={message.status === 'sending'}
+        messageKey={message.key}
       />
     ) : (
       <AssistantMessage

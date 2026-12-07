@@ -110,6 +110,12 @@ describe('bulle de l’utilisateur avec des photos', () => {
     expect(within(bubble).getAllByRole('button', { name: /la voir en grand$/ })).toHaveLength(3);
   });
 
+  it('pendant l’envoi des photos, une roue sur chacune', async () => {
+    await renderBubble({ photos: photos(2), sending: true });
+
+    expect(within(screen.getByTestId('user-message')).getAllByTestId('photo-busy')).toHaveLength(2);
+  });
+
   it('une photo seule : la bulle ne contient que la grille', async () => {
     await renderBubble({ photos: photos(1) });
 
@@ -178,6 +184,39 @@ describe('bulle de l’utilisateur avec des photos', () => {
 
     expect(screen.getByTestId('photo-viewer')).toBeOnTheScreen();
     expect(screen.getByText('2/2')).toBeOnTheScreen();
+  });
+
+  it('le même message, passé des copies du téléphone à celles du serveur, garde la photo en grand', async () => {
+    const local = [1, 2].map((n) => ({ uri: `file:///cache/reduite-${String(n)}.jpg` }));
+    await renderBubble({ photos: local, messageKey: 'local-user-1' });
+    await fireEvent.press(thumbnail(1, 2));
+
+    await screen.rerender(
+      inSafeArea(
+        <MessageBubble
+          content=""
+          onCopy={jest.fn()}
+          photos={photos(2)}
+          messageKey="local-user-1"
+        />,
+      ),
+    );
+
+    expect(screen.getByTestId('photo-viewer')).toBeOnTheScreen();
+    expect(screen.getByText('2/2')).toBeOnTheScreen();
+  });
+
+  it('une cellule recyclée pour un autre message, aux mêmes adresses, ne garde pas la photo en grand', async () => {
+    await renderBubble({ photos: photos(2), messageKey: 'm1' });
+    await fireEvent.press(thumbnail(0, 2));
+
+    await screen.rerender(
+      inSafeArea(
+        <MessageBubble content="" onCopy={jest.fn()} photos={photos(2)} messageKey="m2" />,
+      ),
+    );
+
+    expect(screen.queryByTestId('photo-viewer')).toBeNull();
   });
 
   it('une cellule recyclée vers un autre message puis rendue au premier ne rouvre pas la photo', async () => {

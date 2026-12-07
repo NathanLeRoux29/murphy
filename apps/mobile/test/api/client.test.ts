@@ -787,3 +787,84 @@ describe('le code d’accès ne fuit jamais', () => {
     expect(calls[0]?.url).not.toContain(TOKEN);
   });
 });
+
+describe('envoi d’une photo', () => {
+  const PHOTO_ID = '5d1f8c2a-3b4e-4f6a-8b7c-9d0e1f2a3b4c';
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+
+  it('envoie le JPEG brut sur /photos avec le code d’accès, et rend la photo reçue', async () => {
+    const { client, calls, timers } = setup(() =>
+      json({ id: PHOTO_ID, width: 1600, height: 1200 }, 201),
+    );
+
+    await expect(client.uploadPhoto(jpeg)).resolves.toEqual({
+      id: PHOTO_ID,
+      width: 1600,
+      height: 1200,
+    });
+    expect(calls[0]?.url).toBe(`${BASE}/photos`);
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(calls[0]?.init.body).toBe(jpeg);
+    expect(headersOf(calls[0]).get('content-type')).toBe('image/jpeg');
+    expect(headersOf(calls[0]).get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(calls[0]?.init.redirect).toBe('error');
+    expect(timers.pending()).toBe(0);
+  });
+
+  it.each([
+    [413, 'invalid_request', 'Requête invalide.'],
+    [415, 'invalid_request', 'La photo doit être envoyée en image/jpeg.'],
+    [400, 'invalid_request', 'La photo doit être un fichier JPEG valide.'],
+    [507, 'internal', 'Le disque du serveur est plein : la photo n’a pas pu être enregistrée.'],
+  ] as const)('traduit une %i du serveur avec son message', async (status, code, text) => {
+    const { client } = setup(() => envelope(status, code, text));
+
+    await expectFailure(client.uploadPhoto(jpeg), {
+      kind: 'server',
+      status,
+      code,
+      message: text,
+    });
+  });
+
+  it('donne invalid-response pour une réponse qui n’est pas une photo', async () => {
+    const { client } = setup(() => json({ id: 'pas-un-uuid', width: 1, height: 1 }, 201));
+
+    await expectFailure(client.uploadPhoto(jpeg), { kind: 'invalid-response' });
+  });
+
+  it('laisse 60 s à l’envoi, plus qu’aux autres requêtes', async () => {
+    const { client, calls, timers } = setup(hangUntilAborted);
+
+    const promise = client.uploadPhoto(jpeg);
+    await Promise.resolve();
+    timers.advance(59_999);
+    expect(await isSettled(promise)).toBe(false);
+
+    timers.advance(1);
+    await expectFailure(promise, { kind: 'offline' });
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
+  });
+
+  it('abandonne l’envoi quand son signal est levé', async () => {
+    const { client, calls, timers } = setup(hangUntilAborted);
+    const controller = new AbortController();
+
+    const promise = client.uploadPhoto(jpeg, controller.signal);
+    await Promise.resolve();
+    controller.abort();
+
+    await expectFailure(promise, { kind: 'offline' });
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
+    expect(timers.pending()).toBe(0);
+  });
+
+  it('n’envoie rien quand son signal est déjà levé', async () => {
+    const { client, calls } = setup(() => json({ id: PHOTO_ID, width: 1, height: 1 }, 201));
+    const controller = new AbortController();
+    controller.abort();
+
+    await expectFailure(client.uploadPhoto(jpeg, controller.signal), { kind: 'offline' });
+    expect(calls).toHaveLength(0);
+  });
+});

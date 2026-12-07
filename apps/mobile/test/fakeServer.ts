@@ -233,6 +233,8 @@ export interface Request {
   /** The path after the server address, e.g. `/conversations`. */
   path: string;
   body: unknown;
+  /** A binary body (a photo), as sent. */
+  bytes?: Uint8Array;
   signal: AbortSignal | null | undefined;
 }
 
@@ -264,6 +266,7 @@ export function serve(
       method: init?.method ?? 'GET',
       path: url.slice(base.length),
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+      ...(init?.body instanceof Uint8Array && { bytes: init.body }),
       signal: init?.signal,
     };
     requests.push(request);
