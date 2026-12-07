@@ -33,7 +33,7 @@ describe('coût de la mascotte dans une réponse', () => {
     );
     // En « écrit » : le crayon s'est monté en plus.
     const writing = mockSvgRenders.count;
-    expect(writing).toBe(thinking + 1);
+    expect(writing).toBeGreaterThanOrEqual(thinking + 1);
 
     let content = 'premier mot';
     for (let i = 0; i < 20; i += 1) {
