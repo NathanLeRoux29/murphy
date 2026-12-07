@@ -82,7 +82,7 @@ Découpage provisoire du 2026-12-05 :
 5. Dans **Accès aux données** › **Ajouter ou supprimer des champs d'application** › cocher `.../auth/calendar` (API Google Calendar) › **Mettre à jour** › **Enregistrer**.
 6. Dans **Audience** › **Publier l'application** › confirmer : le statut passe à **En production** (sinon l'accès expire tous les 7 jours). Ne pas demander de validation.
 7. Dans **Clients** › **Créer un client** › type **Application de bureau** › nom : `Murphy PC` › **Créer** : copier l'**ID client** et le **code secret du client**.
-8. Les mettre dans `apps/server/.env` : `GOOGLE_CLIENT_ID=…` et `GOOGLE_CLIENT_SECRET=…` (ne jamais les coller dans une discussion ni dans un fichier du dépôt).
+8. Les mettre dans `apps/server/.env` : `GOOGLE_CLIENT_ID=…` et `GOOGLE_CLIENT_SECRET=…` (ne jamais les coller dans une discussion ni dans un fichier du dépôt). Si le serveur tourne en Docker : dans le fichier d'environnement du conteneur (celui de `--env-file`), puis recréer le conteneur.
 9. Lancer `pnpm --filter server google:connect` : le navigateur s'ouvre, choisir le compte, cliquer **Paramètres avancés** › **Accéder à Murphy (non sécurisé)** (c'est l'avertissement « appli non vérifiée », normal pour une appli personnelle), accepter l'accès à l'agenda. Le terminal affiche « Agenda Google connecté ».
 
 Les noms des menus de la console changent de temps en temps : si un intitulé diffère, chercher l'équivalent (« Google Auth Platform » a remplacé une partie de « Écran de consentement OAuth » en 2025).

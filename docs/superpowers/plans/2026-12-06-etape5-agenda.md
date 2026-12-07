@@ -28,6 +28,15 @@ Chaque issue serveur ajoute ses scénarios au faux modèle (`apps/server/test/fa
 
 Le code actuel bâtit la carte d'une action de façon synchrone à partir des seuls arguments (`ToolDefinition.proposal(args)`, `serverArgs.collect(context)`), sans motif d'échec, et une action `failed` ne peut que se réessayer ou s'annuler. L'agenda doit lire Google pour bâtir sa carte (version de l'événement, valeurs « avant », chevauchements), dire pourquoi une écriture a échoué et « Revoir » une proposition : ces extensions forment #241, à part. La connexion (#239) et le client en lecture (#240) sont aussi séparés.
 
+## Écarts assumés avec la maquette
+
+Relevés en préparant les issues, à confirmer avec le découpage :
+
+- « Ce que Murphy a fait » affiche le libellé de fin du serveur avec une majuscule (`ToolSteps.tsx`) : « A regardé ton agenda », pas « Regarde ton agenda » (#240).
+- Textes d'échec et de « Revoir » courts : « L'événement a changé depuis la proposition. » et « Revue avec la version actuelle de Google Agenda. » ; la nouvelle heure apparaît en « avant » après « Revoir » (#243).
+- Pas d'heure de l'action dans le statut (« ✓ Créé dans Perso ») : une action ne porte aucune date (#243).
+- Le choix « Seulement celui-ci » / « Tous les suivants » n'est montré que sur une carte en attente, car le serveur refuse de modifier une action en échec (#243) ; corrigé dans la maquette.
+
 ## Points délicats
 
 Détaillés dans les sections « Précisions » des issues :

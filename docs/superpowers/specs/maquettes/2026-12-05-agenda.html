@@ -616,7 +616,8 @@ function card(ev, state, o = {}) {
   if (state === 'revoked') foot = `<div class="status ko">${ERR.revoked}</div>${btns('Réessayer', 'confirm', false)}`;
   if (state === 'changed') foot = `<div class="status ko">${ERR.changed}</div>${btns('Revoir', 'review', false)}`;
   if (state === 'off') foot = `<div class="status off">${k.offStatus}</div>`;
-  const scope = ev.recur && (state === 'wait' || state === 'ko')
+  /* Le choix de portée n'est montré que sur une carte en attente : le serveur refuse de modifier une action en échec. */
+  const scope = ev.recur && state === 'wait'
     ? `<div class="lab" id="sc-${uid}">Quels événements</div><div class="seg" role="radiogroup" aria-labelledby="sc-${uid++}"><button type="button" role="radio" aria-checked="${ev.scope === 'one'}" data-do="scope" data-v="one">Seulement celui-ci</button><button type="button" role="radio" aria-checked="${ev.scope === 'next'}" data-do="scope" data-v="next">Tous les suivants</button></div>`
     : '';
   const struck = state === 'off' ? !del : state === 'ok' && del;
