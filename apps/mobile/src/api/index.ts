@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { useSettingsStore } from '../settings/store';
 import { createActionClient } from './actions';
+import { createCalendarClient } from './calendar';
 import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
 import { fetch } from './fetch';
@@ -31,6 +32,12 @@ export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetc
 
 /** The app's client of the actions Murphy proposes: the card under a reply (`actionCardHandlers`). */
 export const actionApi = createActionClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the Google Calendar's status (`/calendar`): the line « Agenda Google » of
+ * the Réglages uses it.
+ */
+export const calendarApi = createCalendarClient({ getSettings: currentSettings, fetch });
 
 /**
  * What the app's reply streams need (`sendMessage`, `retryLastReply`), with what the app says of

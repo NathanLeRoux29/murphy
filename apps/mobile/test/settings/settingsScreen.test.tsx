@@ -27,6 +27,12 @@ jest.mock('expo-constants', () => ({
   __esModule: true,
   default: { expoConfig: { name: 'Murphy', slug: 'murphy', version: '1.2.3' } },
 }));
+// Un téléphone avec une barre d'état et une barre de gestes : les panneaux du bas en dépendent.
+const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 
 const { serverUrl: URL, accessToken: TOKEN } = TEST_SETTINGS;
 const OTHER_TOKEN = 'autre-code-factice-9876543210';
@@ -200,8 +206,9 @@ describe('navigation des réglages', () => {
         }),
     );
     await openSettings();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${URL}/memory`);
+    const reads = fetchMock.mock.calls.filter(([url]) => (url as string).endsWith('/memory'));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.[0]).toBe(`${URL}/memory`);
 
     await act(async () => {
       fail(new TypeError('Network request failed'));
@@ -989,5 +996,288 @@ describe('« Tester la connexion »', () => {
     expect(screen.getByTestId('connection-result').props).toMatchObject({
       accessibilityLiveRegion: 'polite',
     });
+  });
+});
+
+describe('ligne Agenda Google', () => {
+  const CONNECTED_AT = '2026-12-06T09:30:00.000Z';
+  const CALENDARS = [
+    { name: 'Perso', primary: true, readOnly: false },
+    { name: 'Famille', primary: false, readOnly: false },
+    { name: 'Anniversaires', primary: false, readOnly: true },
+  ];
+  const CONNECTED = {
+    state: 'connected',
+    connectedAt: CONNECTED_AT,
+    timeZone: 'Europe/Paris',
+    calendars: CALENDARS,
+  };
+
+  /**
+   * Le serveur répond à chaque route : l'état de l'agenda demandé, la fiche mémoire vide, la
+   * personnalité et le test de connexion comme d'habitude.
+   */
+  function serveCalendar(status: unknown): void {
+    fetchMock.mockImplementation((input) => {
+      const url = input as string;
+      if (url.endsWith('/calendar/status')) return Promise.resolve(json(status));
+      if (url.endsWith('/memory')) return Promise.resolve(json({ facts: [] }));
+      if (url.endsWith('/personality')) {
+        return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
+      }
+      return Promise.resolve(json({ status: 'ok', model: 'glm-5' }));
+    });
+  }
+
+  function calendarCalls(): { url: string; init: RequestInit }[] {
+    const calls: { url: string; init: RequestInit }[] = [];
+    for (const [input, init] of fetchMock.mock.calls) {
+      if ((input as string).endsWith('/calendar/status')) {
+        calls.push({ url: input as string, init: init ?? {} });
+      }
+    }
+    return calls;
+  }
+
+  it('affiche « Connecté » en vert et annonce l’état aux lecteurs d’écran', async () => {
+    serveCalendar(CONNECTED);
+    seedSettings();
+    await openSettings();
+
+    const row = await screen.findByRole('button', {
+      name: 'Agenda Google, connecté. Voir le détail',
+    });
+    expect(within(row).getByText('Agenda Google')).toBeOnTheScreen();
+    expect(screen.getByTestId('calendar-state-text')).toHaveTextContent('Connecté');
+    expect(screen.getByTestId('calendar-state-text')).toHaveStyle({ color: colors.success });
+    // L'étiquette de la ligne dit tout : le point (sans étiquette) et l'état ne se disent pas à part.
+    expect(within(row).getByTestId('calendar-state-dot')).toBeOnTheScreen();
+    expect(flatStyle(row).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+
+    const [call] = calendarCalls();
+    expect(call?.url).toBe(`${URL}/calendar/status`);
+    expect(new Headers(call?.init.headers).get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('annonce « non connecté, voir le guide » et explique la connexion sur le PC', async () => {
+    serveCalendar({ state: 'disconnected' });
+    seedSettings();
+    await openSettings();
+
+    await screen.findByRole('button', {
+      name: 'Agenda Google, non connecté, voir le guide. Voir le détail',
+    });
+    expect(screen.getByTestId('calendar-state-text')).toHaveTextContent(
+      'Non connecté · voir le guide',
+    );
+    expect(screen.getByTestId('calendar-note')).toHaveTextContent(
+      'La connexion se fait une fois, depuis le PC, avec le guide d’installation.',
+    );
+  });
+
+  it('annonce « accès expiré » en jaune et prévient sous la ligne', async () => {
+    serveCalendar({ state: 'expired' });
+    seedSettings();
+    await openSettings();
+
+    await screen.findByRole('button', {
+      name: 'Agenda Google, accès expiré. Voir le détail',
+    });
+    expect(screen.getByTestId('calendar-state-text')).toHaveTextContent('Accès expiré');
+    expect(screen.getByTestId('calendar-state-text')).toHaveStyle({ color: colors.warning });
+    const note = screen.getByTestId('calendar-note');
+    expect(note).toHaveTextContent(
+      'Reconnecte l’agenda depuis le PC : le guide d’installation explique comment. D’ici là, Murphy ne peut plus lire ni écrire dans ton agenda.',
+    );
+    expect(note).toHaveStyle({ backgroundColor: colors.warningBackground });
+  });
+
+  it('montre « Agenda Google » seul pour un état que l’appli ne connaît pas', async () => {
+    serveCalendar({ state: 'archive' });
+    seedSettings();
+    await openSettings();
+
+    expect(await screen.findByText('Agenda Google')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Agenda Google/ })).toBeNull();
+    expect(screen.queryByTestId('calendar-note')).toBeNull();
+  });
+
+  it('montre « Agenda Google » seul quand le serveur est injoignable', async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = input as string;
+      if (url.endsWith('/calendar/status')) {
+        return Promise.reject(new TypeError('Network request failed'));
+      }
+      if (url.endsWith('/memory')) return Promise.resolve(json({ facts: [] }));
+      return Promise.resolve(json({ status: 'ok', model: 'glm-5' }));
+    });
+    seedSettings();
+    await openSettings();
+
+    expect(await screen.findByText('Agenda Google')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Agenda Google/ })).toBeNull();
+  });
+
+  it('relit l’état au retour sur les Réglages et remplace l’ancien', async () => {
+    serveCalendar(CONNECTED);
+    seedSettings();
+    await openSettings();
+    await screen.findByRole('button', { name: 'Agenda Google, connecté. Voir le détail' });
+
+    await press('Personnalité');
+    await screen.findByLabelText('Texte de la personnalité');
+    serveCalendar({ state: 'expired' });
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+
+    expect(calendarCalls()).toHaveLength(2);
+    expect(
+      await screen.findByRole('button', { name: 'Agenda Google, accès expiré. Voir le détail' }),
+    ).toBeOnTheScreen();
+  });
+
+  it('retire l’état quand une relecture échoue au retour sur les Réglages', async () => {
+    let statusReads = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = input as string;
+      if (url.endsWith('/calendar/status')) {
+        statusReads += 1;
+        return statusReads === 1
+          ? Promise.resolve(json(CONNECTED))
+          : Promise.reject(new TypeError('Network request failed'));
+      }
+      if (url.endsWith('/memory')) return Promise.resolve(json({ facts: [] }));
+      if (url.endsWith('/personality')) {
+        return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
+      }
+      return Promise.resolve(json({ status: 'ok', model: 'glm-5' }));
+    });
+    seedSettings();
+    await openSettings();
+    await screen.findByRole('button', { name: 'Agenda Google, connecté. Voir le détail' });
+
+    await press('Personnalité');
+    await screen.findByLabelText('Texte de la personnalité');
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('Agenda Google')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Agenda Google/ })).toBeNull();
+  });
+
+  it('ne lit pas l’état au premier lancement, sans réglages', async () => {
+    await openSettings();
+
+    expect(screen.getByText('Agenda Google')).toBeOnTheScreen();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('n’offre aucun bouton « Connecter » : l’accès à Google reste sur le serveur', async () => {
+    serveCalendar(CONNECTED);
+    seedSettings();
+    await openSettings();
+
+    await screen.findByRole('button', { name: 'Agenda Google, connecté. Voir le détail' });
+
+    const connectButtons = screen
+      .getAllByRole('button')
+      .filter((element) => String(element.props['accessibilityLabel'] ?? '').includes('Connecter'));
+    expect(connectButtons).toEqual([]);
+  });
+
+  it('ouvre le détail connecté : date, agendas lus, fuseau horaire, rien à faire dans l’appli', async () => {
+    serveCalendar(CONNECTED);
+    seedSettings();
+    await openSettings();
+
+    await press('Agenda Google, connecté. Voir le détail');
+
+    const sheet = screen.getByTestId('calendar-detail-sheet');
+    expect(within(sheet).getByText('Agenda Google · Connecté')).toBeOnTheScreen();
+    expect(within(sheet).getByText(/Connecté depuis le .+2026\./)).toBeOnTheScreen();
+    expect(within(sheet).getByText('Agendas lus')).toBeOnTheScreen();
+    expect(
+      within(sheet).getByText(
+        'Perso, l’agenda principal : les créations vont ici, sauf si tu en nommes un autre',
+      ),
+    ).toBeOnTheScreen();
+    expect(within(sheet).getByText('Famille, partagé avec toi')).toBeOnTheScreen();
+    expect(within(sheet).getByText('Anniversaires, en lecture seule')).toBeOnTheScreen();
+    expect(
+      within(sheet).getByText('Fuseau horaire : Europe/Paris, celui de ton agenda Google.'),
+    ).toBeOnTheScreen();
+    expect(
+      within(sheet).getByText(
+        'Pour changer de compte ou déconnecter : depuis le PC, avec le guide d’installation.',
+      ),
+    ).toBeOnTheScreen();
+
+    await press('Fermer');
+
+    expect(screen.queryByTestId('calendar-detail-sheet')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Agenda Google, connecté. Voir le détail' }),
+    ).toBeOnTheScreen();
+  });
+
+  it('ouvre le détail connecté sans le détail de Google : la date et une phrase courte', async () => {
+    serveCalendar({ state: 'connected', connectedAt: CONNECTED_AT });
+    seedSettings();
+    await openSettings();
+
+    await press('Agenda Google, connecté. Voir le détail');
+
+    const sheet = screen.getByTestId('calendar-detail-sheet');
+    expect(within(sheet).getByText(/Connecté depuis le .+2026\./)).toBeOnTheScreen();
+    expect(within(sheet).queryByText('Agendas lus')).toBeNull();
+    expect(
+      within(sheet).getByText(
+        'Google Agenda ne répond pas : les agendas et le fuseau horaire n’ont pas pu être lus.',
+      ),
+    ).toBeOnTheScreen();
+  });
+
+  it('ouvre le détail non connecté : la connexion se fait une fois, sur le PC', async () => {
+    serveCalendar({ state: 'disconnected' });
+    seedSettings();
+    await openSettings();
+
+    await press('Agenda Google, non connecté, voir le guide. Voir le détail');
+
+    const sheet = screen.getByTestId('calendar-detail-sheet');
+    expect(within(sheet).getByText('Agenda Google · Non connecté')).toBeOnTheScreen();
+    expect(
+      within(sheet).getByText('Murphy n’a pas encore accès à ton agenda Google.'),
+    ).toBeOnTheScreen();
+    expect(
+      within(sheet).getByText(
+        'La connexion se fait une seule fois, depuis le PC : le guide d’installation explique les étapes. Rien à faire dans l’appli : cette ligne passera à « Connecté » toute seule.',
+      ),
+    ).toBeOnTheScreen();
+  });
+
+  it('ouvre le détail accès expiré : reconnecter depuis le PC, propositions gardées', async () => {
+    serveCalendar({ state: 'expired' });
+    seedSettings();
+    await openSettings();
+
+    await press('Agenda Google, accès expiré. Voir le détail');
+
+    const sheet = screen.getByTestId('calendar-detail-sheet');
+    expect(within(sheet).getByText('Agenda Google · Accès expiré')).toBeOnTheScreen();
+    expect(
+      within(sheet).getByText(
+        'Google a retiré l’accès de Murphy à ton agenda (mot de passe changé, accès retiré depuis ton compte Google, ou accès trop ancien).',
+      ),
+    ).toBeOnTheScreen();
+    expect(
+      within(sheet).getByText(
+        'Reconnecte l’agenda depuis le PC, avec le guide d’installation. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.',
+      ),
+    ).toBeOnTheScreen();
   });
 });

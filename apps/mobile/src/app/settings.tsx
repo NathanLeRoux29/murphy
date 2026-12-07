@@ -1,9 +1,10 @@
+import { type CalendarStatusResponse } from '@murphy/shared';
 import Constants from 'expo-constants';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { memoryApi } from '../api';
+import { calendarApi, memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
@@ -13,6 +14,7 @@ import { defaultServerUrl } from '../settings/defaultServerUrl';
 import { useSettingsStore } from '../settings/store';
 import { validateSettings } from '../settings/validation';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { CalendarPanel } from '../components/CalendarPanel';
 
 type Result = { ok: boolean; message: string } | null;
 
@@ -55,6 +57,70 @@ function useMemoryCount(): number | null {
   return count;
 }
 
+/**
+ * The state of the Google Calendar, read each time Réglages come on screen (back from another
+ * screen included); `null` until read, and when it cannot be: an unknown state (a newer server),
+ * an unreadable answer or an unreachable server all leave the line « Agenda Google » alone.
+ * Without saved settings, nothing is sent.
+ */
+function useCalendarStatus(): CalendarStatusResponse | null {
+  const [status, setStatus] = useState<CalendarStatusResponse | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      let current = true;
+      calendarApi.status().then(
+        (state) => {
+          if (current) setStatus(state);
+        },
+        () => {
+          // Réglages stay usable: the state is only left out, not kept from an earlier read.
+          if (current) setStatus(null);
+        },
+      );
+      return () => {
+        current = false;
+      };
+    }, []),
+  );
+  return status;
+}
+
+/** The state written beside « Agenda Google », as the maquette words it. */
+function calendarStateText(status: CalendarStatusResponse): string {
+  switch (status.state) {
+    case 'connected':
+      return 'Connecté';
+    case 'disconnected':
+      return 'Non connecté · voir le guide';
+    case 'expired':
+      return 'Accès expiré';
+  }
+}
+
+/** The line's label for screen readers: the state is said, the detail is offered. */
+function calendarRowLabel(status: CalendarStatusResponse): string {
+  switch (status.state) {
+    case 'connected':
+      return 'Agenda Google, connecté. Voir le détail';
+    case 'disconnected':
+      return 'Agenda Google, non connecté, voir le guide. Voir le détail';
+    case 'expired':
+      return 'Agenda Google, accès expiré. Voir le détail';
+  }
+}
+
+/** How the state text is painted: green when connected, muted when not, yellow when expired. */
+function calendarStateColor(status: CalendarStatusResponse): string {
+  switch (status.state) {
+    case 'connected':
+      return colors.success;
+    case 'disconnected':
+      return colors.textSecondary;
+    case 'expired':
+      return colors.warning;
+  }
+}
+
 export default function SettingsScreen() {
   const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
@@ -68,6 +134,8 @@ export default function SettingsScreen() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const memoryCount = useMemoryCount();
+  const calendarStatus = useCalendarStatus();
+  const [calendarDetailOpen, setCalendarDetailOpen] = useState(false);
   // Bumped on every edit: a test answer that arrives afterwards is stale and ignored.
   const attempt = useRef(0);
   // The saved code is never put back in a field: only "•••• enregistré" is shown, until "Modifier".
@@ -268,7 +336,59 @@ export default function SettingsScreen() {
         {memoryCount !== null && <Text style={styles.memoryCount}>{fillRatio(memoryCount)}</Text>}
       </Pressable>
 
+      {/* The connection is made on the PC: the app only shows it and opens its detail. */}
+      {calendarStatus === null ? (
+        <View style={[styles.linkButton, styles.memoryRow]}>
+          <Text style={styles.linkButtonText}>Agenda Google</Text>
+        </View>
+      ) : (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={calendarRowLabel(calendarStatus)}
+            style={[styles.linkButton, styles.memoryRow]}
+            onPress={() => {
+              setCalendarDetailOpen(true);
+            }}
+          >
+            <Text style={styles.linkButtonText}>Agenda Google</Text>
+            {/* The row's own label carries everything a screen reader says: the state beside it and
+                the dot (no label of their own) are not read separately. */}
+            <View style={styles.calendarState}>
+              {calendarStatus.state === 'connected' && (
+                <View testID="calendar-state-dot" style={styles.calendarDot} />
+              )}
+              <Text
+                testID="calendar-state-text"
+                style={[styles.calendarStateText, { color: calendarStateColor(calendarStatus) }]}
+              >
+                {calendarStateText(calendarStatus)}
+              </Text>
+            </View>
+          </Pressable>
+          {calendarStatus.state === 'expired' && (
+            <Text testID="calendar-note" style={[styles.calendarNote, styles.calendarNoteWarning]}>
+              Reconnecte l’agenda depuis le PC : le guide d’installation explique comment. D’ici là,
+              Murphy ne peut plus lire ni écrire dans ton agenda.
+            </Text>
+          )}
+          {calendarStatus.state === 'disconnected' && (
+            <Text testID="calendar-note" style={[styles.calendarNote, styles.calendarNoteOff]}>
+              La connexion se fait une fois, depuis le PC, avec le guide d’installation.
+            </Text>
+          )}
+        </>
+      )}
+
       <Text style={styles.version}>Version {version}</Text>
+      {calendarDetailOpen && calendarStatus !== null && (
+        <CalendarPanel
+          status={calendarStatus}
+          onClose={() => {
+            setCalendarDetailOpen(false);
+          }}
+        />
+      )}
     </ScrollView>
   );
 }
@@ -318,6 +438,18 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.medium,
     fontSize: fontSize.caption,
   },
+  calendarState: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
+  /** The green disc of a working connection, decorative: the state is written beside it. */
+  calendarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.success },
+  calendarStateText: { fontFamily: fontFamily.medium, fontSize: fontSize.caption },
+  calendarNote: {
+    padding: spacing[3],
+    borderRadius: radii.control,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.caption,
+  },
+  calendarNoteWarning: { backgroundColor: colors.warningBackground, color: colors.warning },
+  calendarNoteOff: { backgroundColor: colors.userBubble, color: colors.text },
   linkButtonText: {
     color: colors.accent,
     fontFamily: fontFamily.semiBold,
