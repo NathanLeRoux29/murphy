@@ -993,6 +993,70 @@ describe('action routes', () => {
       );
     });
 
+    it('refuses a review while the action runs: one decision at a time', async () => {
+      let finish: (result: ToolResult) => void = () => undefined;
+      const run = vi.fn(
+        () =>
+          new Promise<ToolResult>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const t = await setup(run);
+      const { action } = seedAction(t.db);
+      const confirming = t.confirm(action.id);
+      await vi.waitFor(() => {
+        expect(run).toHaveBeenCalledOnce();
+      });
+
+      expectError(
+        await t.decide(action.id, { decision: 'review' }),
+        409,
+        'conflict',
+        CONFLICTS.running,
+      );
+      finish({ ok: true, value: { label: 'Notée' } });
+      expect((await confirming).json()).toMatchObject({ state: 'done' });
+      // Only the confirmation carried the action out.
+      expect(run).toHaveBeenCalledOnce();
+    });
+
+    it('lets a confirmation win over a review still reading its service', async () => {
+      let go: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      let entered = 0;
+      const t = await reviewSetup({
+        proposal: async (args) => {
+          entered += 1;
+          // Only the review waits for its service.
+          if (entered === 1) await gate;
+          const { title, body, stamp } = args as {
+            title: string;
+            body: string;
+            stamp?: string;
+          };
+          return { title, detail: `${body} (${stamp ?? 'rien'})` };
+        },
+      });
+      const reviewing = t.review();
+      await vi.waitFor(() => {
+        expect(entered).toBe(1);
+      });
+      // The owner confirms while the review still reads: the confirmation wins, the run happens
+      // once, and the review finds an action no longer failed of the reason changed.
+      expect((await t.confirm(t.action.id)).json()).toMatchObject({ state: 'done' });
+      go();
+
+      expectError(
+        await reviewing,
+        409,
+        'conflict',
+        "Cette action a changé d'état pendant la relecture. Réessaie.",
+      );
+      expect(t.db.actions.get(t.action.id)).toMatchObject({ state: 'done' });
+    });
+
     it('answers 503 unavailable when the service cannot be read, and keeps the action as it was', async () => {
       const t = await reviewSetup({
         proposal: () => {
