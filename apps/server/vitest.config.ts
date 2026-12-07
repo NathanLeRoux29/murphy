@@ -8,7 +8,15 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', ['lcov', { projectRoot: '../..' }]],
       include: ['src/**/*.ts'],
-      exclude: ['src/server.ts', 'src/**/*.test.ts', 'test/**', 'scripts/**', 'perf/**'],
+      exclude: [
+        'src/server.ts',
+        'src/google/connectCli.ts',
+        'src/google/disconnectCli.ts',
+        'src/**/*.test.ts',
+        'test/**',
+        'scripts/**',
+        'perf/**',
+      ],
       thresholds: {
         lines: 90,
         functions: 90,

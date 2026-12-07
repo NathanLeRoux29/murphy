@@ -1,0 +1,150 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { number, object, string } from 'zod';
+
+import type { GoogleHttp } from './http.js';
+
+/** The one right Murphy asks for: reading and writing the owner's calendars. */
+export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
+
+/** Google's consent page, unless a test gives its fake's. */
+export const GOOGLE_CONSENT_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+
+/** The base of Google's token and revocation endpoints, unless a test gives its fake's. */
+export const GOOGLE_OAUTH_URL = 'https://oauth2.googleapis.com';
+
+/** The OAuth client of the config (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`). */
+export interface GoogleClient {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
+/**
+ * A PKCE pair (RFC 7636): a verifier of 43 characters drawn at random (32 bytes, base64url), and
+ * its `S256` challenge, the one the consent page gets.
+ */
+export function createPkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString('base64url');
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
+}
+
+/** The `state` of one consent, drawn at random: the answer must bring it back. */
+export function newState(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+/** The address of Google's consent page for the calendar right, with PKCE and `state`. */
+export function consentAddress({
+  consentUrl = GOOGLE_CONSENT_URL,
+  clientId,
+  redirectUri,
+  challenge,
+  state,
+}: {
+  consentUrl?: string;
+  clientId: string;
+  redirectUri: string;
+  challenge: string;
+  state: string;
+}): string {
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    scope: CALENDAR_SCOPE,
+    // A refresh token, every time: `prompt=consent` makes Google give a new one at each connection.
+    access_type: 'offline',
+    prompt: 'consent',
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state,
+  });
+  return `${consentUrl}?${query.toString()}`;
+}
+
+const exchangeSchema = object({
+  refresh_token: string().min(1).optional(),
+  scope: string().default(''),
+});
+
+const refreshSchema = object({
+  access_token: string().min(1),
+  expires_in: number().positive(),
+});
+
+export interface GoogleOAuth {
+  /**
+   * Exchanges the code of the consent for a refresh token (`null` when Google gave none) and the
+   * rights granted. A wrong or expired code, or a wrong verifier, fails as `disconnected`.
+   */
+  exchangeCode(
+    exchange: { code: string; verifier: string; redirectUri: string },
+    signal: AbortSignal,
+  ): Promise<{ refreshToken: string | null; scopes: string[] }>;
+  /** A new access token and its lifetime; `disconnected` when Google refused the refresh token. */
+  refresh(
+    refreshToken: string,
+    signal: AbortSignal,
+  ): Promise<{ accessToken: string; expiresInMs: number }>;
+}
+
+/**
+ * Revokes `token` at Google: the access it gave ends. Needs no client: `google:disconnect` works
+ * even once `GOOGLE_CLIENT_ID` and its secret are gone. The token goes in the body only.
+ */
+export function revokeGoogleToken(
+  { http, oauthUrl = GOOGLE_OAUTH_URL }: { http: GoogleHttp; oauthUrl?: string | undefined },
+  token: string,
+  signal: AbortSignal,
+): Promise<void> {
+  return http.send({ url: `${oauthUrl}/revoke`, form: { token } }, signal);
+}
+
+/**
+ * Google's OAuth endpoints, for the client of the config. The secret and the tokens go in the
+ * body of the requests only, never in an address, a log or an error.
+ */
+export function createGoogleOAuth({
+  google,
+  http,
+  oauthUrl = GOOGLE_OAUTH_URL,
+}: {
+  google: GoogleClient;
+  http: GoogleHttp;
+  oauthUrl?: string;
+}): GoogleOAuth {
+  const client = { client_id: google.clientId, client_secret: google.clientSecret };
+  const tokenUrl = `${oauthUrl}/token`;
+  return {
+    async exchangeCode({ code, verifier, redirectUri }, signal) {
+      const answer = await http.json(
+        {
+          url: tokenUrl,
+          form: {
+            ...client,
+            grant_type: 'authorization_code',
+            code,
+            code_verifier: verifier,
+            redirect_uri: redirectUri,
+          },
+        },
+        exchangeSchema,
+        signal,
+      );
+      return {
+        refreshToken: answer.refresh_token ?? null,
+        scopes: answer.scope.split(' ').filter((scope) => scope !== ''),
+      };
+    },
+    async refresh(refreshToken, signal) {
+      const answer = await http.json(
+        {
+          url: tokenUrl,
+          form: { ...client, grant_type: 'refresh_token', refresh_token: refreshToken },
+        },
+        refreshSchema,
+        signal,
+      );
+      return { accessToken: answer.access_token, expiresInMs: answer.expires_in * 1000 };
+    },
+  };
+}

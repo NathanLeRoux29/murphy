@@ -289,6 +289,27 @@ describe('createDb', { timeout: 20_000 }, () => {
     second.close();
   });
 
+  it('leaves the running work alone when opened beside the server (`recoverInterrupted: false`)', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    const server = createDb(file, { migrationsFolder, newId: makeIds() });
+    const conversation = server.conversations.create();
+    const reply = server.messages.append({
+      conversationId: conversation.id,
+      role: 'assistant',
+      content: 'Je regarde. ',
+      status: 'interrupted',
+    });
+    server.messages.setActivity(reply.id, [{ label: 'regarde', state: 'running' }]);
+
+    // A command, the server still running: its reply's bubble must stay as it is.
+    const command = createDb(file, { migrationsFolder, recoverInterrupted: false });
+    expect(command.messages.list(conversation.id)[0]?.activity).toEqual([
+      { label: 'regarde', state: 'running' },
+    ]);
+    command.close();
+    server.close();
+  });
+
   it('applies migrations twice in a row without error', () => {
     const file = path.join(dir, 'murphy.sqlite');
     createDb(file, { migrationsFolder }).close();

@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { startFakeGoogle, type FakeGoogle } from '../../test/fakeGoogle.js';
+import { startLocalHttpServer } from '../../test/httpServer.js';
+import type { GoogleAccess } from './access.js';
+import { createCalendarClient, primaryTimeZone, type CalendarClient } from './calendar.js';
+import { createGoogleHttp, GoogleError } from './http.js';
+
+describe('the calendar client', () => {
+  let fake: FakeGoogle;
+  let client: CalendarClient;
+  let forgotten: string[];
+  let access: GoogleAccess;
+  const signal = new AbortController().signal;
+
+  beforeEach(async () => {
+    fake = await startFakeGoogle();
+    forgotten = [];
+    // A new access token at each call: the fake Google knows them all.
+    access = {
+      accessToken: () => Promise.resolve(fake.issueAccessToken()),
+      forget: (token) => void forgotten.push(token),
+    };
+    client = createCalendarClient({ access, http: createGoogleHttp(), apiUrl: fake.apiUrl });
+  });
+  afterEach(() => fake.close());
+
+  const listRequests = () =>
+    fake.requests.filter((request) => request.url.pathname.endsWith('/calendarList'));
+
+  it('lists the calendars: id, name, primary, right and time zone', async () => {
+    await expect(client.listCalendars(signal)).resolves.toEqual([
+      {
+        id: 'proprietaire@exemple.test',
+        name: 'Perso',
+        primary: true,
+        accessRole: 'owner',
+        timeZone: 'Europe/Paris',
+      },
+      {
+        id: 'famille@group.calendar.exemple.test',
+        name: 'Famille',
+        primary: false,
+        accessRole: 'writer',
+        timeZone: 'Europe/Paris',
+      },
+      {
+        id: 'anniversaires@group.v.calendar.exemple.test',
+        name: 'Anniversaires',
+        primary: false,
+        accessRole: 'reader',
+        timeZone: 'Europe/Paris',
+      },
+    ]);
+    const [request] = listRequests();
+    expect(request?.url.pathname).toBe('/calendar/v3/users/me/calendarList');
+    expect(request?.url.searchParams.get('maxResults')).toBe('250');
+    expect(request?.headers.authorization).toBe(`Bearer ${fake.accessTokens[0] ?? ''}`);
+  });
+
+  it('names a calendar by its id when it has no name, and bounds a long name', async () => {
+    fake.calendars = [
+      { id: 'sans-nom', summary: '  ', accessRole: 'reader', timeZone: 'UTC' },
+      { id: 'long', summary: 'é'.repeat(300), accessRole: 'reader', timeZone: 'UTC' },
+    ];
+    const calendars = await client.listCalendars(signal);
+    // 200 characters at most, the last one an ellipsis.
+    expect(calendars.map(({ name }) => name)).toEqual(['sans-nom', `${'é'.repeat(199)}…`]);
+  });
+
+  it('leaves out the calendars it cannot read', async () => {
+    const server = await startLocalHttpServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          items: [
+            { id: 'a', summary: 'A', accessRole: 'owner', timeZone: 'UTC' },
+            { id: 'b', summary: 'B', accessRole: 'superuser' },
+            { summary: 'C', accessRole: 'reader' },
+            { id: 'd', summary: 'D', accessRole: 'freeBusyReader' },
+          ],
+        }),
+      );
+    });
+    try {
+      const reading = createCalendarClient({
+        access,
+        http: createGoogleHttp(),
+        apiUrl: server.url,
+      });
+      await expect(reading.listCalendars(signal)).resolves.toEqual([
+        { id: 'a', name: 'A', primary: false, accessRole: 'owner', timeZone: 'UTC' },
+        { id: 'd', name: 'D', primary: false, accessRole: 'freeBusyReader', timeZone: null },
+      ]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('fails as unreadable on an answer without a list', async () => {
+    const server = await startLocalHttpServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"items":"aucun"}');
+    });
+    try {
+      const reading = createCalendarClient({
+        access,
+        http: createGoogleHttp(),
+        apiUrl: server.url,
+      });
+      await expect(reading.listCalendars(signal)).rejects.toMatchObject({ reason: 'unreadable' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('forgets a refused access token and tries once more with a new one', async () => {
+    const refused = 'jeton-refuse';
+    let calls = 0;
+    access.accessToken = () => {
+      calls += 1;
+      return Promise.resolve(calls === 1 ? refused : fake.issueAccessToken());
+    };
+    await expect(client.listCalendars(signal)).resolves.toHaveLength(3);
+    expect(forgotten).toEqual([refused]);
+    expect(listRequests()).toHaveLength(2);
+  });
+
+  it('fails as unavailable when the new token is refused too, without a third try', async () => {
+    access.accessToken = () => Promise.resolve('toujours-refuse');
+    const error: unknown = await client.listCalendars(signal).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GoogleError);
+    expect(error).toMatchObject({ reason: 'unavailable' });
+    expect(listRequests()).toHaveLength(2);
+    expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(
+      'toujours-refuse',
+    );
+  });
+
+  it('passes on a lost connection, and the signal, to the access tokens', async () => {
+    const signals: AbortSignal[] = [];
+    access.accessToken = (given) => {
+      signals.push(given);
+      return Promise.reject(new GoogleError('disconnected'));
+    };
+    await expect(client.listCalendars(signal)).rejects.toMatchObject({ reason: 'disconnected' });
+    expect(signals).toEqual([signal]);
+    expect(fake.requests).toEqual([]);
+  });
+
+  it('fails on an error answer without trying again', async () => {
+    fake.failures.push('error');
+    await expect(client.listCalendars(signal)).rejects.toMatchObject({ reason: 'unavailable' });
+    expect(forgotten).toEqual([]);
+  });
+});
+
+describe('primaryTimeZone', () => {
+  const calendar = { id: 'x', name: 'X', accessRole: 'owner', timeZone: 'UTC' } as const;
+
+  it('is the time zone of the primary calendar', () => {
+    expect(
+      primaryTimeZone([
+        { ...calendar, primary: false, timeZone: 'America/New_York' },
+        { ...calendar, primary: true, timeZone: 'Europe/Paris' },
+      ]),
+    ).toBe('Europe/Paris');
+  });
+
+  it('is null without a primary calendar, or without its zone', () => {
+    expect(primaryTimeZone([{ ...calendar, primary: false }])).toBeNull();
+    expect(primaryTimeZone([{ ...calendar, primary: true, timeZone: null }])).toBeNull();
+  });
+});

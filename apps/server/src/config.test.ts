@@ -19,6 +19,8 @@ const optional = [
   'SEARXNG_URL',
   'GITHUB_TOKEN',
   'GITHUB_REPO',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
 ] as const;
 
 function errorOf(env: NodeJS.ProcessEnv): ConfigError {
@@ -67,6 +69,7 @@ describe('loadConfig', () => {
       logLevel: 'info',
       searxngUrl: null,
       github: null,
+      google: null,
     });
   });
 
@@ -134,6 +137,8 @@ describe('loadConfig', () => {
       SEARXNG_URL: 'valeur-recherche-secret',
       GITHUB_TOKEN: 'valeur jeton secret',
       GITHUB_REPO: 'valeur-depot-secret',
+      GOOGLE_CLIENT_ID: 'valeur identifiant secret',
+      GOOGLE_CLIENT_SECRET: 'valeur secret secret',
     });
     expect(message).not.toMatch(/secret/);
     for (const name of CONFIG_VARIABLES.filter((n) => n !== 'HOST' && n !== 'DB_PATH')) {
@@ -265,6 +270,47 @@ describe('loadConfig', () => {
       const message = messageOf({ ...validEnv, ...github, GITHUB_TOKEN: 'jeton secret' });
       expect(message).toBe("Configuration invalide : GITHUB_TOKEN (ne doit pas contenir d'espace)");
     });
+  });
+
+  describe('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET', () => {
+    const google = {
+      GOOGLE_CLIENT_ID: 'identifiant-factice.apps.example',
+      GOOGLE_CLIENT_SECRET: 'secret-factice',
+    };
+
+    it('are null when unset: no tool of the calendar is offered', () => {
+      expect(loadConfig(validEnv).google).toBeNull();
+    });
+
+    it('go together', () => {
+      const config = loadConfig({ ...validEnv, ...google });
+      expect(config.google).toEqual({
+        clientId: 'identifiant-factice.apps.example',
+        clientSecret: 'secret-factice',
+      });
+      expect(Object.isFrozen(config.google)).toBe(true);
+    });
+
+    it.each([
+      ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+      ['GOOGLE_CLIENT_SECRET', 'GOOGLE_CLIENT_ID'],
+    ])('refuse %s without %s', (given, missing) => {
+      const env = { ...validEnv, [given]: google[given as keyof typeof google] };
+      expect(messageOf(env)).toBe(
+        `Configuration invalide : ${missing} (manquante : va avec ${given})`,
+      );
+      expect(messageOf({ ...env, [missing]: '  ' })).toBe(
+        `Configuration invalide : ${missing} (manquante : va avec ${given})`,
+      );
+    });
+
+    it.each(['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'])(
+      'refuses a %s with a space, without showing it',
+      (name) => {
+        const message = messageOf({ ...validEnv, ...google, [name]: 'valeur secret' });
+        expect(message).toBe(`Configuration invalide : ${name} (ne doit pas contenir d'espace)`);
+      },
+    );
   });
 
   describe('secrets', () => {

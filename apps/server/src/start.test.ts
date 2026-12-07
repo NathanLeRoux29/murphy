@@ -3,16 +3,23 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FAKE_GITHUB_REPO, FAKE_GITHUB_TOKEN, startFakeGithub } from '../test/fakeGithub.js';
+import {
+  FAKE_GOOGLE_CLIENT_ID,
+  FAKE_GOOGLE_CLIENT_SECRET,
+  startFakeGoogle,
+} from '../test/fakeGoogle.js';
 import { fakePageReader } from '../test/fakePageReader.js';
 import { fakeSearxng } from '../test/fakeSearxng.js';
 import { readSse, sseEvents, TEST_TOKEN } from '../test/helpers.js';
 import { plainJpeg } from '../test/jpeg.js';
 import type { AppOptions } from './app.js';
 import { ConfigError } from './config.js';
-import { MigrationsError } from './db/client.js';
+import { createDb, MigrationsError } from './db/client.js';
+import { CALENDAR_SCOPE } from './google/oauth.js';
 import type { LlmClient } from './llm/client.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import { ActiveReplies } from './stream/reply.js';
@@ -70,6 +77,8 @@ describe('startServer', { timeout: 20_000 }, () => {
       options?: Partial<AppOptions>;
       web?: WebSearchServices;
       githubApiUrl?: string;
+      googleOAuthUrl?: string;
+      googleApiUrl?: string;
     } = {},
   ) {
     const server = await startServer(env(overrides), {
@@ -130,6 +139,65 @@ describe('startServer', { timeout: 20_000 }, () => {
     await start({ DB_PATH: path.join(dir, 'data', 'essai.sqlite') });
     expect(fs.existsSync(photo)).toBe(true);
     expect(fs.readdirSync(path.join(dir, 'data', 'essai.photos'))).toEqual([]);
+  });
+
+  describe('the Google Calendar', () => {
+    const googleEnv = {
+      GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
+    };
+
+    async function status(server: RunningServer): Promise<unknown> {
+      const response = await fetch(`http://127.0.0.1:${String(server.port)}/calendar/status`, {
+        headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      });
+      return response.json();
+    }
+
+    it('reads the connection the command stored, on the Google given, the token never logged', async () => {
+      const google = await startFakeGoogle();
+      onTestFinished(() => google.close());
+      const server = await start(googleEnv, {
+        googleOAuthUrl: google.oauthUrl,
+        googleApiUrl: google.apiUrl,
+      });
+      expect(await status(server)).toEqual({ state: 'disconnected' });
+
+      // `google:connect`, the server running: another handle on the same base.
+      google.refreshTokens.push('faux-rafraichir-demarrage');
+      const command = createDb(dbPath, {
+        migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
+        recoverInterrupted: false,
+      });
+      command.googleConnection.save({
+        refreshToken: 'faux-rafraichir-demarrage',
+        scope: CALENDAR_SCOPE,
+      });
+      command.close();
+
+      expect(await status(server)).toMatchObject({
+        state: 'connected',
+        timeZone: 'Europe/Paris',
+        calendars: [{ name: 'Perso', primary: true }, {}, {}],
+      });
+      google.refreshTokens.splice(0);
+      google.expireAccessTokens();
+      expect(await status(server)).toEqual({ state: 'expired' });
+      const log = lines.join('');
+      expect(log).toContain('google calendar connection expired');
+      for (const token of [
+        ...google.issued,
+        'faux-rafraichir-demarrage',
+        FAKE_GOOGLE_CLIENT_SECRET,
+      ]) {
+        expect(log).not.toContain(token);
+      }
+    });
+
+    it('is disconnected without GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET', async () => {
+      const server = await start({ GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: ' ' });
+      expect(await status(server)).toEqual({ state: 'disconnected' });
+    });
   });
 
   it('closes the app, then the database, on stop, and reports a clean end', async () => {
