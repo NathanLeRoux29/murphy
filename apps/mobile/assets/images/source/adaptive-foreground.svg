@@ -1,0 +1,24 @@
+<!-- Premier plan de l'icône adaptative Android : la mascotte seule, fond transparent.
+     Mêmes tracés et mêmes couleurs que icon.svg ; même placement en zone sûre.
+     Générée en PNG par scripts/generateIcons.mjs (pnpm icons). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <g transform="translate(23 23) scale(.62)">
+    <g fill="#A78BFA">
+      <path
+        d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"
+      />
+      <path d="M22 66 L16 94 L46 72 Z" />
+    </g>
+    <circle cx="38" cy="38" r="7" fill="#2E1065" />
+    <circle cx="62" cy="38" r="7" fill="#2E1065" />
+    <path
+      d="M41 50 Q50 60 59 50"
+      stroke="#2E1065"
+      stroke-width="6.5"
+      stroke-linecap="round"
+      fill="none"
+    />
+    <circle cx="25" cy="50" r="6" fill="#F9A8D4" />
+    <circle cx="75" cy="50" r="6" fill="#F9A8D4" />
+  </g>
+</svg>

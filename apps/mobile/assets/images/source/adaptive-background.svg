@@ -1,0 +1,5 @@
+<!-- Fond de l'icône adaptative Android : noir uni, comme le fond de l'appli.
+     Généré en PNG par scripts/generateIcons.mjs (pnpm icons). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <rect width="108" height="108" fill="#000000" />
+</svg>

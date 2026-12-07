@@ -13,6 +13,7 @@ L'appli mobile (Android, puis iOS) pour discuter avec Murphy. C'est une appli [E
 | `pnpm typecheck`     | Génère les types des routes (`.expo/types/router.d.ts`), puis vérifie les types.                        |
 | `pnpm test`          | Lance les tests Jest.                                                                                   |
 | `pnpm test:coverage` | Lance les tests avec la couverture (seuils : 90 % lignes, fonctions, instructions ; 85 % branches).     |
+| `pnpm icons`         | Régénère les PNG de l'icône et de l'écran de démarrage depuis les sources SVG (voir plus bas).          |
 
 ## Essayer l'appli sur le téléphone
 
@@ -146,6 +147,12 @@ L'écran Réglages (`src/app/settings.tsx`) demande l'adresse du serveur et le c
 ### Mémoire
 
 L'écran Mémoire (`src/app/memory.tsx`) s'ouvre depuis les Réglages, sous « Personnalité » (« Mémoire N / 100 »), et depuis le lien « Voir toute la mémoire » du panneau d'une ligne « Murphy a retenu » (`src/navigation/openMemory.ts`). Il lit la fiche une fois à l'ouverture (`memoryApi`, `src/api/memory.ts`) et montre une jauge (« 23 faits sur 100 » pour les lecteurs d'écran), violette, jaune à partir de 90 faits (« Plus que N places… ») et rouge à 100 (« Ta fiche est pleine… »), puis les faits du plus récemment appris au plus ancien, avec leur origine en toutes lettres (« Dit par toi », « Déduit par Murphy », « Ajouté par toi ») et leur date. Le panneau d'un fait (`src/components/MemoryPanel.tsx`) donne la discussion d'origine, touchable (ou « Appris dans une discussion supprimée », « Ajouté à la main »), et propose de corriger ou de supprimer ; « Ajouter un fait » (désactivé, avec son explication, quand la fiche est pleine) et « Tout effacer » (avec confirmation : les discussions ne sont pas touchées) complètent l'écran. Chaque changement attend la réponse du serveur ; le panneau reste ouvert et montre l'échec, s'il y en a un.
+
+## Icône et écran de démarrage
+
+Le logo de l'appli est la mascotte elle-même (humeur « content », sans accessoire), sur fond noir : maquette validée le 2026-12-07, option A. Les sources SVG sont versionnées dans `assets/images/source/`, avec exactement les tracés de `src/components/Murphy.tsx` ; `pnpm icons` les rend en PNG (`@resvg/resvg-js`, rendu déterministe) dans `assets/images/` : `icon.png`, le premier plan, le fond et l'icône monochrome de l'icône adaptative Android, et `splash-icon.png` pour l'écran de démarrage.
+
+Après modification d'un SVG : relancer `pnpm icons` et committer les PNG avec lui. Un test vérifie que les PNG du dépôt sont exactement ceux que le script régénère, ainsi que leur taille, leur transparence et les couleurs de la mascotte. La mascotte tient dans les 62 % centraux de l'icône, comme sur la maquette : Android la découpe selon le téléphone (rond, carré arrondi…) sans toucher ce centre, à l'exception de la pointe de la queue, qui le dépasse d'à peine plus d'un dp. Un nouvel APK est nécessaire pour voir le nouveau logo sur le téléphone.
 
 ## Versions des dépendances
 
