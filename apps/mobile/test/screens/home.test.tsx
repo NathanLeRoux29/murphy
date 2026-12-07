@@ -158,9 +158,12 @@ beforeEach(() => {
     redirect: null,
     connectivity: 'online',
   });
-  // Chaque test repart du comportement réel du tirage.
+  // Chaque test repart du comportement réel du tirage ; le moment est fixé pour que les tests
+  // qui dépendent de l'humeur de la mascotte ne dépendent pas de l'heure réelle du serveur CI.
   pickGreetingMock.mockImplementation(actualGreetings.pickGreeting);
-  momentOfMock.mockImplementation(actualGreetings.momentOf);
+  momentOfMock.mockImplementation(() => 'morning');
+  pickGreetingMock.mockClear();
+  momentOfMock.mockClear();
 });
 
 describe('écran Nouvelle discussion', () => {
@@ -224,10 +227,18 @@ describe('phrase d’accueil selon le moment', () => {
     expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
     expect(screen.getByText('De quoi veux-tu parler ?')).toBeOnTheScreen();
     expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
-    // Horloge et hasard sont injectés au tirage.
+    // L'horloge est injectée au tirage ; le hasard garde son défaut (Math.random).
     const [drawn] = pickGreetingMock.mock.calls.at(-1) ?? [];
     expect(drawn?.now).toBeInstanceOf(Date);
-    expect(typeof drawn?.random).toBe('function');
+  });
+
+  it('ne tire qu’une seule phrase à la première visite', async () => {
+    draw(GREETING_A);
+
+    await visitAgain();
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+    expect(pickGreetingMock).toHaveBeenCalledTimes(1);
   });
 
   it('la nuit, la mascotte fait dodo', async () => {

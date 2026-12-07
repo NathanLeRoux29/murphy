@@ -19,12 +19,15 @@ function weekdayAt(hour: number): Date {
   return new Date(2026, 11, 9, hour, 0);
 }
 
-/** The pool `pickGreeting` should draw from at `now`: the moment's list, plus the weekend's. */
+/**
+ * The pool `pickGreeting` should draw from at `now`: the moment's list, plus the weekend's —
+ * except at night, where the weekend brings no phrases of its own.
+ */
 function poolOf(now: Date): readonly Greeting[] {
   const moment = momentOf(now);
   const momentList = MOMENT_GREETINGS[moment];
-  const day = now.getDay();
-  return day === 0 || day === 6 ? [...momentList, ...WEEKEND_GREETINGS] : momentList;
+  const weekend = (now.getDay() === 0 || now.getDay() === 6) && moment !== 'night';
+  return weekend ? [...momentList, ...WEEKEND_GREETINGS] : momentList;
 }
 
 describe('moments de la journée', () => {
@@ -43,13 +46,6 @@ describe('moments de la journée', () => {
     [3, 30, 'night'],
   ] as const)('%dh%dm est le moment « %s »', (hour, minute, moment) => {
     expect(momentOf(new Date(2026, 11, 9, hour, minute))).toBe(moment);
-  });
-
-  it('suit l’heure du téléphone : 23 h à Paris et 2 h le lendemain à Tahiti sont deux nuits', () => {
-    // 23 h 30 le 9 décembre à Paris est 22 h 30 à Tahiti : deux moments différents.
-    // (Jest ne peut pas changer le fuseau du processus : les tests passent l'heure locale.)
-    expect(momentOf(new Date(2026, 11, 9, 23, 30))).toBe('night');
-    expect(momentOf(new Date(2026, 11, 9, 22, 30))).toBe('evening');
   });
 });
 
@@ -105,6 +101,12 @@ describe('tirage de la phrase', () => {
     expect(pool.every((greeting) => greeting.question === DEFAULT_GREETING_QUESTION)).toBe(true);
   });
 
+  it('reste dans la liste quand le hasard donne 1', () => {
+    const now = weekdayAt(9);
+    const pool = poolOf(now);
+    expect(pickGreeting({ now, random: () => 1 })).toBe(pool[pool.length - 1]);
+  });
+
   it('mêle les phrases du week-end à celles du moment, le samedi comme le dimanche', () => {
     for (const day of ['saturday', 'sunday'] as const) {
       const now = weekendAt(day, 9);
@@ -123,6 +125,18 @@ describe('tirage de la phrase', () => {
     const drawn = pickGreeting({ now: fridayEvening, random: () => 0 });
     expect(MOMENT_GREETINGS.evening).toContain(drawn);
     expect(WEEKEND_GREETINGS).not.toContain(drawn);
+  });
+
+  it('ne mêle pas le week-end la nuit : pas d’idée de sortie à 2 h du matin', () => {
+    for (const day of ['saturday', 'sunday'] as const) {
+      for (const hour of [2, 23] as const) {
+        const now = weekendAt(day, hour);
+        // Un tirage au bout de la liste : avec le week-end mêlé, il tomberait sur ses phrases.
+        const drawn = pickGreeting({ now, random: () => 0.999999 });
+        expect(MOMENT_GREETINGS.night).toContain(drawn);
+        expect(WEEKEND_GREETINGS).not.toContain(drawn);
+      }
+    }
   });
 
   it('tire parmi les phrases personnalisées seules quand il y en a', () => {

@@ -90,13 +90,14 @@ interface Welcome {
 
 /**
  * The welcome of a visit: a phrase drawn once, from the personalized phrases when there are any,
- * otherwise from the moment's list (joined by the weekend's). Without any conversation yet, Murphy
- * introduces itself instead. At night, the mascot sleeps.
+ * otherwise from the moment's list (joined by the weekend's by day). Without any conversation yet,
+ * Murphy introduces itself instead. At night, the mascot sleeps.
  */
-function drawWelcome(hasConversations: boolean): Welcome {
+function drawWelcome(): Welcome {
   const now = new Date();
+  const hasConversations = useConversationStore.getState().conversations.length > 0;
   return {
-    greeting: hasConversations ? pickGreeting({ now, random: Math.random }) : INTRO_GREETING,
+    greeting: hasConversations ? pickGreeting({ now }) : INTRO_GREETING,
     night: momentOf(now) === 'night',
   };
 }
@@ -121,18 +122,17 @@ export default function NewConversationScreen() {
   // after it does not bring the user back.
   const leaves = useRef(0);
   const disarmOpeningRule = useOpeningRule();
-  // Whether a conversation exists, read at the draw: the list may load or change while the
-  // greeting is in view, and it must not change then. The ref is synced after each render.
-  const hasConversations = useConversationStore((state) => state.conversations.length > 0);
-  const hasConversationsAtDraw = useRef(hasConversations);
-  useEffect(() => {
-    hasConversationsAtDraw.current = hasConversations;
-  }, [hasConversations]);
-  const [welcome, setWelcome] = useState(() => drawWelcome(hasConversations));
+  // The initializer draws for the visit at hand: the first focus must not draw again.
+  const drewThisVisit = useRef(true);
+  const [welcome, setWelcome] = useState(drawWelcome);
   // One draw per visit: on each return to the screen, and never while it is in view.
   useFocusEffect(
     useCallback(() => {
-      setWelcome(drawWelcome(hasConversationsAtDraw.current));
+      if (drewThisVisit.current) {
+        drewThisVisit.current = false;
+        return;
+      }
+      setWelcome(drawWelcome());
     }, []),
   );
 

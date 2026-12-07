@@ -96,15 +96,18 @@ export interface GreetingChoice {
 
 /** Draws one greeting among `pool`. */
 function drawIn(pool: readonly Greeting[], random: () => number): Greeting {
-  const drawn = pool[Math.floor(random() * pool.length)];
-  // The lists always hold at least one phrase: a draw cannot miss.
+  // Clamped: a `random` of 1 (out of its [0, 1) contract) must stay in the list, not miss it.
+  const index = Math.min(Math.floor(random() * pool.length), pool.length - 1);
+  const drawn = pool[index];
+  // The lists always hold at least one phrase: a clamped draw cannot miss.
   if (drawn === undefined) throw new Error('Empty greeting pool.');
   return drawn;
 }
 
 /**
  * The greeting phrase of a visit: among the personalized phrases when there are any, otherwise
- * among the moment's list, joined by the weekend's phrases on a Saturday or a Sunday.
+ * among the moment's list, joined by the weekend's phrases on a Saturday or a Sunday by day — but
+ * not at night, where the weekend brings nothing of its own.
  */
 export function pickGreeting({
   now,
@@ -113,10 +116,9 @@ export function pickGreeting({
 }: GreetingChoice): Greeting {
   if (personalized.length > 0) return drawIn(personalized, random);
   const moment = momentOf(now);
-  const day = now.getDay();
-  const pool =
-    day === 0 || day === 6
-      ? [...MOMENT_GREETINGS[moment], ...WEEKEND_GREETINGS]
-      : MOMENT_GREETINGS[moment];
+  const weekend = (now.getDay() === 0 || now.getDay() === 6) && moment !== 'night';
+  const pool = weekend
+    ? [...MOMENT_GREETINGS[moment], ...WEEKEND_GREETINGS]
+    : MOMENT_GREETINGS[moment];
   return drawIn(pool, random);
 }
