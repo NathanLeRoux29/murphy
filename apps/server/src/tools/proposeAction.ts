@@ -232,7 +232,11 @@ function neutralized(value: JSONValue): JSONValue {
   if (Array.isArray(value)) return value.map((item) => neutralized(item as JSONValue));
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, neutralized(item as JSONValue)]),
+      // The keys reach the model as text too: cleaned, like the values.
+      Object.entries(value).map(([key, item]) => [
+        withoutServerNotes(key),
+        neutralized(item as JSONValue),
+      ]),
     );
   }
   return value;

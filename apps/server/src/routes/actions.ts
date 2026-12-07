@@ -243,7 +243,6 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     }
     const args = savedArgs(definition, parsed.data);
     // The state may have changed while the service was read: the store refuses (409).
-    // Read before the service was: an action changed meanwhile refuses the edit (409).
     return shownAction(
       change(() => db.actions.edit(id, { args, proposal, readAt: action.updatedAt })),
     );

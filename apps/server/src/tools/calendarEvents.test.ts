@@ -304,6 +304,22 @@ describe('createCalendarEventsTool: what the model receives', () => {
     expect(new Set(value.calendars.map(({ ref }) => ref)).size).toBe(3);
   });
 
+  it('reads the clock once: the day, the time and the weekday of the same instant', async () => {
+    // A clock that moves on at every read: 23 h 59 min 59 s in the zone, then the next day. The
+    // day and the weekday must come from one instant, never from two.
+    let reads = 0;
+    const lateEvening = Date.parse('2026-12-08T22:59:59.500Z'); // 23 h 59 min 59 s in Paris.
+    const clock = createCalendarEventsTool({
+      calendar: stubClient(),
+      now: () => new Date(lateEvening + reads++ * 1_000),
+    });
+    const value = await valueOf(run(clock, { from: '2026-12-08', to: '2026-12-08' }));
+    expect(value.now.day).toBe('2026-12-08');
+    expect(value.now.time).toBe('23:59');
+    expect(value.now.weekday).toBe('mardi');
+    expect(reads).toBe(1);
+  });
+
   it('derives the reference of the pin of the owner decision: the first hex digits of the digest', () => {
     const ref = calendarRefs(['proprietaire@exemple.test']).get('proprietaire@exemple.test');
     expect(ref).toBe(
@@ -572,6 +588,28 @@ describe('createCalendarEventsTool: what the model receives', () => {
     expect(value.events).toHaveLength(1);
     expect(value.truncated).toBeUndefined();
     expect(value.note).toBe('Calendars not read: Agenda partagé.');
+  });
+
+  it('fails the call when every calendar it reads is refused by Google', async () => {
+    // All the calendars answer 403 or 404: an empty list would read as an empty day, and a note
+    // alone would not say how much is missing. The call fails, like a breakdown.
+    const client: CalendarClient = {
+      listCalendars: () => Promise.resolve([...CALENDARS]),
+      listEvents: (calendarId) =>
+        calendarId === 'proprietaire@exemple.test'
+          ? Promise.reject(new GoogleError('unavailable', 404))
+          : Promise.reject(new GoogleError('unavailable', 403)),
+    };
+    const tool = createCalendarEventsTool({ calendar: client, now: () => new Date(0) });
+    const refusal = (await run(tool, { from: '2026-12-08', to: '2026-12-08' })) as {
+      ok: boolean;
+      error?: unknown;
+      outage?: boolean;
+    };
+    expect(refusal.ok).toBe(false);
+    expect(refusal.outage).toBe(true);
+    // Never a Google id, nor an address, in the message.
+    expect(String(refusal.error)).not.toContain('@');
   });
 
   it('fails the whole call when a calendar goes down the general way', async () => {

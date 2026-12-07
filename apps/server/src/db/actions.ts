@@ -235,6 +235,18 @@ export function createActionStore(
     return { ...action, messageId: row.messageId, conversationId, updatedAt: row.updatedAt };
   }
 
+  /**
+   * The version an action's row takes at every change: the clock's time, but strictly increasing,
+   * even when two changes fall in the same millisecond — the version is what a modification or a
+   * review read before waiting for its service, and two changes sharing one would confuse them.
+   */
+  let lastVersion = 0;
+  function version(): number {
+    const at = now();
+    lastVersion = at > lastVersion ? at : lastVersion + 1;
+    return lastVersion;
+  }
+
   /** The action, or the refusal of a transition from the state it is in. */
   function refuse(id: string, conflicts: Record<ActionState, string>): never {
     const row = rowOf(id);
@@ -270,7 +282,7 @@ export function createActionStore(
   ): StoredAction {
     const [row] = db
       .update(actions)
-      .set({ ...set, updatedAt: now() })
+      .set({ ...set, updatedAt: version() })
       .where(and(eq(actions.id, id), inArray(actions.state, from)))
       .returning()
       .all();
@@ -290,7 +302,7 @@ export function createActionStore(
           .where(eq(actions.messageId, messageId))
           .get();
         if (taken !== undefined) throw new ActionError('already_proposed', ALREADY_PROPOSED);
-        const timestamp = now();
+        const timestamp = version();
         const row = db
           .insert(actions)
           .values({
@@ -315,7 +327,11 @@ export function createActionStore(
     edit(id, { args, proposal, readAt }) {
       const [row] = db
         .update(actions)
-        .set({ args: JSON.stringify(args), proposal: JSON.stringify(proposal), updatedAt: now() })
+        .set({
+          args: JSON.stringify(args),
+          proposal: JSON.stringify(proposal),
+          updatedAt: version(),
+        })
         .where(
           and(
             eq(actions.id, id),
@@ -341,7 +357,7 @@ export function createActionStore(
           state: outcome.state,
           result: result === undefined ? null : JSON.stringify(result),
           failure: failure ?? null,
-          updatedAt: now(),
+          updatedAt: version(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))
         .returning()
@@ -363,7 +379,7 @@ export function createActionStore(
           args: JSON.stringify(change.args),
           proposal: JSON.stringify(change.proposal),
           failure: null,
-          updatedAt: now(),
+          updatedAt: version(),
         })
         .where(
           and(
@@ -381,7 +397,7 @@ export function createActionStore(
     markGone(id, readAt) {
       const [row] = db
         .update(actions)
-        .set({ failure: 'gone', updatedAt: now() })
+        .set({ failure: 'gone', updatedAt: version() })
         .where(
           and(
             eq(actions.id, id),

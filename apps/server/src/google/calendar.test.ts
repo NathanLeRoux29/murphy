@@ -412,7 +412,7 @@ describe('listEvents', () => {
     );
   });
 
-  it('gives up after its delay of ten seconds, answer read included', async () => {
+  it('gives up after its delay of ten seconds, answer read included, and not before', async () => {
     const timers = manualTimers();
     const hanging = await startLocalHttpServer(() => undefined);
     try {
@@ -424,11 +424,20 @@ describe('listEvents', () => {
         http: createGoogleHttp({ timers }),
         apiUrl: hanging.url,
       });
+      let settled: unknown = 'pending';
       const attempt = waiting
         .listEvents('lent@exemple.test', PERIOD, signal)
-        .catch((caught: unknown) => caught);
+        .catch((caught: unknown) => caught)
+        .then((outcome: unknown) => {
+          settled = outcome;
+          return outcome;
+        });
       await expect.poll(() => hanging.requests.length).toBe(1);
-      timers.advance(GOOGLE_TIMEOUT_MS);
+      // Nothing fails before the delay: the answer may still come.
+      timers.advance(GOOGLE_TIMEOUT_MS - 1);
+      await Promise.resolve();
+      expect(settled).toBe('pending');
+      timers.advance(1);
       expect(await attempt).toMatchObject({ reason: 'unavailable' });
       expect(timers.pending()).toBe(0);
       expect(GOOGLE_TIMEOUT_MS).toBe(10_000);
@@ -437,9 +446,12 @@ describe('listEvents', () => {
     }
   });
 
-  it('refuses a redirect, as on the list of calendars', async () => {
+  it('refuses a redirect, as on the list of calendars, and sends it nothing', async () => {
+    const forwarded = await startLocalHttpServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[]}');
+    });
     const redirecting = await startLocalHttpServer((_req, res) => {
-      res.writeHead(302, { location: 'https://exemple.test/events' }).end();
+      res.writeHead(302, { location: `${forwarded.url}/calendar/v3/secret` }).end();
     });
     try {
       const reading = createCalendarClient({
@@ -453,17 +465,20 @@ describe('listEvents', () => {
       await expect(reading.listEvents('loin@exemple.test', PERIOD, signal)).rejects.toMatchObject({
         reason: 'unavailable',
       });
+      // The redirect is never followed: the other server received nothing.
+      expect(forwarded.requests).toEqual([]);
     } finally {
-      await redirecting.close();
+      await Promise.all([redirecting.close(), forwarded.close()]);
     }
   });
 
-  it('fails as unavailable on an unknown calendar, without leaking its id in the message', async () => {
+  it('fails as unavailable on an unknown calendar, status 404, without leaking its id in the message', async () => {
     const error: unknown = await client
       .listEvents('inconnu@exemple.test', PERIOD, signal)
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(GoogleError);
-    expect(error).toMatchObject({ reason: 'unavailable' });
+    expect(error).toMatchObject({ reason: 'unavailable', status: 404 });
+    expect((error as GoogleError).message).not.toContain('inconnu');
   });
 
   it('fails on an error answer, and passes the abort on', async () => {

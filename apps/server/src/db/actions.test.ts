@@ -131,6 +131,55 @@ describe('ActionStore', () => {
       ).toEqual({ item: 'beurre' });
     });
 
+    it('moves the version strictly ahead at every change, even within the same millisecond', () => {
+      // A clock frozen on the same millisecond: two changes of the same action must not share
+      // one version, or a raced edit would win over the change it read before.
+      const frozen = createDb(':memory:', {
+        migrationsFolder,
+        now: () => 1_000,
+        newId: makeIds(),
+      });
+      try {
+        const conversation = frozen.conversations.create();
+        const user = frozen.messages.append({
+          conversationId: conversation.id,
+          role: 'user',
+          content: 'Note le lait.',
+          status: 'complete',
+        });
+        const reply = frozen.messages.append({
+          conversationId: conversation.id,
+          role: 'assistant',
+          content: 'Je te le propose.',
+          status: 'complete',
+        });
+        const action = frozen.actions.propose({
+          messageId: reply.id,
+          tool: 'shopping',
+          args: ARGS,
+          proposal: PROPOSAL,
+        });
+        expect(action.updatedAt).toBe(1_000);
+        const first = frozen.actions.edit(action.id, { args: { item: 'a' }, proposal: PROPOSAL });
+        const second = frozen.actions.edit(action.id, { args: { item: 'b' }, proposal: PROPOSAL });
+        expect(first.updatedAt).toBeGreaterThan(action.updatedAt);
+        expect(second.updatedAt).toBeGreaterThan(first.updatedAt);
+        // The version the first edit read no longer matches: the second refuses it.
+        const error = caught(() =>
+          frozen.actions.edit(action.id, {
+            args: ARGS,
+            proposal: PROPOSAL,
+            readAt: first.updatedAt,
+          }),
+        );
+        expect(error.reason).toBe('conflict');
+        expect(error.message).toBe(EDIT_RACED);
+        expect(user.id).not.toBe('');
+      } finally {
+        frozen.close();
+      }
+    });
+
     it('replaces the arguments and the card of a pending action, its state kept', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);
