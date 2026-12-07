@@ -56,6 +56,20 @@ function expectTransparent(actual: [number, number, number, number]) {
   expect(actual[3]).toBe(0);
 }
 
+/**
+ * The PNG encoding of resvg may vary (another platform, another version: filters, chunks), the
+ * drawn image must not: same dimensions, and each channel within `tolerance` levels.
+ */
+function expectSamePixels(actual: PNG, expected: PNG, tolerance = 2) {
+  expect(actual.width).toBe(expected.width);
+  expect(actual.height).toBe(expected.height);
+  let worst = 0;
+  for (let i = 0; i < expected.data.length; i++) {
+    worst = Math.max(worst, Math.abs((actual.data[i] ?? 0) - (expected.data[i] ?? 0)));
+  }
+  expect(worst).toBeLessThanOrEqual(tolerance);
+}
+
 describe('icônes de l’appli', () => {
   it('sont annoncées par app.json, avec un fond d’icône adaptative noir', () => {
     expect(expo.icon).toBe('./assets/images/icon.png');
@@ -74,7 +88,7 @@ describe('icônes de l’appli', () => {
     ]);
   });
 
-  it('sont régénérées à l’identique par le script, depuis les sources SVG versionnées', () => {
+  it('sont régénérées au pixel près par le script, depuis les sources SVG versionnées', () => {
     const outDir = mkdtempSync(path.join(tmpdir(), 'murphy-icons-'));
     try {
       execFileSync(process.execPath, ['scripts/generateIcons.mjs', outDir], {
@@ -87,9 +101,7 @@ describe('icônes de l’appli', () => {
         'android-icon-monochrome.png',
         'splash-icon.png',
       ]) {
-        expect(readFileSync(path.join(outDir, file))).toEqual(
-          readFileSync(path.join(imagesDir, file)),
-        );
+        expectSamePixels(PNG.sync.read(readFileSync(path.join(outDir, file))), readPng(file));
       }
     } finally {
       rmSync(outDir, { recursive: true, force: true });

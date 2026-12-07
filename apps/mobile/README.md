@@ -152,7 +152,7 @@ L'écran Mémoire (`src/app/memory.tsx`) s'ouvre depuis les Réglages, sous « P
 
 Le logo de l'appli est la mascotte elle-même (humeur « content », sans accessoire), sur fond noir : maquette validée le 2026-12-07, option A. Les sources SVG sont versionnées dans `assets/images/source/`, avec exactement les tracés de `src/components/Murphy.tsx` ; `pnpm icons` les rend en PNG (`@resvg/resvg-js`, rendu déterministe) dans `assets/images/` : `icon.png`, le premier plan, le fond et l'icône monochrome de l'icône adaptative Android, et `splash-icon.png` pour l'écran de démarrage.
 
-Après modification d'un SVG : relancer `pnpm icons` et committer les PNG avec lui. Un test vérifie que les PNG du dépôt sont exactement ceux que le script régénère, ainsi que leur taille, leur transparence et les couleurs de la mascotte. La mascotte tient dans les 62 % centraux de l'icône, comme sur la maquette : Android la découpe selon le téléphone (rond, carré arrondi…) sans toucher ce centre. Un nouvel APK est nécessaire pour voir le nouveau logo sur le téléphone.
+Après modification d'un SVG : relancer `pnpm icons` et committer les PNG avec lui. Un test vérifie que les PNG du dépôt sont exactement ceux que le script régénère, ainsi que leur taille, leur transparence et les couleurs de la mascotte. La mascotte tient dans les 62 % centraux de l'icône, comme sur la maquette : Android la découpe selon le téléphone (rond, carré arrondi…) sans toucher ce centre, à l'exception de la pointe de la queue, qui le dépasse d'à peine plus d'un dp. Un nouvel APK est nécessaire pour voir le nouveau logo sur le téléphone.
 
 ## Versions des dépendances
 
