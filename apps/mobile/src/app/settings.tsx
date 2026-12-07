@@ -1,6 +1,6 @@
 import { type CalendarStatusResponse } from '@murphy/shared';
 import Constants from 'expo-constants';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -9,6 +9,8 @@ import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
 import { CalendarPanel } from '../components/CalendarPanel';
+import { CalendarRow } from '../components/CalendarRow';
+import { useFocusRead } from '../components/useFocusRead';
 import { factsOutOf, fillRatio } from '../format/memory';
 import { openMemory } from '../navigation/openMemory';
 import { defaultServerUrl } from '../settings/defaultServerUrl';
@@ -30,97 +32,6 @@ function initialResult(error: string | string[] | undefined): Result {
 
 const SAVE_FAILED_MESSAGE = "Impossible d'enregistrer les réglages sur ce téléphone.";
 
-/**
- * How many facts the memory card holds, read each time Réglages come on screen (back from the
- * Mémoire screen included); `null` until read, and when it cannot be: the line then shows
- * « Mémoire » alone. Without saved settings, nothing is sent.
- */
-function useMemoryCount(): number | null {
-  const [count, setCount] = useState<number | null>(null);
-  useFocusEffect(
-    useCallback(() => {
-      let current = true;
-      memoryApi.listFacts().then(
-        (facts) => {
-          if (current) setCount(facts.length);
-        },
-        () => {
-          // Réglages stay usable: the count is only left out, not kept from an earlier read.
-          if (current) setCount(null);
-        },
-      );
-      return () => {
-        current = false;
-      };
-    }, []),
-  );
-  return count;
-}
-
-/**
- * The state of the Google Calendar, read each time Réglages come on screen (back from another
- * screen included); `null` until read, and when it cannot be: an unknown state (a newer server),
- * an unreadable answer or an unreachable server all leave the line « Agenda Google » alone.
- * Without saved settings, nothing is sent.
- */
-function useCalendarStatus(): CalendarStatusResponse | null {
-  const [status, setStatus] = useState<CalendarStatusResponse | null>(null);
-  useFocusEffect(
-    useCallback(() => {
-      let current = true;
-      calendarApi.status().then(
-        (state) => {
-          if (current) setStatus(state);
-        },
-        () => {
-          // Réglages stay usable: the state is only left out, not kept from an earlier read.
-          if (current) setStatus(null);
-        },
-      );
-      return () => {
-        current = false;
-      };
-    }, []),
-  );
-  return status;
-}
-
-/** The state written beside « Agenda Google », as the maquette words it. */
-function calendarStateText(status: CalendarStatusResponse): string {
-  switch (status.state) {
-    case 'connected':
-      return 'Connecté';
-    case 'disconnected':
-      return 'Non connecté · voir le guide';
-    case 'expired':
-      return 'Accès expiré';
-  }
-}
-
-/** The line's label for screen readers: the state is said, the detail is offered. */
-function calendarRowLabel(status: CalendarStatusResponse): string {
-  switch (status.state) {
-    case 'connected':
-      return 'Agenda Google, connecté. Voir le détail';
-    case 'disconnected':
-      return 'Agenda Google, non connecté, voir le guide. Voir le détail';
-    case 'expired':
-      return 'Agenda Google, accès expiré. Voir le détail';
-  }
-}
-
-/** How the state text is painted: green when connected, muted when not, yellow when expired. */
-function calendarStateColor(status: CalendarStatusResponse): string {
-  switch (status.state) {
-    case 'connected':
-      return colors.success;
-    case 'disconnected':
-      return colors.textSecondary;
-    case 'expired':
-      return colors.warning;
-  }
-}
-
 export default function SettingsScreen() {
   const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
@@ -133,9 +44,17 @@ export default function SettingsScreen() {
   const [testing, setTesting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const memoryCount = useMemoryCount();
-  const calendarStatus = useCalendarStatus();
-  const [calendarDetailOpen, setCalendarDetailOpen] = useState(false);
+  // Both lines read the server each time Réglages come on screen (back from another screen
+  // included); without saved settings, nothing is sent. The reads are stable closures: the hook
+  // re-runs them only when the screen comes back on focus.
+  const readMemory = useCallback(() => memoryApi.listFacts(), []);
+  const readCalendar = useCallback(() => calendarApi.status(), []);
+  const memoryCount = useFocusRead(readMemory)?.length ?? null;
+  const calendarStatus = useFocusRead(readCalendar);
+  // The detail panel keeps the exact status it was opened on: any new read (coming back on the
+  // screen included) replaces it and closes the panel, so it never reopens alone, and a state
+  // that cannot be shown any more (`null`) closes it too.
+  const [detailStatus, setDetailStatus] = useState<CalendarStatusResponse | null>(null);
   // Bumped on every edit: a test answer that arrives afterwards is stale and ignored.
   const attempt = useRef(0);
   // The saved code is never put back in a field: only "•••• enregistré" is shown, until "Modifier".
@@ -337,55 +256,34 @@ export default function SettingsScreen() {
       </Pressable>
 
       {/* The connection is made on the PC: the app only shows it and opens its detail. */}
-      {calendarStatus === null ? (
-        <View style={[styles.linkButton, styles.memoryRow]}>
-          <Text style={styles.linkButtonText}>Agenda Google</Text>
-        </View>
-      ) : (
-        <>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={calendarRowLabel(calendarStatus)}
-            style={[styles.linkButton, styles.memoryRow]}
-            onPress={() => {
-              setCalendarDetailOpen(true);
-            }}
-          >
-            <Text style={styles.linkButtonText}>Agenda Google</Text>
-            {/* The row's own label carries everything a screen reader says: the state beside it and
-                the dot (no label of their own) are not read separately. */}
-            <View style={styles.calendarState}>
-              {calendarStatus.state === 'connected' && (
-                <View testID="calendar-state-dot" style={styles.calendarDot} />
-              )}
-              <Text
-                testID="calendar-state-text"
-                style={[styles.calendarStateText, { color: calendarStateColor(calendarStatus) }]}
-              >
-                {calendarStateText(calendarStatus)}
-              </Text>
-            </View>
-          </Pressable>
-          {calendarStatus.state === 'expired' && (
-            <Text testID="calendar-note" style={[styles.calendarNote, styles.calendarNoteWarning]}>
-              Reconnecte l’agenda depuis le PC : le guide d’installation explique comment. D’ici là,
-              Murphy ne peut plus lire ni écrire dans ton agenda.
-            </Text>
-          )}
-          {calendarStatus.state === 'disconnected' && (
-            <Text testID="calendar-note" style={[styles.calendarNote, styles.calendarNoteOff]}>
-              La connexion se fait une fois, depuis le PC, avec le guide d’installation.
-            </Text>
-          )}
-        </>
+      <CalendarRow
+        status={calendarStatus}
+        onPress={
+          calendarStatus === null
+            ? undefined
+            : () => {
+                setDetailStatus(calendarStatus);
+              }
+        }
+      />
+      {calendarStatus?.state === 'expired' && (
+        <Text testID="calendar-note" style={[styles.calendarNote, styles.calendarNoteWarning]}>
+          Reconnecte l’agenda depuis le PC : le guide d’installation explique comment. D’ici là,
+          Murphy ne peut plus lire ni écrire dans ton agenda.
+        </Text>
+      )}
+      {calendarStatus?.state === 'disconnected' && (
+        <Text testID="calendar-note" style={[styles.calendarNote, styles.calendarNoteOff]}>
+          La connexion se fait une fois, depuis le PC, avec le guide d’installation.
+        </Text>
       )}
 
       <Text style={styles.version}>Version {version}</Text>
-      {calendarDetailOpen && calendarStatus !== null && (
+      {detailStatus !== null && detailStatus === calendarStatus && (
         <CalendarPanel
           status={calendarStatus}
           onClose={() => {
-            setCalendarDetailOpen(false);
+            setDetailStatus(null);
           }}
         />
       )}
@@ -438,10 +336,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.medium,
     fontSize: fontSize.caption,
   },
-  calendarState: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
-  /** The green disc of a working connection, decorative: the state is written beside it. */
-  calendarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.success },
-  calendarStateText: { fontFamily: fontFamily.medium, fontSize: fontSize.caption },
   calendarNote: {
     padding: spacing[3],
     borderRadius: radii.control,

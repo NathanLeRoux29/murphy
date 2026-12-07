@@ -3,6 +3,7 @@ import { StyleSheet, Text } from 'react-native';
 
 import { colors, fontFamily, fontSize } from '../theme';
 import { BottomSheet, SheetAction, sheetStyles } from './BottomSheet';
+import { calendarStateOf } from './CalendarRow';
 
 export interface CalendarPanelProps {
   /** The state last read from the server; the panel mirrors it, nothing is sent from here. */
@@ -13,18 +14,6 @@ export interface CalendarPanelProps {
 
 const TEST_ID = 'calendar-detail';
 
-/** The word after « Agenda Google · » in the panel's title: the state, without its hint. */
-function stateTitle(status: CalendarStatusResponse): string {
-  switch (status.state) {
-    case 'connected':
-      return 'Connecté';
-    case 'disconnected':
-      return 'Non connecté';
-    case 'expired':
-      return 'Accès expiré';
-  }
-}
-
 /** The day of a connection, said as the maquette does (« 6 déc. 2026 »). */
 function connectedDay(connectedAt: string): string {
   return new Intl.DateTimeFormat('fr-FR', {
@@ -34,7 +23,11 @@ function connectedDay(connectedAt: string): string {
   }).format(new Date(connectedAt));
 }
 
-/** One line of « Agendas lus », as the maquette writes it: the creation target, then the others. */
+/**
+ * One line of « Agendas lus », as the maquette writes it: the primary one is where the creations
+ * go. No mention on the others: the route does not say who owns a writable calendar, a « shared
+ * with you » would be wrong for one of the owner's own.
+ */
 function calendarLine({
   name,
   primary,
@@ -47,7 +40,7 @@ function calendarLine({
   if (primary)
     return `${name}, l’agenda principal : les créations vont ici, sauf si tu en nommes un autre`;
   if (readOnly) return `${name}, en lecture seule`;
-  return `${name}, partagé avec toi`;
+  return name;
 }
 
 /**
@@ -57,7 +50,11 @@ function calendarLine({
  */
 export function CalendarPanel({ status, onClose }: CalendarPanelProps) {
   return (
-    <BottomSheet testID={TEST_ID} title={`Agenda Google · ${stateTitle(status)}`} onClose={onClose}>
+    <BottomSheet
+      testID={TEST_ID}
+      title={`Agenda Google · ${calendarStateOf(status).title}`}
+      onClose={onClose}
+    >
       {status.state === 'connected' ? (
         <ConnectedBody status={status} />
       ) : status.state === 'disconnected' ? (
@@ -77,7 +74,7 @@ function ConnectedBody({
 }) {
   return (
     <>
-      <Text style={sheetStyles.body}>Connecté depuis le {connectedDay(status.connectedAt)}.</Text>
+      <Text style={styles.meta}>Connecté depuis le {connectedDay(status.connectedAt)}.</Text>
       {status.calendars === undefined ? (
         // Google could not be asked in time: the state is sure, the detail is not, yet.
         <Text style={sheetStyles.body}>
@@ -87,14 +84,15 @@ function ConnectedBody({
         <>
           {/* An empty account shows no heading: a title with no line under it would look broken. */}
           {status.calendars.length > 0 && <Text style={styles.heading}>Agendas lus</Text>}
-          {status.calendars.map((calendar) => (
-            <Text key={calendar.name} style={sheetStyles.body}>
+          {status.calendars.map((calendar, index) => (
+            <Text key={index} style={sheetStyles.body}>
               {calendarLine(calendar)}
             </Text>
           ))}
           {status.timeZone !== undefined && (
             <Text style={sheetStyles.body}>
-              Fuseau horaire : {status.timeZone}, celui de ton agenda Google.
+              <Text style={styles.strong}>Fuseau horaire</Text> : {status.timeZone}, celui de ton
+              agenda Google.
             </Text>
           )}
         </>
@@ -111,8 +109,9 @@ function DisconnectedBody() {
     <>
       <Text style={sheetStyles.body}>Murphy n’a pas encore accès à ton agenda Google.</Text>
       <Text style={sheetStyles.body}>
-        La connexion se fait une seule fois, depuis le PC : le guide d’installation explique les
-        étapes. Rien à faire dans l’appli : cette ligne passera à « Connecté » toute seule.
+        La connexion se fait <Text style={styles.strong}>une seule fois, depuis le PC</Text> : le
+        guide d’installation explique les étapes. Rien à faire dans l’appli : cette ligne passera à
+        « Connecté » toute seule.
       </Text>
     </>
   );
@@ -126,8 +125,8 @@ function ExpiredBody() {
         compte Google, ou accès trop ancien).
       </Text>
       <Text style={sheetStyles.body}>
-        Reconnecte l’agenda depuis le PC, avec le guide d’installation. Les propositions en attente
-        sont gardées : tu pourras les réessayer ensuite.
+        <Text style={styles.strong}>Reconnecte l’agenda depuis le PC</Text>, avec le guide
+        d’installation. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.
       </Text>
     </>
   );
@@ -139,6 +138,9 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
   },
+  /** A word of a sentence said with emphasis, as the maquette's « strong ». */
+  strong: { fontFamily: fontFamily.bold },
+  /** A secondary note of the panel: the connection's day, the account's changes. */
   meta: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,

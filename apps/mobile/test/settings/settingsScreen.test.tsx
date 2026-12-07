@@ -7,7 +7,7 @@ import * as apiClient from '../../src/api/client';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
 import { memoryCard } from '../memoryFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import {
@@ -1004,6 +1004,7 @@ describe('ligne Agenda Google', () => {
   const CALENDARS = [
     { name: 'Perso', primary: true, readOnly: false },
     { name: 'Famille', primary: false, readOnly: false },
+    { name: 'Sport', primary: false, readOnly: false },
     { name: 'Anniversaires', primary: false, readOnly: true },
   ];
   const CONNECTED = {
@@ -1047,7 +1048,7 @@ describe('ligne Agenda Google', () => {
     const row = await screen.findByRole('button', {
       name: 'Agenda Google, connecté. Voir le détail',
     });
-    expect(within(row).getByText('Agenda Google')).toBeOnTheScreen();
+    expect(within(row).getByText('Agenda Google')).toHaveStyle({ color: colors.accent });
     expect(screen.getByTestId('calendar-state-text')).toHaveTextContent('Connecté');
     expect(screen.getByTestId('calendar-state-text')).toHaveStyle({ color: colors.success });
     // L'étiquette de la ligne dit tout : le point (sans étiquette) et l'état ne se disent pas à part.
@@ -1098,6 +1099,8 @@ describe('ligne Agenda Google', () => {
     await openSettings();
 
     expect(await screen.findByText('Agenda Google')).toBeOnTheScreen();
+    // Sans état, la ligne n'est pas touchable : elle perd la couleur d'un lien.
+    expect(screen.getByText('Agenda Google')).toHaveStyle({ color: colors.textSecondary });
     expect(screen.queryByRole('button', { name: /Agenda Google/ })).toBeNull();
     expect(screen.queryByTestId('calendar-note')).toBeNull();
   });
@@ -1115,6 +1118,7 @@ describe('ligne Agenda Google', () => {
     await openSettings();
 
     expect(await screen.findByText('Agenda Google')).toBeOnTheScreen();
+    expect(screen.getByText('Agenda Google')).toHaveStyle({ color: colors.textSecondary });
     expect(screen.queryByRole('button', { name: /Agenda Google/ })).toBeNull();
   });
 
@@ -1157,8 +1161,14 @@ describe('ligne Agenda Google', () => {
     seedSettings();
     await openSettings();
     await screen.findByRole('button', { name: 'Agenda Google, connecté. Voir le détail' });
+    // Le panneau est ouvert quand l'écran est quitté : l'état devenu inconnu le referme.
+    await press('Agenda Google, connecté. Voir le détail');
+    expect(screen.getByTestId('calendar-detail-sheet')).toBeOnTheScreen();
 
-    await press('Personnalité');
+    await act(async () => {
+      router.push('/personality');
+      await Promise.resolve();
+    });
     await screen.findByLabelText('Texte de la personnalité');
     await act(async () => {
       router.back();
@@ -1167,6 +1177,7 @@ describe('ligne Agenda Google', () => {
 
     expect(await screen.findByText('Agenda Google')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: /Agenda Google/ })).toBeNull();
+    expect(screen.queryByTestId('calendar-detail-sheet')).toBeNull();
   });
 
   it('ne lit pas l’état au premier lancement, sans réglages', async () => {
@@ -1187,6 +1198,14 @@ describe('ligne Agenda Google', () => {
       .getAllByRole('button')
       .filter((element) => String(element.props['accessibilityLabel'] ?? '').includes('Connecter'));
     expect(connectButtons).toEqual([]);
+    // Ni sur l'écran, ni dans le panneau ouvert. La casse et la borne de mot écartent
+    // « déconnecter », la seule occurrence légitime (dans le détail).
+    expect(screen.queryByText(/\bConnecter\b/)).toBeNull();
+    await press('Agenda Google, connecté. Voir le détail');
+    expect(
+      within(screen.getByTestId('calendar-detail-sheet')).queryByText(/\bConnecter\b/),
+    ).toBeNull();
+    expect(screen.queryByText(/\bConnecter\b/)).toBeNull();
   });
 
   it('ouvre le détail connecté : date, agendas lus, fuseau horaire, rien à faire dans l’appli', async () => {
@@ -1198,18 +1217,28 @@ describe('ligne Agenda Google', () => {
 
     const sheet = screen.getByTestId('calendar-detail-sheet');
     expect(within(sheet).getByText('Agenda Google · Connecté')).toBeOnTheScreen();
+    // La date de connexion est une note : en gris secondaire, comme la maquette.
     expect(within(sheet).getByText(/Connecté depuis le .+2026\./)).toBeOnTheScreen();
+    expect(within(sheet).getByText(/Connecté depuis le .+2026\./)).toHaveStyle({
+      color: colors.textSecondary,
+    });
     expect(within(sheet).getByText('Agendas lus')).toBeOnTheScreen();
     expect(
       within(sheet).getByText(
         'Perso, l’agenda principal : les créations vont ici, sauf si tu en nommes un autre',
       ),
     ).toBeOnTheScreen();
-    expect(within(sheet).getByText('Famille, partagé avec toi')).toBeOnTheScreen();
+    // Ni « Sport » ni « Famille » ne porte de mention : la route ne dit pas à qui appartient
+    // l’agenda, une mention serait fausse pour celui du propriétaire.
+    expect(within(sheet).getByText('Famille')).toBeOnTheScreen();
+    expect(within(sheet).getByText('Sport')).toBeOnTheScreen();
     expect(within(sheet).getByText('Anniversaires, en lecture seule')).toBeOnTheScreen();
     expect(
       within(sheet).getByText('Fuseau horaire : Europe/Paris, celui de ton agenda Google.'),
     ).toBeOnTheScreen();
+    expect(within(sheet).getByText('Fuseau horaire')).toHaveStyle({
+      fontFamily: fontFamily.bold,
+    });
     expect(
       within(sheet).getByText(
         'Pour changer de compte ou déconnecter : depuis le PC, avec le guide d’installation.',
@@ -1270,6 +1299,9 @@ describe('ligne Agenda Google', () => {
         'La connexion se fait une seule fois, depuis le PC : le guide d’installation explique les étapes. Rien à faire dans l’appli : cette ligne passera à « Connecté » toute seule.',
       ),
     ).toBeOnTheScreen();
+    expect(within(sheet).getByText('une seule fois, depuis le PC')).toHaveStyle({
+      fontFamily: fontFamily.bold,
+    });
   });
 
   it('ouvre le détail accès expiré : reconnecter depuis le PC, propositions gardées', async () => {
@@ -1290,6 +1322,76 @@ describe('ligne Agenda Google', () => {
       within(sheet).getByText(
         'Reconnecte l’agenda depuis le PC, avec le guide d’installation. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.',
       ),
+    ).toBeOnTheScreen();
+    expect(within(sheet).getByText('Reconnecte l’agenda depuis le PC')).toHaveStyle({
+      fontFamily: fontFamily.bold,
+    });
+  });
+
+  it('referme le panneau quand l’écran perd le focus', async () => {
+    serveCalendar(CONNECTED);
+    seedSettings();
+    await openSettings();
+
+    await press('Agenda Google, connecté. Voir le détail');
+    expect(screen.getByTestId('calendar-detail-sheet')).toBeOnTheScreen();
+
+    await act(async () => {
+      router.push('/personality');
+      await Promise.resolve();
+    });
+    await screen.findByLabelText('Texte de la personnalité');
+
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('calendar-detail-sheet')).toBeNull();
+  });
+
+  it('garde l’état de la relecture quand une première lecture arrive en retard', async () => {
+    let release: (status: unknown) => void = () => undefined;
+    let statusReads = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = input as string;
+      if (url.endsWith('/calendar/status')) {
+        statusReads += 1;
+        return statusReads === 1
+          ? new Promise((resolve) => {
+              // La première lecture reste en attente : elle répond après la seconde.
+              release = (status) => {
+                resolve(json(status));
+              };
+            })
+          : Promise.resolve(json({ state: 'expired' }));
+      }
+      if (url.endsWith('/memory')) return Promise.resolve(json({ facts: [] }));
+      if (url.endsWith('/personality')) {
+        return Promise.resolve(json({ text: 'Tu es direct et efficace.' }));
+      }
+      return Promise.resolve(json({ status: 'ok', model: 'glm-5' }));
+    });
+    seedSettings();
+    await openSettings();
+    await screen.findByText('Agenda Google');
+
+    await press('Personnalité');
+    await screen.findByLabelText('Texte de la personnalité');
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+    await screen.findByRole('button', { name: 'Agenda Google, accès expiré. Voir le détail' });
+
+    await act(async () => {
+      release(CONNECTED);
+      await Promise.resolve();
+    });
+
+    // La première lecture est périmée : l'état expiré, lu après, reste affiché.
+    expect(
+      screen.getByRole('button', { name: 'Agenda Google, accès expiré. Voir le détail' }),
     ).toBeOnTheScreen();
   });
 });
