@@ -1,0 +1,462 @@
+import {
+  CALENDAR_COLOR_PATTERN,
+  calendarCardSchema,
+  type CalendarCard,
+  type CalendarCardEvent,
+} from '@murphy/shared';
+
+import { dayBounds, offsetAt } from './calendarEvents.js';
+import { localDateTime } from './date.js';
+import {
+  type CalendarClient,
+  type CalendarInfo,
+  type EventInfo,
+  type EventsAnswer,
+  primaryTimeZone,
+} from '../google/calendar.js';
+import { GoogleError } from '../google/http.js';
+import { shortened } from '../text.js';
+import type { ToolResult } from './registry.js';
+
+/** The longest title of an event the model may name, in code points once trimmed. */
+export const MAX_EVENT_TITLE_LENGTH = 120;
+
+/** The longest place of an event the model may name, in code points once trimmed. */
+export const MAX_EVENT_LOCATION_LENGTH = 200;
+
+/** The longest description Murphy writes in an event, in code points once trimmed. */
+export const MAX_EVENT_DESCRIPTION_LENGTH = 2000;
+
+/** The longest period an event may span, from its start to its end included, in days. */
+export const MAX_EVENT_DAYS = 31;
+
+/** The overlaps the card shows; the count says how many there were in all. */
+export const SHOWN_OVERLAPS = 3;
+
+/** How a proposal answers, when the model called it and the card refused. */
+export class CardRefusal extends Error {}
+
+/**
+ * One calendar of the snapshot the server took at the proposal: everything the tools need of the
+ * owner's calendars while the action waits, so that no request to Google is ever needed again to
+ * read a reference, a color or a zone. The Google ids stay there: they never reach the model nor
+ * the app, which read the references.
+ */
+export interface SnapshotEntry {
+  ref: string;
+  id: string;
+  name: string;
+  color: string | null;
+  primary: boolean;
+  writable: boolean;
+  timeZone: string | null;
+}
+
+/** The snapshot as the arguments of a write tool hold it, under their server key. */
+export interface CalendarSnapshot {
+  calendars: SnapshotEntry[];
+  /** The zone the times of the tools follow: the one of the primary calendar. */
+  timeZone: string;
+}
+
+/** The name of a calendar as the owner reads it, an address never in it. */
+export function calendarLabel(name: string, id: string, primary: boolean): string {
+  if (name.includes('@') || name === id) return primary ? 'Agenda principal' : 'Agenda partagé';
+  return name;
+}
+
+/** Builds the snapshot of the owner's calendars, with the zone the tools' times follow. */
+export function snapshotOf(
+  calendars: readonly CalendarInfo[],
+  refs: Map<string, string>,
+): CalendarSnapshot {
+  const zone = primaryTimeZone(calendars) ?? 'UTC';
+  return {
+    timeZone: zone,
+    calendars: calendars.map((calendar) => ({
+      ref: refs.get(calendar.id) ?? '',
+      id: calendar.id,
+      name: calendarLabel(calendar.name, calendar.id, calendar.primary),
+      color:
+        calendar.color !== null && CALENDAR_COLOR_PATTERN.test(calendar.color)
+          ? calendar.color
+          : null,
+      primary: calendar.primary,
+      writable: calendar.accessRole === 'writer' || calendar.accessRole === 'owner',
+      timeZone: calendar.timeZone,
+    })),
+  };
+}
+
+/** The calendar of the snapshot a reference names; `undefined` without. */
+export function byRef(
+  snapshot: CalendarSnapshot,
+  ref: string | undefined,
+): SnapshotEntry | undefined {
+  if (ref === undefined) return undefined;
+  return snapshot.calendars.find((entry) => entry.ref === ref);
+}
+
+/** The calendar of the snapshot a Google id names; `undefined` without. */
+export function byId(snapshot: CalendarSnapshot, id: string): SnapshotEntry | undefined {
+  return snapshot.calendars.find((entry) => entry.id === id);
+}
+
+/** The calendar a card shows: its name, its color when Google gave one, its note. */
+export function cardCalendarOf(entry: SnapshotEntry): CalendarCardEvent['calendar'] {
+  return {
+    name: entry.name,
+    ...(entry.color === null ? {} : { color: entry.color }),
+    primary: entry.primary,
+  };
+}
+
+/** The instant of a wall time (`2026-12-08T14:30`) in `zone`; `undefined` when it does not exist. */
+export function instantOfStamp(stamp: string, zone: string): number | undefined {
+  if (!stamp.includes('T')) return Date.parse(`${stamp}T12:00:00Z`);
+  const naive = Date.parse(`${stamp}:00Z`);
+  if (Number.isNaN(naive)) return undefined;
+  const first = naive - offsetAt(naive, zone);
+  const instant = naive - offsetAt(first, zone);
+  // An hour that does not exist (the spring change to daylight saving time) does not round-trip.
+  const { day, time } = localDateTime(new Date(instant), zone);
+  return `${day}T${time}` === stamp ? instant : undefined;
+}
+
+/** The instant an event starts or ends at, from the values Google gave; `undefined` without. */
+export function instantOfEvent(given: {
+  date?: string | undefined;
+  dateTime?: string | undefined;
+}): number | undefined {
+  if (given.date !== undefined) return Date.parse(`${given.date}T12:00:00Z`);
+  if (given.dateTime === undefined) return undefined;
+  const instant = Date.parse(given.dateTime);
+  return Number.isNaN(instant) ? undefined : instant;
+}
+
+/** Whether the wall time of `start` and `end` exists in `zone`, and the end comes after the start. */
+export function periodOf(
+  start: string,
+  end: string,
+  allDay: boolean,
+  zone: string,
+): { startInstant: number; endInstant: number } | undefined {
+  if (allDay !== (start.includes('T') ? false : true)) return undefined;
+  if (allDay !== (end.includes('T') ? false : true)) return undefined;
+  const startInstant = instantOfStamp(start, zone);
+  const endInstant = instantOfStamp(end, zone);
+  if (startInstant === undefined || endInstant === undefined) return undefined;
+  // An all-day end is the last day, included: it ends at the first instant of the day after.
+  const lasts = allDay ? endInstant + 12 * 3_600_000 : endInstant;
+  return lasts > startInstant ? { startInstant, endInstant: lasts } : undefined;
+}
+
+/** The number of days an event spans, from its first day to its last one included. */
+export function daySpan(startInstant: number, endInstant: number): number {
+  const first = new Date(startInstant);
+  const last = new Date(endInstant - 1);
+  const utcOf = (date: Date): number =>
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  return Math.round((utcOf(last) - utcOf(first)) / 86_400_000) + 1;
+}
+
+/** The day after `day`. */
+export function dayAfter(day: string): string {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (date ?? 1) + 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** The times of an instant in `zone`, `2026-12-08T14:30`; `undefined` without an instant. */
+export function stampOf(dateTime: string | undefined, zone: string): string | undefined {
+  if (dateTime === undefined) return undefined;
+  const instant = Date.parse(dateTime);
+  if (Number.isNaN(instant)) return undefined;
+  const { day, time } = localDateTime(new Date(instant), zone);
+  return `${day}T${time}`;
+}
+
+/** The window of events a read of the calendars covers, as Google asks its bounds. */
+export function overlapWindow(
+  start: string,
+  end: string,
+  allDay: boolean,
+  zone: string,
+): { timeMin: string; timeMax: string } | undefined {
+  const period = periodOf(start, end, allDay, zone);
+  if (period === undefined) return undefined;
+  if (allDay) {
+    const [first] = [start];
+    return {
+      timeMin: dayBounds(first, zone),
+      timeMax: dayBounds(dayAfter(end), zone),
+    };
+  }
+  return {
+    timeMin: new Date(period.startInstant).toISOString(),
+    timeMax: new Date(period.endInstant).toISOString(),
+  };
+}
+
+/**
+ * The overlaps of the period of an event, over every calendar of the snapshot: the events that
+ * cross it, but for the event itself, its whole series when it repeats, the all-day ones, those
+ * marked available (`transparency: transparent`), the cancelled ones and the invitations refused.
+ * It never blocks anything: the card and the note cite them, information only.
+ */
+export async function overlapsOf(
+  calendar: CalendarClient,
+  snapshot: CalendarSnapshot,
+  start: string,
+  end: string,
+  allDay: boolean,
+  zone: string,
+  exclude: {
+    calendarId?: string | undefined;
+    eventId?: string | undefined;
+    seriesId?: string | undefined;
+  },
+  signal: AbortSignal,
+): Promise<CalendarCard['overlaps'] | undefined> {
+  const period = periodOf(start, end, allDay, zone);
+  if (period === undefined) return undefined;
+  const window = overlapWindow(start, end, allDay, zone);
+  if (window === undefined) return undefined;
+  const answers: { entry: SnapshotEntry; events?: EventsAnswer; error?: unknown }[] =
+    await Promise.all(
+      snapshot.calendars.map(async (entry) => {
+        try {
+          return {
+            entry,
+            events: await calendar.listEvents(entry.id, { ...window, timeZone: zone }, signal),
+          };
+        } catch (error) {
+          return { entry, error };
+        }
+      }),
+    );
+  // A calendar Google refuses on its own (404, 403) loses itself; a breakdown of Google fails
+  // the proposal the way the reading does. Every calendar broken: nothing was read at all.
+  const broken = answers.filter(
+    ({ error }) => error instanceof GoogleError && error.status !== 404 && error.status !== 403,
+  );
+  if (snapshot.calendars.length > 0 && broken.length === snapshot.calendars.length) {
+    throw new GoogleError('unavailable');
+  }
+  const found: { title: string; start: string; end: string; at: number }[] = [];
+  for (const { entry, events } of answers) {
+    if (events === undefined) continue;
+    for (const candidate of events.events) {
+      if (isExcluded(candidate, entry, exclude)) continue;
+      const candidateStart = instantOfEvent(candidate.start);
+      const candidateEnd = instantOfEvent(candidate.end);
+      if (candidateStart === undefined || candidateEnd === undefined) continue;
+      if (candidateStart >= period.endInstant || candidateEnd <= period.startInstant) continue;
+      found.push({
+        title: shortened(candidate.summary ?? 'Sans titre', 200),
+        start: stampOf(candidate.start.dateTime, zone) ?? '',
+        end: stampOf(candidate.end.dateTime, zone) ?? '',
+        at: candidateStart,
+      });
+    }
+  }
+  if (found.length === 0) return undefined;
+  found.sort((left, right) => left.at - right.at);
+  return {
+    count: found.length,
+    items: found.slice(0, SHOWN_OVERLAPS).map(({ title, start, end }) => ({ title, start, end })),
+  };
+}
+
+/** Whether a candidate event does not count as an overlap. */
+function isExcluded(
+  candidate: EventInfo,
+  entry: SnapshotEntry,
+  exclude: {
+    calendarId?: string | undefined;
+    eventId?: string | undefined;
+    seriesId?: string | undefined;
+  },
+): boolean {
+  if (candidate.status === 'cancelled') return true;
+  if (candidate.transparency === 'transparent') return true;
+  if (candidate.start.date !== undefined) return true;
+  if (
+    candidate.self !== undefined &&
+    !candidate.self.organizer &&
+    candidate.self.responseStatus === 'declined'
+  ) {
+    return true;
+  }
+  if (exclude.calendarId === entry.id && candidate.id === exclude.eventId) return true;
+  if (
+    exclude.seriesId !== undefined &&
+    (candidate.id === exclude.seriesId || candidate.recurringEventId === exclude.seriesId) &&
+    entry.id === exclude.calendarId
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** An event of the card, from the values Google holds or the model chose. */
+export function cardEventOf(
+  values: {
+    summary?: string | undefined;
+    start: { date?: string | undefined; dateTime?: string | undefined };
+    end: { date?: string | undefined; dateTime?: string | undefined };
+    location?: string | undefined;
+    description?: string | undefined;
+  },
+  entry: SnapshotEntry,
+  zone: string,
+): CalendarCardEvent {
+  const allDay = values.start.date !== undefined;
+  const start = allDay ? (values.start.date ?? '') : (stampOf(values.start.dateTime, zone) ?? '');
+  let end: string;
+  if (allDay) {
+    // The card ends on the last day, included, as Google's own end is the day after.
+    end = dayAfter(values.end.date ?? '');
+  } else {
+    end = stampOf(values.end.dateTime, zone) ?? '';
+  }
+  return calendarCardSchema.shape.event.parse({
+    ...(values.summary === undefined ? {} : { title: shortened(values.summary, 200) }),
+    start,
+    end,
+    allDay,
+    ...(values.location === undefined ? {} : { location: shortened(values.location, 200) }),
+    ...(values.description === undefined
+      ? {}
+      : { description: shortened(values.description, 2000) }),
+    calendar: cardCalendarOf(entry),
+  });
+}
+
+/** The day as the card and the detail say it: « mardi 8 décembre ». */
+export function frenchDay(day: string): string {
+  const instant = Date.parse(`${day}T12:00:00Z`);
+  return new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'UTC',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  }).format(instant);
+}
+
+/** The time as the card and the detail say it: « 14 h 30 », « 14 h ». */
+export function frenchTime(stamp: string): string {
+  const time = stamp.includes('T') ? stamp.slice(11) : undefined;
+  if (time === undefined) return 'toute la journée';
+  const [hours = '', minutes = ''] = time.split(':');
+  return minutes === '00' ? `${hours} h` : `${hours} h ${minutes}`;
+}
+
+/** The French text of the rules of a series: « Chaque semaine, le mardi », « Se répète » otherwise. */
+export function recurrenceText(recurrence: readonly string[] | undefined): string | undefined {
+  if (recurrence === undefined) return undefined;
+  const rules = recurrence.filter((line) => line.toUpperCase().startsWith('RRULE:'));
+  // One rule alone, without any exception: anything else would need a longer text.
+  if (rules.length !== 1 || recurrence.length !== 1) return 'Se répète';
+  const parts = new Map<string, string>();
+  for (const piece of (rules[0] ?? '').slice(6).split(';')) {
+    const [key, value] = piece.split('=');
+    if (key !== undefined && value !== undefined) parts.set(key.toUpperCase(), value);
+  }
+  const freq: string | undefined = parts.get('FREQ')?.toUpperCase();
+  const interval = Number(parts.get('INTERVAL') ?? '1');
+  if (!Number.isInteger(interval) || interval < 1) return 'Se répète';
+  const byday = (parts.get('BYDAY') ?? '').split(',').filter((day) => day !== '');
+  const dayNames: Record<string, string> = {
+    MO: 'lundi',
+    TU: 'mardi',
+    WE: 'mercredi',
+    TH: 'jeudi',
+    FR: 'vendredi',
+    SA: 'samedi',
+    SU: 'dimanche',
+  };
+  const days = byday.every((day) => /^[A-Z]{2}$/.test(day))
+    ? byday.map((day) => dayNames[day]).filter((name) => name !== undefined)
+    : undefined;
+  if (byday.length > 0 && days?.length !== byday.length) return 'Se répète';
+  const list = (items: string[]): string =>
+    items.length <= 1
+      ? (items[0] ?? '')
+      : `${items.slice(0, -1).join(', ')} et ${items.at(-1) ?? ''}`;
+  switch (freq) {
+    case 'DAILY':
+      if (days !== undefined) return 'Se répète';
+      return interval === 1 ? 'Chaque jour' : `Tous les ${String(interval)} jours`;
+    case 'WEEKLY': {
+      const base = interval === 1 ? 'Chaque semaine' : `Toutes les ${String(interval)} semaines`;
+      return days === undefined || days.length === 0 ? base : `${base}, le ${list(days)}`;
+    }
+    case 'MONTHLY': {
+      const dayOfMonth = parts.get('BYMONTHDAY');
+      const base = interval === 1 ? 'Chaque mois' : `Tous les ${String(interval)} mois`;
+      if (dayOfMonth !== undefined && /^\d{1,2}$/.test(dayOfMonth)) {
+        return `${base}, le ${dayOfMonth}`;
+      }
+      if (byday.length > 0) return 'Se répète';
+      return base;
+    }
+    case 'YEARLY':
+      if (byday.length > 0 || parts.get('BYMONTHDAY') !== undefined) return 'Se répète';
+      return interval === 1 ? 'Chaque année' : `Tous les ${String(interval)} ans`;
+    case undefined:
+    default:
+      return 'Se répète';
+  }
+}
+
+/** The event identifier a creation or a new series takes, from the action's own: no duplicate. */
+export function eventIdForAction(actionId: string): string {
+  return actionId.replaceAll('-', '').toLowerCase();
+}
+
+/** The address of an event the result may carry: https, on Google Calendar's own names only. */
+export function resultLink(htmlLink: string | undefined): string | undefined {
+  if (htmlLink === undefined) return undefined;
+  try {
+    const url = new URL(htmlLink);
+    if (url.protocol !== 'https:') return undefined;
+    if (url.hostname !== 'www.google.com' && url.hostname !== 'calendar.google.com') {
+      return undefined;
+    }
+    return url.href.length <= 2048 ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// For the model, which may relay them: fixed, without any detail of the failure.
+export const CALENDAR_WRITE_DISCONNECTED =
+  "The owner's Google Calendar is disconnected: tell the owner to reconnect it from the PC, " +
+  'and answer with what you know.';
+export const CALENDAR_WRITE_UNAVAILABLE =
+  'Google Calendar is unavailable: tell the owner you could not propose it, and answer with ' +
+  'what you know.';
+// For the owner, on a modification or a review: fixed too.
+export const CALENDAR_WRITE_DISCONNECTED_FOR_OWNER =
+  "L'agenda est déconnecté : reconnecte-le depuis le PC.";
+export const CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER =
+  'Google Agenda ne répond pas. Ta proposition est gardée, réessaie dans un instant.';
+
+/** Why a write to Google failed, for the model and the card: fixed, never the original error. */
+export function writeFailureOf(error: unknown, signal: AbortSignal): ToolResult {
+  if (signal.aborted) throw error;
+  if (error instanceof GoogleError && error.reason === 'disconnected') {
+    return {
+      ok: false,
+      error: CALENDAR_WRITE_DISCONNECTED,
+      outage: true,
+      failure: 'disconnected',
+    };
+  }
+  if (error instanceof GoogleError) {
+    return { ok: false, error: CALENDAR_WRITE_UNAVAILABLE, outage: true, failure: 'outage' };
+  }
+  throw error;
+}

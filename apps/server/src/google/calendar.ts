@@ -67,6 +67,8 @@ export interface CalendarEvent {
   description?: string;
   /** The recurrence rules of a series; none on an instance, which carries `recurringEventId`. */
   recurrence?: string[];
+  /** The owner's seat at the event, when Google gave one (an invitation). */
+  self?: { organizer: boolean; responseStatus: string };
   /** Set on the instances of a recurring event: the id of the series. */
   recurringEventId?: string;
   /** `transparent` on an event that shows the owner as available (`libre`). */
@@ -95,6 +97,8 @@ export interface CalendarEventPatch {
   end?: { date?: string; dateTime?: string; timeZone?: string };
   location?: string;
   description?: string;
+  /** The rules of a series, when the change shortens it (`UNTIL` instead of `COUNT`). */
+  recurrence?: string[];
 }
 
 /** The window of a read of the occurrences of a series: instants in RFC 3339, both optional. */
@@ -115,6 +119,8 @@ export interface EventInfo {
   end: { date?: string | undefined; dateTime?: string | undefined };
   location?: string | undefined;
   description?: string | undefined;
+  /** `transparent` on an event that shows the owner as available (`libre`). */
+  transparency?: 'opaque' | 'transparent' | undefined;
   /** Set on the instances of a recurring event: the id of the series. */
   recurringEventId?: string | undefined;
   /** The owner's seat at the event, when Google gave one. */
@@ -241,6 +247,13 @@ const fullEventSchema = object({
   recurringEventId: string().optional(),
   transparency: zodEnum(['opaque', 'transparent']).optional(),
   htmlLink: string().optional(),
+  attendees: array(
+    object({
+      self: boolean().optional(),
+      organizer: boolean().optional(),
+      responseStatus: string().optional(),
+    }),
+  ).optional(),
 });
 
 const eventSchema = object({
@@ -251,6 +264,7 @@ const eventSchema = object({
   end: startSchema.optional(),
   location: string().optional(),
   description: string().optional(),
+  transparency: zodEnum(['opaque', 'transparent']).optional(),
   recurringEventId: string().optional(),
   attendees: array(
     object({
@@ -274,8 +288,18 @@ function filled(text: string | undefined): string | undefined {
 function readEvent(raw: unknown): EventInfo | undefined {
   const parsed = eventSchema.safeParse(raw);
   if (!parsed.success) return undefined;
-  const { id, status, summary, start, end, location, description, recurringEventId, attendees } =
-    parsed.data;
+  const {
+    id,
+    status,
+    summary,
+    start,
+    end,
+    location,
+    description,
+    transparency,
+    recurringEventId,
+    attendees,
+  } = parsed.data;
   if (start === undefined || (start.date === undefined && start.dateTime === undefined)) {
     return undefined;
   }
@@ -298,6 +322,7 @@ function readEvent(raw: unknown): EventInfo | undefined {
     end: pair(end),
     ...(place === undefined ? {} : { location: place }),
     ...(text === undefined ? {} : { description: text }),
+    ...(transparency === undefined ? {} : { transparency }),
     ...(recurringEventId === undefined ? {} : { recurringEventId }),
     ...(self === undefined
       ? {}
@@ -346,6 +371,7 @@ function readFullEvent(raw: unknown): CalendarEvent | undefined {
     recurringEventId,
     transparency,
     htmlLink,
+    attendees,
   } = parsed.data;
   if (start === undefined || (start.date === undefined && start.dateTime === undefined)) {
     return undefined;
@@ -370,6 +396,19 @@ function readFullEvent(raw: unknown): CalendarEvent | undefined {
     ...(recurringEventId === undefined ? {} : { recurringEventId }),
     ...(transparency === undefined ? {} : { transparency }),
     ...(htmlLink === undefined ? {} : { htmlLink }),
+    ...(attendees === undefined
+      ? {}
+      : (() => {
+          const self = attendees.find((attendee) => attendee.self === true);
+          return self === undefined
+            ? {}
+            : {
+                self: {
+                  organizer: self.organizer ?? false,
+                  responseStatus: self.responseStatus ?? 'needsAction',
+                },
+              };
+        })()),
   };
 }
 

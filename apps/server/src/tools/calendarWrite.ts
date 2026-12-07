@@ -1,0 +1,1453 @@
+import {
+  calendarRefSchema,
+  type CalendarCard,
+  type CalendarCardBefore,
+  type CalendarCardEvent,
+} from '@murphy/shared';
+import type { JSONValue } from 'ai';
+import { z } from 'zod';
+
+import {
+  CALENDAR_WRITE_DISCONNECTED,
+  CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
+  CALENDAR_WRITE_UNAVAILABLE,
+  CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER,
+  MAX_EVENT_DESCRIPTION_LENGTH,
+  MAX_EVENT_DAYS,
+  MAX_EVENT_LOCATION_LENGTH,
+  MAX_EVENT_TITLE_LENGTH,
+  byId,
+  byRef,
+  cardCalendarOf,
+  dayAfter,
+  daySpan,
+  eventIdForAction,
+  frenchDay,
+  frenchTime,
+  instantOfStamp,
+  overlapsOf,
+  periodOf,
+  recurrenceText,
+  resultLink,
+  snapshotOf,
+  stampOf,
+  writeFailureOf,
+  type CalendarSnapshot,
+  type SnapshotEntry,
+} from './calendarCard.js';
+import { calendarRefs } from './calendarEvents.js';
+import { absentIfBlank } from './blankArgument.js';
+import { isVisibleText } from '@murphy/shared';
+import { GoogleError } from '../google/http.js';
+import type { CalendarEvent, WritableCalendarClient } from '../google/calendar.js';
+import { ProposalRefusal, ProposalUnavailable } from './proposeAction.js';
+import { systemTimers } from '../timers.js';
+import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
+
+/** The tool's names, as the model calls them. */
+export const CALENDAR_CREATE_TOOL_NAME = 'calendar_create_event';
+export const CALENDAR_UPDATE_TOOL_NAME = 'calendar_update_event';
+export const CALENDAR_DELETE_TOOL_NAME = 'calendar_delete_event';
+
+/** The key the server arguments of the three tools live under: the model never sends it. */
+const SERVER_ARGS_KEY = 'google';
+
+/** How long a local stamp reads: a day (`2026-12-08`), or a day and a minute (`2026-12-08T14:30`). */
+const STAMP = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
+
+/** How an identifier of an event reads: letters, digits, dash and underscore, 1024 at most. */
+const EVENT_ID = /^[A-Za-z0-9_-]{1,1024}$/;
+
+/** How long a run of a confirmed write may take, all requests to Google together. */
+export const CALENDAR_EXECUTION_TIMEOUT_MS = 25_000;
+
+// For the model, fixed: what it may propose, and what it may not.
+const UNKNOWN_CALENDAR =
+  'Not proposed: that calendar is unknown or Murphy may not write to it. Read the calendars ' +
+  'with calendar_events, and name one it lists as writable, by its reference (cal-…).';
+const UNKNOWN_CALENDAR_FOR_OWNER = 'Cet agenda est inconnu, ou Murphy ne peut pas y écrire.';
+const EVENT_NOT_FOUND =
+  'Not proposed: no event of that identifier sits in that calendar. Read the day again with ' +
+  'calendar_events, and name the event by the identifier it gave.';
+const EVENT_NOT_FOUND_FOR_OWNER = "Cet événement n'est plus dans ton agenda.";
+const INVITATION =
+  'Not proposed: the event is an invitation the owner received, organized by someone else. ' +
+  'Invitations are neither changed nor deleted in this step. Tell the owner.';
+const INVITATION_FOR_OWNER = "C'est une invitation reçue : Murphy ne la modifie ni ne la supprime.";
+const FROZEN_ARGUMENTS =
+  'Not proposed: the event or the calendar of the card changed since it was built. The card ' +
+  'acts on the event it was built for. Rebuild the card with the same calendar and event.';
+const FROZEN_ARGUMENTS_FOR_OWNER =
+  'La carte ne peut pas viser un autre événement : annule-la et redemande-la.';
+const UNREADABLE_EVENT =
+  'Not proposed: the event could not be read. Tell the owner, and propose it again later.';
+const UNREADABLE_EVENT_FOR_OWNER = "L'événement n'a pas pu être relu. Réessaie dans un instant.";
+const INSTANCE_MOVE =
+  'Not proposed: one occurrence of an event that repeats cannot move to another calendar. ' +
+  'Propose to change its hours instead, or to move the whole events another way.';
+const INSTANCE_MOVE_FOR_OWNER =
+  "Une occurrence d'un événement qui se répète ne peut pas changer d'agenda.";
+const SCOPE_NEEDS_AN_INSTANCE =
+  'Not proposed: the choice of scope needs one occurrence of an event that repeats. Read the ' +
+  'day with calendar_events, and name one occurrence of it (its instances are what it lists). ' +
+  'For « following », the identifier of the occurrence is what says where the rest starts.';
+const SCOPE_NEEDS_AN_INSTANCE_FOR_OWNER =
+  "Le choix de portée demande une occurrence d'un événement qui se répète.";
+const INCOHERENT_PERIOD =
+  'Not proposed: the end must come after the start, on at most 31 days, and an all-day event ' +
+  'takes days alone (start and end as YYYY-MM-DD, the end included). A timed event takes ' +
+  'YYYY-MM-DDTHH:MM for both. An hour may not exist, when the clocks change: pick another one.';
+const INCOHERENT_PERIOD_FOR_OWNER =
+  'Les heures ne vont pas ensemble : la fin doit venir après le début, sur 31 jours au plus.';
+const CHANGED_ELSEWHERE = 'The event changed elsewhere since it was proposed.';
+const GONE = 'The event is no longer in the calendar.';
+const NO_ACTION = 'Not carried out: no action to carry out.';
+const TIMEOUT = 'Google Calendar did not answer in time: the event may not be written.';
+
+/** A stamp the model sends: a day, or a day and a minute, in the zone the tools follow. */
+const stampSchema = z.string().regex(STAMP);
+
+/** The title of an event, as the model names it: 1 to 120 characters, all visible. */
+const titleSchema = z
+  .string()
+  .trim()
+  .refine((title) => {
+    const points = Array.from(title).length;
+    return points >= 1 && points <= MAX_EVENT_TITLE_LENGTH && isVisibleText(title);
+  });
+
+/** The title a change may bring: empty to clear it, or a title of its own. */
+const changeableTitleSchema = z
+  .string()
+  .trim()
+  .max(MAX_EVENT_TITLE_LENGTH)
+  .refine((title) => title === '' || Array.from(title).length > 0);
+
+/** A place or a description: bounded, empty to clear it on a change. */
+const boundedSchema = (max: number) => z.preprocess(absentIfBlank, z.string().trim().max(max));
+
+/** The snapshot entry as the arguments hold it, its Google id kept from the model and the app. */
+const snapshotEntrySchema = z.object({
+  ref: calendarRefSchema,
+  id: z.string().min(1),
+  name: z.string().min(1),
+  color: z.string().nullable(),
+  primary: z.boolean(),
+  writable: z.boolean(),
+  timeZone: z.string().nullable(),
+});
+
+/** The server arguments of a creation: the snapshot of the calendars, and the zone. */
+const createServerArgsSchema = z.object({
+  calendars: z.array(snapshotEntrySchema),
+  timeZone: z.string().min(1),
+});
+
+/** The values before, as the server read them at the proposal: stamps in the zone. */
+const beforeSchema = z.object({
+  title: z.string().optional(),
+  start: stampSchema,
+  end: stampSchema,
+  allDay: z.boolean(),
+  location: z.string().optional(),
+  description: z.string().optional(),
+  calendarRef: calendarRefSchema,
+  /** The rules of the event itself, when the identifier named the series itself. */
+  recurrence: z.array(z.string()).optional(),
+});
+
+/** The server arguments of a change or a deletion: the snapshot, and the event it acts on. */
+const targetServerArgsSchema = z.object({
+  calendars: z.array(snapshotEntrySchema),
+  timeZone: z.string().min(1),
+  /** The Google id of the calendar the event sits in, frozen at the proposal. */
+  calendarId: z.string().min(1),
+  eventId: z.string().regex(EVENT_ID),
+  /** The version of the event read at the proposal: what `If-Match` sends back. */
+  etag: z.string().min(1),
+  before: beforeSchema,
+  /** The series the event belongs to, when it repeats: its id, its version, its rules. */
+  series: z
+    .object({
+      id: z.string().min(1),
+      etag: z.string().min(1),
+      recurrence: z.array(z.string()),
+    })
+    .optional(),
+});
+
+/** The arguments of a creation. */
+const createParameters = z.object({
+  google: createServerArgsSchema.optional(),
+  title: titleSchema.describe(
+    `Title of the event, 1 to ${String(MAX_EVENT_TITLE_LENGTH)} characters, in the owner's language.`,
+  ),
+  start: stampSchema.describe(
+    'Start, in the time zone of the primary calendar: `YYYY-MM-DDTHH:MM` local time, or ' +
+      '`YYYY-MM-DD` alone for an all-day event.',
+  ),
+  end: stampSchema.describe(
+    'End, in the same shape as the start. For an all-day event, the last day, included.',
+  ),
+  allDay: z.boolean().describe('Whether the event lasts whole days, with no hour.'),
+  location: boundedSchema(MAX_EVENT_LOCATION_LENGTH)
+    .optional()
+    .describe('Where the event takes place, when the owner gave one.'),
+  description: boundedSchema(MAX_EVENT_DESCRIPTION_LENGTH)
+    .optional()
+    .describe('Plain text the owner asked to put in the description, if any.'),
+  calendar: calendarRefSchema
+    .optional()
+    .describe(
+      'Reference of the calendar to create the event in (cal-…), one calendar_events listed as ' +
+        "writable. The owner's primary calendar when left out.",
+    ),
+});
+
+/** The arguments of a change. */
+const updateParameters = z.object({
+  google: targetServerArgsSchema.optional(),
+  calendar: calendarRefSchema.describe(
+    'Reference of the calendar the event sits in, as an earlier result of calendar_events gave it.',
+  ),
+  eventId: z
+    .string()
+    .regex(EVENT_ID)
+    .describe('Identifier of the event, as calendar_events gave it.'),
+  title: changeableTitleSchema.optional().describe('New title; empty to clear it.'),
+  start: stampSchema.optional().describe('New start, like the one of a creation.'),
+  end: stampSchema.optional().describe('New end, like the one of a creation.'),
+  allDay: z
+    .boolean()
+    .optional()
+    .describe('New all-day, when it changes; give the new times with it.'),
+  location: boundedSchema(MAX_EVENT_LOCATION_LENGTH)
+    .optional()
+    .describe('New place; empty to clear it.'),
+  description: boundedSchema(MAX_EVENT_DESCRIPTION_LENGTH)
+    .optional()
+    .describe('New description, plain text; empty to clear it.'),
+  moveTo: calendarRefSchema
+    .optional()
+    .describe(
+      'Reference of the calendar to move the event to, one the owner named. An occurrence of an ' +
+        'event that repeats cannot move.',
+    ),
+  scope: z
+    .enum(['one', 'following'])
+    .optional()
+    .describe(
+      'For an event that repeats: this occurrence alone (`one`, the default), or it and the ones ' +
+        'after it (`following`). Never the whole series.',
+    ),
+});
+
+/** The arguments of a deletion. */
+const deleteParameters = z.object({
+  google: targetServerArgsSchema.optional(),
+  calendar: calendarRefSchema.describe(
+    'Reference of the calendar the event sits in, as an earlier result of calendar_events gave it.',
+  ),
+  eventId: z
+    .string()
+    .regex(EVENT_ID)
+    .describe('Identifier of the event, as calendar_events gave it.'),
+  scope: z
+    .enum(['one', 'following'])
+    .optional()
+    .describe(
+      'For an event that repeats: this occurrence alone (`one`, the default), or it and the ones ' +
+        'after it (`following`). Never the whole series.',
+    ),
+});
+
+type CreateArgs = z.output<typeof createParameters>;
+type UpdateArgs = z.output<typeof updateParameters>;
+type DeleteArgs = z.output<typeof deleteParameters>;
+type TargetServerArgs = z.output<typeof targetServerArgsSchema>;
+
+/**
+ * What the model and the owner read when the card cannot be built, and when Google cannot be
+ * reached: two distinct breakdowns, the connection lost and Google down.
+ */
+function unavailableOf(error: unknown): ProposalUnavailable {
+  if (error instanceof GoogleError && error.reason === 'disconnected') {
+    return new ProposalUnavailable(
+      CALENDAR_WRITE_DISCONNECTED,
+      CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
+    );
+  }
+  return new ProposalUnavailable(CALENDAR_WRITE_UNAVAILABLE, CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER);
+}
+
+/** The lists of the calendars the model may name, for a refusal that helps it back on its feet. */
+function writableList(snapshot: CalendarSnapshot): string {
+  return snapshot.calendars
+    .filter(({ writable }) => writable)
+    .map(({ ref }) => ref)
+    .join(', ');
+}
+
+/**
+ * The coherence of the times a creation or a change brings: shapes of the stamps, the end after
+ * the start, 31 days at most, an all-day event on days alone. Checked before anything is read
+ * from Google, and again at every card: a message fixed for the model, a 400 in French for an
+ * edit from the app.
+ */
+function assertCoherent(
+  start: string,
+  end: string,
+  allDay: boolean,
+  zone: string,
+  forModel: string,
+  forOwner: string,
+): { startInstant: number; endInstant: number } {
+  const period = periodOf(start, end, allDay, zone);
+  if (period === undefined || daySpan(period.startInstant, period.endInstant) > MAX_EVENT_DAYS) {
+    throw new ProposalRefusal(
+      `${forModel} ${INCOHERENT_PERIOD}`,
+      `${forOwner} ${INCOHERENT_PERIOD_FOR_OWNER}`,
+    );
+  }
+  return period;
+}
+
+/** The window of the run of a confirmed write: the caller's signal, and a cap of its own. */
+async function underExecutionDeadline(
+  context: ToolContext,
+  work: (signal: AbortSignal) => Promise<ToolResult>,
+): Promise<ToolResult> {
+  const timers = context.timers ?? systemTimers;
+  const cap = new AbortController();
+  const timer = timers.setTimeout(() => {
+    cap.abort(new Error('Execution deadline.'));
+  }, CALENDAR_EXECUTION_TIMEOUT_MS);
+  try {
+    return await work(AbortSignal.any([context.signal, cap.signal]));
+  } catch (error) {
+    if (cap.signal.aborted && !context.signal.aborted) {
+      return { ok: false, error: TIMEOUT, outage: true, failure: 'outage' };
+    }
+    throw error;
+  } finally {
+    timers.clearTimeout(timer);
+  }
+}
+
+/**
+ * The card title and the detail of a creation, as the owner reads them: the same lines the card
+ * shows, complete, for an app that does not know the calendar part of the card.
+ */
+function createDetail(
+  args: CreateArgs,
+  entry: SnapshotEntry,
+  overlaps: CalendarCard['overlaps'],
+): string {
+  const where = args.location === undefined ? '' : `, à ${args.location}`;
+  const event = args.allDay
+    ? `toute la journée${args.start === args.end ? '' : `, du ${frenchDay(args.start)} au ${frenchDay(args.end)}`}`
+    : `de ${frenchTime(args.start)} à ${frenchTime(args.end)}`;
+  const day =
+    args.allDay && args.start !== args.end
+      ? `du ${frenchDay(args.start)} au ${frenchDay(args.end)}`
+      : `le ${frenchDay(args.start.slice(0, 10))}`;
+  const lines = [
+    `Créer « ${args.title} » ${day}, ${event}${where} (agenda ${entry.name}).`,
+    ...(args.description === undefined ? [] : [`Description : ${args.description}`]),
+    ...(overlaps === undefined
+      ? []
+      : [
+          `Chevauche : ${overlaps.items
+            .map(({ title, start, end }) => `${title} (${frenchTime(start)}–${frenchTime(end)})`)
+            .join(
+              ', ',
+            )}${overlaps.count > overlaps.items.length ? ` et ${String(overlaps.count - overlaps.items.length)} autre` : ''}.`,
+        ]),
+  ];
+  return lines.join('\n');
+}
+
+/**
+ * The tool that proposes a creation in the owner's Google Calendar. A `write` tool: the call of
+ * the model only proposes it; confirmed, the event is created, once whatever the attempts — its
+ * identifier comes from the action's own, so a second attempt after a lost answer finds it
+ * already created, and answers with its link instead of creating it again.
+ */
+export function createCalendarCreateTool({
+  calendar,
+}: {
+  calendar: WritableCalendarClient;
+}): ToolDefinition<typeof createParameters> {
+  const definition: ToolDefinition<typeof createParameters> = {
+    name: CALENDAR_CREATE_TOOL_NAME,
+    description:
+      "Propose an event to create in the owner's Google Calendar. Nothing is created: the owner " +
+      'reads it on a card, may edit it, and creates it. Times are local, in the time zone ' +
+      'calendar_events gave (`timeZone`), with no offset. Read the day with calendar_events ' +
+      'before proposing, so the card can say what the new event would overlap. The event takes ' +
+      'no reminder (the defaults of the calendar hold), no guest and no video call; no mail is ' +
+      'ever sent about it. Never say it is done: the owner confirms it on the card first.',
+    parameters: createParameters,
+    kind: 'write',
+    labels: [],
+    serverArgs: {
+      key: SERVER_ARGS_KEY,
+      collect: async ({ signal }) => {
+        try {
+          const calendars = await calendar.listCalendars(signal);
+          return snapshotOf(
+            calendars,
+            calendarRefs(calendars.map(({ id }) => id)),
+          ) as unknown as JSONValue;
+        } catch (error) {
+          throw unavailableOf(error);
+        }
+      },
+    },
+    proposal: async (rawArgs, { signal }) => {
+      const args = rawArgs as CreateArgs;
+      const snapshot = args.google;
+      if (snapshot === undefined)
+        throw new Error(`No server arguments: ${CALENDAR_CREATE_TOOL_NAME}`);
+      const zone = snapshot.timeZone;
+      const entry =
+        args.calendar === undefined
+          ? (snapshot.calendars.find(({ primary, writable }) => primary && writable) ??
+            snapshot.calendars.find(({ writable }) => writable))
+          : byRef(snapshot, args.calendar);
+      if (!entry?.writable) {
+        throw new ProposalRefusal(
+          `${UNKNOWN_CALENDAR} The writable calendars: ${writableList(snapshot)}.`,
+          UNKNOWN_CALENDAR_FOR_OWNER,
+        );
+      }
+      assertCoherent(
+        args.start,
+        args.end,
+        args.allDay,
+        zone,
+        `Not proposed: the event « ${args.title} » does not hold together.`,
+        `L'événement « ${args.title} » ne tient pas debout.`,
+      );
+      const overlaps = await overlapsOf(
+        calendar,
+        snapshot,
+        args.start,
+        args.end,
+        args.allDay,
+        zone,
+        {},
+        signal,
+      );
+      const event: CalendarCardEvent = {
+        title: args.title,
+        start: args.start,
+        end: args.end,
+        allDay: args.allDay,
+        ...(args.location === undefined ? {} : { location: args.location }),
+        ...(args.description === undefined ? {} : { description: args.description }),
+        calendar: cardCalendarOf(entry),
+      };
+      const writableCalendars = snapshot.calendars
+        .filter(({ writable }) => writable)
+        .map(({ ref, name, color }) => ({
+          ref,
+          name,
+          ...(color === null ? {} : { color }),
+        }));
+      return {
+        title: `Nouvel événement : ${args.title}`,
+        detail: createDetail(args, entry, overlaps),
+        calendar: {
+          operation: 'create',
+          event,
+          ...(overlaps === undefined ? {} : { overlaps }),
+          writableCalendars,
+          timeZone: zone,
+        },
+      };
+    },
+    proposedNote: (proposal) => {
+      const overlaps = (proposal as { calendar?: CalendarCard }).calendar?.overlaps;
+      if (overlaps === undefined) return {};
+      return {
+        untrustedOverlaps:
+          `The new event overlaps ${String(overlaps.count)} event(s) in the calendars: ` +
+          overlaps.items.map(({ title, start, end }) => `${title} (${start}–${end})`).join(', ') +
+          '. Say it to the owner; it never blocks the creation.',
+      };
+    },
+    execute: async (args, context): Promise<ToolResult> => {
+      const { actionId } = context;
+      if (actionId === undefined) return { ok: false, error: NO_ACTION };
+      return underExecutionDeadline(context, async (signal) => {
+        const snapshot = args.google;
+        if (snapshot === undefined) return { ok: false, error: NO_ACTION };
+        const entry =
+          args.calendar === undefined
+            ? (snapshot.calendars.find(({ primary, writable }) => primary && writable) ??
+              snapshot.calendars.find(({ writable }) => writable))
+            : byRef(snapshot, args.calendar);
+        if (!entry?.writable) {
+          return { ok: false, error: 'The calendar of the action is unknown.' };
+        }
+        const id = eventIdForAction(actionId);
+        const body = {
+          id,
+          summary: args.title,
+          start: args.allDay
+            ? { date: args.start }
+            : { dateTime: `${args.start}:00`, timeZone: snapshot.timeZone },
+          end: args.allDay
+            ? { date: dayAfter(args.end) }
+            : { dateTime: `${args.end}:00`, timeZone: snapshot.timeZone },
+          ...(args.location === undefined ? {} : { location: args.location }),
+          ...(args.description === undefined ? {} : { description: args.description }),
+        };
+        try {
+          const created = await calendar.insertEvent(entry.id, body, signal);
+          return doneCreate(created);
+        } catch (error) {
+          if (error instanceof GoogleError && error.status === 409) {
+            // The first attempt created it, its answer lost: read it back, and answer with it.
+            try {
+              return doneCreate(await calendar.getEvent(entry.id, id, signal));
+            } catch (readError) {
+              return writeFailureOf(readError, signal);
+            }
+          }
+          return writeFailureOf(error, signal);
+        }
+      });
+    },
+  };
+  return definition;
+}
+
+/** The result of a creation: its label, and its link when Google gave one that may be shown. */
+function doneCreate(created: CalendarEvent | undefined): ToolResult {
+  const url = resultLink(created?.htmlLink);
+  return {
+    ok: true,
+    value: { label: 'Événement créé', ...(url === undefined ? {} : { url }) },
+  };
+}
+
+/** The stamp of a start or an end of an event Google holds, in the zone the tools follow. */
+function stampOfEvent(
+  given: { date?: string | undefined; dateTime?: string | undefined },
+  zone: string,
+): string | undefined {
+  return given.date ?? stampOf(given.dateTime, zone);
+}
+
+/**
+ * What the server collects for a change or a deletion: the snapshot of the calendars, and the
+ * event the arguments name, read in full — its version, its values, and the series it belongs to
+ * when it repeats. Everything the arguments themselves need to carry the action out, so that no
+ * request to Google is ever needed again to build the card. The calendar and the event are
+ * frozen: a card built for one event never acts on another.
+ */
+async function collectTarget(
+  calendar: WritableCalendarClient,
+  context: ToolContext,
+  modelArgs: unknown,
+): Promise<JSONValue> {
+  const collected = await collectTargetArgs(calendar, context, modelArgs);
+  return collected;
+}
+
+async function collectTargetArgs(
+  calendar: WritableCalendarClient,
+  context: ToolContext,
+  modelArgs: unknown,
+): Promise<TargetServerArgs> {
+  const { calendar: ref, eventId } = modelArgs as { calendar: string; eventId: string };
+  try {
+    const { signal } = context;
+    const calendars = await calendar.listCalendars(signal);
+    const snapshot = snapshotOf(calendars, calendarRefs(calendars.map(({ id }) => id)));
+    const entry = byRef(snapshot, ref);
+    if (!entry?.writable) {
+      throw new ProposalRefusal(
+        `${UNKNOWN_CALENDAR} The writable calendars: ${writableList(snapshot)}.`,
+        UNKNOWN_CALENDAR_FOR_OWNER,
+      );
+    }
+    const event = await calendar.getEvent(entry.id, eventId, signal);
+    if (event === undefined) {
+      throw new ProposalRefusal(EVENT_NOT_FOUND, EVENT_NOT_FOUND_FOR_OWNER);
+    }
+    if (event.self !== undefined && !event.self.organizer) {
+      throw new ProposalRefusal(INVITATION, INVITATION_FOR_OWNER);
+    }
+    const zone = snapshot.timeZone;
+    const allDay = event.start.date !== undefined;
+    const start = stampOfEvent(event.start, zone);
+    const end = stampOfEvent(event.end, zone);
+    if (start === undefined || end === undefined) {
+      throw new ProposalRefusal(UNREADABLE_EVENT, UNREADABLE_EVENT_FOR_OWNER);
+    }
+    let series: TargetServerArgs['series'];
+    if (event.recurringEventId !== undefined) {
+      const read = await calendar.getEvent(entry.id, event.recurringEventId, signal);
+      if (read !== undefined) {
+        series = {
+          id: event.recurringEventId,
+          etag: read.etag,
+          recurrence: read.recurrence ?? [],
+        };
+      }
+    }
+    return {
+      calendars: snapshot.calendars,
+      timeZone: zone,
+      calendarId: entry.id,
+      eventId,
+      etag: event.etag,
+      before: {
+        ...(event.summary === undefined ? {} : { title: event.summary }),
+        start,
+        end,
+        allDay,
+        ...(event.location === undefined ? {} : { location: event.location }),
+        ...(event.description === undefined ? {} : { description: event.description }),
+        calendarRef: entry.ref,
+        ...(event.recurrence === undefined ? {} : { recurrence: event.recurrence }),
+      },
+      ...(series === undefined ? {} : { series }),
+    };
+  } catch (error) {
+    if (error instanceof ProposalRefusal || error instanceof ProposalUnavailable) throw error;
+    throw unavailableOf(error);
+  }
+}
+
+/** The refusal for a card whose calendar or event would change: the card acts on one event. */
+function frozenRefusal(): ProposalRefusal {
+  return new ProposalRefusal(FROZEN_ARGUMENTS, FROZEN_ARGUMENTS_FOR_OWNER);
+}
+
+/** The event of the server arguments, as the card and the run read it. */
+function targetOf(snapshot: TargetServerArgs): SnapshotEntry | undefined {
+  return byId({ calendars: snapshot.calendars, timeZone: snapshot.timeZone }, snapshot.calendarId);
+}
+
+/** The scope of a change or a deletion, with what the event the arguments name allows. */
+function scopeOf(
+  scope: 'one' | 'following' | undefined,
+  snapshot: TargetServerArgs,
+): { scope: 'one' | 'following'; series: NonNullable<TargetServerArgs['series']> | undefined } {
+  return { scope: scope ?? 'one', series: snapshot.series };
+}
+
+/**
+ * The checks of a change or a deletion, shared by their cards: the calendar and the event frozen,
+ * the calendar writable, the scope one the event allows, and the coherence of the merged values
+ * of a change. Whatever fails throws the refusal it answers for.
+ */
+function assertTarget(
+  args: UpdateArgs | DeleteArgs,
+  snapshot: TargetServerArgs,
+): {
+  entry: SnapshotEntry;
+  series: NonNullable<TargetServerArgs['series']> | undefined;
+  scope: 'one' | 'following';
+} {
+  const entry = targetOf(snapshot);
+  if (!entry?.writable) {
+    throw new ProposalRefusal(
+      `${UNKNOWN_CALENDAR} The writable calendars: ${writableList({
+        calendars: snapshot.calendars,
+        timeZone: snapshot.timeZone,
+      })}.`,
+      UNKNOWN_CALENDAR_FOR_OWNER,
+    );
+  }
+  const resolved = byRef(
+    { calendars: snapshot.calendars, timeZone: snapshot.timeZone },
+    args.calendar,
+  );
+  if (resolved?.id !== snapshot.calendarId) throw frozenRefusal();
+  if (args.eventId !== snapshot.eventId) throw frozenRefusal();
+  const { scope, series } = scopeOf(args.scope, snapshot);
+  if (series === undefined) {
+    // No series in the server arguments: the event named is not an occurrence. A scope of its
+    // own then makes no sense — « one » would act on the series itself, « following » on nothing.
+    throw new ProposalRefusal(SCOPE_NEEDS_AN_INSTANCE, SCOPE_NEEDS_AN_INSTANCE_FOR_OWNER);
+  }
+  return { entry, series, scope };
+}
+
+/** The values of the event as the change leaves them: the before, with what the card changes. */
+function mergedValues(
+  args: UpdateArgs,
+  snapshot: TargetServerArgs,
+): {
+  title: string | undefined;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location: string | undefined;
+  description: string | undefined;
+} {
+  const { before } = snapshot;
+  return {
+    title: args.title === undefined ? before.title : args.title === '' ? undefined : args.title,
+    start: args.start ?? before.start,
+    end: args.end ?? before.end,
+    allDay: args.allDay ?? before.allDay,
+    location:
+      args.location === undefined
+        ? before.location
+        : args.location === ''
+          ? undefined
+          : args.location,
+    description:
+      args.description === undefined
+        ? before.description
+        : args.description === ''
+          ? undefined
+          : args.description,
+  };
+}
+
+/** What a change of the fields alone sends to Google: the fields that change, alone. */
+function patchOf(
+  args: UpdateArgs,
+  snapshot: TargetServerArgs,
+  zone: string,
+): {
+  summary?: string;
+  start?: { date?: string; timeZone?: string; dateTime?: string };
+  end?: { date?: string; timeZone?: string; dateTime?: string };
+  location?: string;
+  description?: string;
+} {
+  const patch: ReturnType<typeof patchOf> = {};
+  const { before } = snapshot;
+  if (args.title !== undefined && args.title !== (before.title ?? '')) patch.summary = args.title;
+  if (args.start !== undefined && args.start !== before.start) {
+    // An all-day event takes dates alone; a timed one takes its wall time and its zone.
+    patch.start =
+      (args.allDay ?? before.allDay)
+        ? { date: args.start }
+        : { dateTime: `${args.start}:00`, timeZone: zone };
+  }
+  if (args.end !== undefined && args.end !== before.end) {
+    // Google ends an all-day event on the day after its last: the end asked is the last day.
+    patch.end =
+      (args.allDay ?? before.allDay)
+        ? { date: dayAfter(args.end) }
+        : { dateTime: `${args.end}:00`, timeZone: zone };
+  }
+  if (args.location !== undefined && args.location !== (before.location ?? ''))
+    patch.location = args.location;
+  if (args.description !== undefined && args.description !== (before.description ?? '')) {
+    patch.description = args.description;
+  }
+  return patch;
+}
+
+/** Whether an event read back holds the values the action asked for: an earlier attempt did it. */
+function matches(
+  read: CalendarEvent,
+  requested: {
+    title: string | undefined;
+    start: string;
+    end: string;
+    allDay: boolean;
+    location: string | undefined;
+    description: string | undefined;
+  },
+  zone: string,
+): boolean {
+  const start = stampOfEvent(read.start, zone);
+  const end = stampOfEvent(read.end, zone);
+  return (
+    (read.summary ?? undefined) === (requested.title ?? undefined) &&
+    start === requested.start &&
+    end === requested.end &&
+    (read.start.date !== undefined) === requested.allDay &&
+    (read.location ?? undefined) === (requested.location ?? undefined) &&
+    (read.description ?? undefined) === (requested.description ?? undefined)
+  );
+}
+
+/** The card title and the detail of a change, as the owner reads them. */
+function updateDetail(
+  merged: ReturnType<typeof mergedValues>,
+  entry: SnapshotEntry,
+  destination: SnapshotEntry | undefined,
+  before: TargetServerArgs['before'],
+  recurrence: string | undefined,
+  scope: 'one' | 'following',
+  overlaps: CalendarCard['overlaps'],
+): string {
+  const changes: string[] = [];
+  if (merged.title !== before.title) {
+    changes.push(`le titre devient « ${merged.title ?? '(sans titre)'} »`);
+  }
+  if (
+    merged.start !== before.start ||
+    merged.end !== before.end ||
+    merged.allDay !== before.allDay
+  ) {
+    const was = before.allDay
+      ? `toute la journée du ${frenchDay(before.start.slice(0, 10))}`
+      : `de ${frenchTime(before.start)} à ${frenchTime(before.end)}`;
+    const becomes = merged.allDay
+      ? `toute la journée du ${frenchDay(merged.start.slice(0, 10))}`
+      : `de ${frenchTime(merged.start)} à ${frenchTime(merged.end)}`;
+    changes.push(`l'horaire passe de ${was} à ${becomes}`);
+  }
+  if (merged.location !== before.location) {
+    changes.push(
+      merged.location === undefined
+        ? 'le lieu est retiré'
+        : `le lieu devient « ${merged.location} »`,
+    );
+  }
+  if (merged.description !== before.description) {
+    changes.push(
+      merged.description === undefined
+        ? 'la description est retirée'
+        : `la description devient « ${merged.description} »`,
+    );
+  }
+  if (destination !== undefined) changes.push(`l'événement va dans l'agenda ${destination.name}`);
+  const where = merged.location === undefined ? '' : `, à ${merged.location}`;
+  const lines = [
+    `Modifier « ${merged.title ?? '(sans titre)'} » : ${
+      changes.length === 0 ? 'rien ne change' : changes.join(', ')
+    }.`,
+    `Événement : ${
+      merged.allDay
+        ? `toute la journée du ${frenchDay(merged.start.slice(0, 10))}`
+        : `le ${frenchDay(merged.start.slice(0, 10))}, de ${frenchTime(merged.start)} à ${frenchTime(merged.end)}`
+    }${where} (agenda ${(destination ?? entry).name}).`,
+    ...(merged.description === undefined ? [] : [`Description : ${merged.description}`]),
+    ...(recurrence === undefined
+      ? []
+      : [
+          `Se répète : ${recurrence}. L'action porte sur ${
+            scope === 'one' ? 'cette occurrence seule' : 'cette occurrence et toutes les suivantes'
+          }.`,
+        ]),
+    ...(overlaps === undefined
+      ? []
+      : [
+          `Chevauche : ${overlaps.items
+            .map(({ title, start, end }) => `${title} (${frenchTime(start)}–${frenchTime(end)})`)
+            .join(
+              ', ',
+            )}${overlaps.count > overlaps.items.length ? ` et ${String(overlaps.count - overlaps.items.length)} autre` : ''}.`,
+        ]),
+  ];
+  return lines.join('\n');
+}
+
+/**
+ * The tool that proposes a change of an event of the owner's Google Calendar. A `write` tool:
+ * confirmed, it changes the fields that differ, protected by the version read at the proposal
+ * (`If-Match`), then moves the event when the owner chose another calendar — two writes, the
+ * change first. For an event that repeats, « following » first shortens the series at the
+ * occurrence (its version protects it too), then creates the new series from it, under the
+ * identifier of the action: whatever happens, a 412 never means that half the work is done.
+ */
+export function createCalendarUpdateTool({
+  calendar,
+}: {
+  calendar: WritableCalendarClient;
+}): ToolDefinition<typeof updateParameters> {
+  const definition: ToolDefinition<typeof updateParameters> = {
+    name: CALENDAR_UPDATE_TOOL_NAME,
+    description:
+      "Propose a change of an event of the owner's Google Calendar. Nothing is changed: the " +
+      'owner reads it on a card, may edit it, and applies it. Name the event by the calendar ' +
+      'reference and the event id an earlier result of calendar_events gave. Give only the ' +
+      'fields that change. Times are local, in the time zone calendar_events gave, with no ' +
+      'offset. For an event that repeats, name one occurrence (an instance) and leave scope out ' +
+      'for this one alone, or give `following` for it and the ones after — never the whole ' +
+      'series. The event takes no reminder, no guest and no video call. Never say it is done: ' +
+      'the owner confirms it on the card first.',
+    parameters: updateParameters,
+    kind: 'write',
+    labels: [],
+    serverArgs: {
+      key: SERVER_ARGS_KEY,
+      collect: (context, modelArgs) => collectTarget(calendar, context, modelArgs),
+    },
+    proposal: async (rawArgs, { signal }) => {
+      const args = rawArgs as UpdateArgs;
+      const snapshot = args.google;
+      if (snapshot === undefined)
+        throw new Error(`No server arguments: ${CALENDAR_UPDATE_TOOL_NAME}`);
+      const zone = snapshot.timeZone;
+      const { entry, series, scope } = assertTarget(args, snapshot);
+      const merged = mergedValues(args, snapshot);
+      assertCoherent(
+        merged.start,
+        merged.end,
+        merged.allDay,
+        zone,
+        `Not proposed: the change of « ${merged.title ?? 'the event'} » does not hold together.`,
+        `Le changement de l'événement ne tient pas debout.`,
+      );
+      const destination =
+        args.moveTo === undefined || args.moveTo === entry.ref
+          ? undefined
+          : byRef({ calendars: snapshot.calendars, timeZone: zone }, args.moveTo);
+      if (args.moveTo !== undefined && args.moveTo !== entry.ref) {
+        if (!destination?.writable) {
+          throw new ProposalRefusal(
+            `${UNKNOWN_CALENDAR} The writable calendars: ${writableList({ calendars: snapshot.calendars, timeZone: zone })}.`,
+            UNKNOWN_CALENDAR_FOR_OWNER,
+          );
+        }
+        if (series !== undefined) {
+          throw new ProposalRefusal(INSTANCE_MOVE, INSTANCE_MOVE_FOR_OWNER);
+        }
+      }
+      // The overlaps follow the event as it will be, never as it stands.
+      const overlaps = await overlapsOf(
+        calendar,
+        { calendars: snapshot.calendars, timeZone: zone },
+        merged.start,
+        merged.end,
+        merged.allDay,
+        zone,
+        { calendarId: snapshot.calendarId, eventId: snapshot.eventId, seriesId: series?.id },
+        signal,
+      );
+      const before: CalendarCardBefore = {};
+      if (merged.title !== snapshot.before.title) before.title = snapshot.before.title;
+      if (merged.start !== snapshot.before.start) before.start = snapshot.before.start;
+      if (merged.end !== snapshot.before.end) before.end = snapshot.before.end;
+      if (merged.allDay !== snapshot.before.allDay) before.allDay = snapshot.before.allDay;
+      if (merged.location !== snapshot.before.location) before.location = snapshot.before.location;
+      if (merged.description !== snapshot.before.description) {
+        before.description = snapshot.before.description;
+      }
+      if (destination !== undefined) before.calendar = cardCalendarOf(entry);
+      const after = {
+        ...(merged.title === undefined ? {} : { title: merged.title }),
+        start: merged.start,
+        end: merged.end,
+        allDay: merged.allDay,
+        ...(merged.location === undefined ? {} : { location: merged.location }),
+        ...(merged.description === undefined ? {} : { description: merged.description }),
+        calendar: cardCalendarOf(destination ?? entry),
+      };
+      const recurrence = recurrenceText(
+        series === undefined ? snapshot.before.recurrence : series.recurrence,
+      );
+      const writableCalendars = snapshot.calendars
+        .filter(({ writable }) => writable)
+        .map(({ ref, name, color }) => ({ ref, name, ...(color === null ? {} : { color }) }));
+      return {
+        title: `Modifier l'événement : ${merged.title ?? '(sans titre)'}`,
+        detail: updateDetail(
+          merged,
+          entry,
+          destination,
+          snapshot.before,
+          recurrence,
+          scope,
+          overlaps,
+        ),
+        calendar: {
+          operation: 'update',
+          event: after,
+          ...(Object.keys(before).length === 0 ? {} : { before }),
+          ...(recurrence === undefined ? {} : { recurrence }),
+          ...(series === undefined ? {} : { scope }),
+          ...(overlaps === undefined ? {} : { overlaps }),
+          writableCalendars,
+          timeZone: zone,
+        },
+      };
+    },
+    proposedNote: (proposal) => {
+      const overlaps = (proposal as { calendar?: CalendarCard }).calendar?.overlaps;
+      if (overlaps === undefined) return {};
+      return {
+        untrustedOverlaps:
+          `The event would overlap ${String(overlaps.count)} event(s) after the change: ` +
+          overlaps.items.map(({ title, start, end }) => `${title} (${start}–${end})`).join(', ') +
+          '. Say it to the owner; it never blocks the change.',
+      };
+    },
+    execute: async (args, context): Promise<ToolResult> => {
+      const { actionId } = context;
+      if (actionId === undefined) return { ok: false, error: NO_ACTION };
+      return underExecutionDeadline(context, async (signal) =>
+        runUpdate(calendar, args, context, actionId, signal),
+      );
+    },
+  };
+  return definition;
+}
+
+/** The instant an event starts at, from the values the action asks for. */
+function startInstantOf(start: string, allDay: boolean, zone: string): number | undefined {
+  return instantOfStamp(start, zone);
+}
+
+/** The rule of a series, cut just before the occurrence the action starts the new one at. */
+function withUntil(rule: string, until: string): string {
+  const parts = rule
+    .slice('RRULE:'.length)
+    .split(';')
+    .filter((piece) => piece !== '' && !/^(UNTIL|COUNT)=/i.test(piece));
+  return `RRULE:${[...parts, `UNTIL=${until}`].join(';')}`;
+}
+
+/** The UNTIL of a rule, as Google reads it: a UTC instant, or a date for an all-day series. */
+function untilValue(instant: number, allDay: boolean): string {
+  if (allDay) {
+    const day = new Date(instant).toISOString().slice(0, 10);
+    const [year, month, date] = day.split('-').map(Number);
+    return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (date ?? 1) - 1))
+      .toISOString()
+      .slice(0, 10)
+      .replaceAll('-', '');
+  }
+  const at = new Date(instant - 1_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  return at;
+}
+
+/** Whether the series is already cut where the action wants it: an earlier attempt did it. */
+async function seriesCut(
+  calendar: WritableCalendarClient,
+  calendarId: string,
+  seriesId: string,
+  fromInstant: number,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const instances = await calendar.instances(
+    calendarId,
+    seriesId,
+    { timeMin: new Date(fromInstant).toISOString() },
+    signal,
+  );
+  return instances.every(({ status }) => status === 'cancelled');
+}
+
+/** The values of the event the action asks for, as a read-back must show them. */
+function requestedOf(merged: ReturnType<typeof mergedValues>): {
+  title: string | undefined;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location: string | undefined;
+  description: string | undefined;
+} {
+  return {
+    title: merged.title,
+    start: merged.start,
+    end: merged.end,
+    allDay: merged.allDay,
+    location: merged.location,
+    description: merged.description,
+  };
+}
+
+/** The result of a change done: its label, and the link of the event as it now stands. */
+function doneUpdate(event: CalendarEvent | undefined): ToolResult {
+  const url = resultLink(event?.htmlLink);
+  return {
+    ok: true,
+    value: { label: 'Événement modifié', ...(url === undefined ? {} : { url }) },
+  };
+}
+
+/** The change refused: the event changed elsewhere, or is no longer there. */
+function failureOfKind(kind: 'changed' | 'gone'): ToolResult {
+  return {
+    ok: false,
+    error: kind === 'changed' ? CHANGED_ELSEWHERE : GONE,
+    failure: kind,
+  };
+}
+
+/**
+ * Carries a confirmed change out: the fields that differ first, under the version read at the
+ * proposal, then the move to the calendar the owner chose. Every refusal of Google is turned
+ * into the reason the card shows; a 412 is read back before it says `changed`, for the answer of
+ * an earlier attempt may have been lost.
+ */
+async function runUpdate(
+  calendar: WritableCalendarClient,
+  args: UpdateArgs,
+  context: ToolContext,
+  actionId: string,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  const snapshot = args.google;
+  if (snapshot === undefined) return { ok: false, error: NO_ACTION };
+  const entry = targetOf(snapshot);
+  if (!entry?.writable) {
+    return { ok: false, error: 'The calendar of the action is unknown.' };
+  }
+  const zone = snapshot.timeZone;
+  const destination =
+    args.moveTo === undefined || args.moveTo === entry.ref
+      ? undefined
+      : byRef({ calendars: snapshot.calendars, timeZone: zone }, args.moveTo);
+  if (args.moveTo !== undefined && args.moveTo !== entry.ref && !destination?.writable) {
+    return { ok: false, error: 'The calendar of the action is unknown.' };
+  }
+  const merged = mergedValues(args, snapshot);
+  const requested = requestedOf(merged);
+  const patch = patchOf(args, snapshot, zone);
+  const { series } = scopeOf(args.scope, snapshot);
+  const scope = args.scope ?? 'one';
+
+  // An event that repeats, « following »: the series first, then the new one from the occurrence.
+  if (scope === 'following' && series !== undefined) {
+    return followSeries(calendar, snapshot, series, merged, actionId, signal);
+  }
+
+  // An earlier attempt may have moved the event already: look in the destination first.
+  if (destination !== undefined) {
+    const moved = await calendar
+      .getEvent(destination.id, snapshot.eventId, signal)
+      .catch(() => undefined);
+    if (moved !== undefined && matches(moved, requested, zone)) return doneUpdate(moved);
+  }
+
+  let current: CalendarEvent | undefined;
+  if (Object.keys(patch).length > 0) {
+    try {
+      current = await calendar.patchEvent(
+        snapshot.calendarId,
+        snapshot.eventId,
+        patch,
+        { ifMatch: snapshot.etag },
+        signal,
+      );
+    } catch (error) {
+      if (error instanceof GoogleError && error.status === 412) {
+        // The answer of a first attempt may have been lost: read the event back before saying
+        // that it changed elsewhere. Nothing the action writes may have happened yet.
+        current = await calendar
+          .getEvent(snapshot.calendarId, snapshot.eventId, signal)
+          .catch(() => undefined);
+        if (current === undefined) return failureOfKind('gone');
+        if (!matches(current, requested, zone)) return failureOfKind('changed');
+      } else if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
+        return failureOfKind('gone');
+      } else {
+        return writeFailureOf(error, signal);
+      }
+    }
+  } else {
+    // Nothing to change: the move alone. The event must still be the one the card was built for.
+    current = await calendar
+      .getEvent(snapshot.calendarId, snapshot.eventId, signal)
+      .catch(() => undefined);
+    if (current === undefined) {
+      // Not in the calendar it was proposed in: an earlier attempt may have moved it.
+      if (destination !== undefined) {
+        const moved = await calendar
+          .getEvent(destination.id, snapshot.eventId, signal)
+          .catch(() => undefined);
+        if (moved !== undefined && matches(moved, requested, zone)) return doneUpdate(moved);
+      }
+      return failureOfKind('gone');
+    }
+    if (current.etag !== snapshot.etag) return failureOfKind('changed');
+  }
+
+  if (destination === undefined) return doneUpdate(current);
+  try {
+    const moved = await calendar.moveEvent(
+      snapshot.calendarId,
+      snapshot.eventId,
+      destination.id,
+      { ifMatch: current.etag },
+      signal,
+    );
+    return doneUpdate(moved);
+  } catch (error) {
+    if (error instanceof GoogleError && error.status === 412) {
+      return failureOfKind('changed');
+    }
+    if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
+      // Not in the calendar it was proposed in: an earlier attempt may have moved it.
+      const moved = await calendar
+        .getEvent(destination.id, snapshot.eventId, signal)
+        .catch(() => undefined);
+      if (moved !== undefined && matches(moved, requested, zone)) return doneUpdate(moved);
+      return failureOfKind('gone');
+    }
+    return writeFailureOf(error, signal);
+  }
+}
+
+/**
+ * Carries « following » out: the old series is shortened just before the occurrence, its own
+ * version protecting it, then the new series is created from the occurrence, under the
+ * identifier of the action. A 412 therefore only ever stands for a change made elsewhere, while
+ * nothing was written; an attempt cut short between the two writes is retried whole.
+ */
+async function followSeries(
+  calendar: WritableCalendarClient,
+  snapshot: TargetServerArgs,
+  series: NonNullable<TargetServerArgs['series']>,
+  merged: ReturnType<typeof mergedValues>,
+  actionId: string,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  const zone = snapshot.timeZone;
+  const read = await calendar
+    .getEvent(snapshot.calendarId, series.id, signal)
+    .catch(() => undefined);
+  if (read === undefined) return failureOfKind('gone');
+  const startInstant = startInstantOf(merged.start, merged.allDay, zone);
+  if (startInstant === undefined)
+    return { ok: false, error: TIMEOUT, outage: true, failure: 'outage' };
+  if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+    try {
+      await calendar.patchEvent(
+        snapshot.calendarId,
+        series.id,
+        {
+          recurrence: [
+            withUntil(
+              read.recurrence?.[0] ?? series.recurrence[0] ?? '',
+              untilValue(startInstant, merged.allDay),
+            ),
+          ],
+        },
+        { ifMatch: snapshot.series?.etag ?? series.etag },
+        signal,
+      );
+    } catch (error) {
+      if (error instanceof GoogleError && error.status === 412) {
+        const reread = await calendar
+          .getEvent(snapshot.calendarId, series.id, signal)
+          .catch(() => undefined);
+        if (reread === undefined) return failureOfKind('gone');
+        if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+          return failureOfKind('changed');
+        }
+      } else if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
+        return failureOfKind('gone');
+      } else {
+        return writeFailureOf(error, signal);
+      }
+    }
+  }
+  // The new series: the values the action asks for, the rules the series had, the identifier of
+  // the action — so that a second attempt finds it instead of creating it twice.
+  const id = eventIdForAction(actionId);
+  try {
+    const created = await calendar.insertEvent(
+      snapshot.calendarId,
+      {
+        id,
+        ...(merged.title === undefined ? {} : { summary: merged.title }),
+        start: merged.allDay
+          ? { date: merged.start }
+          : { dateTime: `${merged.start}:00`, timeZone: zone },
+        end: merged.allDay
+          ? { date: dayAfter(merged.end) }
+          : { dateTime: `${merged.end}:00`, timeZone: zone },
+        ...(merged.location === undefined ? {} : { location: merged.location }),
+        ...(merged.description === undefined ? {} : { description: merged.description }),
+        recurrence: series.recurrence,
+      },
+      signal,
+    );
+    return doneUpdate(created);
+  } catch (error) {
+    if (error instanceof GoogleError && error.status === 409) {
+      try {
+        return doneUpdate(await calendar.getEvent(snapshot.calendarId, id, signal));
+      } catch (readError) {
+        return writeFailureOf(readError, signal);
+      }
+    }
+    return writeFailureOf(error, signal);
+  }
+}
+
+/** The card title and the detail of a deletion, as the owner reads them. */
+function deleteDetail(
+  before: TargetServerArgs['before'],
+  entry: SnapshotEntry,
+  recurrence: string | undefined,
+  scope: 'one' | 'following',
+): string {
+  const when = before.allDay
+    ? `toute la journée du ${frenchDay(before.start.slice(0, 10))}`
+    : `de ${frenchTime(before.start)} à ${frenchTime(before.end)}`;
+  const lines = [
+    `Supprimer « ${before.title ?? '(sans titre)'} » le ${frenchDay(before.start.slice(0, 10))}, ${when}${
+      before.location === undefined ? '' : `, à ${before.location}`
+    } (agenda ${entry.name}).`,
+    ...(before.description === undefined ? [] : [`Description : ${before.description}`]),
+    ...(recurrence === undefined
+      ? []
+      : [
+          `Se répète : ${recurrence}. L'action porte sur ${
+            scope === 'one' ? 'cette occurrence seule' : 'cette occurrence et toutes les suivantes'
+          }.`,
+        ]),
+    ...(scope === 'following'
+      ? [
+          "Si l'opération s'arrête entre les deux écritures, les occurrences suivantes restent " +
+            'supprimées tant que la nouvelle série n’a pas été créée.',
+        ]
+      : []),
+  ];
+  return lines.join('\n');
+}
+
+/**
+ * The tool that proposes a deletion of an event of the owner's Google Calendar. A `write` tool:
+ * confirmed, it deletes it, protected by the version read at the proposal (`If-Match`). For an
+ * event that repeats, « following » shortens the series at the occurrence, so that the ones
+ * before it stay; never the whole series.
+ */
+export function createCalendarDeleteTool({
+  calendar,
+}: {
+  calendar: WritableCalendarClient;
+}): ToolDefinition<typeof deleteParameters> {
+  const definition: ToolDefinition<typeof deleteParameters> = {
+    name: CALENDAR_DELETE_TOOL_NAME,
+    description:
+      "Propose to delete an event of the owner's Google Calendar. Nothing is deleted: the owner " +
+      'reads it on a card, and deletes it (there is nothing to edit on a deletion). Name the ' +
+      'event by the calendar reference and the event id an earlier result of calendar_events ' +
+      'gave. For an event that repeats, name one occurrence and leave scope out for this one ' +
+      'alone, or give `following` for it and the ones after it — never the whole series. Never ' +
+      'say it is done: the owner confirms it on the card first.',
+    parameters: deleteParameters,
+    kind: 'write',
+    labels: [],
+    serverArgs: {
+      key: SERVER_ARGS_KEY,
+      collect: (context, modelArgs) => collectTarget(calendar, context, modelArgs),
+    },
+    proposal: (rawArgs) => {
+      const args = rawArgs as DeleteArgs;
+      const snapshot = args.google;
+      if (snapshot === undefined)
+        throw new Error(`No server arguments: ${CALENDAR_DELETE_TOOL_NAME}`);
+      const { entry, series, scope } = assertTarget(args, snapshot);
+      const { before } = snapshot;
+      const title = before.title ?? '(sans titre)';
+      const recurrence = recurrenceText(
+        series === undefined ? before.recurrence : series.recurrence,
+      );
+      return {
+        title: `Supprimer « ${title} » ?`,
+        detail: deleteDetail(before, entry, recurrence, scope),
+        calendar: {
+          operation: 'delete',
+          event: {
+            ...(before.title === undefined ? {} : { title: before.title }),
+            start: before.start,
+            end: before.end,
+            allDay: before.allDay,
+            ...(before.location === undefined ? {} : { location: before.location }),
+            ...(before.description === undefined ? {} : { description: before.description }),
+            calendar: cardCalendarOf(entry),
+          },
+          ...(recurrence === undefined ? {} : { recurrence }),
+          ...(series === undefined ? {} : { scope }),
+          timeZone: snapshot.timeZone,
+        },
+      };
+    },
+    execute: async (args, context): Promise<ToolResult> => {
+      const { actionId } = context;
+      if (actionId === undefined) return { ok: false, error: NO_ACTION };
+      return underExecutionDeadline(context, async (signal) => runDelete(calendar, args, signal));
+    },
+  };
+  return definition;
+}
+
+/** Carries a confirmed deletion out, with the same care for the reasons as a change. */
+async function runDelete(
+  calendar: WritableCalendarClient,
+  args: DeleteArgs,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  const snapshot = args.google;
+  if (snapshot === undefined) return { ok: false, error: NO_ACTION };
+  const entry = targetOf(snapshot);
+  if (!entry?.writable) {
+    return { ok: false, error: 'The calendar of the action is unknown.' };
+  }
+  const { series } = scopeOf(args.scope, snapshot);
+  const scope = args.scope ?? 'one';
+  const done = (): ToolResult => ({ ok: true, value: { label: 'Événement supprimé' } });
+
+  // An event that repeats, « following »: the series is shortened, the occurrences before stay.
+  if (scope === 'following' && series !== undefined) {
+    const read = await calendar
+      .getEvent(snapshot.calendarId, series.id, signal)
+      .catch(() => undefined);
+    if (read === undefined) return done();
+    const startInstant = instantOfStamp(snapshot.before.start, snapshot.timeZone);
+    if (startInstant === undefined)
+      return { ok: false, error: TIMEOUT, outage: true, failure: 'outage' };
+    if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+      try {
+        await calendar.patchEvent(
+          snapshot.calendarId,
+          series.id,
+          {
+            recurrence: [
+              withUntil(
+                read.recurrence?.[0] ?? series.recurrence[0] ?? '',
+                untilValue(startInstant, snapshot.before.allDay),
+              ),
+            ],
+          },
+          { ifMatch: snapshot.series?.etag ?? series.etag },
+          signal,
+        );
+      } catch (error) {
+        if (error instanceof GoogleError && error.status === 412) {
+          const reread = await calendar
+            .getEvent(snapshot.calendarId, series.id, signal)
+            .catch(() => undefined);
+          if (reread === undefined) return done();
+          if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+            return failureOfKind('changed');
+          }
+        } else if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
+          return done();
+        } else {
+          return writeFailureOf(error, signal);
+        }
+      }
+    }
+    return done();
+  }
+
+  try {
+    await calendar.deleteEvent(
+      snapshot.calendarId,
+      snapshot.eventId,
+      { ifMatch: snapshot.etag },
+      signal,
+    );
+    return done();
+  } catch (error) {
+    // Gone, whatever brought it there: an earlier attempt whose answer was lost, or someone
+    // else. Either way the event is no longer in the calendar, which is what was asked.
+    if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
+      return done();
+    }
+    if (error instanceof GoogleError && error.status === 412) return failureOfKind('changed');
+    return writeFailureOf(error, signal);
+  }
+}

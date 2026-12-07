@@ -115,7 +115,7 @@ function localDayOf(instant: number, timeZone: string): string {
 }
 
 /** The offset, in milliseconds the zone runs ahead of UTC, at one instant. */
-function offsetAt(instant: number, timeZone: string): number {
+export function offsetAt(instant: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
