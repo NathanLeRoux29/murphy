@@ -33,6 +33,7 @@ Le design et le plan de l'étape sont écrits à l'issue de la discussion, dans 
 | Plus tard — Cuisine (repas, recettes, courses) | Repas de la semaine, propositions de recettes, ingrédients disponibles, liste de courses                | Ordre et contenu décidés plus tard                                                                                           |
 | Plus tard — Muscu et préparation physique      | Séances générées, ajoutées à l'agenda, suivi                                                            | Ordre et contenu décidés plus tard                                                                                           |
 | Plus tard — Briefing, actualités, dépenses     | Briefing du matin (agenda, rappels, listes), fils d'actualité (RSS), suivi des dépenses                 | Mis de côté le 2026-12-07 pour s'y pencher vraiment plus tard                                                                |
+| Plus tard — Plusieurs utilisateurs             | Un conteneur par personne (sous-dossier de `~/murphy/data`) ou de vrais comptes dans un même serveur      | Idée notée le 2026-12-07 ; à discuter le moment venu ([serveur dans Docker](../specs/2026-12-07-serveur-docker-design.md)) |
 
 ## Documents antérieurs
 
