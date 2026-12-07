@@ -308,14 +308,11 @@ export async function disconnectGoogle({
   }
   const http = createGoogleHttp(timers === undefined ? {} : { timers });
   // Google answers 400 to the revocation of a token it no longer knows: the access is already
-  // gone (removed from the Google account), not an outage. Anything else is one.
+  // gone (removed from the Google account), not an outage. Any other status is one.
   const outcome = await revokeGoogleToken({ http, oauthUrl }, connection.refreshToken, NEVER).then(
     () => 'revoked' as const,
     (caught: unknown) =>
-      caught instanceof GoogleError &&
-      caught.status !== null &&
-      caught.status >= 400 &&
-      caught.status < 500
+      caught instanceof GoogleError && caught.status === 400
         ? ('alreadyGone' as const)
         : ('failed' as const),
   );

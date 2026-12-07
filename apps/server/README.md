@@ -1365,7 +1365,7 @@ pnpm --filter @murphy/server google:disconnect     # sur le PC
 docker exec murphy node dist/google-disconnect.js   # dans Docker
 ```
 
-La commande révoque le jeton chez Google, puis efface la connexion de la base : « Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC. ». Si Google ne répond pas, la connexion est effacée quand même, et la commande dit de retirer aussi Murphy des accès du compte Google (page « Sécurité » du compte, connexions à des applications tierces), avec un code de sortie non nul. Elle n'a pas besoin de `GOOGLE_CLIENT_ID` ni de `GOOGLE_CLIENT_SECRET`.
+La commande révoque le jeton chez Google, puis efface la connexion de la base : « Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC. ». Si Google répond que le jeton n'existe plus chez lui (« Agenda Google déconnecté : accès déjà retiré chez Google, effacé sur le PC. ») — accès retiré depuis le compte Google ou déconnexion refaite — l'accès est effacé sur le PC et la commande se termine bien. Si Google ne répond pas, la connexion est effacée quand même, et la commande dit de retirer aussi Murphy des accès du compte Google (page « Sécurité » du compte, connexions à des applications tierces), avec un code de sortie non nul. Elle n'a pas besoin de `GOOGLE_CLIENT_ID` ni de `GOOGLE_CLIENT_SECRET`.
 
 ### État de l'agenda : `GET /calendar/status`
 

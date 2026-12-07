@@ -27,10 +27,10 @@ type FakeConsent = 'grant' | 'deny' | 'without-calendar' | 'without-refresh-toke
 
 /**
  * How the next request goes wrong (the consent page aside): `invalid_grant` (a 400 as the token
- * endpoint gives it), an error answer, no answer at all, an answer that is no JSON, or an answer
- * held until `release()`.
+ * endpoint gives it), an error answer, no answer at all, an answer that is no JSON, an answer
+ * held until `release()`, or a 429 (`too-many`, another 4xx than 400).
  */
-type FakeGoogleFailure = 'invalid_grant' | 'error' | 'hang' | 'unreadable' | 'delay';
+type FakeGoogleFailure = 'invalid_grant' | 'error' | 'hang' | 'unreadable' | 'delay' | 'too-many';
 
 /** A code the consent page gave, waiting for its exchange. */
 interface PendingCode {
@@ -253,6 +253,10 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     }
     if (failure === 'error') {
       sendJson(res, 500, { error: 'internal_failure' });
+      return;
+    }
+    if (failure === 'too-many') {
+      sendJson(res, 429, { error: 'rate_limit' });
       return;
     }
     if (failure === 'unreadable') {

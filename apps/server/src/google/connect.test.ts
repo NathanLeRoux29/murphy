@@ -376,6 +376,20 @@ describe('google:disconnect', () => {
     ]);
   });
 
+  it('treats another 4xx than 400 as an outage, with its message and exit code', async () => {
+    db.googleConnection.save({
+      refreshToken: 'faux-rafraichir',
+      scope: FAKE_GOOGLE_CALENDAR_SCOPE,
+    });
+    fake.failures.push('too-many');
+    const term = terminal();
+    expect(await disconnect(term)).toBe(1);
+    expect(db.googleConnection.get()).toBeUndefined();
+    expect(term.printed).toEqual([
+      'Google ne répond pas : accès effacé sur le PC ; retire aussi Murphy des accès de ton compte Google.',
+    ]);
+  });
+
   it('says so when the calendar was not connected', async () => {
     const term = terminal();
     expect(await disconnect(term)).toBe(0);
