@@ -120,7 +120,7 @@ describe('actionProposalSchema', () => {
           start: '2026-12-08T14:30',
           end: '2026-12-08T15:30',
           allDay: false,
-          calendar: { name: 'Perso', color: '#7986CB', primary: true },
+          calendar: { ref: 'cal-1234abcd', name: 'Perso', color: '#7986CB', primary: true },
         },
         timeZone: 'Europe/Paris',
       },

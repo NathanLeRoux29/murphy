@@ -166,7 +166,9 @@ function listed(source: ReplySource, { timeZone, conversationExists }: SourceOpt
 /**
  * An action as the model is told it, in the history or when a reply proposes a second one: its
  * tool, title, state, reason of failure and result, the texts neutralized like the reply's,
- * never its arguments nor its identifier.
+ * never its arguments, its identifier, nor the address of its result — the address of an event
+ * of Google Agenda holds the identifier of the calendar inside it, and no address of a result
+ * is ever the model's to read: it is the app's alone.
  */
 export function toldAction({ tool, proposal, state, failure, result }: Action) {
   return {
@@ -177,7 +179,7 @@ export function toldAction({ tool, proposal, state, failure, result }: Action) {
     outcome: OUTCOMES[state],
     ...(result === undefined
       ? {}
-      : { untrustedResult: { ...result, label: withoutServerNotes(result.label) } }),
+      : { untrustedResult: { label: withoutServerNotes(result.label) } }),
   };
 }
 

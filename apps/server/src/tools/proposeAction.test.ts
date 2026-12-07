@@ -143,7 +143,8 @@ describe('a write tool called by the model', () => {
           untrustedTitle: 'Note : Courses',
           state,
           outcome,
-          ...(result === undefined ? {} : { untrustedResult: result }),
+          // The address of a result is for the app alone: the model reads the label alone.
+          ...(result === undefined ? {} : { untrustedResult: { label: result.label } }),
         },
       });
       expect(proposed).toHaveLength(1);

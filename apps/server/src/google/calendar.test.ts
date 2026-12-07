@@ -268,6 +268,7 @@ describe('listEvents', () => {
         start: { dateTime: '2026-01-15T14:00:00+01:00' },
         end: { dateTime: '2026-01-15T15:00:00+01:00' },
         recurringEventId: 'serie-atelier',
+        originalStartTime: { dateTime: '2026-01-15T14:00:00+01:00' },
       },
       {
         id: 'evt-invitation',
@@ -687,6 +688,23 @@ describe('the writes of the calendar client', () => {
     expect((await client.getEvent(PRIMARY, 'evt-musculation', signal))?.summary).toBe(
       'Musculation déplacée',
     );
+  });
+
+  it('sends the rules of a series a change brings, in the body Google reads', async () => {
+    const before = await client.getEvent(PRIMARY, 'serie-atelier', signal);
+    await client.patchEvent(
+      PRIMARY,
+      'serie-atelier',
+      { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20260115T125959Z'] },
+      { ifMatch: before?.etag ?? '' },
+      signal,
+    );
+    expect(fake.written.at(-1)).toEqual({
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20260115T125959Z'],
+    });
+    // The fake applied it, as Google would: the series now ends there.
+    const after = await client.getEvent(PRIMARY, 'serie-atelier', signal);
+    expect(after?.recurrence).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20260115T125959Z']);
   });
 
   it('deletes an event with its version, then answers 410, as 404 for one it never held', async () => {

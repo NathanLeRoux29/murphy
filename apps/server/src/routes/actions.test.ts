@@ -286,10 +286,13 @@ describe('action routes', () => {
       ]) {
         const response = await t.edit(args);
         expect(response.statusCode).toBe(200);
+        // The card says what the server filled; the app, which reads the arguments, never sees
+        // the key the server owns (`hideArgKeys`).
         expect(actionSchema.parse(response.json())).toMatchObject({
-          args: { title: 'Marché', body: 'Pommes.', stamp: 'du serveur' },
+          args: { title: 'Marché', body: 'Pommes.' },
           proposal: { title: 'Marché', detail: 'Pommes. (du serveur)' },
         });
+        expect(t.db.actions.get(t.action.id)?.args).toMatchObject({ stamp: 'du serveur' });
       }
     });
 
@@ -381,7 +384,7 @@ describe('action routes', () => {
 
       expect(response.statusCode).toBe(200);
       expect(actionSchema.parse(response.json())).toMatchObject({
-        args: { title: 'Marché', body: 'Pommes.', stamp: 'du serveur' },
+        args: { title: 'Marché', body: 'Pommes.' },
         proposal: { title: 'Marché', detail: 'Pommes. (reçu : du serveur)' },
       });
     });
@@ -937,7 +940,8 @@ describe('action routes', () => {
       const reviewed = actionSchema.parse(response.json());
       expect(reviewed).toMatchObject({
         state: 'pending',
-        args: { ...REVIEW_NOTE, stamp: 'du serveur 1' },
+        // The app reads the arguments without the key the server owns.
+        args: { ...REVIEW_NOTE },
         proposal: { title: REVIEW_NOTE.title, detail: `${REVIEW_NOTE.body} (du serveur 1)` },
       });
       expect(reviewed.failure).toBeUndefined();

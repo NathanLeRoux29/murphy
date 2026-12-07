@@ -57,6 +57,11 @@ interface FakeEvent {
   recurrence?: string[];
   /** Set on the instances of a recurring event: the id of the series. */
   recurringEventId?: string;
+  /**
+   * Set on the instances of a recurring event: the start the rule gives them, even when the
+   * occurrence was moved elsewhere (`starts` then differs).
+   */
+  originalStarts?: Date;
   /** Whether the event shows the owner as busy (`opaque`, by default) or available. */
   transparency?: 'opaque' | 'transparent';
   /** The owner's seat at the event, as Google gives it on an invitation. */
@@ -219,6 +224,7 @@ const defaultEvents = (): FakeEvent[] => [
     starts: new Date('2026-01-15T14:00:00+01:00'),
     ends: new Date('2026-01-15T15:00:00+01:00'),
     recurringEventId: 'serie-atelier',
+    originalStarts: new Date('2026-01-15T14:00:00+01:00'),
   },
   {
     calendarId: 'proprietaire@exemple.test',
@@ -347,6 +353,9 @@ function asGoogleEvent(event: FakeEvent, zone: string, etag: string): Record<str
     ...(event.description === undefined ? {} : { description: event.description }),
     ...(event.recurrence === undefined ? {} : { recurrence: event.recurrence }),
     ...(event.recurringEventId === undefined ? {} : { recurringEventId: event.recurringEventId }),
+    ...(event.originalStarts === undefined
+      ? {}
+      : { originalStartTime: { dateTime: zonedIso(event.originalStarts, zone) } }),
     ...(event.transparency === undefined ? {} : { transparency: event.transparency }),
     ...(event.id === undefined ? {} : { htmlLink: htmlLinkOf(event.id) }),
     ...(event.self === undefined
@@ -728,10 +737,44 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       if (given['summary'] === '') delete event.summary;
       else event.summary = given['summary'];
     }
-    if (given['start'] !== undefined)
-      Object.assign(event, startOf(given), { date: undefined, starts: undefined });
-    if (given['end'] !== undefined)
-      Object.assign(event, endOf(given), { endDate: undefined, ends: undefined });
+    // As Google's patch does, the objects merge: a field keeps its value unless the request
+    // gives the other kind, or gives it as null to clear it.
+    const start = given['start'];
+    if (typeof start === 'object' && start !== null) {
+      const asked = start as Record<string, unknown>;
+      if ('date' in asked) {
+        delete event.starts;
+        if (asked['date'] === null) delete event.date;
+        else if (typeof asked['date'] === 'string') event.date = asked['date'];
+      }
+      if ('dateTime' in asked) {
+        delete event.date;
+        if (asked['dateTime'] === null) delete event.starts;
+        else if (typeof asked['dateTime'] === 'string') {
+          const zone =
+            typeof asked['timeZone'] === 'string' ? asked['timeZone'] : calendar.timeZone;
+          event.starts = new Date(instantOfWall(asked['dateTime'], zone));
+        }
+      }
+    }
+    const end = given['end'];
+    if (typeof end === 'object' && end !== null) {
+      const asked = end as Record<string, unknown>;
+      if ('date' in asked) {
+        delete event.ends;
+        if (asked['date'] === null) delete event.endDate;
+        else if (typeof asked['date'] === 'string') event.endDate = asked['date'];
+      }
+      if ('dateTime' in asked) {
+        delete event.endDate;
+        if (asked['dateTime'] === null) delete event.ends;
+        else if (typeof asked['dateTime'] === 'string') {
+          const zone =
+            typeof asked['timeZone'] === 'string' ? asked['timeZone'] : calendar.timeZone;
+          event.ends = new Date(instantOfWall(asked['dateTime'], zone));
+        }
+      }
+    }
     if (typeof given['location'] === 'string') {
       if (given['location'] === '') delete event.location;
       else event.location = given['location'];
@@ -739,6 +782,9 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     if (typeof given['description'] === 'string') {
       if (given['description'] === '') delete event.description;
       else event.description = given['description'];
+    }
+    if (Array.isArray(given['recurrence'])) {
+      event.recurrence = given['recurrence'].map(String);
     }
     bumpEtag(event);
     return [200, asGoogleEvent(event, calendar.timeZone, etagOf(event))];

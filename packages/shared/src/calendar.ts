@@ -18,8 +18,9 @@ export type CalendarRef = z.infer<typeof calendarRefSchema>;
 /** A stamp of the card: `2026-12-08T14:30` for a timed event, `2026-12-08` for an all-day one. */
 const stampSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/);
 
-/** A calendar of the card, with its color and its note: the principal one or a shared one. */
+/** A calendar of the card, with its reference, its color and its note: principal or shared. */
 const cardCalendarSchema = z.object({
+  ref: calendarRefSchema,
   name: displayTextSchema,
   color: z.string().regex(CALENDAR_COLOR_PATTERN).optional(),
   primary: z.boolean(),
@@ -50,6 +51,7 @@ const cardWritableCalendarSchema = z.object({
   ref: calendarRefSchema,
   name: displayTextSchema,
   color: z.string().regex(CALENDAR_COLOR_PATTERN).optional(),
+  primary: z.boolean(),
 });
 
 /**
@@ -62,7 +64,8 @@ const cardWritableCalendarSchema = z.object({
  * on it and the ones after it (`following`). `overlaps` counts the events the period crosses,
  * three shown at most, without ever blocking anything; `writableCalendars` lists the calendars
  * the panel « Modifier » may propose, on a creation and an update. All the times are in
- * `timeZone`, the zone of the calendar the action acts in.
+ * `timeZone`, the zone the times of the tools follow: the one of the primary calendar, which
+ * Google answers with, even when the action acts on another calendar of the account.
  */
 export const calendarCardSchema = z.object({
   operation: z.enum(['create', 'update', 'delete']),

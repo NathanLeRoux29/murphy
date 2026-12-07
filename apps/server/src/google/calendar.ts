@@ -67,6 +67,11 @@ export interface CalendarEvent {
   description?: string;
   /** The recurrence rules of a series; none on an instance, which carries `recurringEventId`. */
   recurrence?: string[];
+  /**
+   * Set on the instances of a recurring event: the start the rule gives them, even when the
+   * occurrence was moved elsewhere (`start` then differs).
+   */
+  originalStartTime?: { date?: string; dateTime?: string };
   /** The owner's seat at the event, when Google gave one (an invitation). */
   self?: { organizer: boolean; responseStatus: string };
   /** Set on the instances of a recurring event: the id of the series. */
@@ -93,8 +98,8 @@ interface NewCalendarEvent {
 /** The fields an update changes: a field given as `''` is cleared, as Google's patch does. */
 interface CalendarEventPatch {
   summary?: string;
-  start?: { date?: string; dateTime?: string; timeZone?: string };
-  end?: { date?: string; dateTime?: string; timeZone?: string };
+  start?: { date?: string | null; dateTime?: string | null; timeZone?: string };
+  end?: { date?: string | null; dateTime?: string | null; timeZone?: string };
   location?: string;
   description?: string;
   /** The rules of a series, when the change shortens it (`UNTIL` instead of `COUNT`). */
@@ -123,6 +128,11 @@ export interface EventInfo {
   transparency?: 'opaque' | 'transparent' | undefined;
   /** Set on the instances of a recurring event: the id of the series. */
   recurringEventId?: string | undefined;
+  /**
+   * Set on the instances of a recurring event: the start the rule gives them, even when the
+   * occurrence was moved elsewhere (`start` then differs).
+   */
+  originalStartTime?: { date?: string | undefined; dateTime?: string | undefined } | undefined;
   /** The owner's seat at the event, when Google gave one. */
   self?: SelfAttendee | undefined;
 }
@@ -245,6 +255,7 @@ const fullEventSchema = object({
   description: string().optional(),
   recurrence: array(string()).optional(),
   recurringEventId: string().optional(),
+  originalStartTime: startSchema.optional(),
   transparency: zodEnum(['opaque', 'transparent']).optional(),
   htmlLink: string().optional(),
   attendees: array(
@@ -266,6 +277,7 @@ const eventSchema = object({
   description: string().optional(),
   transparency: zodEnum(['opaque', 'transparent']).optional(),
   recurringEventId: string().optional(),
+  originalStartTime: startSchema.optional(),
   attendees: array(
     object({
       self: boolean().optional(),
@@ -298,6 +310,7 @@ function readEvent(raw: unknown): EventInfo | undefined {
     description,
     transparency,
     recurringEventId,
+    originalStartTime,
     attendees,
   } = parsed.data;
   if (start === undefined || (start.date === undefined && start.dateTime === undefined)) {
@@ -324,6 +337,7 @@ function readEvent(raw: unknown): EventInfo | undefined {
     ...(text === undefined ? {} : { description: text }),
     ...(transparency === undefined ? {} : { transparency }),
     ...(recurringEventId === undefined ? {} : { recurringEventId }),
+    ...(originalStartTime === undefined ? {} : { originalStartTime: pair(originalStartTime) }),
     ...(self === undefined
       ? {}
       : {
@@ -372,6 +386,7 @@ function readFullEvent(raw: unknown): CalendarEvent | undefined {
     transparency,
     htmlLink,
     attendees,
+    originalStartTime,
   } = parsed.data;
   if (start === undefined || (start.date === undefined && start.dateTime === undefined)) {
     return undefined;
@@ -394,6 +409,7 @@ function readFullEvent(raw: unknown): CalendarEvent | undefined {
     ...(description === undefined ? {} : { description }),
     ...(recurrence === undefined ? {} : { recurrence }),
     ...(recurringEventId === undefined ? {} : { recurringEventId }),
+    ...(originalStartTime === undefined ? {} : { originalStartTime: pair(originalStartTime) }),
     ...(transparency === undefined ? {} : { transparency }),
     ...(htmlLink === undefined ? {} : { htmlLink }),
     ...(attendees === undefined
@@ -565,6 +581,7 @@ export function createCalendarClient({
         ...(patch.end === undefined ? {} : { end: patch.end }),
         ...(patch.location === undefined ? {} : { location: patch.location }),
         ...(patch.description === undefined ? {} : { description: patch.description }),
+        ...(patch.recurrence === undefined ? {} : { recurrence: patch.recurrence }),
       };
       return readFullEventOrThrow(
         await call(

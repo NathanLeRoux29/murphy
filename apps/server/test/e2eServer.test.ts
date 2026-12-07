@@ -1018,10 +1018,9 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(action).toMatchObject({
       tool: REPORT_ISSUE_TOOL_NAME,
       state: 'pending',
-      args: {
-        ...E2E_BUG,
-        context: { previousTools: [], tools: [], date: expect.any(String) as unknown },
-      },
+      // The arguments the server filled itself (here, the context of the reply) are not the
+      // app's to read: what it sees is what the model sent, alone.
+      args: { ...E2E_BUG },
       proposal: { title: E2E_BUG.title },
     });
     expect(action.proposal.detail).toContain('## Ce qui était attendu');

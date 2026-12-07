@@ -14,7 +14,7 @@ const timedEvent = {
   end: '2026-12-08T15:30',
   allDay: false,
   location: 'Atelier',
-  calendar: { name: 'Perso', color: '#7986CB', primary: true },
+  calendar: { ref: 'cal-1234abcd', name: 'Perso', color: '#7986CB', primary: true },
 };
 
 /** A full card of a creation, the way a write tool builds it. */
@@ -26,8 +26,8 @@ const createCard = {
     items: [{ title: 'Dentiste', start: '2026-12-08T14:00', end: '2026-12-08T15:00' }],
   },
   writableCalendars: [
-    { ref: 'cal-1234abcd', name: 'Perso', color: '#7986CB' },
-    { ref: 'cal-5678efab', name: 'Famille', color: '#9A69C7' },
+    { ref: 'cal-1234abcd', name: 'Perso', color: '#7986CB', primary: true },
+    { ref: 'cal-5678efab', name: 'Famille', color: '#9A69C7', primary: false },
   ],
   timeZone: 'Europe/Paris',
 };
@@ -48,7 +48,7 @@ const deleteCard = {
     start: '2026-12-08T14:00',
     end: '2026-12-08T15:00',
     allDay: false,
-    calendar: { name: 'Perso', primary: true },
+    calendar: { ref: 'cal-1234abcd', name: 'Perso', primary: true },
   },
   recurrence: 'Chaque semaine, le mardi',
   scope: 'one',
@@ -134,11 +134,18 @@ describe('calendarCardSchema', () => {
         start: '2026-12-08',
         end: '2026-12-09',
         allDay: true,
-        calendar: { name: 'Agenda partagé', primary: false },
+        calendar: { ref: 'cal-11112222', name: 'Agenda partagé', primary: false },
       },
       timeZone: 'Europe/Paris',
     };
     expect(calendarCardSchema.parse(bare)).toEqual(bare);
+  });
+
+  it('carries the reference of every calendar, and the note principal or not', () => {
+    // Two calendars may share a name (« Agenda partagé »): the reference tells them apart, for
+    // the panel « Modifier » and the app.
+    expect(timedEvent.calendar.ref).toMatch(/^cal-[0-9a-f]+$/);
+    for (const entry of createCard.writableCalendars) expect(typeof entry.primary).toBe('boolean');
   });
 
   it('pins a color as Google gives it, #RRGGBB', () => {

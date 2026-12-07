@@ -40,7 +40,24 @@ export interface StoredAction extends Action {
   updatedAt: number;
 }
 
-/** The action as the app reads it: without the reply it belongs to. */
+/**
+ * The keys of the arguments the server filled itself (`serverArgs`), which the app never reads:
+ * the Google id of a calendar, say, which the app only ever sees as its reference. Set once the
+ * tools are known, before the server listens; the run keeps the whole arguments for itself.
+ */
+let hiddenArgKeys: ReadonlySet<string> = new Set();
+
+export function hideArgKeys(keys: readonly (string | undefined)[]): void {
+  hiddenArgKeys = new Set(keys.filter((key): key is string => key !== undefined));
+}
+
+/** The arguments as the app reads them: without the keys the server filled itself. */
+function argsForApp(args: ActionArgs): ActionArgs {
+  if (hiddenArgKeys.size === 0) return args;
+  return Object.fromEntries(Object.entries(args).filter(([key]) => !hiddenArgKeys.has(key)));
+}
+
+/** The action as the app reads it: without the reply it belongs to, nor the server's keys. */
 export function shownAction({
   id,
   tool,
@@ -55,7 +72,7 @@ export function shownAction({
     tool,
     state,
     proposal,
-    args,
+    args: argsForApp(args),
     ...(result === undefined ? {} : { result }),
     ...(failure === undefined ? {} : { failure }),
   };
@@ -433,7 +450,11 @@ export function createActionStore(
         // A row this version cannot read is left out, never the whole conversation.
         const action = toAction(row);
         if (action === undefined) continue;
-        byMessage.set(row.messageId, [...(byMessage.get(row.messageId) ?? []), action]);
+        byMessage.set(row.messageId, [
+          ...(byMessage.get(row.messageId) ?? []),
+          // As the app reads it: without the keys the server filled itself.
+          { ...action, args: argsForApp(action.args) },
+        ]);
       }
       return byMessage;
     },

@@ -10,9 +10,11 @@ import type {
 import { GoogleError } from '../google/http.js';
 import { calendarRefs } from './calendarEvents.js';
 import { ProposalRefusal, ProposalUnavailable } from './proposeAction.js';
+import { manualTimers } from '../../test/timers.js';
 import { toolContext } from '../../test/toolContext.js';
 import type { ToolContext, ToolDefinition } from './registry.js';
 import { CALENDAR_CREATE_TOOL_NAME, createCalendarCreateTool } from './calendarWrite.js';
+import { CALENDAR_WRITE_UNAVAILABLE } from './calendarCard.js';
 
 /** The owner's calendars, as the client gives them. */
 const CALENDARS: CalendarInfo[] = [
@@ -65,6 +67,25 @@ function event(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
 
 /** How the next answer of the stub goes wrong, the state standing when it is `undefined`. */
 type Behavior = 'throw-disconnected' | 'throw-outage' | 'conflict' | 'gone' | 'gone-forever';
+
+/** The fields of a start or an end a patch brings, its nulls (a cleared field) dropped. */
+function withoutNulls(given: {
+  date?: string | null;
+  dateTime?: string | null;
+  timeZone?: string;
+}): {
+  date?: string;
+  dateTime?: string;
+  timeZone?: string;
+} {
+  return {
+    ...(given.date === null || given.date === undefined ? {} : { date: given.date }),
+    ...(given.dateTime === null || given.dateTime === undefined
+      ? {}
+      : { dateTime: given.dateTime }),
+    ...(given.timeZone === undefined ? {} : { timeZone: given.timeZone }),
+  };
+}
 
 /**
  * A calendar client that answers from a small state, and records every write it was asked: what
@@ -178,15 +199,19 @@ class StubCalendar implements WritableCalendarClient {
     const { status, event: read } = this.answer(calendarId, eventId, this.scripted.shift());
     if (status !== 200) throw new GoogleError('unavailable', status);
     const current = read ?? { ...event(), id: eventId };
-    const changed = {
-      ...current,
-      ...(patch.summary === undefined ? {} : { summary: patch.summary }),
-      ...(patch.start === undefined ? {} : { start: patch.start }),
-      ...(patch.end === undefined ? {} : { end: patch.end }),
-      ...(patch.location === undefined ? {} : { location: patch.location }),
-      ...(patch.description === undefined ? {} : { description: patch.description }),
-      etag: '"2"',
-    };
+    // As Google does, an empty string clears the field: the read back holds it no more.
+    const changed: CalendarEvent = { ...current, etag: '"2"' };
+    if (patch.summary !== undefined) changed.summary = patch.summary;
+    if (patch.start !== undefined) changed.start = withoutNulls(patch.start);
+    if (patch.end !== undefined) changed.end = withoutNulls(patch.end);
+    if (patch.location !== undefined) {
+      if (patch.location === '') delete changed.location;
+      else changed.location = patch.location;
+    }
+    if (patch.description !== undefined) {
+      if (patch.description === '') delete changed.description;
+      else changed.description = patch.description;
+    }
     this.events.set(`${calendarId}/${eventId}`, changed);
     return Promise.resolve(changed);
   }
@@ -221,6 +246,12 @@ class StubCalendar implements WritableCalendarClient {
       destination,
       ...(ifMatch === undefined ? {} : { ifMatch }),
     });
+    const scripted = this.scripted.shift();
+    if (scripted === 'throw-disconnected') throw new GoogleError('disconnected');
+    if (scripted === 'throw-outage') throw new GoogleError('unavailable');
+    if (scripted === 'conflict') throw new GoogleError('unavailable', 412);
+    if (scripted === 'gone') throw new GoogleError('unavailable', 404);
+    if (scripted === 'gone-forever') throw new GoogleError('unavailable', 410);
     const moved = this.events.get(`${calendarId}/${eventId}`);
     if (moved === undefined) throw new GoogleError('unavailable', 404);
     this.events.delete(`${calendarId}/${eventId}`);
@@ -397,7 +428,7 @@ describe('the calendar_create_event tool', () => {
 
   it.each([
     ['a title over 120 characters', { ...CREATE_ARGS, title: 'a'.repeat(121) }],
-    ['a title with hidden characters', { ...CREATE_ARGS, title: 'Garagiste‮' }],
+    ['a title with hidden characters', { ...CREATE_ARGS, title: 'Garagiste\u202E' }],
     ['an empty title', { ...CREATE_ARGS, title: '   ' }],
     ['a place over 200 characters', { ...CREATE_ARGS, location: 'a'.repeat(201) }],
     ['a description over 2000 characters', { ...CREATE_ARGS, description: 'a'.repeat(2001) }],
@@ -1233,5 +1264,389 @@ describe('the calendar_delete_event tool, the run', () => {
     const tool = createCalendarDeleteTool({ calendar: targetCalendar() });
     const { args } = okOf(await propose(tool, DELETE_ARGS));
     expect(await tool.execute(args as never, toolContext())).toMatchObject({ ok: false });
+  });
+});
+
+/**
+ * The cases the relectures of the pull request brought back: the reasons of the card during the
+ * run, the values Google holds bounded, the texts the owner reads, and the deadline of the run.
+ */
+describe('the tools of the calendar, the cases seen again', () => {
+  /** Overrides one method of the stub, typed as the client has it. */
+  function override<K extends keyof WritableCalendarClient>(
+    calendar: StubCalendar,
+    method: K,
+    given: WritableCalendarClient[K],
+  ): void {
+    (calendar as unknown as Record<string, unknown>)[method] = given;
+  }
+
+  /** An occurrence of the fixed series, and the series itself, in the stub. */
+  function seriesCalendar(): StubCalendar {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"7"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261208T130000Z',
+        etag: '"8"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    return calendar;
+  }
+
+  /** The model's arguments to change the fixed occurrence of the series, « following ». */
+  const FOLLOWING_ARGS = {
+    calendar: PERSO,
+    eventId: 'serie-atelier_20261208T130000Z',
+    scope: 'following' as const,
+    start: '2026-12-08T16:00',
+    end: '2026-12-08T17:00',
+  };
+
+  describe('the proposal, what Google holds', () => {
+    it('refuses an event Google cancelled, in a change as in a deletion', async () => {
+      const cancelled = new StubCalendar().put(event({ status: 'cancelled' }));
+      const update = createCalendarUpdateTool({ calendar: cancelled });
+      const refusedUpdate = await propose(update, UPDATE_ARGS);
+      expect(refusedUpdate).toMatchObject({ ok: false });
+      expect(refusedUpdate.error ?? '').not.toContain('@');
+      const deletion = createCalendarDeleteTool({ calendar: cancelled });
+      const refusedDeletion = await propose(deletion, DELETE_ARGS);
+      expect(refusedDeletion).toMatchObject({ ok: false });
+    });
+
+    it('bounds the values Google holds, so that the card stays within its lengths', async () => {
+      const calendar = new StubCalendar().put(
+        event({
+          summary: 'x'.repeat(150),
+          location: 'y'.repeat(250),
+          description: 'z'.repeat(2500),
+        }),
+      );
+      const tool = createCalendarUpdateTool({ calendar });
+      const { proposal } = okOf(
+        await propose(tool, { ...UPDATE_ARGS, title: 'Autre', location: '', description: '' }),
+      );
+      const before = cardOf(proposal)['before'] as {
+        title?: string;
+        location?: string;
+        description?: string;
+      };
+      expect(before.title).toHaveLength(120);
+      expect(before.location).toHaveLength(200);
+      expect(before.description).toHaveLength(2000);
+    });
+
+    it('refuses a changeable title with hidden characters', async () => {
+      const tool = createCalendarUpdateTool({ calendar: targetCalendar() });
+      await expect(propose(tool, { ...UPDATE_ARGS, title: 'Garagiste‮' })).rejects.toThrow();
+    });
+
+    it('refuses to move one occurrence of a series to another calendar', async () => {
+      const tool = createCalendarUpdateTool({ calendar: seriesCalendar() });
+      const refused = await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-atelier_20261208T130000Z',
+        scope: 'one',
+        moveTo: FAMILLE,
+        start: '2026-12-08T16:00',
+        end: '2026-12-08T17:00',
+      });
+      expect(refused).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('occurrence') as unknown,
+      });
+    });
+
+    it('refuses the proposal when Google cannot be reached to list the overlaps', async () => {
+      const calendar = dayCalendar();
+      (calendar as { listEvents: WritableCalendarClient['listEvents'] }).listEvents =
+        (): Promise<EventsAnswer> => Promise.reject(new GoogleError('unavailable'));
+      const tool = createCalendarCreateTool({ calendar });
+      const refused = await propose(tool, CREATE_ARGS);
+      expect(refused).toEqual({ ok: false, error: CALENDAR_WRITE_UNAVAILABLE });
+    });
+
+    it('cites the overlaps, the ones beyond three counted as « autres »', async () => {
+      const calendar = new StubCalendar().list(
+        'perso@exemple.test',
+        ['Un', 'Deux', 'Trois', 'Quatre', 'Cinq'].map((summary) =>
+          event({
+            id: `evt-${summary.toLowerCase()}`,
+            summary,
+            start: { dateTime: '2026-12-08T14:00:00+01:00' },
+            end: { dateTime: '2026-12-08T16:00:00+01:00' },
+          }),
+        ),
+      );
+      const tool = createCalendarCreateTool({ calendar });
+      const { proposal } = okOf(await propose(tool, CREATE_ARGS));
+      const detail = (proposal as { detail: string }).detail;
+      expect(detail).toContain('Chevauche :');
+      expect(detail).toContain(' et 2 autres.');
+    });
+
+    it('says the whole days of a creation over several days', async () => {
+      const tool = createCalendarCreateTool({ calendar: new StubCalendar() });
+      const { proposal } = okOf(
+        await propose(tool, {
+          title: 'Absence',
+          start: '2026-12-08',
+          end: '2026-12-10',
+          allDay: true,
+        }),
+      );
+      expect((proposal as { detail: string }).detail).toContain(
+        'toute la journée, du mardi 8 décembre au jeudi 10 décembre',
+      );
+    });
+  });
+
+  describe('the card of a change or a deletion', () => {
+    it('warns of the cut in two writes on a « following » change, and on that one alone', async () => {
+      const update = createCalendarUpdateTool({ calendar: seriesCalendar() });
+      const { proposal } = okOf(await propose(update, FOLLOWING_ARGS));
+      expect((proposal as { detail: string }).detail).toContain('entre les deux écritures');
+      const deletion = createCalendarDeleteTool({ calendar: seriesCalendar() });
+      const refused = await propose(deletion, {
+        calendar: PERSO,
+        eventId: 'serie-atelier_20261208T130000Z',
+        scope: 'following',
+      });
+      const { proposal: deleted } = okOf(refused);
+      expect((deleted as { detail: string }).detail).not.toContain('entre les deux écritures');
+    });
+
+    it('says the place is removed, and sends the empty place Google clears', async () => {
+      const calendar = targetCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { proposal, args } = okOf(await propose(tool, { ...UPDATE_ARGS, location: '' }));
+      expect((proposal as { detail: string }).detail).toContain('le lieu est retiré');
+      await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+      expect(calendar.writes[0]?.body).toMatchObject({ location: '' });
+    });
+
+    it('changes an all-day event into a timed one, the fields of the other kind cleared', async () => {
+      const calendar = new StubCalendar().put(
+        event({
+          id: 'evt-journee',
+          summary: 'Absence',
+          start: { date: '2026-12-08' },
+          end: { date: '2026-12-09' },
+        }),
+      );
+      const tool = createCalendarUpdateTool({ calendar });
+      const { proposal, args } = okOf(
+        await propose(tool, {
+          calendar: PERSO,
+          eventId: 'evt-journee',
+          start: '2026-12-08T09:00',
+          end: '2026-12-08T10:00',
+          allDay: false,
+        }),
+      );
+      expect((proposal as { detail: string }).detail).toContain(
+        "l'horaire passe de toute la journée à de 09 h à 10 h",
+      );
+      await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+      expect(calendar.writes[0]?.body).toEqual({
+        start: { dateTime: '2026-12-08T09:00:00', timeZone: 'Europe/Paris', date: null },
+        end: { dateTime: '2026-12-08T10:00:00', timeZone: 'Europe/Paris', date: null },
+      });
+    });
+
+    it('keeps the whole days of an all-day event, the end the last day included', async () => {
+      const calendar = new StubCalendar().put(
+        event({
+          id: 'evt-journee',
+          summary: 'Absence',
+          start: { date: '2026-12-08' },
+          end: { date: '2026-12-09' },
+        }),
+      );
+      const tool = createCalendarUpdateTool({ calendar });
+      const { proposal } = okOf(
+        await propose(tool, {
+          calendar: PERSO,
+          eventId: 'evt-journee',
+          start: '2026-12-08',
+          end: '2026-12-10',
+          allDay: true,
+        }),
+      );
+      expect((proposal as { detail: string }).detail).toContain(
+        'du mardi 8 décembre au jeudi 10 décembre',
+      );
+    });
+  });
+
+  describe('the run, the reasons of the card', () => {
+    it('says Google is down when the look-up in the destination calendar fails', async () => {
+      const calendar = targetCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, { ...UPDATE_ARGS, moveTo: FAMILLE }));
+      calendar.scripted.push('throw-outage');
+      expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject(
+        {
+          ok: false,
+          failure: 'outage',
+          outage: true,
+        },
+      );
+      // Nothing was written: the run stopped before the change itself.
+      expect(calendar.writes).toEqual([]);
+    });
+
+    it('says Google is down when the read back after a 412 fails', async () => {
+      const calendar = targetCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, UPDATE_ARGS));
+      calendar.scripted.push('conflict', 'throw-outage');
+      expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject(
+        {
+          ok: false,
+          failure: 'outage',
+          outage: true,
+        },
+      );
+    });
+
+    it('says the agenda is disconnected when the series cannot be read', async () => {
+      const calendar = seriesCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+      calendar.scripted.push('throw-disconnected');
+      expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject(
+        {
+          ok: false,
+          failure: 'disconnected',
+        },
+      );
+      expect(calendar.writes).toEqual([]);
+    });
+
+    it('says the change is in place when the move alone is refused, with no reason to reopen', async () => {
+      const calendar = targetCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, { ...UPDATE_ARGS, moveTo: FAMILLE }));
+      // The change goes through, and the move alone is refused: the event changed elsewhere
+      // after it. « Revoir » would reopen an action half done, which no reason may invite.
+      calendar.scripted.push(undefined, undefined, 'conflict');
+      const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+      expect(result).toMatchObject({ ok: false, error: expect.any(String) as unknown });
+      expect(result).not.toHaveProperty('failure');
+    });
+
+    it('says Google is down when the look-up after a refused move fails', async () => {
+      const calendar = targetCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, { ...UPDATE_ARGS, moveTo: FAMILLE }));
+      calendar.scripted.push(undefined, undefined, 'gone', 'throw-outage');
+      expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject(
+        {
+          ok: false,
+          failure: 'outage',
+          outage: true,
+        },
+      );
+    });
+
+    it('does not create the new series without the count of what went before', async () => {
+      const calendar = seriesCalendar();
+      calendar.put(
+        event({
+          id: 'serie-atelier',
+          etag: '"7"',
+          summary: 'Atelier',
+          start: { dateTime: '2026-12-01T14:00:00+01:00' },
+          end: { dateTime: '2026-12-01T15:00:00+01:00' },
+          recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10;UNTIL=20261208T125959Z'],
+        }),
+      );
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+      // An earlier attempt cut the series: the occurrence it acted on is cancelled since.
+      calendar.put(event({ id: 'serie-atelier_20261208T130000Z', status: 'cancelled' }));
+      // The count of the occurrences gone cannot be read: no new series without it, or the
+      // series the action starts would repeat without end.
+      override(
+        calendar,
+        'instances',
+        (calendarId: string, eventId: string, window: { timeMin?: string; timeMax?: string }) =>
+          window.timeMax !== undefined
+            ? Promise.reject(new GoogleError('unavailable'))
+            : StubCalendar.prototype.instances.call(calendar, calendarId, eventId, window),
+      );
+      const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+      expect(result).toMatchObject({ ok: false, failure: 'outage', outage: true });
+      expect(calendar.writes.map(({ method }) => method)).not.toContain('insert');
+    });
+
+    it('cuts the series at the hour the rule gave the occurrence, not the one it was moved to', async () => {
+      const calendar = seriesCalendar();
+      calendar.put(
+        event({
+          id: 'serie-atelier_20261208T130000Z',
+          etag: '"8"',
+          summary: 'Atelier',
+          start: { dateTime: '2026-12-08T14:00:00+01:00' },
+          end: { dateTime: '2026-12-08T15:00:00+01:00' },
+          recurringEventId: 'serie-atelier',
+          originalStartTime: { dateTime: '2026-12-08T09:00:00+01:00' },
+        }),
+      );
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+      await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+      expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
+        eventId: 'serie-atelier',
+        body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T075959Z'] },
+      });
+    });
+
+    it('stops at the deadline of the execution, the run answered as an outage', async () => {
+      const calendar = targetCalendar();
+      override(
+        calendar,
+        'patchEvent',
+        (
+          _calendarId: string,
+          _eventId: string,
+          _patch: unknown,
+          _guard: unknown,
+          signal: AbortSignal,
+        ) =>
+          new Promise<never>((_resolve, reject) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                reject(new Error('Interrompu.'));
+              },
+              { once: true },
+            );
+          }),
+      );
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, UPDATE_ARGS));
+      const timers = manualTimers();
+      const run = tool.execute(args as never, toolContext({ actionId: ACTION_ID, timers }));
+      timers.advance(25_000);
+      expect(await run).toMatchObject({ ok: false, failure: 'outage', outage: true });
+      // The timer of the deadline is cleared, whatever the way the run ended.
+      expect(timers.pending()).toBe(0);
+    });
   });
 });

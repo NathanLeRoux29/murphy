@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { MAX_TIMER_MS, type Config } from './config.js';
 import { registerCore } from './core.js';
+import { hideArgKeys } from './db/actions.js';
 import type { Db } from './db/client.js';
 import { acceptEmptyJsonBody } from './jsonBody.js';
 import { clientErrorHandler, frameworkErrorHandler } from './errors.js';
@@ -183,6 +184,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       tools: deps.tools.all(),
     },
   });
+  // What the server filled itself in the arguments of an action, the app never reads: the Google
+  // id of a calendar, say, which it only ever sees as its reference.
+  hideArgKeys(deps.tools.all().map((tool) => tool.serverArgs?.key));
   await app.register(personalityRoutes, { db: deps.db });
   await app.register(memoryRoutes, { db: deps.db });
   await app.register(greetingRoutes, { greetings });

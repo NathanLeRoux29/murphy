@@ -31,8 +31,8 @@ const SHOWN_OVERLAPS = 3;
 /**
  * One calendar of the snapshot the server took at the proposal: everything the tools need of the
  * owner's calendars while the action waits, so that no request to Google is ever needed again to
- * read a reference, a color or a zone. The Google ids stay there: they never reach the model nor
- * the app, which read the references.
+ * read a reference, a color or a zone. The Google ids stay there: they never reach the model,
+ * and the app only ever reads the references (the arguments the app receives leave them out).
  */
 export interface SnapshotEntry {
   ref: string;
@@ -94,13 +94,44 @@ export function byId(snapshot: CalendarSnapshot, id: string): SnapshotEntry | un
   return snapshot.calendars.find((entry) => entry.id === id);
 }
 
-/** The calendar a card shows: its name, its color when Google gave one, its note. */
+/** The calendar a card shows: its reference, its name, its color when Google gave one, its note. */
 export function cardCalendarOf(entry: SnapshotEntry): CalendarCardEvent['calendar'] {
   return {
+    ref: entry.ref,
     name: entry.name,
     ...(entry.color === null ? {} : { color: entry.color }),
     primary: entry.primary,
   };
+}
+
+/** The calendars the panel « Modifier » may propose, on a creation and an update. */
+export function writableCalendarsOf(snapshot: CalendarSnapshot): CalendarCard['writableCalendars'] {
+  return snapshot.calendars
+    .filter(({ writable }) => writable)
+    .map(({ ref, name, color, primary }) => ({
+      ref,
+      name,
+      primary,
+      ...(color === null ? {} : { color }),
+    }));
+}
+
+/** The default calendar of a creation: the primary one, or the first writable one. */
+export function defaultWritableOf(snapshot: CalendarSnapshot): SnapshotEntry | undefined {
+  return (
+    snapshot.calendars.find(({ primary, writable }) => primary && writable) ??
+    snapshot.calendars.find(({ writable }) => writable)
+  );
+}
+
+/** The line a card and a detail cite the overlaps with: « Dentiste (14 h–15 h) et 1 autre ». */
+export function overlapsLine(overlaps: NonNullable<CalendarCard['overlaps']>): string {
+  const shown = overlaps.items
+    .map(({ title, start, end }) => `${title} (${frenchTime(start)}–${frenchTime(end)})`)
+    .join(', ');
+  const others = overlaps.count - overlaps.items.length;
+  if (others <= 0) return `Chevauche : ${shown}.`;
+  return `Chevauche : ${shown} et ${String(others)} autre${others > 1 ? 's' : ''}.`;
 }
 
 /** The instant of a wall time (`2026-12-08T14:30`) in `zone`; `undefined` when it does not exist. */
@@ -187,9 +218,8 @@ function overlapWindow(
   const period = periodOf(start, end, allDay, zone);
   if (period === undefined) return undefined;
   if (allDay) {
-    const [first] = [start];
     return {
-      timeMin: dayBounds(first, zone),
+      timeMin: dayBounds(start, zone),
       timeMax: dayBounds(dayAfter(end), zone),
     };
   }
@@ -353,7 +383,7 @@ export function recurrenceText(recurrence: readonly string[] | undefined): strin
       : `${items.slice(0, -1).join(', ')} et ${items.at(-1) ?? ''}`;
   switch (freq) {
     case 'DAILY':
-      if (days !== undefined) return 'Se répète';
+      if (byday.length > 0) return 'Se répète';
       return interval === 1 ? 'Chaque jour' : `Tous les ${String(interval)} jours`;
     case 'WEEKLY': {
       const base = interval === 1 ? 'Chaque semaine' : `Toutes les ${String(interval)} semaines`;
