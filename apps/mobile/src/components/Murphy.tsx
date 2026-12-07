@@ -1,13 +1,14 @@
 import { memo, useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { Animated, View } from 'react-native';
+import { Animated, View, type ViewStyle } from 'react-native';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 
 import type { MurphyAccessory } from '../format/activity';
 import { mascotColors } from '../theme';
 import { useReducedMotion } from './useReducedMotion';
 
-/** The moods of the mascot (spec §3.1), and `travaille` while a tool works (#103). */
-export type MurphyMood = 'content' | 'reflechit' | 'oups' | 'dodo' | 'travaille';
+/** The moods of the mascot (spec §3.1), `travaille` while a tool works (#103) and `ecrit` while
+ * the reply comes in (#261). */
+export type MurphyMood = 'content' | 'reflechit' | 'ecrit' | 'oups' | 'dodo' | 'travaille';
 
 export interface MurphyProps {
   mood: MurphyMood;
@@ -26,6 +27,7 @@ export interface MurphyProps {
 export const MURPHY_LABELS: Readonly<Record<MurphyMood, string>> = Object.freeze({
   content: 'Murphy est content',
   reflechit: 'Murphy réfléchit',
+  ecrit: 'Murphy écrit',
   oups: 'Murphy a eu un souci',
   dodo: 'Murphy fait dodo',
   travaille: 'Murphy travaille',
@@ -36,6 +38,9 @@ export const MURPHY_LABELS: Readonly<Record<MurphyMood, string>> = Object.freeze
 const VIEW_BOX = '0 0 100 100';
 // The « z » of `dodo` sits above the bubble: the grid grows upwards (and sideways, to stay square).
 const DODO_VIEW_BOX = '-9 -18 118 118';
+// The thought bubble of `reflechit` (#261) sits above too: three grey dots, and the eyes of the
+// look that travels under them. Square as well, wide enough for the dots on the right.
+const REFLECHIT_VIEW_BOX = '-14 -26 128 128';
 
 const STROKE = {
   stroke: mascotColors.face,
@@ -61,6 +66,47 @@ const cheeks = (
   </>
 );
 
+/** The face of a Murphy busy with his hand: at work, or writing (#261). */
+const WORKING_FACE = (
+  <G>
+    {eyes(42, 41, 6.5)}
+    <Path d="M47 55 Q52 59 57 55" {...STROKE} />
+    {cheeks}
+  </G>
+);
+
+/** The eyes of `reflechit`, drawn apart: `LookingEyes` moves them while he thinks. */
+const THINKING_EYES = eyes(41, 33, 7);
+
+/** The three grey dots of the thought bubble of `reflechit`, above the bubble, to the right. */
+const THOUGHT_DOTS = (
+  <G>
+    <Circle cx={66} cy={-14} r={4} fill={mascotColors.thought} />
+    <Circle cx={78} cy={-14} r={4} fill={mascotColors.thought} />
+    <Circle cx={90} cy={-14} r={4} fill={mascotColors.thought} />
+  </G>
+);
+
+/** The pencil of `ecrit`, held at the bottom right of the bubble, lead down and to the left. */
+const PENCIL = (
+  <G>
+    <Path
+      d="M64 92 L88 64"
+      stroke={mascotColors.pencil}
+      strokeWidth={9}
+      strokeLinecap="round"
+      fill="none"
+    />
+    <Path
+      d="M64 92 L61 96"
+      stroke={mascotColors.body}
+      strokeWidth={5}
+      strokeLinecap="round"
+      fill="none"
+    />
+  </G>
+);
+
 const FACES: Record<MurphyMood, ReactElement> = {
   content: (
     <G>
@@ -69,12 +115,13 @@ const FACES: Record<MurphyMood, ReactElement> = {
       {cheeks}
     </G>
   ),
-  // Eyes up and to the side, mouth flat: thinking.
+  // Mouth flat, and the little dot against the bubble: thinking. The eyes travel above, drawn by
+  // `LookingEyes` — the same eyes as here, but moving.
   reflechit: (
     <G>
-      {eyes(41, 33, 7)}
       <Path d="M45 52 L55 52" {...STROKE} />
       {cheeks}
+      <Circle cx={80} cy={0} r={2.6} fill={mascotColors.thought} />
     </G>
   ),
   // Smaller eyes, a frown, no cheeks.
@@ -84,14 +131,9 @@ const FACES: Record<MurphyMood, ReactElement> = {
       <Path d="M41 57 Q50 48 59 57" {...STROKE} />
     </G>
   ),
-  // Eyes down and to the right, towards what it holds, a small smile: busy.
-  travaille: (
-    <G>
-      {eyes(42, 41, 6.5)}
-      <Path d="M47 55 Q52 59 57 55" {...STROKE} />
-      {cheeks}
-    </G>
-  ),
+  // Eyes down and to the right, towards what the hand does, a small smile: busy, or writing.
+  travaille: WORKING_FACE,
+  ecrit: WORKING_FACE,
   // Closed eyes, and a « z » above the bubble.
   dodo: (
     <G>
@@ -249,9 +291,188 @@ function Wobble({ children }: { children: ReactNode }) {
   return <Animated.View style={{ transform: [{ rotate }] }}>{children}</Animated.View>;
 }
 
+/** How long a whole look around takes, how far the eyes go, how long a pulse and a scribble take,
+ * all on the 100-unit grid of the drawing (mockup of #261, part 1 option A and part 2 option A). */
+const LOOK_MS = 3200;
+const LOOK_UNITS = 4;
+const PULSE_MS = 1200;
+const SCRIBBLE_MS = 700;
+
+/** A part of the mascot drawn apart, over the drawing, in the same square grid: an absolutely
+ * positioned view of the same size, so that its content stands where the grid puts it, and moves
+ * as one view (transforms and opacity, native driver). One style object, not an array of them:
+ * see `Animated.View`'s style. */
+function Overlay({
+  size,
+  viewBox,
+  style,
+  children,
+}: {
+  size: number;
+  viewBox: string;
+  style: Animated.WithAnimatedValue<ViewStyle>;
+  children: ReactElement;
+}) {
+  return (
+    <Animated.View style={{ position: 'absolute', width: size, height: size, ...style }}>
+      <Svg width={size} height={size} viewBox={viewBox}>
+        {children}
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/** The eyes of `reflechit`: they go up to the left, then up to the right, and come back, in a
+ * loop of about 3.2 s — someone looking for an idea. Still when the system asks for fewer
+ * animations, and stopped when the mascot unmounts. */
+function LookingEyes({ size, animated }: { size: number; animated: boolean }) {
+  const [look] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    look.setValue(0);
+    if (!animated) return undefined;
+    const move = (toValue: number, duration: number) =>
+      Animated.timing(look, { toValue, duration, useNativeDriver: true });
+    // Holds at each end of the look, as in the mockup: a third of the loop at rest.
+    const animation = Animated.loop(
+      Animated.sequence([
+        move(0, LOOK_MS * 0.12),
+        move(1, LOOK_MS * 0.08),
+        move(1, LOOK_MS * 0.18),
+        move(2, LOOK_MS * 0.08),
+        move(2, LOOK_MS * 0.18),
+        move(3, LOOK_MS * 0.08),
+        move(3, LOOK_MS * 0.28),
+      ]),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+    };
+  }, [look, animated]);
+  const unit = (size * LOOK_UNITS) / 100;
+  return (
+    <Overlay
+      size={size}
+      viewBox={REFLECHIT_VIEW_BOX}
+      style={{
+        transform: [
+          {
+            translateX: look.interpolate({
+              inputRange: [0, 1, 2, 3],
+              outputRange: [0, -unit, unit, 0],
+            }),
+          },
+          {
+            translateY: look.interpolate({
+              inputRange: [0, 1, 2, 3],
+              outputRange: [0, -unit, -unit, 0],
+            }),
+          },
+        ],
+      }}
+    >
+      {THINKING_EYES}
+    </Overlay>
+  );
+}
+
+/** The thought bubble of `reflechit`: three grey dots that pulse above the bubble. Still (and
+ * shown) when the system asks for fewer animations. */
+function ThoughtDots({ size, animated }: { size: number; animated: boolean }) {
+  const [pulse] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    pulse.setValue(1);
+    if (!animated) return undefined;
+    const beat = (toValue: number, duration: number) =>
+      Animated.timing(pulse, { toValue, duration, useNativeDriver: true });
+    const animation = Animated.loop(
+      Animated.sequence([beat(1, PULSE_MS / 2), beat(0.25, PULSE_MS / 2)]),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+    };
+  }, [pulse, animated]);
+  return (
+    <Overlay
+      size={size}
+      viewBox={REFLECHIT_VIEW_BOX}
+      style={{
+        opacity: pulse,
+        transform: [
+          { scale: pulse.interpolate({ inputRange: [0.25, 1], outputRange: [0.85, 1] }) },
+        ],
+        // The dots breathe around themselves, not around the middle of the drawing.
+        transformOrigin: '72% 9%',
+      }}
+    >
+      {THOUGHT_DOTS}
+    </Overlay>
+  );
+}
+
+/** The pencil of `ecrit`: small scribbling movements, as if it wrote. Still when the system asks
+ * for fewer animations. */
+function ScribblingPencil({ size, animated }: { size: number; animated: boolean }) {
+  const [scribble] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    scribble.setValue(0);
+    if (!animated) return undefined;
+    const stroke = (toValue: number, duration: number) =>
+      Animated.timing(scribble, { toValue, duration, useNativeDriver: true });
+    const animation = Animated.loop(
+      Animated.sequence([
+        stroke(1, SCRIBBLE_MS / 4),
+        stroke(2, SCRIBBLE_MS / 4),
+        stroke(3, SCRIBBLE_MS / 4),
+        stroke(4, SCRIBBLE_MS / 4),
+      ]),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+    };
+  }, [scribble, animated]);
+  const unit = size / 100;
+  return (
+    <Overlay
+      size={size}
+      viewBox={VIEW_BOX}
+      style={{
+        transform: [
+          {
+            translateX: scribble.interpolate({
+              inputRange: [0, 1, 2, 3, 4],
+              outputRange: [0, -3, 2, -1, 0].map((waves) => waves * unit),
+            }),
+          },
+          {
+            translateY: scribble.interpolate({
+              inputRange: [0, 1, 2, 3, 4],
+              outputRange: [0, 1, -1, 2, 0].map((waves) => waves * unit),
+            }),
+          },
+          {
+            rotate: scribble.interpolate({
+              inputRange: [0, 1, 2, 3, 4],
+              outputRange: ['0deg', '-8deg', '4deg', '-4deg', '0deg'],
+            }),
+          },
+        ],
+        // Around the lead of the pencil, where a hand would hold it.
+        transformOrigin: '62% 94%',
+      }}
+    >
+      {PENCIL}
+    </Overlay>
+  );
+}
+
 /**
  * The mascot: a purple speech bubble with a face for each mood. It is provisional (spec §3.1):
  * everything about it stays in this component, so it can be redrawn without touching the screens.
+ * What moves while it thinks or writes (#261) is drawn apart, over the drawing, and hidden from
+ * screen readers with the rest of it.
  */
 export const Murphy = memo(function Murphy({
   mood,
@@ -259,8 +480,11 @@ export const Murphy = memo(function Murphy({
   accessible = true,
   accessory = 'magnifier',
 }: MurphyProps) {
+  const reduceMotion = useReducedMotion();
+  const viewBox =
+    mood === 'dodo' ? DODO_VIEW_BOX : mood === 'reflechit' ? REFLECHIT_VIEW_BOX : VIEW_BOX;
   const drawing = (
-    <Svg width={size} height={size} viewBox={mood === 'dodo' ? DODO_VIEW_BOX : VIEW_BOX}>
+    <Svg width={size} height={size} viewBox={viewBox}>
       <G fill={mascotColors.body}>
         {/* A rounded rectangle, from (6, 6) to (94, 74), with corners of radius 26. */}
         <Path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z" />
@@ -284,7 +508,12 @@ export const Murphy = memo(function Murphy({
           })}
       style={{ width: size, height: size }}
     >
-      {mood === 'travaille' ? <Wobble>{drawing}</Wobble> : drawing}
+      <View style={{ width: size, height: size }}>
+        {mood === 'travaille' ? <Wobble>{drawing}</Wobble> : drawing}
+        {mood === 'reflechit' && <LookingEyes size={size} animated={!reduceMotion} />}
+        {mood === 'reflechit' && <ThoughtDots size={size} animated={!reduceMotion} />}
+        {mood === 'ecrit' && <ScribblingPencil size={size} animated={!reduceMotion} />}
+      </View>
     </View>
   );
 });

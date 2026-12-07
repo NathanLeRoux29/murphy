@@ -53,6 +53,10 @@ export const mascotColors = Object.freeze({
   tool: colors.text,
   /** L'intérieur sombre d'un accessoire (verre, page), qui se détache sur la bulle. */
   toolFill: colors.background,
+  /** La bulle de pensée de « reflechit » : trois points gris au-dessus de la bulle (#261). */
+  thought: colors.textSecondary,
+  /** Le corps du crayon de « ecrit » : un trait clair, comme un accessoire (#261). */
+  pencil: colors.text,
 } as const);
 
 /**

@@ -8,11 +8,14 @@ import { mascotColors } from '../../src/theme';
 const LABELS: Record<MurphyMood, string> = {
   content: 'Murphy est content',
   reflechit: 'Murphy réfléchit',
+  ecrit: 'Murphy écrit',
   oups: 'Murphy a eu un souci',
   dodo: 'Murphy fait dodo',
   travaille: 'Murphy travaille',
 };
 const MOODS = Object.keys(LABELS) as MurphyMood[];
+/** The moods that never move: `travaille`, `reflechit` and `ecrit` have their own animation. */
+const STILL_MOODS = new Set<MurphyMood>(['content', 'oups', 'dodo']);
 
 /** A host node of the rendered tree, as `toJSON` gives it. */
 interface HostNode {
@@ -162,8 +165,8 @@ describe('mascotte Murphy', () => {
     expect(vbHeight).toBe(vbWidth);
   });
 
-  it.each(MOODS.map((mood) => [mood, mood === 'dodo'] as const))(
-    'en %s, garde de la place en haut pour le « z » : %s',
+  it.each(MOODS.map((mood) => [mood, mood === 'dodo' || mood === 'reflechit'] as const))(
+    'en %s, garde de la place en haut (le « z », la bulle de pensée) : %s',
     async (mood, roomAbove) => {
       await render(<Murphy mood={mood} size={48} />);
 
@@ -283,7 +286,10 @@ describe('mascotte au travail', () => {
     async (mood) => {
       await render(<Murphy mood={mood} accessory="book" size={48} />);
 
-      expect(accessoryNodes()).toEqual([]);
+      // Par son nom, et non par sa couleur : le crayon de « ecrit » a celle d'un accessoire.
+      expect(
+        screen.queryByTestId(/^murphy-accessory-/, { includeHiddenElements: true }),
+      ).toBeNull();
     },
   );
 
@@ -294,7 +300,7 @@ describe('mascotte au travail', () => {
     expect(loop).toHaveBeenCalled();
   });
 
-  it.each(MOODS.filter((mood) => mood !== 'travaille'))('ne bouge pas en %s', async (mood) => {
+  it.each([...STILL_MOODS])('ne bouge pas en %s', async (mood) => {
     await render(<Murphy mood={mood} size={48} />);
     await settle();
 
@@ -327,4 +333,150 @@ describe('mascotte au travail', () => {
     expect(screen.getByTestId('murphy-accessory-book')).toBeOnTheScreen();
     expect(screen.queryByTestId('murphy-accessory-magnifier')).toBeNull();
   });
+});
+
+describe('mascotte qui réfléchit et écrit (#261)', () => {
+  // Spies posed at each test, and taken down at once: the describe above poses its own at the
+  // module level and takes them down in its `afterAll`, before these tests run.
+  let isReduceMotionEnabled: jest.SpyInstance;
+  let loop: jest.SpyInstance;
+
+  beforeEach(() => {
+    isReduceMotionEnabled = jest
+      .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
+      .mockResolvedValue(false);
+    loop = jest.spyOn(Animated, 'loop');
+  });
+
+  afterEach(() => {
+    loop.mockRestore();
+    isReduceMotionEnabled.mockRestore();
+  });
+
+  /** Lets the answer of the system on reduced motion arrive. */
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  /** The circles drawn in `hex`, wherever they stand in the drawing. */
+  function circles(hex: string): HostNode[] {
+    return filled(hex).filter((node) => node.type === 'RNSVGCircle');
+  }
+
+  it('en « reflechit », une bulle de pensée : trois points gris au-dessus de la bulle', async () => {
+    await render(<Murphy mood="reflechit" size={48} />);
+    await settle();
+
+    // Trois points au-dessus de la bulle, plus le petit point qui les joint à elle (y = 0).
+    const dots = circles(mascotColors.thought).filter((dot) => Number(dot.props['cy']) < 0);
+    expect(dots).toHaveLength(3);
+    for (const dot of dots) expect(Number(dot.props['cy'])).toBeLessThan(6);
+  });
+
+  it('en « reflechit », les yeux cherchent, en boucle', async () => {
+    await render(<Murphy mood="reflechit" size={48} />);
+    await settle();
+
+    expect(loop).toHaveBeenCalled();
+  });
+
+  it('en « reflechit » avec moins d’animations, tout est immobile, la bulle de pensée reste', async () => {
+    isReduceMotionEnabled.mockResolvedValue(true);
+    const stops: jest.Mock[] = [];
+    loop.mockImplementation(() => {
+      const stop = jest.fn();
+      stops.push(stop);
+      return { start: jest.fn(), stop, reset: jest.fn() };
+    });
+    await render(<Murphy mood="reflechit" size={48} />);
+    await settle();
+
+    // Une boucle lancée avant la réponse du système est arrêtée, et aucune autre ne part.
+    expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    loop.mockClear();
+    await settle();
+    expect(loop).not.toHaveBeenCalled();
+    // Trois points au-dessus de la bulle, plus le petit point qui les joint à elle (y = 0).
+    expect(circles(mascotColors.thought).filter((dot) => Number(dot.props['cy']) < 0)).toHaveLength(
+      3,
+    );
+    expect(screen.getByTestId('murphy-reflechit')).toBeOnTheScreen();
+  });
+
+  it('en « ecrit », le visage de « travaille » et un crayon en bas à droite', async () => {
+    await render(<Murphy mood="ecrit" size={48} />);
+    await settle();
+    const written = circles(mascotColors.face).map((node) => Number(node.props['cy']));
+
+    await render(<Murphy mood="travaille" size={48} />);
+    await settle();
+
+    // Les mêmes yeux baissés vers ce que la main fait.
+    expect(written).toEqual(circles(mascotColors.face).map((node) => Number(node.props['cy'])));
+  });
+
+  it('en « ecrit », tient un crayon, qui griffonne', async () => {
+    await render(<Murphy mood="ecrit" size={48} />);
+    await settle();
+
+    // Le corps du crayon, dessiné avec sa couleur propre, et sa pointe violette.
+    expect(stroked(mascotColors.pencil).length).toBeGreaterThan(0);
+    expect(stroked(mascotColors.body).length).toBeGreaterThan(0);
+    expect(loop).toHaveBeenCalled();
+  });
+
+  it('en « ecrit » avec moins d’animations, rien ne bouge, le crayon reste', async () => {
+    isReduceMotionEnabled.mockResolvedValue(true);
+    const stops: jest.Mock[] = [];
+    loop.mockImplementation(() => {
+      const stop = jest.fn();
+      stops.push(stop);
+      return { start: jest.fn(), stop, reset: jest.fn() };
+    });
+    await render(<Murphy mood="ecrit" size={48} />);
+    await settle();
+
+    // Une boucle lancée avant la réponse du système est arrêtée, et aucune autre ne part.
+    expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    loop.mockClear();
+    await settle();
+    expect(loop).not.toHaveBeenCalled();
+    expect(stroked(mascotColors.pencil).length).toBeGreaterThan(0);
+  });
+
+  it.each(['reflechit', 'ecrit'] as const)(
+    'en « %s », l’animation s’arrête au démontage',
+    async (mood) => {
+      const stops: jest.Mock[] = [];
+      loop.mockImplementation(() => {
+        const stop = jest.fn();
+        stops.push(stop);
+        return { start: jest.fn(), stop, reset: jest.fn() };
+      });
+
+      await render(<Murphy mood={mood} size={48} />);
+      await settle();
+      expect(stops.length).toBeGreaterThan(0);
+
+      await screen.unmount();
+
+      expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    },
+  );
+
+  it.each(['reflechit', 'ecrit'] as const)(
+    'en « %s », se tait pour le lecteur d’écran comme les autres humeurs',
+    async (mood) => {
+      await render(<Murphy mood={mood} size={24} accessible={false} />);
+
+      const mascot = screen.getByTestId(`murphy-${mood}`, { includeHiddenElements: true });
+      expect(mascot.props).toMatchObject({
+        accessible: false,
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+      });
+    },
+  );
 });
