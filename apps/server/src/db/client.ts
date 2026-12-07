@@ -6,6 +6,7 @@ import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createActionStore, type ActionStore } from './actions';
 import { createConversationStore, type ConversationStore } from './conversations';
+import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
 import { createMemoryStore, type MemoryStore } from './memory';
 import { createMessageStore, type MessageStore } from './messages';
@@ -27,6 +28,8 @@ export interface Db {
   settings: SettingStore;
   /** The connection to the owner's Google Calendar, one at most. */
   googleConnection: GoogleConnectionStore;
+  /** The greeting batches Murphy prepared, two days at most. */
+  greetings: GreetingStore;
   /**
    * Runs `fn` in one transaction: every store write inside it is kept, or none
    * if it throws (the error is rethrown). `fn` must be synchronous.
@@ -118,6 +121,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     photos,
     settings: createSettingStore(db),
     googleConnection: createGoogleConnectionStore(db, now, afterErase),
+    greetings: createGreetingStore(db, now, newId),
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),
     close: () => {

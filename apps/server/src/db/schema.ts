@@ -1,3 +1,4 @@
+import { GREETING_PERIODS } from '@murphy/shared';
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core';
 
@@ -216,3 +217,28 @@ export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
 });
+
+/**
+ * The greetings Murphy prepared for one date, in batches: `GREETINGS_PER_PERIOD` greetings for
+ * every period of `GREETING_PERIODS`. A generation replaces the whole batch of its date, and the
+ * batches older than the two last days are erased with it.
+ */
+export const greetings = sqliteTable(
+  'greetings',
+  {
+    id: text('id').primaryKey(),
+    /** The date the greetings greet, `AAAA-MM-JJ`, as the phone asked for it. */
+    date: text('date').notNull(),
+    period: text('period', { enum: GREETING_PERIODS }).notNull(),
+    title: text('title').notNull(),
+    subtitle: text('subtitle').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('greetings_date_idx').on(table.date),
+    check(
+      'greetings_period_check',
+      sql`${table.period} IN ('morning', 'midday', 'afternoon', 'evening', 'night')`,
+    ),
+  ],
+);
