@@ -12,7 +12,8 @@ export const FAKE_GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calen
 /** A calendar of the owner's list, as the API gives it. */
 interface FakeCalendar {
   id: string;
-  summary: string;
+  /** Google gives no name to some calendars: the tools then see the id, the route too. */
+  summary?: string;
   summaryOverride?: string;
   primary?: boolean;
   accessRole: 'freeBusyReader' | 'reader' | 'writer' | 'owner';
@@ -80,6 +81,11 @@ export interface FakeGoogle {
   calendars: FakeCalendar[];
   /** The events of the calendars, as `singleEvents=true` would list them. */
   events: FakeEvent[];
+  /**
+   * How many events one answer holds before `nextPageToken`: Google's own page, 250, unless a
+   * test makes the pages smaller to see the client follow them.
+   */
+  eventsPageSize: number;
   /** How long an access token lasts, in seconds, as `expires_in` says. */
   expiresIn: number;
   /** The refresh tokens still valid, the oldest first. */
@@ -118,11 +124,14 @@ function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   });
 }
 
+/**
+ * The default calendars: the primary named by Google with the owner's address (no name of its
+ * own), a shared one named, and a read-only one without any name at all, as Google gives some.
+ */
 const defaultCalendars = (): FakeCalendar[] => [
   {
     id: 'proprietaire@exemple.test',
     summary: 'proprietaire@exemple.test',
-    summaryOverride: 'Perso',
     primary: true,
     accessRole: 'owner',
     timeZone: 'Europe/Paris',
@@ -135,7 +144,6 @@ const defaultCalendars = (): FakeCalendar[] => [
   },
   {
     id: 'anniversaires@group.v.calendar.exemple.test',
-    summary: 'Anniversaires',
     accessRole: 'reader',
     timeZone: 'Europe/Paris',
   },
@@ -269,8 +277,9 @@ function withinWindow(
   const start = event.starts?.getTime() ?? 0;
   const end = event.ends?.getTime() ?? 0;
   return (
-    // As Google does, the lower bound inclusive: an event ending at 0 h is of the day.
-    end >= (timeMin ?? Number.NEGATIVE_INFINITY) && start < (timeMax ?? Number.POSITIVE_INFINITY)
+    // As Google does, both bounds are exclusive: an event ending exactly at `timeMin` is before
+    // the window, one starting exactly at `timeMax` is after it.
+    end > (timeMin ?? Number.NEGATIVE_INFINITY) && start < (timeMax ?? Number.POSITIVE_INFINITY)
   );
 }
 
@@ -308,7 +317,8 @@ function asGoogleEvent(event: FakeEvent, zone: string): Record<string, unknown> 
  * - `POST /revoke`: revokes a refresh token;
  * - `GET /calendar/v3/users/me/calendarList`: the calendars, with a valid access token;
  * - `GET /calendar/v3/calendars/{id}/events`: the events of one calendar, its window
- *   (`timeMin`, `timeMax`) and time zone honored, sorted by start, `maxResults` held.
+ *   (`timeMin`, `timeMax`) and time zone honored, sorted by start, held in pages of
+ *   `maxResults` (`eventsPageSize` makes the pages smaller for the tests).
  *
  * Plain code, without vitest: the e2e server runs outside.
  */
@@ -441,13 +451,29 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       const timeMin = instantOf(url.searchParams.get('timeMin'));
       const timeMax = instantOf(url.searchParams.get('timeMax'));
       const maxResults = Number(url.searchParams.get('maxResults') ?? '250');
-      const items = fake.events
+      // As Google does: the events sorted by start, held in pages of `maxResults` (and of the
+      // page size of the fake), the next page named by `nextPageToken`.
+      const page =
+        Number.isInteger(maxResults) && maxResults > 0
+          ? Math.min(maxResults, fake.eventsPageSize)
+          : fake.eventsPageSize;
+      const matching = fake.events
         .filter((event) => event.calendarId === calendarId)
         .filter((event) => withinWindow(event, timeMin, timeMax, zone))
-        .sort((left, right) => startKey(left, zone).localeCompare(startKey(right, zone)))
-        .slice(0, Number.isInteger(maxResults) && maxResults > 0 ? maxResults : 250)
+        .sort((left, right) => startKey(left, zone).localeCompare(startKey(right, zone)));
+      const offset = Number(url.searchParams.get('pageToken') ?? '0');
+      const items = matching
+        .slice(offset, offset + page)
         .map((event) => asGoogleEvent(event, zone));
-      return [200, { kind: 'calendar#events', items }];
+      const nextOffset = offset + items.length;
+      return [
+        200,
+        {
+          kind: 'calendar#events',
+          items,
+          ...(nextOffset < matching.length ? { nextPageToken: String(nextOffset) } : {}),
+        },
+      ];
     }
     return [404, { error: 'not_found' }];
   }
@@ -501,6 +527,7 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     consent: 'grant',
     calendars: defaultCalendars(),
     events: defaultEvents(),
+    eventsPageSize: 250,
     expiresIn: 3599,
     refreshTokens: [],
     accessTokens: [],

@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import {
-  MAX_EVENTS,
   primaryTimeZone,
   type CalendarClient,
   type CalendarInfo,
   type EventInfo,
+  type EventsAnswer,
 } from '../google/calendar.js';
 import { GoogleError } from '../google/http.js';
 import { localDateTime } from './date.js';
@@ -22,7 +22,7 @@ const MAX_PERIOD_DAYS = 31;
 export const MAX_CALENDARS_READ = 50;
 
 /** The most events in one result, all calendars together. */
-export const MAX_EVENTS_IN_RESULT = 200;
+const MAX_EVENTS_IN_RESULT = 200;
 
 /** The longest description kept, in code points; longer ones are marked. */
 export const MAX_DESCRIPTION_LENGTH = 500;
@@ -65,6 +65,7 @@ const parameters = z.object({
     ),
   calendar: z
     .string()
+    .max(80)
     .optional()
     .describe(
       'Reference of one calendar to read alone, as an earlier result gave it (cal-…). Leave out ' +
@@ -100,6 +101,19 @@ interface EventForModel {
   invited?: boolean;
 }
 
+/** The day (`2026-03-29`) of an instant in `zone`, as `Intl` renders it. */
+function localDayOf(instant: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(instant));
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((candidate) => candidate.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 /** The offset, in milliseconds the zone runs ahead of UTC, at one instant. */
 function offsetAt(instant: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -126,15 +140,18 @@ function offsetAt(instant: number, timeZone: string): number {
  * holds on the very days the clocks change.
  */
 export function dayBounds(day: string, timeZone: string): string {
-  const wall = Date.parse(`${day}T00:00:00Z`);
-  // The instant whose wall time in the zone is the day at 0 h, found by correcting the guess with
-  // the zone's offset until it holds: two rounds around every change of hour at most.
-  let instant = wall;
-  for (let round = 0; round < 3; round += 1) {
-    const corrected = wall - offsetAt(instant, timeZone);
-    if (corrected === instant) break;
-    instant = corrected;
+  // The first instant whose wall time in the zone falls on `day`: 0 h, or the first hour that
+  // exists when the clocks change at midnight (Asia/Beirut, 2026-03-29). Found by dichotomy on
+  // the local day, monotone from one day to the next.
+  const start = Date.parse(`${day}T00:00:00Z`);
+  let low = start - 15 * 3_600_000;
+  let high = start + 15 * 3_600_000;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (localDayOf(middle, timeZone) < day) low = middle;
+    else high = middle;
   }
+  const instant = high;
   const offsetMinutes = Math.round(offsetAt(instant, timeZone) / 60_000);
   const sign = offsetMinutes < 0 ? '-' : '+';
   const absolute = Math.abs(offsetMinutes);
@@ -202,6 +219,16 @@ function localStamp(dateTime: string, zone: string): string | undefined {
   if (Number.isNaN(instant)) return undefined;
   const { day, time } = localDateTime(new Date(instant), zone);
   return `${day}T${time}`;
+}
+
+/**
+ * The name of a calendar as the model sees it. Google names the primary with the owner's address,
+ * and a shared one with the address of whoever made it, often without any name of its own: an
+ * address, or the id itself, never goes to the model, a fixed label stands in.
+ */
+function safeName(name: string, id: string, primary: boolean): string {
+  if (name.includes('@') || name === id) return primary ? 'Agenda principal' : 'Agenda partagé';
+  return name;
 }
 
 /** Why a call to Google failed, for the model: fixed, never the original error. */
@@ -281,7 +308,9 @@ export function createCalendarEventsTool({
       'the calendars with their reference, and the events sorted by start: reference, event id, ' +
       'title, start and end in local time without offset, allDay (plain dates, end included), ' +
       'place, description truncated, recurring, invited. An empty day is an empty list: say it ' +
-      `simply. ${CALENDAR_UNTRUSTED}`,
+      'simply. A `truncated` result is an incomplete list: say so, never that a day is empty, ' +
+      'and offer to look at a shorter period. ' +
+      `A \`note\` names the calendars that could not be read. ${CALENDAR_UNTRUSTED}`,
     parameters,
     kind: 'read',
     labels: WORDINGS,
@@ -330,26 +359,31 @@ export function createCalendarEventsTool({
       // The period is the owner's: the bounds and the times follow its zone, never the server's.
       const period = { timeMin, timeMax, timeZone: zone };
       const reading = wanted.slice(0, MAX_CALENDARS_READ);
-      const answers: { info: CalendarInfo; events?: EventInfo[]; error?: unknown }[] =
+      const answers: { info: CalendarInfo; answer?: EventsAnswer; error?: unknown }[] =
         await Promise.all(
           reading.map(async (info) => {
             try {
               return {
                 info,
-                events: await calendar.listEvents(info.id, period, signal),
+                answer: await calendar.listEvents(info.id, period, signal),
               };
             } catch (error) {
               return { info, error };
             }
           }),
         );
-      const broken = answers.find((answer) => answer.error !== undefined);
+      // A calendar Google refuses on its own (404: gone since the list, 403: closed to Murphy)
+      // loses itself, not the call; a breakdown of Google or a lost connection fails the call.
+      const refused = (error: unknown): boolean =>
+        error instanceof GoogleError && (error.status === 404 || error.status === 403);
+      const broken = answers.find((answer) => answer.error !== undefined && !refused(answer.error));
       if (broken !== undefined) return failureOf(broken.error, signal);
+      const unreadable = answers.filter((answer) => answer.error !== undefined);
       let truncated = wanted.length > MAX_CALENDARS_READ;
       const read: EventForModel[] = [];
-      for (const answer of answers) {
-        const ref = refs.get(answer.info.id) ?? '';
-        for (const event of answer.events ?? []) {
+      for (const entry of answers) {
+        const ref = refs.get(entry.info.id) ?? '';
+        for (const event of entry.answer?.events ?? []) {
           if (event.status === 'cancelled') continue;
           if (event.self?.responseStatus === 'declined') continue;
           if (
@@ -362,8 +396,8 @@ export function createCalendarEventsTool({
           if (model === undefined) continue;
           read.push(model);
         }
-        // A full page may hide more: the model is told the list was cut.
-        if ((answer.events ?? []).length >= MAX_EVENTS) truncated = true;
+        // Google named a page after the last one read: the model is told the list was cut.
+        if (entry.answer?.more === true) truncated = true;
       }
       // Plain comparison, no collation: the keys are fixed-width stamps.
       read.sort((left, right) => {
@@ -375,13 +409,19 @@ export function createCalendarEventsTool({
         if (byCalendar !== 0) return byCalendar;
         return left.eventId < right.eventId ? -1 : left.eventId > right.eventId ? 1 : 0;
       });
-      if (read.length > MAX_EVENTS_IN_RESULT) {
-        read.splice(MAX_EVENTS_IN_RESULT);
-        truncated = true;
+      let kept = Math.min(read.length, MAX_EVENTS_IN_RESULT);
+      // The last day covered stays whole: a day cut in two would read as an empty evening.
+      while (
+        kept < read.length &&
+        kept > 0 &&
+        read[kept - 1]?.start.slice(0, 10) === read[kept]?.start.slice(0, 10)
+      ) {
+        kept += 1;
       }
+      if (kept < read.length) truncated = true;
       const calendarsForModel: CalendarForModel[] = wanted.map((info) => ({
         ref: refs.get(info.id) ?? '',
-        untrustedName: info.name,
+        untrustedName: safeName(info.name, info.id, info.primary),
         primary: info.primary,
         writable: info.accessRole === 'writer' || info.accessRole === 'owner',
       }));
@@ -391,9 +431,22 @@ export function createCalendarEventsTool({
         value: {
           notice: CALENDAR_UNTRUSTED,
           timeZone: zone,
-          now: localDateTime(now(), zone),
+          now: {
+            ...localDateTime(now(), zone),
+            weekday: new Intl.DateTimeFormat('fr-FR', {
+              timeZone: zone,
+              weekday: 'long',
+            }).format(now()),
+          },
           calendars: calendarsForModel.map((one) => ({ ...one })),
-          events: read.map((one) => ({ ...one })),
+          events: read.slice(0, kept).map((one) => ({ ...one })),
+          ...(unreadable.length > 0
+            ? {
+                note: `Calendars not read: ${unreadable
+                  .map((entry) => safeName(entry.info.name, entry.info.id, entry.info.primary))
+                  .join(', ')}.`,
+              }
+            : {}),
           ...(truncated ? { truncated: true } : {}),
         },
       };

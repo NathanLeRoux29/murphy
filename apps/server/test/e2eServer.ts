@@ -137,7 +137,7 @@ const CALENDAR_ARGUMENTS = JSON.stringify({ from: E2E_CALENDAR_DAY, to: E2E_CALE
 /** Murphy's reply once the agenda was read: the events of the fixed day, agenda named. */
 export const E2E_CALENDAR_REPLY =
   'Je vois ta journée : repas de famille toute la journée (Famille), rappel à 8 h (Famille), ' +
-  'musculation à 9 h (Perso), réunion de quartier à 18 h (Perso).';
+  'musculation à 9 h (Agenda principal), réunion de quartier à 18 h (Agenda principal).';
 /** Murphy's reply when the agenda is disconnected: it sends the owner back to the PC. */
 export const E2E_CALENDAR_DISCONNECTED_REPLY =
   "Je n'ai pas accès à ton agenda en ce moment : reconnecte-le depuis le PC.";

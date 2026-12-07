@@ -30,7 +30,7 @@ describe('createProductionTools', () => {
   it('adds the reading tool of the agenda when it is given the calendar', () => {
     const calendar: CalendarClient = {
       listCalendars: () => Promise.resolve([]),
-      listEvents: () => Promise.resolve([]),
+      listEvents: () => Promise.resolve({ events: [], more: false }),
     };
     const names = createProductionTools({ calendar })
       .all()

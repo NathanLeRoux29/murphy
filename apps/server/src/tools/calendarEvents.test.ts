@@ -20,7 +20,6 @@ import {
   dayBounds,
   MAX_CALENDARS_READ,
   MAX_DESCRIPTION_LENGTH,
-  MAX_EVENTS_IN_RESULT,
 } from './calendarEvents.js';
 
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
@@ -78,6 +77,7 @@ const MUSCULATION: EventInfo = {
 function stubClient(
   calendars: readonly CalendarInfo[] = CALENDARS,
   events: Partial<Record<string, EventInfo[]>> = {},
+  more: Partial<Record<string, boolean>> = {},
 ): CalendarClient & { periods: { calendarId: string; period: EventsPeriod }[] } {
   const periods: { calendarId: string; period: EventsPeriod }[] = [];
   return {
@@ -85,7 +85,7 @@ function stubClient(
     listCalendars: () => Promise.resolve([...calendars]),
     listEvents: (calendarId, period) => {
       periods.push({ calendarId, period });
-      return Promise.resolve(events[calendarId] ?? []);
+      return Promise.resolve({ events: events[calendarId] ?? [], more: more[calendarId] ?? false });
     },
   };
 }
@@ -110,9 +110,10 @@ function run(tool: ReturnType<typeof createCalendarEventsTool>, args: unknown): 
 interface CalendarValue {
   notice: string;
   timeZone: string;
-  now: { day: string; time: string };
+  now: { day: string; time: string; weekday: string };
   calendars: { ref: string; untrustedName: string; primary: boolean; writable: boolean }[];
   events: Record<string, unknown>[];
+  note?: string;
   truncated?: boolean;
 }
 
@@ -126,8 +127,9 @@ async function valueOf(pending: Promise<unknown>): Promise<CalendarValue> {
 function setup(
   calendars: readonly CalendarInfo[] = CALENDARS,
   events: Partial<Record<string, EventInfo[]>> = {},
+  more: Partial<Record<string, boolean>> = {},
 ) {
-  const stub = stubClient(calendars, events);
+  const stub = stubClient(calendars, events, more);
   const tool = createCalendarEventsTool({
     calendar: stub,
     now: () => new Date('2026-12-08T09:30:00Z'),
@@ -241,6 +243,17 @@ describe('createCalendarEventsTool: the tool', () => {
     }
   });
 
+  it('refuses a reference longer than a reference can be', async () => {
+    const { tool } = setup();
+    const refusal = (await run(tool, {
+      from: '2026-12-08',
+      to: '2026-12-08',
+      calendar: `cal-${'a'.repeat(80)}`,
+    })) as { ok: boolean; error: string };
+    expect(refusal.ok).toBe(false);
+    expect(refusal.error).toContain('Invalid arguments');
+  });
+
   it('reads only the calendar asked, by its reference, never the Google id', async () => {
     const { stub, tool } = setup(CALENDARS, { 'famille@group.calendar.exemple.test': [] });
     const value = await valueOf(
@@ -267,7 +280,7 @@ describe('createCalendarEventsTool: what the model receives', () => {
     const { tool } = setup(CALENDARS, { 'proprietaire@exemple.test': [MUSCULATION] });
     const value = await valueOf(run(tool, { from: '2026-12-08', to: '2026-12-08' }));
     expect(value.timeZone).toBe('Europe/Paris');
-    expect(value.now).toEqual({ day: '2026-12-08', time: '10:30' });
+    expect(value.now).toEqual({ day: '2026-12-08', time: '10:30', weekday: 'mardi' });
     expect(value.calendars).toEqual([
       {
         ref: REFS.get('proprietaire@exemple.test'),
@@ -518,41 +531,137 @@ describe('createCalendarEventsTool: what the model receives', () => {
       for (const id of fake.calendars.map(({ id }) => id)) {
         expect(seen).not.toContain(id);
       }
+      // The primary is named by its address, and one calendar has no name at all: both get a
+      // fixed label, never an address.
+      expect(seen).toContain('Agenda principal');
+      expect(seen).toContain('Agenda partagé');
+      expect(seen).not.toContain('@');
     } finally {
       await fake.close();
     }
   });
+
+  it('leaves a calendar Google refuses on its own, and names it by its safe label', async () => {
+    // Google answers 403 on one calendar (removed, or closed to Murphy): the others are read,
+    // the refused one is named by a label that is never an address.
+    const calendars: CalendarInfo[] = [
+      {
+        id: 'famille@group.calendar.exemple.test',
+        name: 'Famille',
+        primary: false,
+        accessRole: 'writer',
+        timeZone: 'Europe/Paris',
+      },
+      {
+        id: 'jours-feries@group.calendar.exemple.test',
+        name: 'jours-feries@group.calendar.exemple.test',
+        primary: false,
+        accessRole: 'reader',
+        timeZone: 'Europe/Paris',
+      },
+    ];
+    const client: CalendarClient = {
+      listCalendars: () => Promise.resolve(calendars),
+      listEvents: (calendarId) =>
+        calendarId === 'jours-feries@group.calendar.exemple.test'
+          ? Promise.reject(new GoogleError('unavailable', 403))
+          : Promise.resolve({ events: [MUSCULATION], more: false }),
+    };
+    const tool = createCalendarEventsTool({ calendar: client, now: () => new Date(0) });
+    const value = await valueOf(run(tool, { from: '2026-12-08', to: '2026-12-08' }));
+    expect(value.events).toHaveLength(1);
+    expect(value.truncated).toBeUndefined();
+    expect(value.note).toBe('Calendars not read: Agenda partagé.');
+  });
+
+  it('fails the whole call when a calendar goes down the general way', async () => {
+    const client: CalendarClient = {
+      listCalendars: () => Promise.resolve([...CALENDARS]),
+      listEvents: (calendarId) =>
+        calendarId === 'famille@group.calendar.exemple.test'
+          ? Promise.reject(new GoogleError('unavailable'))
+          : Promise.resolve({ events: [], more: false }),
+    };
+    const tool = createCalendarEventsTool({ calendar: client, now: () => new Date(0) });
+    const refusal = (await run(tool, { from: '2026-12-08', to: '2026-12-08' })) as {
+      ok: boolean;
+      outage?: boolean;
+    };
+    expect(refusal.ok).toBe(false);
+    expect(refusal.outage).toBe(true);
+  });
 });
 
 describe('createCalendarEventsTool: the caps', () => {
-  it('caps the result at 200 events and says so', async () => {
-    const events: EventInfo[] = Array.from({ length: MAX_EVENTS_IN_RESULT + 10 }, (_, index) => ({
-      id: `evt-${String(index)}`,
-      status: 'confirmed',
-      summary: `Événement ${String(index)}`,
-      start: {
-        dateTime: `2026-12-08T${String(index % 24).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}:00+01:00`,
-      },
-      end: { dateTime: `2026-12-08T${String(index % 24).padStart(2, '0')}:30:00+01:00` },
-    }));
+  it('caps the result past 200 events, the last day covered whole, and says so', async () => {
+    // 150 events the first day, 100 the second, 50 the third: the cap falls in the second day,
+    // kept whole, the third day left out.
+    const day = (date: string, count: number, prefix: string): EventInfo[] =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `${prefix}-${String(index)}`,
+        status: 'confirmed',
+        summary: `Événement ${String(index)}`,
+        start: { dateTime: `${date}T08:${String(index % 60).padStart(2, '0')}:00+01:00` },
+        end: { dateTime: `${date}T09:00:00+01:00` },
+      }));
+    const events = [
+      ...day('2026-12-07', 150, 'evt-a'),
+      ...day('2026-12-08', 100, 'evt-b'),
+      ...day('2026-12-09', 50, 'evt-c'),
+    ];
     const { tool } = setup(CALENDARS, { 'proprietaire@exemple.test': events });
+    const value = await valueOf(run(tool, { from: '2026-12-07', to: '2026-12-09' }));
+    expect(value.events).toHaveLength(250);
+    expect(value.truncated).toBe(true);
+    expect(value.events.some((event) => String(event['eventId']).startsWith('evt-c'))).toBe(false);
+    expect(value.events.some((event) => String(event['eventId']).startsWith('evt-b'))).toBe(true);
+  });
+
+  it('says so when Google named a page after the last one read', async () => {
+    const { tool } = setup(
+      CALENDARS,
+      { 'proprietaire@exemple.test': [MUSCULATION] },
+      {
+        'proprietaire@exemple.test': true,
+      },
+    );
     const value = await valueOf(run(tool, { from: '2026-12-08', to: '2026-12-08' }));
-    expect(value.events).toHaveLength(MAX_EVENTS_IN_RESULT);
     expect(value.truncated).toBe(true);
   });
 
-  it('caps each calendar at what Google gave back, a page read whole, and says so', async () => {
-    // A page of 250 events may hide more: the tool says the list was cut.
-    const events: EventInfo[] = Array.from({ length: 250 }, (_, index) => ({
-      id: `evt-${String(index)}`,
+  it('does not cut a day in two: the last day covered stays whole', async () => {
+    // 195 events the first day, 10 the second, 5 the third: the cap falls in the second day,
+    // kept whole, only the third day is left out.
+    const before: EventInfo[] = Array.from({ length: 195 }, (_, index) => ({
+      id: `evt-avant-${String(index)}`,
       status: 'confirmed',
       summary: `Événement ${String(index)}`,
-      start: { dateTime: `2026-12-08T${String(index % 24).padStart(2, '0')}:00:00+01:00` },
-      end: { dateTime: `2026-12-08T${String(index % 24).padStart(2, '0')}:30:00+01:00` },
+      start: { dateTime: '2026-12-07T08:00:00+01:00' },
+      end: { dateTime: '2026-12-07T08:30:00+01:00' },
     }));
-    const { tool } = setup(CALENDARS, { 'proprietaire@exemple.test': events });
-    const value = await valueOf(run(tool, { from: '2026-12-08', to: '2026-12-08' }));
+    const middle: EventInfo[] = Array.from({ length: 10 }, (_, index) => ({
+      id: `evt-jour-${String(index)}`,
+      status: 'confirmed',
+      summary: `Dernier ${String(index)}`,
+      start: { dateTime: `2026-12-08T0${String(index)}:00:00+01:00` },
+      end: { dateTime: `2026-12-08T0${String(index)}:30:00+01:00` },
+    }));
+    const after: EventInfo[] = Array.from({ length: 5 }, (_, index) => ({
+      id: `evt-apres-${String(index)}`,
+      status: 'confirmed',
+      summary: `Après ${String(index)}`,
+      start: { dateTime: `2026-12-09T0${String(index)}:00:00+01:00` },
+      end: { dateTime: `2026-12-09T0${String(index)}:30:00+01:00` },
+    }));
+    const { tool } = setup(CALENDARS, {
+      'proprietaire@exemple.test': [...before, ...middle, ...after],
+    });
+    const value = await valueOf(run(tool, { from: '2026-12-07', to: '2026-12-09' }));
     expect(value.truncated).toBe(true);
+    expect(value.events).toHaveLength(205);
+    expect(value.events.some((event) => String(event['eventId']).startsWith('evt-apres'))).toBe(
+      false,
+    );
   });
 
   it('reads at most 50 calendars and says so', async () => {
@@ -710,5 +819,10 @@ describe('dayBounds', () => {
   it('follows the change to summer time, the day it happens', () => {
     // 2027-03-28, Europe/Paris: 0 h is still winter time (+1), the change comes at 2 h.
     expect(dayBounds('2027-03-28', 'Europe/Paris')).toBe('2027-03-28T00:00:00+01:00');
+  });
+
+  it('takes the first hour that exists when the clocks change at midnight', () => {
+    // 2026-03-29, Asia/Beirut: the clocks jump from 0 h to 1 h at midnight.
+    expect(dayBounds('2026-03-29', 'Asia/Beirut')).toBe('2026-03-29T01:00:00+03:00');
   });
 });

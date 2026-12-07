@@ -438,9 +438,14 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(result.value.events.map((event) => event.untrustedTitle)).toEqual(
       expect.arrayContaining(['Musculation', 'Repas de famille']),
     );
-    // The owner's decision: never a Google id of a calendar, not even an address.
+    // The owner's decision: never a Google id of a calendar, not even an address — in the tool
+    // result and in everything else the fake model received.
     const seen = JSON.stringify(result);
     for (const id of GOOGLE_CALENDAR_IDS) expect(seen).not.toContain(id);
+    expect(seen).not.toContain('@');
+    const received = fake.requests.map((request) => JSON.stringify(request.body)).join('\n');
+    for (const id of GOOGLE_CALENDAR_IDS) expect(received).not.toContain(id);
+    expect(received).not.toContain('@exemple.test');
   });
 
   it('a disconnected agenda: the step fails, and the fake model sends back to the PC', async () => {

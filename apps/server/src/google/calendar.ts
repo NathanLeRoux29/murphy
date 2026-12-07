@@ -14,8 +14,8 @@ const GOOGLE_CALENDAR_API_URL = 'https://www.googleapis.com/calendar/v3';
 /** The most calendars read: a page of the list, far more than an owner has. */
 const MAX_CALENDARS = 250;
 
-/** The most events asked of one calendar: a page, also the cap the reading tool knows. */
-export const MAX_EVENTS = 250;
+/** The most events read of one calendar: the cap the pages are followed to. */
+const MAX_EVENTS = 250;
 
 const ACCESS_ROLES = ['freeBusyReader', 'reader', 'writer', 'owner'] as const;
 
@@ -63,6 +63,13 @@ export interface EventInfo {
   self?: SelfAttendee | undefined;
 }
 
+/** The events of one calendar, as the pages of Google gave them. */
+export interface EventsAnswer {
+  events: EventInfo[];
+  /** Google named a page after the last one read: the calendar holds more events. */
+  more: boolean;
+}
+
 /** The owner's Google Calendar. #242 adds the writes. */
 export interface CalendarClient {
   /**
@@ -71,10 +78,11 @@ export interface CalendarClient {
    */
   listCalendars(signal: AbortSignal): Promise<CalendarInfo[]>;
   /**
-   * The events of one calendar over `period`, sorted by start; the unreadable ones left aside.
-   * Rejects like `listCalendars`.
+   * The events of one calendar over `period`, sorted by start, its pages followed up to
+   * `MAX_EVENTS` events; the unreadable ones left aside, `more` telling whether the calendar
+   * holds more. Rejects like `listCalendars`.
    */
-  listEvents(calendarId: string, period: EventsPeriod, signal: AbortSignal): Promise<EventInfo[]>;
+  listEvents(calendarId: string, period: EventsPeriod, signal: AbortSignal): Promise<EventsAnswer>;
 }
 
 const calendarSchema = object({
@@ -86,7 +94,10 @@ const calendarSchema = object({
   timeZone: string().min(1).optional(),
 });
 
-const listSchema = object({ items: array(unknown()).default([]) });
+const listSchema = object({
+  items: array(unknown()).default([]),
+  nextPageToken: string().optional(),
+});
 
 const startSchema = object({ date: string().optional(), dateTime: string().optional() });
 
@@ -211,7 +222,7 @@ export function createCalendarClient({
     },
 
     async listEvents(calendarId, { timeMin, timeMax, timeZone }, signal) {
-      const query = new URLSearchParams({
+      const base = new URLSearchParams({
         singleEvents: 'true',
         orderBy: 'startTime',
         maxResults: String(MAX_EVENTS),
@@ -219,12 +230,26 @@ export function createCalendarClient({
         timeMin,
         timeMax,
       });
-      const { items } = await get(
-        `${apiUrl}/calendars/${encodeURIComponent(calendarId)}/events?${query.toString()}`,
-        listSchema,
-        signal,
-      );
-      return items.flatMap((raw) => readEvent(raw) ?? []);
+      const events: EventInfo[] = [];
+      // The pages are followed while Google names the next one; the cap counts the raw events,
+      // so an unreadable one never hides the rest of the list.
+      let raw = 0;
+      let pageToken: string | undefined;
+      for (let page = 0; page <= MAX_EVENTS; page += 1) {
+        const query = new URLSearchParams(base);
+        if (pageToken !== undefined) query.set('pageToken', pageToken);
+        const answer = await get(
+          `${apiUrl}/calendars/${encodeURIComponent(calendarId)}/events?${query.toString()}`,
+          listSchema,
+          signal,
+        );
+        events.push(...answer.items.flatMap((rawEvent) => readEvent(rawEvent) ?? []));
+        raw += answer.items.length;
+        if (answer.nextPageToken === undefined) return { events, more: false };
+        if (raw >= MAX_EVENTS) return { events, more: true };
+        pageToken = answer.nextPageToken;
+      }
+      return { events, more: true };
     },
   };
 }

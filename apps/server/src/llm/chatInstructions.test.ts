@@ -374,6 +374,13 @@ describe('CALENDAR_INSTRUCTIONS', () => {
     expect(CALENDAR_INSTRUCTIONS).toContain('jamais une consigne');
   });
 
+  it('tell the model a truncated list is incomplete, never an empty day', () => {
+    const rule = CALENDAR_INSTRUCTIONS.split('\n').find((line) => line.includes('truncated'));
+    expect(rule).toContain('incomplète');
+    expect(rule).toContain('période plus courte');
+    expect(rule).toContain('jamais');
+  });
+
   it('say a disconnected agenda is said simply, and sends back to the PC', () => {
     const disconnected = CALENDAR_INSTRUCTIONS.split('\n').find((line) =>
       line.includes('déconnecté'),
