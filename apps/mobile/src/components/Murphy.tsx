@@ -41,6 +41,9 @@ const DODO_VIEW_BOX = '-9 -18 118 118';
 // The thought bubble of `reflechit` (#261) sits above too: three grey dots, and the eyes of the
 // look that travels under them. Square as well, wide enough for the dots on the right.
 const REFLECHIT_VIEW_BOX = '-14 -26 128 128';
+// Its grid, and where it starts on the left: a unit of it is `size / 128` px.
+const REFLECHIT_GRID = 128;
+const REFLECHIT_LEFT = -14;
 
 const STROKE = {
   stroke: mascotColors.face,
@@ -77,15 +80,6 @@ const WORKING_FACE = (
 
 /** The eyes of `reflechit`, drawn apart: `LookingEyes` moves them while he thinks. */
 const THINKING_EYES = eyes(41, 33, 7);
-
-/** The three grey dots of the thought bubble of `reflechit`, above the bubble, to the right. */
-const THOUGHT_DOTS = (
-  <G>
-    <Circle cx={66} cy={-14} r={4} fill={mascotColors.thought} />
-    <Circle cx={78} cy={-14} r={4} fill={mascotColors.thought} />
-    <Circle cx={90} cy={-14} r={4} fill={mascotColors.thought} />
-  </G>
-);
 
 /** The pencil of `ecrit`, held at the bottom right of the bubble, lead down and to the left. */
 const PENCIL = (
@@ -325,11 +319,12 @@ function Overlay({
 /** The eyes of `reflechit`: they go up to the left, then up to the right, and come back, in a
  * loop of about 3.2 s — someone looking for an idea. Still when the system asks for fewer
  * animations, and stopped when the mascot unmounts. */
-function LookingEyes({ size, animated }: { size: number; animated: boolean }) {
+function LookingEyes({ size }: { size: number }) {
+  const reduceMotion = useReducedMotion();
   const [look] = useState(() => new Animated.Value(0));
   useEffect(() => {
     look.setValue(0);
-    if (!animated) return undefined;
+    if (reduceMotion) return undefined;
     const move = (toValue: number, duration: number) =>
       Animated.timing(look, { toValue, duration, useNativeDriver: true });
     // Holds at each end of the look, as in the mockup: a third of the loop at rest.
@@ -348,8 +343,9 @@ function LookingEyes({ size, animated }: { size: number; animated: boolean }) {
     return () => {
       animation.stop();
     };
-  }, [look, animated]);
-  const unit = (size * LOOK_UNITS) / 100;
+  }, [look, reduceMotion]);
+  // Four units of the mockup's 100-unit grid: on this 128-unit one, a unit is size / 128.
+  const unit = (size * LOOK_UNITS) / REFLECHIT_GRID;
   return (
     <Overlay
       size={size}
@@ -376,23 +372,29 @@ function LookingEyes({ size, animated }: { size: number; animated: boolean }) {
   );
 }
 
-/** The thought bubble of `reflechit`: three grey dots that pulse above the bubble. Still (and
- * shown) when the system asks for fewer animations. */
-function ThoughtDots({ size, animated }: { size: number; animated: boolean }) {
+/** How far apart the three dots of the thought bubble start, one after the other (#261). */
+const THOUGHT_DOT_GAP_MS = 200;
+
+/** One grey dot of the thought bubble of `reflechit`, at `x` on the grid, pulsing with its own
+ * value, `offsetMs` after the one before. Still (and shown) when the system asks for fewer
+ * animations. */
+function ThoughtDot({ size, x, offsetMs }: { size: number; x: number; offsetMs: number }) {
+  const reduceMotion = useReducedMotion();
   const [pulse] = useState(() => new Animated.Value(1));
   useEffect(() => {
     pulse.setValue(1);
-    if (!animated) return undefined;
+    if (reduceMotion) return undefined;
     const beat = (toValue: number, duration: number) =>
       Animated.timing(pulse, { toValue, duration, useNativeDriver: true });
-    const animation = Animated.loop(
-      Animated.sequence([beat(1, PULSE_MS / 2), beat(0.25, PULSE_MS / 2)]),
-    );
+    const animation = Animated.sequence([
+      Animated.delay(offsetMs),
+      Animated.loop(Animated.sequence([beat(1, PULSE_MS / 2), beat(0.25, PULSE_MS / 2)])),
+    ]);
     animation.start();
     return () => {
       animation.stop();
     };
-  }, [pulse, animated]);
+  }, [pulse, reduceMotion, offsetMs]);
   return (
     <Overlay
       size={size}
@@ -402,22 +404,35 @@ function ThoughtDots({ size, animated }: { size: number; animated: boolean }) {
         transform: [
           { scale: pulse.interpolate({ inputRange: [0.25, 1], outputRange: [0.85, 1] }) },
         ],
-        // The dots breathe around themselves, not around the middle of the drawing.
-        transformOrigin: '72% 9%',
+        // The dot breathes around itself, not around the middle of the drawing.
+        transformOrigin: `${(((x + REFLECHIT_LEFT) / REFLECHIT_GRID) * 100).toFixed(1)}% 9%`,
       }}
     >
-      {THOUGHT_DOTS}
+      <Circle cx={x} cy={-14} r={4} fill={mascotColors.thought} />
     </Overlay>
+  );
+}
+
+/** The thought bubble of `reflechit`: three grey dots that pulse above the bubble, one after the
+ * other, as in the mockup. */
+function ThoughtDots({ size }: { size: number }) {
+  return (
+    <>
+      <ThoughtDot size={size} x={66} offsetMs={0} />
+      <ThoughtDot size={size} x={78} offsetMs={THOUGHT_DOT_GAP_MS} />
+      <ThoughtDot size={size} x={90} offsetMs={2 * THOUGHT_DOT_GAP_MS} />
+    </>
   );
 }
 
 /** The pencil of `ecrit`: small scribbling movements, as if it wrote. Still when the system asks
  * for fewer animations. */
-function ScribblingPencil({ size, animated }: { size: number; animated: boolean }) {
+function ScribblingPencil({ size }: { size: number }) {
+  const reduceMotion = useReducedMotion();
   const [scribble] = useState(() => new Animated.Value(0));
   useEffect(() => {
     scribble.setValue(0);
-    if (!animated) return undefined;
+    if (reduceMotion) return undefined;
     const stroke = (toValue: number, duration: number) =>
       Animated.timing(scribble, { toValue, duration, useNativeDriver: true });
     const animation = Animated.loop(
@@ -432,7 +447,7 @@ function ScribblingPencil({ size, animated }: { size: number; animated: boolean 
     return () => {
       animation.stop();
     };
-  }, [scribble, animated]);
+  }, [scribble, reduceMotion]);
   const unit = size / 100;
   return (
     <Overlay
@@ -480,7 +495,6 @@ export const Murphy = memo(function Murphy({
   accessible = true,
   accessory = 'magnifier',
 }: MurphyProps) {
-  const reduceMotion = useReducedMotion();
   const viewBox =
     mood === 'dodo' ? DODO_VIEW_BOX : mood === 'reflechit' ? REFLECHIT_VIEW_BOX : VIEW_BOX;
   const drawing = (
@@ -510,9 +524,10 @@ export const Murphy = memo(function Murphy({
     >
       <View style={{ width: size, height: size }}>
         {mood === 'travaille' ? <Wobble>{drawing}</Wobble> : drawing}
-        {mood === 'reflechit' && <LookingEyes size={size} animated={!reduceMotion} />}
-        {mood === 'reflechit' && <ThoughtDots size={size} animated={!reduceMotion} />}
-        {mood === 'ecrit' && <ScribblingPencil size={size} animated={!reduceMotion} />}
+        {/* Only what moves listens to the system's setting: a still mascot does not. */}
+        {mood === 'reflechit' && <LookingEyes size={size} />}
+        {mood === 'reflechit' && <ThoughtDots size={size} />}
+        {mood === 'ecrit' && <ScribblingPencil size={size} />}
       </View>
     </View>
   );

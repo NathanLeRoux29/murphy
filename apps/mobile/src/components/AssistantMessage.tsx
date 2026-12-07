@@ -222,14 +222,16 @@ function ignore(): void {
   // No list to show or hide: the pill and the numbers do nothing.
 }
 
-/** How long one breath of « réfléchit… », and one blink of the caret, take (#261). */
+/** How long one breath of « réfléchit… », and half of one blink of the caret, take (#261). */
 const BREATHE_MS = 1100;
 const BLINK_MS = 500;
 
 /**
  * « réfléchit… » after the name, instead of the three dots of before (#261): its opacity breathes
- * gently, in a loop, native driver. Still when the system asks for fewer animations. No props, so
- * that it does not redraw while the text grows.
+ * gently, in a loop, native driver. The animated element is a view of its own, beside the name —
+ * a text nested in another has no native view for the driver to run on. Hidden from screen
+ * readers: the cell already says that Murphy thinks. Still when the system asks for fewer
+ * animations. No props, so that it does not redraw while the text grows.
  */
 const ThinkingStatus = memo(function ThinkingStatus() {
   const reduceMotion = useReducedMotion();
@@ -248,14 +250,23 @@ const ThinkingStatus = memo(function ThinkingStatus() {
       breathe.stop();
     };
   }, [breath, reduceMotion]);
-  return <Animated.Text style={[styles.status, { opacity: breath }]}> réfléchit…</Animated.Text>;
+  return (
+    <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.afterName, { opacity: breath }]}
+    >
+      <Text style={[styles.status, styles.nameLike]}>réfléchit…</Text>
+    </Animated.View>
+  );
 });
 
 /**
  * The caret that waits for the rest of the text, at the end of the reply (#261): a purple block,
- * of the height of a line, blinking while the reply comes in, gone at the end, at the stop and at
- * the error. For the eyes only: hidden from screen readers, which read the text as it comes.
- * Shown, without blinking, when the system asks for fewer animations.
+ * of the height of a line, blinking in steps (shown, then gone, sharp cuts) while the reply comes
+ * in, gone at the end, at the stop and at the error. For the eyes only: hidden from screen
+ * readers, which read the text as it comes. Shown, without blinking, when the system asks for
+ * fewer animations.
  */
 const Caret = memo(function Caret() {
   const reduceMotion = useReducedMotion();
@@ -263,10 +274,13 @@ const Caret = memo(function Caret() {
   useEffect(() => {
     blink.setValue(1);
     if (reduceMotion) return undefined;
+    // A step of the mockup, not a fade: held shown, cut, held gone, cut back.
     const animation = Animated.loop(
       Animated.sequence([
-        Animated.timing(blink, { toValue: 0.3, duration: BLINK_MS, useNativeDriver: true }),
-        Animated.timing(blink, { toValue: 1, duration: BLINK_MS, useNativeDriver: true }),
+        Animated.delay(BLINK_MS),
+        Animated.timing(blink, { toValue: 0, duration: 1, useNativeDriver: true }),
+        Animated.delay(BLINK_MS),
+        Animated.timing(blink, { toValue: 1, duration: 1, useNativeDriver: true }),
       ]),
     );
     animation.start();
@@ -414,21 +428,33 @@ export const AssistantMessage = memo(function AssistantMessage({
       >
         <View style={styles.header}>
           <Murphy mood={mood} accessory={accessory} size={AVATAR_SIZE} accessible={false} />
-          <Text style={styles.name} numberOfLines={2}>
-            Murphy
-            {current !== undefined && (
-              <>
-                <Text style={styles.status}>{` ${current.step.label}…`}</Text>
-                {current.number > 1 && (
-                  <Text style={styles.count}>{` · étape ${String(current.number)}`}</Text>
-                )}
-              </>
+          <View style={styles.nameLine}>
+            <Text style={styles.name} numberOfLines={2}>
+              Murphy
+              {current !== undefined && (
+                <>
+                  <Text style={styles.status}>{` ${current.step.label}…`}</Text>
+                  {current.number > 1 && (
+                    <Text style={styles.count}>{` · étape ${String(current.number)}`}</Text>
+                  )}
+                </>
+              )}
+              {looking !== undefined && <Text style={styles.status}>{` ${looking}…`}</Text>}
+            </Text>
+            {/* What the mascot's mood already says, beside the name and hidden from screen
+            readers — a nested text could be neither animated natively nor hidden (#261). While a
+            quiet tool runs, the mascot works: no « réfléchit… » behind its back. */}
+            {mood === 'ecrit' && (
+              <Text
+                style={[styles.status, styles.nameLike, styles.afterName]}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                écrit…
+              </Text>
             )}
-            {looking !== undefined && <Text style={styles.status}>{` ${looking}…`}</Text>}
-            {current === undefined && looking === undefined && waiting && <ThinkingStatus />}
-            {/* No tool on the line: what Murphy does is writing the reply (#261). */}
-            {mood === 'ecrit' && <Text style={styles.status}>{' écrit…'}</Text>}
-          </Text>
+            {mood === 'reflechit' && looking === undefined && <ThinkingStatus />}
+          </View>
         </View>
         {content !== '' && elements}
         {writing && <Caret />}
@@ -479,6 +505,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 const styles = StyleSheet.create({
   message: { paddingHorizontal: REPLY_PADDING, paddingVertical: spacing[2] },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] },
+  /** The name and the status beside it: the animated or hidden statuses need a view of their
+   * own, out of the name's text (#261). */
+  nameLine: { flexDirection: 'row', flexShrink: 1, alignItems: 'baseline' },
   name: {
     flexShrink: 1,
     color: colors.textStrong,
@@ -487,6 +516,10 @@ const styles = StyleSheet.create({
   },
   /** The tool at work, after « Murphy » (mockup B). */
   status: { color: colors.textSecondary, fontFamily: fontFamily.medium },
+  /** A status shown beside the name, not nested in it (#261): it takes the look it had when it
+   * inherited the name's, a space's width apart. */
+  nameLike: { fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  afterName: { marginLeft: spacing[1] },
   /** « · étape 2 »: quieter still. */
   count: { color: colors.textSecondary, fontFamily: fontFamily.regular },
   secondary: {

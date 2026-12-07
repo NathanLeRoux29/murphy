@@ -15,6 +15,7 @@ import { AssistantMessage } from '../../src/components/AssistantMessage';
 import { ACCESSORIES } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
+import type { TestInstance } from 'test-renderer';
 import { ACTION_ID, conversationSource, issueAction, source } from '../fakeServer';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
@@ -234,6 +235,17 @@ describe('message de Murphy', () => {
     expect(openURL).not.toHaveBeenCalled();
   });
 
+  /** The view that holds a status shown beside the name: it hides it from screen readers. */
+  function statusHolder(text: string): TestInstance {
+    // The walk starts at the text itself: it may already carry what hides it.
+    let node: TestInstance | null = screen.getByText(text, { includeHiddenElements: true });
+    while (node !== null && node.props['accessibilityElementsHidden'] === undefined) {
+      node = node.parent;
+    }
+    if (node === null) throw new Error(`Aucune vue cachée autour de « ${text} »`);
+    return node;
+  }
+
   it('montre que Murphy réfléchit tant que rien n’est arrivé', async () => {
     await renderReply('', 'streaming');
 
@@ -242,9 +254,13 @@ describe('message de Murphy', () => {
     // La cellule annonce l'attente, sans arrêt séparé pour la mascotte.
     expect(screen.getByLabelText('Murphy réfléchit')).toBe(screen.getByTestId('assistant-message'));
     expectSilentMascot();
-    // L'en-tête le dit aussi, à la place des trois points d'avant ; rien de nouveau pour le
-    // lecteur d'écran, qui lit l'étiquette de la cellule.
-    expect(screen.getByText('réfléchit…')).toBeOnTheScreen();
+    // L'en-tête le dit aussi, à la place des trois points d'avant — pour les yeux seulement :
+    // l'étiquette de la cellule le dit déjà au lecteur d'écran.
+    expect(statusHolder('réfléchit…').props).toMatchObject({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
+    expect(screen.queryByText('réfléchit…')).toBeNull();
     expect(screen.queryByText('…')).toBeNull();
   });
 
@@ -256,8 +272,13 @@ describe('message de Murphy', () => {
     expect(mascot('ecrit')).toBeOnTheScreen();
     expect(queryMascot('reflechit')).toBeNull();
     expect(screen.queryByLabelText('Murphy réfléchit')).toBeNull();
-    // L'en-tête dit ce que Murphy fait.
-    expect(screen.getByText('écrit…')).toBeOnTheScreen();
+    // L'en-tête dit ce que Murphy fait, pour les yeux seulement : le lecteur d'écran lit le
+    // texte comme aujourd'hui.
+    expect(statusHolder('écrit…').props).toMatchObject({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
+    expect(screen.queryByText('écrit…')).toBeNull();
   });
 
   it('passe de « réfléchit » à « écrit » au premier texte, puis « content » à la fin', async () => {
@@ -357,7 +378,7 @@ describe('message de Murphy', () => {
     expect(screen.getByLabelText('Murphy réfléchit')).toBe(screen.getByTestId('assistant-message'));
     expectSilentMascot();
     // L'en-tête dit l'attente, pour les yeux ; la mention de l'ancienne réponse s'efface.
-    expect(screen.getByText('réfléchit…')).toBeOnTheScreen();
+    expect(screen.getByText('réfléchit…', { includeHiddenElements: true })).toBeOnTheScreen();
     expect(screen.queryByText('Réponse interrompue.')).toBeNull();
     expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
   });
@@ -366,7 +387,7 @@ describe('message de Murphy', () => {
     await renderReply('', 'retrying');
 
     expect(mascot('reflechit')).toBeOnTheScreen();
-    expect(screen.getByText('réfléchit…')).toBeOnTheScreen();
+    expect(screen.getByText('réfléchit…', { includeHiddenElements: true })).toBeOnTheScreen();
     expect(screen.queryByText("Murphy n'a pas pu répondre.")).toBeNull();
   });
 
@@ -432,6 +453,34 @@ describe('message de Murphy', () => {
   });
 });
 
+/** The configs of the animations the code under test builds, as `Animated.timing` receives them. */
+interface TimingConfig {
+  toValue: number;
+  duration: number;
+}
+type TimingCall = [value: unknown, config: TimingConfig];
+
+/**
+ * Records the values that the effects of the rendered code take care of, via their `setValue`.
+ * The wrapped method keeps the original behaviour; `stop` puts it back.
+ */
+function watchSetValues(): { values: Animated.Value[]; stop: () => void } {
+  const values: Animated.Value[] = [];
+  const proto = Animated.Value.prototype as unknown as { setValue: (value: number) => void };
+  const original = proto.setValue;
+  proto.setValue = function (this: unknown, value: number) {
+    const owner = this as Animated.Value;
+    values.push(owner);
+    original.call(owner, value);
+  };
+  return {
+    values,
+    stop: () => {
+      proto.setValue = original;
+    },
+  };
+}
+
 describe('curseur de la réponse (#261)', () => {
   /** The caret that waits for the rest of the text, hidden from screen readers. */
   function caret() {
@@ -442,18 +491,50 @@ describe('curseur de la réponse (#261)', () => {
     return screen.queryByTestId('reply-caret', { includeHiddenElements: true });
   }
 
+  /** The values that this render's own effects take care of, via their `setValue`. */
+  let ownValues: Animated.Value[];
+  let stopWatching: () => void;
+  let timingSpy: jest.SpyInstance;
+  let loopSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    const watched = watchSetValues();
+    ownValues = watched.values;
+    stopWatching = watched.stop;
+    timingSpy = jest.spyOn(Animated, 'timing');
+    loopSpy = jest.spyOn(Animated, 'loop');
+  });
+
+  afterEach(() => {
+    stopWatching();
+    timingSpy.mockRestore();
+    loopSpy.mockRestore();
+  });
+
   it('clignote au bout du texte, tant que la réponse arrive', async () => {
-    const loop = jest.spyOn(Animated, 'loop');
     await renderReply('Bien', 'streaming');
 
     expect(caret()).toBeOnTheScreen();
-    expect(loop).toHaveBeenCalled();
+    expect(loopSpy).toHaveBeenCalled();
+    // Le clignotement est construit, par paliers (affiché, coupé franche, caché, coupé franche —
+    // pas un fondu), sur une valeur qu'un effet de ce rendu prend soin : celle du curseur.
+    const timings = timingSpy.mock.calls as unknown as TimingCall[];
+    const blink = ownValues.find((value) =>
+      timings.some(
+        ([animated, config]) => animated === value && config.duration <= 1 && config.toValue === 0,
+      ),
+    );
+    expect(blink).toBeInstanceOf(Animated.Value);
+    expect(
+      timings.some(
+        ([animated, config]) => animated === blink && config.duration <= 1 && config.toValue === 1,
+      ),
+    ).toBe(true);
     // Le curseur est pour les yeux : le lecteur d'écran lit le texte comme aujourd'hui.
     expect(caret().props).toMatchObject({
       accessibilityElementsHidden: true,
       importantForAccessibility: 'no-hide-descendants',
     });
-    loop.mockRestore();
   });
 
   it('reste pendant qu’un outil travaille : la réponse continue', async () => {
@@ -490,9 +571,8 @@ describe('curseur de la réponse (#261)', () => {
     const isReduceMotionEnabled = jest
       .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
       .mockResolvedValue(true);
-    const loop = jest.spyOn(Animated, 'loop');
     const stops: jest.Mock[] = [];
-    loop.mockImplementation(() => {
+    loopSpy.mockImplementation(() => {
       const stop = jest.fn();
       stops.push(stop);
       return { start: jest.fn(), stop, reset: jest.fn() };
@@ -505,51 +585,93 @@ describe('curseur de la réponse (#261)', () => {
     expect(caret()).toBeOnTheScreen();
     // Une boucle lancée avant la réponse du système est arrêtée, et aucune autre ne part.
     expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
-    loop.mockClear();
+    loopSpy.mockClear();
     await act(async () => {
       await Promise.resolve();
     });
-    expect(loop).not.toHaveBeenCalled();
-    loop.mockRestore();
+    expect(loopSpy).not.toHaveBeenCalled();
     // The spy stays put: the mock of React Native loses the method if it is taken down.
     isReduceMotionEnabled.mockResolvedValue(false);
   });
 });
 
 describe('en-tête de l’attente (#261)', () => {
-  it('« réfléchit… » respire doucement, en boucle', async () => {
-    const loop = jest.spyOn(Animated, 'loop');
+  /** The values that this render's own effects take care of, via their `setValue`. */
+  let ownValues: Animated.Value[];
+  let stopWatching: () => void;
+  let timingSpy: jest.SpyInstance;
+  let loopSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    const watched = watchSetValues();
+    ownValues = watched.values;
+    stopWatching = watched.stop;
+    timingSpy = jest.spyOn(Animated, 'timing');
+    loopSpy = jest.spyOn(Animated, 'loop');
+  });
+
+  afterEach(() => {
+    stopWatching();
+    timingSpy.mockRestore();
+    loopSpy.mockRestore();
+  });
+
+  it('« réfléchit… » respire doucement, en boucle, sur sa propre opacité', async () => {
     await renderReply('', 'streaming');
 
-    expect(screen.getByText('réfléchit…')).toBeOnTheScreen();
-    expect(loop).toHaveBeenCalled();
-    loop.mockRestore();
+    const status = screen.getByText('réfléchit…', { includeHiddenElements: true });
+    expect(status).toBeOnTheScreen();
+    expect(loopSpy).toHaveBeenCalled();
+    // La respiration est construite, sur de longues secondes et jusqu'à 0,45 — pas un reflet,
+    // une opacité —, sur une valeur qu'un effet de ce rendu prend soin : celle du « réfléchit… ».
+    const timings = timingSpy.mock.calls as unknown as TimingCall[];
+    const breath = ownValues.find((value) =>
+      timings.some(
+        ([animated, config]) =>
+          animated === value && config.duration >= 1000 && config.toValue === 0.45,
+      ),
+    );
+    expect(breath).toBeInstanceOf(Animated.Value);
+  });
+
+  it('« réfléchit… » tient sa propre vue, hors de tout Text : l’animation native vise une vue', async () => {
+    await renderReply('', 'streaming');
+
+    const status = screen.getByText('réfléchit…', { includeHiddenElements: true });
+    for (let node = status.parent; node !== null; node = node.parent) {
+      expect(node.type).not.toBe('Text');
+    }
   });
 
   it('avec « mouvement réduit », « réfléchit… » ne respire plus', async () => {
     const isReduceMotionEnabled = jest
       .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
       .mockResolvedValue(true);
-    const loop = jest.spyOn(Animated, 'loop');
+    const starts: jest.Mock[] = [];
     const stops: jest.Mock[] = [];
-    loop.mockImplementation(() => {
+    loopSpy.mockImplementation(() => {
+      const start = jest.fn();
       const stop = jest.fn();
+      starts.push(start);
       stops.push(stop);
-      return { start: jest.fn(), stop, reset: jest.fn() };
+      return { start, stop, reset: jest.fn() };
     });
     await renderReply('', 'streaming');
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText('réfléchit…')).toBeOnTheScreen();
-    expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
-    loop.mockClear();
+    expect(screen.getByText('réfléchit…', { includeHiddenElements: true })).toBeOnTheScreen();
+    // Une boucle lancée avant la réponse du système est arrêtée, et aucune autre ne part. Les
+    // points décalés n'ont pas encore démarré : leur attente est annulée avec leur séquence.
+    const started = stops.filter((_stop, index) => (starts[index]?.mock.calls.length ?? 0) > 0);
+    expect(started.length).toBeGreaterThan(0);
+    expect(started.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    loopSpy.mockClear();
     await act(async () => {
       await Promise.resolve();
     });
-    expect(loop).not.toHaveBeenCalled();
-    loop.mockRestore();
+    expect(loopSpy).not.toHaveBeenCalled();
     // The spy stays put: the mock of React Native loses the method if it is taken down.
     isReduceMotionEnabled.mockResolvedValue(false);
   });
@@ -1251,6 +1373,8 @@ describe('bulles d’outils (option B)', () => {
       expect(screen.getByLabelText('Murphy travaille')).toBe(
         screen.getByTestId('assistant-message'),
       );
+      // L'en-tête non plus : la mascotte travaille, elle ne réfléchit pas (#261).
+      expect(screen.queryByText('réfléchit…', { includeHiddenElements: true })).toBeNull();
 
       await renderSteps({
         activity: [
@@ -1337,7 +1461,7 @@ describe('bulles d’outils (option B)', () => {
     it('réfléchit entre deux outils sans texte, puis écrit au premier texte', async () => {
       await renderSteps({ activity: [searched] });
       expect(mascot('reflechit')).toBeOnTheScreen();
-      expect(screen.getByText('réfléchit…')).toBeOnTheScreen();
+      expect(screen.getByText('réfléchit…', { includeHiddenElements: true })).toBeOnTheScreen();
 
       await renderSteps({ content: 'Voici', activity: [searched] });
       expect(mascot('ecrit')).toBeOnTheScreen();
@@ -1865,7 +1989,7 @@ describe('ligne d’état « Murphy regarde ta photo… »', () => {
 
     expect(screen.queryByText(/regarde/)).toBeNull();
     // L'en-tête dit ce que Murphy fait à la place : il écrit la réponse (#261).
-    expect(screen.getByText('écrit…')).toBeOnTheScreen();
+    expect(screen.getByText('écrit…', { includeHiddenElements: true })).toBeOnTheScreen();
   });
 
   it('un outil au travail prend la ligne', async () => {

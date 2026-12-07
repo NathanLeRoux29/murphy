@@ -382,19 +382,56 @@ describe('mascotte qui réfléchit et écrit (#261)', () => {
     expect(loop).toHaveBeenCalled();
   });
 
-  it('en « reflechit » avec moins d’animations, tout est immobile, la bulle de pensée reste', async () => {
-    isReduceMotionEnabled.mockResolvedValue(true);
-    const stops: jest.Mock[] = [];
-    loop.mockImplementation(() => {
-      const stop = jest.fn();
-      stops.push(stop);
-      return { start: jest.fn(), stop, reset: jest.fn() };
-    });
+  it('les trois points de la bulle de pensée pulsent, décalés l’un après l’autre', async () => {
+    const delay = jest.spyOn(Animated, 'delay');
     await render(<Murphy mood="reflechit" size={48} />);
     await settle();
 
-    // Une boucle lancée avant la réponse du système est arrêtée, et aucune autre ne part.
-    expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    // Un point part à 0, un à 0,2 s, le troisième à 0,4 s (maquette de #261).
+    const offsets = delay.mock.calls.map(([ms]) => ms);
+    expect(offsets).toContain(200);
+    expect(offsets).toContain(400);
+    delay.mockRestore();
+  });
+
+  it.each([...STILL_MOODS])('en %s, n’écoute même pas le réglage des animations', async (mood) => {
+    await render(<Murphy mood={mood} size={48} />);
+    await settle();
+
+    // Seules les humeurs qui bougent ont besoin du réglage : la mascotte immobile ne s'y abonne pas.
+    expect(isReduceMotionEnabled).not.toHaveBeenCalled();
+  });
+
+  /** Records the loops, started or not: the dots of the thought bubble start late. */
+  function recordLoops(): { starts: jest.Mock[]; stops: jest.Mock[] } {
+    const starts: jest.Mock[] = [];
+    const stops: jest.Mock[] = [];
+    loop.mockImplementation(() => {
+      const start = jest.fn();
+      const stop = jest.fn();
+      starts.push(start);
+      stops.push(stop);
+      return { start, stop, reset: jest.fn() };
+    });
+    return { starts, stops };
+  }
+
+  /** The loops that did start: their stop must have been called. */
+  function startedLoops(starts: jest.Mock[], stops: jest.Mock[]): jest.Mock[] {
+    return stops.filter((_stop, index) => (starts[index]?.mock.calls.length ?? 0) > 0);
+  }
+
+  it('en « reflechit » avec moins d’animations, tout est immobile, la bulle de pensée reste', async () => {
+    isReduceMotionEnabled.mockResolvedValue(true);
+    const { starts, stops } = recordLoops();
+    await render(<Murphy mood="reflechit" size={48} />);
+    await settle();
+
+    // Une boucle lancée avant la réponse du système est arrêtée, et aucune autre ne part. Les
+    // points décalés n'ont pas encore démarré : leur attente est annulée avec leur séquence.
+    const started = startedLoops(starts, stops);
+    expect(started.length).toBeGreaterThan(0);
+    expect(started.every((stop) => stop.mock.calls.length > 0)).toBe(true);
     loop.mockClear();
     await settle();
     expect(loop).not.toHaveBeenCalled();
@@ -449,20 +486,17 @@ describe('mascotte qui réfléchit et écrit (#261)', () => {
   it.each(['reflechit', 'ecrit'] as const)(
     'en « %s », l’animation s’arrête au démontage',
     async (mood) => {
-      const stops: jest.Mock[] = [];
-      loop.mockImplementation(() => {
-        const stop = jest.fn();
-        stops.push(stop);
-        return { start: jest.fn(), stop, reset: jest.fn() };
-      });
+      const { starts, stops } = recordLoops();
 
       await render(<Murphy mood={mood} size={48} />);
       await settle();
-      expect(stops.length).toBeGreaterThan(0);
+      // Les points décalés de la bulle de pensée n'ont pas encore démarré : leur attente, elle,
+      // est annulée au démontage avec la séquence qui la porte.
+      expect(startedLoops(starts, stops).length).toBeGreaterThan(0);
 
       await screen.unmount();
 
-      expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+      expect(startedLoops(starts, stops).every((stop) => stop.mock.calls.length > 0)).toBe(true);
     },
   );
 
