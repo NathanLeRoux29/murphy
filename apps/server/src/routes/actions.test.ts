@@ -28,12 +28,14 @@ import {
 } from '../../test/testWriteTool.js';
 import { shownAction } from '../db/actions.js';
 import type { Db } from '../db/client.js';
+import type { FastifyReply } from 'fastify';
 import {
   PROPOSAL_TIMEOUT_MS,
   ProposalGone,
   ProposalRefusal,
   ProposalUnavailable,
 } from '../tools/proposeAction.js';
+import { clientGoneSignal } from './actions.js';
 import type { Timers } from '../timers.js';
 import type { ToolContext, ToolDefinition, ToolResult } from '../tools/registry.js';
 
@@ -1173,5 +1175,25 @@ describe('action routes', () => {
       { type: 'action-decided', action: { ...proposed, state: 'running' } },
       { type: 'action-decided', action: done },
     ]);
+  });
+});
+
+describe('clientGoneSignal', () => {
+  /** The slice of a reply that `clientGoneSignal` watches. */
+  function reply(destroyed: boolean): FastifyReply {
+    return { raw: { destroyed, once: vi.fn() } } as unknown as FastifyReply;
+  }
+
+  it('stops at once when the client is already gone', () => {
+    const signal = clientGoneSignal(reply(true));
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('waits for the client while it is still there', () => {
+    const raw = { destroyed: false, once: vi.fn() };
+    const signal = clientGoneSignal({ raw } as unknown as FastifyReply);
+    expect(signal.aborted).toBe(false);
+    // The leaving is watched on the response, never on the request.
+    expect(raw.once).toHaveBeenCalledWith('close', expect.any(Function));
   });
 });

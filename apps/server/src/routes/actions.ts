@@ -108,8 +108,13 @@ function runContext(
  * The signal of a modification or a review: it stops when the client leaves. The deadline of the
  * reading is the proposal's own (`buildProposal`).
  */
-function clientGoneSignal(reply: FastifyReply): AbortSignal {
+export function clientGoneSignal(reply: FastifyReply): AbortSignal {
   const controller = new AbortController();
+  // Gone before the reading even started: nothing to wait for.
+  if (reply.raw.destroyed) {
+    controller.abort(new Error('The client left.'));
+    return controller.signal;
+  }
   // Never `request.raw`: it emits `close` as soon as the body has been read. The response closes
   // without having been ended only when the client is gone.
   reply.raw.once('close', () => {

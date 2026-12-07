@@ -273,6 +273,38 @@ describe('a write tool called by the model', () => {
     expect(proposed).toEqual([]);
   });
 
+  it('proposes nothing at once when the reply was already stopped, without any timer', async () => {
+    const timers = manualTimers();
+    const stopped = new AbortController();
+    stopped.abort();
+    const read = vi.fn(() => Promise.resolve('du service'));
+    const parameters = z.object({
+      title: z.string(),
+      body: z.string(),
+      stamp: z.string().optional(),
+    });
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      parameters,
+      serverArgs: { key: 'stamp', collect: read },
+    };
+    const result = await call(NOTE, definition, undefined, {
+      signal: stopped.signal,
+      timers,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error:
+        'Not proposed: the service it reads did not answer in time. Nothing was done, nothing ' +
+        'was proposed. Tell the owner, and propose it again later.',
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(db.actions.byMessage(conversationId).size).toBe(0);
+    expect(proposed).toEqual([]);
+    expect(timers.pending()).toBe(0);
+  });
+
   it('proposes nothing once the deadline of a proposal passed, without the tool ending', async () => {
     const timers = manualTimers();
     const definition: ToolDefinition = {

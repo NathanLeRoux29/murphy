@@ -88,6 +88,8 @@ async function underDeadline<T>(
   context: ToolContext,
   work: (scoped: ToolContext) => Promise<T>,
 ): Promise<T> {
+  // Stopped before the reading even started: nothing to wait for.
+  if (context.signal.aborted) throw proposalTimedOut();
   const timers: Timers = context.timers ?? systemTimers;
   const cap = new AbortController();
   const timer = timers.setTimeout(() => {
