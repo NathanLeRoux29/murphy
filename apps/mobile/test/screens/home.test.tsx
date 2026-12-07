@@ -10,6 +10,7 @@ import {
 } from 'expo-router/testing-library';
 
 import { fetch as appFetch } from '../../src/api/fetch';
+import { momentOf, pickGreeting } from '../../src/format/greetings';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
@@ -36,8 +37,25 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Les phrases d'accueil sont espionnées sans changer leur comportement : les tests qui le
+// veulent imposent le moment et la phrase tirée.
+jest.mock('../../src/format/greetings', () => {
+  const actual = jest.requireActual<typeof import('../../src/format/greetings')>(
+    '../../src/format/greetings',
+  );
+  return {
+    ...actual,
+    momentOf: jest.fn(actual.momentOf),
+    pickGreeting: jest.fn(actual.pickGreeting),
+  };
+});
 
 const fetchMock = jest.mocked(appFetch);
+const pickGreetingMock = jest.mocked(pickGreeting);
+const momentOfMock = jest.mocked(momentOf);
+const actualGreetings = jest.requireActual<typeof import('../../src/format/greetings')>(
+  '../../src/format/greetings',
+);
 const NEW_ID = 'a1b2c3d4-e5f6-4789-8abc-def012345678';
 const NEW_MESSAGES_PATH = `/conversations/${NEW_ID}/messages`;
 const OFFLINE_MESSAGE = 'Murphy fait dodo : impossible de joindre le serveur.';
@@ -140,6 +158,12 @@ beforeEach(() => {
     redirect: null,
     connectivity: 'online',
   });
+  // Chaque test repart du comportement réel du tirage ; le moment est fixé pour que les tests
+  // qui dépendent de l'humeur de la mascotte ne dépendent pas de l'heure réelle du serveur CI.
+  pickGreetingMock.mockImplementation(actualGreetings.pickGreeting);
+  momentOfMock.mockImplementation(() => 'morning');
+  pickGreetingMock.mockClear();
+  momentOfMock.mockClear();
 });
 
 describe('écran Nouvelle discussion', () => {
@@ -167,6 +191,105 @@ describe('écran Nouvelle discussion', () => {
     await openMenu();
 
     expect(screen.getByTestId('drawer-content')).toBeOnTheScreen();
+  });
+});
+
+describe('phrase d’accueil selon le moment', () => {
+  /** Lands on Nouvelle discussion while a conversation already exists, as on a later visit. */
+  async function visitAgain(): Promise<void> {
+    startServer(() => json({ conversations: [conversation(CONVERSATION_ID, 'X')] }));
+    await renderRouter('./src/app', { initialUrl: `/c/${OTHER_CONVERSATION_ID}` });
+    await waitFor(() => {
+      expect(useConversationStore.getState().conversations).toHaveLength(1);
+    });
+    await act(() => {
+      router.navigate('/');
+    });
+  }
+
+  /** The phrases the tests make Murphy draw, instead of its introduction. */
+  const GREETING_A = 'Bonsoir ! Ta journée s’est bien passée ?';
+  const GREETING_B = 'Café d’abord, ou on attaque direct ?';
+
+  function draw(greetingTitle: string): void {
+    pickGreetingMock.mockImplementation(() => ({
+      title: greetingTitle,
+      question: 'De quoi veux-tu parler ?',
+    }));
+  }
+
+  it('tire une phrase du moment quand des discussions existent déjà', async () => {
+    draw(GREETING_A);
+    momentOfMock.mockImplementation(() => 'evening');
+
+    await visitAgain();
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+    expect(screen.getByText('De quoi veux-tu parler ?')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
+    // L'horloge est injectée au tirage ; le hasard garde son défaut (Math.random).
+    const [drawn] = pickGreetingMock.mock.calls.at(-1) ?? [];
+    expect(drawn?.now).toBeInstanceOf(Date);
+  });
+
+  it('ne tire qu’une seule phrase à la première visite', async () => {
+    draw(GREETING_A);
+
+    await visitAgain();
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+    expect(pickGreetingMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('la nuit, la mascotte fait dodo', async () => {
+    draw(GREETING_A);
+    momentOfMock.mockImplementation(() => 'night');
+
+    await visitAgain();
+
+    expect(screen.getByTestId('murphy-dodo')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy fait dodo')).toBeOnTheScreen();
+  });
+
+  it('sans discussion, garde la présentation, même la nuit', async () => {
+    startServer();
+    momentOfMock.mockImplementation(() => 'night');
+
+    await openApp();
+
+    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy fait dodo')).toBeOnTheScreen();
+  });
+
+  it('ne change pas de phrase pendant la visite', async () => {
+    draw(GREETING_A);
+
+    await visitAgain();
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+
+    draw(GREETING_B);
+    // N'importe quoi qui re-rend l'écran, ici le bandeau hors ligne : la phrase reste.
+    await act(() => {
+      useConversationStore.getState().reportFailure({ kind: 'offline' }, null);
+    });
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+  });
+
+  it('tire une nouvelle phrase au retour sur l’écran', async () => {
+    draw(GREETING_A);
+    await visitAgain();
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+
+    draw(GREETING_B);
+    await act(() => {
+      router.navigate(`/c/${CONVERSATION_ID}`);
+    });
+    await act(() => {
+      router.navigate('/');
+    });
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_B);
   });
 });
 
@@ -410,7 +533,9 @@ describe('premier envoi', () => {
 
     expect(screen).toHavePathname('/');
     expect(input()).toHaveDisplayValue('');
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    // La discussion créée existe : la présentation laisse place à une phrase du moment.
+    expect(screen.getByTestId('home-greeting')).toBeOnTheScreen();
+    expect(screen.getByText('De quoi veux-tu parler ?')).toBeOnTheScreen();
     expect(within(screen.getByTestId('home-screen')).queryByText('Bonjour')).toBeNull();
   });
 

@@ -805,7 +805,7 @@ describe('erreurs', () => {
     await waitFor(() => {
       expect(screen).toHavePathname('/');
     });
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-greeting')).toBeOnTheScreen();
     const lists = server.requests.filter((r) => r.method === 'GET' && r.path === '/conversations');
     expect(lists.length).toBeGreaterThanOrEqual(2);
   });
@@ -825,7 +825,7 @@ describe('erreurs', () => {
     await waitFor(() => {
       expect(screen).toHavePathname('/');
     });
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-greeting')).toBeOnTheScreen();
   });
 });
 
@@ -944,7 +944,7 @@ describe('erreurs de toute l’appli', () => {
     await waitFor(() => {
       expect(screen).toHavePathname('/');
     });
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-greeting')).toBeOnTheScreen();
   });
 
   it('au premier lancement, sans réglages, le retour au premier plan ne lit rien', async () => {
