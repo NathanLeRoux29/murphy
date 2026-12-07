@@ -130,6 +130,17 @@ describe('the fake Google', () => {
     expect(await refused.json()).toEqual({ error: 'invalid_grant' });
   });
 
+  it('answers invalid_token to the revocation of a token it no longer knows, as Google does', async () => {
+    const response = await fetch(`${google.oauthUrl}/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: 'faux-rafraichir-deja-revoque' }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'invalid_token' });
+    expect(google.revoked).toEqual([]);
+  });
+
   it('refuses another client secret', async () => {
     const response = await token({ client_secret: 'autre', grant_type: 'refresh_token' });
     expect(response.status).toBe(401);

@@ -171,6 +171,21 @@ describe('the access tokens of the calendar', () => {
     });
   });
 
+  it('does not let a renewal of a connection since replaced overwrite the token kept', async () => {
+    connect('faux-rafraichir-a');
+    fake.failures.push('delay'); // the renewal for a is held at the fake
+    const stale = access.accessToken(signal).catch((caught: unknown) => caught);
+    await expect.poll(() => fake.requests.length).toBe(1);
+    connect('faux-rafraichir-b');
+    const second = await access.accessToken(signal); // renewed for b at once
+    expect(second).toBe(fake.accessTokens[0]);
+    fake.release(); // the old renewal for a ends after b's token is kept
+    await stale;
+    // b's token is still kept: no new request to Google.
+    expect(await access.accessToken(signal)).toBe(second);
+    expect(tokenRequests()).toBe(2);
+  });
+
   it('renews a token forgotten after Google refused it', async () => {
     connect();
     const first = await access.accessToken(signal);

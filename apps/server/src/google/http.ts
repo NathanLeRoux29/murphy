@@ -1,7 +1,7 @@
 import { object, string, type ZodType } from 'zod';
 
 import { systemTimers, type Timers } from '../timers.js';
-import { readAtMost } from '../web/boundedBody.js';
+import { readResponseAtMost } from '../web/boundedBody.js';
 
 /** How long one request may take, answer read included. */
 export const GOOGLE_TIMEOUT_MS = 10_000;
@@ -60,15 +60,6 @@ export interface GoogleHttp {
 
 const grantErrorSchema = object({ error: string() });
 
-/** The bytes of a body, at most `maxBytes`; `null` beyond, or when the size announced is over. */
-async function boundedBytes(response: Response, maxBytes: number): Promise<Uint8Array | null> {
-  if (Number(response.headers.get('content-length')) > maxBytes) {
-    await response.body?.cancel();
-    return null;
-  }
-  return readAtMost(response.body?.getReader(), maxBytes);
-}
-
 function parseJson(bytes: Uint8Array): unknown {
   try {
     return JSON.parse(Buffer.from(bytes).toString('utf8'));
@@ -79,7 +70,7 @@ function parseJson(bytes: Uint8Array): unknown {
 
 /** The failure an error answer stands for: `disconnected` for `invalid_grant`, an outage otherwise. */
 async function failureOf(response: Response): Promise<GoogleError> {
-  const bytes = await boundedBytes(response, MAX_ERROR_BYTES);
+  const bytes = await readResponseAtMost(response, MAX_ERROR_BYTES);
   const grant = bytes === null ? undefined : grantErrorSchema.safeParse(parseJson(bytes)).data;
   const reason = grant?.error === 'invalid_grant' ? 'disconnected' : 'unavailable';
   return new GoogleError(reason, response.status);
@@ -129,7 +120,7 @@ export function createGoogleHttp({ timers = systemTimers }: { timers?: Timers } 
   return {
     json: (init, schema, signal) =>
       request(init, signal, async (response) => {
-        const bytes = await boundedBytes(response, MAX_RESPONSE_BYTES);
+        const bytes = await readResponseAtMost(response, MAX_RESPONSE_BYTES);
         const parsed = bytes === null ? undefined : schema.safeParse(parseJson(bytes));
         if (parsed?.success !== true) throw new GoogleError('unreadable', response.status);
         return parsed.data;

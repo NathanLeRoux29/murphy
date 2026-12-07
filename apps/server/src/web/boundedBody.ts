@@ -32,3 +32,19 @@ export async function readAtMost(
   }
   return Buffer.concat(chunks, size);
 }
+
+/**
+ * The bytes of a fetch response, `null` once they go past `maxBytes`, whether the size was
+ * announced (`content-length`) or only read: the body is then not read any further, and cancelled.
+ * The GitHub, SearXNG and Google clients each turn `null` into their own failure.
+ */
+export async function readResponseAtMost(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel();
+    return null;
+  }
+  return readAtMost(response.body?.getReader(), maxBytes);
+}

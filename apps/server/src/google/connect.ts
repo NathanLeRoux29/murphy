@@ -4,8 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { ConfigError, loadConfig } from '../config.js';
 import { createDb, type Db } from '../db/client.js';
 import { MIGRATIONS_FOLDER } from '../migrations.js';
-import { systemTimers, type Timers } from '../timers.js';
-import { createGoogleHttp, GoogleError } from './http.js';
+import { NEVER, systemTimers, type Timers } from '../timers.js';
+import { createGoogleHttp, GoogleError, type GoogleHttp } from './http.js';
 import {
   CALENDAR_SCOPE,
   consentAddress,
@@ -19,11 +19,11 @@ import {
 /** How long `google:connect` waits for the answer of the consent page. */
 export const CONSENT_WAIT_MS = 5 * 60_000;
 
+/** How long the reply to the browser may take: the connection may already be gone. */
+const REPLY_WAIT_MS = 10_000;
+
 /** The only address the local server listens on: never reachable from another machine. */
 const LOOPBACK = '127.0.0.1';
-
-/** The signal of the requests of a command: never aborted, their own delay bounds them. */
-const NEVER = new AbortController().signal;
 
 /** The terminal of a command. */
 export interface CommandIo {
@@ -52,6 +52,7 @@ const MESSAGES = {
   noCalendarRight:
     "L'accès à l'agenda n'a pas été accordé sur la page de Google : relance la commande et laisse la case de l'agenda cochée.",
   noRefreshToken: "Google n'a pas donné d'accès durable. Relance la commande.",
+  notStored: "La connexion n'a pas pu être enregistrée dans la base : vérifie DB_PATH.",
   timeout: 'Pas de réponse de Google en 5 minutes : relance la commande.',
   notReturnAddress:
     "Ce n'est pas l'adresse de retour : colle l'adresse complète de la barre du navigateur (elle contient « code= » et « state= »).",
@@ -74,17 +75,37 @@ function sameState(given: string | null, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function page(res: ServerResponse, status: number, text: string): Promise<void> {
+const PAGE_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+} as const;
+
+/**
+ * Sends the page of the answer to the browser. Resolves once the reply is on its way, at once when
+ * the browser is already gone (`close` fired before, the tab was closed, the request abandoned),
+ * and at the latest after `REPLY_WAIT_MS`: the command never waits for a connection nobody reads.
+ */
+function page(res: ServerResponse, status: number, text: string, timers: Timers): Promise<void> {
   return new Promise((resolve) => {
-    res.on('close', resolve);
-    res.writeHead(status, {
-      'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store',
-      'referrer-policy': 'no-referrer',
-      'x-content-type-options': 'nosniff',
-    });
+    if (res.destroyed || res.writableEnded) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      timers.clearTimeout(timer);
+      resolve();
+    };
+    const timer = timers.setTimeout(finish, REPLY_WAIT_MS);
+    res.once('close', finish);
+    res.writeHead(status, PAGE_HEADERS);
     res.end(
       `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Murphy</title></head><body><p>${text}</p></body></html>`,
+      finish,
     );
   });
 }
@@ -139,11 +160,11 @@ export async function connectGoogle({
       url.pathname !== '/' ||
       !sameState(url.searchParams.get('state'), state)
     ) {
-      void page(res, 404, 'Introuvable.');
+      void page(res, 404, 'Introuvable.', timers);
       return;
     }
     waiting = false;
-    settle({ query: url.searchParams, reply: (text) => page(res, 200, text) });
+    settle({ query: url.searchParams, reply: (text) => page(res, 200, text, timers) });
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -187,7 +208,14 @@ export async function connectGoogle({
       io.print(MESSAGES.timeout);
       return 1;
     }
-    const outcome = await exchange(answer.query);
+    const outcome = await exchangeConsent(answer.query, {
+      db,
+      google,
+      http: createGoogleHttp({ timers }),
+      oauthUrl,
+      verifier,
+      redirectUri,
+    });
     await answer.reply?.(PAGES[outcome.page]);
     io.print(MESSAGES[outcome.message]);
     return outcome.message === 'connected' ? 0 : 1;
@@ -201,35 +229,61 @@ export async function connectGoogle({
       server.closeAllConnections();
     });
   }
+}
 
-  /** Exchanges the code of the answer, and stores the connection when it is complete. */
-  async function exchange(query: URLSearchParams): Promise<{
-    message: keyof typeof MESSAGES;
-    page: keyof typeof PAGES;
-  }> {
-    const error = query.get('error');
-    const code = query.get('code');
-    if (error === 'access_denied') return { message: 'denied', page: 'denied' };
-    if (error !== null || code === null) return { message: 'refusedByGoogle', page: 'failed' };
-    const oauth = createGoogleOAuth({
-      google,
-      http: createGoogleHttp({ timers }),
-      ...(oauthUrl === undefined ? {} : { oauthUrl }),
-    });
-    try {
-      const { refreshToken, scopes } = await oauth.exchangeCode(
-        { code, verifier, redirectUri },
-        NEVER,
-      );
-      if (!scopes.includes(CALENDAR_SCOPE)) return { message: 'noCalendarRight', page: 'failed' };
-      if (refreshToken === null) return { message: 'noRefreshToken', page: 'failed' };
-      db.googleConnection.save({ refreshToken, scope: scopes.join(' ') });
-      return { message: 'connected', page: 'connected' };
-    } catch (caught) {
-      const refused = caught instanceof GoogleError && caught.reason === 'disconnected';
-      return { message: refused ? 'codeRefused' : 'unavailable', page: 'failed' };
-    }
+/**
+ * Exchanges the code of the answer of the consent page, and stores the connection when it is
+ * complete. A refusal of Google (`disconnected`) is not a failure of Google: the code is no longer
+ * valid, the connection is simply not stored, and the command says to start over.
+ */
+async function exchangeConsent(
+  query: URLSearchParams,
+  {
+    db,
+    google,
+    http,
+    oauthUrl,
+    verifier,
+    redirectUri,
+  }: {
+    db: Pick<Db, 'googleConnection'>;
+    google: GoogleClient;
+    http: GoogleHttp;
+    oauthUrl?: string | undefined;
+    verifier: string;
+    redirectUri: string;
+  },
+): Promise<{ message: keyof typeof MESSAGES; page: keyof typeof PAGES }> {
+  const error = query.get('error');
+  const code = query.get('code');
+  if (error === 'access_denied') return { message: 'denied', page: 'denied' };
+  if (error !== null || code === null) return { message: 'refusedByGoogle', page: 'failed' };
+  const oauth = createGoogleOAuth({
+    google,
+    http,
+    ...(oauthUrl === undefined ? {} : { oauthUrl }),
+  });
+  let exchange: { refreshToken: string | null; scopes: string[] };
+  try {
+    exchange = await oauth.exchangeCode({ code, verifier, redirectUri }, NEVER);
+  } catch (caught) {
+    const refused = caught instanceof GoogleError && caught.reason === 'disconnected';
+    return { message: refused ? 'codeRefused' : 'unavailable', page: 'failed' };
   }
+  if (!exchange.scopes.includes(CALENDAR_SCOPE)) {
+    return { message: 'noCalendarRight', page: 'failed' };
+  }
+  if (exchange.refreshToken === null) return { message: 'noRefreshToken', page: 'failed' };
+  try {
+    db.googleConnection.save({
+      refreshToken: exchange.refreshToken,
+      scope: exchange.scopes.join(' '),
+    });
+  } catch {
+    // The base refused the write: nothing is stored, and no token is named.
+    return { message: 'notStored', page: 'failed' };
+  }
+  return { message: 'connected', page: 'connected' };
 }
 
 /**
@@ -253,19 +307,31 @@ export async function disconnectGoogle({
     return 0;
   }
   const http = createGoogleHttp(timers === undefined ? {} : { timers });
-  const revoked = await revokeGoogleToken({ http, oauthUrl }, connection.refreshToken, NEVER).then(
-    () => true,
-    () => false,
+  // Google answers 400 to the revocation of a token it no longer knows: the access is already
+  // gone (removed from the Google account), not an outage. Anything else is one.
+  const outcome = await revokeGoogleToken({ http, oauthUrl }, connection.refreshToken, NEVER).then(
+    () => 'revoked' as const,
+    (caught: unknown) =>
+      caught instanceof GoogleError &&
+      caught.status !== null &&
+      caught.status >= 400 &&
+      caught.status < 500
+        ? ('alreadyGone' as const)
+        : ('failed' as const),
   );
   db.googleConnection.remove();
-  if (revoked) {
-    io.print('Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC.');
-    return 0;
+  if (outcome === 'failed') {
+    io.print(
+      'Google ne répond pas : accès effacé sur le PC ; retire aussi Murphy des accès de ton compte Google.',
+    );
+    return 1;
   }
   io.print(
-    'Google ne répond pas : accès effacé sur le PC ; retire aussi Murphy des accès de ton compte Google.',
+    outcome === 'revoked'
+      ? 'Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC.'
+      : 'Agenda Google déconnecté : accès déjà retiré chez Google, effacé sur le PC.',
   );
-  return 1;
+  return 0;
 }
 
 /**

@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FAKE_GITHUB_REPO, FAKE_GITHUB_TOKEN, startFakeGithub } from '../test/fakeGithub.js';
@@ -20,6 +20,7 @@ import type { AppOptions } from './app.js';
 import { ConfigError } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
 import { CALENDAR_SCOPE } from './google/oauth.js';
+import { MIGRATIONS_FOLDER } from './migrations.js';
 import type { LlmClient } from './llm/client.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import { ActiveReplies } from './stream/reply.js';
@@ -166,7 +167,7 @@ describe('startServer', { timeout: 20_000 }, () => {
       // `google:connect`, the server running: another handle on the same base.
       google.refreshTokens.push('faux-rafraichir-demarrage');
       const command = createDb(dbPath, {
-        migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
+        migrationsFolder: MIGRATIONS_FOLDER,
         recoverInterrupted: false,
       });
       command.googleConnection.save({

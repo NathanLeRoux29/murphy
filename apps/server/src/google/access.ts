@@ -1,13 +1,10 @@
 import type { Db } from '../db/client.js';
-import type { Timers } from '../timers.js';
-import { createGoogleHttp, GoogleError } from './http.js';
+import { NEVER, type Timers } from '../timers.js';
+import { createGoogleHttp, GoogleError, type GoogleHttp } from './http.js';
 import { createGoogleOAuth, type GoogleClient } from './oauth.js';
 
 /** An access token is renewed this long before it expires: never used on its last minute. */
 const RENEW_BEFORE_MS = 60_000;
-
-/** The signal of a renewal: never aborted, the delay of the request bounds it. */
-const NEVER = new AbortController().signal;
 
 /** Where the access tokens report a connection Google refused: never a token. */
 export interface GoogleLog {
@@ -51,6 +48,7 @@ export function createGoogleAccess({
   google,
   oauthUrl,
   timers,
+  http = createGoogleHttp(timers === undefined ? {} : { timers }),
   now = Date.now,
   log,
 }: {
@@ -58,12 +56,14 @@ export function createGoogleAccess({
   google: GoogleClient;
   oauthUrl?: string;
   timers?: Timers;
+  /** The requests to Google; the one of the calendar client by default, so that one serves all. */
+  http?: GoogleHttp;
   now?: () => number;
   log: GoogleLog;
 }): GoogleAccess {
   const oauth = createGoogleOAuth({
     google,
-    http: createGoogleHttp(timers === undefined ? {} : { timers }),
+    http,
     ...(oauthUrl === undefined ? {} : { oauthUrl }),
   });
   let kept: { refreshToken: string; accessToken: string; expiresAt: number } | undefined;
@@ -73,7 +73,11 @@ export function createGoogleAccess({
     const startedAt = now();
     try {
       const { accessToken, expiresInMs } = await oauth.refresh(refreshToken, NEVER);
-      kept = { refreshToken, accessToken, expiresAt: startedAt + expiresInMs };
+      // A connection replaced or removed while the renewal ran: the token renewed is not kept for
+      // it, the next call reads the connection again.
+      if (db.googleConnection.get()?.refreshToken === refreshToken) {
+        kept = { refreshToken, accessToken, expiresAt: startedAt + expiresInMs };
+      }
       return accessToken;
     } catch (error) {
       if (error instanceof GoogleError && error.reason === 'disconnected') {

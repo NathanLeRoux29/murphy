@@ -1329,16 +1329,19 @@ La commande :
 
 Le serveur, s'il tourne, prend la nouvelle connexion à la prochaine demande, sans redémarrage.
 
+La commande et le serveur doivent tourner avec le **même code** : après une mise à jour du dépôt, redémarre d'abord le serveur, puis connecte l'agenda.
+
 Messages d'échec possibles, chacun avec un code de sortie non nul, sans rien ranger :
 
-| Message                                                   | Ce qu'il veut dire                                                                            |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| « Accès refusé sur la page de Google : rien n'a changé. » | Tu as refusé sur la page de Google.                                                           |
-| « L'accès à l'agenda n'a pas été accordé… »               | La case de l'agenda était décochée : relance et laisse-la cochée.                             |
-| « Google a refusé le code : relance la commande. »        | Le code a expiré (quelques minutes) ou ne correspond pas à cette connexion.                   |
-| « Google ne répond pas, réessaie… »                       | Google injoignable ou en erreur ; vérifie aussi `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. |
-| « Pas de réponse de Google en 5 minutes… »                | Personne n'a répondu sur la page de Google : la commande s'arrête au bout de 5 minutes.       |
-| « GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent… »    | Les identifiants ne sont pas dans la configuration lue par la commande.                       |
+| Message                                                    | Ce qu'il veut dire                                                                            |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| « Accès refusé sur la page de Google : rien n'a changé. »  | Tu as refusé sur la page de Google.                                                           |
+| « L'accès à l'agenda n'a pas été accordé… »                | La case de l'agenda était décochée : relance et laisse-la cochée.                             |
+| « Google a refusé le code : relance la commande. »         | Le code a expiré (quelques minutes) ou ne correspond pas à cette connexion.                   |
+| « Google ne répond pas, réessaie… »                        | Google injoignable ou en erreur ; vérifie aussi `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. |
+| « Pas de réponse de Google en 5 minutes… »                 | Personne n'a répondu sur la page de Google : la commande s'arrête au bout de 5 minutes.       |
+| « La connexion n'a pas pu être enregistrée dans la base… » | La base a refusé l'écriture : vérifie `DB_PATH` (droits, disque).                             |
+| « GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent… »     | Les identifiants ne sont pas dans la configuration lue par la commande.                       |
 
 La commande lit la même configuration que le serveur : `apps/server/.env` sur le PC (s'il existe), l'environnement du conteneur dans Docker. Elle ouvre la base de `DB_PATH` à côté du serveur, sans toucher aux réponses ni aux actions en cours.
 

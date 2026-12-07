@@ -132,9 +132,11 @@ export function createGoogleCalendar({
     ...(timers === undefined ? {} : { timers }),
     ...(oauthUrl === undefined ? {} : { oauthUrl }),
   };
+  // One assistant for the renewals of the access token and the requests of the API alike.
+  const http = createGoogleHttp(timers === undefined ? {} : { timers });
   return createCalendarClient({
-    access: createGoogleAccess({ db, google, log, ...seams }),
-    http: createGoogleHttp(timers === undefined ? {} : { timers }),
+    access: createGoogleAccess({ db, google, log, http, ...seams }),
+    http,
     ...(apiUrl === undefined ? {} : { apiUrl }),
   });
 }

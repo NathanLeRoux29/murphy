@@ -152,7 +152,7 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       (query.get('code_challenge') ?? '') !== '' &&
       query.get('access_type') === 'offline' &&
       query.get('prompt') === 'consent' &&
-      (query.get('scope') ?? '').split(' ').includes(FAKE_GOOGLE_CALENDAR_SCOPE) &&
+      new Set((query.get('scope') ?? '').split(' ')).has(FAKE_GOOGLE_CALENDAR_SCOPE) &&
       /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(redirectUri);
     if (!valid) return [400, 'Requête de consentement invalide.'];
     const back = new URL(redirectUri);
@@ -223,6 +223,8 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
 
   async function revoke(req: IncomingMessage): Promise<[number, unknown]> {
     const revoked = (await readForm(req)).get('token') ?? '';
+    // As Google does: a token it no longer knows (already revoked, access removed from the
+    // account) gets 400 `invalid_token`, not an outage.
     if (!fake.refreshTokens.includes(revoked)) return [400, { error: 'invalid_token' }];
     fake.refreshTokens.splice(fake.refreshTokens.indexOf(revoked), 1);
     fake.revoked.push(revoked);

@@ -231,6 +231,45 @@ describe('google:connect', () => {
     expect(term.printed.at(-1)).toContain('Google ne répond pas, réessaie');
   });
 
+  it('finishes when the browser gives up during the exchange, as when the tab is closed', async () => {
+    fake.failures.push('delay');
+    const term = terminal();
+    const running = connect(term);
+    const consent = await consentOf(term);
+    const back = await returnAddress(consent);
+    // The browser asks for the page of return, then leaves before the answer.
+    const controller = new AbortController();
+    const abandoned = fetch(back, { signal: controller.signal }).catch(() => undefined);
+    // The request recorded first is the consent page: wait for the exchange of the code itself.
+    await expect
+      .poll(() => fake.requests.filter((request) => request.path === '/token').length)
+      .toBe(1);
+    controller.abort();
+    // The connection of the browser closes while the exchange still runs with Google.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    fake.release();
+    expect(await running).toBe(0);
+    expect(term.printed.at(-1)).toBe('Agenda Google connecté.');
+    expect(db.googleConnection.get()?.refreshToken).toBe(fake.refreshTokens[0]);
+    expect(term.listening()).toBe(false);
+    await abandoned;
+  });
+
+  it('distinguishes a failure to store the connection from a failure of Google', async () => {
+    vi.spyOn(db.googleConnection, 'save').mockImplementation(() => {
+      throw new Error('disque plein');
+    });
+    const term = terminal();
+    const running = connect(term);
+    await fetch(await consentOf(term));
+    expect(await running).toBe(1);
+    expect(term.printed.at(-1)).toBe(
+      "La connexion n'a pas pu être enregistrée dans la base : vérifie DB_PATH.",
+    );
+    expect(term.printed.join('')).not.toContain('faux-');
+    expect(db.googleConnection.get()).toBeUndefined();
+  });
+
   it('replaces a former connection, expired or not', async () => {
     db.googleConnection.save({ refreshToken: 'ancien', scope: FAKE_GOOGLE_CALENDAR_SCOPE });
     db.googleConnection.markExpired('ancien');
@@ -320,6 +359,21 @@ describe('google:disconnect', () => {
       'Google ne répond pas : accès effacé sur le PC ; retire aussi Murphy des accès de ton compte Google.',
     ]);
     expect(term.printed.join('')).not.toContain('faux-rafraichir');
+  });
+
+  it('ends well when Google no longer knows the token, revoked before', async () => {
+    db.googleConnection.save({
+      refreshToken: 'faux-rafraichir',
+      scope: FAKE_GOOGLE_CALENDAR_SCOPE,
+    });
+    const term = terminal();
+    expect(await disconnect(term)).toBe(0);
+    expect(fake.requests.some((request) => request.path === '/revoke')).toBe(true);
+    expect(fake.revoked).toEqual([]);
+    expect(db.googleConnection.get()).toBeUndefined();
+    expect(term.printed).toEqual([
+      'Agenda Google déconnecté : accès déjà retiré chez Google, effacé sur le PC.',
+    ]);
   });
 
   it('says so when the calendar was not connected', async () => {
