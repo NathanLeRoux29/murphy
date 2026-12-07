@@ -22,10 +22,10 @@ env:
 - tapOn: Choisir dans la galerie
 # Le sélecteur de photos d'Android (système, en anglais sur l'émulateur) : chaque photo de la
 # grille y porte la description « Photo taken on <date> ». La photo ajoutée peut mettre un moment
-# à y apparaître.
+# à y apparaître (le premier lancement du sélecteur synchronise d'abord la galerie).
 - extendedWaitUntil:
     visible: Photo taken on.*
-    timeout: 20000
+    timeout: 30000
 - tapOn:
     text: Photo taken on.*
     index: 0
@@ -49,7 +49,8 @@ env:
 - extendedWaitUntil:
     visible: .*Je vois 1 photo.*
     timeout: 20000
-# Envoyée : plus de roue sur la vignette, et elle s'affiche.
+# Envoyée et affichée : la description de la vignette perd « en cours d’envoi », et deviendrait
+# « …, indisponible, … » si elle ne se chargeait pas.
 - extendedWaitUntil:
     visible: Photo 1 sur 1, la voir en grand
     timeout: 10000
@@ -62,7 +63,8 @@ env:
       id: photo-viewer-screen
     timeout: 10000
 - assertVisible: Fermer la photo
-- assertNotVisible: Photo indisponible
+# La photo s'affiche : sa description deviendrait « Photo 1 sur 1, indisponible » sinon.
+- assertVisible: Photo 1 sur 1
 - takeScreenshot: photo-en-plein-ecran
 - tapOn: Fermer la photo
 - extendedWaitUntil:
