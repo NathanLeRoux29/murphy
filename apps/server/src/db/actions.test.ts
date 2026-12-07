@@ -233,6 +233,14 @@ describe('ActionStore', () => {
       expect(refusal(() => db.actions.start(action.id))).toBe('conflict');
     });
 
+    it('cancels a failed action without its reason: nothing of the failed attempt is left', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      db.actions.finish(action.id, { state: 'failed', failure: 'changed' });
+      expect(db.actions.cancel(action.id)).toEqual({ ...action, state: 'cancelled' });
+    });
+
     it('refuses to cancel a running action', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);

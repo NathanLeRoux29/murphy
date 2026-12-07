@@ -309,7 +309,8 @@ export function createActionStore(
       return row === undefined ? undefined : stored(row);
     },
     cancel(id) {
-      return transition(id, OPEN, { state: 'cancelled' });
+      // Nothing of a failed attempt is left: its reason goes with it.
+      return transition(id, OPEN, { state: 'cancelled', failure: null });
     },
     failRunning() {
       db.update(actions).set({ state: 'failed' }).where(eq(actions.state, 'running')).run();
