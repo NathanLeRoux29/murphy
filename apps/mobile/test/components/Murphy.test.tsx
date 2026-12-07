@@ -394,6 +394,22 @@ describe('mascotte qui réfléchit et écrit (#261)', () => {
     delay.mockRestore();
   });
 
+  it('chaque point de la bulle de pensée pulse autour de lui-même', async () => {
+    await render(<Murphy mood="reflechit" size={48} />);
+    await settle();
+
+    // L'origine du pulse de chaque point, dans la grille de la vue : (x − (−14)) sur 128.
+    const origins = hostNodes()
+      .map((node) => node.props['style'])
+      .filter((style): style is Record<string, unknown> => {
+        return typeof style === 'object' && style !== null && !Array.isArray(style);
+      })
+      .map((style) => style.transformOrigin)
+      .filter((origin): origin is string => typeof origin === 'string');
+    expect(origins).toHaveLength(3);
+    expect(origins).toEqual(expect.arrayContaining(['62.5% 9%', '71.9% 9%', '81.3% 9%']));
+  });
+
   it.each([...STILL_MOODS])('en %s, n’écoute même pas le réglage des animations', async (mood) => {
     await render(<Murphy mood={mood} size={48} />);
     await settle();

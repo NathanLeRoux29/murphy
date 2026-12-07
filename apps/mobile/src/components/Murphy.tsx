@@ -404,8 +404,9 @@ function ThoughtDot({ size, x, offsetMs }: { size: number; x: number; offsetMs: 
         transform: [
           { scale: pulse.interpolate({ inputRange: [0.25, 1], outputRange: [0.85, 1] }) },
         ],
-        // The dot breathes around itself, not around the middle of the drawing.
-        transformOrigin: `${(((x + REFLECHIT_LEFT) / REFLECHIT_GRID) * 100).toFixed(1)}% 9%`,
+        // The dot breathes around itself, not around the middle of the drawing: its place in the
+        // view, which starts `REFLECHIT_LEFT` units in.
+        transformOrigin: `${(((x - REFLECHIT_LEFT) / REFLECHIT_GRID) * 100).toFixed(1)}% 9%`,
       }}
     >
       <Circle cx={x} cy={-14} r={4} fill={mascotColors.thought} />
