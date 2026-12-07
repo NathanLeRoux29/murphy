@@ -21,6 +21,7 @@ jest.mock('expo-font', () => ({
   useFonts: jest.fn(() => [true, null]),
 }));
 jest.mock('expo-splash-screen', () => ({
+  setOptions: jest.fn(),
   preventAutoHideAsync: jest.fn(() => Promise.reject(new Error('écran de démarrage absent'))),
   hide: jest.fn(),
 }));

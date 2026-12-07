@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Démarrage : Murphy fait un clin d'œil</title>
+<!-- Maquette à valider (2026-12-07) : au lancement de l'appli, la mascotte du démarrage fait un clin d'œil puis laisse place à l'accueil.
+     Aucune requête externe ; mascotte d'après apps/mobile/src/components/Murphy.tsx. -->
+<style>
+:root{color-scheme:dark;--page:#050505;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--line2:#262626;--face:#2E1065;--cheek:#F9A8D4}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1100px}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.1;margin:0 0 10px;color:var(--strong)}
+p{color:var(--muted);max-width:72ch;margin:0 0 10px}p b{color:var(--ink)}
+.row{display:flex;gap:32px;flex-wrap:wrap;margin-top:24px;align-items:flex-start}
+.phone{width:240px;height:480px;border-radius:30px;background:#000;box-shadow:0 0 0 1px #ffffff1f;position:relative;overflow:hidden}
+.splash,.home{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.home{opacity:0;gap:6px;text-align:center;padding:0 18px}
+.home .g{font-size:18px;font-weight:700;color:var(--strong);margin:8px 0 0}.home .q{font-size:13px;color:var(--muted);margin:0}
+.cap{font-size:13px;color:var(--muted);margin-top:10px;max-width:240px}
+button{min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--ink);font:600 14px system-ui,sans-serif;cursor:pointer;margin-top:18px}
+/* Séquence : 0–0,5 s démarrage fixe (écran natif), clin d'œil vers 0,7 s, fondu vers l'accueil à 1,2 s. */
+.play .wink-open{animation:open 1.4s forwards}.play .wink-closed{animation:closed 1.4s forwards}
+@keyframes open{0%,48%{opacity:1}50%,64%{opacity:0}66%,100%{opacity:1}}
+@keyframes closed{0%,48%{opacity:0}50%,64%{opacity:1}66%,100%{opacity:0}}
+.play .smile{animation:smile 1.4s forwards}
+@keyframes smile{0%,46%{d:path("M41 50 Q50 60 59 50")}50%,66%{d:path("M40 49 Q50 63 60 49")}70%,100%{d:path("M41 50 Q50 60 59 50")}}
+.play .bounce{animation:bounce 1.4s forwards;transform-origin:50% 80%}
+@keyframes bounce{0%,46%{transform:scale(1)}54%{transform:scale(1.06)}64%,100%{transform:scale(1)}}
+.play .splash{animation:out 2s forwards}.play .home{animation:in 2s forwards}
+@keyframes out{0%,75%{opacity:1}90%,100%{opacity:0}}
+@keyframes in{0%,80%{opacity:0}100%{opacity:1}}
+.still .splash{animation:out2 1.2s forwards}.still .home{animation:in2 1.2s forwards}
+@keyframes out2{0%,60%{opacity:1}100%{opacity:0}}@keyframes in2{0%,60%{opacity:0}100%{opacity:1}}
+</style>
+</head>
+<body>
+<div class="band">
+<h1>Démarrage : Murphy fait un clin d'œil</h1>
+<p><b>Validée le 2026-12-07</b> : clin d'œil et fondu retenus (issue #267).</p>
+<p><b>Aujourd'hui (depuis la PR du logo)</b> : au lancement, Android affiche la mascotte immobile sur fond noir pendant le chargement, puis l'appli s'ouvre.</p>
+<p><b>Proposition</b> : dès que l'appli est prête, la même mascotte, au même endroit, fait <b>un clin d'œil</b> (l'œil droit se ferme un instant, le sourire s'élargit, petit rebond), puis s'efface vers l'accueil. Le tout dure environ <b>0,8 s de plus</b>, une seule fois par lancement. Si le téléphone demande moins d'animations : pas de clin d'œil, juste le fondu.</p>
+<div class="row">
+  <div><div class="phone" id="p1" aria-label="Démarrage avec clin d'œil">
+    <div class="splash"><svg width="110" height="110" viewBox="0 0 100 100" role="img" aria-label="Murphy"><g class="bounce">
+      <g fill="var(--accent)"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g>
+      <circle cx="38" cy="38" r="7" fill="var(--face)"/>
+      <circle class="wink-open" cx="62" cy="38" r="7" fill="var(--face)"/>
+      <path class="wink-closed" d="M55 39 Q62 44 69 39" stroke="var(--face)" stroke-width="6" stroke-linecap="round" fill="none" opacity="0"/>
+      <path class="smile" d="M41 50 Q50 60 59 50" stroke="var(--face)" stroke-width="6.5" stroke-linecap="round" fill="none"/>
+      <circle cx="25" cy="50" r="6" fill="var(--cheek)"/><circle cx="75" cy="50" r="6" fill="var(--cheek)"/></g></svg></div>
+    <div class="home"><svg width="70" height="70" viewBox="0 0 100 100" aria-hidden="true"><g fill="var(--accent)"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="var(--face)"/><circle cx="62" cy="38" r="7" fill="var(--face)"/><path d="M41 50 Q50 60 59 50" stroke="var(--face)" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="var(--cheek)"/><circle cx="75" cy="50" r="6" fill="var(--cheek)"/></svg><p class="g">Bonsoir ! Ta journée s’est bien passée ?</p><p class="q">De quoi veux-tu parler ?</p></div>
+  </div><p class="cap">Avec le clin d'œil.</p><button type="button" onclick="replay('p1','play')">Rejouer</button></div>
+  <div><div class="phone" id="p2" aria-label="Démarrage sans animation">
+    <div class="splash"><svg width="110" height="110" viewBox="0 0 100 100" role="img" aria-label="Murphy"><g fill="var(--accent)"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="var(--face)"/><circle cx="62" cy="38" r="7" fill="var(--face)"/><path d="M41 50 Q50 60 59 50" stroke="var(--face)" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="var(--cheek)"/><circle cx="75" cy="50" r="6" fill="var(--cheek)"/></svg></div>
+    <div class="home"><p class="g">Bonsoir ! Ta journée s’est bien passée ?</p><p class="q">De quoi veux-tu parler ?</p></div>
+  </div><p class="cap">Moins d'animations : fondu seul.</p><button type="button" onclick="replay('p2','still')">Rejouer</button></div>
+</div>
+</div>
+<script>
+function replay(id,cls){const p=document.getElementById(id);p.classList.remove(cls);void p.offsetWidth;p.classList.add(cls);}
+setTimeout(()=>{replay('p1','play');replay('p2','still');},600);
+</script>
+</body>
+</html>

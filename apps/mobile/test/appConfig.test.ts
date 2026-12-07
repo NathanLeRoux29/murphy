@@ -1,4 +1,5 @@
 import appJson from '../app.json';
+import { SPLASH_IMAGE_WIDTH } from '../src/components/StartupSplash';
 import { colors } from '../src/theme';
 
 const { expo } = appJson;
@@ -26,6 +27,15 @@ describe('app.json', () => {
       expect.objectContaining({ backgroundColor: '#000000' }),
     ]);
     expect(expo.android.adaptiveIcon.backgroundColor).toBe('#000000');
+  });
+
+  it('dessine au démarrage la mascotte à la taille de l’image native, pour un passage sans couture', () => {
+    // L'écran dessiné par l'appli (StartupSplash) reprend `imageWidth` : la mascotte y a la même
+    // taille et la même position (centrée) que sur l'écran natif.
+    expect(expo.plugins).toContainEqual([
+      'expo-splash-screen',
+      expect.objectContaining({ imageWidth: SPLASH_IMAGE_WIDTH }),
+    ]);
   });
 
   it('autorise le HTTP en clair sur Android via expo-build-properties', () => {

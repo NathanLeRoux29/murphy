@@ -3,11 +3,12 @@ import { Redirect, router, Stack, ThemeProvider, usePathname, useSegments } from
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import type { Settings } from '../api/client';
 import { offlineBannerLayout } from '../components/OfflineBanner';
+import { StartupSplash } from '../components/StartupSplash';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
 import { listenForeground, useConversationStore } from '../state/conversations';
@@ -88,60 +89,73 @@ export default function RootLayout() {
   const offline = useConversationStore((state) => state.connectivity === 'offline');
   // Si la police ne se charge pas, l'appli s'affiche quand même avec la police du système.
   const ready = (fontsLoaded || fontError !== null) && settingsLoaded;
+  // Le clin d'œil du démarrage : monté une seule fois par lancement à froid, jamais au retour
+  // depuis l'arrière-plan (le composant n'est pas remonté, il ne rejoue donc jamais).
+  const [startupDone, setStartupDone] = useState(false);
+  const finishStartup = useCallback(() => {
+    setStartupDone(true);
+  }, []);
 
   // Lecture synchrone : les écrans savent dès leur premier rendu si les réglages sont complets.
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
 
-  useEffect(() => {
-    if (ready) SplashScreen.hide();
-  }, [ready]);
-
   useRefresh(settings);
   // The stack is rendered once ready, and with the settings: the redirect to Réglages comes first.
   useFailureRedirects(ready && !settingsMissing);
 
   if (!ready) return null;
+
   // Premier lancement, ou réglages incomplets : toute route autre que les Réglages (accueil, lien
   // profond vers une conversation…) mène aux Réglages. La pile n'est pas rendue entre-temps, donc
   // l'écran demandé n'est jamais monté sans réglages. `Stack.Protected` ne garderait que les écrans
   // nommés ici : une route oubliée dans la liste resterait ouverte.
-  if (settingsMissing && segments[0] !== 'settings') return <Redirect href="/settings" />;
+  const screens =
+    settingsMissing && segments[0] !== 'settings' ? (
+      <Redirect href="/settings" />
+    ) : (
+      <ThemeProvider value={navigationTheme}>
+        <StatusBar style="light" />
+        <Stack screenOptions={headerScreenOptions} layout={offlineBannerLayout}>
+          {/* The side menu, over the opening screen and the conversations, which draw their own header. */}
+          <Stack.Screen name="(drawer)" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="settings"
+            options={{
+              title: 'Réglages',
+              // Android: the native header takes the status bar's height from the window, not from
+              // the safe-area context. Under the offline banner, which already takes it, it must not.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="personality"
+            options={{
+              title: 'Personnalité',
+              // Same reason as the settings screen: under the offline banner, the native header
+              // would take the status bar's height a second time.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="memory"
+            options={{
+              title: 'Mémoire',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+        </Stack>
+      </ThemeProvider>
+    );
 
+  // L'écran de démarrage dessiné par l'appli recouvre les écrans une fois prêts : il cache l'écran
+  // natif lui-même (`StartupSplash`), joue le clin d'œil et s'efface vers l'appli (#267).
   return (
-    <ThemeProvider value={navigationTheme}>
-      <StatusBar style="light" />
-      <Stack screenOptions={headerScreenOptions} layout={offlineBannerLayout}>
-        {/* The side menu, over the opening screen and the conversations, which draw their own header. */}
-        <Stack.Screen name="(drawer)" options={{ headerShown: false }} />
-        <Stack.Screen
-          name="settings"
-          options={{
-            title: 'Réglages',
-            // Android: the native header takes the status bar's height from the window, not from
-            // the safe-area context. Under the offline banner, which already takes it, it must not.
-            unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
-          }}
-        />
-        <Stack.Screen
-          name="personality"
-          options={{
-            title: 'Personnalité',
-            // Same reason as the settings screen: under the offline banner, the native header
-            // would take the status bar's height a second time.
-            unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
-          }}
-        />
-        <Stack.Screen
-          name="memory"
-          options={{
-            title: 'Mémoire',
-            // Same reason as the settings screen.
-            unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
-          }}
-        />
-      </Stack>
-    </ThemeProvider>
+    <>
+      {screens}
+      {!startupDone && <StartupSplash onDone={finishStartup} />}
+    </>
   );
 }
