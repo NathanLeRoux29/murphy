@@ -374,6 +374,8 @@ export function createCalendarEventsTool({
         );
       // A calendar Google refuses on its own (404: gone since the list, 403: closed to Murphy)
       // loses itself, not the call; a breakdown of Google or a lost connection fails the call.
+      // Known limit: the client keeps no error reason, so a 403 of quota reads as a refusal too;
+      // the note names every calendar left unread, and the instructions tell the model to say so.
       const refused = (error: unknown): boolean =>
         error instanceof GoogleError && (error.status === 404 || error.status === 403);
       const broken = answers.find((answer) => answer.error !== undefined && !refused(answer.error));
@@ -410,9 +412,12 @@ export function createCalendarEventsTool({
         return left.eventId < right.eventId ? -1 : left.eventId > right.eventId ? 1 : 0;
       });
       let kept = Math.min(read.length, MAX_EVENTS_IN_RESULT);
-      // The last day covered stays whole: a day cut in two would read as an empty evening.
+      // The last day covered stays whole: a day cut in two would read as an empty evening. The
+      // rule has a bound of its own: one day holding far more than the cap must not send the
+      // whole pile to the model.
       while (
         kept < read.length &&
+        kept < MAX_EVENTS_IN_RESULT * 2 &&
         kept > 0 &&
         read[kept - 1]?.start.slice(0, 10) === read[kept]?.start.slice(0, 10)
       ) {

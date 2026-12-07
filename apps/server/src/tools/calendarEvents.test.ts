@@ -681,6 +681,24 @@ describe('createCalendarEventsTool: the caps', () => {
     expect(value.truncated).toBe(true);
   });
 
+  it('bounds the last-day rule: a day far beyond the cap is cut all the same', async () => {
+    // One day holding far more events than the cap: the whole day would be megabytes, the
+    // extension stops at twice the cap.
+    const events: EventInfo[] = Array.from({ length: 500 }, (_, index) => ({
+      id: `evt-${String(index)}`,
+      status: 'confirmed',
+      summary: `Événement ${String(index)}`,
+      start: {
+        dateTime: `2026-12-08T${String(index % 24).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}:00+01:00`,
+      },
+      end: { dateTime: `2026-12-08T${String(index % 24).padStart(2, '0')}:30:00+01:00` },
+    }));
+    const { tool } = setup(CALENDARS, { 'proprietaire@exemple.test': events });
+    const value = await valueOf(run(tool, { from: '2026-12-08', to: '2026-12-08' }));
+    expect(value.truncated).toBe(true);
+    expect(value.events).toHaveLength(400);
+  });
+
   it('says nothing was cut when everything fit', async () => {
     const { tool } = setup(CALENDARS, { 'proprietaire@exemple.test': [MUSCULATION] });
     const value = await valueOf(run(tool, { from: '2026-12-08', to: '2026-12-08' }));

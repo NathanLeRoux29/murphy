@@ -14,8 +14,11 @@ const GOOGLE_CALENDAR_API_URL = 'https://www.googleapis.com/calendar/v3';
 /** The most calendars read: a page of the list, far more than an owner has. */
 const MAX_CALENDARS = 250;
 
-/** The most events read of one calendar: the cap the pages are followed to. */
+/** The most events read of one calendar: the cap the pages are followed to, whole pages kept. */
 const MAX_EVENTS = 250;
+
+/** A guard against a service answering empty pages forever; far above any real count of pages. */
+const MAX_PAGES = MAX_EVENTS;
 
 const ACCESS_ROLES = ['freeBusyReader', 'reader', 'writer', 'owner'] as const;
 
@@ -78,9 +81,9 @@ export interface CalendarClient {
    */
   listCalendars(signal: AbortSignal): Promise<CalendarInfo[]>;
   /**
-   * The events of one calendar over `period`, sorted by start, its pages followed up to
-   * `MAX_EVENTS` events; the unreadable ones left aside, `more` telling whether the calendar
-   * holds more. Rejects like `listCalendars`.
+   * The events of one calendar over `period`, sorted by start, its pages followed, whole pages
+   * kept, until no page remains or `MAX_EVENTS` events are read; the unreadable ones left
+   * aside, `more` telling whether the calendar holds more. Rejects like `listCalendars`.
    */
   listEvents(calendarId: string, period: EventsPeriod, signal: AbortSignal): Promise<EventsAnswer>;
 }
@@ -235,7 +238,7 @@ export function createCalendarClient({
       // so an unreadable one never hides the rest of the list.
       let raw = 0;
       let pageToken: string | undefined;
-      for (let page = 0; page <= MAX_EVENTS; page += 1) {
+      for (let page = 0; page <= MAX_PAGES; page += 1) {
         const query = new URLSearchParams(base);
         if (pageToken !== undefined) query.set('pageToken', pageToken);
         const answer = await get(
