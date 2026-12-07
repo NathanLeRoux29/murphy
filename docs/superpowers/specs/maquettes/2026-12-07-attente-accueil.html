@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murphy réfléchit, écrit, accueille</title>
+<!-- Maquette validée le 2026-12-07 : 1. réfléchit A (yeux qui cherchent et bulle de pensée), 2. écrit A (curseur et crayon), 3. accueil A + B (messages préenregistrés selon le moment, plus des messages personnalisés préparés par Murphy à partir de sa mémoire et du moment : jour, heure, période). En cas d'écart, les issues font foi.
+     Maquette d'origine : l'attente de la réponse (réfléchit, écrit) et le message d'accueil.
+     Aucune requête externe : police du système, tout est dessiné en SVG d'après apps/mobile/src/components/Murphy.tsx. Contenus inventés.
+     Déjà décidé (montré, pas proposé) : la mascotte et ses humeurs ; quand un outil travaille, la mascotte tient un accessoire qui se balance (inchangé).
+     Choix ouverts : 1. réfléchit (A yeux qui cherchent et bulle de pensée, recommandé / B bulles qui montent / C accessoires de réflexion) ;
+     2. écrit (A curseur et crayon, recommandé / B curseur seul) ;
+     3. accueil (A messages préenregistrés selon le moment / B A + messages personnalisés préparés par Murphy, recommandé).
+     Sans option : animations coupées si le téléphone demande moins d'animations ; le lecteur d'écran dit toujours « Murphy réfléchit ». -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--cheek:#F9A8D4}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead,.intro{margin:0;color:var(--muted);max-width:76ch}
+.lead b,.intro b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.tag.now{background:#3f3f46;color:var(--ink)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:250px;display:flex;flex-direction:column;gap:14px}
+.ubub{align-self:flex-end;background:var(--bubble);border-radius:18px;padding:9px 14px;max-width:80%;font-size:15px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;color:var(--strong)}
+.reply .head .st{font-weight:400;color:var(--muted)}
+.reply .txt{margin:6px 0 0;font-size:15px}
+.dots{color:var(--muted);margin:4px 0 0}
+.zoom{display:flex;align-items:center;gap:16px;margin-top:12px;color:var(--muted);font-size:13px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.toggle{margin-top:18px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--ink);font:600 14px system-ui,sans-serif;cursor:pointer}
+.toggle[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+/* --- Animations --- */
+@keyframes look{0%,12%{transform:translate(0,0)}20%,38%{transform:translate(-4px,-4px)}46%,64%{transform:translate(4px,-4px)}72%,100%{transform:translate(0,0)}}
+.a-look .eyes{animation:look 3.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
+.thought circle{transform-box:fill-box;transform-origin:center;animation:pulse 1.2s ease-in-out infinite}
+.thought circle:nth-child(2){animation-delay:.2s}.thought circle:nth-child(3){animation-delay:.4s}
+@keyframes rise{0%{opacity:0;transform:translate(0,6px) scale(.6)}25%{opacity:1}100%{opacity:0;transform:translate(6px,-26px) scale(1.15)}}
+.rise circle{transform-box:fill-box;transform-origin:center;animation:rise 1.8s ease-out infinite;opacity:0}
+.rise circle:nth-child(2){animation-delay:.6s}.rise circle:nth-child(3){animation-delay:1.2s}
+@keyframes wob{0%,100%{transform:rotate(0)}25%{transform:rotate(-6deg)}75%{transform:rotate(6deg)}}
+.wob{transform-box:view-box;transform-origin:50px 60px;animation:wob 1.35s ease-in-out infinite}
+@keyframes flick{0%,100%{opacity:1}45%{opacity:1}50%{opacity:.35}55%{opacity:1}}
+.bulb{animation:flick 1.6s infinite}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+.caret{display:inline-block;width:.55em;height:1.05em;background:var(--accent);border-radius:2px;vertical-align:-.15em;margin-left:2px;animation:blink 1s steps(1) infinite}
+@keyframes scrib{0%,100%{transform:translate(0,0) rotate(0)}25%{transform:translate(-3px,1px) rotate(-8deg)}50%{transform:translate(2px,-1px) rotate(4deg)}75%{transform:translate(-1px,2px) rotate(-4deg)}}
+.pencil{transform-box:fill-box;transform-origin:20% 90%;animation:scrib .7s ease-in-out infinite}
+@keyframes shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
+.shim{background:linear-gradient(90deg,var(--muted) 0%,var(--muted) 40%,#fff 50%,var(--muted) 60%,var(--muted) 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmer 2.2s linear infinite}
+body.still *{animation:none!important}
+body.still .rise circle{opacity:.6}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rise circle{opacity:.6}}
+/* Accueil */
+.welcome{align-items:center;justify-content:center;text-align:center;min-height:330px}
+.welcome .g{font-size:22px;font-weight:700;color:var(--strong);margin:10px 0 0;line-height:1.25}
+.welcome .q{color:var(--muted);margin:2px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;max-width:400px}
+.chips button{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--ink);font:13px system-ui,sans-serif;cursor:pointer}
+.chips button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+.list{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:14px;max-width:420px}
+.list b{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="band">
+<h1>Murphy réfléchit, écrit, accueille</h1>
+<p class="lead">Aujourd'hui, pendant que Murphy prépare sa réponse, on voit la mascotte « réfléchit » immobile et <b>trois points fixes</b>, et la discussion neuve dit toujours <b>« Salut, moi c'est Murphy. »</b>. Trois choix : comment il <b>réfléchit</b>, comment il <b>écrit</b>, et ce qu'il dit à l'<b>accueil</b>. Les animations reprennent l'idée des outils (la mascotte qui tient un accessoire et se balance).</p>
+<ul class="toc"><li><a href="#reflechit">1. Réfléchit</a></li><li><a href="#ecrit">2. Écrit</a></li><li><a href="#accueil">3. Accueil</a></li></ul>
+<button class="toggle" type="button" aria-pressed="false" id="still">Voir sans animation (réglage « moins d'animations » du téléphone)</button>
+
+<!-- ============ 1. Réfléchit ============ -->
+<section id="reflechit">
+<h2>1. Réfléchit, avant le premier mot</h2>
+<p class="intro">Le temps entre l'envoi et le premier mot (souvent 2 à 10 s). La ligne d'état devient « Murphy réfléchit… » avec un reflet qui passe, au lieu des trois points sous le nom. À gauche, la taille réelle (24 px) ; à droite, en grand pour bien voir.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A — Il cherche du regard<span class="tag">Retenue</span></h3>
+    <p>Ses yeux vont en haut à gauche, puis en haut à droite, comme quelqu'un qui cherche ; une petite bulle de pensée « … » pulse au-dessus. Calme, lisible même en petit.</p>
+    <div class="phone" aria-label="Exemple A"><div class="ubub">Tu me conseilles quoi pour ce soir ?</div>
+      <div class="reply"><div class="head"><span data-m="A" data-s="24"></span>Murphy <span class="st shim">réfléchit…</span></div></div></div>
+    <div class="zoom"><span data-m="A" data-s="96"></span>en grand</div>
+  </div>
+  <div class="opt">
+    <h3>B — Des bulles qui montent<span class="tag alt">Non retenue</span></h3>
+    <p>Trois petites bulles violettes montent de sa tête et s'effacent, en boucle, pendant que ses yeux regardent en l'air. Plus vivant, un peu plus chargé.</p>
+    <div class="phone" aria-label="Exemple B"><div class="ubub">Tu me conseilles quoi pour ce soir ?</div>
+      <div class="reply"><div class="head"><span data-m="B" data-s="24"></span>Murphy <span class="st shim">réfléchit…</span></div></div></div>
+    <div class="zoom"><span data-m="B" data-s="96"></span>en grand</div>
+  </div>
+  <div class="opt">
+    <h3>C — Un accessoire de réflexion<span class="tag alt">Non retenue</span></h3>
+    <p>Comme pour les outils : il tient une ampoule qui clignote et se balance doucement. Tiré au hasard parmi quelques accessoires (ampoule, point d'interrogation…).</p>
+    <div class="phone" aria-label="Exemple C"><div class="ubub">Tu me conseilles quoi pour ce soir ?</div>
+      <div class="reply"><div class="head"><span data-m="C" data-s="24"></span>Murphy <span class="st shim">réfléchit…</span></div></div></div>
+    <div class="zoom"><span data-m="C" data-s="96"></span>en grand</div>
+  </div>
+</div>
+<p class="note">Aujourd'hui, pour comparer : <span data-m="now" data-s="24"></span> Murphy, puis « … » fixe dessous.</p>
+</section>
+
+<!-- ============ 2. Écrit ============ -->
+<section id="ecrit">
+<h2>2. Écrit, pendant que le texte arrive</h2>
+<p class="intro">Aujourd'hui, rien ne montre que la réponse continue : le texte s'allonge, puis s'arrête, sans signe de fin. Un <b>curseur violet</b> clignote au bout du texte tant que la réponse arrive, et disparaît à la fin.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A — Curseur et crayon<span class="tag">Retenue</span></h3>
+    <p>Le curseur au bout du texte, et la mascotte tient un crayon qui griffonne. La ligne d'état dit « écrit… ».</p>
+    <div class="phone" aria-label="Exemple A, écrit"><div class="ubub">Tu me conseilles quoi pour ce soir ?</div>
+      <div class="reply"><div class="head"><span data-m="W" data-s="24"></span>Murphy <span class="st">écrit…</span></div>
+      <p class="txt">Si tu veux rester tranquille, un film et des pâtes au pesto, c'est rapide. Sinon, il y a<span class="caret" aria-hidden="true"></span></p></div></div>
+    <div class="zoom"><span data-m="W" data-s="96"></span>en grand</div>
+  </div>
+  <div class="opt">
+    <h3>B — Curseur seul<span class="tag alt">Non retenue</span></h3>
+    <p>Seulement le curseur au bout du texte ; la mascotte reste « contente », sans crayon. Le plus sobre.</p>
+    <div class="phone" aria-label="Exemple B, écrit"><div class="ubub">Tu me conseilles quoi pour ce soir ?</div>
+      <div class="reply"><div class="head"><span data-m="now-c" data-s="24"></span>Murphy</div>
+      <p class="txt">Si tu veux rester tranquille, un film et des pâtes au pesto, c'est rapide. Sinon, il y a<span class="caret" aria-hidden="true"></span></p></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ============ 3. Accueil ============ -->
+<section id="accueil">
+<h2>3. Accueil d'une discussion neuve</h2>
+<p class="intro">À la place de « Salut, moi c'est Murphy. » à chaque fois. Touche les pastilles pour voir des exemples.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A — Messages préenregistrés selon le moment<span class="tag">Retenue</span></h3>
+    <p>Une liste de phrases dans l'appli, tirées au hasard selon l'heure et le jour (matin, midi, soir, nuit, week-end). Instantané, rien d'envoyé au serveur, mais ça ne parle pas de toi.</p>
+    <div class="phone welcome" aria-live="polite"><span data-m="welcomeA" data-s="96"></span><p class="g" id="gA"></p><p class="q" id="qA"></p></div>
+    <div class="chips" role="group" aria-label="Moment de la journée" id="chipsA"></div>
+    <ul class="list"><li><b>Matin</b> : « Bonjour ! Bien dormi ? », « Café d'abord, ou on attaque direct ? »</li><li><b>Soir</b> : « Bonsoir ! Ta journée s'est bien passée ? »</li><li><b>Nuit</b> (mascotte « dodo ») : « Encore debout ? Je suis là. »</li><li><b>Week-end</b> : « C'est le week-end ! Un plan en tête ? »</li></ul>
+  </div>
+  <div class="opt">
+    <h3>B — A, plus des messages personnalisés<span class="tag">Retenue</span></h3>
+    <p>En plus de la liste A, Murphy prépare lui-même quelques phrases à partir de ce qu'il a retenu sur toi (sa mémoire), par exemple une fois par jour, en tâche de fond sur le serveur. L'appli en tire une au hasard à l'ouverture, sans attendre ; s'il n'y en a pas, elle prend une phrase de A.</p>
+    <div class="phone welcome" aria-live="polite"><span data-m="content" data-s="96"></span><p class="g" id="gB"></p><p class="q" id="qB"></p></div>
+    <div class="chips" role="group" aria-label="Exemples personnalisés" id="chipsB"></div>
+    <p class="note">Exemples inventés (prénom « Sam ») : la mémoire dit qu'il fait de la muscu le mardi, qu'il prépare un voyage à Lisbonne, qu'il aime les plats épicés. Les phrases ne citent que la mémoire, jamais le contenu des discussions ; elles restent sur ton serveur et ton téléphone. Coût : un appel au modèle par jour.</p>
+  </div>
+</div>
+</section>
+
+<h2>Sans option</h2>
+<ul class="list" style="max-width:76ch">
+  <li>Si le téléphone demande <b>moins d'animations</b>, tout est immobile (bouton en haut pour voir le rendu) : la mascotte « réfléchit » fixe, le curseur reste affiché sans clignoter.</li>
+  <li>Le <b>lecteur d'écran</b> dit toujours « Murphy réfléchit » puis lit la réponse ; les animations ne sont que pour les yeux. Le message d'accueil est lu comme un titre.</li>
+  <li>Quand un <b>outil</b> travaille, rien ne change : l'accessoire de l'outil (loupe, livre…) et « Murphy cherche sur le web… ».</li>
+</ul>
+</div>
+
+<script>
+// La mascotte, grille 100 × 100, comme dans Murphy.tsx ; variantes animées.
+const BODY='<g fill="var(--accent)"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g>';
+const CHEEKS='<circle cx="25" cy="50" r="6" fill="var(--cheek)"/><circle cx="75" cy="50" r="6" fill="var(--cheek)"/>';
+const S='stroke="var(--face)" stroke-width="6.5" stroke-linecap="round" fill="none"';
+const eyes=(x,y,r)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="var(--face)"/><circle cx="${x+24}" cy="${y}" r="${r}" fill="var(--face)"/>`;
+const content=`${eyes(38,38,7)}<path d="M41 50 Q50 60 59 50" ${S}/>${CHEEKS}`;
+const think=`<g class="eyes">${eyes(38,36,7)}</g><path d="M45 52 L55 52" ${S}/>${CHEEKS}`;
+const M={
+  now:{vb:'0 0 100 100',svg:BODY+`${eyes(41,33,7)}<path d="M45 52 L55 52" ${S}/>${CHEEKS}`},
+  'now-c':{vb:'0 0 100 100',svg:BODY+content},
+  content:{vb:'0 0 100 100',svg:BODY+content},
+  A:{vb:'-6 -26 112 126',cls:'a-look',svg:BODY+think+'<g class="thought" fill="var(--muted)"><circle cx="66" cy="-14" r="4"/><circle cx="78" cy="-14" r="4"/><circle cx="90" cy="-14" r="4"/></g><circle cx="80" cy="0" r="2.6" fill="var(--muted)"/>'},
+  B:{vb:'-6 -30 112 130',svg:BODY+`${eyes(41,32,7)}<path d="M45 52 L55 52" ${S}/>${CHEEKS}<g class="rise" fill="var(--accent)"><circle cx="72" cy="2" r="4"/><circle cx="80" cy="-2" r="5"/><circle cx="88" cy="-6" r="6"/></g>`},
+  C:{vb:'0 0 100 100',svg:BODY+`${eyes(40,36,6.5)}<path d="M46 53 Q51 57 56 53" ${S}/>${CHEEKS}<g class="wob"><g class="bulb"><circle cx="76" cy="70" r="12" fill="#FCD34D" stroke="var(--ink)" stroke-width="5"/></g><path d="M71 84 H81 M72 90 H80" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/></g>`},
+  W:{vb:'0 0 100 100',svg:BODY+`${eyes(42,41,6.5)}<path d="M47 55 Q52 59 57 55" ${S}/>${CHEEKS}<g class="pencil"><path d="M64 92 L88 64" stroke="var(--ink)" stroke-width="9" stroke-linecap="round"/><path d="M64 92 L61 96" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/></g>`},
+  dodo:{vb:'-9 -18 118 118',svg:BODY+`<path d="M30 39 Q38 46 46 39 M54 39 Q62 46 70 39" ${S}/><path d="M47 53 L53 53" ${S}/>${CHEEKS}<path d="M86 -15 H101 L86 -1 H101" stroke="var(--muted)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`},
+};
+function draw(el){const m=M[el.dataset.m];if(!m)return;const s=el.dataset.s;el.innerHTML=`<svg width="${s}" height="${s}" viewBox="${m.vb}" class="${m.cls||''}" role="img" aria-label="Murphy" style="vertical-align:middle;overflow:visible">${m.svg}</svg>`;}
+document.querySelectorAll('[data-m]').forEach(draw);
+// Accueil A
+const A={Matin:['Bonjour ! Bien dormi ?','Café d’abord, ou on attaque direct ?'],Midi:['Bon appétit ! Une question entre deux bouchées ?'],Soir:['Bonsoir ! Ta journée s’est bien passée ?'],Nuit:['Encore debout ? Je suis là.'],'Week-end':['C’est le week-end ! Un plan en tête ?']};
+const chipsA=document.getElementById('chipsA');let ia=0;
+Object.keys(A).forEach((k,i)=>{const b=document.createElement('button');b.type='button';b.textContent=k;b.setAttribute('aria-pressed',i===0);b.onclick=()=>{chipsA.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));const l=A[k];showA(l[(ia++)%l.length],k==='Nuit');};chipsA.appendChild(b);});
+function showA(t,night){document.getElementById('gA').textContent=t;document.getElementById('qA').textContent='De quoi veux-tu parler ?';const m=document.querySelector('.welcome [data-m^="welcome"], .welcome [data-m="dodo"]');m.dataset.m=night?'dodo':'content';draw(m);}
+showA(A.Matin[0],false);
+// Accueil B
+const B=[['Salut Sam ! Prêt pour la muscu de ce soir ?','C’est mardi, d’après ma mémoire.'],['Alors, Lisbonne, ça se précise ?','On peut regarder les vols ou les quartiers.'],['Salut Sam ! Envie d’épicé ce soir ?','J’ai deux ou trois idées de recettes.'],['Bonjour Sam !','De quoi veux-tu parler ?']];
+const chipsB=document.getElementById('chipsB');
+B.forEach((p,i)=>{const b=document.createElement('button');b.type='button';b.textContent=`Exemple ${i+1}`;b.setAttribute('aria-pressed',i===0);b.onclick=()=>{chipsB.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));document.getElementById('gB').textContent=p[0];document.getElementById('qB').textContent=p[1];};chipsB.appendChild(b);});
+document.getElementById('gB').textContent=B[0][0];document.getElementById('qB').textContent=B[0][1];
+// Sans animation
+const st=document.getElementById('still');st.onclick=()=>{const on=st.getAttribute('aria-pressed')!=='true';st.setAttribute('aria-pressed',on);document.body.classList.toggle('still',on);};
+</script>
+</body>
+</html>
