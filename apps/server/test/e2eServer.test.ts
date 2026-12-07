@@ -35,6 +35,7 @@ import {
   E2E_CONVERSATION_SEARCH_TRIGGER,
   E2E_FACT,
   E2E_FORGET_TRIGGER,
+  E2E_GREETINGS,
   E2E_MEMORY_REFUSED_REPLY,
   E2E_MEMORY_REPLY,
   E2E_REMEMBER_TRIGGER,
@@ -48,6 +49,7 @@ import {
   E2E_STEPS_TRIGGER,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
+  e2eGreetingsBatch,
   e2ePhotoReply,
   e2eTitle,
   startE2eServer,
@@ -307,6 +309,23 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
     expect(text).toBe(E2E_REPLY);
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
+  });
+
+  it('prepares the greetings of the day in the background, and serves them', async () => {
+    const { url } = await start();
+    const today = new Date().toISOString().slice(0, 10);
+    // The answer never waits for the model: an empty list may come first.
+    const first = await call(`${url}/greetings?date=${today}`);
+    expect(first.status).toBe(200);
+    let greetings: { period: string; title: string; subtitle: string }[] = [];
+    await vi.waitFor(async () => {
+      const response = await call(`${url}/greetings?date=${today}`);
+      expect(response.status).toBe(200);
+      greetings = ((await response.json()) as { greetings: typeof greetings }).greetings;
+      expect(greetings).toHaveLength(E2E_GREETINGS.length);
+    });
+    const expected = (JSON.parse(e2eGreetingsBatch()) as { greetings: typeof greetings }).greetings;
+    expect(greetings).toEqual(expected);
   });
 
   it('offers the model the agenda, the search in the conversations, the memory, the web search, the page reading, the issue report and the test write tools', async () => {
