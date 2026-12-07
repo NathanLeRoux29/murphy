@@ -97,8 +97,8 @@ describe('GET /calendar/status', () => {
       connectedAt: '2026-12-06T18:30:00.000Z',
       timeZone: 'Europe/Paris',
       calendars: [
-        { name: 'Perso', primary: true, readOnly: false },
-        { name: 'Anniversaires', primary: false, readOnly: true },
+        { name: 'proprietaire@exemple.test', primary: true, readOnly: false },
+        { name: 'anniversaires@group.v.calendar.exemple.test', primary: false, readOnly: true },
         { name: 'Famille', primary: false, readOnly: false },
         { name: 'Disponibilités', primary: false, readOnly: true },
       ],

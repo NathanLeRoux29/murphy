@@ -179,7 +179,7 @@ describe('startServer', { timeout: 20_000 }, () => {
       expect(await status(server)).toMatchObject({
         state: 'connected',
         timeZone: 'Europe/Paris',
-        calendars: [{ name: 'Perso', primary: true }, {}, {}],
+        calendars: [{ name: 'proprietaire@exemple.test', primary: true }, {}, {}],
       });
       google.refreshTokens.splice(0);
       google.expireAccessTokens();

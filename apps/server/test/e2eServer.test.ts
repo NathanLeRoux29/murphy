@@ -20,6 +20,10 @@ import {
   E2E_BUG,
   E2E_BUG_OUTAGE_TRIGGER,
   E2E_BUG_TRIGGER,
+  E2E_CALENDAR_DISCONNECTED_REPLY,
+  E2E_CALENDAR_DISCONNECTED_TRIGGER,
+  E2E_CALENDAR_REPLY,
+  E2E_CALENDAR_TRIGGER,
   E2E_IDEA,
   E2E_IDEA_TRIGGER,
   E2E_ISSUE_REFUSED_REPLY,
@@ -305,7 +309,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(events).toContainEqual({ type: 'title', title: 'Sujet : Parle-moi des volcans' });
   });
 
-  it('offers the model the search in the conversations, the memory, the web search, the page reading, the issue report and the test write tools', async () => {
+  it('offers the model the agenda, the search in the conversations, the memory, the web search, the page reading, the issue report and the test write tools', async () => {
     const { fake, url } = await startWithFake();
 
     await sendInNewConversation(url, 'Cherche des crêpes');
@@ -317,6 +321,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'datetime',
       'search_conversations',
       'memory',
+      'calendar_events',
       'web_search',
       'read_page',
       REPORT_ISSUE_TOOL_NAME,
@@ -413,6 +418,70 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     ]);
     expect(text).toBe(E2E_SEARCH_FAILED_REPLY);
     expect(events.some((event) => event.type === 'sources')).toBe(false);
+    expect(JSON.parse(String(toolResult(fake)))).toMatchObject({ ok: false });
+  });
+
+  /** The ids of the calendars the fake Google holds: none may reach the model. */
+  const GOOGLE_CALENDAR_IDS = [
+    'proprietaire@exemple.test',
+    'famille@group.calendar.exemple.test',
+    'anniversaires@group.v.calendar.exemple.test',
+  ];
+
+  it('a message asking about tomorrow: the fake model reads the agenda and lists it, agenda named', async () => {
+    const { fake, url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Dis, ${E2E_CALENDAR_TRIGGER.toUpperCase()} ?`,
+    );
+
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: 'calendar_events', state: undefined },
+      { type: 'tool-result', tool: 'calendar_events', state: 'done' },
+    ]);
+    expect(text).toBe(E2E_CALENDAR_REPLY);
+    const result = JSON.parse(String(toolResult(fake))) as {
+      ok: boolean;
+      value: { events: { untrustedTitle: string }[] };
+    };
+    expect(result.ok).toBe(true);
+    expect(result.value.events.map((event) => event.untrustedTitle)).toEqual(
+      expect.arrayContaining(['Musculation', 'Repas de famille']),
+    );
+    // The owner's decision: never a Google id of a calendar, not even an address — in the tool
+    // result and in everything else the fake model received.
+    const seen = JSON.stringify(result);
+    for (const id of GOOGLE_CALENDAR_IDS) expect(seen).not.toContain(id);
+    expect(seen).not.toContain('@');
+    const received = fake.requests.map((request) => JSON.stringify(request.body)).join('\n');
+    for (const id of GOOGLE_CALENDAR_IDS) expect(received).not.toContain(id);
+    expect(received).not.toContain('@exemple.test');
+  });
+
+  it('a disconnected agenda: the step fails, and the fake model sends back to the PC', async () => {
+    const fakes: FakeLlm[] = [];
+    server = await startE2eServer({
+      port: 0,
+      loggerStream: silent,
+      searchDelayMs: 0,
+      startFake: capturing(fakes),
+      googleDisconnected: true,
+    });
+    const [fake] = fakes;
+    if (fake === undefined) throw new Error('the fake model should have started');
+    const url = `http://127.0.0.1:${String(server.port)}`;
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Dis, ${E2E_CALENDAR_DISCONNECTED_TRIGGER.toUpperCase()} ?`,
+    );
+
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: 'calendar_events', state: undefined },
+      { type: 'tool-result', tool: 'calendar_events', state: 'failed' },
+    ]);
+    expect(text).toBe(E2E_CALENDAR_DISCONNECTED_REPLY);
     expect(JSON.parse(String(toolResult(fake)))).toMatchObject({ ok: false });
   });
 

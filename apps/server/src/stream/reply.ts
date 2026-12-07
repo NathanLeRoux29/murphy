@@ -17,6 +17,7 @@ import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
+import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
@@ -492,6 +493,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           webSearch: offered(WEB_SEARCH_TOOL_NAME),
           conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
           memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
+          calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,
         }),

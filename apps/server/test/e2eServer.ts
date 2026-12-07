@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { LogStream } from '../src/app.js';
+import { createDb } from '../src/db/client.js';
+import { MIGRATIONS_FOLDER } from '../src/migrations.js';
 import { startServer, type RunningServer } from '../src/start.js';
+import { CALENDAR_EVENTS_TOOL_NAME } from '../src/tools/calendarEvents.js';
 import { DATETIME_TOOL_NAME } from '../src/tools/date.js';
 import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
@@ -17,6 +20,13 @@ import {
   startFakeGithub,
   type FakeGithub,
 } from './fakeGithub.js';
+import {
+  FAKE_GOOGLE_CALENDAR_SCOPE,
+  FAKE_GOOGLE_CLIENT_ID,
+  FAKE_GOOGLE_CLIENT_SECRET,
+  startFakeGoogle,
+  type FakeGoogle,
+} from './fakeGoogle.js';
 import {
   lastUserImages,
   startFakeLlm,
@@ -118,6 +128,30 @@ const SECRET_FACT = 'Code de la porte : 4821';
 export const E2E_MEMORY_REPLY = "C'est noté.";
 /** Murphy's reply when the memory refused the fact. */
 export const E2E_MEMORY_REFUSED_REPLY = "Je ne l'ai pas noté : je ne garde jamais de code.";
+
+/**
+ * Words that make the fake model read the agenda with `calendar_events`, wherever they stand in
+ * the message, whatever their case: ASCII only, typed as is by the flows. The fake Google holds
+ * its events on a fixed day, the one the call asks for.
+ */
+export const E2E_CALENDAR_TRIGGER = 'qu est ce que j ai demain';
+/**
+ * Words that make it read the agenda on a server whose connection Google no longer knows: the
+ * tool fails as disconnected, and the step fails with it.
+ */
+export const E2E_CALENDAR_DISCONNECTED_TRIGGER = 'ton agenda marche encore';
+/** The day the fake Google holds its events on, and that the call asks for. */
+const E2E_CALENDAR_DAY = '2026-01-15';
+const CALENDAR_ARGUMENTS = JSON.stringify({ from: E2E_CALENDAR_DAY, to: E2E_CALENDAR_DAY });
+/** Murphy's reply once the agenda was read: the events of the fixed day, agenda named. */
+export const E2E_CALENDAR_REPLY =
+  'Je vois ta journée : repas de famille toute la journée (Famille), rappel à 8 h (Famille), ' +
+  'musculation à 9 h (Agenda principal), réunion de quartier à 18 h (Agenda principal).';
+/** Murphy's reply when the agenda is disconnected: it sends the owner back to the PC. */
+export const E2E_CALENDAR_DISCONNECTED_REPLY =
+  "Je n'ai pas accès à ton agenda en ce moment : reconnecte-le depuis le PC.";
+/** Murphy's reply when the agenda could not be read for another reason. */
+const E2E_CALENDAR_FAILED_REPLY = "Je n'ai pas pu regarder ton agenda, réessaie plus tard.";
 
 /**
  * Words that make the fake model propose `E2E_NOTE` through the test write tool, wherever they
@@ -242,6 +276,27 @@ function actionRequest(body: unknown): StreamScenario | undefined {
 function afterAction(result: unknown): StreamScenario {
   const { ok } = (typeof result === 'object' && result !== null ? result : {}) as { ok?: unknown };
   return { kind: 'stream', chunks: [ok === true ? E2E_ACTION_REPLY : ACTION_REFUSED_REPLY] };
+}
+
+/** The answer after a result of `calendar_events`: the agenda read, disconnected, or broken. */
+function afterCalendar(result: unknown): StreamScenario {
+  const { ok, error } = (typeof result === 'object' && result !== null ? result : {}) as {
+    ok?: unknown;
+    error?: unknown;
+  };
+  if (ok === true) return { kind: 'stream', chunks: [E2E_CALENDAR_REPLY] };
+  if (typeof error === 'string' && error.includes('disconnected')) {
+    return { kind: 'stream', chunks: [E2E_CALENDAR_DISCONNECTED_REPLY] };
+  }
+  return { kind: 'stream', chunks: [E2E_CALENDAR_FAILED_REPLY] };
+}
+
+/** A call of `calendar_events`, on the fixed day the fake Google holds its events on. */
+function calendarCall(): StreamScenario {
+  return {
+    kind: 'toolCalls',
+    calls: [{ name: CALENDAR_EVENTS_TOOL_NAME, arguments: CALENDAR_ARGUMENTS }],
+  };
 }
 
 /** A call of the memory tool, its arguments as the model writes them. */
@@ -393,6 +448,8 @@ function e2eReply(body: unknown): StreamScenario {
   if (issue !== undefined) return afterIssue(issue);
   const search = endingResultOf(body, WEB_SEARCH_TOOL_NAME);
   if (search !== undefined) return afterSearch(search);
+  const agenda = endingResultOf(body, CALENDAR_EVENTS_TOOL_NAME);
+  if (agenda !== undefined) return afterCalendar(agenda);
   if (
     endingResultOf(body, DATETIME_TOOL_NAME) !== undefined &&
     lastUserText(body).toLowerCase().includes(E2E_STEPS_TRIGGER)
@@ -414,6 +471,8 @@ function e2eReply(body: unknown): StreamScenario {
   }
   if (asksFor(body, E2E_SEARCH_OUTAGE_TRIGGER)) return webSearchCall(SEARCH_OUTAGE_ARGUMENTS);
   if (asksFor(body, E2E_SEARCH_TRIGGER)) return webSearchCall(SEARCH_ARGUMENTS);
+  if (asksFor(body, E2E_CALENDAR_TRIGGER)) return calendarCall();
+  if (asksFor(body, E2E_CALENDAR_DISCONNECTED_TRIGGER)) return calendarCall();
   if (asksFor(body, E2E_CONVERSATION_SEARCH_TRIGGER)) {
     return {
       kind: 'toolCalls',
@@ -458,6 +517,11 @@ export interface E2eServerOptions {
   startFake?: (options: FakeLlmOptions) => Promise<FakeLlm>;
   /** How long each web search takes: `E2E_SEARCH_DELAY_MS` by default. */
   searchDelayMs?: number;
+  /**
+   * Starts with an agenda Google no longer knows: the stored refresh token is not one of the fake
+   * Google's, so reading the agenda fails as disconnected. Connected by default.
+   */
+  googleDisconnected?: boolean;
 }
 
 export interface E2eServer extends RunningServer {
@@ -477,10 +541,15 @@ export interface E2eServer extends RunningServer {
  * makes it propose a note through the test write tool, its title naming what the tool does with
  * it (a breakdown, an access withdrawn, a change made elsewhere, a note no longer there, a card
  * the service cannot build, a card that takes its time), see `actionRequest`; one holding a
- * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`; one that
+ * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`; one holding
+ * `E2E_CALENDAR_TRIGGER` makes it read the agenda with `calendar_events` on the fixed day of the
+ * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
+ * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
- * reader and a fake GitHub (`startFakeGithub`). Its environment is built here, never read from
+ * reader, a fake GitHub (`startFakeGithub`) and a fake Google (`startFakeGoogle`), whose
+ * connection is stored in the base, connected or lost (`googleDisconnected`). Its environment is
+ * built here, never read from
  * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, nor a GitHub
  * token, and no page is fetched from the web. The database lives in a temporary folder, removed
  * on `stop`, or at once if the server cannot start.
@@ -491,6 +560,7 @@ export async function startE2eServer({
   loggerStream,
   startFake = startFakeLlm,
   searchDelayMs = E2E_SEARCH_DELAY_MS,
+  googleDisconnected = false,
 }: E2eServerOptions = {}): Promise<E2eServer> {
   const fake = await startFake({
     whenEmpty: {
@@ -500,9 +570,10 @@ export async function startE2eServer({
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
   let github: FakeGithub | undefined;
+  let google: FakeGoogle | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
-      await Promise.all([fake.close(), github?.close()]);
+      await Promise.all([fake.close(), github?.close(), google?.close()]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -510,6 +581,17 @@ export async function startE2eServer({
   let running: RunningServer;
   try {
     github = await startFakeGithub();
+    google = await startFakeGoogle();
+    // The agenda comes connected: the connection is stored in the base before the server starts,
+    // on a refresh token of the fake Google, or on one it no longer knows.
+    const refreshToken = googleDisconnected ? 'faux-rafraichir-perdu' : 'faux-rafraichir-e2e';
+    if (!googleDisconnected) google.refreshTokens.push(refreshToken);
+    const stored = createDb(join(dataDir, 'murphy.sqlite'), {
+      migrationsFolder: MIGRATIONS_FOLDER,
+      recoverInterrupted: false,
+    });
+    stored.googleConnection.save({ refreshToken, scope: FAKE_GOOGLE_CALENDAR_SCOPE });
+    stored.close();
     running = await startServer(
       {
         LLM_BASE_URL: fake.baseUrl,
@@ -522,13 +604,17 @@ export async function startE2eServer({
         LOG_LEVEL: 'warn',
         GITHUB_TOKEN: FAKE_GITHUB_TOKEN,
         GITHUB_REPO: FAKE_GITHUB_REPO,
+        GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
       },
-      // The web and GitHub come from fakes too: the flows never reach SearXNG, any web page nor
-      // GitHub. The test write tool covers the confirmation of an action; never offered in
-      // production.
+      // The web, GitHub and Google come from fakes too: the flows never reach SearXNG, any web
+      // page, GitHub nor Google. The test write tool covers the confirmation of an action; never
+      // offered in production.
       {
         web: { search: e2eSearch(searchDelayMs), reader: fakePageReader().reader },
         githubApiUrl: github.url,
+        googleOAuthUrl: google.oauthUrl,
+        googleApiUrl: google.apiUrl,
         extraTools: [createTestWriteTool()],
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },
