@@ -404,7 +404,7 @@ describe('mascotte qui réfléchit et écrit (#261)', () => {
       .filter((style): style is Record<string, unknown> => {
         return typeof style === 'object' && style !== null && !Array.isArray(style);
       })
-      .map((style) => style.transformOrigin)
+      .map((style) => style['transformOrigin'])
       .filter((origin): origin is string => typeof origin === 'string');
     expect(origins).toHaveLength(3);
     expect(origins).toEqual(expect.arrayContaining(['62.5% 9%', '71.9% 9%', '81.3% 9%']));
