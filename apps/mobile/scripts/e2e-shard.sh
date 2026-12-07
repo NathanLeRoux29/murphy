@@ -65,10 +65,14 @@ fi
 mapfile -t flows <<< "$E2E_FLOWS"
 tag_args=()
 if [ -n "${E2E_TAGS:-}" ]; then tag_args=(--include-tags "$E2E_TAGS"); fi
+# Les images que les parcours rangent dans la galerie (addMedia) : quand Maestro reçoit plusieurs
+# fichiers, il refuse une image qui n'en fait pas partie (« not found in workspace »). Elles
+# s'ajoutent donc aux parcours ; Maestro ne joue que les fichiers YAML.
+mapfile -t media < <(find apps/mobile/e2e -maxdepth 1 -name '*.png' | sort)
 
 status=0
 maestro test --format junit --output "$out/rapport.xml" --test-output-dir "$out" \
-  "${tag_args[@]}" "${flows[@]}" || status=$?
+  "${tag_args[@]}" "${flows[@]}" "${media[@]}" || status=$?
 
 # Aucun parcours ne doit manquer : le rapport en compte autant que le morceau en a reçu.
 played=$(grep -c '<testcase' "$out/rapport.xml" || true)

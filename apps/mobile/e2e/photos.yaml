@@ -1,0 +1,76 @@
+# Une photo seule, sans texte : choisie par « + » › « Choisir dans la galerie » dans le
+# sélecteur de photos d'Android, envoyée, puis vue dans la bulle et en plein écran. Le faux modèle
+# répond « Je vois 1 photo » à tout message qui porte une photo (e2ePhotoReply, dans
+# apps/server/test/e2eServer.ts).
+# L'image de test, photo-de-test.png, est générée (quatre aplats de couleur, 160 × 120) : aucune
+# vraie photo. addMedia la range dans la galerie de l'émulateur, qui repart de son instantané à
+# chaque job : elle y est la plus récente, la première de la grille.
+appId: dev.murphy.app
+name: Photo choisie dans la galerie
+tags:
+  - photos
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- addMedia:
+    - photo-de-test.png
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Ajouter une photo
+- tapOn: Choisir dans la galerie
+# Le sélecteur de photos d'Android (système, en anglais sur l'émulateur) : chaque photo de la
+# grille y porte la description « Photo taken on <date> ». La photo ajoutée peut mettre un moment
+# à y apparaître (le premier lancement du sélecteur synchronise d'abord la galerie).
+- extendedWaitUntil:
+    visible: Photo taken on.*
+    timeout: 30000
+- tapOn:
+    text: Photo taken on.*
+    index: 0
+# Plusieurs photos peuvent être choisies (3 au plus) : le bouton « Add (1) » valide le choix.
+- tapOn: Add \(1\)
+# La photo, préparée sur le téléphone (réduite, en JPEG), rejoint la barre de saisie.
+- extendedWaitUntil:
+    visible: Photo 1 sur 1, la voir en grand
+    timeout: 20000
+- assertVisible: 1 photo sur 3
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: chat-screen
+    timeout: 15000
+# La bulle montre la vignette, sans texte ; la réponse parle d'une photo.
+- extendedWaitUntil:
+    visible:
+      id: photo-grid
+    timeout: 20000
+- extendedWaitUntil:
+    visible: .*Je vois 1 photo.*
+    timeout: 20000
+# Envoyée et affichée : la description de la vignette perd « en cours d’envoi », et deviendrait
+# « …, indisponible, … » si elle ne se chargeait pas.
+- extendedWaitUntil:
+    visible: Photo 1 sur 1, la voir en grand
+    timeout: 10000
+- assertNotVisible: Photo indisponible
+- takeScreenshot: photo-dans-la-bulle
+# Le plein écran s'ouvre au toucher de la vignette, puis se ferme par la croix.
+- tapOn: Photo 1 sur 1, la voir en grand
+- extendedWaitUntil:
+    visible:
+      id: photo-viewer-screen
+    timeout: 10000
+- assertVisible: Fermer la photo
+# La photo s'affiche : sa description deviendrait « Photo 1 sur 1, indisponible » sinon.
+- assertVisible: Photo 1 sur 1
+- takeScreenshot: photo-en-plein-ecran
+- tapOn: Fermer la photo
+- extendedWaitUntil:
+    notVisible:
+      id: photo-viewer-screen
+    timeout: 10000
+- assertVisible:
+    id: photo-grid
+- assertVisible: .*Je vois 1 photo.*
