@@ -31,10 +31,10 @@ export const TEST_UNAVAILABLE_WORD = 'indisponible';
 
 /**
  * A title holding this word makes the card slow to build, as a service that answers late would:
- * the proposal is asynchronous, and takes `TEST_SLOW_PROPOSAL_MS` to come.
+ * the proposal is asynchronous, and takes 150 ms to come.
  */
 export const TEST_SLOW_WORD = 'lente';
-export const TEST_SLOW_PROPOSAL_MS = 150;
+const TEST_SLOW_PROPOSAL_MS = 150;
 
 /**
  * A title holding `TEST_GONE_WORD` and built more than once — a review, after a first proposal
