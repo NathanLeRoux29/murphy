@@ -285,6 +285,18 @@ describe('listEvents', () => {
     });
   });
 
+  it('keeps an event that ends exactly when the window opens, as Google does', async () => {
+    fake.events.push({
+      calendarId: 'proprietaire@exemple.test',
+      id: 'evt-frontiere',
+      summary: 'Veille de très longue nuit',
+      starts: new Date('2026-01-14T23:00:00+01:00'),
+      ends: new Date('2026-01-15T00:00:00+01:00'),
+    });
+    const events = await client.listEvents('proprietaire@exemple.test', PERIOD, signal);
+    expect(events.some(({ id }) => id === 'evt-frontiere')).toBe(true);
+  });
+
   it('does not read another calendar than the one asked, by its encoded id', async () => {
     const family = await client.listEvents('famille@group.calendar.exemple.test', PERIOD, signal);
     expect(family.map(({ id, summary }) => ({ id, summary }))).toEqual([

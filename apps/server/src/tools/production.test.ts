@@ -27,7 +27,7 @@ describe('createProductionTools', () => {
     expect(names).toEqual(['datetime', 'search_conversations', 'memory']);
   });
 
-  it('adds the reading tool of the agenda when it is given the calendar, and nothing without it', () => {
+  it('adds the reading tool of the agenda when it is given the calendar', () => {
     const calendar: CalendarClient = {
       listCalendars: () => Promise.resolve([]),
       listEvents: () => Promise.resolve([]),

@@ -244,7 +244,6 @@ function afterAction(result: unknown): StreamScenario {
   return { kind: 'stream', chunks: [ok === true ? E2E_ACTION_REPLY : ACTION_REFUSED_REPLY] };
 }
 
-/** A call of the memory tool, its arguments as the model writes them. */
 /** The answer after a result of `calendar_events`: the agenda read, disconnected, or broken. */
 function afterCalendar(result: unknown): StreamScenario {
   const { ok, error } = (typeof result === 'object' && result !== null ? result : {}) as {
@@ -266,6 +265,7 @@ function calendarCall(): StreamScenario {
   };
 }
 
+/** A call of the memory tool, its arguments as the model writes them. */
 function memoryCall(args: Record<string, string>): StreamScenario {
   return {
     kind: 'toolCalls',

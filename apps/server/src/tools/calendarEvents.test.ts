@@ -223,7 +223,7 @@ describe('createCalendarEventsTool: the tool', () => {
     expect(refusal.error).toContain('before');
   });
 
-  it('refuses a calendar the model names that the account does not hold, and lists the ones it has', async () => {
+  it('refuses a calendar the model names that the account does not hold, and lists the references only', async () => {
     const { tool } = setup();
     const refusal = (await run(tool, {
       from: '2026-12-08',
@@ -232,8 +232,12 @@ describe('createCalendarEventsTool: the tool', () => {
     })) as { ok: boolean; error: string };
     expect(refusal.ok).toBe(false);
     expect(refusal.error).toContain('cal-00000000');
+    // A name comes from whoever made the calendar: never outside the framed result.
+    for (const ref of calendarRefs(CALENDARS.map(({ id }) => id)).values()) {
+      expect(refusal.error).toContain(ref);
+    }
     for (const name of ['Perso', 'Famille', 'Anniversaires']) {
-      expect(refusal.error).toContain(name);
+      expect(refusal.error).not.toContain(name);
     }
   });
 
@@ -363,6 +367,23 @@ describe('createCalendarEventsTool: what the model receives', () => {
       'Musculation',
       'Repas de famille',
     ]);
+  });
+
+  it('leaves aside an all-day event whose end Google did not give as a date', async () => {
+    const { tool } = setup(CALENDARS, {
+      'proprietaire@exemple.test': [
+        {
+          id: 'evt-bizarre',
+          status: 'confirmed',
+          summary: 'Bizarre',
+          start: { date: '2026-12-08' },
+          end: { dateTime: '2026-12-09T00:00:00+01:00' },
+        },
+        MUSCULATION,
+      ],
+    });
+    const value = await valueOf(run(tool, { from: '2026-12-08', to: '2026-12-08' }));
+    expect(value.events.map((event) => event['eventId'])).toEqual(['evt-musculation']);
   });
 
   it('marks the instances of a recurring event, keeping the id of the instance', async () => {

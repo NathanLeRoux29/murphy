@@ -224,7 +224,11 @@ function eventForModel(event: EventInfo, ref: string, timeZone: string): EventFo
   let end: string;
   if (allDay) {
     // Google ends an all-day event on the day after its last: the model gets the last day.
-    end = dayShift(event.end.date ?? '', -1);
+    const lastDay = event.end.date;
+    if (lastDay === undefined || Number.isNaN(Date.parse(`${lastDay}T00:00:00Z`))) {
+      return undefined;
+    }
+    end = dayShift(lastDay, -1);
   } else {
     const timed = localStamp(event.end.dateTime ?? '', timeZone);
     if (timed === undefined) return undefined;
@@ -312,9 +316,9 @@ export function createCalendarEventsTool({
           ? calendars
           : calendars.filter((info) => refs.get(info.id) === args.calendar);
       if (args.calendar !== undefined && wanted.length === 0) {
-        const known = calendars
-          .map((info) => `${refs.get(info.id) ?? '?'} (${info.name})`)
-          .join(', ');
+        // The references only: a name comes from whoever made the calendar, and stays in the
+        // framed result.
+        const known = calendars.map((info) => refs.get(info.id) ?? '?').join(', ');
         return {
           ok: false,
           error: `Unknown calendar \`${args.calendar}\`. The owner's calendars: ${known}.`,
@@ -361,12 +365,16 @@ export function createCalendarEventsTool({
         // A full page may hide more: the model is told the list was cut.
         if ((answer.events ?? []).length >= MAX_EVENTS) truncated = true;
       }
-      read.sort(
-        (left, right) =>
-          startKey(left).localeCompare(startKey(right)) ||
-          left.calendar.localeCompare(right.calendar) ||
-          left.eventId.localeCompare(right.eventId),
-      );
+      // Plain comparison, no collation: the keys are fixed-width stamps.
+      read.sort((left, right) => {
+        const byStart =
+          startKey(left) < startKey(right) ? -1 : startKey(left) > startKey(right) ? 1 : 0;
+        if (byStart !== 0) return byStart;
+        const byCalendar =
+          left.calendar < right.calendar ? -1 : left.calendar > right.calendar ? 1 : 0;
+        if (byCalendar !== 0) return byCalendar;
+        return left.eventId < right.eventId ? -1 : left.eventId > right.eventId ? 1 : 0;
+      });
       if (read.length > MAX_EVENTS_IN_RESULT) {
         read.splice(MAX_EVENTS_IN_RESULT);
         truncated = true;

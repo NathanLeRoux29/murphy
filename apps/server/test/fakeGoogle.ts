@@ -269,7 +269,8 @@ function withinWindow(
   const start = event.starts?.getTime() ?? 0;
   const end = event.ends?.getTime() ?? 0;
   return (
-    end > (timeMin ?? Number.NEGATIVE_INFINITY) && start < (timeMax ?? Number.POSITIVE_INFINITY)
+    // As Google does, the lower bound inclusive: an event ending at 0 h is of the day.
+    end >= (timeMin ?? Number.NEGATIVE_INFINITY) && start < (timeMax ?? Number.POSITIVE_INFINITY)
   );
 }
 
