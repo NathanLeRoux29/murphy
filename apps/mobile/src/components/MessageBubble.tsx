@@ -20,6 +20,12 @@ export interface MessageBubbleProps {
   photos?: readonly PhotoSource[] | undefined;
   /** Its photos are being sent: a wheel on each one. */
   sending?: boolean | undefined;
+  /**
+   * The message shown, in a list whose cells are recycled: the photo full screen stays open while
+   * it is the same message, even when its photos change address (the phone's copies, then the
+   * server's). Without it, the photos' addresses tell the messages apart.
+   */
+  messageKey?: string | undefined;
 }
 
 const NO_PHOTOS: readonly PhotoSource[] = [];
@@ -40,10 +46,11 @@ export const MessageBubble = memo(function MessageBubble({
   onResend,
   photos = NO_PHOTOS,
   sending = false,
+  messageKey,
 }: MessageBubbleProps) {
-  const key = photosKey(photos);
-  // Held like the other states of a cell: reset when it shows other photos (a cell recycled for
-  // another message), kept when the same photos are read again. Neither changes its size.
+  const key = messageKey ?? photosKey(photos);
+  // Held like the other states of a cell: reset when it shows another message (a cell recycled),
+  // kept for the same message whose photos are read again. Neither changes its size.
   const [shown, setShown] = useRecyclingState<number | null>(null, [key]);
   const [attempt, setAttempt] = useRecyclingState(0, [key]);
   const open = useCallback(

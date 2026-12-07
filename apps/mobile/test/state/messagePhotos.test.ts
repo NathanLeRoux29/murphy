@@ -233,17 +233,58 @@ describe('envoi d’un message avec des photos', () => {
     },
   );
 
-  it('photo disparue du téléphone : non envoyé, sans rien envoyer', async () => {
+  it('photo disparue du téléphone : retirée du message, qui reste non envoyé et part sans elle', async () => {
     const harness = setup();
     await openConversation(harness);
     harness.files.delete(PHOTO_A.uri);
 
-    harness.store.getState().send('Regarde', [PHOTO_A]);
+    harness.store.getState().send('Regarde', [PHOTO_A, PHOTO_B]);
 
     await waitFor(() => {
       expect(lastUser(harness.store)?.status).toBe('unsent');
     });
-    expect(harness.store.getState().error).toBe('Cette photo n’a pas pu être préparée.');
+    expect(lastUser(harness.store)?.localPhotos).toEqual([PHOTO_B]);
+    expect(harness.store.getState().error).toBe(
+      'Une photo n’est plus sur le téléphone : elle a été retirée du message.',
+    );
+    expect(harness.store.getState().replying).toBe(false);
+    expect(harness.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+
+    expect(harness.store.getState().resend(lastUser(harness.store)?.key ?? '')).toBe(true);
+    await waitForStreams(harness, 1);
+    expect(messagePosts(harness)[0]?.body).toEqual({ content: 'Regarde', photos: [photoId(1)] });
+  });
+
+  it('plusieurs photos disparues : le message le dit au pluriel', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    harness.files.delete(PHOTO_A.uri);
+    harness.files.delete(PHOTO_B.uri);
+
+    harness.store.getState().send('Regarde', [PHOTO_A, PHOTO_B]);
+
+    await waitFor(() => {
+      expect(lastUser(harness.store)?.status).toBe('unsent');
+    });
+    expect(lastUser(harness.store)).not.toHaveProperty('localPhotos');
+    expect(harness.store.getState().error).toBe(
+      '2 photos ne sont plus sur le téléphone : elles ont été retirées du message.',
+    );
+  });
+
+  it('plus aucune photo ni texte : le message est retiré, et l’erreur le dit', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    harness.files.delete(PHOTO_A.uri);
+
+    harness.store.getState().send('', [PHOTO_A]);
+
+    await waitFor(() => {
+      expect(harness.store.getState().keys).toHaveLength(0);
+    });
+    expect(harness.store.getState().error).toBe(
+      'Ce message n’a plus de photo sur le téléphone : il a été retiré.',
+    );
     expect(harness.store.getState().replying).toBe(false);
     expect(harness.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
   });
@@ -264,6 +305,39 @@ describe('envoi d’un message avec des photos', () => {
     expect(harness.store.getState().error).toBeNull();
     await Promise.resolve();
     expect(messagePosts(harness)).toHaveLength(0);
+  });
+
+  it('« Arrêter » après l’envoi du message mais avant « start » : non envoyé si le serveur ne l’a pas', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    harness.store.getState().send('Regarde', [PHOTO_A]);
+    await waitForStreams(harness, 1);
+
+    harness.store.getState().stop();
+
+    await waitFor(() => {
+      expect(lastUser(harness.store)?.status).toBe('unsent');
+    });
+    expect(lastUser(harness.store)?.localPhotos).toEqual([PHOTO_A]);
+    expect(harness.files.has(PHOTO_A.uri)).toBe(true);
+  });
+
+  it('« Arrêter » après l’envoi du message mais avant « start » : reçu si le serveur l’a', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    harness.store.getState().send('Regarde', [PHOTO_A]);
+    await waitForStreams(harness, 1);
+    harness.serverMessages.push({
+      ...message('user', 'Regarde'),
+      photos: [{ id: photoId(1), width: 1600, height: 1200 }],
+    });
+
+    harness.store.getState().stop();
+
+    await waitFor(() => {
+      expect(harness.store.getState().keys).toEqual([harness.serverMessages[0]?.id]);
+    });
+    expect(harness.files.has(PHOTO_A.uri)).toBe(false);
   });
 
   it('la lecture des actions demandée pendant l’envoi des photos se fait à son arrêt', async () => {

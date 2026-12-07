@@ -27,7 +27,7 @@ import {
 } from '../api/stream';
 import { systemTimers } from '../api/timers';
 import { deletePhotoFile, readPhotoBytes, type LocalPhoto } from '../photos/files';
-import { PHOTO_UNPREPARED } from '../photos/notices';
+import { MESSAGE_PHOTOS_GONE, photosGone } from '../photos/notices';
 import { useConversationStore } from './conversations';
 import { messageContent } from './messageContent';
 
@@ -512,6 +512,11 @@ interface ReplyTarget {
    * visible text, and come back if it ends before.
    */
   previousStatus: ChatMessageStatus | null;
+  /**
+   * A message with photos: stopped before `start`, the server may lack it, so the read that
+   * follows checks it (`isSaved`), and it stays unsent with its photos if the server lacks it.
+   */
+  stoppedCheck?: PendingCheck;
   /** The request failed before the stream opened. */
   onFailure(failure: ApiFailure): void;
 }
@@ -1022,6 +1027,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             }
           } else if (reason === 'stopped' && !started) {
             remove(replyKey);
+            if (userKey !== null && target.stoppedCheck !== undefined)
+              checking.set(userKey, target.stoppedCheck);
           } else {
             // As saved by the server: only `interrupted` keeps a reply interrupted.
             const failedReply = reason === 'error' && errorCode !== 'interrupted';
@@ -1136,19 +1143,21 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       set({ replying: true, error: null, errorCode: null, errorKind: null });
 
       void (async () => {
+        const files = await Promise.all(
+          localPhotos.map((photo) => photoFiles.read(photo.uri).catch(() => null)),
+        );
+        if (!current()) return;
+        const ready = files.flatMap((bytes) => (bytes === null ? [] : [bytes]));
+        if (ready.length < files.length) {
+          dropMissingPhotos(
+            message,
+            (_, index) => files[index] !== null,
+            files.length - ready.length,
+          );
+          return;
+        }
         const uploaded: Photo[] = [];
-        for (const photo of localPhotos) {
-          let bytes: Uint8Array<ArrayBuffer>;
-          try {
-            bytes = await photoFiles.read(photo.uri);
-          } catch {
-            // The file is gone (the system may clear the cache of an app): nothing can bring it back.
-            if (!current()) return;
-            end('unsent');
-            set({ error: PHOTO_UNPREPARED, errorCode: null, errorKind: null });
-            return;
-          }
-          if (!current()) return;
+        for (const bytes of ready) {
           try {
             uploaded.push(await deps.api.uploadPhoto(bytes, controller.signal));
           } catch (error) {
@@ -1172,6 +1181,35 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     /**
+     * Some photos of `message` are gone from the phone (the system may clear the cache of an app):
+     * nothing can bring them back, so they leave the message, which stays unsent with the rest; with
+     * neither text nor photo left, it goes. Either way, the error says it, and « Réessayer » can
+     * send what is left.
+     */
+    function dropMissingPhotos(
+      message: OutgoingMessage,
+      present: (photo: LocalPhoto, index: number) => boolean,
+      missing: number,
+    ): void {
+      const { userKey, text, localPhotos } = message;
+      const left = localPhotos.filter(present);
+      const item = get().messages[userKey];
+      if (left.length === 0 && text === '') {
+        remove(userKey);
+      } else if (item !== undefined) {
+        const unsent: ChatMessage = { ...item, status: 'unsent', localPhotos: left };
+        if (left.length === 0) delete unsent.localPhotos;
+        set({ messages: { ...get().messages, [userKey]: unsent } });
+      }
+      replyOver();
+      set({
+        error: left.length === 0 && text === '' ? MESSAGE_PHOTOS_GONE : photosGone(missing),
+        errorCode: null,
+        errorKind: null,
+      });
+    }
+
+    /**
      * Sends the message itself, with the ids of its photos, and follows the reply. A message the
      * server refused because it lost a photo is sent again, photos first, once.
      */
@@ -1181,6 +1219,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       retried: boolean,
     ): void {
       const { conversationId, userKey, replyKey, text, knownIds } = message;
+      const check: PendingCheck = { text, photoIds, knownIds };
       set({
         keys: [...get().keys, replyKey],
         messages: {
@@ -1200,6 +1239,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           userKey,
           replyKey,
           previousStatus: null,
+          ...(photoIds.length > 0 && { stoppedCheck: check }),
           onFailure(failure) {
             remove(replyKey);
             if (!retried && isPhotoExpired(failure)) {
@@ -1209,7 +1249,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             }
             fail(failure, conversationId);
             if (failure.kind === 'offline') {
-              checking.set(userKey, { text, photoIds, knownIds });
+              checking.set(userKey, check);
               void confirmUnsent(userKey, failure);
             } else {
               patch(userKey, { status: 'unsent' });

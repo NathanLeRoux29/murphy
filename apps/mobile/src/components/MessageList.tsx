@@ -223,6 +223,7 @@ const MessageRow = memo(function MessageRow({
         onResend={message.status === 'unsent' ? resend : undefined}
         photos={photos}
         sending={message.status === 'sending'}
+        messageKey={message.key}
       />
     ) : (
       <AssistantMessage

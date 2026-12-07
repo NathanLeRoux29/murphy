@@ -5,15 +5,7 @@ import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-nat
 import type { LocalPhoto } from '../photos/files';
 import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../photos/notices';
 import { messageContent } from '../state/messageContent';
-import {
-  colors,
-  photoOverlayColors,
-  fontFamily,
-  fontSize,
-  MIN_TOUCH,
-  radii,
-  spacing,
-} from '../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AddPhotoSheet } from './AddPhotoSheet';
 import { announcePolitely } from './announcePolitely';
 import { PendingPhotos } from './PendingPhotos';
@@ -33,6 +25,9 @@ export interface ComposerProps {
   /** Called with the text each time the user changes it. */
   onTextChange?: (text: string) => void;
 }
+
+/** The most photos of a message, as written in the bar. */
+const MAX_PHOTOS = String(MAX_PHOTOS_PER_MESSAGE);
 
 /** About six lines: the field grows with the text up to this height, then scrolls. */
 const MAX_INPUT_HEIGHT = 160;
@@ -70,7 +65,7 @@ export const Composer = memo(function Composer({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Ajouter une photo"
-            accessibilityHint={full ? '3 photos au plus' : undefined}
+            accessibilityHint={full ? `${MAX_PHOTOS} photos au plus` : undefined}
             accessibilityState={{ disabled: full }}
             disabled={full}
             style={[styles.add, full && styles.disabled]}
@@ -122,7 +117,7 @@ export const Composer = memo(function Composer({
           )}
         </View>
       </View>
-      {full && <Text style={styles.hint}>3 photos au plus.</Text>}
+      {full && <Text style={styles.hint}>{MAX_PHOTOS} photos au plus.</Text>}
       {draft.notice === 'camera-denied' && (
         <View style={styles.notice}>
           <Text style={styles.noticeText}>
@@ -225,7 +220,7 @@ const styles = StyleSheet.create({
   },
   noticeBad: { borderColor: colors.dangerBackground, backgroundColor: colors.dangerBackground },
   noticeText: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
-  noticeBadText: { color: photoOverlayColors.dangerText },
+  noticeBadText: { color: colors.dangerSoft },
   settings: {
     alignSelf: 'flex-start',
     minHeight: MIN_TOUCH,

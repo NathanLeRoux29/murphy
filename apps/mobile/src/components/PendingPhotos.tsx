@@ -29,9 +29,10 @@ function countLabel(count: number): string {
 
 /**
  * The photos of the message being written, at the top of the input bar (mockup of step 7): a
- * 64 px thumbnail each, with a small wheel while it is being prepared, that opens it full screen
- * once ready, and its cross « Retirer la photo N »; then the counter « 2/3 ». Each thumbnail sits in a box that holds the whole touch
- * area of its cross: Android takes no touch outside a view's box.
+ * 64 px thumbnail each, the photo picked dimmed under a small wheel while it is being prepared,
+ * that opens it full screen once ready, and its cross « Retirer la photo N »; then the counter
+ * « 2/3 ». Each thumbnail sits in a box that holds the whole touch area of its cross: Android takes
+ * no touch outside a view's box.
  */
 export function PendingPhotos({ photos, onRemove, onOpen }: PendingPhotosProps) {
   const count = photos.length;
@@ -41,7 +42,7 @@ export function PendingPhotos({ photos, onRemove, onOpen }: PendingPhotosProps) 
   );
   return (
     <View style={styles.tray}>
-      {photos.map(({ key, photo }, index) => {
+      {photos.map(({ key, photo, previewUri }, index) => {
         const label = photoLabel(index, count);
         const place = readyPlaces[index] ?? 0;
         return (
@@ -52,9 +53,19 @@ export function PendingPhotos({ photos, onRemove, onOpen }: PendingPhotosProps) 
                   testID={`pending-photo-${String(index)}-preparing`}
                   accessible
                   accessibilityLabel={`${label}, en préparation`}
-                  style={styles.veil}
+                  style={styles.image}
                 >
-                  <ActivityIndicator size="small" color={photoOverlayColors.spinner} />
+                  <Image
+                    testID={`pending-photo-${String(index)}-preview`}
+                    source={{ uri: previewUri }}
+                    resizeMode="cover"
+                    resizeMethod="resize"
+                    accessibilityIgnoresInvertColors
+                    style={styles.image}
+                  />
+                  <View style={styles.veil}>
+                    <ActivityIndicator size="small" color={photoOverlayColors.spinner} />
+                  </View>
                 </View>
               ) : (
                 <Pressable
@@ -116,7 +127,7 @@ const styles = StyleSheet.create({
   },
   image: { width: '100%', height: '100%' },
   veil: {
-    flex: 1,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: photoOverlayColors.veil,

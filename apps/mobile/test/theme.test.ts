@@ -67,6 +67,7 @@ describe('couleurs du thème (spec §3.2)', () => {
       warning: '#FCD34D',
       warningBackground: '#2A2206',
       dangerBackground: '#2A0F0F',
+      dangerSoft: '#FCA5A5',
       gaugeTrack: '#1A1A1A',
     });
   });
@@ -287,14 +288,11 @@ describe('photos en attente dans la barre de saisie (maquette de l’étape 7)',
       removeCross: colors.textStrong,
       veil: '#0000008C',
       spinner: colors.textStrong,
-      dangerText: '#FCA5A5',
     });
     expect(Object.isFrozen(photoOverlayColors)).toBe(true);
   });
 
-  it('l’erreur rose atteint 4.5:1 sur son fond sombre', () => {
-    expect(
-      contrastRatio(photoOverlayColors.dangerText, colors.dangerBackground),
-    ).toBeGreaterThanOrEqual(4.5);
+  it('l’erreur rose sous le champ atteint 4.5:1 sur son fond sombre', () => {
+    expect(contrastRatio(colors.dangerSoft, colors.dangerBackground)).toBeGreaterThanOrEqual(4.5);
   });
 });

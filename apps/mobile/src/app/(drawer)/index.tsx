@@ -37,11 +37,6 @@ type FirstMessage = { text: string; photos: readonly LocalPhoto[] } & (
   | { status: 'unsent'; conversationId: string | null; failed: FailedCreation | null }
 );
 
-/** The photos of the first message as its bubble shows them: none is no list. */
-function bubblePhotos(photos: readonly LocalPhoto[]): readonly LocalPhoto[] | undefined {
-  return photos.length > 0 ? photos : undefined;
-}
-
 function stop(): void {
   // No reply comes on this screen: the input bar never shows its stop button here.
 }
@@ -202,7 +197,7 @@ export default function NewConversationScreen() {
         <MessageBubble
           content={first.text}
           onCopy={ignoreCopy}
-          photos={bubblePhotos(first.photos)}
+          photos={first.photos}
           sending={first.status === 'sending'}
           onResend={
             first.status === 'unsent'

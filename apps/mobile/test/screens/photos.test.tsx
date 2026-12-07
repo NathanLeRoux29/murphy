@@ -152,6 +152,38 @@ describe('photos dans une discussion', () => {
     server.streams[0]?.push(start, done);
   });
 
+  it('la photo ouverte en grand pendant l’envoi reste ouverte quand la réponse commence', async () => {
+    const server = startServer();
+    await renderRouter('./src/app', { initialUrl: `/c/${CONVERSATION_ID}` });
+    await waitFor(() => {
+      expect(useMessageStore.getState().loaded).toBe(true);
+    });
+    await addPhoto();
+    await press('Envoyer');
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    await fireEvent.press(
+      within(screen.getByTestId('user-message')).getByRole('button', {
+        name: 'Photo 1 sur 1, la voir en grand',
+      }),
+    );
+    expect(screen.getByTestId('photo-viewer')).toBeOnTheScreen();
+
+    await act(async () => {
+      server.streams[0]?.push(start);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(
+        useMessageStore.getState().messages[useMessageStore.getState().keys[0] ?? ''],
+      ).not.toHaveProperty('localPhotos');
+    });
+
+    expect(screen.getByTestId('photo-viewer')).toBeOnTheScreen();
+    server.streams[0]?.push(done);
+  });
+
   it('« Arrêter » pendant l’envoi de la photo : « Non envoyé · Réessayer »', async () => {
     startServer((request) => (request.path === '/photos' ? hang(request) : undefined));
     await renderRouter('./src/app', { initialUrl: `/c/${CONVERSATION_ID}` });

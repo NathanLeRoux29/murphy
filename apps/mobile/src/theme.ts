@@ -34,6 +34,8 @@ export const colors = Object.freeze({
   warningBackground: '#2A2206',
   /** Fond rouge sombre d'un message de danger (fiche mémoire pleine), écrit en `danger`. */
   dangerBackground: '#2A0F0F',
+  /** Texte rose d'une erreur sous le champ de saisie (photo non préparée), sur `dangerBackground`. */
+  dangerSoft: '#FCA5A5',
   /** Rail de la jauge de la mémoire, sous sa partie remplie. */
   gaugeTrack: '#1A1A1A',
 } as const);
@@ -147,7 +149,7 @@ export const navigationTheme: Theme = Object.freeze({
 
 /**
  * Ce qui se pose sur une photo (croix de retrait, voile et roue d'attente), dans la barre de saisie
- * comme dans une bulle, et erreurs sous le champ (maquette de l'étape 7, validée par le propriétaire).
+ * comme dans une bulle (maquette de l'étape 7, validée par le propriétaire).
  */
 export const photoOverlayColors = Object.freeze({
   /** Disque de la croix « Retirer » : noir à 85 %, lisible sur une photo claire comme sombre. */
@@ -158,8 +160,6 @@ export const photoOverlayColors = Object.freeze({
   /** Voile sombre (55 %) sous la roue d'une photo en cours de préparation ou d'envoi. */
   veil: '#0000008C',
   spinner: colors.textStrong,
-  /** Texte rose d'une erreur sous le champ, sur `colors.dangerBackground`. */
-  dangerText: '#FCA5A5',
 } as const);
 
 /** Options d'en-tête communes aux navigateurs (pile d'écrans, menu de côté). */

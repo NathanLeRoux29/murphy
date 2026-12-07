@@ -133,6 +133,10 @@ describe('ajout d’une photo', () => {
     expect(pickFromGallery).toHaveBeenCalledWith(3);
     expect(preparePhoto).toHaveBeenCalledWith('file:///cache/origine-a.jpg');
     expect(screen.getByTestId('pending-photo-0-preparing')).toBeOnTheScreen();
+    // La photo choisie se voit déjà, voilée, sous la roue.
+    expect(screen.getByTestId('pending-photo-0-preview')).toHaveProp('source', {
+      uri: 'file:///cache/origine-a.jpg',
+    });
     expect(announced()).toContain('Photo ajoutée, 1 sur 3');
 
     await finishPreparations();

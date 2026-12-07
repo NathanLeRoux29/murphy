@@ -7,10 +7,14 @@ import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../photos/notices';
 import { preparePhoto } from '../photos/prepare';
 import { announcePolitely } from './announcePolitely';
 
-/** A photo of the draft: `photo` is `null` while it is being prepared. */
+/**
+ * A photo of the draft: `photo` is `null` while it is being prepared, and `previewUri`, the file
+ * picked, shows meanwhile.
+ */
 export interface DraftPhoto {
   key: number;
   photo: LocalPhoto | null;
+  previewUri: string;
 }
 
 /** What went wrong with the last photo added: shown under the field until the next action. */
@@ -68,7 +72,7 @@ export function usePhotoDraft() {
             deletePhotoFile(photo.uri);
             return;
           }
-          update(current.current.with(index, { key, photo }));
+          update(current.current.with(index, { key, photo, previewUri: uri }));
         },
         () => {
           const left = current.current.filter((item) => item.key !== key);
@@ -104,7 +108,7 @@ export function usePhotoDraft() {
       for (const uri of result.uris.slice(0, kept)) {
         const key = nextKey.current;
         nextKey.current += 1;
-        update([...current.current, { key, photo: null }]);
+        update([...current.current, { key, photo: null, previewUri: uri }]);
         announcePolitely(
           `Photo ajoutée, ${String(current.current.length)} sur ${String(MAX_PHOTOS_PER_MESSAGE)}`,
         );

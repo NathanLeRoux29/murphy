@@ -55,8 +55,8 @@ function fits(photo: LocalPhoto): boolean {
 export async function preparePhoto(uri: string): Promise<LocalPhoto> {
   let context: ImageManipulatorContext | undefined;
   let image: ImageRef | undefined;
-  /** The reduced copy, until it is known to fit. */
-  let unchecked: string | undefined;
+  /** The reduced copy, once saved. */
+  let photo: LocalPhoto | undefined;
   try {
     context = ImageManipulator.manipulate(uri, {
       maxWidth: PHOTO_LONG_SIDE,
@@ -64,17 +64,15 @@ export async function preparePhoto(uri: string): Promise<LocalPhoto> {
     });
     image = await context.renderAsync();
     const saved = await image.saveAsync({ compress: PHOTO_QUALITY, format: SaveFormat.JPEG });
-    unchecked = saved.uri;
-    const photo = { uri: saved.uri, width: saved.width, height: saved.height };
-    if (!fits(photo)) throw new PhotoPreparationError();
-    unchecked = undefined;
-    return photo;
+    photo = { uri: saved.uri, width: saved.width, height: saved.height };
+    if (fits(photo)) return photo;
   } catch {
-    if (unchecked !== undefined) deletePhotoFile(unchecked);
-    throw new PhotoPreparationError();
+    // Unreadable, or its copy could not be written or measured: refused below.
   } finally {
     image?.release();
     context?.release();
     deletePickedCopy(uri);
   }
+  if (photo !== undefined) deletePhotoFile(photo.uri);
+  throw new PhotoPreparationError();
 }
