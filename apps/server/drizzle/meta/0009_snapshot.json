@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b88f0334-64d4-4608-9c43-6d6d2af02055",
+  "id": "1ed5f8d5-eb15-48dd-8669-2724886bb6de",
   "prevId": "49d8158e-b38d-4437-aa81-6461f502aa51",
   "tables": {
     "actions": {
@@ -56,13 +56,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "failure": {
-          "name": "failure",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -108,10 +101,6 @@
         "actions_state_check": {
           "name": "actions_state_check",
           "value": "\"actions\".\"state\" IN ('pending', 'running', 'done', 'failed', 'cancelled')"
-        },
-        "actions_failure_check": {
-          "name": "actions_failure_check",
-          "value": "\"actions\".\"failure\" IS NULL OR \"actions\".\"failure\" IN ('outage', 'disconnected', 'changed', 'gone')"
         }
       }
     },
@@ -160,6 +149,60 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
+    },
+    "google_connection": {
+      "name": "google_connection",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "refresh_token": {
+          "name": "refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "connected_at": {
+          "name": "connected_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "google_connection_single_row": {
+          "name": "google_connection_single_row",
+          "value": "\"google_connection\".\"id\" = 1"
+        },
+        "google_connection_state_check": {
+          "name": "google_connection_state_check",
+          "value": "\"google_connection\".\"state\" IN ('connected', 'expired')"
+        }
+      }
     },
     "memory_events": {
       "name": "memory_events",
