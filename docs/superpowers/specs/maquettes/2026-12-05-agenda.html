@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murphy et ton agenda Google</title>
+<!-- Maquette proposée le 2026-12-05 (étape 5, « Agenda Google »), validée par le propriétaire le 2026-12-06.
+     Aucune requête externe : police du système, icônes dessinées en SVG. Contenus inventés.
+     Validé : Murphy lit tous les agendas du compte (principal, partagés, anniversaires) ; il crée, modifie
+     et supprime des événements, chaque écriture passant par une carte de confirmation, asynchrone comme celle des issues
+     (on peut quitter et revenir, « Réessayer » si Google ne répond pas) ; une création va dans l'agenda principal sauf si
+     le propriétaire en nomme un autre ; les heures suivent le fuseau de l'agenda Google ; la connexion au compte Google se
+     fait une fois depuis le PC, l'appli ne montre que l'état dans les Réglages.
+     Carte de création : A (compacte) retenue ; B (mini-calendrier) laissée affichée, non retenue.
+     Validé aussi : suppression d'un événement récurrent (« Seulement celui-ci » par défaut / « Tous les suivants »).
+     Rappels : ceux par défaut de l'agenda Google, aucun réglage sur la carte ni dans le panneau. Invités et Google Meet : hors de l'étape.
+     Sans option : lecture, modification, suppression, panneau « Modifier », Réglages, cas d'erreur. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--good:#86EFAC;--good-bg:#052E16;--bad:#F87171;--bad-bg:#2a0f0f;--warn:#FCD34D;--warn-bg:#2a2206}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none !important}
+html,body{margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:72ch}
+.lead b{color:var(--ink);font-weight:600}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.toc a:hover{background:var(--bubble)}
+section.part{margin-top:56px;scroll-margin-top:16px}
+section.part>h2{font-size:clamp(24px,3vw,32px);margin:0 0 6px;color:var(--strong);letter-spacing:-.01em}
+section.part>.intro{margin:0;color:var(--muted);max-width:74ch;font-size:15px}
+section.part>.intro b{color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:28px;margin-top:24px}
+.opt h3{font-size:19px;margin:0 0 4px;color:var(--strong);font-weight:700}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.tag.prop{background:var(--warn-bg);color:var(--warn)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:390px}
+.tabs{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap;max-width:390px}
+.tabs button{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 13px system-ui,sans-serif;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+.tlab{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 4px}
+
+/* Téléphone */
+.phone{position:relative;background:var(--bg);border:1px solid var(--line2);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;height:740px;max-width:390px;box-shadow:0 0 0 6px #0d0d0d}
+.app{flex:1;display:flex;flex-direction:column;min-height:0}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex:none}
+.burger{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);background:none;border:0;font:inherit;font-size:20px;margin:-10px;cursor:pointer;border-radius:8px}
+.top .t{font-weight:600;color:var(--strong);font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:10px 12px;max-width:85%;color:var(--ink);font-size:15px;overflow-wrap:anywhere}
+.who{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:var(--strong);margin-top:4px}
+.who svg{width:22px;height:22px;flex:none}
+.who .status{font-weight:500;color:var(--muted)}
+.ans{font-size:15px;color:var(--ink)}
+.ans p{margin:0 0 8px}
+.ans p:last-child{margin-bottom:0}
+.ans ul,.ans ol{margin:0 0 8px;padding-left:20px}
+.ans li{margin-bottom:2px}
+.ans strong{color:var(--strong)}
+.ans em{color:var(--muted);font-style:normal}
+.sec{margin:0;font-size:15px;color:var(--muted)}
+.mock{margin:0;font-size:13px;color:var(--muted);align-self:flex-end}
+.nw{white-space:nowrap}
+
+/* Étapes des outils (ToolSteps.tsx, maquette B des bulles) */
+.steps-btn{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;min-height:44px;min-width:44px;padding:0 6px;margin:-8px 0 -8px -6px;background:none;border:0;color:var(--muted);font:600 13px system-ui,sans-serif;cursor:pointer;border-radius:8px}
+.steps-btn .bad-dot{width:7px;height:7px;border-radius:50%;background:var(--bad)}
+.steps-btn .chev{display:inline-block;transition:transform .15s}
+.steps-btn[aria-expanded=true] .chev{transform:rotate(180deg)}
+.steplist{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--line)}
+.steplist .h{font-size:13px;font-weight:600;color:var(--muted)}
+.steplist .sr{display:flex;gap:8px;font-size:13px;line-height:20px;color:var(--muted)}
+.steplist .sr.ko{color:var(--bad)}
+.steplist svg{width:14px;height:14px;flex:none;margin-top:3px}
+
+/* Barre de saisie (Composer.tsx : bord borderStrong, rayon composer 12, fond surface, envoi blanc 44&nbsp;px à droite) */
+.foot{flex:none;padding:8px 12px 14px}
+.bar{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:8px;display:flex;align-items:flex-end;gap:8px}
+.bar:focus-within{border-color:#3a3a3a}
+.inp{flex:1;min-height:44px;border:0;background:none;color:var(--ink);font:16px system-ui,sans-serif;padding:12px 8px;outline:none}
+.inp::placeholder{color:var(--muted)}
+.send{width:44px;height:44px;flex:none;border-radius:8px;border:0;background:#fff;color:#000;font:800 22px/1 system-ui,sans-serif;cursor:pointer;display:grid;place-items:center;padding:0}
+.send[disabled]{opacity:.4;cursor:not-allowed}
+
+/* Carte de proposition (ActionCard.tsx, reprise de « signaler ») */
+.icard{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.icard.flat{border:0;padding:0;background:none}
+.icard.danger{border-color:#4a1d1d}
+.icard .ih{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--muted)}
+.icard .ih svg{width:16px;height:16px;color:var(--accent);flex:none}
+.icard.danger .ih svg{color:var(--bad)}
+.icard .ititle{font-size:15px;font-weight:700;color:var(--strong);line-height:1.35;word-break:break-word}
+.icard.frozen{opacity:.6}
+.icard.struck .ititle{text-decoration:line-through;color:var(--muted)}
+.erows{display:flex;flex-direction:column;gap:4px}
+.er{display:flex;gap:8px;align-items:flex-start;font-size:14px;color:var(--ink);line-height:1.4}
+.er>svg,.er>.cdot{width:16px;height:16px;flex:none;margin-top:1px;color:var(--muted)}
+.cdot{display:grid;place-items:center}
+.cdot i{width:10px;height:10px;border-radius:3px}
+.er .q{color:var(--muted)}
+.er .old{display:block;color:var(--muted);text-decoration:line-through}
+.er .new{display:block;color:var(--strong);font-weight:600}
+.warnline{display:flex;gap:8px;align-items:flex-start;background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:8px 10px;font-size:13px;font-weight:600}
+.warnline svg{width:16px;height:16px;flex:none;margin-top:1px}
+.notice{font-size:12px;color:var(--muted)}
+.ibtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.b1,.b2,.b3{min-height:44px;min-width:44px;border-radius:8px;font:600 15px system-ui,sans-serif;padding:0 14px;cursor:pointer}
+.b1{background:#fff;color:#000;border:0}
+.ibtns .b1{flex:1}
+.b1.del{background:var(--bad-bg);color:#FCA5A5;border:1px solid #5a2323}
+.b2{background:none;color:var(--strong);border:1px solid var(--line2)}
+.b3{background:none;color:var(--muted);border:0}
+.b1[disabled],.b2[disabled],.b3[disabled]{opacity:.45;cursor:not-allowed}
+.status{display:flex;align-items:center;gap:8px;font-size:14px;min-height:44px}
+.status.ok{color:var(--good)}
+.status.ko{color:#FCA5A5}
+.status.off{color:var(--muted)}
+.spin{width:16px;height:16px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.mini{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;padding:6px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--muted);font:13px/1.35 system-ui,sans-serif;text-align:left;cursor:pointer}
+.mini:hover{background:var(--bubble)}
+.mini .mk{flex:none;font-weight:800}
+.mini.ok .mk{color:var(--good)}
+.mini b{color:var(--ink);font-weight:600;flex:none}
+.mini .mt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini.struck .mt{text-decoration:line-through}
+.mini .chev{flex:none;font-size:18px;line-height:1}
+.ghlink{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;border-radius:8px;border:0;background:#fff;color:#000;font:700 15px system-ui,sans-serif;cursor:pointer}
+
+/* Option B : mini-calendrier */
+.tl-head{font-size:12px;font-weight:700;color:var(--muted);margin-bottom:2px}
+.tline{position:relative;margin-top:8px;border-bottom:1px solid var(--line)}
+.hr{position:relative;height:40px;border-top:1px solid var(--line)}
+.hl{position:absolute;top:-9px;left:0;font-size:11px;color:var(--muted);background:var(--surface);padding-right:4px;line-height:16px}
+.blk{position:absolute;left:40px;right:4px;border-radius:6px;padding:3px 8px;font-size:12px;line-height:1.3;overflow:hidden}
+.blk b{font-weight:700}
+.blk.new b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.blk.other{background:#161616;color:var(--muted);border:1px solid var(--line2)}
+.blk.new{background:var(--accent-dim);color:var(--strong);border:1px dashed var(--accent);z-index:1}
+.blk.new.clash{left:calc(40px + 34%);border-color:var(--warn)}
+
+/* Choix de la série (suppression d'un événement récurrent) */
+.lab{font-size:13px;font-weight:600;color:var(--muted);margin-top:4px}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;min-height:44px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 14px system-ui,sans-serif;cursor:pointer;padding:0 8px}
+.seg button[aria-pressed=true],.seg button[aria-checked=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+
+/* Panneau du bas (BottomSheet, IssueEditPanel.tsx) */
+.veil{position:absolute;inset:0;background:#000000B3;display:flex;flex-direction:column;z-index:20}
+.backdrop{flex:1;min-height:44px;background:none;border:0;cursor:default}
+.sheet{background:var(--surface);border-top:1px solid var(--line2);border-radius:14px 14px 0 0;padding:16px 16px 20px;display:flex;flex-direction:column;gap:8px;max-height:90%;overflow-y:auto}
+.sheet .sh{margin:0 0 4px;font-size:16px;font-weight:700;color:var(--strong);outline:none}
+.sheet p{margin:0;font-size:14px;color:var(--ink)}
+.sheet ul{margin:0;padding-left:20px;font-size:14px}
+.sheet .meta{font-size:13px;color:var(--muted)}
+.field{min-height:44px;width:100%;padding:8px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+textarea.field{min-height:88px;resize:none;line-height:1.45}
+select.field{appearance:auto}
+.count,.hint{font-size:12px;color:var(--muted)}
+.count{text-align:right}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sw{display:flex;align-items:center;justify-content:space-between;min-height:44px;width:100%;background:none;border:0;padding:0;color:var(--ink);font:15px system-ui,sans-serif;cursor:pointer;margin-top:4px}
+.sw .knob{width:40px;height:24px;border-radius:999px;background:var(--line2);position:relative;flex:none}
+.sw .knob::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:left .15s}
+.sw[aria-checked=true] .knob{background:var(--accent-dim)}
+.sw[aria-checked=true] .knob::after{left:19px;background:var(--accent)}
+.sherr{font-size:13px;color:#FCA5A5;font-weight:600}
+.sherr:empty{display:none}
+.choices{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+
+/* Réglages (settings.tsx) */
+.stop{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex:none}
+.stop .t{font-weight:600;color:var(--strong);font-size:16px}
+.set{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.slab{font-size:13px;font-weight:600;color:var(--muted);margin-top:8px}
+.sfield{min-height:44px;display:flex;align-items:center;justify-content:space-between;padding-left:12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);color:var(--ink);font-size:15px}
+.sfield .ph{color:var(--muted)}
+.lk{min-height:44px;min-width:44px;display:flex;align-items:center;padding:0 12px;background:none;border:0;color:var(--accent);font:600 15px system-ui,sans-serif;cursor:pointer;border-radius:8px}
+.lrow{justify-content:space-between;gap:12px;width:100%;text-align:left}
+.lrow .rs{font:500 13px system-ui,sans-serif;color:var(--muted);display:flex;align-items:center;gap:6px;text-align:right}
+.lrow .rs.on{color:var(--good)}
+.lrow .rs.exp{color:var(--warn)}
+.lrow .rs i{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.sbtn{margin-top:8px;width:100%}
+.snote{border-radius:8px;padding:10px 12px;font-size:14px;margin:-4px 0 0}
+.snote.warn{background:var(--warn-bg);color:var(--warn)}
+.snote.off{background:var(--bubble);color:var(--ink)}
+.ver{margin-top:24px;text-align:center;font-size:13px;color:var(--muted)}
+
+/* Notes */
+.verdict{list-style:none;margin:14px 0 0;padding:0;font-size:14px;max-width:390px}
+.verdict li{padding-left:22px;position:relative;margin-bottom:4px;color:var(--ink)}
+.verdict li::before{position:absolute;left:0;font-weight:800}
+.verdict .p::before{content:"+";color:var(--good)}
+.verdict .m::before{content:"–";color:var(--bad)}
+.note{margin-top:28px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:1240px}
+.note h3{margin:0 0 6px;font-size:17px;color:var(--strong)}
+.note p,.note li{margin:0 0 6px;color:var(--ink);font-size:15px}
+.note ul{margin:0;padding-left:20px}
+.small{margin-top:28px;font-size:13px;color:var(--muted);max-width:90ch}
+.vh,.live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:is(button,a,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.spin{animation:none}.sw .knob::after,.steps-btn .chev{transition:none}}
+</style>
+</head>
+<body>
+<main class="band">
+<h1>Murphy et ton agenda Google</h1>
+<p class="lead">Maquette de l'étape 5 « Agenda Google », <b>validée par le propriétaire le 2026-12-06</b>, avec la carte de création A. Murphy <b>lit</b> ton agenda et te <b>propose</b> d'y créer, modifier ou supprimer des événements ; rien ne change dans Google Agenda tant que tu n'as pas confirmé dans une <b>carte</b>, comme pour les issues. Les écrans sont interactifs : touche les boutons, les onglets et les lignes.</p>
+<ul class="toc">
+<li><a href="#lire">1 · Lire l'agenda</a></li>
+<li><a href="#creer">2 · Créer un événement</a></li>
+<li><a href="#modifier">3 · Modifier</a></li>
+<li><a href="#supprimer">4 · Supprimer</a></li>
+<li><a href="#panneau">5 · Panneau « Modifier »</a></li>
+<li><a href="#reglages">6 · Réglages</a></li>
+<li><a href="#coince">7 · Quand ça coince</a></li>
+<li><a href="#a11y">Accessibilité</a></li>
+</ul>
+<section class="note">
+<h3>Validé le 2026-12-06</h3>
+<ul>
+<li>Murphy <b>lit tous les agendas</b> du compte : le tien (Perso, l'agenda principal), ceux qu'on te partage (Famille) et les anniversaires. Dans ses réponses, il donne le nom de l'agenda en discret.</li>
+<li>Il <b>crée, modifie et supprime</b> des événements. <b>Chaque écriture passe par une carte de confirmation</b>, la même que pour les issues, et sur le même modèle : tu peux quitter la discussion et revenir plus tard, la carte attend ; si Google ne répond pas, la proposition est gardée avec « Réessayer ».</li>
+<li>Une création va dans l'<b>agenda principal</b>, sauf si tu en nommes un autre (« mets-le dans Famille »).</li>
+<li>Les heures suivent le <b>fuseau horaire de ton agenda Google</b>, pas celui du téléphone.</li>
+<li>La connexion au compte Google se fait <b>une seule fois, depuis le PC</b>, avec le guide d'installation. Rien ne se passe dans l'appli pour ça : les Réglages montrent seulement « Agenda Google : connecté » ou « non connecté, voir le guide ».</li>
+</ul>
+<p>Carte de création : <b>A, la carte compacte</b>, retenue (partie 2) ; la carte B reste affichée pour mémoire, non retenue. La <b>suppression d'un événement qui se répète</b> est validée (partie 4). Les <b>rappels</b> restent ceux réglés par défaut dans ton agenda Google : aucun réglage sur la carte. Les <b>invités</b> et <b>Google Meet</b> sont hors de cette étape.</p>
+</section>
+
+<section class="part" id="lire">
+<h2>1 · Lire l'agenda</h2>
+<p class="intro">Tu demandes, Murphy regarde ton agenda et répond en texte. Pendant qu'il lit, sa ligne d'état dit « Murphy <b>regarde ton agenda…</b> », comme « Murphy cherche… » pendant une recherche ; ensuite il ne reste que « 1 étape » sous la réponse. La réponse est une liste par heure, le nom de l'agenda en gris entre parenthèses.</p>
+<div class="row">
+  <div class="opt">
+    <p class="tlab">Question</p>
+    <div class="tabs" role="group" aria-label="Question posée">
+      <button type="button" aria-pressed="true" data-q="tomorrow">Demain</button>
+      <button type="button" aria-pressed="false" data-q="week">Semaine chargée</button>
+      <button type="button" aria-pressed="false" data-q="empty">Journée vide</button>
+    </div>
+    <p class="tlab">Moment</p>
+    <div class="tabs" role="group" aria-label="Moment">
+      <button type="button" aria-pressed="false" data-m="looking">Murphy regarde…</button>
+      <button type="button" aria-pressed="true" data-m="done">Réponse</button>
+    </div>
+    <div class="phone" id="pL"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Ce que fait la lecture</h3>
+    <ul>
+      <li><b>Tous les agendas</b> sont lus d'un coup : Perso, Famille, Sport, Anniversaires. Le nom de l'agenda suit chaque événement, en gris, pour savoir d'où il vient.</li>
+      <li><b>Par heure</b>, l'heure en gras ; « Toute la journée » en premier. Une semaine se range par jour, et les jours sans rien sont dits en une ligne.</li>
+      <li><b>Journée vide</b> : Murphy le dit simplement, et propose d'y ajouter quelque chose.</li>
+      <li>La lecture ne demande <b>aucune confirmation</b> : rien ne change dans ton agenda.</li>
+      <li>« 1 étape » sous la réponse déplie « Ce que Murphy a fait » : « Regarde ton agenda ».</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="creer">
+<h2>2 · Créer un événement</h2>
+<p class="intro">Tu demandes un ajout, Murphy regarde la journée, puis propose l'événement dans une carte sous sa réponse. <b>Rien n'est ajouté à Google Agenda</b> tant que tu n'as pas appuyé sur « Créer ». Deux formes étaient proposées pour la carte : <b>A est retenue</b>, B reste affichée pour mémoire.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A · Carte compacte<span class="tag">Retenue</span></h3>
+    <p>Titre, date et heures, lieu facultatif, agenda. Un conflit s'écrit en jaune : « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h ».</p>
+    <div class="tabs" role="group" aria-label="Exemple, option A">
+      <button type="button" aria-pressed="true" data-cf="yes">Avec conflit</button>
+      <button type="button" aria-pressed="false" data-cf="no">Sans conflit</button>
+    </div>
+    <div class="phone" id="pA"></div>
+    <ul class="verdict"><li class="p">Sobre : se lit d'un coup d'œil, comme la carte des issues.</li><li class="p">Même composant que « signaler », avec des lignes en plus.</li><li class="p">Le conflit est écrit en toutes lettres : un lecteur d'écran le lit tel quel.</li><li class="m">On ne voit pas le reste de la journée.</li></ul>
+  </div>
+  <div class="opt">
+    <h3>B · Carte mini-calendrier<span class="tag alt">Non retenue</span></h3>
+    <p>Un bout de la journée dessiné : l'événement proposé en violet, les événements voisins en gris. Le conflit se voit.</p>
+    <div class="tabs" role="group" aria-label="Exemple, option B">
+      <button type="button" aria-pressed="true" data-cf="yes">Avec conflit</button>
+      <button type="button" aria-pressed="false" data-cf="no">Sans conflit</button>
+    </div>
+    <div class="phone" id="pB"></div>
+    <ul class="verdict"><li class="p">On voit où tombe l'événement et ce qu'il touche.</li><li class="m">Carte deux fois plus haute : elle prend la moitié de l'écran.</li><li class="m">Un dessin de plus à maintenir, qu'il faut doubler d'un texte pour les lecteurs d'écran.</li><li class="m">Peu utile pour un événement sur la journée entière ou sur plusieurs jours.</li></ul>
+  </div>
+</div>
+<section class="note">
+<h3>Retenue le 2026-12-06 : A, la carte compacte</h3>
+<p>Elle reprend la carte des issues telle quelle, avec des lignes à icône (heure, lieu, agenda, et la description s'il y en a une) à la place du texte. Pas de ligne de rappel : l'événement garde les rappels par défaut de ton agenda Google. Quand l'événement en chevauche un autre, un avertissement jaune « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h » s'affiche au-dessus des boutons, et Murphy le dit aussi dans sa réponse. S'il y en a plusieurs : « Chevauche : Dentiste 14&nbsp;h–15&nbsp;h et 1 autre ». Le conflit n'empêche rien : c'est toi qui décides. Trois boutons : <b>Créer</b> (blanc, l'action principale), <b>Modifier</b>, <b>Annuler</b>.</p>
+</section>
+
+<div class="row">
+  <div class="opt">
+    <h3>Les états de la carte A</h3>
+    <div class="tabs" role="group" aria-label="État de la carte">
+      <button type="button" aria-pressed="true" data-st="wait">En attente</button>
+      <button type="button" aria-pressed="false" data-st="busy">En cours</button>
+      <button type="button" aria-pressed="false" data-st="ok">Créé</button>
+      <button type="button" aria-pressed="false" data-st="ko">Échec</button>
+      <button type="button" aria-pressed="false" data-st="off">Annulé</button>
+    </div>
+    <div class="phone" id="pS"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Ce que fait chaque état</h3>
+    <ul>
+      <li><b>En attente</b> : rien n'est parti. La proposition est gardée sur le serveur : tu peux quitter la discussion, fermer l'appli et revenir demain, la carte t'attend.</li>
+      <li><b>En cours</b> : « Création dans Google Agenda… », les boutons sont désactivés, un seul envoi possible.</li>
+      <li><b>Créé</b> : la carte devient une ligne « ✓ Créé · Garagiste… › ». La toucher ouvre le détail, avec <b>Voir dans Google Agenda ↗</b>, qui ouvre l'événement dans l'appli Google Agenda.</li>
+      <li><b>Échec</b> : « Google Agenda ne répond pas. Ta proposition est gardée. » et <b>Réessayer</b>.</li>
+      <li><b>Annulé</b> : une ligne grise « ⊘ Annulé · titre barré › ». La toucher rouvre le détail, sans bouton : rien n'a été ajouté.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="modifier">
+<h2>3 · Modifier un événement</h2>
+<p class="intro">Même carte, en « avant → après » : <b>l'ancienne valeur barrée en gris</b>, la nouvelle en blanc juste dessous. Ce qui ne change pas s'affiche normalement. Les mêmes boutons : <b>Appliquer</b>, <b>Modifier</b> (pour corriger la proposition), <b>Annuler</b>.</p>
+<div class="row">
+  <div class="opt">
+    <div class="tabs" role="group" aria-label="État de la carte de modification">
+      <button type="button" aria-pressed="true" data-su="wait">En attente</button>
+      <button type="button" aria-pressed="false" data-su="ok">Modifié</button>
+      <button type="button" aria-pressed="false" data-su="off">Annulé</button>
+    </div>
+    <div class="phone" id="pU"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Avant → après</h3>
+    <ul>
+      <li>Toute valeur changée suit le même dessin : l'heure ici, mais aussi le titre, le lieu ou l'agenda (« Perso » barré, « Famille » dessous).</li>
+      <li>Si la nouvelle heure chevauche un autre événement, le même avertissement jaune que pour une création.</li>
+      <li>Le bouton principal dit <b>Appliquer</b> plutôt que « Modifier », pour ne pas le confondre avec « Modifier », qui ouvre le panneau.</li>
+      <li>Une fois fait : « ✓ Modifié · Dentiste, ven. 11 déc. · 9&nbsp;h–10&nbsp;h › ».</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="supprimer">
+<h2>4 · Supprimer un événement</h2>
+<p class="intro">Une carte en <b>rouge discret</b> : « Supprimer “Dîner chez Léa” ? ». L'événement est <b>rappelé en entier</b> (date, heures, lieu, agenda, description) pour être sûr de supprimer le bon. Le bouton dit « Supprimer » ; il n'y a <b>pas de « Modifier »</b> : pour changer d'avis sur l'événement visé, tu le dis à Murphy.</p>
+<div class="row">
+  <div class="opt">
+    <p class="tlab">Événement</p>
+    <div class="tabs" role="group" aria-label="Événement à supprimer">
+      <button type="button" aria-pressed="true" data-dx="simple">Une fois</button>
+      <button type="button" aria-pressed="false" data-dx="recur">Qui se répète</button>
+    </div>
+    <p class="tlab">État</p>
+    <div class="tabs" role="group" aria-label="État de la carte de suppression">
+      <button type="button" aria-pressed="true" data-sd="wait">En attente</button>
+      <button type="button" aria-pressed="false" data-sd="ok">Supprimé</button>
+      <button type="button" aria-pressed="false" data-sd="off">Annulé</button>
+    </div>
+    <div class="phone" id="pD"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Un événement qui se répète<span class="tag">Validé</span></h3>
+    <ul>
+      <li>La carte ajoute une ligne « Chaque semaine, le mardi » et un choix : <b>Seulement celui-ci</b> (par défaut) ou <b>Tous les suivants</b>. Le titre suit le choix.</li>
+      <li>Pas de « Toute la série » : effacer aussi les séances passées n'apporte rien et ne se rattrape pas.</li>
+      <li>Supprimé : « ✓ Supprimé · titre barré › », sans lien vers Google Agenda, puisque l'événement n'y est plus.</li>
+      <li>Annulé : « ⊘ Suppression annulée · Dîner chez Léa › ». Ici le titre <b>n'est pas barré</b>, puisque l'événement reste dans ton agenda.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="panneau">
+<h2>5 · Le panneau « Modifier »</h2>
+<p class="intro">« Modifier » ouvre un panneau du bas, le même que celui des issues : titre, date, heure de début, heure de fin ou durée, toute la journée, lieu, agenda, description. « Enregistrer » met la carte à jour ; elle attend toujours ton « Créer ». Essaie : passe le garagiste à 16&nbsp;h, et l'avertissement disparaît.</p>
+<div class="row">
+  <div class="opt">
+    <div class="phone" id="pE"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Les champs</h3>
+    <ul>
+      <li><b>Date</b> et <b>heures</b> ouvrent les sélecteurs du téléphone (ici, ceux du navigateur).</li>
+      <li><b>Toute la journée</b> : un interrupteur, qui cache les heures.</li>
+      <li><b>Heure de fin</b> ou <b>Durée</b> (30&nbsp;min, 1&nbsp;h, 1&nbsp;h&nbsp;30, 2&nbsp;h) : tu choisis comment tu penses, la carte montre toujours début et fin.</li>
+      <li><b>Agenda</b> : la liste des agendas où Murphy peut écrire. Anniversaires n'y est pas : il est en lecture seule.</li>
+      <li><b>Pas de rappel</b> : l'événement garde les rappels réglés par défaut dans ton agenda Google (décision du 2026-12-06).</li>
+      <li>Le chevauchement est recalculé à l'enregistrement. Une fin avant le début bloque « Enregistrer » avec un message.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="reglages">
+<h2>6 · Réglages</h2>
+<p class="intro">Une ligne de plus sous « Mémoire » : <b>Agenda Google</b>, avec son état. La connexion se fait sur le PC ; l'appli ne fait que la montrer. La toucher ouvre le détail.</p>
+<div class="row">
+  <div class="opt">
+    <div class="tabs" role="group" aria-label="État de la connexion">
+      <button type="button" aria-pressed="true" data-rs="on">Connecté</button>
+      <button type="button" aria-pressed="false" data-rs="off">Non connecté</button>
+      <button type="button" aria-pressed="false" data-rs="exp">Accès expiré</button>
+    </div>
+    <div class="phone" id="pR"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Les trois états</h3>
+    <ul>
+      <li><b>Connecté</b> : point vert. Le détail liste les agendas lus, dit où vont les créations (Perso) et le fuseau horaire (celui de l'agenda Google).</li>
+      <li><b>Non connecté</b> : « Non connecté · voir le guide ». Le détail explique en deux phrases que ça se fait une fois, sur le PC, avec le guide d'installation. Murphy, lui, répond qu'il n'a pas accès à ton agenda.</li>
+      <li><b>Accès expiré</b> : en jaune, avec dessous « Reconnecte l'agenda depuis le PC ». Google retire l'accès de temps en temps (mot de passe changé, accès retiré depuis le compte Google).</li>
+      <li>Aucun bouton « Connecter » dans l'appli : l'accès à Google reste sur le serveur, le téléphone ne le voit jamais.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="coince">
+<h2>7 · Quand ça coince</h2>
+<p class="intro">Trois cas, chacun avec un message court et une sortie claire. Choisis un cas, puis essaie les boutons.</p>
+<div class="row">
+  <div class="opt">
+    <div class="tabs" role="group" aria-label="Cas d'erreur">
+      <button type="button" aria-pressed="true" data-x="down">Google injoignable</button>
+      <button type="button" aria-pressed="false" data-x="revoked">Accès retiré</button>
+      <button type="button" aria-pressed="false" data-x="changed">Changé entre-temps</button>
+    </div>
+    <div class="phone" id="pX"></div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Ce qui se passe</h3>
+    <ul>
+      <li><b>Google injoignable</b> : la carte reste entière avec « Google Agenda ne répond pas. Ta proposition est gardée. » et <b>Réessayer</b>. Rien n'est perdu, même si tu reviens plus tard.</li>
+      <li><b>Accès retiré ou expiré</b>, en lisant : Murphy le dit clairement, sans jargon, et renvoie au PC ; « 1 étape · 1 échec » sous la réponse. Sur une carte, la même phrase remplace « Google ne répond pas », avec Réessayer et Annuler.</li>
+      <li><b>Changé entre-temps</b> : quelqu'un (ou toi, depuis Google Agenda) a déplacé l'événement après la proposition. « L'événement a changé depuis la proposition. » et <b>Revoir</b> : la carte se recharge avec la version actuelle comme « avant », et attend de nouveau ton accord. Jamais d'écrasement sans le dire.</li>
+      <li><b>Supprimé entre-temps</b> (sans écran ici) : « Cet événement n'est plus dans ton agenda. », la carte se réduit à une ligne grise.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="a11y">
+<h2>Accessibilité</h2>
+<section class="note" style="margin-top:12px">
+<ul>
+<li>La carte est une région nommée par son action et son contenu : « Nouvel événement : Garagiste, mardi 8 décembre, de 14 h 30 à 15 h 30 ». Ses boutons font 44&nbsp;px au moins.</li>
+<li>Les icônes des lignes (heure, lieu, agenda, description) sont décoratives ; chaque ligne se lit par son texte. L'« avant → après » est lu « Avant : …. Après : … » ; le barré ne passe pas que par l'œil.</li>
+<li>L'avertissement de chevauchement est écrit, pas seulement coloré. Dans l'option B (non retenue), le dessin de la journée avait une description complète.</li>
+<li>Le résultat est annoncé poliment une fois : « Événement créé », « Google Agenda ne répond pas, ta proposition est gardée ».</li>
+<li>La ligne réduite est un bouton de 44&nbsp;px, étiquette complète (« Créé : Garagiste, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail ») ; le détail s'ouvre en panneau modal, fermé par le retour système.</li>
+<li>Le panneau « Modifier » est modal ; « Toute la journée » est un interrupteur annoncé « activé / désactivé » ; le retour système ferme sans rien changer.</li>
+<li>Gris #A1A1A1 sur noir : 8 pour 1 ; jaune #FCD34D sur #2A2206 : plus de 10 pour 1 ; rose #FCA5A5 sur #2A0F0F : plus de 9 pour 1.</li>
+<li>Si le téléphone demande moins d'animations, les roues ne tournent plus.</li>
+</ul>
+</section>
+<p class="small">Maquette proposée le 2026-12-05, validée le 2026-12-06 (carte A). Contenus inventés : prénoms, lieux et rendez-vous sont fictifs. Elle suit le style des maquettes de « signaler » et des photos : fond noir, violet pour l'accent, police du système (l'appli garde Plus Jakarta Sans).</p>
+</section>
+</main>
+
+<script>
+{
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const MASCOT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c5.2 0 9.5 3.7 9.5 8.3S17.2 19 12 19c-1 0-2-.1-2.9-.4L4.5 21l1.2-3.8C3.7 15.7 2.5 13.4 2.5 10.8 2.5 6.2 6.8 2.5 12 2.5z" fill="#A78BFA"/><circle cx="9" cy="10.5" r="1.3" fill="#2E1065"/><circle cx="15" cy="10.5" r="1.3" fill="#2E1065"/><path d="M9.5 13.5c1.4 1.2 3.6 1.2 5 0" stroke="#2E1065" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>`;
+const MASCOT_THINK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c5.2 0 9.5 3.7 9.5 8.3S17.2 19 12 19c-1 0-2-.1-2.9-.4L4.5 21l1.2-3.8C3.7 15.7 2.5 13.4 2.5 10.8 2.5 6.2 6.8 2.5 12 2.5z" fill="#A78BFA"/><circle cx="9.8" cy="9.4" r="1.3" fill="#2E1065"/><circle cx="15.8" cy="9.4" r="1.3" fill="#2E1065"/><path d="M10.8 14h2.6" stroke="#2E1065" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>`;
+const SVG = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
+const ST = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+const ICON_CAL = SVG(`<rect x="3.5" y="5" width="17" height="15.5" rx="2" ${ST}/><path d="M3.5 10h17M8 3v4M16 3v4" ${ST}/>`);
+const ICON_CLOCK = SVG(`<circle cx="12" cy="12" r="8.5" ${ST}/><path d="M12 7.5V12l3 2" ${ST}/>`);
+const ICON_PIN = SVG(`<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z" ${ST}/><circle cx="12" cy="10" r="2.3" ${ST}/>`);
+const ICON_TEXT = SVG(`<path d="M5 7h14M5 12h14M5 17h9" ${ST}/>`);
+const ICON_REPEAT = SVG(`<path d="M17 3l3 3-3 3" ${ST}/><path d="M4 11V9a3 3 0 013-3h13M7 21l-3-3 3-3" ${ST}/><path d="M20 13v2a3 3 0 01-3 3H4" ${ST}/>`);
+const ICON_EDIT = SVG(`<path d="M4 20h4L19 9l-4-4L4 16z" ${ST}/><path d="M13.5 6.5l4 4" ${ST}/>`);
+const ICON_TRASH = SVG(`<path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13" ${ST}/>`);
+const ICON_WARN = SVG(`<path d="M12 3.5L2.5 20h19z" ${ST}/><path d="M12 10v4.5" ${ST}/><circle cx="12" cy="17.3" r="1.1" fill="currentColor"/>`);
+const STEP_DONE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" stroke="#A1A1A1" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>`;
+const STEP_FAIL = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="#F87171" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>`;
+
+/* ---------- Agendas, dates et heures ---------- */
+const CALS = {
+  perso: { name: 'Perso', color: '#A78BFA', note: 'principal' },
+  famille: { name: 'Famille', color: '#86EFAC', note: 'partagé' },
+  sport: { name: 'Sport', color: '#FDBA74', note: '' },
+  anniv: { name: 'Anniversaires', color: '#F9A8D4', note: 'lecture seule' },
+};
+const WRITABLE = ['perso', 'famille', 'sport'];
+const DAYS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+const DAYS_L = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const MON = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const MON_L = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const dateOf = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const fDate = (iso) => { const d = dateOf(iso); return `${DAYS[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
+const fDateL = (iso) => { const d = dateOf(iso); return `${DAYS_L[d.getDay()]} ${d.getDate()} ${MON_L[d.getMonth()]}`; };
+const fH = (t) => { const [h, m] = t.split(':'); return `${Number(h)} h${m === '00' ? '' : ` ${m}`}`; };
+const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const fromMin = (n) => { const c = Math.min(n, 23 * 60 + 59); return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`; };
+const nw = (s) => `<span class="nw">${s}</span>`;
+const slot = (t) => (t.allDay ? `${nw(fDate(t.date))} · toute la journée` : `${nw(fDate(t.date))} · ${nw(`${fH(t.start)}–${fH(t.end)}`)}`);
+const slotTxt = (t) => (t.allDay ? `${fDate(t.date)} · toute la journée` : `${fDate(t.date)} · ${fH(t.start)}–${fH(t.end)}`);
+const slotL = (t) => (t.allDay ? `${fDateL(t.date)}, toute la journée` : `${fDateL(t.date)}, de ${fH(t.start)} à ${fH(t.end)}`);
+
+/* La journée de mardi, pour les chevauchements. */
+const AGENDA = {
+  '2026-12-08': [
+    { title: 'Natation', start: '08:30', end: '09:30', cal: 'sport' },
+    { title: 'Dentiste', start: '14:00', end: '15:00', cal: 'perso' },
+    { title: 'Visio avec la famille', start: '19:00', end: '20:00', cal: 'famille' },
+  ],
+};
+function clashes(t, self) {
+  if (t.allDay) return [];
+  return (AGENDA[t.date] || []).filter((o) => o.title !== self && toMin(o.start) < toMin(t.end) && toMin(t.start) < toMin(o.end));
+}
+
+/* ---------- Événements proposés ---------- */
+const garage = (conflict) => ({ kind: 'create', title: 'Garagiste : révision de la voiture', date: '2026-12-08', start: conflict ? '14:30' : '10:30', end: conflict ? '15:30' : '11:30', allDay: false, place: 'Garage du centre', cal: 'perso', desc: '' });
+const dentist = () => ({ kind: 'update', title: 'Dentiste', before: { date: '2026-12-08', start: '14:00', end: '15:00', allDay: false }, after: { date: '2026-12-11', start: '09:00', end: '10:00', allDay: false }, place: 'Cabinet dentaire', cal: 'perso', desc: '' });
+const dinner = () => ({ kind: 'delete', title: 'Dîner chez Léa', date: '2026-12-12', start: '20:00', end: '23:00', allDay: false, place: 'Chez Léa', cal: 'perso', desc: 'Apporter le dessert.' });
+const swim = () => ({ kind: 'delete', title: 'Natation', date: '2026-12-08', start: '08:30', end: '09:30', allDay: false, place: 'Piscine municipale', cal: 'sport', desc: '', recur: 'Chaque semaine, le mardi', scope: 'one' });
+
+const K = {
+  create: { head: 'Nouvel événement', icon: ICON_CAL, go: 'Créer', busy: 'Création dans Google Agenda…', okLead: 'Créé', okStatus: (ev) => `✓ Créé dans ${CALS[ev.cal].name} le 7 déc. à 10:12`, offLead: 'Annulé', offStatus: "Tu as annulé. Rien n'a été ajouté à ton agenda.", done: 'Événement créé' },
+  update: { head: 'Modifier un événement', icon: ICON_EDIT, go: 'Appliquer', busy: 'Modification dans Google Agenda…', okLead: 'Modifié', okStatus: () => '✓ Modifié le 7 déc. à 10:12', offLead: 'Annulé', offStatus: "Tu as annulé. L'événement n'a pas bougé.", done: 'Événement modifié' },
+  delete: { head: 'Supprimer un événement', icon: ICON_TRASH, go: 'Supprimer', busy: 'Suppression dans Google Agenda…', okLead: 'Supprimé', okStatus: () => '✓ Supprimé le 7 déc. à 10:12', offLead: 'Suppression annulée', offStatus: "Tu as annulé. L'événement est toujours dans ton agenda.", done: 'Événement supprimé' },
+};
+const ERR = {
+  ko: 'Google Agenda ne répond pas. Ta proposition est gardée.',
+  revoked: "Murphy n'a plus accès à ton agenda Google. Reconnecte-le depuis le PC, puis réessaie.",
+  changed: "L'événement a changé depuis la proposition : il est maintenant à 15 h–16 h dans Google Agenda.",
+};
+const target = (ev) => (ev.kind === 'update' ? ev.after : ev);
+const cardTitle = (ev) => (ev.kind === 'delete' ? `Supprimer « ${ev.title} »${ev.scope === 'next' ? ' et les suivants' : ''} ?` : ev.title);
+
+/* ---------- La carte ---------- */
+let uid = 0;
+const row = (icon, html) => `<div class="er">${icon}<span>${html}</span></div>`;
+const calDot = (k) => `<span class="cdot" aria-hidden="true"><i style="background:${CALS[k].color}"></i></span>`;
+function rows(ev, layout) {
+  const r = [];
+  if (ev.kind === 'update') {
+    r.push(row(ICON_CLOCK, `<span class="old"><span class="vh">Avant : </span>${slot(ev.before)}</span><span class="new"><span aria-hidden="true">→ </span><span class="vh">Après : </span>${slot(ev.after)}</span>`));
+  } else if (layout !== 'B') {
+    r.push(row(ICON_CLOCK, ev.kind === 'delete' && ev.scope === 'next' ? `à partir du ${slot(ev)}` : slot(ev)));
+  }
+  if (ev.recur) r.push(row(ICON_REPEAT, esc(ev.recur)));
+  if (ev.place) r.push(row(ICON_PIN, esc(ev.place)));
+  const c = CALS[ev.cal];
+  r.push(row(calDot(ev.cal), `Agenda ${c.name}${c.note ? ` <span class="q">(${c.note})</span>` : ''}`));
+  if (ev.desc) r.push(row(ICON_TEXT, esc(ev.desc)));
+  return `<div class="erows">${r.join('')}</div>`;
+}
+function clashLine(ev) {
+  if (ev.kind === 'delete') return '';
+  const c = clashes(target(ev), ev.title);
+  if (!c.length) return '';
+  const first = `${c[0].title} ${fH(c[0].start)}–${fH(c[0].end)}`;
+  return `<div class="warnline">${ICON_WARN}<span>Chevauche : ${nw(first)}${c.length > 1 ? ` et ${c.length - 1} autre${c.length > 2 ? 's' : ''}` : ''}</span></div>`;
+}
+function timeline(ev) {
+  if (ev.allDay) return row(ICON_CLOCK, slot(ev));
+  const PX = 40;
+  const s = toMin(ev.start);
+  const e = toMin(ev.end);
+  const h0 = Math.max(0, Math.floor(s / 60) - 1);
+  const h1 = Math.min(24, Math.ceil(e / 60) + 1);
+  const y = (m) => ((m - h0 * 60) / 60) * PX;
+  const H = (h1 - h0) * PX;
+  let hours = '';
+  for (let h = h0; h < h1; h++) hours += `<div class="hr"><span class="hl">${h} h</span></div>`;
+  const near = (AGENDA[ev.date] || []).filter((o) => toMin(o.end) > h0 * 60 && toMin(o.start) < h1 * 60);
+  const others = near.map((o) => {
+    const top = Math.max(0, y(toMin(o.start)));
+    const bot = Math.min(H, y(toMin(o.end)));
+    return `<div class="blk other" style="top:${top}px;height:${bot - top}px"><b>${esc(o.title)}</b> ${fH(o.start)}–${fH(o.end)}</div>`;
+  }).join('');
+  const c = clashes(ev, ev.title);
+  const mine = `<div class="blk new${c.length ? ' clash' : ''}" style="top:${y(s)}px;height:${y(e) - y(s)}px"><b>${esc(ev.title)}</b>${fH(ev.start)}–${fH(ev.end)}</div>`;
+  const desc = `${fDateL(ev.date)} : proposé de ${fH(ev.start)} à ${fH(ev.end)}${c.length ? `, chevauche ${c.map((o) => `${o.title} de ${fH(o.start)} à ${fH(o.end)}`).join(' et ')}` : ', aucun chevauchement'}${near.filter((o) => !c.includes(o)).map((o) => `. Autour : ${o.title} de ${fH(o.start)} à ${fH(o.end)}`).join('')}.`;
+  return `<div><div class="tl-head">${fDate(ev.date)}</div><div class="tline" style="height:${H}px" role="img" aria-label="${esc(desc)}">${hours}${others}${mine}</div></div>`;
+}
+function mini(ev, state) {
+  const ok = state === 'ok';
+  const k = K[ev.kind];
+  const lead = ok ? k.okLead : k.offLead;
+  const struck = ev.kind === 'delete' ? ok : !ok;
+  const t = target(ev);
+  return `<button type="button" class="mini ${ok ? 'ok' : 'off'}${struck ? ' struck' : ''}" data-do="peek" aria-label="${esc(`${lead} : ${ev.title}, ${slotL(t)}. Ouvrir le détail`)}"><span class="mk" aria-hidden="true">${ok ? '✓' : '⊘'}</span><b>${lead}</b><span class="mt">· ${esc(`${ev.title}, ${slotTxt(t)}`)}</span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+function card(ev, state, o = {}) {
+  const { detail = false, layout = 'A', notice = null } = o;
+  if ((state === 'ok' || state === 'off') && !detail) return mini(ev, state);
+  const k = K[ev.kind];
+  const del = ev.kind === 'delete';
+  const btns = (main, mainDo, withEdit, dis = '') => `<div class="ibtns"><button type="button" class="b1${del ? ' del' : ''}" data-do="${mainDo}"${dis}>${main}</button>${withEdit && !del ? `<button type="button" class="b2" data-do="edit"${dis}>Modifier</button>` : ''}<button type="button" class="b3" data-do="cancel"${dis}>Annuler</button></div>`;
+  let foot = '';
+  if (state === 'wait') foot = btns(k.go, 'confirm', true);
+  if (state === 'busy') foot = `<div class="status off"><span class="spin" aria-hidden="true"></span>${k.busy}</div>${btns(k.go, 'confirm', true, ' disabled')}`;
+  if (state === 'ok') foot = `<div class="status ok">${k.okStatus(ev)}</div>${del ? '' : '<button type="button" class="ghlink" data-do="gcal">Voir dans Google Agenda ↗</button>'}`;
+  if (state === 'ko') foot = `<div class="status ko">${ERR.ko}</div>${btns('Réessayer', 'confirm', true)}`;
+  if (state === 'revoked') foot = `<div class="status ko">${ERR.revoked}</div>${btns('Réessayer', 'confirm', false)}`;
+  if (state === 'changed') foot = `<div class="status ko">${ERR.changed}</div>${btns('Revoir', 'review', false)}`;
+  if (state === 'off') foot = `<div class="status off">${k.offStatus}</div>`;
+  /* Le choix de portée n'est montré que sur une carte en attente : le serveur refuse de modifier une action en échec. */
+  const scope = ev.recur && state === 'wait'
+    ? `<div class="lab" id="sc-${uid}">Quels événements</div><div class="seg" role="radiogroup" aria-labelledby="sc-${uid++}"><button type="button" role="radio" aria-checked="${ev.scope === 'one'}" data-do="scope" data-v="one">Seulement celui-ci</button><button type="button" role="radio" aria-checked="${ev.scope === 'next'}" data-do="scope" data-v="next">Tous les suivants</button></div>`
+    : '';
+  const struck = state === 'off' ? !del : state === 'ok' && del;
+  const cls = `icard${del ? ' danger' : ''}${state === 'off' ? ' frozen' : ''}${struck ? ' struck' : ''}`;
+  const label = `${k.head} : ${ev.title}, ${ev.kind === 'update' ? `de ${slotL(ev.before)} à ${slotL(ev.after)}` : slotL(ev)}`;
+  return `<section class="${cls}" aria-label="${esc(label)}">
+    <div class="ih">${k.icon}${k.head}</div>
+    <div class="ititle">${esc(cardTitle(ev)).replace(/« /g, '«&nbsp;').replace(/ »/g, '&nbsp;»')}</div>
+    ${layout === 'B' ? timeline(ev) : ''}
+    ${rows(ev, layout)}
+    ${layout === 'B' ? '' : clashLine(ev)}
+    ${scope}
+    ${notice ? `<div class="notice">${notice}</div>` : ''}
+    ${foot}
+  </section>`;
+}
+
+/* ---------- Le téléphone ---------- */
+const say = (el, t) => { const l = el.querySelector('.live'); if (l) { l.textContent = ''; setTimeout(() => { l.textContent = t; }, 50); } };
+const composer = (replying) => `<div class="foot"><div class="bar"><input class="inp" type="text" aria-label="Message pour Murphy" placeholder="Écris à Murphy…" enterkeyhint="send">${replying ? '<button type="button" class="send" data-do="stop" aria-label="Arrêter la réponse">■</button>' : '<button type="button" class="send" data-c="send" aria-label="Envoyer" disabled>↑</button>'}</div></div>`;
+const frame = (title, body, replying) => `<div class="app"><div class="top"><button type="button" class="burger" aria-label="Ouvrir le menu">☰</button><span class="t">${esc(title)}</span></div><div class="chat">${body}</div>${composer(replying)}<div class="live" aria-live="polite"></div></div>`;
+const quotes = (h) => h.replace(/« /g, '«&nbsp;').replace(/ »/g, '&nbsp;»');
+const convo = (me, ans) => `<div class="me">${esc(me)}</div><div class="who">${MASCOT}Murphy</div><div class="ans">${quotes(ans)}</div>`;
+const stepsBlock = (open, failed) => `<button type="button" class="steps-btn" data-do="steps" aria-expanded="${open}" aria-label="${failed ? "1 étape de Murphy, dont 1 en échec" : '1 étape de Murphy'}">${failed ? '<span class="bad-dot" aria-hidden="true"></span>' : ''}1 étape${failed ? ' · 1 échec' : ''} <span class="chev" aria-hidden="true">⌄</span></button>${open ? `<div class="steplist"><div class="h" role="heading" aria-level="4">Ce que Murphy a fait</div><div class="sr${failed ? ' ko' : ''}">${failed ? STEP_FAIL : STEP_DONE}<span>Regarde ton agenda</span></div></div>` : ''}`;
+
+function peek(phone, ev, state, opener) {
+  const v = document.createElement('div');
+  v.className = 'veil';
+  v.innerHTML = `<button type="button" class="backdrop" aria-label="Fermer"></button><div class="sheet" role="dialog" aria-modal="true" aria-label="Détail de l'événement">${card(ev, state, { detail: true }).replace('class="icard', 'class="icard flat')}<button type="button" class="b3" data-x="1">Fermer</button></div>`;
+  phone.appendChild(v);
+  const close = () => { v.remove(); if (opener && opener.isConnected) opener.focus({ preventScroll: true }); };
+  v.querySelector('.backdrop').onclick = close;
+  v.querySelector('[data-x]').onclick = close;
+  v.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  v.addEventListener('click', (e) => { if (e.target.closest('[data-do=gcal]')) say(phone, "Ouvrirait l'événement dans l'appli Google Agenda"); });
+  v.querySelector('[data-x]').focus({ preventScroll: true });
+}
+
+/* Un téléphone avec une discussion, et une carte qui réagit à ses boutons. */
+function cardPhone(el) {
+  let cfg = null;
+  let st = null;
+  function render(focusDo) {
+    const body = cfg.custom ? cfg.custom(cfg) : `${convo(cfg.me, cfg.ans)}${card(st.ev, st.state, { layout: cfg.layout, notice: st.notice })}`;
+    el.innerHTML = frame(cfg.title, body, cfg.replying);
+    const chat = el.querySelector('.chat');
+    const mes = chat.querySelectorAll('.me');
+    const last = mes[mes.length - 1];
+    chat.scrollTop = last ? last.offsetTop - chat.offsetTop - 12 : 0;
+    if (focusDo) (el.querySelector(`[data-do="${focusDo}"]`) || el.querySelector('.icard button, .mini'))?.focus({ preventScroll: true });
+    cfg.onRender?.(st);
+  }
+  function load(c) {
+    cfg = c;
+    st = { ev: c.ev ? c.ev() : null, state: c.state || 'wait', notice: null, gen: 0 };
+    render();
+  }
+  function setState(s) { st.gen++; st.state = s; st.notice = null; render(); }
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-do]');
+    if (!b || b.disabled || b.closest('.veil') || !cfg) return;
+    const d = b.dataset.do;
+    if (d === 'confirm') {
+      const k = K[st.ev.kind];
+      st.state = 'busy';
+      render();
+      say(el, k.busy);
+      const g = ++st.gen;
+      setTimeout(() => {
+        if (st.gen !== g || st.state !== 'busy') return;
+        st.state = 'ok';
+        render('peek');
+        say(el, k.done);
+      }, 1400);
+    }
+    if (d === 'cancel') { st.gen++; st.state = 'off'; st.notice = null; render('peek'); say(el, 'Proposition annulée'); }
+    if (d === 'edit') openEdit(el, st.ev, () => { st.notice = null; render('edit'); say(el, 'Proposition modifiée'); }, b);
+    if (d === 'peek') peek(el, st.ev, st.state, b);
+    if (d === 'scope') { st.ev.scope = b.dataset.v; render(); el.querySelector(`[data-v="${b.dataset.v}"]`)?.focus({ preventScroll: true }); }
+    if (d === 'review') { cfg.onReview?.(st); st.state = 'wait'; render('confirm'); say(el, 'Proposition revue avec la version actuelle'); }
+    if (d === 'steps') { cfg.open = !cfg.open; render('steps'); }
+    if (d === 'stop') cfg.onStop?.();
+    if (d === 'gcal') say(el, "Ouvrirait l'événement dans l'appli Google Agenda");
+  });
+  return { load, setState, render, get st() { return st; } };
+}
+
+/* La barre de saisie de toutes les maquettes : on peut écrire, l'envoi pose la bulle sans réponse. */
+document.addEventListener('input', (e) => {
+  if (!e.target.classList || !e.target.classList.contains('inp')) return;
+  const s = e.target.parentElement.querySelector('.send[data-c=send]');
+  if (s) s.disabled = e.target.value.trim() === '';
+});
+function sendFrom(s) {
+  const ph = s.closest('.phone');
+  const inp = ph.querySelector('.inp');
+  const chat = ph.querySelector('.chat');
+  if (!inp.value.trim()) return;
+  chat.insertAdjacentHTML('beforeend', `<div class="me">${esc(inp.value.trim())}</div><p class="mock">Maquette : Murphy ne répond pas ici.</p>`);
+  inp.value = '';
+  s.disabled = true;
+  chat.scrollTop = chat.scrollHeight;
+}
+document.addEventListener('click', (e) => { const s = e.target.closest('.send[data-c=send]'); if (s && !s.disabled) sendFrom(s); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !e.target.classList || !e.target.classList.contains('inp')) return;
+  e.preventDefault();
+  const s = e.target.parentElement.querySelector('.send[data-c=send]');
+  if (s && !s.disabled) sendFrom(s);
+});
+
+/* Onglets : un groupe de boutons à aria-pressed. */
+function tabs(scope, attr, fn) {
+  const bs = scope.querySelectorAll(`[data-${attr}]`);
+  const mark = (v) => bs.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset[attr] === v)));
+  bs.forEach((b) => { b.onclick = () => { mark(b.dataset[attr]); fn(b.dataset[attr]); }; });
+  return mark;
+}
+const optOf = (id) => document.getElementById(id).closest('.opt');
+
+/* ---------- Panneau « Modifier » ---------- */
+const DURS = [['30', '30 min'], ['60', '1 h'], ['90', '1 h 30'], ['120', '2 h']];
+function openEdit(phone, ev, after, opener) {
+  const t = target(ev);
+  const p = `e${uid++}`;
+  let allDay = !!t.allDay;
+  let mode = 'end';
+  const dur0 = String(toMin(t.end) - toMin(t.start));
+  let dur = DURS.some(([v]) => v === dur0) ? dur0 : '60';
+  const v = document.createElement('div');
+  v.className = 'veil';
+  v.innerHTML = `<button type="button" class="backdrop" aria-label="Fermer sans modifier"></button>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="${p}h">
+    <h4 class="sh" id="${p}h" tabindex="-1">Modifier l'événement</h4>
+    <label class="lab" for="${p}t">Titre</label>
+    <input class="field" id="${p}t" maxlength="120" value="${esc(ev.title)}">
+    <div class="count" id="${p}c"></div>
+    <label class="lab" for="${p}d">Date</label>
+    <input class="field" type="date" id="${p}d" value="${t.date}">
+    <button type="button" class="sw" role="switch" aria-checked="${allDay}" data-sw="1"><span>Toute la journée</span><span class="knob" aria-hidden="true"></span></button>
+    <div data-times${allDay ? ' hidden' : ''}>
+      <label class="lab" for="${p}s">Début</label>
+      <input class="field" type="time" id="${p}s" value="${t.start}" step="300">
+      <div class="lab" id="${p}m">Fin</div>
+      <div class="seg" role="group" aria-labelledby="${p}m"><button type="button" aria-pressed="true" data-em="end">Heure de fin</button><button type="button" aria-pressed="false" data-em="dur">Durée</button></div>
+      <div data-endbox style="margin-top:8px"><label class="vh" for="${p}e">Heure de fin</label><input class="field" type="time" id="${p}e" value="${t.end}" step="300"></div>
+      <div data-durbox hidden style="margin-top:8px"><div class="seg" role="radiogroup" aria-label="Durée">${DURS.map(([val, txt]) => `<button type="button" role="radio" aria-checked="${val === dur}" data-dur="${val}">${txt}</button>`).join('')}</div></div>
+    </div>
+    <label class="lab" for="${p}l">Lieu</label>
+    <input class="field" id="${p}l" value="${esc(ev.place)}" placeholder="Facultatif">
+    <label class="lab" for="${p}g">Agenda</label>
+    <select class="field" id="${p}g">${WRITABLE.map((k) => `<option value="${k}"${k === ev.cal ? ' selected' : ''}>${CALS[k].name}${CALS[k].note ? ` (${CALS[k].note})` : ''}</option>`).join('')}</select>
+    <div class="hint">Anniversaires n'est pas dans la liste : il est en lecture seule.</div>
+    <label class="lab" for="${p}x">Description</label>
+    <textarea class="field" id="${p}x" placeholder="Facultatif">${esc(ev.desc)}</textarea>
+    <div class="sherr" role="alert"></div>
+    <div class="choices"><button type="button" class="b3" data-e="no">Annuler</button><button type="button" class="b1" data-e="ok">Enregistrer</button></div>
+  </div>`;
+  phone.appendChild(v);
+  const $ = (s) => v.querySelector(s);
+  const title = $(`#${p}t`);
+  const count = $(`#${p}c`);
+  const upd = () => { count.textContent = `${[...title.value.trim()].length} / 120`; };
+  upd();
+  title.oninput = upd;
+  $('[data-sw]').onclick = (e) => { allDay = !allDay; e.currentTarget.setAttribute('aria-checked', String(allDay)); $('[data-times]').hidden = allDay; };
+  v.querySelectorAll('[data-em]').forEach((b) => { b.onclick = () => {
+    mode = b.dataset.em;
+    v.querySelectorAll('[data-em]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $('[data-endbox]').hidden = mode !== 'end';
+    $('[data-durbox]').hidden = mode !== 'dur';
+  }; });
+  v.querySelectorAll('[data-dur]').forEach((b) => { b.onclick = () => { dur = b.dataset.dur; v.querySelectorAll('[data-dur]').forEach((x) => x.setAttribute('aria-checked', String(x === b))); }; });
+  const close = (restore) => { v.remove(); if (restore && opener && opener.isConnected) opener.focus({ preventScroll: true }); };
+  const save = () => {
+    const err = $('.sherr');
+    const start = $(`#${p}s`).value || t.start;
+    const end = mode === 'dur' ? fromMin(toMin(start) + Number(dur)) : ($(`#${p}e`).value || t.end);
+    if (!title.value.trim()) { err.textContent = 'Le titre ne peut pas être vide.'; return; }
+    if (!allDay && toMin(end) <= toMin(start)) { err.textContent = 'La fin doit être après le début.'; return; }
+    ev.title = title.value.trim();
+    t.date = $(`#${p}d`).value || t.date;
+    t.allDay = allDay;
+    t.start = start;
+    t.end = end;
+    ev.place = $(`#${p}l`).value.trim();
+    ev.cal = $(`#${p}g`).value;
+    ev.desc = $(`#${p}x`).value.trim();
+    close(false);
+    after();
+  };
+  $('.backdrop').onclick = () => close(true);
+  $('[data-e=no]').onclick = () => close(true);
+  $('[data-e=ok]').onclick = save;
+  v.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(true); });
+  if (opener) $('.sh').focus({ preventScroll: true });
+}
+
+/* ---------- 1 · Lire l'agenda ---------- */
+const READ = {
+  tomorrow: { title: 'Programme de demain', me: "Qu'est-ce que j'ai demain ?",
+    html: `<p>Demain, <strong>mardi 8 décembre</strong>, tu as 4 choses :</p><ul><li><strong>Toute la journée</strong> · Anniversaire de Camille <em>(Anniversaires)</em></li><li><strong>8 h 30–9 h 30</strong> · Natation <em>(Sport)</em></li><li><strong>14 h–15 h</strong> · Dentiste, au cabinet dentaire <em>(Perso)</em></li><li><strong>19 h–20 h</strong> · Visio avec la famille <em>(Famille)</em></li></ul><p>Ta matinée est libre après la natation, et l'après-midi après le dentiste.</p>` },
+  week: { title: 'Ma semaine', me: "Qu'est-ce que j'ai cette semaine ?",
+    html: `<p>Semaine chargée : <strong>11 événements</strong>, surtout mardi et jeudi.</p><p><strong>Lundi 7</strong></p><ul><li><strong>18 h–19 h</strong> · Course à pied <em>(Sport)</em></li></ul><p><strong>Mardi 8</strong></p><ul><li><strong>Toute la journée</strong> · Anniversaire de Camille <em>(Anniversaires)</em></li><li><strong>8 h 30–9 h 30</strong> · Natation <em>(Sport)</em></li><li><strong>14 h–15 h</strong> · Dentiste <em>(Perso)</em></li><li><strong>19 h–20 h</strong> · Visio avec la famille <em>(Famille)</em></li></ul><p><strong>Mercredi 9</strong></p><ul><li><strong>12 h 30–13 h 30</strong> · Déjeuner avec Sam <em>(Perso)</em></li></ul><p><strong>Jeudi 10</strong></p><ul><li><strong>9 h–12 h</strong> · Formation premiers secours <em>(Perso)</em></li><li><strong>17 h</strong> · Récupérer le colis <em>(Perso)</em></li><li><strong>20 h–21 h 30</strong> · Réunion de copropriété <em>(Famille)</em></li></ul><p><strong>Vendredi 11</strong> : rien de prévu.</p><p><strong>Samedi 12</strong></p><ul><li><strong>10 h–11 h</strong> · Marché avec les enfants <em>(Famille)</em></li><li><strong>20 h–23 h</strong> · Dîner chez Léa <em>(Perso)</em></li></ul><p><strong>Dimanche 13</strong> : rien de prévu.</p>` },
+  empty: { title: 'Dimanche libre', me: "Et dimanche, j'ai quelque chose ?",
+    html: `<p>Rien du tout <strong>dimanche 13 décembre</strong>, ni dans ton agenda ni dans les agendas partagés : la journée est libre.</p><p>Tu veux que j'y ajoute quelque chose ?</p>` },
+};
+{
+  const ctl = cardPhone(document.getElementById('pL'));
+  const opt = optOf('pL');
+  let q = 'tomorrow';
+  let m = 'done';
+  const markM = tabs(opt, 'm', (v) => { m = v; load(); });
+  tabs(opt, 'q', (v) => { q = v; load(); });
+  function load() {
+    const r = READ[q];
+    ctl.load({
+      title: r.title,
+      replying: m === 'looking',
+      open: false,
+      custom: (c) => {
+        const me = `<div class="me">${esc(r.me)}</div>`;
+        if (m === 'looking') return `${me}<div class="who">${MASCOT_THINK}<span>Murphy <span class="status">regarde ton agenda…</span></span></div>`;
+        if (m === 'stopped') return `${me}<div class="who">${MASCOT}Murphy</div><p class="sec">Réponse interrompue.</p>`;
+        return `${me}<div class="who">${MASCOT}Murphy</div><div class="ans">${r.html}</div>${stepsBlock(c.open, false)}`;
+      },
+      onStop: () => { m = 'stopped'; markM(''); load(); },
+    });
+  }
+  load();
+}
+
+/* ---------- 2 · Créer ---------- */
+const createCfg = (conflict, layout) => ({
+  title: 'Garagiste',
+  layout,
+  me: `Ajoute le garagiste mardi à ${conflict ? '14 h 30' : '10 h 30'}, pour une heure, au garage du centre. Rappelle-le-moi 30 min avant.`,
+  ans: conflict
+    ? "<p>Voici ce que je te propose. Attention : ça chevauche ton rendez-vous chez le dentiste. Pour le rappel, ce sera celui réglé par défaut dans ton agenda Google. Rien n'est ajouté tant que tu n'as pas appuyé sur « Créer ».</p>"
+    : "<p>Voici ce que je te propose. Pour le rappel, ce sera celui réglé par défaut dans ton agenda Google. Rien n'est ajouté tant que tu n'as pas appuyé sur « Créer ».</p>",
+  ev: () => garage(conflict),
+});
+for (const [id, layout] of [['pA', 'A'], ['pB', 'B']]) {
+  const ctl = cardPhone(document.getElementById(id));
+  tabs(optOf(id), 'cf', (v) => ctl.load(createCfg(v === 'yes', layout)));
+  ctl.load(createCfg(true, layout));
+}
+{
+  const opt = optOf('pS');
+  const ctl = cardPhone(document.getElementById('pS'));
+  const mark = tabs(opt, 'st', (v) => ctl.setState(v));
+  ctl.load({ ...createCfg(true, 'A'), onRender: (st) => mark(st.state) });
+}
+
+/* ---------- 3 · Modifier ---------- */
+{
+  const opt = optOf('pU');
+  const ctl = cardPhone(document.getElementById('pU'));
+  const mark = tabs(opt, 'su', (v) => ctl.setState(v));
+  ctl.load({
+    title: 'Dentiste',
+    me: 'Décale le dentiste à vendredi 9 h.',
+    ans: "<p>Vendredi matin est libre. Je te propose ce changement ; rien ne bouge tant que tu n'as pas appuyé sur « Appliquer ».</p>",
+    ev: dentist,
+    onRender: (st) => mark(st.state),
+  });
+}
+
+/* ---------- 4 · Supprimer ---------- */
+{
+  const opt = optOf('pD');
+  const ctl = cardPhone(document.getElementById('pD'));
+  const DEL = {
+    simple: { title: 'Dîner chez Léa', me: "Supprime le dîner chez Léa, c'est annulé.", ans: "<p>Je te propose de le supprimer. Vérifie que c'est le bon : rien n'est effacé tant que tu n'as pas appuyé sur « Supprimer ».</p>", ev: dinner },
+    recur: { title: 'Natation', me: 'Enlève la natation de mardi, la piscine est fermée.', ans: "<p>La natation revient chaque semaine. Je te propose de ne supprimer que celle de mardi ; tu peux aussi choisir toutes les suivantes.</p>", ev: swim },
+  };
+  let kind = 'simple';
+  const mark = tabs(opt, 'sd', (v) => ctl.setState(v));
+  tabs(opt, 'dx', (v) => { kind = v; load(); });
+  function load() { ctl.load({ ...DEL[kind], onRender: (st) => mark(st.state) }); }
+  load();
+}
+
+/* ---------- 5 · Panneau « Modifier » ---------- */
+{
+  const el = document.getElementById('pE');
+  const ctl = cardPhone(el);
+  ctl.load(createCfg(true, 'A'));
+  openEdit(el, ctl.st.ev, () => { ctl.render('edit'); say(el, 'Proposition modifiée'); }, null);
+}
+
+/* ---------- 6 · Réglages ---------- */
+{
+  const el = document.getElementById('pR');
+  let rs = 'on';
+  const STATE = {
+    on: { txt: 'Connecté', cls: 'on', a11y: 'connecté' },
+    off: { txt: 'Non connecté · voir le guide', cls: '', a11y: 'non connecté, voir le guide' },
+    exp: { txt: 'Accès expiré', cls: 'exp', a11y: 'accès expiré' },
+  };
+  function render(focus) {
+    const s = STATE[rs];
+    const under = rs === 'exp'
+      ? '<div class="snote warn">Reconnecte l\'agenda depuis le PC : le guide d\'installation explique comment. D\'ici là, Murphy ne peut plus lire ni écrire dans ton agenda.</div>'
+      : rs === 'off' ? '<div class="snote off">La connexion se fait une fois, depuis le PC, avec le guide d\'installation.</div>' : '';
+    el.innerHTML = `<div class="app"><div class="stop"><button type="button" class="burger" aria-label="Retour">←</button><span class="t">Réglages</span></div>
+    <div class="set">
+      <div class="slab">Adresse du serveur</div>
+      <div class="sfield"><span class="ph">Adresse de ton serveur</span></div>
+      <div class="slab">Code d'accès</div>
+      <div class="sfield"><span>•••• enregistré</span><button type="button" class="lk" aria-label="Modifier le code d'accès">Modifier</button></div>
+      <button type="button" class="b2 sbtn">Tester la connexion</button>
+      <button type="button" class="b1 sbtn">Enregistrer</button>
+      <button type="button" class="lk">Personnalité</button>
+      <button type="button" class="lk lrow" aria-label="Mémoire, 12 faits sur 100"><span>Mémoire</span><span class="rs">12 / 100</span></button>
+      <button type="button" class="lk lrow" data-gc="1" aria-haspopup="dialog" aria-label="Agenda Google, ${s.a11y}. Voir le détail"><span>Agenda Google</span><span class="rs ${s.cls}">${rs === 'on' ? '<i aria-hidden="true"></i>' : ''}${s.txt}</span></button>
+      ${under}
+      <div class="ver">Version 0.5.0</div>
+    </div><div class="live" aria-live="polite"></div></div>`;
+    if (focus) el.querySelector('[data-gc]').focus({ preventScroll: true });
+  }
+  function info(opener) {
+    const v = document.createElement('div');
+    v.className = 'veil';
+    const body = rs === 'on'
+      ? `<p class="meta">Connecté depuis le 6 déc. 2026.</p>
+         <p><strong>Agendas lus</strong></p>
+         <ul><li>Perso, l'agenda principal : les créations vont ici, sauf si tu en nommes un autre</li><li>Famille, partagé avec toi</li><li>Sport</li><li>Anniversaires, en lecture seule</li></ul>
+         <p><strong>Fuseau horaire</strong> : Europe/Paris, celui de ton agenda Google.</p>
+         <p class="meta">Pour changer de compte ou déconnecter : depuis le PC, avec le guide d'installation.</p>`
+      : rs === 'off'
+        ? `<p>Murphy n'a pas encore accès à ton agenda Google.</p><p>La connexion se fait <strong>une seule fois, depuis le PC</strong> : le guide d'installation explique les étapes. Rien à faire dans l'appli : cette ligne passera à « Connecté » toute seule.</p>`
+        : `<p>Google a retiré l'accès de Murphy à ton agenda (mot de passe changé, accès retiré depuis ton compte Google, ou accès trop ancien).</p><p><strong>Reconnecte l'agenda depuis le PC</strong>, avec le guide d'installation. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.</p>`;
+    v.innerHTML = `<button type="button" class="backdrop" aria-label="Fermer"></button><div class="sheet" role="dialog" aria-modal="true" aria-label="Agenda Google"><h4 class="sh" tabindex="-1">Agenda Google · ${STATE[rs].txt.split(' · ')[0]}</h4>${body}<button type="button" class="b3" data-x="1">Fermer</button></div>`;
+    el.appendChild(v);
+    const close = () => { v.remove(); if (opener.isConnected) opener.focus({ preventScroll: true }); };
+    v.querySelector('.backdrop').onclick = close;
+    v.querySelector('[data-x]').onclick = close;
+    v.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    v.querySelector('.sh').focus({ preventScroll: true });
+  }
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.closest('.veil')) return;
+    if (b.dataset.gc) info(b);
+    else say(el, 'Maquette : seule la ligne Agenda Google est à essayer ici');
+  });
+  tabs(optOf('pR'), 'rs', (v) => { rs = v; render(); });
+  render();
+}
+
+/* ---------- 7 · Quand ça coince ---------- */
+{
+  const ctl = cardPhone(document.getElementById('pX'));
+  const CASES = {
+    down: () => ({ ...createCfg(true, 'A'), state: 'ko' }),
+    revoked: () => ({
+      title: 'Programme de demain',
+      open: true,
+      custom: (c) => `<div class="me">Qu'est-ce que j'ai demain ?</div><div class="who">${MASCOT}Murphy</div><div class="ans"><p>Je n'arrive plus à lire ton agenda : Google a retiré mon accès, ou il a expiré.</p><p><strong>Reconnecte l'agenda depuis le PC</strong> (le guide d'installation explique comment), puis redemande-moi.</p></div>${stepsBlock(c.open, true)}`,
+    }),
+    changed: () => ({
+      title: 'Dentiste',
+      me: 'Décale le dentiste à vendredi 9 h.',
+      ans: "<p>Vendredi matin est libre. Je te propose ce changement ; rien ne bouge tant que tu n'as pas appuyé sur « Appliquer ».</p>",
+      ev: dentist,
+      state: 'changed',
+      onReview: (st) => {
+        st.ev.before = { date: '2026-12-08', start: '15:00', end: '16:00', allDay: false };
+        st.notice = "Revue avec la version actuelle : le dentiste était passé à 15 h dans Google Agenda.";
+      },
+    }),
+  };
+  tabs(optOf('pX'), 'x', (v) => ctl.load(CASES[v]()));
+  ctl.load(CASES.down());
+}
+}
+</script>
+</body>
+</html>
