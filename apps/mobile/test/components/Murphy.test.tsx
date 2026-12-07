@@ -1,7 +1,13 @@
 import { act, render, screen } from '@testing-library/react-native';
-import { AccessibilityInfo, Animated } from 'react-native';
+import {
+  AccessibilityInfo,
+  Animated,
+  StyleSheet,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
-import { Murphy, type MurphyMood } from '../../src/components/Murphy';
+import { Murphy, MurphyWink, type MurphyMood } from '../../src/components/Murphy';
 import { ACCESSORIES, type MurphyAccessory } from '../../src/format/activity';
 import { mascotColors } from '../../src/theme';
 
@@ -529,4 +535,119 @@ describe('mascotte qui réfléchit et écrit (#261)', () => {
       });
     },
   );
+});
+
+describe('mascotte du démarrage (clin d’œil)', () => {
+  const isReduceMotionEnabled = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled');
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    isReduceMotionEnabled.mockResolvedValue(false);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    isReduceMotionEnabled.mockResolvedValue(false);
+  });
+
+  /** Lets the answer of the system on reduced motion arrive. */
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  /** The open eyes, drawn as circles of the face's colour. */
+  function openEyes(): HostNode[] {
+    return filled(mascotColors.face).filter((node) => node.type === 'RNSVGCircle');
+  }
+
+  /** Whether the closed right eye is drawn, as its arc. */
+  function closedEye(): boolean {
+    return stroked(mascotColors.face).some(
+      (node) => typeof node.props['d'] === 'string' && node.props['d'].includes('M55 39'),
+    );
+  }
+
+  /** The `d` of the smile, drawn as a stroked curve other than the closed eye. */
+  function smileD(): string {
+    const smiles = stroked(mascotColors.face)
+      .map((node) => node.props['d'])
+      .filter(
+        (d): d is string =>
+          typeof d === 'string' && d.includes('Q') && !d.includes('M55 39') && d.startsWith('M4'),
+      );
+    expect(smiles).toHaveLength(1);
+    return smiles[0] ?? '';
+  }
+
+  /** The scale the mascot bounces to, read from the rendered style. */
+  function bounceScale(): number | undefined {
+    const wrapper = hostNodes().find((node) => node.props['testID'] === 'murphy-wink');
+    if (wrapper === undefined) throw new Error('Pas de mascotte du démarrage rendue');
+    const style = StyleSheet.flatten(wrapper.props['style'] as StyleProp<ViewStyle>);
+    const transform = style?.transform as { scale?: number }[] | undefined;
+    return transform?.[0]?.scale;
+  }
+
+  it('attend les yeux ouverts, comme l’écran natif qu’elle remplace', async () => {
+    await render(<MurphyWink size={48} />);
+    await settle();
+
+    expect(openEyes()).toHaveLength(2);
+    expect(closedEye()).toBe(false);
+    expect(smileD()).toBe('M41 50 Q50 60 59 50');
+    expect(bounceScale()).toBe(1);
+  });
+
+  it('ferme l’œil droit un instant, élargit le sourire, puis rouvre', async () => {
+    await render(<MurphyWink size={48} />);
+    await settle();
+
+    // L'œil se ferme ~0,3 s après que l'écran dessiné a remplacé le natif…
+    await act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(openEyes()).toHaveLength(1);
+    expect(closedEye()).toBe(true);
+    expect(smileD()).toBe('M40 49 Q50 63 60 49');
+
+    // … et le rouvre, sans rejouer le clin d'œil ensuite.
+    await act(() => {
+      jest.advanceTimersByTime(1700);
+    });
+    expect(openEyes()).toHaveLength(2);
+    expect(closedEye()).toBe(false);
+    expect(smileD()).toBe('M41 50 Q50 60 59 50');
+  });
+
+  it('rebondit un peu pendant le clin d’œil, puis se pose', async () => {
+    await render(<MurphyWink size={48} />);
+    await settle();
+
+    await act(() => {
+      jest.advanceTimersByTime(375);
+    });
+    expect(bounceScale()).toBeCloseTo(1.06, 5);
+
+    await act(() => {
+      jest.advanceTimersByTime(325);
+    });
+    expect(bounceScale()).toBe(1);
+  });
+
+  it('ne cligne pas de l’œil quand le système demande moins d’animations', async () => {
+    isReduceMotionEnabled.mockResolvedValue(true);
+    await render(<MurphyWink size={48} />);
+    await settle();
+
+    await act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(openEyes()).toHaveLength(2);
+    expect(closedEye()).toBe(false);
+    expect(smileD()).toBe('M41 50 Q50 60 59 50');
+    expect(bounceScale()).toBe(1);
+  });
 });

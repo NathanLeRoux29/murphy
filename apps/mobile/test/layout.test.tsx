@@ -4,7 +4,14 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useState } from 'react';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  AccessibilityInfo,
+  AppState,
+  StyleSheet,
+  type AppStateStatus,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
 import { fetch as appFetch } from '../src/api/fetch';
 import { fontMap } from '../src/fonts';
@@ -240,5 +247,74 @@ describe('layout racine', () => {
 
     expect(SystemUI.setBackgroundColorAsync).toHaveBeenCalledWith(colors.background);
     expect(jest.mocked(StatusBar).mock.calls[0]?.[0]).toMatchObject({ style: 'light' });
+  });
+
+  describe('écran de démarrage dessiné par l’appli', () => {
+    const isReduceMotionEnabled = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled');
+
+    beforeEach(() => {
+      isReduceMotionEnabled.mockResolvedValue(false);
+    });
+
+    it('recouvre l’accueil une fois l’appli prête, joue le clin d’œil, puis le révèle', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+
+      await renderRouter('./src/app');
+
+      // L'écran dessiné recouvre l'appli, déjà prête derrière, et remplace le natif sans couture.
+      expect(
+        screen.getByTestId('startup-splash', { includeHiddenElements: true }),
+      ).toBeOnTheScreen();
+      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+      expect(jest.mocked(SplashScreen.hide)).toHaveBeenCalled();
+
+      await act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+
+      expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
+      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    });
+
+    it('ne revient pas au retour depuis l’arrière-plan : le clin d’œil ne joue qu’au lancement', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      const changes: ((state: AppStateStatus) => void)[] = [];
+      jest.spyOn(AppState, 'addEventListener').mockImplementation((type, handler) => {
+        if (type === 'change') changes.push(handler);
+        return { remove: jest.fn() };
+      });
+
+      await renderRouter('./src/app');
+      await act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
+
+      await act(() => {
+        for (const change of changes) change('background');
+      });
+      await act(() => {
+        for (const change of changes) change('active');
+      });
+
+      expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
+      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    });
+
+    it('en animations réduites, l’efface sans clin d’œil, et l’appli reste utilisable', async () => {
+      isReduceMotionEnabled.mockResolvedValue(true);
+      mockedUseFonts.mockReturnValue([true, null]);
+
+      await renderRouter('./src/app');
+
+      expect(
+        screen.getByTestId('startup-splash', { includeHiddenElements: true }),
+      ).toBeOnTheScreen();
+      await act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
+      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    });
   });
 });

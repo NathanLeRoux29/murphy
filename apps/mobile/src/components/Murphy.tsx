@@ -101,6 +101,15 @@ const PENCIL = (
   </G>
 );
 
+/** The bubble with its tail, drawn on the screen of the startup wink. */
+const bubble = (
+  <>
+    {/* A rounded rectangle, from (6, 6) to (94, 74), with corners of radius 26. */}
+    <Path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z" />
+    <Path d="M22 66 L16 94 L46 72 Z" />
+  </>
+);
+
 const FACES: Record<MurphyMood, ReactElement> = {
   content: (
     <G>
@@ -531,5 +540,92 @@ export const Murphy = memo(function Murphy({
         {mood === 'ecrit' && <ScribblingPencil size={size} />}
       </View>
     </View>
+  );
+});
+
+// The startup wink (issue #267), after the maquette of 2026-12-07: the eye closes a moment, the
+// smile widens, a small bounce, then the screen fades to the app. About 0.8 s added in total.
+/** How long the drawn screen stays still once it replaced the native one, then how long the eye takes to close, stays closed, and to open again. */
+const WINK_DELAY_MS = 200;
+const BLINK_IN_MS = 100;
+const BLINK_HOLD_MS = 150;
+const BLINK_OUT_MS = 100;
+/** When the eye is open again: what covers the mascot may start fading from then on. */
+export const WINK_ENDS_MS = WINK_DELAY_MS + BLINK_IN_MS + BLINK_HOLD_MS + BLINK_OUT_MS;
+/** How much the mascot grows at the top of the wink, pivoting near its base (50 % 80 %). */
+const BOUNCE_SCALE = 1.06;
+
+/**
+ * The mascot of the startup screen: the one of the native splash screen, drawn by the app, which
+ * winks once as the app takes over (the right eye closes a moment, the smile widens, a small
+ * bounce). Still when the system asks for fewer animations: only the fade remains.
+ */
+export const MurphyWink = memo(function MurphyWink({ size }: { size: number }) {
+  const reduceMotion = useReducedMotion();
+  const [winking, setWinking] = useState(false);
+  const [bounce] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    bounce.setValue(1);
+    if (reduceMotion) return undefined;
+    const eyeTimer = setTimeout(() => {
+      setWinking(true);
+    }, WINK_DELAY_MS + BLINK_IN_MS);
+    // The bounce: it grows as the eye closes, and settles as it opens again. The JS driver: a
+    // single one-shot animation, on one small view, for a fraction of a second (see `useFade`).
+    const bounceAnimation = Animated.sequence([
+      Animated.delay(WINK_DELAY_MS),
+      Animated.timing(bounce, {
+        toValue: BOUNCE_SCALE,
+        duration: BLINK_IN_MS + BLINK_HOLD_MS / 2,
+        useNativeDriver: false,
+      }),
+      Animated.timing(bounce, {
+        toValue: 1,
+        duration: BLINK_HOLD_MS / 2 + BLINK_OUT_MS,
+        useNativeDriver: false,
+      }),
+    ]);
+    bounceAnimation.start();
+    return () => {
+      clearTimeout(eyeTimer);
+      bounceAnimation.stop();
+    };
+  }, [bounce, reduceMotion]);
+  // The eye opens again on its own, even if the reduced-motion answer arrives while it is closed:
+  // this timer survives the stop of the wink above, which only holds the eye back from closing.
+  useEffect(() => {
+    if (!winking) return undefined;
+    const eyeTimerBack = setTimeout(() => {
+      setWinking(false);
+    }, BLINK_HOLD_MS + BLINK_OUT_MS);
+    return () => {
+      clearTimeout(eyeTimerBack);
+    };
+  }, [winking]);
+  return (
+    <Animated.View
+      testID="murphy-wink"
+      style={{ transform: [{ scale: bounce }], transformOrigin: '50% 80%' }}
+    >
+      <Svg width={size} height={size} viewBox={VIEW_BOX}>
+        <G fill={mascotColors.body}>{bubble}</G>
+        <Circle cx={38} cy={38} r={7} fill={mascotColors.face} />
+        {/* The right eye, closed as an arc while it winks, like the « content » mood otherwise. */}
+        {winking ? (
+          <Path
+            d="M55 39 Q62 44 69 39"
+            stroke={mascotColors.face}
+            strokeWidth={6}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : (
+          <Circle cx={62} cy={38} r={7} fill={mascotColors.face} />
+        )}
+        {/* The smile, widened while it winks. */}
+        <Path d={winking ? 'M40 49 Q50 63 60 49' : 'M41 50 Q50 60 59 50'} {...STROKE} />
+        {cheeks}
+      </Svg>
+    </Animated.View>
   );
 });
