@@ -234,8 +234,15 @@ class StubCalendar implements WritableCalendarClient {
     window: { timeMin?: string },
   ): Promise<CalendarEvent[]> {
     this.writes.push({ method: 'instances', calendarId, eventId, window });
+    const timeMin = window.timeMin === undefined ? undefined : Date.parse(window.timeMin);
     return Promise.resolve(
-      [...this.events.values()].filter((candidate) => candidate.recurringEventId === eventId),
+      [...this.events.values()].filter((candidate) => {
+        if (candidate.recurringEventId !== eventId) return false;
+        // As Google does, the window holds: only the occurrences from `timeMin` on.
+        if (timeMin === undefined) return true;
+        const start = candidate.start.dateTime ?? candidate.start.date;
+        return start !== undefined && Date.parse(start) >= timeMin;
+      }),
     );
   }
 }
@@ -622,5 +629,609 @@ describe('the calendar_create_event tool, the run', () => {
     const { args } = okOf(await propose(tool, CREATE_ARGS));
     expect(await tool.execute(args as never, toolContext())).toMatchObject({ ok: false });
     expect(calendar.writes).toEqual([]);
+  });
+});
+
+import {
+  CALENDAR_DELETE_TOOL_NAME,
+  CALENDAR_UPDATE_TOOL_NAME,
+  createCalendarDeleteTool,
+  createCalendarUpdateTool,
+} from './calendarWrite.js';
+
+/** The event the tools act on, in the fixed calendar: a dentist appointment of the fixed day. */
+const TARGET = event({
+  id: 'evt-dentiste',
+  summary: 'Dentiste',
+  start: { dateTime: '2026-12-08T14:00:00+01:00' },
+  end: { dateTime: '2026-12-08T15:00:00+01:00' },
+  location: 'Cabinet',
+});
+
+/** The model's arguments to change the hour of the fixed event: both ends move together. */
+const UPDATE_ARGS = {
+  calendar: PERSO,
+  eventId: 'evt-dentiste',
+  start: '2026-12-08T16:00',
+  end: '2026-12-08T17:00',
+};
+
+/** The model's arguments to delete the fixed event. */
+const DELETE_ARGS = { calendar: PERSO, eventId: 'evt-dentiste' };
+
+/** A client holding the target event, alone in its calendar. */
+function targetCalendar(): StubCalendar {
+  return new StubCalendar().put(TARGET);
+}
+
+/** The server arguments of a proposal of the tools that act on an event. */
+function targetArgs(args: Record<string, unknown>): {
+  calendarId: string;
+  eventId: string;
+  etag: string;
+  before: Record<string, unknown>;
+  series?: { id: string; etag: string; recurrence: string[] };
+} {
+  return args['google'] as never;
+}
+
+describe('the calendar_update_event tool, the card', () => {
+  it('is the tool the model calls, and the deletion its own', () => {
+    expect(CALENDAR_UPDATE_TOOL_NAME).toBe('calendar_update_event');
+    expect(CALENDAR_DELETE_TOOL_NAME).toBe('calendar_delete_event');
+  });
+
+  it('reads the event, and builds the card of what changes, its version kept', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args, proposal } = okOf(await propose(tool, UPDATE_ARGS));
+
+    expect(proposal).toMatchObject({
+      title: "Modifier l'événement : Dentiste",
+      detail: expect.stringContaining('14 h') as unknown,
+    });
+    expect(cardOf(proposal)).toMatchObject({
+      operation: 'update',
+      event: {
+        title: 'Dentiste',
+        start: '2026-12-08T16:00',
+        end: '2026-12-08T17:00',
+        allDay: false,
+        calendar: { name: 'Perso', primary: true },
+      },
+      before: { start: '2026-12-08T14:00', end: '2026-12-08T15:00' },
+      timeZone: 'Europe/Paris',
+    });
+    expect(cardOf(proposal)).not.toHaveProperty('scope');
+    const google = targetArgs(args);
+    expect(google).toMatchObject({
+      calendarId: 'perso@exemple.test',
+      eventId: 'evt-dentiste',
+      etag: '"1"',
+      before: {
+        title: 'Dentiste',
+        start: '2026-12-08T14:00',
+        end: '2026-12-08T15:00',
+        allDay: false,
+        location: 'Cabinet',
+      },
+    });
+    expect(google).not.toHaveProperty('series');
+  });
+
+  it('keeps the card to the event it was built for: the calendar and the identifier are frozen', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const first = okOf(await propose(tool, UPDATE_ARGS));
+    // An edit sends the saved server arguments with what changed in the card: another calendar
+    // or another event is refused, the card acting on the event it was built for.
+    const refusalOf = async (modelArgs: Record<string, unknown>): Promise<ProposalRefusal> => {
+      try {
+        await tool.proposal?.({ ...first.args, ...modelArgs }, toolContext());
+      } catch (error) {
+        if (error instanceof ProposalRefusal) return error;
+        throw error;
+      }
+      throw new Error('Not refused.');
+    };
+    expect((await refusalOf({ calendar: FAMILLE })).forOwner).toContain('carte');
+    expect((await refusalOf({ eventId: 'evt-autre' })).forOwner).toContain('carte');
+  });
+
+  it('shows the recurrence of an occurrence, and the scope the card carries', async () => {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"7"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261208T130000Z',
+        etag: '"8"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args, proposal, note } = okOf(
+      await propose(tool, { calendar: PERSO, eventId: 'serie-atelier_20261208T130000Z' }),
+    );
+
+    expect(cardOf(proposal)).toMatchObject({
+      operation: 'update',
+      recurrence: 'Chaque semaine, le mardi',
+      scope: 'one',
+    });
+    const google = targetArgs(args);
+    expect(google.series).toEqual({
+      id: 'serie-atelier',
+      etag: '"7"',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+    });
+    // No overlap with itself: the whole series is left out of the candidates.
+    expect(cardOf(proposal)).not.toHaveProperty('overlaps');
+    expect(note).toEqual({});
+  });
+
+  it('refuses a scope on what it named: the series itself, or an event that does not repeat', async () => {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"7"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    expect(
+      (await propose(tool, { calendar: PERSO, eventId: 'serie-atelier', scope: 'one' })).ok,
+    ).toBe(false);
+    expect((await propose(tool, { ...UPDATE_ARGS, scope: 'one' })).ok).toBe(false);
+  });
+
+  it('accepts a move of a plain event to a writable calendar', async () => {
+    const tool = createCalendarUpdateTool({ calendar: targetCalendar() });
+    expect((await propose(tool, { ...UPDATE_ARGS, moveTo: FAMILLE })).ok).toBe(true);
+  });
+
+  it('refuses an invitation the owner received', async () => {
+    const calendar = targetCalendar().put(
+      event({
+        id: 'evt-invite',
+        summary: 'Réunion',
+        self: { organizer: false, responseStatus: 'accepted' },
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    expect((await propose(tool, { calendar: PERSO, eventId: 'evt-invite' })).ok).toBe(false);
+  });
+
+  it('refuses an event that is no longer there, with a message that names nothing', async () => {
+    const tool = createCalendarUpdateTool({ calendar: new StubCalendar() });
+    const refused = await propose(tool, { calendar: PERSO, eventId: 'evt-dentiste' });
+    expect(refused.ok).toBe(false);
+    expect(refused.error ?? '').not.toContain('@');
+  });
+
+  it('says the agenda is disconnected, or Google down, in two distinct messages', async () => {
+    const down = new StubCalendar();
+    down.scripted.push('throw-disconnected');
+    const disconnected = createCalendarUpdateTool({ calendar: down });
+    expect((await propose(disconnected, UPDATE_ARGS)).error).toContain('reconnect');
+
+    const out = new StubCalendar();
+    out.scripted.push('throw-outage');
+    const unavailable = createCalendarUpdateTool({ calendar: out });
+    const outageError = (await propose(unavailable, UPDATE_ARGS)).error ?? '';
+    expect(outageError).not.toContain('reconnect');
+    expect(outageError).toContain('unavailable');
+  });
+});
+
+describe('the calendar_delete_event tool, the card', () => {
+  it('recalls the event in full, without overlaps nor writable calendars', async () => {
+    const tool = createCalendarDeleteTool({ calendar: targetCalendar() });
+    const { proposal } = okOf(await propose(tool, DELETE_ARGS));
+
+    expect(proposal).toMatchObject({ title: 'Supprimer « Dentiste » ?' });
+    const card = cardOf(proposal);
+    expect(card).toMatchObject({
+      operation: 'delete',
+      event: {
+        title: 'Dentiste',
+        start: '2026-12-08T14:00',
+        end: '2026-12-08T15:00',
+        allDay: false,
+        location: 'Cabinet',
+        calendar: { name: 'Perso', primary: true },
+      },
+    });
+    expect(card).not.toHaveProperty('before');
+    expect(card).not.toHaveProperty('overlaps');
+    expect(card).not.toHaveProperty('writableCalendars');
+  });
+
+  it('offers the scope on an occurrence, and refuses it elsewhere', async () => {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261208T130000Z',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      }),
+    );
+    const tool = createCalendarDeleteTool({ calendar });
+    const { proposal } = okOf(
+      await propose(tool, { calendar: PERSO, eventId: 'serie-atelier_20261208T130000Z' }),
+    );
+    expect(cardOf(proposal)).toMatchObject({
+      recurrence: 'Chaque semaine, le mardi',
+      scope: 'one',
+    });
+    expect(
+      (await propose(tool, { calendar: PERSO, eventId: 'serie-atelier', scope: 'following' })).ok,
+    ).toBe(false);
+  });
+});
+
+describe('the calendar_update_event tool, the run', () => {
+  it('changes the fields that differ, under the version read, and answers with a link', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, UPDATE_ARGS));
+    const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { label: 'Événement modifié', url: expect.any(String) as unknown },
+    });
+    expect(calendar.writes).toEqual([
+      {
+        method: 'patch',
+        calendarId: 'perso@exemple.test',
+        eventId: 'evt-dentiste',
+        body: {
+          start: { dateTime: '2026-12-08T16:00:00', timeZone: 'Europe/Paris' },
+          end: { dateTime: '2026-12-08T17:00:00', timeZone: 'Europe/Paris' },
+        },
+        ifMatch: '"1"',
+      },
+    ]);
+  });
+
+  it('never sends a reminder, a guest nor a video call, and asks no mail', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(
+      await propose(tool, { ...UPDATE_ARGS, description: 'Apporter la carte.' }),
+    );
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    expect(JSON.stringify(calendar.writes)).not.toContain('reminders');
+    expect(JSON.stringify(calendar.writes)).not.toContain('attendees');
+    expect(JSON.stringify(calendar.writes)).not.toContain('conferenceData');
+  });
+
+  it('reads the event back on a 412: it changed elsewhere, or an earlier attempt did it', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, UPDATE_ARGS));
+    // The event changed elsewhere since the proposal: the read back says so.
+    calendar.scripted.push('conflict');
+    expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject({
+      ok: false,
+      failure: 'changed',
+    });
+    // An earlier attempt went through and lost its answer: the values are already the ones asked.
+    const again = new StubCalendar().put(
+      event({
+        id: 'evt-dentiste',
+        summary: 'Dentiste',
+        start: { dateTime: '2026-12-08T16:00:00+01:00' },
+        end: { dateTime: '2026-12-08T17:00:00+01:00' },
+        location: 'Cabinet',
+      }),
+    );
+    const tool2 = createCalendarUpdateTool({ calendar: again });
+    again.scripted.push('conflict');
+    expect(await tool2.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject({
+      ok: true,
+      value: { label: 'Événement modifié' },
+    });
+    // Nothing was written by either run.
+    expect(calendar.writes).toHaveLength(1);
+    expect(again.writes).toHaveLength(1);
+  });
+
+  it('answers gone when the event is no longer in the calendar', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, UPDATE_ARGS));
+    calendar.scripted.push('gone');
+    expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject({
+      ok: false,
+      failure: 'gone',
+    });
+  });
+
+  it('changes first, then moves the event to the calendar the owner chose', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, { ...UPDATE_ARGS, moveTo: FAMILLE }));
+    const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+
+    expect(result).toMatchObject({ ok: true, value: { label: 'Événement modifié' } });
+    expect(calendar.writes.map(({ method }) => method)).toEqual(['patch', 'move']);
+    expect(calendar.writes[1]).toMatchObject({
+      method: 'move',
+      calendarId: 'perso@exemple.test',
+      eventId: 'evt-dentiste',
+      destination: 'famille@group.calendar.exemple.test',
+    });
+  });
+
+  it('finds the event in the destination calendar, when an earlier attempt moved it already', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, { ...UPDATE_ARGS, moveTo: FAMILLE }));
+    calendar.put(
+      event({
+        id: 'evt-dentiste',
+        summary: 'Dentiste',
+        start: { dateTime: '2026-12-08T16:00:00+01:00' },
+        end: { dateTime: '2026-12-08T17:00:00+01:00' },
+        location: 'Cabinet',
+      }),
+      'famille@group.calendar.exemple.test',
+    );
+    // The event is found in the destination first, with the values asked: done, nothing written.
+    const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+
+    expect(result).toMatchObject({ ok: true, value: { label: 'Événement modifié' } });
+    expect(calendar.writes).toEqual([]);
+  });
+
+  it('shortens the series first, then creates the new one, for « following »', async () => {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"7"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261208T130000Z',
+        etag: '"8"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261215T130000Z',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-15T14:00:00+01:00' },
+        end: { dateTime: '2026-12-15T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(
+      await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-atelier_20261208T130000Z',
+        scope: 'following',
+        start: '2026-12-08T16:00',
+        end: '2026-12-08T17:00',
+      }),
+    );
+    const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { label: 'Événement modifié', url: expect.any(String) as unknown },
+    });
+    const methods = calendar.writes.map(({ method }) => method);
+    expect(methods).toEqual(['instances', 'patch', 'insert']);
+    // The series is cut just before the occurrence, its own version protecting it.
+    expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
+      eventId: 'serie-atelier',
+      ifMatch: '"7"',
+      body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z'] },
+    });
+    // The new series carries the rules of the old one, and the identifier of the action.
+    expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
+      body: {
+        id: '0123456789ab4cde8f0123456789abcd',
+        summary: 'Atelier',
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      },
+    });
+  });
+
+  it('finds the new series of a « following » an earlier attempt created, and writes nothing', async () => {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"9"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z'],
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261208T130000Z',
+        etag: '"8"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(
+      await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-atelier_20261208T130000Z',
+        scope: 'following',
+        start: '2026-12-08T16:00',
+        end: '2026-12-08T17:00',
+      }),
+    );
+    // The earlier attempt cut the series and created the new one: every occurrence from the one
+    // replaced on is gone with the cut, and the identifier of the new series is taken.
+    calendar.put(
+      event({
+        id: '0123456789ab4cde8f0123456789abcd',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T16:00:00+01:00' },
+        end: { dateTime: '2026-12-08T17:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      }),
+    );
+    calendar.events.delete('perso@exemple.test/serie-atelier_20261208T130000Z');
+    const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+
+    expect(result).toMatchObject({ ok: true, value: { label: 'Événement modifié' } });
+    // Nothing was written: the occurrences of the series listed, then the new one read back.
+    expect(calendar.writes.map(({ method }) => method)).toEqual(['instances', 'insert']);
+  });
+});
+
+describe('the calendar_delete_event tool, the run', () => {
+  it('deletes the event under its version, and answers without a link', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarDeleteTool({ calendar });
+    const { args } = okOf(await propose(tool, DELETE_ARGS));
+    const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+
+    expect(result).toEqual({ ok: true, value: { label: 'Événement supprimé' } });
+    expect(calendar.writes).toEqual([
+      {
+        method: 'delete',
+        calendarId: 'perso@exemple.test',
+        eventId: 'evt-dentiste',
+        ifMatch: '"1"',
+      },
+    ]);
+  });
+
+  it('answers done when the event is already gone, 404 as 410, and changed on a 412', async () => {
+    const tool = createCalendarDeleteTool({ calendar: targetCalendar() });
+    const { args } = okOf(await propose(tool, DELETE_ARGS));
+    for (const scripted of ['gone', 'gone-forever'] as const) {
+      const calendar = targetCalendar();
+      calendar.scripted.push(scripted);
+      const failing = createCalendarDeleteTool({ calendar });
+      expect(await failing.execute(args as never, toolContext({ actionId: ACTION_ID }))).toEqual({
+        ok: true,
+        value: { label: 'Événement supprimé' },
+      });
+    }
+    const calendar = targetCalendar();
+    calendar.scripted.push('conflict');
+    const changed = createCalendarDeleteTool({ calendar });
+    expect(
+      await changed.execute(args as never, toolContext({ actionId: ACTION_ID })),
+    ).toMatchObject({ ok: false, failure: 'changed' });
+  });
+
+  it('shortens the series for « following », and finishes an attempt cut short', async () => {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"7"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261208T130000Z',
+        etag: '"8"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    const tool = createCalendarDeleteTool({ calendar });
+    const { args } = okOf(
+      await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-atelier_20261208T130000Z',
+        scope: 'following',
+      }),
+    );
+    expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toEqual({
+      ok: true,
+      value: { label: 'Événement supprimé' },
+    });
+    expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
+      eventId: 'serie-atelier',
+      ifMatch: '"7"',
+      body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z'] },
+    });
+
+    // An attempt that already cut the series: the run reads it and finishes without writing.
+    const cut = targetCalendar();
+    cut.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"9"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z'],
+      }),
+    );
+    // The occurrence the action removed is gone with the cut: the run finishes without writing.
+    const again = createCalendarDeleteTool({ calendar: cut });
+    expect(await again.execute(args as never, toolContext({ actionId: ACTION_ID }))).toEqual({
+      ok: true,
+      value: { label: 'Événement supprimé' },
+    });
+    // Nothing was written: the series was read, its occurrences listed, and the cut was there.
+    expect(cut.writes.map(({ method }) => method)).toEqual(['instances']);
+  });
+
+  it('never runs without an action to carry out', async () => {
+    const tool = createCalendarDeleteTool({ calendar: targetCalendar() });
+    const { args } = okOf(await propose(tool, DELETE_ARGS));
+    expect(await tool.execute(args as never, toolContext())).toMatchObject({ ok: false });
   });
 });

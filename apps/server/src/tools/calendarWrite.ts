@@ -671,9 +671,12 @@ function assertTarget(
   if (resolved?.id !== snapshot.calendarId) throw frozenRefusal();
   if (args.eventId !== snapshot.eventId) throw frozenRefusal();
   const { scope, series } = scopeOf(args.scope, snapshot);
-  if (series === undefined) {
-    // No series in the server arguments: the event named is not an occurrence. A scope of its
-    // own then makes no sense — « one » would act on the series itself, « following » on nothing.
+  // The identifier named the series itself, not one of its occurrences: no scope makes sense on
+  // it, « one » would act on every occurrence at once, « following » on nothing.
+  if (
+    snapshot.before.recurrence !== undefined ||
+    (args.scope !== undefined && series === undefined)
+  ) {
     throw new ProposalRefusal(SCOPE_NEEDS_AN_INSTANCE, SCOPE_NEEDS_AN_INSTANCE_FOR_OWNER);
   }
   return { entry, series, scope };
@@ -989,11 +992,6 @@ export function createCalendarUpdateTool({
   return definition;
 }
 
-/** The instant an event starts at, from the values the action asks for. */
-function startInstantOf(start: string, allDay: boolean, zone: string): number | undefined {
-  return instantOfStamp(start, zone);
-}
-
 /** The rule of a series, cut just before the occurrence the action starts the new one at. */
 function withUntil(rule: string, until: string): string {
   const parts = rule
@@ -1205,10 +1203,11 @@ async function followSeries(
     .getEvent(snapshot.calendarId, series.id, signal)
     .catch(() => undefined);
   if (read === undefined) return failureOfKind('gone');
-  const startInstant = startInstantOf(merged.start, merged.allDay, zone);
-  if (startInstant === undefined)
+  // The series is cut just before the occurrence the action replaces, at the hour it stands.
+  const cutInstant = instantOfStamp(snapshot.before.start, zone);
+  if (cutInstant === undefined)
     return { ok: false, error: TIMEOUT, outage: true, failure: 'outage' };
-  if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+  if (!(await seriesCut(calendar, snapshot.calendarId, series.id, cutInstant, signal))) {
     try {
       await calendar.patchEvent(
         snapshot.calendarId,
@@ -1217,7 +1216,7 @@ async function followSeries(
           recurrence: [
             withUntil(
               read.recurrence?.[0] ?? series.recurrence[0] ?? '',
-              untilValue(startInstant, merged.allDay),
+              untilValue(cutInstant, snapshot.before.allDay),
             ),
           ],
         },
@@ -1230,7 +1229,7 @@ async function followSeries(
           .getEvent(snapshot.calendarId, series.id, signal)
           .catch(() => undefined);
         if (reread === undefined) return failureOfKind('gone');
-        if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+        if (!(await seriesCut(calendar, snapshot.calendarId, series.id, cutInstant, signal))) {
           return failureOfKind('changed');
         }
       } else if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
@@ -1395,10 +1394,11 @@ async function runDelete(
       .getEvent(snapshot.calendarId, series.id, signal)
       .catch(() => undefined);
     if (read === undefined) return done();
-    const startInstant = instantOfStamp(snapshot.before.start, snapshot.timeZone);
-    if (startInstant === undefined)
+    // The series is cut just before the occurrence the action removes, at the hour it stands.
+    const cutInstant = instantOfStamp(snapshot.before.start, snapshot.timeZone);
+    if (cutInstant === undefined)
       return { ok: false, error: TIMEOUT, outage: true, failure: 'outage' };
-    if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+    if (!(await seriesCut(calendar, snapshot.calendarId, series.id, cutInstant, signal))) {
       try {
         await calendar.patchEvent(
           snapshot.calendarId,
@@ -1407,7 +1407,7 @@ async function runDelete(
             recurrence: [
               withUntil(
                 read.recurrence?.[0] ?? series.recurrence[0] ?? '',
-                untilValue(startInstant, snapshot.before.allDay),
+                untilValue(cutInstant, snapshot.before.allDay),
               ),
             ],
           },
@@ -1420,7 +1420,7 @@ async function runDelete(
             .getEvent(snapshot.calendarId, series.id, signal)
             .catch(() => undefined);
           if (reread === undefined) return done();
-          if (!(await seriesCut(calendar, snapshot.calendarId, series.id, startInstant, signal))) {
+          if (!(await seriesCut(calendar, snapshot.calendarId, series.id, cutInstant, signal))) {
             return failureOfKind('changed');
           }
         } else if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
