@@ -25,6 +25,12 @@ Questions tranchées le 2026-12-06 :
 - **Invités** : hors de cette étape. Murphy n'ajoute aucun invité et n'envoie aucune invitation (`sendUpdates=none` sur chaque écriture).
 - **Google Meet** : hors de cette étape. Aucun lien de visio n'est créé.
 
+Découpage validé par le propriétaire le 2026-12-07, avec trois choix :
+
+- **« Tous les suivants »** est gardé pour modifier un événement qui se répète, malgré le risque rare décrit dans #242 (ancienne série coupée, nouvelle non créée si Google tombe en panne entre les deux et que le propriétaire annule) : la carte en échec le dit.
+- **Sélecteurs de date et d'heure natifs** du téléphone (`@react-native-community/datetimepicker`, open source) dans le panneau « Modifier », donc un nouvel APK.
+- **Références courtes pour les agendas** : le modèle ne voit jamais l'identifiant Google d'un agenda (souvent une adresse e-mail). Il reçoit une référence courte (`a1`, `a2`…) avec le nom de l'agenda, et le serveur garde la correspondance ; les outils d'écriture prennent cette référence.
+
 Décision du 2026-12-06 : Murphy appelle **directement l'API REST de Google Calendar**, pas le serveur MCP de Google. Brancher Murphy sur des serveurs MCP reste une piste de l'étape 8 (Intégrations), à discuter à part.
 
 ## Connexion à Google
