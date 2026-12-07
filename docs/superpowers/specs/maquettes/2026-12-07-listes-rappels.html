@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listes et rappels : maquette</title>
+<!-- Maquette de l'étape 6 (listes, rappels et minuteurs), d'après docs/superpowers/specs/2026-12-07-etape6-outils-design.md.
+     Aucune requête externe : police du système, mascotte en SVG d'après apps/mobile/src/components/Murphy.tsx. Contenus inventés.
+     Déjà décidé (montré, pas proposé) : pages Listes et Rappels dans le menu latéral, élément = texte, cochés barrés en bas,
+     rappel = notification normale avec « Dans 10 min », « Dans 1 h », « Fait », minuteur = alarme avec « Arrêter », rappels répétés.
+     Retours du propriétaire (2026-12-07) : listes, cartes dans la discussion et rappels validés ; notifications d'après ce qu'Android permet ; pas d'emoji, des icônes ; Lucide (ISC) plutôt que Font Awesome pour garder le style en traits des icônes actuelles, et homogénéiser toute l'appli.
+     Décidé : 1. menu des outils à droite (A).
+     (Option écartée : B, tout dans le menu de gauche.) -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--cheek:#F9A8D4;--danger:#F87171;--ok:#86EFAC}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:520px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.phone.short{min-height:0}
+/* menu latéral */
+.drawer{background:var(--surface);margin:-18px -16px;padding:18px 12px;min-height:520px;display:flex;flex-direction:column;width:280px}
+.dh{display:flex;align-items:center;gap:10px;padding:4px 6px 10px;font-weight:800;font-size:20px;color:var(--strong)}
+.btn{display:flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;color:var(--strong);font-weight:600;font-size:15px;margin:4px 0}
+.entry{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:10px;color:var(--ink);font-size:15px;font-weight:600}
+.entry .ct{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px}
+.grp{color:var(--muted);font-size:12px;font-weight:600;padding:10px 12px 2px}
+.conv{min-height:40px;display:flex;align-items:center;padding:0 12px;border-radius:10px;font-size:15px}
+.conv.on{background:var(--bubble);color:var(--strong)}
+.sep{height:1px;background:var(--line2);margin:8px 4px}
+.grow{flex:1}
+/* pages */
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:20px;font-weight:800;color:var(--strong)}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);font-size:20px}
+.top .right{margin-left:auto}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:4px 0}
+.li{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 14px;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li .n{font-weight:600;color:var(--strong)}
+.li .s{margin-left:auto;color:var(--muted);font-size:13px}
+.li .chev{color:var(--muted)}
+.add{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 14px;border:1px solid var(--line2);border-radius:12px;color:var(--muted);font-size:15px}
+.add .plus{color:var(--accent);font-weight:800;font-size:20px}
+.item{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 6px;font-size:16px}
+.box{width:22px;height:22px;border:2px solid var(--line2);border-radius:6px;flex:none}
+.box.on{background:var(--accent);border-color:var(--accent);display:grid;place-items:center;color:#000;font-size:14px;font-weight:900}
+.item.done{color:var(--muted);text-decoration:line-through}
+.sub{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px;font-weight:600;padding:12px 6px 2px}
+.link{color:var(--accent);font-weight:600;font-size:14px}
+.big{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:12px;background:var(--accent);color:#000;font-weight:700}
+/* discussion */
+.ubub{align-self:flex-end;background:var(--bubble);border-radius:18px;padding:9px 14px;max-width:80%;font-size:15px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;color:var(--strong)}
+.reply .txt{margin:6px 0 0;font-size:15px}
+.mini{border:1px solid var(--line2);border-radius:12px;padding:10px 12px;margin-top:8px;font-size:14px}
+.mini .k{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.mini .v{color:var(--strong);font-weight:600;margin-top:2px}
+.mini .acts{display:flex;gap:8px;margin-top:10px}
+.pill{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);font-weight:600;font-size:14px;color:var(--ink)}
+.pill.pri{background:var(--accent);border-color:var(--accent);color:#000}
+.pill.dan{border-color:#5b2323;color:var(--danger)}
+/* rappels */
+.timer{display:flex;align-items:center;gap:12px;background:var(--accent-dim);border-radius:14px;padding:12px 14px}
+.timer .cd{font-size:28px;font-weight:800;color:var(--strong);font-variant-numeric:tabular-nums}
+.timer .lb{color:var(--ink);font-size:14px}
+.timer .pill{margin-left:auto}
+.rm{display:flex;gap:12px;align-items:flex-start;padding:10px 14px;border-bottom:1px solid var(--line)}
+.rm:last-child{border-bottom:0}
+.rm .when{min-width:70px;color:var(--accent);font-weight:700;font-size:14px;line-height:1.3}
+.rm .when small{display:block;color:var(--muted);font-weight:400;font-size:12px}
+.rm .what{color:var(--strong);font-size:15px}
+.rm .rep{color:var(--muted);font-size:12px}
+.fold{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 6px;color:var(--muted);font-size:14px;font-weight:600}
+/* notifications */
+.lock{background:linear-gradient(160deg,#1b1530,#000 60%);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;width:340px;max-width:100%;padding:18px 12px;display:flex;flex-direction:column;gap:12px}
+.clock{text-align:center;font-size:54px;font-weight:300;color:var(--strong);line-height:1}
+.date{text-align:center;color:var(--muted);font-size:14px;margin-bottom:8px}
+.notif{background:#1c1c1e;border-radius:18px;padding:12px 14px}
+.notif .app{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.notif .ti{color:var(--strong);font-weight:700;margin-top:4px;font-size:15px}
+.notif .bd{color:var(--ink);font-size:14px}
+.notif .na{display:flex;gap:18px;margin-top:10px;color:var(--accent);font-weight:700;font-size:14px}
+.notif.alarm{background:#2A2140}
+.notif.alarm .na{justify-content:center}
+.notif.alarm .stop{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:12px;background:var(--accent);color:#000;font-weight:800;width:100%}
+/* sélecteur */
+.choice{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+.ic .i{width:20px;height:20px}
+.ic.on{color:var(--accent)}
+.ib{display:inline-flex;color:var(--ink)}
+.ei{display:inline-flex;width:22px;justify-content:center;color:var(--accent)}
+.ei .i{width:18px;height:18px}
+.btn .ei{margin-right:10px}
+.ri{display:inline-flex;margin-right:6px;color:var(--muted)}
+.ri .i{width:12px;height:12px}
+.chev .i,.plus .i{width:14px;height:14px}
+.box.on .i{width:14px;height:14px;stroke-width:3}
+.entry.dim{color:#5c5c5c}.entry.dim .ei{color:#5c5c5c}
+.scrim{position:absolute;inset:0;background:#000a}
+.tools{position:absolute;top:0;right:0;bottom:0;width:250px;background:var(--surface);border-left:1px solid var(--line2);padding:18px 12px;display:flex;flex-direction:column;gap:2px}
+.th{display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:20px;color:var(--strong);padding:0 0 8px 6px}
+.th .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<main class="band">
+<h1>Listes et rappels</h1>
+<p class="lead">Maquette de l'étape 6. <b>Une seule question ouverte</b> : où ranger Listes et Rappels (section 1), avec ton idée d'un menu des outils à droite. Plus aucun emoji : toutes les icônes viennent de <b>Lucide</b> (licence libre ISC), le même style de traits que les icônes déjà dessinées dans l'appli (photos), qui seront remplacées par Lucide pour que tout soit homogène. Le reste montre ce qui a déjà été décidé ensemble ; dis-moi si un détail ne te va pas.</p>
+<ul class="toc">
+<li><a href="#menu">1. Où ranger Listes et Rappels</a></li>
+<li><a href="#listes">2. Listes</a></li>
+<li><a href="#discussion-listes">3. Listes dans la discussion</a></li>
+<li><a href="#rappels">4. Rappels</a></li>
+<li><a href="#notifs">5. Notifications</a></li>
+<li><a href="#discussion-rappels">6. Rappels dans la discussion</a></li>
+</ul>
+
+<!-- ======================= 1. MENUS ======================= -->
+<h2 id="menu">1. Où ranger Listes et Rappels</h2>
+<p class="lead">Ton idée : <b>un second menu, à droite, pour les outils</b>. Le menu de gauche garde les discussions ; un bouton en haut à droite de l'écran (la place est libre aujourd'hui) ouvre les outils. Je trouve ça pertinent : les outils vont se multiplier (Cuisine, Muscu plus tard), et les mêler à l'historique alourdirait le menu de gauche. Seule réserve : sur Android, glisser depuis le bord droit sert déjà à « Retour » (navigation par gestes) ; ce menu s'ouvre donc <b>par son bouton</b>, et se ferme en glissant vers la droite ou en touchant à côté.</p>
+<div class="row">
+<div class="opt"><h3>A. Menu des outils à droite <span class="tag">Retenu</span></h3>
+<p>Écran de discussion : <span class="ib"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg></span> à gauche ouvre les discussions, <span class="ib"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></svg></span> à droite ouvre les outils.</p>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg></span><span class="t" style="font-size:16px">Idées de repas</span><span class="ic right on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></svg></span></div>
+<div class="ubub">Des idées de repas pour la semaine ?</div>
+<div class="reply"><div class="head">Murphy</div><p class="txt">Lundi, un curry de lentilles ; mardi, des pâtes au pesto…</p></div>
+<div class="scrim"></div>
+<div class="tools">
+<div class="th"><span>Outils</span><span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></span></div>
+<div class="entry"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h8" /><path d="M13 12h8" /><path d="M13 19h8" /><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" /></svg></span>Listes<span class="ct">5 à faire</span></div>
+<div class="entry"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg></span>Rappels<span class="ct">2 aujourd'hui</span></div>
+<div class="grp">Plus tard</div>
+<div class="entry dim"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" /><path d="M7 2v20" /><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2zm0 0v7" /></svg></span>Cuisine</div>
+<div class="entry dim"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z" /><path d="m2.5 21.5 1.4-1.4" /><path d="m20.1 3.9 1.4-1.4" /><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z" /><path d="m9.6 14.4 4.8-4.8" /></svg></span>Muscu</div>
+</div>
+</div>
+<p class="note">« Plus tard » n'apparaîtra pas dans l'appli tant que ces pages n'existent pas : c'est ici pour montrer où elles iront.</p>
+</div>
+
+<div class="opt"><h3>A. Le menu de gauche, inchangé</h3>
+<p>Il ne garde que les discussions, avec des icônes à la place des signes en texte d'aujourd'hui.</p>
+<div class="phone"><div class="drawer">
+<div class="dh"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true"><g fill="var(--accent)"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="var(--face)"/><circle cx="62" cy="38" r="7" fill="var(--face)"/><path d="M41 50 Q50 60 59 50" stroke="var(--face)" stroke-width="6.5" stroke-linecap="round" fill="none"/></svg>Murphy</div>
+<div class="btn"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" /></svg></span>Nouvelle discussion</div>
+<div class="grp">Aujourd'hui</div>
+<div class="conv on">Idées de repas pour la semaine</div>
+<div class="conv">Réviser le vélo</div>
+<div class="grp">Hier</div>
+<div class="conv">Cadeau d'anniversaire</div>
+<div class="conv">Trajet pour Lisbonne</div>
+<div class="grow"></div>
+<div class="entry"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg></span>Réglages</div>
+</div></div></div>
+
+<div class="opt"><h3>B. Tout dans le menu de gauche <span class="tag alt">Autre</span></h3>
+<p>Ma première idée : Listes et Rappels sous « Nouvelle discussion ». Un seul menu, mais il grossit à chaque nouvel outil.</p>
+<div class="phone"><div class="drawer">
+<div class="dh"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true"><g fill="var(--accent)"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="var(--face)"/><circle cx="62" cy="38" r="7" fill="var(--face)"/><path d="M41 50 Q50 60 59 50" stroke="var(--face)" stroke-width="6.5" stroke-linecap="round" fill="none"/></svg>Murphy</div>
+<div class="btn"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" /></svg></span>Nouvelle discussion</div>
+<div class="entry"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h8" /><path d="M13 12h8" /><path d="M13 19h8" /><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" /></svg></span>Listes<span class="ct">5 à faire</span></div>
+<div class="entry"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg></span>Rappels<span class="ct">2 aujourd'hui</span></div>
+<div class="sep"></div>
+<div class="grp">Aujourd'hui</div>
+<div class="conv on">Idées de repas pour la semaine</div>
+<div class="conv">Réviser le vélo</div>
+<div class="grp">Hier</div>
+<div class="conv">Cadeau d'anniversaire</div>
+<div class="grow"></div>
+<div class="entry"><span class="ei"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg></span>Réglages</div>
+</div></div></div>
+</div>
+
+<!-- ======================= 2. LISTES ======================= -->
+<h2 id="listes">2. Listes</h2>
+<p class="lead">La page « Listes », puis une liste ouverte. Cocher fait descendre l'élément, barré ; « Vider les cochés » les retire. Appui long sur un élément : modifier ou supprimer. Le menu <span class="ib"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle cx="12" cy="19" r="1" /></svg></span> de la liste : renommer, supprimer (avec confirmation).</p>
+<div class="row">
+<div class="opt"><h3>Toutes les listes</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg></span><span class="t">Listes</span></div>
+<div class="card">
+<div class="li"><span class="n">Courses</span><span class="s">4 à faire</span><span class="chev"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span></div>
+<div class="li"><span class="n">À faire</span><span class="s">1 à faire</span><span class="chev"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span></div>
+<div class="li"><span class="n">Idées cadeaux</span><span class="s">tout est fait</span><span class="chev"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span></div>
+</div>
+<div class="add"><span class="plus"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></span>Nouvelle liste</div>
+<p class="note">Sans aucune liste : « Pas encore de liste. Crée-en une ici, ou demande à Murphy : “Fais-moi une liste de courses”. »</p>
+</div></div>
+
+<div class="opt"><h3>Une liste : Courses</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></span><span class="t">Courses</span><span class="ic right"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle cx="12" cy="19" r="1" /></svg></span></div>
+<div class="add"><span class="plus"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></span>Ajouter un élément</div>
+<div>
+<div class="item"><span class="box"></span>Lait</div>
+<div class="item"><span class="box"></span>6 œufs</div>
+<div class="item"><span class="box"></span>Pain complet</div>
+<div class="item"><span class="box"></span>Lessive</div>
+</div>
+<div class="sub"><span>Cochés (2)</span><span class="link">Vider les cochés</span></div>
+<div>
+<div class="item done"><span class="box on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span>Tomates</div>
+<div class="item done"><span class="box on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span>Café</div>
+</div>
+</div></div>
+</div>
+
+<!-- ======================= 3. DISCUSSION LISTES ======================= -->
+<h2 id="discussion-listes">3. Listes dans la discussion</h2>
+<p class="lead">Ajouter, cocher, retirer : Murphy le fait directement et montre une petite carte qui mène à la liste. Supprimer une liste entière : une carte à confirmer, comme pour les issues.</p>
+<div class="row">
+<div class="opt"><h3>Ajout direct</h3>
+<div class="phone short">
+<div class="ubub">Ajoute du lait et des œufs aux courses</div>
+<div class="reply"><div class="head">Murphy</div>
+<p class="txt">C'est noté, il y a maintenant 4 choses sur ta liste de courses.</p>
+<div class="mini"><div class="k">Courses · ajouté</div><div class="v">Lait, 6 œufs</div><div class="acts"><span class="pill">Voir la liste</span></div></div>
+</div></div></div>
+
+<div class="opt"><h3>Suppression à confirmer</h3>
+<div class="phone short">
+<div class="ubub">Supprime la liste idées cadeaux, c'est passé</div>
+<div class="reply"><div class="head">Murphy</div>
+<p class="txt">Je te propose de la supprimer, confirme ci-dessous.</p>
+<div class="mini"><div class="k">Supprimer la liste</div><div class="v">Idées cadeaux · 5 éléments</div><div class="acts"><span class="pill dan">Supprimer</span><span class="pill">Annuler</span></div></div>
+</div></div></div>
+</div>
+
+<!-- ======================= 4. RAPPELS ======================= -->
+<h2 id="rappels">4. Rappels</h2>
+<p class="lead">De haut en bas : les minuteurs en cours, les rappels à venir triés par date, les passés repliés. <span class="ib"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></span> pour créer ; toucher un rappel pour le modifier (texte, date et heure avec les sélecteurs du téléphone, répétition) ou l'annuler.</p>
+<div class="row">
+<div class="opt"><h3>La page Rappels</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg></span><span class="t">Rappels</span><span class="ic right"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="M12 5v14" /></svg></span></div>
+<div class="timer"><span class="cd">08:42</span><span class="lb">Pâtes</span><span class="pill">Arrêter</span></div>
+<div class="sub"><span>À venir</span></div>
+<div class="card">
+<div class="rm"><div class="when">18:30<small>aujourd'hui</small></div><div><div class="what">Appeler le garage</div></div></div>
+<div class="rm"><div class="when">21:00<small>aujourd'hui</small></div><div><div class="what">Prendre mes médocs</div><div class="rep"><span class="ri"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></svg></span>tous les jours</div></div></div>
+<div class="rm"><div class="when">08:00<small>lun. 14 déc.</small></div><div><div class="what">Sortir les poubelles</div><div class="rep"><span class="ri"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></svg></span>chaque lundi</div></div></div>
+<div class="rm"><div class="when">10:00<small>1ᵉʳ janv.</small></div><div><div class="what">Payer le loyer</div><div class="rep"><span class="ri"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></svg></span>chaque mois, le 1ᵉʳ</div></div></div>
+</div>
+<div class="fold"><span>Passés et faits (6)</span><span class="ib"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></span></div>
+</div></div>
+
+<div class="opt"><h3>Autorisation refusée</h3>
+<div class="phone short">
+<div class="top"><span class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg></span><span class="t">Rappels</span></div>
+<div class="mini" style="border-color:#5b2323"><div class="v">Les notifications sont bloquées</div><p style="margin:4px 0 0;color:var(--muted)">Tes rappels sont enregistrés, mais le téléphone ne pourra pas sonner.</p><div class="acts"><span class="pill pri">Ouvrir les paramètres</span></div></div>
+<p class="note">La première fois que tu crées un rappel, l'appli demande l'autorisation des notifications (et des alarmes exactes si Android le demande), avec une phrase qui explique pourquoi.</p>
+</div></div>
+</div>
+
+<!-- ======================= 5. NOTIFICATIONS ======================= -->
+<h2 id="notifs">5. Notifications</h2>
+<p class="lead">Rendu approximatif : c'est Android qui dessine les notifications (son icône sera la mascotte). Le rappel respecte le mode silencieux ; le minuteur sonne comme une alarme, même en silencieux, jusqu'à « Arrêter » (ou environ une minute si Android ne permet pas mieux).</p>
+<div class="row">
+<div class="opt"><h3>Un rappel</h3>
+<div class="lock">
+<div class="clock">18:30</div><div class="date">lundi 7 décembre</div>
+<div class="notif"><div class="app"><span class="ri"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg></span>Murphy · maintenant</div><div class="ti">Appeler le garage</div><div class="bd">Rappel de 18:30</div>
+<div class="na"><span>Dans 10 min</span><span>Dans 1 h</span><span>Fait</span></div></div>
+</div>
+<p class="note">Toucher la notification ouvre la page Rappels. Pour un rappel répété, « Fait » vaut pour cette fois.</p>
+</div>
+
+<div class="opt"><h3>Un minuteur</h3>
+<div class="lock">
+<div class="clock">19:12</div><div class="date">lundi 7 décembre</div>
+<div class="notif alarm"><div class="app"><span class="ri"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2" /><line x1="12" x2="15" y1="14" y2="11" /><circle cx="12" cy="14" r="8" /></svg></span>Murphy · minuteur</div><div class="ti">Pâtes : c'est l'heure !</div><div class="bd">Minuteur de 12 min terminé</div>
+<div class="na"><span class="stop">Arrêter</span></div></div>
+</div>
+</div>
+</div>
+
+<!-- ======================= 6. DISCUSSION RAPPELS ======================= -->
+<h2 id="discussion-rappels">6. Rappels dans la discussion</h2>
+<p class="lead">Murphy crée directement et montre une carte avec « Annuler ». Si l'heure est floue, il demande au lieu de deviner.</p>
+<div class="row">
+<div class="opt"><h3>Rappel répété</h3>
+<div class="phone short">
+<div class="ubub">Rappelle-moi de sortir les poubelles tous les lundis à 8 h</div>
+<div class="reply"><div class="head">Murphy</div>
+<p class="txt">C'est fait, je te le rappellerai chaque lundi.</p>
+<div class="mini"><div class="k">Rappel</div><div class="v">Sortir les poubelles</div><p style="margin:2px 0 0;color:var(--muted)">Lun. 14 déc. à 08:00 · <span class="ri"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></svg></span>chaque lundi</p><div class="acts"><span class="pill">Annuler</span><span class="pill">Voir les rappels</span></div></div>
+</div></div></div>
+
+<div class="opt"><h3>Minuteur et heure floue</h3>
+<div class="phone short">
+<div class="ubub">Minuteur 12 min pour les pâtes</div>
+<div class="reply"><div class="head">Murphy</div>
+<div class="mini"><div class="k">Minuteur</div><div class="v">Pâtes · 12:00</div><div class="acts"><span class="pill">Arrêter</span></div></div>
+</div>
+<div class="ubub">Et rappelle-moi d'appeler maman ce soir</div>
+<div class="reply"><div class="head">Murphy</div>
+<p class="txt">D'accord. À quelle heure ce soir ?</p>
+</div></div></div>
+</div>
+
+</main>
+</body>
+</html>
