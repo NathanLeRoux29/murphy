@@ -416,7 +416,7 @@ describe('menu de côté', () => {
     await fireEvent.press(within(menu()).getByTestId('drawer-new-conversation'));
 
     expect(screen).toHavePathname('/');
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-greeting')).toBeOnTheScreen();
     expect(screen.queryByTestId('drawer-content')).toBeNull();
     // Other conversations exist: the screen stays all the same, the user asked for it.
     await act(async () => {

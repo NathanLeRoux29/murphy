@@ -15,6 +15,7 @@ import { MessageBubble } from '../../components/MessageBubble';
 import { Murphy } from '../../components/Murphy';
 import { useKeyboardShown } from '../../components/useKeyboardShown';
 import type { LocalPhoto } from '../../photos/files';
+import { INTRO_GREETING, momentOf, pickGreeting, type Greeting } from '../../format/greetings';
 import { useConversationStore, type ActionResult } from '../../state/conversations';
 import { messageContent } from '../../state/messageContent';
 import { useMessageStore } from '../../state/messages';
@@ -81,9 +82,30 @@ function useOpeningRule(): () => void {
   }, []);
 }
 
+/** What the screen shows while waiting: the greeting phrase, and whether it is night. */
+interface Welcome {
+  greeting: Greeting;
+  night: boolean;
+}
+
 /**
- * « Nouvelle discussion » (spec §3.3): the mascot, « Salut, moi c'est Murphy. », « De quoi
- * veux-tu parler ? » and the input bar. Opening it calls nothing on the server: the conversation
+ * The welcome of a visit: a phrase drawn once, from the personalized phrases when there are any,
+ * otherwise from the moment's list (joined by the weekend's). Without any conversation yet, Murphy
+ * introduces itself instead. At night, the mascot sleeps.
+ */
+function drawWelcome(hasConversations: boolean): Welcome {
+  const now = new Date();
+  return {
+    greeting: hasConversations ? pickGreeting({ now, random: Math.random }) : INTRO_GREETING,
+    night: momentOf(now) === 'night',
+  };
+}
+
+/**
+ * « Nouvelle discussion » (spec §3.3): the mascot, a greeting phrase (the introduction « Salut,
+ * moi c'est Murphy. » until the first conversation exists), « De quoi veux-tu parler ? » and the
+ * input bar. The phrase is drawn once per visit: it does not change while the screen is in view,
+ * and a new draw happens on each return. Opening it calls nothing on the server: the conversation
  * is created only by the first send, which then sends the message through the message store and
  * opens the conversation. The menu keeps this screen mounted: a draft stays until it is sent, and
  * so does a message not sent, with « Réessayer ».
@@ -99,6 +121,20 @@ export default function NewConversationScreen() {
   // after it does not bring the user back.
   const leaves = useRef(0);
   const disarmOpeningRule = useOpeningRule();
+  // Whether a conversation exists, read at the draw: the list may load or change while the
+  // greeting is in view, and it must not change then. The ref is synced after each render.
+  const hasConversations = useConversationStore((state) => state.conversations.length > 0);
+  const hasConversationsAtDraw = useRef(hasConversations);
+  useEffect(() => {
+    hasConversationsAtDraw.current = hasConversations;
+  }, [hasConversations]);
+  const [welcome, setWelcome] = useState(() => drawWelcome(hasConversations));
+  // One draw per visit: on each return to the screen, and never while it is in view.
+  useFocusEffect(
+    useCallback(() => {
+      setWelcome(drawWelcome(hasConversationsAtDraw.current));
+    }, []),
+  );
 
   useFocusEffect(
     useCallback(
@@ -186,11 +222,11 @@ export default function NewConversationScreen() {
       </View>
 
       <View style={styles.welcome}>
-        <Murphy mood="content" size={MASCOT_SIZE} />
-        <Text accessibilityRole="header" style={styles.greeting}>
-          Salut, moi c’est Murphy.
+        <Murphy mood={welcome.night ? 'dodo' : 'content'} size={MASCOT_SIZE} />
+        <Text accessibilityRole="header" testID="home-greeting" style={styles.greeting}>
+          {welcome.greeting.title}
         </Text>
-        <Text style={styles.question}>De quoi veux-tu parler ?</Text>
+        <Text style={styles.question}>{welcome.greeting.question}</Text>
       </View>
 
       {first !== null && (
