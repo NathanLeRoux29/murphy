@@ -104,6 +104,14 @@ describe('the expression the tool evaluates', () => {
     expect(await resultOf('180° in rad')).toBe('3.14159265358979 rad');
   });
 
+  it('converts minutes, however they are written', async () => {
+    expect(await resultOf('2 min to s')).toBe('120 s');
+    expect(await resultOf('2min to s')).toBe('120 s');
+    expect(await resultOf('2 minute to s')).toBe('120 s');
+    // The target unit reads under the name it was translated to.
+    expect(await resultOf('5 sec to min')).toBe('0.0833333333333333 minute');
+  });
+
   it('accepts the French decimal comma outside functions, and the semicolon inside them', async () => {
     expect(await resultOf('3,5 + 1')).toBe('4.5');
     // A French decimal reading, kept as documented: « 1,234 » is one and two hundredths…
@@ -145,6 +153,41 @@ describe('the expression the tool refuses', () => {
       expect(refused.ok).toBe(false);
       expect(refused.error ?? '').toMatch(/^(Invalid expression|This expression uses a forbidden)/);
     }
+  });
+
+  it('refuses a method call, whatever the object it hangs on, and the sandbox stays clean', async () => {
+    const forbidden = 'This expression uses a forbidden function.';
+    // The method name is allowed, the object is not: evaluated, it would define a fake « km »
+    // unit and corrupt every later conversion of the shared worker.
+    expect(await calculated('createUnit("km", "1 m", {override: true}).abs(1)')).toMatchObject({
+      ok: false,
+      error: forbidden,
+    });
+    expect(await resultOf('5 km to m')).toBe('5000 m');
+    expect(await calculated('config({number: "number"}).sqrt(4)')).toMatchObject({
+      ok: false,
+      error: forbidden,
+    });
+    expect(await resultOf('0.1 + 0.2')).toBe('0.3');
+    expect(await calculated('random(1).abs(1)')).toMatchObject({ ok: false, error: forbidden });
+    expect(await calculated('parse("1").sqrt(1)')).toMatchObject({ ok: false, error: forbidden });
+    expect(await calculated('zeros([10^8]).abs(1)')).toMatchObject({ ok: false, error: forbidden });
+    // The worker answers the next call: nothing died refusing these.
+    expect(await resultOf('1 + 1')).toBe('2');
+  });
+
+  it('refuses text constants: a calculation holds no words', async () => {
+    const forbidden = 'This expression uses a forbidden function.';
+    expect(await calculated('"abc"')).toMatchObject({ ok: false, error: forbidden });
+    expect(await calculated('"1e400" + 1')).toMatchObject({ ok: false, error: forbidden });
+  });
+
+  it('refuses a matrix raised to a power, and keeps small matrices', async () => {
+    expect(await calculated('[[1; 1]; [1; 1]]^(10^15)')).toMatchObject({
+      ok: false,
+      error: 'This expression uses a forbidden function.',
+    });
+    expect(await resultOf('sum([1; 2; 3])')).toBe('6');
   });
 
   it.each([
