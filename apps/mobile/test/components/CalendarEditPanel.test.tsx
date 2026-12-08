@@ -16,7 +16,7 @@ import { ACTION_ID, CALENDAR_REF, calendarAction, OTHER_CALENDAR_REF } from '../
 
 // Le sélecteur de date et d'heure est un module natif : une doublure le remplace (voir le
 // fichier partagé), qui répond ce que le téléphone donnerait.
-import { mockGivenTime } from '../mockDateTimePicker';
+import { mockGivenDate, mockGivenTime } from '../mockDateTimePicker';
 
 jest.mock('@react-native-community/datetimepicker', () => {
   const { MockDateTimePicker } =
@@ -65,6 +65,9 @@ const announcePolitely = jest.spyOn(AccessibilityInfo, 'announceForAccessibility
 
 beforeEach(() => {
   announcePolitely.mockClear();
+  // La doublure répond la même chose à chaque test, quel que soit celui d'avant.
+  mockGivenTime.current = new Date(2026, 11, 8, 16, 30, 0, 0);
+  mockGivenDate.current = new Date(2026, 11, 9, 12, 0, 0, 0);
 });
 
 async function openEdit(action: Action = calendarAction(), handlers = fakeHandlers()) {
@@ -153,8 +156,9 @@ describe('le panneau « Modifier » de l’agenda', () => {
     await fireEvent.press(screen.getByTestId('action-edit-picker-dismiss'));
     expect(screen.getByTestId('action-edit-end')).toHaveTextContent('15 h 30');
 
-    // Le début choisi à 16 h 30, la fin se donne par la durée : 1 h de plus.
+    // Le début choisi à 16 h 30, la fin se donne par la durée choisie : 1 h de plus.
     await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    await fireEvent.press(screen.getByTestId('action-edit-duration-60'));
     await fireEvent.press(screen.getByTestId('action-edit-save'));
     await settle();
 
@@ -558,6 +562,356 @@ describe('le panneau « Modifier » de l’agenda', () => {
     expect(handlers.edit).toHaveBeenCalledWith(
       ACTION_ID,
       expect.objectContaining({ start: '2026-12-09T23:30', end: '2026-12-10T00:30' }) as unknown,
+    );
+  });
+
+  it('déplacer la date d’une soirée qui passe minuit garde sa durée', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const evening = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T23:00', end: '2026-12-09T00:30' },
+        },
+      },
+    });
+    const handlers = await openEdit(evening);
+
+    // Au 5, puis au 9, puis au 15 : la fin suit du même nombre de jours à chaque fois.
+    mockGivenDate.current = new Date(2026, 11, 5, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('dimanche 6 décembre');
+
+    mockGivenDate.current = new Date(2026, 11, 9, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('jeudi 10 décembre');
+
+    mockGivenDate.current = new Date(2026, 11, 15, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mercredi 16 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-15T23:00', end: '2026-12-16T00:30' }) as unknown,
+    );
+  });
+
+  it('déplacer la date d’une soirée de 23 h à 0 h garde sa durée', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const evening = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T23:00', end: '2026-12-09T00:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(evening);
+
+    mockGivenDate.current = new Date(2026, 11, 9, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('jeudi 10 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-09T23:00', end: '2026-12-10T00:00' }) as unknown,
+    );
+  });
+
+  it('déplacer la date d’un créneau de 0 h à 0 h le lendemain garde ses vingt-quatre heures', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const wholeDay = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T00:00', end: '2026-12-09T00:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(wholeDay);
+
+    mockGivenDate.current = new Date(2026, 11, 9, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('jeudi 10 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-09T00:00', end: '2026-12-10T00:00' }) as unknown,
+    );
+  });
+
+  it('déplacer le week-end d’une semaine garde sa longueur', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const weekend = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-11T18:00', end: '2026-12-13T20:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(weekend);
+
+    mockGivenDate.current = new Date(2026, 11, 18, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('dimanche 20 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-18T18:00', end: '2026-12-20T20:00' }) as unknown,
+    );
+  });
+
+  it('une journée entière déplacée garde sa longueur', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const span = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, allDay: true, start: '2026-12-08', end: '2026-12-10' },
+        },
+      },
+    });
+    const handlers = await openEdit(span);
+
+    mockGivenDate.current = new Date(2026, 11, 20, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mardi 22 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-20', end: '2026-12-22', allDay: true }) as unknown,
+    );
+  });
+
+  it('une date de fin posée à la main ne suit plus le jour du début', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const span = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, allDay: true, start: '2026-12-08', end: '2026-12-10' },
+        },
+      },
+    });
+    const handlers = await openEdit(span);
+
+    // L'utilisateur pose lui-même la fin au 12, puis déplace le début au 11 : la fin reste au 12.
+    mockGivenDate.current = new Date(2026, 11, 12, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-enddate'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('samedi 12 décembre');
+
+    mockGivenDate.current = new Date(2026, 11, 11, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('samedi 12 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-11', end: '2026-12-12', allDay: true }) as unknown,
+    );
+  });
+
+  it('« Toute la journée », date déplacée, heures rallumées : la soirée de 23 h à 0 h revient', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const evening = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T23:00', end: '2026-12-09T00:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(evening);
+
+    await fireEvent.press(screen.getByTestId('action-edit-allday'));
+    mockGivenDate.current = new Date(2026, 11, 9, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-allday'));
+
+    expect(screen.queryByTestId('action-edit-error')).toBeNull();
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('jeudi 10 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-09T23:00', end: '2026-12-10T00:00' }) as unknown,
+    );
+  });
+
+  it('« Toute la journée », date déplacée, heures rallumées : le créneau de 0 h à 0 h revient', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const wholeDay = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T00:00', end: '2026-12-09T00:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(wholeDay);
+
+    await fireEvent.press(screen.getByTestId('action-edit-allday'));
+    mockGivenDate.current = new Date(2026, 11, 9, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-allday'));
+
+    expect(screen.queryByTestId('action-edit-error')).toBeNull();
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('jeudi 10 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-09T00:00', end: '2026-12-10T00:00' }) as unknown,
+    );
+  });
+
+  it('ouvrir « Durée » sur un week-end ne change rien, et revenir à l’heure de fin non plus', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const weekend = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-11T18:00', end: '2026-12-13T20:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(weekend);
+
+    // Cinquante heures : aucun des choix ne correspond, rien n'est coché.
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    for (const minutes of [30, 60, 90, 120]) {
+      expect(
+        screen.getByTestId(`action-edit-duration-${String(minutes)}`).props['accessibilityState'],
+      ).toMatchObject({ checked: false });
+    }
+
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-end'));
+    expect(screen.getByTestId('action-edit-end')).toHaveTextContent('20 h');
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('dimanche 13 décembre');
+
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), 'Weekend chez Léa');
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-11T18:00', end: '2026-12-13T20:00' }) as unknown,
+    );
+  });
+
+  it('ouvrir « Durée » sur une soirée de 23 h à 0 h 30 : « 1 h 30 » coché, rien à enregistrer', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const evening = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T23:00', end: '2026-12-09T00:30' },
+        },
+      },
+    });
+    await openEdit(evening);
+
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+
+    expect(screen.getByTestId('action-edit-duration-90').props['accessibilityState']).toMatchObject(
+      { checked: true },
+    );
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('une longueur qui n’est pas un des choix : « Durée » n’envoie rien d’autre que ce qui est montré', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const odd = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T14:00', end: '2026-12-08T16:45' },
+        },
+      },
+    });
+    const handlers = await openEdit(odd);
+
+    // Une heure quarante-cinq : aucun des choix ne correspond, rien n'est recalculé.
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    for (const minutes of [30, 60, 90, 120]) {
+      expect(
+        screen.getByTestId(`action-edit-duration-${String(minutes)}`).props['accessibilityState'],
+      ).toMatchObject({ checked: false });
+    }
+
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), 'Réunion longue');
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08T14:00', end: '2026-12-08T16:45' }) as unknown,
     );
   });
 

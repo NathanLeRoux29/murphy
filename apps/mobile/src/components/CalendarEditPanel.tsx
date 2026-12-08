@@ -5,7 +5,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 
 import {
   calendarEdit,
-  carriedEndDate,
+  endDateAfterMove,
   frenchDateLong,
   frenchTime,
   MAX_EVENT_TITLE_LENGTH,
@@ -28,7 +28,9 @@ import { useSender } from './useSender';
  * (`@react-native-community/datetimepicker`, a native module: a new APK). The times are those
  * the card holds, in the zone the server gave — the phone's zone never touches them. «
  * Enregistrer » sends the arguments (`PATCH /actions/:id`); the card comes back from the server
- * with its overlaps computed again. Modal, at the top for the keyboard: the system's back closes
+ * with its overlaps computed again. Moving the date of the start moves the end by the same
+ * number of days — the length of the event is kept — until the user sets the end day themselves.
+ * Modal, at the top for the keyboard: the system's back closes
  * it without changing anything, except while the server is answering.
  */
 
@@ -80,12 +82,16 @@ const PROBLEM_TEXTS = {
 /** What a breakdown (`503 unavailable`) says, in the issue's own words. */
 const UNAVAILABLE_TEXT = 'Google Agenda ne répond pas. Réessaie dans un instant.';
 
-/** The length of an event, in minutes, when the panel offers it as one of its lengths. */
+/**
+ * The length of an event, in minutes, when the panel offers it as one of its lengths: the real
+ * length, from the start stamp to the end stamp — a soirée that crosses midnight counts too.
+ */
 function durationOf(form: CalendarForm): Duration | null {
   if (form.allDay) return null;
-  const from = Number(form.start.slice(0, 2)) * 60 + Number(form.start.slice(3, 5));
-  const to = Number(form.end.slice(0, 2)) * 60 + Number(form.end.slice(3, 5));
-  const length = to - from;
+  const length = Math.round(
+    (Date.parse(`${form.endDate}T${form.end}Z`) - Date.parse(`${form.date}T${form.start}Z`)) /
+      60_000,
+  );
   return DURATIONS.some(({ minutes }) => minutes === length) ? (length as Duration) : null;
 }
 
@@ -109,23 +115,17 @@ export function CalendarEditPanel({
   onClose,
 }: CalendarEditPanelProps) {
   const [form, setForm] = useState<CalendarForm>(before);
-  /** How the end is given, and the length it stands for when by how long. */
+  /** How the end is given, and the length it stands for when by how long — none until chosen. */
   const [endMode, setEndMode] = useState<EndMode>('end');
-  const [duration, setDuration] = useState<Duration>(durationOf(before) ?? 60);
+  const [duration, setDuration] = useState<Duration | null>(durationOf(before));
+  /** Whether the user set the end day themselves: the start day no longer carries it. */
+  const [endDateTouched, setEndDateTouched] = useState(false);
   /** The picker shown, `null` for none: one at a time. */
   const [picker, setPicker] = useState<'date' | 'enddate' | 'start' | 'end' | null>(null);
   const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
 
-  const resolved = resolvedForm(form, endMode, duration);
-  /**
-   * What « Enregistrer » sends, end day carried with the start day: the fields show exactly it.
-   * In the mode « Durée » the end day is derived from the start and the length — carrying it
-   * again could pull it back onto the start's day and block a move the length allows.
-   */
-  const shown: CalendarForm =
-    endMode === 'dur' && !form.allDay
-      ? resolved
-      : { ...resolved, endDate: carriedEndDate(before, resolved) };
+  /** What « Enregistrer » sends: the fields show exactly it. */
+  const shown: CalendarForm = resolvedForm(form, endMode, duration);
   const edit = calendarEdit(card, args, before, shown);
 
   function change(next: Partial<CalendarForm>) {
@@ -135,8 +135,14 @@ export function CalendarEditPanel({
 
   function switchEndMode(mode: EndMode) {
     setEndMode(mode);
-    // Coming back to the hour, the field takes what the length gave: never a stale value.
-    if (mode === 'end') setForm((current) => resolvedForm(current, 'dur', duration));
+    if (mode === 'dur') {
+      // Opening the tab changes nothing: the real length of the event is checked when it is one
+      // of the choices, nothing is when it is not, and nothing is recomputed until a choice.
+      setDuration(durationOf(form));
+    } else if (duration !== null) {
+      // Coming back to the hour, the field takes what a chosen length gave: never a stale value.
+      setForm((current) => resolvedForm(current, 'dur', duration));
+    }
   }
 
   function save() {
@@ -431,9 +437,15 @@ export function CalendarEditPanel({
           is24Hour
           onValueChange={(_event, date) => {
             setPicker(null);
-            if (picker === 'date') change({ date: dayOf(date) });
-            else if (picker === 'enddate') change({ endDate: dayOf(date) });
-            else if (picker === 'start') change({ start: timeOf(date) });
+            if (picker === 'date') {
+              // Moving the start day carries the end day by the same number of days — the
+              // length of the event is kept — unless the user set the end day themselves.
+              const next = dayOf(date);
+              change({ date: next, endDate: endDateAfterMove(form, next, endDateTouched) });
+            } else if (picker === 'enddate') {
+              change({ endDate: dayOf(date) });
+              setEndDateTouched(true);
+            } else if (picker === 'start') change({ start: timeOf(date) });
             else {
               const time = timeOf(date);
               // An end hour that follows the start on the same day needs no other day — but only
@@ -477,10 +489,15 @@ function dayShifted(day: string, days: number): string {
 
 /**
  * The form « Enregistrer » sends: in the mode « Durée », the end is the start carried by the
- * length, the day going with it when it passes midnight.
+ * length the user chose, the day going with it when it passes midnight. Without a chosen length
+ * — none of the choices matched the event as it stood — the form stands as it is.
  */
-function resolvedForm(form: CalendarForm, endMode: EndMode, duration: Duration): CalendarForm {
-  if (form.allDay || endMode !== 'dur') return form;
+function resolvedForm(
+  form: CalendarForm,
+  endMode: EndMode,
+  duration: Duration | null,
+): CalendarForm {
+  if (form.allDay || endMode !== 'dur' || duration === null) return form;
   const at = minutesOf(form.start) + duration;
   return {
     ...form,
