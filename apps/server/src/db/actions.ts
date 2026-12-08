@@ -76,7 +76,8 @@ export function shownAction({
     args: argsForApp(args),
     ...(result === undefined ? {} : { result }),
     ...(failure === undefined ? {} : { failure }),
-    ...(halfDone === true ? { halfDone } : {}),
+    // The flag says what a retry will find: it means something on a failed action alone.
+    ...(state === 'failed' && halfDone === true ? { halfDone } : {}),
   };
 }
 
@@ -366,21 +367,29 @@ export function createActionStore(
       return stored(row);
     },
     start(id) {
-      // A new attempt knows no reason of failure yet: the last one, and what was half done, are
-      // gone with it.
-      return transition(id, OPEN, { state: 'running', failure: null, halfDone: null });
+      // A new attempt knows no reason of failure yet: the last one goes with it. What was half
+      // done stays: the cut an earlier attempt made is still in place, nothing undoes it.
+      return transition(id, OPEN, { state: 'running', failure: null });
     },
     finish(id, outcome) {
       const result = outcome.state === 'done' ? outcome.result : undefined;
       const failure = outcome.state === 'failed' ? outcome.failure : undefined;
-      const halfDone = outcome.state === 'failed' ? outcome.halfDone : undefined;
+      // On a failure, the flag of an earlier attempt stands until the action ends: this attempt
+      // may have stopped before the cut it tells of, which is still there all the same.
+      const previous = rowOf(id);
+      const halfDone =
+        outcome.state === 'failed'
+          ? outcome.halfDone === true || previous?.halfDone === true
+            ? true
+            : null
+          : null;
       const [row] = db
         .update(actions)
         .set({
           state: outcome.state,
           result: result === undefined ? null : JSON.stringify(result),
           failure: failure ?? null,
-          halfDone: failure === undefined ? null : (halfDone ?? null),
+          halfDone,
           updatedAt: version(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))

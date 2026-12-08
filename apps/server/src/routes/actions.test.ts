@@ -676,6 +676,38 @@ describe('action routes', () => {
       ]);
     });
 
+    it('keeps the flag of an action half done when a retry fails before the cut', async () => {
+      const results: ToolResult[] = [
+        { ok: false, error: 'Down.', failure: 'outage', halfDone: true },
+        { ok: false, error: 'Down again.', failure: 'outage' },
+      ];
+      const run = vi.fn(() => {
+        const result = results.shift();
+        if (result === undefined) throw new Error('No more results.');
+        return Promise.resolve(result);
+      });
+      const t = await setup(run);
+      const { conversationId, action } = seedAction(t.db);
+
+      expect((await t.confirm(action.id)).json()).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'outage',
+        halfDone: true,
+      });
+      // The second attempt stopped before the cut the flag tells of: it is still there.
+      expect((await t.confirm(action.id)).json()).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'outage',
+        halfDone: true,
+      });
+      expect(await t.actionsOf(conversationId)).toEqual([
+        undefined,
+        [{ ...action, state: 'failed', failure: 'outage', halfDone: true }],
+      ]);
+    });
+
     it('fails when the tool throws, keeping its message out of the answer', async () => {
       const t = await setup(() => Promise.reject(new Error('secret du propriétaire')));
       const { action } = seedAction(t.db);
