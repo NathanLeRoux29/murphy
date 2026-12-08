@@ -161,6 +161,10 @@ describe('parseEcbRates', () => {
     expect(() => parseEcbRates(`${ECB_FILE}<!--`)).toThrow();
   });
 
+  it('refuses a comment that opens another one inside itself', () => {
+    expect(() => parseEcbRates(`${ECB_FILE}<!-- a <!-- b -->`)).toThrow();
+  });
+
   it('answers quickly on a hostile file of the largest size', () => {
     // Openings of tags without any end. The reader stops at MAX_RATES_BYTES, but the parser
     // stays linear whatever it is handed: four times that size, openings without end would

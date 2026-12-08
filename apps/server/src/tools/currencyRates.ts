@@ -33,9 +33,6 @@ export interface CurrencyRatesService {
   rates(): Promise<RatesOutcome>;
 }
 
-/** The longest value of an attribute the file may carry: the tags of the real file are shorter. */
-const MAX_ATTRIBUTE_LENGTH = 200;
-
 /** The longest rate, in characters, and the range it must stay within: the ECB writes small
  * decimals, and anything else is not the daily file. */
 const MAX_RATE_LENGTH = 20;
@@ -45,31 +42,13 @@ const MAX_RATE = 1e7;
 class RatesFormatError extends Error {}
 
 /**
- * The comments of XML, gone: what they hold is never read. One that never ends makes the file
- * refused first — what follows it could hide anything — so what the removal leaves behind can
- * only be text that stood outside of every comment.
+ * The date a file carries, checked as a calendar day: `2026-02-30` rolls over, and is refused.
  */
-function withoutComments(text: string): string {
-  const lastComment = text.lastIndexOf('<!--');
-  if (lastComment >= 0 && !text.includes('-->', lastComment + '<!--'.length)) {
-    throw new RatesFormatError();
-  }
-  return text.replace(/<!--[\s\S]{0,10000}?-->/g, '');
-}
-
-/** The date of the rates, read and checked as a calendar day: the file carries exactly one. */
-function dateOf(text: string): string {
-  const dates = [...text.matchAll(/<Cube\s+time\s*=\s*(['"])(\d{4}-\d{2}-\d{2})\1\s*\/?>/g)];
-  const match = dates[0];
-  if (dates.length !== 1 || match === undefined) throw new RatesFormatError();
-  const date = match[2] ?? '';
-  const [year, month, day] = [
-    Number(date.slice(0, 4)),
-    Number(date.slice(5, 7)),
-    Number(date.slice(8, 10)),
-  ];
+function checkedDate(date: string): string {
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
   const atNoon = new Date(Date.UTC(year, month - 1, day, 12));
-  // A date the calendar does not hold (the 30th of February) rolls over: refused.
   if (
     atNoon.getUTCFullYear() !== year ||
     atNoon.getUTCMonth() !== month - 1 ||
@@ -82,20 +61,33 @@ function dateOf(text: string): string {
 
 /**
  * Reads the daily file of the ECB, strictly and within bounds: no XML parser, hence no entity
- * expansion — the tags are read as plain text by bounded regular expressions, and any entity
- * reference makes the file refused. One date, one entry per currency, no duplicate, at most
- * `MAX_CURRENCIES` of them. The base of the file is EUR, which it does not carry: added at 1.
+ * expansion — the file is read as plain text by one tokenizer that hands over the comments
+ * untouched (what they hold is never read) and the tags of the entries, their attributes
+ * bounded. Any entity reference makes the file refused. One date, one entry per currency, no
+ * duplicate, at most `MAX_CURRENCIES` of them. The base of the file is EUR, which it does not
+ * carry: added at 1.
  */
 export function parseEcbRates(text: string): CurrencyRates {
-  const file = withoutComments(text);
-  if (file.includes('&')) throw new RatesFormatError();
-  const date = dateOf(file);
+  if (text.includes('&')) throw new RatesFormatError();
   const rates: Record<string, string> = { EUR: '1' };
+  let date: string | undefined;
+  let comments = 0;
   // The attributes are bounded: an opening tag that never closes cannot make the scan wander
-  // over the whole file, whatever the number of them.
-  const tags = file.matchAll(new RegExp(`<Cube\\b([^>]{0,${String(MAX_ATTRIBUTE_LENGTH)}})>`, 'g'));
-  for (const tag of tags) {
-    const attributes = tag[1] ?? '';
+  // over the whole file, whatever the number of them (the tags of the real file are far
+  // shorter than the two hundred characters an attribute run may hold here).
+  const tokens = text.matchAll(/<!--[\s\S]{0,10000}?-->|<Cube\b([^>]{0,200})>/g);
+  for (const token of tokens) {
+    if (token[0].startsWith('<!--')) {
+      comments += 1;
+      continue;
+    }
+    const attributes = token[1] ?? '';
+    const time = /\btime\s*=\s*(['"])(\d{4}-\d{2}-\d{2})\1/.exec(attributes)?.[2];
+    if (time !== undefined) {
+      if (date !== undefined) throw new RatesFormatError(); // The file carries exactly one date.
+      date = checkedDate(time);
+      continue;
+    }
     const currency = /\bcurrency\s*=\s*(['"])([A-Z]{3})\1/.exec(attributes)?.[2];
     const rate = /\brate\s*=\s*(['"])(\d+(?:\.\d+)?)\1/.exec(attributes)?.[2];
     if (currency === undefined && rate === undefined) continue; // An opening tag, not an entry.
@@ -109,6 +101,10 @@ export function parseEcbRates(text: string): CurrencyRates {
     rates[currency] = rate;
     if (Object.keys(rates).length > MAX_CURRENCIES) throw new RatesFormatError();
   }
+  // A comment that never ends, or one that opens inside another, hides what follows: the
+  // openers of the file must all have been closed, and a count needs no string of its own.
+  if (text.split('<!--').length - 1 !== comments) throw new RatesFormatError();
+  if (date === undefined) throw new RatesFormatError();
   if (Object.keys(rates).length === 1) throw new RatesFormatError();
   return { date, rates };
 }
