@@ -17,6 +17,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Recherche web avec SearXNG](#recherche-web-avec-searxng)
 - [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
 - [Mémoire](#mémoire)
+- [Rappels et minuteurs](#rappels-et-minuteurs)
 - [Phrases d'accueil](#phrases-daccueil)
 - [Confirmation avant écriture](#confirmation-avant-écriture)
 - [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)
@@ -185,28 +186,38 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 
 ### Routes
 
-| Méthode  | Chemin                              | Rôle                                                                                                 | Succès                               |
-| -------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                                | `200`                                |
-| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`        | `200`                                |
-| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                          | `201`, la conversation               |
-| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                   | `200`, la conversation               |
-| `DELETE` | `/conversations/:id`                | Supprime la conversation, ses messages et leurs photos ; une réponse en cours est abandonnée         | `204`, sans corps                    |
-| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                         | `200`                                |
-| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…", "photos": ["…"] }` ([Photos](#photos)). Réponse en SSE. | `200`, flux `text/event-stream`      |
-| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE.  | `200`, flux `text/event-stream`      |
-| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                 | `200`                                |
-| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                   | `201`, le fait                       |
-| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                            | `200`, le fait                       |
-| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                     | `204`, sans corps                    |
-| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                        | `204`, sans corps                    |
-| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                               | `200`, `{ "events": [...] }`         |
-| `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                   | `200`, l'action                      |
-| `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`      | `200`, l'action                      |
-| `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))              | `201`, `{ "id", "width", "height" }` |
-| `GET`    | `/photos/:id`                       | Rend le fichier d'une photo, en `image/jpeg`                                                         | `200`, le fichier                    |
-| `GET`    | `/calendar/status`                  | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                     | `200`, `{ "state", … }`              |
-| `GET`    | `/greetings?date=AAAA-MM-JJ`        | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil)) | `200`, `{ "greetings": [...] }`      |
+| Méthode  | Chemin                              | Rôle                                                                                                                             | Succès                               |
+| -------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                                                            | `200`                                |
+| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`                                    | `200`                                |
+| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                                                      | `201`, la conversation               |
+| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                                               | `200`, la conversation               |
+| `DELETE` | `/conversations/:id`                | Supprime la conversation, ses messages et leurs photos ; une réponse en cours est abandonnée                                     | `204`, sans corps                    |
+| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                                                     | `200`                                |
+| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…", "photos": ["…"] }` ([Photos](#photos)). Réponse en SSE.                             | `200`, flux `text/event-stream`      |
+| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE.                              | `200`, flux `text/event-stream`      |
+| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                                             | `200`                                |
+| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                                               | `201`, le fait                       |
+| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                                                        | `200`, le fait                       |
+| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                                                 | `204`, sans corps                    |
+| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                                                    | `204`, sans corps                    |
+| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                                                           | `200`, `{ "events": [...] }`         |
+| `GET`    | `/reminders`                        | Les rappels actifs, le prochain à sonner d'abord : `{ "reminders": [...] }` (voir [Rappels et minuteurs](#rappels-et-minuteurs)) | `200`                                |
+| `GET`    | `/reminders/past`                   | Les rappels faits ou annulés, le plus récemment dû d'abord : `{ "reminders": [...] }`                                            | `200`                                |
+| `POST`   | `/reminders`                        | Crée un rappel : corps `{ "text", "dueAt", "timeZone"?, "repeat"? }`                                                             | `201`, le rappel                     |
+| `PATCH`  | `/reminders/:id`                    | Modifie un rappel actif : corps `{ "text"?", "dueAt"?, "timeZone"?, "repeat"? }`                                                 | `200`, le rappel                     |
+| `POST`   | `/reminders/:id/done`               | « Fait » sur un rappel, sans corps                                                                                               | `200`, le rappel                     |
+| `POST`   | `/reminders/:id/snooze`             | Reporte un rappel : corps `{ "minutes": 10 }` ou `{ "minutes": 60 }`                                                             | `200`, le rappel                     |
+| `POST`   | `/reminders/:id/cancel`             | Annule un rappel actif, sans corps                                                                                               | `200`, le rappel                     |
+| `GET`    | `/timers`                           | Les minuteurs non annulés, le prochain à sonner d'abord : `{ "timers": [...] }`                                                  | `200`                                |
+| `POST`   | `/timers`                           | Lance un minuteur : corps `{ "label"?, "durationMs" }`                                                                           | `201`, le minuteur                   |
+| `POST`   | `/timers/:id/cancel`                | Arrête un minuteur en cours, sans corps                                                                                          | `200`, le minuteur                   |
+| `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                                               | `200`, l'action                      |
+| `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`                                  | `200`, l'action                      |
+| `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))                                          | `201`, `{ "id", "width", "height" }` |
+| `GET`    | `/photos/:id`                       | Rend le fichier d'une photo, en `image/jpeg`                                                                                     | `200`, le fichier                    |
+| `GET`    | `/calendar/status`                  | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                                                 | `200`, `{ "state", … }`              |
+| `GET`    | `/greetings?date=AAAA-MM-JJ`        | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil))                             | `200`, `{ "greetings": [...] }`      |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -1140,6 +1151,68 @@ curl -s -X POST "$MURPHY_URL/memory" \
 # Annuler ce que Murphy a fait : l'identifiant de l'événement se lit dans `memory` d'un message
 curl -s -X POST "$MURPHY_URL/memory/events/<id de l'événement>/undo" \
   -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+## Rappels et minuteurs
+
+Murphy garde les **rappels** et les **minuteurs** dans la base SQLite (tables `reminders` et `timers`), derrière le code d'accès comme le reste : rien n'en part vers un autre service, et rien de leur texte ni du libellé d'un minuteur ne va dans les journaux. Les routes ci-dessous servent à l'appli pour la page Rappels et pour la synchronisation des notifications ; les outils de Murphy (créer, annuler, lancer un minuteur) arrivent avec l'interface de la discussion.
+
+### Un rappel
+
+Un **rappel** a la forme `{ "id", "text", "dueAt", "timeZone", "repeat", "status", "doneAt" }` :
+
+- `text` : une phrase courte, de 1 à 120 caractères après retrait des espaces au début et à la fin, sur une seule ligne, sans caractère invisible (la règle des faits de la mémoire) ;
+- `dueAt` : l'instant du **prochain** déclenchement, en UTC (`2026-12-14T08:00:00.000Z`) ;
+- `timeZone` : le fuseau où se lit l'heure du jour du rappel — celui du serveur à la création, sauf si l'appelant en donne un autre ;
+- `repeat` : la répétition, `{ "kind": "none" }`, `{ "kind": "daily" }`, `{ "kind": "weekly", "weekdays": [1, 3] }` ou `{ "kind": "monthly", "monthDay": 31 }`. Les jours de la semaine suivent `Date.getDay()` : `0` est dimanche, `6` est samedi ;
+- `status` : `active`, `done` (fait) ou `cancelled` (annulé) ;
+- `doneAt` : le dernier « Fait », `null` sinon.
+
+**La répétition.** Un rappel répété garde toujours son `dueAt` sur sa **prochaine occurrence** :
+
+- l'heure du jour ne bouge pas, les jours oui : un rappel quotidien de 08:00 sonne à 08:00 chaque jour, dans son fuseau ;
+- **changement d'heure.** Une heure que le changement supprime (02:30 la nuit où Paris passe à l'heure d'été) est reportée après le trou, à la même place dans l'heure perdue : 02:30 sonne 03:30 ce jour-là, comme Google lit les siennes. Une heure qui existe deux fois (02:30 la nuit où Paris revient à l'heure d'hiver) prend la **première**, encore à l'heure d'été ;
+- **mensuel.** Le 29, le 30 ou le 31 tombe le **dernier jour** des mois qui n'en ont pas : le 31 de chaque mois sonne le 28 (ou 29) février, puis de nouveau le 31 mars ;
+- **retard.** Un rappel répété dont l'heure est passée sans action avance à sa **prochaine occurrence future** quand on le lit : une seule sonnerie de rattrapage, jamais les occurrences manquées à la file ;
+- **« Fait ».** Sur un rappel simple, `POST /reminders/:id/done` passe le statut à `done`. Sur un rappel répété, il avance le `dueAt` à l'occurrence suivante et le rappel reste `active` ; fait **avant** l'heure, il saute l'occurrence à venir (pas de nouvelle sonnerie ce jour-là). `doneAt` dit quand il a été fait pour la dernière fois ;
+- **report.** `POST /reminders/:id/snooze` met le rappel en attente **à partir de maintenant** (`{ "minutes": 10 }` ou `{ "minutes": 60 }`, horloge du serveur). La répétition suit la nouvelle heure : un rappel quotidien de 08:00 reporté à 08:10 sonnera ensuite chaque jour à 08:10. Un rappel simple garde son statut `active` ;
+- **création en retard.** Un rappel répété créé avec une heure déjà passée est posé d'emblée sur sa prochaine occurrence ; un rappel simple garde l'heure donnée, même passée (l'appli le montre alors parmi les passés), jusqu'à « Fait » ou « Annuler ».
+
+`GET /reminders` liste les rappels `active`, le prochain à sonner d'abord — et, au passage, fait avancer les répétés en retard. `GET /reminders/past` liste les `done` et `cancelled`, le plus récemment dû d'abord.
+
+`PATCH /reminders/:id` change le texte, l'instant, le fuseau ou la répétition d'un rappel **actif** (les autres répondent `409`) ; un répété déplacé dans le passé est remis sur sa prochaine occurrence. `POST /reminders/:id/cancel` annule un rappel actif : il sort de la liste active et rejoint les passés, sans être supprimé.
+
+**Limites.** 200 rappels actifs au plus (`409` au-delà) ; le texte suit la règle ci-dessus (`400` sinon). Un rappel créé ou modifié avec un fuseau qu'Intl ne connaît pas est refusé (`400`).
+
+### Un minuteur
+
+Un **minuteur** a la forme `{ "id", "label", "endsAt", "status" }` : `label` est son libellé facultatif (même règle que le texte d'un rappel, `null` quand il n'y en a pas), `endsAt` l'instant où il sonne, `status` `running`, `done` ou `cancelled`.
+
+- `POST /timers` le lance : `durationMs` va de **1 000 ms (1 s) à 86 400 000 ms (24 h)**, l'`endsAt` étant compté à partir de maintenant (horloge du serveur). 20 minuteurs en cours au plus (`409` au-delà) ; un minuteur dont le délai est passé libère sa place.
+- Un minuteur dont `endsAt` est passé est **lu `done`** : la lecture l'écrit ainsi, et il refuse alors d'être arrêté (`409`). Il reste dans la liste jusqu'à ce qu'on l'annule.
+- `GET /timers` liste les minuteurs non annulés, le prochain à sonner d'abord ; `POST /timers/:id/cancel` arrête un minuteur en cours.
+
+### Exemples avec `curl`
+
+Avec `MURPHY_URL` et `ACCESS_TOKEN` définis comme dans [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl) :
+
+```bash
+# Créer un rappel chaque lundi à 08:00, heure de Paris (le 14 décembre 2026 est un lundi)
+curl -s -X POST "$MURPHY_URL/reminders" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "text": "Sortir les poubelles", "dueAt": "2026-12-14T07:00:00.000Z", "timeZone": "Europe/Paris", "repeat": { "kind": "weekly", "weekdays": [1] } }'
+
+# « Fait », reporter de dix minutes, annuler
+curl -s -X POST "$MURPHY_URL/reminders/<id>/done" -H "Authorization: Bearer $ACCESS_TOKEN"
+curl -s -X POST "$MURPHY_URL/reminders/<id>/snooze" -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' -d '{ "minutes": 10 }'
+curl -s -X POST "$MURPHY_URL/reminders/<id>/cancel" -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# Lancer un minuteur de douze minutes, puis l'arrêter
+curl -s -X POST "$MURPHY_URL/timers" -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' -d '{ "label": "Pâtes", "durationMs": 720000 }'
+curl -s -X POST "$MURPHY_URL/timers/<id>/cancel" -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ## Phrases d'accueil
