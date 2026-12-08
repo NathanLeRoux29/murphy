@@ -423,7 +423,11 @@ describe('menu de côté', () => {
       await Promise.resolve();
     });
     expect(screen).toHavePathname('/');
-    expect(requests).toHaveLength(before);
+    // Ouvrir l'écran lit en tâche de fond les phrases personnalisées (#264), et rien d'autre :
+    // aucune création de discussion, aucune lecture de messages.
+    const added = requests.slice(before);
+    expect(added).not.toHaveLength(0);
+    expect(added.every((r) => r.method === 'GET' && r.path.startsWith('/greetings'))).toBe(true);
   });
 
   it('« Nouvelle discussion » sur l’écran Nouvelle discussion ferme seulement le menu', async () => {

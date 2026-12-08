@@ -1,13 +1,18 @@
+import type { GreetingPeriod } from '@murphy/shared';
+
 import {
   INTRO_GREETING,
   MOMENT_GREETINGS,
   WEEKEND_GREETINGS,
   DEFAULT_GREETING_QUESTION,
+  localDateOf,
   momentOf,
+  personalizedOf,
   pickGreeting,
   type Greeting,
   type Moment,
 } from '../../src/format/greetings';
+import type { CachedGreetings } from '../../src/greetings/cache';
 
 /** A Saturday (2026-12-12) or a Sunday (2026-12-13), at `hour` local time. */
 function weekendAt(day: 'saturday' | 'sunday', hour: number): Date {
@@ -139,17 +144,42 @@ describe('tirage de la phrase', () => {
     }
   });
 
-  it('tire parmi les phrases personnalisées seules quand il y en a', () => {
+  it('mêle les phrases personnalisées aux préenregistrées du moment, et les rend deux fois plus probables', () => {
     const personalized: Greeting[] = [
       { title: 'Salut Sam ! Prêt pour la muscu de ce soir ?', question: 'On y va ?' },
+    ];
+    const now = weekdayAt(9);
+    const pool = poolOf(now);
+    // Chaque personnalisée entre deux fois : la liste porte 4 préenregistrées + 2 fois la sienne.
+    const expectedPool = [...pool, personalized[0], personalized[0]];
+    expect(expectedPool).toHaveLength(6);
+    // Une préenregistrée reste atteignable (début de la liste)…
+    expect(pickGreeting({ now, random: () => 0, personalized })).toBe(pool[0]);
+    // … comme une personnalisée (fin de la liste), deux fois plus probable qu'une préenregistrée.
+    expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[0]);
+    // Le tirage reste borné par la liste mêlée, pas par celle du moment seul.
+    expect(expectedPool).toContain(pickGreeting({ now, random: () => 0.9, personalized }));
+  });
+
+  it('mêle les phrases personnalisées à celles du week-end, comme au reste', () => {
+    const personalized: Greeting[] = [
       { title: 'Alors, Lisbonne, ça se précise ?', question: 'On regarde les vols ?' },
     ];
-    expect(pickGreeting({ now: weekdayAt(9), random: () => 0, personalized })).toBe(
-      personalized[0],
-    );
-    expect(personalized[1]).toBe(
-      pickGreeting({ now: weekendAt('saturday', 22), random: () => 0.5, personalized }),
-    );
+    const now = weekendAt('saturday', 9);
+    // Le début de la liste mêlée garde les préenregistrées, week-end compris.
+    expect(pickGreeting({ now, random: () => 0, personalized })).toBe(poolOf(now)[0]);
+    // La fin porte les personnalisées, entrées deux fois.
+    expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[0]);
+  });
+
+  it('garde le tirage de la nuit quand une phrase personnalisée existe : la mascotte reste en dodo', () => {
+    const personalized: Greeting[] = [
+      { title: 'Encore debout ? Une dernière chose ?', question: 'On y regarde ?' },
+    ];
+    const now = weekendAt('saturday', 2);
+    // La nuit, la liste du moment seul compte : le week-end n'y entre pas, la personnalisée oui.
+    expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[0]);
+    expect(MOMENT_GREETINGS.night).toContain(pickGreeting({ now, random: () => 0, personalized }));
   });
 
   it('par défaut, tire au hasard avec Math.random', () => {
@@ -161,5 +191,87 @@ describe('tirage de la phrase', () => {
     } finally {
       randomSpy.mockRestore();
     }
+  });
+});
+
+describe('phrases personnalisées du cache', () => {
+  /** A greeting of the server, prepared for `period`. */
+  function shared(period: GreetingPeriod, title: string, subtitle = 'De quoi veux-tu parler ?') {
+    return { period, title, subtitle };
+  }
+
+  it('rend les phrases d’aujourd’hui du moment actuel, en phrases de l’appli', () => {
+    const now = new Date(2026, 11, 8, 9, 30); // mardi matin
+    const cached: CachedGreetings = {
+      date: '2026-12-08',
+      greetings: [
+        shared('morning', 'Salut Sam ! Prêt pour la muscu de ce soir ?', 'On y va ?'),
+        shared('evening', 'Bonsoir ! Quelle journée ?'),
+      ],
+    };
+
+    expect(personalizedOf(cached, now)).toEqual([
+      { title: 'Salut Sam ! Prêt pour la muscu de ce soir ?', question: 'On y va ?' },
+    ]);
+  });
+
+  it('compte le midi de l’appli comme le « midday » du serveur', () => {
+    const now = new Date(2026, 11, 8, 12, 30);
+    const cached: CachedGreetings = {
+      date: '2026-12-08',
+      greetings: [shared('midday', 'Midi ! Une question à emporter ?')],
+    };
+
+    expect(personalizedOf(cached, now)).toEqual([
+      { title: 'Midi ! Une question à emporter ?', question: 'De quoi veux-tu parler ?' },
+    ]);
+  });
+
+  it('ignore le cache d’hier', () => {
+    const now = new Date(2026, 11, 8, 9, 30);
+    const cached: CachedGreetings = {
+      date: '2026-12-07',
+      greetings: [shared('morning', 'Salut Sam !')],
+    };
+
+    expect(personalizedOf(cached, now)).toEqual([]);
+  });
+
+  it('ignore les phrases d’un autre moment, même aujourd’hui', () => {
+    const now = new Date(2026, 11, 8, 14, 0); // après-midi
+    const cached: CachedGreetings = {
+      date: '2026-12-08',
+      greetings: [shared('morning', 'Salut Sam !'), shared('evening', 'Bonsoir !')],
+    };
+
+    expect(personalizedOf(cached, now)).toEqual([]);
+  });
+
+  it('rend une liste vide sans cache', () => {
+    expect(personalizedOf(null, weekdayAt(9))).toEqual([]);
+  });
+
+  it('rend une liste vide quand le cache ne garde aucune phrase', () => {
+    const cached: CachedGreetings = { date: '2026-12-08', greetings: [] };
+
+    expect(personalizedOf(cached, weekdayAt(9))).toEqual([]);
+  });
+
+  describe('date locale du téléphone', () => {
+    it('donne le jour local en AAAA-MM-JJ, ce que le serveur demande', () => {
+      expect(localDateOf(new Date(2026, 11, 8, 9, 30))).toBe('2026-12-08');
+      // Avant minuit, le jour reste celui du même mois ; le 1er du mois aussi.
+      expect(localDateOf(new Date(2026, 11, 8, 23, 59))).toBe('2026-12-08');
+      expect(localDateOf(new Date(2026, 0, 1, 0, 0))).toBe('2026-01-01');
+    });
+
+    it('ignore un cache dont la date ne dit pas le même jour que maintenant', () => {
+      const now = new Date(2026, 11, 8, 9, 30);
+      const cached: CachedGreetings = { date: '2026-12-08', greetings: [] };
+
+      // Le filtre compare la date du cache à la date locale du tirage : deux jours, deux textes.
+      expect(personalizedOf(cached, now)).toEqual([]);
+      expect(localDateOf(now)).toBe(cached.date);
+    });
   });
 });

@@ -1,8 +1,13 @@
 /**
  * The greeting phrases of « Nouvelle discussion » (#262): one drawn once per visit of the screen,
  * from a list that depends on the moment of the day and, on weekends, mixed with weekend phrases.
- * The personalized phrases (memory-based, #264) will join through `pickGreeting`.
+ * The personalized phrases prepared by Murphy on the server (#263, #264) join through
+ * `pickGreeting`, read from the phone's cache.
  */
+
+import type { Greeting as SharedGreeting, GreetingPeriod } from '@murphy/shared';
+
+import type { CachedGreetings } from '../greetings/cache';
 
 /** A greeting phrase: a title line, then a second line. */
 export interface Greeting {
@@ -82,14 +87,47 @@ export function momentOf(now: Date): Moment {
   return 'night';
 }
 
+/** The day of an instant in the phone's time zone, `AAAA-MM-JJ`, as the server asks it. */
+export function localDateOf(now: Date): string {
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${String(now.getFullYear())}-${month}-${day}`;
+}
+
+/** The period of the server for each moment of the app: the app says « noon », the server « midday ». */
+const PERIOD_OF_MOMENT: Readonly<Record<Moment, GreetingPeriod>> = Object.freeze({
+  morning: 'morning',
+  noon: 'midday',
+  afternoon: 'afternoon',
+  evening: 'evening',
+  night: 'night',
+});
+
+/** A greeting of the server, as the app shows it: the server's subtitle is the second line. */
+function greetingOf(shared: SharedGreeting): Greeting {
+  return { title: shared.title, question: shared.subtitle };
+}
+
+/**
+ * The personalized phrases this visit may draw: the cache's, when it is today's and their period
+ * is the current moment, turned into the app's own phrases. Yesterday's cache, another moment's
+ * phrases or no cache at all draw nothing.
+ */
+export function personalizedOf(cached: CachedGreetings | null, now: Date): Greeting[] {
+  if (cached?.date !== localDateOf(now)) return [];
+  const period = PERIOD_OF_MOMENT[momentOf(now)];
+  return cached.greetings.filter((greeting) => greeting.period === period).map(greetingOf);
+}
+
 export interface GreetingChoice {
   /** The instant of the draw: its local hour picks the moment, its local day the weekend. */
   now: Date;
   /** The draw: a number in [0, 1), `Math.random` by default. Given by the tests. */
   random?: () => number;
   /**
-   * The phrases Murphy prepared from its memory (#264). Empty for now: when there is at least one,
-   * the draw happens among them alone, instead of the moment's list.
+   * The phrases Murphy prepared from its memory, that this visit may draw (`personalizedOf`):
+   * today's, of the current moment. They join the moment's list, each entered twice, so twice as
+   * likely as a pre-registered phrase.
    */
   personalized?: readonly Greeting[];
 }
@@ -105,20 +143,20 @@ function drawIn(pool: readonly Greeting[], random: () => number): Greeting {
 }
 
 /**
- * The greeting phrase of a visit: among the personalized phrases when there are any, otherwise
- * among the moment's list, joined by the weekend's phrases on a Saturday or a Sunday by day — but
- * not at night, where the weekend brings nothing of its own.
+ * The greeting phrase of a visit: among the moment's list — joined by the weekend's phrases on a
+ * Saturday or a Sunday by day, but not at night, where the weekend brings nothing of its own —
+ * plus the personalized phrases, each entered twice in the list, so twice as likely as a
+ * pre-registered phrase.
  */
 export function pickGreeting({
   now,
   random = Math.random,
   personalized = [],
 }: GreetingChoice): Greeting {
-  if (personalized.length > 0) return drawIn(personalized, random);
   const moment = momentOf(now);
   const weekend = (now.getDay() === 0 || now.getDay() === 6) && moment !== 'night';
   const pool = weekend
-    ? [...MOMENT_GREETINGS[moment], ...WEEKEND_GREETINGS]
-    : MOMENT_GREETINGS[moment];
+    ? [...MOMENT_GREETINGS[moment], ...WEEKEND_GREETINGS, ...personalized, ...personalized]
+    : [...MOMENT_GREETINGS[moment], ...personalized, ...personalized];
   return drawIn(pool, random);
 }

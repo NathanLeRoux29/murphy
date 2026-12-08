@@ -7,6 +7,7 @@ import { createCalendarClient } from './calendar';
 import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
 import { fetch } from './fetch';
+import { createGreetingsClient } from './greetings';
 import { createMemoryClient } from './memory';
 import type { StreamDeps } from './stream';
 import { systemSleep, systemTimers } from './timers';
@@ -38,6 +39,12 @@ export const actionApi = createActionClient({ getSettings: currentSettings, fetc
  * the Réglages uses it.
  */
 export const calendarApi = createCalendarClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the greetings' route (`GET /greetings`): the opening screen's background
+ * refresh of the personalized phrases uses it (#264).
+ */
+export const greetingsApi = createGreetingsClient({ getSettings: currentSettings, fetch });
 
 /**
  * What the app's reply streams need (`sendMessage`, `retryLastReply`), with what the app says of
