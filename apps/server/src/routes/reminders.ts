@@ -1,0 +1,129 @@
+import {
+  createReminderRequestSchema,
+  createTimerRequestSchema,
+  snoozeReminderRequestSchema,
+  updateReminderRequestSchema,
+  type Reminder,
+  type ReminderListResponse,
+  type Timer,
+  type TimerListResponse,
+} from '@murphy/shared';
+import type { FastifyPluginCallback } from 'fastify';
+import type { Db } from '../db/client.js';
+import { ReminderError } from '../db/reminders.js';
+import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
+import { serverTimeZone } from '../tools/date.js';
+import { parseId } from './params.js';
+
+interface ReminderRoutesOptions {
+  db: Db;
+}
+
+const INVALID_REMINDER_ID = 'Identifiant de rappel invalide.';
+const INVALID_TIMER_ID = 'Identifiant de minuteur invalide.';
+const INVALID_BODY = 'Requête invalide.';
+const INVALID_REMINDER_BODY =
+  'Le rappel demande un texte d’une ligne (1 à 120 caractères), une date en UTC et une répétition valides.';
+
+/** A refusal of the reminders or the timers as the HTTP error the app shows. */
+function httpError(error: ReminderError): AppError {
+  switch (error.reason) {
+    case 'invalid':
+    case 'invalid_zone':
+      return invalidRequest(error.message);
+    case 'not_found':
+      return notFound(error.message);
+    case 'full':
+    case 'conflict':
+      return conflict(error.message);
+  }
+}
+
+/** Runs a write of the reminders or the timers, its refusal turned into the HTTP error. */
+function write<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof ReminderError) throw httpError(error);
+    throw error;
+  }
+}
+
+/** The instant of an ISO datetime the schema accepted, in milliseconds. */
+function instantOf(dueAt: string): number {
+  const instant = Date.parse(dueAt);
+  if (Number.isNaN(instant)) throw invalidRequest(INVALID_BODY);
+  return instant;
+}
+
+export const reminderRoutes: FastifyPluginCallback<ReminderRoutesOptions> = (app, { db }, done) => {
+  app.get('/reminders', (): ReminderListResponse => ({ reminders: db.reminders.list() }));
+
+  app.get('/reminders/past', (): ReminderListResponse => ({ reminders: db.reminders.listPast() }));
+
+  app.post('/reminders', (request, reply): Reminder => {
+    const parsed = createReminderRequestSchema.safeParse(request.body);
+    if (!parsed.success) throw invalidRequest(INVALID_REMINDER_BODY);
+    const reminder = write(() =>
+      db.reminders.create({
+        text: parsed.data.text,
+        dueAt: instantOf(parsed.data.dueAt),
+        // The hour of the day is read in the server's time zone, unless the caller knows better.
+        timeZone: parsed.data.timeZone ?? serverTimeZone(),
+        repeat: parsed.data.repeat,
+      }),
+    );
+    void reply.code(201);
+    return reminder;
+  });
+
+  app.patch('/reminders/:id', (request): Reminder => {
+    const id = parseId(request.params, INVALID_REMINDER_ID);
+    const parsed = updateReminderRequestSchema.safeParse(request.body);
+    if (!parsed.success) throw invalidRequest(INVALID_BODY);
+    return write(() =>
+      db.reminders.update(id, {
+        ...(parsed.data.text === undefined ? {} : { text: parsed.data.text }),
+        ...(parsed.data.dueAt === undefined ? {} : { dueAt: instantOf(parsed.data.dueAt) }),
+        ...(parsed.data.timeZone === undefined ? {} : { timeZone: parsed.data.timeZone }),
+        ...(parsed.data.repeat === undefined ? {} : { repeat: parsed.data.repeat }),
+      }),
+    );
+  });
+
+  app.post('/reminders/:id/done', (request): Reminder => {
+    const id = parseId(request.params, INVALID_REMINDER_ID);
+    return write(() => db.reminders.markDone(id));
+  });
+
+  app.post('/reminders/:id/snooze', (request): Reminder => {
+    const id = parseId(request.params, INVALID_REMINDER_ID);
+    const parsed = snoozeReminderRequestSchema.safeParse(request.body);
+    if (!parsed.success) throw invalidRequest('Le report est de dix minutes ou d’une heure.');
+    return write(() => db.reminders.snooze(id, parsed.data.minutes));
+  });
+
+  app.post('/reminders/:id/cancel', (request): Reminder => {
+    const id = parseId(request.params, INVALID_REMINDER_ID);
+    return write(() => db.reminders.cancel(id));
+  });
+
+  app.get('/timers', (): TimerListResponse => ({ timers: db.timers.list() }));
+
+  app.post('/timers', (request, reply): Timer => {
+    const parsed = createTimerRequestSchema.safeParse(request.body);
+    if (!parsed.success) throw invalidRequest(INVALID_BODY);
+    const timer = write(() =>
+      db.timers.create({ label: parsed.data.label ?? null, durationMs: parsed.data.durationMs }),
+    );
+    void reply.code(201);
+    return timer;
+  });
+
+  app.post('/timers/:id/cancel', (request): Timer => {
+    const id = parseId(request.params, INVALID_TIMER_ID);
+    return write(() => db.timers.cancel(id));
+  });
+
+  done();
+};
