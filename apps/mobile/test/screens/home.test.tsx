@@ -10,7 +10,11 @@ import {
 } from 'expo-router/testing-library';
 
 import { fetch as appFetch } from '../../src/api/fetch';
-import { momentOf, pickGreeting } from '../../src/format/greetings';
+import type { Greeting } from '@murphy/shared';
+
+import { localDateOf, momentOf, pickGreeting } from '../../src/format/greetings';
+import { loadCachedGreetings, saveCachedGreetings } from '../../src/greetings/cache';
+import { refreshGreetings } from '../../src/greetings/refresh';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
@@ -37,6 +41,12 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// La mise à jour des phrases personnalisées est coupée par défaut : les tests qui la jouent
+// vraiment la remettent (describe « mise à jour en tâche de fond »), les autres ne comptent pas
+// ses requêtes.
+jest.mock('../../src/greetings/refresh', () => ({
+  refreshGreetings: jest.fn(),
+}));
 // Les phrases d'accueil sont espionnées sans changer leur comportement : les tests qui le
 // veulent imposent le moment et la phrase tirée.
 jest.mock('../../src/format/greetings', () => {
@@ -53,6 +63,10 @@ jest.mock('../../src/format/greetings', () => {
 const fetchMock = jest.mocked(appFetch);
 const pickGreetingMock = jest.mocked(pickGreeting);
 const momentOfMock = jest.mocked(momentOf);
+const refreshGreetingsMock = jest.mocked(refreshGreetings);
+const actualRefresh = jest.requireActual<typeof import('../../src/greetings/refresh')>(
+  '../../src/greetings/refresh',
+);
 const actualGreetings = jest.requireActual<typeof import('../../src/format/greetings')>(
   '../../src/format/greetings',
 );
@@ -164,6 +178,7 @@ beforeEach(() => {
   momentOfMock.mockImplementation(() => 'morning');
   pickGreetingMock.mockClear();
   momentOfMock.mockClear();
+  refreshGreetingsMock.mockReset();
 });
 
 describe('écran Nouvelle discussion', () => {
@@ -995,5 +1010,189 @@ describe('règle d’ouverture au lancement', () => {
     });
 
     expect(screen).toHavePathname('/');
+  });
+});
+
+describe('phrases d’accueil personnalisées', () => {
+  /**
+   * The personalized phrase of the cache, the same for every period: whichever the CI machine's
+   * real hour is, the draw always has one to pick (the tests fix the app's own moment, but the
+   * cache filter keeps the module's real one).
+   */
+  const PERSONALIZED = {
+    period: 'morning',
+    title: 'Salut Sam ! Prêt pour la muscu ?',
+    subtitle: 'On y va ?',
+  };
+  const personalizedTitle = PERSONALIZED.title;
+  /** A pre-registered phrase, for the tests that fix what the draw shows. */
+  const PRE_REGISTERED = 'Bonsoir ! Ta journée s’est bien passée ?';
+
+  /** Stores `greetings` in the phone's cache, `daysAgo` days back (0 = today). */
+  async function seedCache(
+    daysAgo: number,
+    greetings: readonly { period: string; title: string }[],
+  ): Promise<void> {
+    const day = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
+    await saveCachedGreetings({
+      date: localDateOf(day),
+      greetings: greetings.map((greeting) => ({
+        ...greeting,
+        subtitle: 'On y va ?',
+        period: greeting.period as Greeting['period'],
+      })),
+    });
+  }
+
+  /** The personalized phrase of every period, so the moment of the day changes nothing. */
+  function personalizedOfEveryPeriod(): { period: string; title: string }[] {
+    return ['morning', 'midday', 'afternoon', 'evening', 'night'].map((period) => ({
+      period,
+      title: personalizedTitle,
+    }));
+  }
+
+  /** Lands on Nouvelle discussion while a conversation already exists, as on a later visit. */
+  async function visitAgain(override?: Override): Promise<void> {
+    startServer(() => json({ conversations: [conversation(CONVERSATION_ID, 'X')] }), override);
+    await renderRouter('./src/app', { initialUrl: `/c/${OTHER_CONVERSATION_ID}` });
+    await waitFor(() => {
+      expect(useConversationStore.getState().conversations).toHaveLength(1);
+    });
+    await act(() => {
+      router.navigate('/');
+    });
+  }
+
+  function draw(greetingTitle: string): void {
+    pickGreetingMock.mockImplementation(() => ({
+      title: greetingTitle,
+      question: 'De quoi veux-tu parler ?',
+    }));
+  }
+
+  it('tire une phrase personnalisée du cache du jour, et la montre', async () => {
+    await seedCache(0, personalizedOfEveryPeriod());
+    const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.9);
+    try {
+      await visitAgain();
+    } finally {
+      randomSpy.mockRestore();
+    }
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(personalizedTitle);
+    // Le tirage a bien porté sur la phrase personnalisée, passée au tirage.
+    const [drawn] = pickGreetingMock.mock.calls.at(-1) ?? [];
+    expect(drawn?.personalized).toContainEqual({
+      title: personalizedTitle,
+      question: 'On y va ?',
+    });
+  });
+
+  it('ignore le cache d’hier : le tirage ne porte que sur les préenregistrées', async () => {
+    await seedCache(1, personalizedOfEveryPeriod());
+    draw(PRE_REGISTERED);
+
+    await visitAgain();
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(PRE_REGISTERED);
+    const [drawn] = pickGreetingMock.mock.calls.at(-1) ?? [];
+    expect(drawn?.personalized).toEqual([]);
+  });
+
+  it('la nuit, la mascotte reste en dodo, même pour une phrase personnalisée', async () => {
+    await seedCache(0, personalizedOfEveryPeriod());
+    momentOfMock.mockImplementation(() => 'night');
+    const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.9);
+    try {
+      await visitAgain();
+    } finally {
+      randomSpy.mockRestore();
+    }
+
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(personalizedTitle);
+    expect(screen.getByTestId('murphy-dodo')).toBeOnTheScreen();
+  });
+
+  describe('mise à jour en tâche de fond', () => {
+    beforeEach(() => {
+      refreshGreetingsMock.mockImplementation(actualRefresh.refreshGreetings);
+    });
+
+    /**
+     * Opens the screen with the true draw, the dice fixed at `random`, and gives the phrase shown
+     * at once. With a yesterday's cache the first draw can only pick a pre-registered phrase: a
+     * second draw after today's phrases arrive would show the personalized one instead.
+     */
+    async function visitAndShown(override: Override, random: number): Promise<string> {
+      const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(random);
+      try {
+        await visitAgain(override);
+        const { children } = screen.getByTestId('home-greeting').props as { children: string };
+        expect(children).not.toBe(personalizedTitle);
+        return children;
+      } finally {
+        randomSpy.mockRestore();
+      }
+    }
+
+    it('lit les phrases du serveur et met le cache à jour, sans changer la phrase affichée', async () => {
+      // Cache d'hier : le premier tirage ne peut prendre qu'une préenregistrée.
+      await seedCache(1, personalizedOfEveryPeriod());
+      const answered = {
+        greetings: personalizedOfEveryPeriod().map((greeting) => ({
+          ...greeting,
+          title: 'Alors, Lisbonne ?',
+          subtitle: 'On regarde les vols ?',
+        })),
+      };
+      const shown = await visitAndShown(
+        (request) =>
+          request.method === 'GET' && request.path.startsWith('/greetings')
+            ? json(answered)
+            : undefined,
+        0.9,
+      );
+
+      await waitFor(() => {
+        expect(loadCachedGreetings()?.greetings).toEqual(answered.greetings);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // La phrase affichée est celle du premier tirage, et il n'y a pas eu de second tirage :
+      // les phrases du jour, arrivées entre-temps, attendent la prochaine ouverture.
+      expect(screen.getByTestId('home-greeting')).toHaveTextContent(shown);
+      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('serveur injoignable pendant la mise à jour : rien ne change à l’écran, ni de bandeau', async () => {
+      // Cache d'hier : le premier tirage ne peut prendre qu'une préenregistrée.
+      await seedCache(1, personalizedOfEveryPeriod());
+      const before = JSON.stringify(loadCachedGreetings());
+      const shown = await visitAndShown(
+        (request) =>
+          request.method === 'GET' && request.path.startsWith('/greetings')
+            ? Promise.reject(new TypeError('Network request failed'))
+            : undefined,
+        0.9,
+      );
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.stringContaining('/greetings'),
+          expect.anything(),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(screen.getByTestId('home-greeting')).toHaveTextContent(shown);
+      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Murphy fait dodo')).toBeNull();
+      expect(JSON.stringify(loadCachedGreetings())).toBe(before);
+    });
   });
 });

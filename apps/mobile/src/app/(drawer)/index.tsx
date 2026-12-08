@@ -15,7 +15,15 @@ import { MessageBubble } from '../../components/MessageBubble';
 import { Murphy } from '../../components/Murphy';
 import { useKeyboardShown } from '../../components/useKeyboardShown';
 import type { LocalPhoto } from '../../photos/files';
-import { INTRO_GREETING, momentOf, pickGreeting, type Greeting } from '../../format/greetings';
+import { loadCachedGreetings } from '../../greetings/cache';
+import { refreshGreetings } from '../../greetings/refresh';
+import {
+  INTRO_GREETING,
+  momentOf,
+  personalizedOf,
+  pickGreeting,
+  type Greeting,
+} from '../../format/greetings';
 import { useConversationStore, type ActionResult } from '../../state/conversations';
 import { messageContent } from '../../state/messageContent';
 import { useMessageStore } from '../../state/messages';
@@ -89,15 +97,17 @@ interface Welcome {
 }
 
 /**
- * The welcome of a visit: a phrase drawn once, from the personalized phrases when there are any,
- * otherwise from the moment's list (joined by the weekend's by day). Without any conversation yet,
- * Murphy introduces itself instead. At night, the mascot sleeps.
+ * The welcome of a visit: a phrase drawn at once, without waiting for anything — from the
+ * moment's list (joined by the weekend's by day) plus the personalized phrases of the phone's
+ * cache, when they are today's and of the current moment. Without any conversation yet, Murphy
+ * introduces itself instead. At night, the mascot sleeps, whatever the phrase says.
  */
 function drawWelcome(): Welcome {
   const now = new Date();
   const hasConversations = useConversationStore.getState().conversations.length > 0;
+  const personalized = hasConversations ? personalizedOf(loadCachedGreetings(), now) : [];
   return {
-    greeting: hasConversations ? pickGreeting({ now }) : INTRO_GREETING,
+    greeting: hasConversations ? pickGreeting({ now, personalized }) : INTRO_GREETING,
     night: momentOf(now) === 'night',
   };
 }
@@ -106,10 +116,11 @@ function drawWelcome(): Welcome {
  * « Nouvelle discussion » (spec §3.3): the mascot, a greeting phrase (the introduction « Salut,
  * moi c'est Murphy. » until the first conversation exists), « De quoi veux-tu parler ? » and the
  * input bar. The phrase is drawn once per visit: it does not change while the screen is in view,
- * and a new draw happens on each return. Opening it calls nothing on the server: the conversation
- * is created only by the first send, which then sends the message through the message store and
- * opens the conversation. The menu keeps this screen mounted: a draft stays until it is sent, and
- * so does a message not sent, with « Réessayer ».
+ * and a new draw happens on each return. Opening it creates no conversation: the conversation is
+ * created only by the first send, which then sends the message through the message store and
+ * opens the conversation. The one server call is the background read of the personalized phrases
+ * (`refreshGreetings`), for the next visit only. The menu keeps this screen mounted: a draft
+ * stays until it is sent, and so does a message not sent, with « Réessayer ».
  */
 export default function NewConversationScreen() {
   const insets = useSafeAreaInsets();
@@ -133,6 +144,17 @@ export default function NewConversationScreen() {
         return;
       }
       setWelcome(drawWelcome());
+    }, []),
+  );
+
+  /**
+   * On each visit, the personalized phrases are read again in the background, for the next one:
+   * the phrase on screen is already drawn and nothing here can change it — no failure shows
+   * either, not even the offline banner.
+   */
+  useFocusEffect(
+    useCallback(() => {
+      void refreshGreetings();
     }, []),
   );
 
