@@ -9,13 +9,6 @@ allowBuilds:
 strictDepBuilds: true
 # Une version n'est installée que 7 jours après sa publication, comme le délai de Dependabot.
 minimumReleaseAge: 10080
-# Seules versions du lockfile de moins de 7 jours le 2026-12-06, publiées le 2026-11-30 (tldts à
-# 11 h 02 UTC, minimatch à 19 h 39 UTC, correctif de sécurité de #227) : sans effet dès le
-# 2026-12-07 à 19 h 40 UTC, à retirer ensuite (#1).
-minimumReleaseAgeExclude:
-  - tldts@7.6.4
-  - tldts-core@7.6.4
-  - minimatch@11.0.10
 blockExoticSubdeps: true
 # Les paquets `ai` et `tsdown` proposent des « skills » pour agents : refusées, une dépendance ne donne pas d'instructions aux agents.
 permissions:
@@ -41,3 +34,13 @@ overrides:
   # GHSA-3924-r96c-gp9w (minimatch 11.0.6 à 11.0.9, via ESLint) : correctif dans la même version mineure.
   'minimatch@>=11.0.6 <11.0.10': 11.0.10
   '@esbuild-kit/core-utils>esbuild': ^0.25.12
+  # GHSA-c6wh-w8c3-cv3g (glob ≤ 14.0.5, motif ignore contourné si le chemin contient des
+  # accolades) : correctif en 14.0.6, publié le 2026-11-12. glob n'arrive que par Jest, pour les
+  # tests de l'appli. `glob.glob.sync` existe toujours en 14.
+  'glob@13': ^14.0.6
+  # test-exclude@7 (couverture Jest) utilise l'API de glob 10 ; elle existe aussi en 14.
+  'glob@10': ^14.0.6
+  # test-exclude@6 (babel-plugin-istanbul 6, via le preset Jest de React Native) exige glob 7,
+  # dont l'API (`require('glob')` appelable) n'existe plus en 14 ; test-exclude 7 est équivalent
+  # pour son unique usage (new TestExclude().shouldInstrument).
+  'test-exclude@6': 7.0.2

@@ -1,27 +1,13 @@
 # Alertes ignorées temporairement. Chaque entrée : outillage de développement uniquement,
 # sans correctif compatible. Revoir à chaque échéance (au plus 90 jours) ou au prochain SDK Expo.
-
-[[IgnoredVulns]]
-id = "GHSA-3g3m-2fjr-6pw4"
-effectiveUntil = 2027-02-26
-reason = "glob 10 et 13, dépendance transitive de Jest (babel-plugin-istanbul, @jest/reporters, jest-config, jest-runtime) : outillage de test, jamais embarqué dans l'appli. Le correctif est la version majeure 14, que Jest 30 n'accepte pas. La faille ne touche qu'une annulation par AbortSignal, que Jest n'utilise pas sur des motifs venus de l'extérieur."
+# glob est forcé en 14 par les surcharges de pnpm-workspace.yaml : aucune exception pour lui.
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-02-26
-reason = "minimatch 9 et 10, dépendance transitive de Jest (via glob) et de @expo/fingerprint : outillage de construction et de test, jamais embarqué dans l'appli. Le correctif est la version majeure 11, que ces paquets n'acceptent pas. Les motifs traités viennent de la configuration du dépôt, pas d'un attaquant."
-
-[[IgnoredVulns]]
-id = "GHSA-qxr8-q827-836c"
-effectiveUntil = 2027-03-01
-reason = "glob 13, dépendance transitive de Jest (@jest/reporters, jest-config, jest-runtime) : outillage de test, jamais embarqué dans l'appli. Le correctif est la version majeure 14, que Jest 30 n'accepte pas. La faille ne touche que les motifs « ignore », qui viennent de la configuration du dépôt, pas d'un attaquant."
+reason = "minimatch 10, dépendance transitive de Jest (via test-exclude) et de @expo/fingerprint : outillage de construction et de test, jamais embarqué dans l'appli. Le correctif est la version majeure 11, que ces paquets n'acceptent pas. Les motifs traités viennent de la configuration du dépôt, pas d'un attaquant."
 
 [[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
 effectiveUntil = 2027-03-01
-reason = "minimatch 9 et 10, dépendance transitive de Jest (via glob et test-exclude) et de @expo/fingerprint : outillage de construction et de test, jamais embarqué dans l'appli. Le correctif est la version majeure 11, que ces paquets n'acceptent pas. La faille touche minimatch.escape(), que le code du dépôt n'appelle pas, sur des chemins venus de la configuration du dépôt."
-
-[[IgnoredVulns]]
-id = "GHSA-c6wh-w8c3-cv3g"
-effectiveUntil = 2027-03-06
-reason = "glob 7, 10 et 13, dépendance transitive de Jest (test-exclude, babel-plugin-istanbul, @jest/reporters, jest-config, jest-runtime) : outillage de test, jamais embarqué dans l'appli. Le correctif est la version majeure 14, que Jest n'accepte pas. La faille ne touche que les motifs « ignore » absolus quand le dossier racine contient des accolades : les motifs et les dossiers viennent de la configuration du dépôt, pas d'un attaquant."
+reason = "minimatch 10, dépendance transitive de Jest (via test-exclude) et de @expo/fingerprint : outillage de construction et de test, jamais embarqué dans l'appli. Le correctif est la version majeure 11, que ces paquets n'acceptent pas. La faille touche minimatch.escape(), que le code du dépôt n'appelle pas, sur des chemins venus de la configuration du dépôt."
