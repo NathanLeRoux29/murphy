@@ -1,7 +1,7 @@
 {
   "tags": {
     "reglages": "Écran Réglages, test de connexion et écran Personnalité",
-    "hors-ligne": "Bandeau « Murphy fait dodo » quand le serveur est injoignable",
+    "hors-ligne": "Serveur injoignable : l'accueil « Murphy fait dodo » et le bandeau du haut",
     "discussion": "Envoi d'un message, réponse en flux et titre automatique",
     "menu": "Menu de côté : liste, renommage et suppression des conversations",
     "sources": "Sources citées sous une réponse : numéros, pastille et liste",
@@ -34,6 +34,7 @@
     "apps/mobile/src/components/OfflineBanner.tsx": ["*"],
     "apps/mobile/src/components/useKeyboardShown.ts": ["*"],
     "apps/mobile/src/components/useReducedMotion.ts": ["*"],
+    "apps/mobile/src/components/useServerCheck.ts": ["*"],
     "apps/mobile/src/format/activity.ts": ["*"],
     "apps/mobile/src/format/groupByDate.ts": ["*"],
     "apps/mobile/src/format/memory.ts": ["*"],
@@ -452,6 +453,7 @@
     "agenda-lire.yaml": 75,
     "agenda-supprimer.yaml": 65,
     "conversation.yaml": 95,
+    "accueil-dodo.yaml": 30,
     "hors-ligne.yaml": 28,
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,

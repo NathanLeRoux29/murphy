@@ -2,7 +2,8 @@
  * The greeting phrases of « Nouvelle discussion » (#262): one drawn once per visit of the screen,
  * from a list that depends on the moment of the day and, on weekends, mixed with weekend phrases.
  * The personalized phrases prepared by Murphy on the server (#263, #264) join through
- * `pickGreeting`, read from the phone's cache.
+ * `pickGreeting`, read from the phone's cache: they are drawn alone when there are any, the
+ * pre-registered phrases staying for when there are none (#298).
  */
 
 import type { Greeting as SharedGreeting, GreetingPeriod } from '@murphy/shared';
@@ -30,39 +31,41 @@ export const INTRO_GREETING: Greeting = phrase('Salut, moi c’est Murphy.');
 export type Moment = 'morning' | 'noon' | 'afternoon' | 'evening' | 'night';
 
 /**
- * The phrases of each moment: short, informal, at least four each. Every one keeps the default
- * second line for now; a phrase that wants its own will say so here.
+ * The phrases of each moment: short, informal, at least four each, all warm (maquette « accueil
+ * v2 », section 3). They are the fallback only: Murphy's own phrases of the day, when the cache
+ * holds some for the current moment, are drawn alone. Every one keeps the default second line for
+ * now; a phrase that wants its own will say so here.
  */
 export const MOMENT_GREETINGS: Readonly<Record<Moment, readonly Greeting[]>> = Object.freeze({
   morning: [
     phrase('Bonjour ! Bien dormi ?'),
-    phrase('Café d’abord, ou on attaque direct ?'),
-    phrase('Salut ! Prêt à commencer la journée ?'),
+    phrase('Bonjour ! Prêt pour la journée ?'),
+    phrase('Un café, et on s’y met ensemble ?'),
     phrase('Bonjour ! Une idée pour aujourd’hui ?'),
   ],
   noon: [
-    phrase('Bon appétit ! Une pause pour discuter ?'),
-    phrase('Salut ! On se retrouve après le déjeuner ?'),
-    phrase('Midi ! Une question à emporter ?'),
-    phrase('Bon, on mange quoi ce midi ?'),
+    phrase('Bon appétit !'),
+    phrase('Une petite pause ensemble ?'),
+    phrase('Salut ! Envie de souffler un peu ?'),
+    phrase('Bon appétit ! Je suis là si besoin.'),
   ],
   afternoon: [
-    phrase('Salut ! Comment avance ta journée ?'),
+    phrase('Comment se passe ta journée ?'),
     phrase('Salut ! Besoin d’un coup de main ?'),
     phrase('Une question pour cet après-midi ?'),
-    phrase('Salut ! On avance bien ?'),
+    phrase('Salut ! Je suis tout à toi.'),
   ],
   evening: [
     phrase('Bonsoir ! Ta journée s’est bien passée ?'),
-    phrase('Bonsoir ! On débriefe la journée ?'),
+    phrase('Bonsoir ! Envie de te poser un peu ?'),
     phrase('Salut ! Qu’est-ce qu’on fait ce soir ?'),
     phrase('Bonsoir ! Une envie pour ce soir ?'),
   ],
   night: [
     phrase('Encore debout ? Je suis là.'),
-    phrase('Il est tard, mais je ne dors pas, moi.'),
-    phrase('Encore une chose avant de dormir ?'),
-    phrase('Chut… on parle tout bas ?'),
+    phrase('Une dernière chose avant de dormir ?'),
+    phrase('Tu ne dors pas ? On discute un peu ?'),
+    phrase('Il est tard, prends soin de toi.'),
   ],
 });
 
@@ -126,8 +129,8 @@ export interface GreetingChoice {
   random?: () => number;
   /**
    * The phrases Murphy prepared from its memory, that this visit may draw (`personalizedOf`):
-   * today's, of the current moment. They join the moment's list, each entered twice, so twice as
-   * likely as a pre-registered phrase.
+   * today's, of the current moment. When there is at least one, it is drawn only among them;
+   * the pre-registered phrases stay for when there is none.
    */
   personalized?: readonly Greeting[];
 }
@@ -143,20 +146,21 @@ function drawIn(pool: readonly Greeting[], random: () => number): Greeting {
 }
 
 /**
- * The greeting phrase of a visit: among the moment's list — joined by the weekend's phrases on a
- * Saturday or a Sunday by day, but not at night, where the weekend brings nothing of its own —
- * plus the personalized phrases, each entered twice in the list, so twice as likely as a
- * pre-registered phrase.
+ * The greeting phrase of a visit. Murphy's own phrases of the day, when there is at least one for
+ * the current moment, are drawn alone: they are what the visit came for. Without any — first
+ * launch, nothing prepared yet — the moment's list serves, joined by the weekend's phrases on a
+ * Saturday or a Sunday by day, but not at night, where the weekend brings nothing of its own.
  */
 export function pickGreeting({
   now,
   random = Math.random,
   personalized = [],
 }: GreetingChoice): Greeting {
+  if (personalized.length > 0) return drawIn(personalized, random);
   const moment = momentOf(now);
   const weekend = (now.getDay() === 0 || now.getDay() === 6) && moment !== 'night';
   const pool = weekend
-    ? [...MOMENT_GREETINGS[moment], ...WEEKEND_GREETINGS, ...personalized, ...personalized]
-    : [...MOMENT_GREETINGS[moment], ...personalized, ...personalized];
+    ? [...MOMENT_GREETINGS[moment], ...WEEKEND_GREETINGS]
+    : [...MOMENT_GREETINGS[moment]];
   return drawIn(pool, random);
 }

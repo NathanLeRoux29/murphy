@@ -8,6 +8,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { OfflineBanner } from '../../src/components/OfflineBanner';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { useOpeningScreenStore } from '../../src/state/openingScreen';
 import { CONVERSATION_ID, conversation, envelope, json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { spacing } from '../../src/theme';
@@ -91,6 +92,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
   useConversationStore.setState({ connectivity: 'online', redirect: null, conversations: [] });
+  useOpeningScreenStore.setState({ inView: false });
 });
 
 describe('bandeau « Murphy fait dodo »', () => {
@@ -184,6 +186,26 @@ describe('bandeau « Murphy fait dodo »', () => {
     ).toMatchObject({
       paddingTop: METRICS.insets.top + spacing[2],
     });
+    expect(screen.getByTestId('screen')).toHaveTextContent('marge 0');
+  });
+
+  it('s’efface quand l’accueil est en vue : c’est lui qui montre « Murphy fait dodo » (#298)', async () => {
+    await renderBanner();
+    await goOffline();
+    expect(screen.getByTestId('offline-banner')).toBeOnTheScreen();
+
+    await act(() => {
+      useOpeningScreenStore.getState().setInView(true);
+    });
+
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    // Les écrans récupèrent leur marge du haut : le bandeau ne la prend plus.
+    expect(screen.getByTestId('screen')).toHaveTextContent('marge 24');
+
+    await act(() => {
+      useOpeningScreenStore.getState().setInView(false);
+    });
+    expect(screen.getByTestId('offline-banner')).toBeOnTheScreen();
     expect(screen.getByTestId('screen')).toHaveTextContent('marge 0');
   });
 

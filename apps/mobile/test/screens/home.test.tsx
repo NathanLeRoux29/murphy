@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from 'expo-router/testing-library';
+import { AccessibilityInfo } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import type { Greeting } from '@murphy/shared';
@@ -17,6 +18,7 @@ import { loadCachedGreetings, saveCachedGreetings } from '../../src/greetings/ca
 import { refreshGreetings } from '../../src/greetings/refresh';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { useOpeningScreenStore } from '../../src/state/openingScreen';
 import { useMessageStore } from '../../src/state/messages';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import {
@@ -211,8 +213,8 @@ describe('écran Nouvelle discussion', () => {
 
 describe('phrase d’accueil selon le moment', () => {
   /** Lands on Nouvelle discussion while a conversation already exists, as on a later visit. */
-  async function visitAgain(): Promise<void> {
-    startServer(() => json({ conversations: [conversation(CONVERSATION_ID, 'X')] }));
+  async function visitAgain(override?: Override): Promise<void> {
+    startServer(() => json({ conversations: [conversation(CONVERSATION_ID, 'X')] }), override);
     await renderRouter('./src/app', { initialUrl: `/c/${OTHER_CONVERSATION_ID}` });
     await waitFor(() => {
       expect(useConversationStore.getState().conversations).toHaveLength(1);
@@ -256,14 +258,15 @@ describe('phrase d’accueil selon le moment', () => {
     expect(pickGreetingMock).toHaveBeenCalledTimes(1);
   });
 
-  it('la nuit, la mascotte fait dodo', async () => {
+  it('la nuit, la mascotte reste contente : « dodo » est réservé au serveur injoignable', async () => {
     draw(GREETING_A);
     momentOfMock.mockImplementation(() => 'night');
 
     await visitAgain();
 
-    expect(screen.getByTestId('murphy-dodo')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Murphy fait dodo')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+    expect(screen.getByTestId('murphy-content')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
   });
 
   it('sans discussion, garde la présentation, même la nuit', async () => {
@@ -273,7 +276,7 @@ describe('phrase d’accueil selon le moment', () => {
     await openApp();
 
     expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Murphy fait dodo')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy est content')).toBeOnTheScreen();
   });
 
   it('ne change pas de phrase pendant la visite', async () => {
@@ -283,9 +286,13 @@ describe('phrase d’accueil selon le moment', () => {
     expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
 
     draw(GREETING_B);
-    // N'importe quoi qui re-rend l'écran, ici le bandeau hors ligne : la phrase reste.
+    // N'importe quoi qui re-rend l'écran, ici un passage hors ligne puis le retour : la phrase
+    // reste celle du tirage de la visite.
     await act(() => {
       useConversationStore.getState().reportFailure({ kind: 'offline' }, null);
+    });
+    await act(() => {
+      useConversationStore.getState().reportSuccess();
     });
 
     expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
@@ -305,6 +312,143 @@ describe('phrase d’accueil selon le moment', () => {
     });
 
     expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_B);
+  });
+
+  describe('« Murphy fait dodo » sur l’accueil', () => {
+    const HEALTHY = { status: 'ok', model: 'modele-de-test' };
+    const RETRY_NAME = 'Réessayer de joindre le serveur';
+
+    /** A server that sleeps on demand: asleep, every call is refused; awake, it answers as usual. */
+    function wakeableServer(): { override: Override; sleep: () => void; wake: () => void } {
+      let asleep = false;
+      const override: Override = (request) => {
+        if (request.path === '/health')
+          return asleep ? Promise.reject(new TypeError('Network request failed')) : json(HEALTHY);
+        if (!asleep) return undefined;
+        return Promise.reject(new TypeError('Network request failed'));
+      };
+      return {
+        override,
+        sleep: () => {
+          asleep = true;
+        },
+        wake: () => {
+          asleep = false;
+        },
+      };
+    }
+
+    async function goOffline(): Promise<void> {
+      await act(() => {
+        useConversationStore.getState().reportFailure({ kind: 'offline' }, null);
+      });
+    }
+
+    async function goOnline(): Promise<void> {
+      await act(() => {
+        useConversationStore.getState().reportSuccess();
+      });
+    }
+
+    it('hors ligne, remplace la phrase par « Murphy fait dodo », sans le bandeau ni re-tirage', async () => {
+      draw(GREETING_A);
+      await visitAgain();
+      expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+      expect(screen.getByTestId('murphy-content')).toBeOnTheScreen();
+
+      await goOffline();
+
+      expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+      expect(screen.getByText('Je n’arrive pas à joindre le serveur.')).toBeOnTheScreen();
+      expect(screen.getByTestId('murphy-dodo')).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: RETRY_NAME })).toBeOnTheScreen();
+      // Le bandeau du haut se tait ici : l'accueil le dit déjà, en plus grand.
+      expect(screen.queryByTestId('offline-banner')).toBeNull();
+      // La phrase a été tirée une seule fois, à la visite : le dodo ne re-tire rien.
+      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
+      // La barre de saisie reste là, pour écrire à Murphy dès le retour du serveur.
+      expect(input()).toBeOnTheScreen();
+
+      await goOnline();
+
+      expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+      expect(screen.getByTestId('murphy-content')).toBeOnTheScreen();
+      expect(screen.queryByText('Je n’arrive pas à joindre le serveur.')).toBeNull();
+      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('« Réessayer » vérifie le serveur : dès qu’il répond, la phrase normale revient', async () => {
+      draw(GREETING_A);
+      const server = wakeableServer();
+      await visitAgain(server.override);
+      server.sleep();
+      await goOffline();
+      expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+      server.wake();
+
+      await fireEvent.press(screen.getByRole('button', { name: RETRY_NAME }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+      });
+      expect(screen.queryByText('Je n’arrive pas à joindre le serveur.')).toBeNull();
+      expect(screen.getByTestId('murphy-content')).toBeOnTheScreen();
+      expect(useConversationStore.getState().connectivity).toBe('online');
+      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('« Réessayer » laisse « Murphy fait dodo » tant que le serveur ne répond toujours pas', async () => {
+      draw(GREETING_A);
+      const server = wakeableServer();
+      await visitAgain(server.override);
+      server.sleep();
+      await goOffline();
+
+      await fireEvent.press(screen.getByRole('button', { name: RETRY_NAME }));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: RETRY_NAME })).toBeEnabled();
+      });
+
+      expect(screen.getByText('Je n’arrive pas à joindre le serveur.')).toBeOnTheScreen();
+      expect(useConversationStore.getState().connectivity).toBe('offline');
+    });
+
+    it('déclare sa présence au bandeau tant qu’il est en vue, et s’efface en le quittant', async () => {
+      startServer();
+      await openApp();
+      expect(useOpeningScreenStore.getState().inView).toBe(true);
+
+      await act(() => {
+        router.push('/settings');
+      });
+      expect(useOpeningScreenStore.getState().inView).toBe(false);
+
+      await act(() => {
+        router.back();
+      });
+      expect(useOpeningScreenStore.getState().inView).toBe(true);
+    });
+
+    it('annonce l’état au lecteur d’écran, à chaque apparition', async () => {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+      announce.mockClear();
+      try {
+        draw(GREETING_A);
+        await visitAgain();
+        expect(announce).not.toHaveBeenCalled();
+
+        await goOffline();
+        expect(announce).toHaveBeenCalled();
+        expect(announce).toHaveBeenLastCalledWith(OFFLINE_MESSAGE);
+
+        await goOnline();
+        announce.mockClear();
+        await goOffline();
+        expect(announce).toHaveBeenLastCalledWith(OFFLINE_MESSAGE);
+      } finally {
+        announce.mockRestore();
+      }
+    });
   });
 });
 
@@ -361,14 +505,14 @@ describe('ouverture de l’appli', () => {
     });
   });
 
-  it('serveur injoignable : reste sur Nouvelle discussion, et le bandeau le dit', async () => {
+  it('serveur injoignable : reste sur Nouvelle discussion, et l’accueil montre « Murphy fait dodo »', async () => {
     const { requests } = startServer(() => Promise.reject(new TypeError('Network request failed')));
 
     await renderRouter('./src/app');
 
     expect(await screen.findByText('Murphy fait dodo')).toBeOnTheScreen();
+    expect(screen.getByText('Je n’arrive pas à joindre le serveur.')).toBeOnTheScreen();
     expect(screen).toHavePathname('/');
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
   });
 
@@ -645,7 +789,7 @@ describe('échec de la création', () => {
     expect(count(server.requests, 'POST', NEW_MESSAGES_PATH)).toBe(1);
   });
 
-  it('hors ligne : « non envoyé », et le bandeau seul dit que le serveur est injoignable', async () => {
+  it('hors ligne : « non envoyé », et l’état « Murphy fait dodo » de l’accueil le dit', async () => {
     startServer(undefined, (request) =>
       request.method === 'POST'
         ? Promise.reject(new TypeError('Network request failed'))
@@ -657,6 +801,7 @@ describe('échec de la création', () => {
 
     expect(await screen.findByText('Non envoyé ·')).toBeOnTheScreen();
     expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+    // L'accueil dit déjà « dodo » en grand : la ligne d'erreur ne le répète pas.
     expect(screen.queryByText(OFFLINE_MESSAGE)).toBeNull();
   });
 
@@ -1100,7 +1245,7 @@ describe('phrases d’accueil personnalisées', () => {
     expect(drawn?.personalized).toEqual([]);
   });
 
-  it('la nuit, la mascotte reste en dodo, même pour une phrase personnalisée', async () => {
+  it('la nuit, la mascotte reste contente, même pour une phrase personnalisée', async () => {
     await seedCache(0, personalizedOfEveryPeriod());
     momentOfMock.mockImplementation(() => 'night');
     const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.9);
@@ -1111,7 +1256,7 @@ describe('phrases d’accueil personnalisées', () => {
     }
 
     expect(screen.getByTestId('home-greeting')).toHaveTextContent(personalizedTitle);
-    expect(screen.getByTestId('murphy-dodo')).toBeOnTheScreen();
+    expect(screen.getByTestId('murphy-content')).toBeOnTheScreen();
   });
 
   describe('mise à jour en tâche de fond', () => {
@@ -1167,32 +1312,33 @@ describe('phrases d’accueil personnalisées', () => {
       expect(pickGreetingMock).toHaveBeenCalledTimes(1);
     });
 
-    it('serveur injoignable pendant la mise à jour : rien ne change à l’écran, ni de bandeau', async () => {
+    it('serveur injoignable pendant la mise à jour : l’accueil passe à « Murphy fait dodo », sans re-tirer', async () => {
       // Cache d'hier : le premier tirage ne peut prendre qu'une préenregistrée.
       await seedCache(1, personalizedOfEveryPeriod());
       const before = JSON.stringify(loadCachedGreetings());
-      const shown = await visitAndShown(
-        (request) =>
-          request.method === 'GET' && request.path.startsWith('/greetings')
-            ? Promise.reject(new TypeError('Network request failed'))
-            : undefined,
-        0.9,
-      );
+      // Une discussion existe déjà : la visite tire une phrase du moment, pas la présentation.
+      // La liste n'est pas marquée lue : la règle d'ouverture ne doit pas quitter l'écran.
+      useConversationStore.setState({ conversations: [conversation(CONVERSATION_ID, 'X')] });
+      startServer(() => Promise.reject(new TypeError('Network request failed')));
+      const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.9);
+      try {
+        await renderRouter('./src/app');
+        // La phrase est tirée tout de suite : une préenregistrée, le cache étant d'hier.
+        const { children } = screen.getByTestId('home-greeting').props as { children: string };
+        expect(children).not.toBe(personalizedTitle);
 
-      await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledWith(
-          expect.stringContaining('/greetings'),
-          expect.anything(),
-        );
-      });
-      await act(async () => {
-        await Promise.resolve();
-      });
-
-      expect(screen.getByTestId('home-greeting')).toHaveTextContent(shown);
-      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText('Murphy fait dodo')).toBeNull();
-      expect(JSON.stringify(loadCachedGreetings())).toBe(before);
+        // La lecture des phrases échoue hors ligne : l'accueil passe au dodo, sans re-tirer.
+        await waitFor(() => {
+          expect(useConversationStore.getState().connectivity).toBe('offline');
+        });
+        expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+        expect(pickGreetingMock).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('offline-banner')).toBeNull();
+        // Le cache d'hier reste en place.
+        expect(JSON.stringify(loadCachedGreetings())).toBe(before);
+      } finally {
+        randomSpy.mockRestore();
+      }
     });
   });
 });

@@ -1,5 +1,9 @@
 import { ApiError, type ApiFailure } from '../../src/api/errors';
-import { createGreetingsClient, type GreetingsClient } from '../../src/api/greetings';
+import {
+  createGreetingsClient,
+  GREETINGS_TIMEOUT_MS,
+  type GreetingsClient,
+} from '../../src/api/greetings';
 import { manualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -96,5 +100,11 @@ describe('greetingsApi.list', () => {
     const { client } = setup(() => json({ error: { code: 'unauthorized', message: 'Non.' } }, 401));
 
     await expectFailure(client.list('2026-12-08'), { kind: 'unauthorized' });
+  });
+
+  // Le délai de 3 s de la vérification de l'accueil (#298) est posé sur l'instance de l'appli
+  // (`api/index.ts`) : c'est le test de `refreshGreetings` qui le vérifie, avec le vrai câblage.
+  it('garde un délai de 3 s : la constante de la vérification ne bouge pas sans le dire', () => {
+    expect(GREETINGS_TIMEOUT_MS).toBe(3_000);
   });
 });

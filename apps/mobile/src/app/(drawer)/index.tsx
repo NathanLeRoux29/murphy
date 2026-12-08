@@ -6,7 +6,14 @@ import {
   type NavigationState,
 } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Composer } from '../../components/Composer';
@@ -14,20 +21,21 @@ import { MenuButton } from '../../components/MenuButton';
 import { MessageBubble } from '../../components/MessageBubble';
 import { Murphy } from '../../components/Murphy';
 import { useKeyboardShown } from '../../components/useKeyboardShown';
+import { useServerCheck } from '../../components/useServerCheck';
 import type { LocalPhoto } from '../../photos/files';
 import { loadCachedGreetings } from '../../greetings/cache';
 import { refreshGreetings } from '../../greetings/refresh';
 import {
   INTRO_GREETING,
-  momentOf,
   personalizedOf,
   pickGreeting,
   type Greeting,
 } from '../../format/greetings';
 import { useConversationStore, type ActionResult } from '../../state/conversations';
 import { messageContent } from '../../state/messageContent';
+import { useOpeningScreenStore } from '../../state/openingScreen';
 import { useMessageStore } from '../../state/messages';
-import { colors, fontFamily, fontSize, spacing } from '../../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** The mascot, large: the screen has nothing else to show yet. */
 const MASCOT_SIZE = 96;
@@ -90,17 +98,17 @@ function useOpeningRule(): () => void {
   }, []);
 }
 
-/** What the screen shows while waiting: the greeting phrase, and whether it is night. */
+/** What the screen shows while waiting: the greeting phrase of the visit. */
 interface Welcome {
   greeting: Greeting;
-  night: boolean;
 }
 
 /**
  * The welcome of a visit: a phrase drawn at once, without waiting for anything — from the
- * moment's list (joined by the weekend's by day) plus the personalized phrases of the phone's
- * cache, when they are today's and of the current moment. Without any conversation yet, Murphy
- * introduces itself instead. At night, the mascot sleeps, whatever the phrase says.
+ * moment's list (joined by the weekend's by day), or, when the phone's cache holds Murphy's own
+ * phrases of the day for the current moment, only among them. Without any conversation yet,
+ * Murphy introduces itself instead. The mascot stays « content » day and night (#298): « dodo »
+ * is reserved for the unreachable server.
  */
 function drawWelcome(): Welcome {
   const now = new Date();
@@ -108,7 +116,6 @@ function drawWelcome(): Welcome {
   const personalized = hasConversations ? personalizedOf(loadCachedGreetings(), now) : [];
   return {
     greeting: hasConversations ? pickGreeting({ now, personalized }) : INTRO_GREETING,
-    night: momentOf(now) === 'night',
   };
 }
 
@@ -118,14 +125,16 @@ function drawWelcome(): Welcome {
  * input bar. The phrase is drawn once per visit: it does not change while the screen is in view,
  * and a new draw happens on each return. Opening it creates no conversation: the conversation is
  * created only by the first send, which then sends the message through the message store and
- * opens the conversation. The one server call is the background read of the personalized phrases
- * (`refreshGreetings`), for the next visit only. The menu keeps this screen mounted: a draft
+ * opens the conversation. The one server call is the read of the personalized phrases
+ * (`refreshGreetings`), at each visit: for the next one, and as the server check — while the
+ * server stays unreachable, the screen shows « Murphy fait dodo » with « Réessayer » (#298), and
+ * the offline banner above stays out of the way. The menu keeps this screen mounted: a draft
  * stays until it is sent, and so does a message not sent, with « Réessayer ».
  */
 export default function NewConversationScreen() {
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
-  const offline = useConversationStore((state) => state.connectivity === 'offline');
+  const { offline, checking, retry } = useServerCheck();
   const [first, setFirst] = useState<FirstMessage | null>(null);
   // One creation at a time: a second press while the first one is under way does nothing.
   const creating = useRef(false);
@@ -149,12 +158,27 @@ export default function NewConversationScreen() {
 
   /**
    * On each visit, the personalized phrases are read again in the background, for the next one:
-   * the phrase on screen is already drawn and nothing here can change it — no failure shows
-   * either, not even the offline banner.
+   * the phrase on screen is already drawn and nothing here can change it. That read is also the
+   * server check (#298): the screen shows « Murphy fait dodo » while the server stays
+   * unreachable, from its own failure as from any other call's.
    */
   useFocusEffect(
     useCallback(() => {
       void refreshGreetings();
+    }, []),
+  );
+
+  /**
+   * The screen declares when it is in view, for the offline banner to step aside: it shows
+   * « Murphy fait dodo » in full here when the server is unreachable (#298), and the banner
+   * would say it twice.
+   */
+  useFocusEffect(
+    useCallback(() => {
+      useOpeningScreenStore.getState().setInView(true);
+      return () => {
+        useOpeningScreenStore.getState().setInView(false);
+      };
     }, []),
   );
 
@@ -243,13 +267,42 @@ export default function NewConversationScreen() {
         <MenuButton />
       </View>
 
-      <View style={styles.welcome}>
-        <Murphy mood={welcome.night ? 'dodo' : 'content'} size={MASCOT_SIZE} />
-        <Text accessibilityRole="header" testID="home-greeting" style={styles.greeting}>
-          {welcome.greeting.title}
-        </Text>
-        <Text style={styles.question}>{welcome.greeting.question}</Text>
-      </View>
+      {offline ? (
+        // Le serveur est injoignable (#298) : « Murphy fait dodo » en grand, à la place de la
+        // phrase. Le bandeau du haut se tait sur cet écran : c'est ici qu'on le dit, une fois.
+        <View testID="home-dodo" style={styles.welcome}>
+          <Murphy mood="dodo" size={MASCOT_SIZE} />
+          <Text accessibilityRole="header" testID="home-greeting" style={styles.greeting}>
+            Murphy fait dodo
+          </Text>
+          <Text style={styles.question}>Je n’arrive pas à joindre le serveur.</Text>
+          <Pressable
+            accessibilityRole="button"
+            // Longer than what it shows: a message not sent has its own « Réessayer ».
+            accessibilityLabel="Réessayer de joindre le serveur"
+            // `disabled` already adds `accessibilityState.disabled`.
+            accessibilityState={{ busy: checking }}
+            disabled={checking}
+            testID="home-retry"
+            style={styles.retryButton}
+            onPress={retry}
+          >
+            {checking ? (
+              <ActivityIndicator color={colors.accent} />
+            ) : (
+              <Text style={styles.retryText}>Réessayer</Text>
+            )}
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.welcome}>
+          <Murphy mood="content" size={MASCOT_SIZE} />
+          <Text accessibilityRole="header" testID="home-greeting" style={styles.greeting}>
+            {welcome.greeting.title}
+          </Text>
+          <Text style={styles.question}>{welcome.greeting.question}</Text>
+        </View>
+      )}
 
       {first !== null && (
         <MessageBubble
@@ -304,6 +357,17 @@ const styles = StyleSheet.create({
     fontSize: fontSize.body,
     textAlign: 'center',
   },
+  retryButton: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing[4],
+    borderRadius: radii.control,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   error: {
     marginHorizontal: spacing[4],
     marginTop: spacing[2],

@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
+import { useEffect, useMemo, type ReactElement, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -16,59 +9,16 @@ import {
 } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { api } from '../api';
-import { failureMessage, failureOf } from '../api/errors';
-import { useConversationStore } from '../state/conversations';
-import { refresh } from '../state/refresh';
+import { failureMessage } from '../api/errors';
+import { useOpeningScreenStore } from '../state/openingScreen';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { Murphy } from './Murphy';
+import { useServerCheck } from './useServerCheck';
 
 const MASCOT_SIZE = 32;
 
 /** What screen readers say when the banner appears: « Murphy fait dodo : impossible… ». */
 const ANNOUNCEMENT = failureMessage({ kind: 'offline' });
-
-interface ServerCheck {
-  offline: boolean;
-  /** Whether « Réessayer » is waiting for `/health`. */
-  checking: boolean;
-  retry: () => void;
-}
-
-/**
- * Whether the server is unreachable, from the calls of the whole app, and « Réessayer »: asks
- * `/health` (the button is disabled meanwhile). An answer makes the server reachable and reads
- * the list and the open conversation again; a failure is reported like that of any call (a
- * refused code opens Réglages), except an `offline` one that comes once another call has
- * succeeded meanwhile: it is out of date.
- */
-function useServerCheck(): ServerCheck {
-  const offline = useConversationStore((state) => state.connectivity === 'offline');
-  const [checking, setChecking] = useState(false);
-
-  const retry = useCallback(() => {
-    setChecking(true);
-    api
-      .health()
-      .then(
-        () => {
-          useConversationStore.getState().reportSuccess();
-          void refresh();
-        },
-        (error: unknown) => {
-          const failure = failureOf(error);
-          const store = useConversationStore.getState();
-          if (failure.kind === 'offline' && store.connectivity === 'online') return;
-          store.reportFailure(failure, null);
-        },
-      )
-      .finally(() => {
-        setChecking(false);
-      });
-  }, []);
-
-  return { offline, checking, retry };
-}
 
 /**
  * Announces the banner each time it appears. On iOS the live region (`accessibilityLiveRegion`)
@@ -85,16 +35,24 @@ function useAnnounceWhenOffline(offline: boolean): void {
  * « Murphy fait dodo » above `children` (the screens) while the server is unreachable. The banner
  * then takes the top safe-area margin: the screens below get none, or the status bar's height
  * would be left empty twice. It goes away as soon as any call to the server succeeds.
+ *
+ * Over the opening screen, it stays out of the way: that screen shows « Murphy fait dodo » in
+ * full when the server is unreachable (#298), and the banner would say it twice. The screen
+ * declares when it is in view (`useOpeningScreenStore`); the other screens keep the banner. The
+ * announcement of the state stays here though: this component is mounted whatever the screen, and
+ * says it once, each time the server becomes unreachable.
  */
 export function OfflineBanner({ children }: { children: ReactNode }): ReactElement {
   const insets = useSafeAreaInsets();
   const { offline, checking, retry } = useServerCheck();
+  const openingInView = useOpeningScreenStore((state) => state.inView);
   useAnnounceWhenOffline(offline);
-  const screenInsets = useMemo(() => (offline ? { ...insets, top: 0 } : insets), [offline, insets]);
+  const shown = offline && !openingInView;
+  const screenInsets = useMemo(() => (shown ? { ...insets, top: 0 } : insets), [shown, insets]);
 
   return (
     <View style={styles.container}>
-      {offline && (
+      {shown && (
         <View
           testID="offline-banner"
           style={[styles.banner, { paddingTop: insets.top + spacing[2] }]}
