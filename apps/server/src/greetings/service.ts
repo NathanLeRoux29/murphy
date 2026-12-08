@@ -195,8 +195,9 @@ export function createGreetings(deps: {
     const timer = timers.setTimeout(() => {
       timeout.abort();
     }, GREETING_TIMEOUT_MS);
-    // The step that failed, for the log: the attempt holds two calls, and the log says which one.
-    let step: 'generation' | 'review' = 'generation';
+    // The step that failed, for the log: the attempt holds two calls and a save, and the log says
+    // which one.
+    let step: 'generation' | 'review' | 'save' = 'generation';
     let reviewTimeout: AbortController | undefined;
     let reviewTimer: unknown;
     try {
@@ -211,6 +212,9 @@ export function createGreetings(deps: {
       const prompt = greetingPrompt(date, card);
       const signal = AbortSignal.any([timeout.signal, own.signal]);
       const raw = await llm.complete({ instructions: GREETING_INSTRUCTIONS, prompt, signal });
+      // The generation answered: its deadline no longer counts, and must not mislabel a later
+      // failure of the review or of the save.
+      timers.clearTimeout(timer);
       const parsed = greetingBatchSchema.safeParse(parseAnswer(raw));
       if (!parsed.success) {
         log.warn({ reason: 'invalid_output' satisfies GreetingFailure }, 'greetings not prepared');
@@ -231,6 +235,8 @@ export function createGreetings(deps: {
         prompt: JSON.stringify({ greetings: ordered }),
         signal: AbortSignal.any([reviewTimeout.signal, own.signal]),
       });
+      // The review answered: its deadline no longer counts either.
+      timers.clearTimeout(reviewTimer);
       const checked = greetingBatchSchema.safeParse(parseAnswer(reviewed));
       if (!checked.success || !keptThePeriods(ordered, checked.data.greetings)) {
         log.warn({ reason: 'invalid_review' satisfies GreetingFailure }, 'greetings not prepared');
@@ -242,21 +248,29 @@ export function createGreetings(deps: {
         log.warn({ reason: 'card_changed' satisfies GreetingFailure }, 'greetings not prepared');
         return;
       }
+      step = 'save';
       db.transaction(() => {
         db.greetings.saveBatch(date, checked.data.greetings);
         writeState(date, { attempts: previous.attempts + 1, memory: fingerprint });
       });
       log.info({}, 'greetings prepared');
     } catch (error) {
-      const reason: GreetingFailure =
-        timeout.signal.aborted || reviewTimeout?.signal.aborted === true
-          ? 'timeout'
-          : own.signal.aborted
-            ? 'aborted'
-            : error instanceof LlmError
-              ? 'model'
-              : 'internal';
-      // Which call failed, and nothing more: never a content.
+      // Only the deadline of the step in flight can mean a timeout: a deadline whose call has
+      // answered was cleared, and says nothing of a later failure.
+      const timedOut =
+        step === 'generation'
+          ? timeout.signal.aborted
+          : step === 'review'
+            ? (reviewTimeout?.signal.aborted ?? false)
+            : false;
+      const reason: GreetingFailure = timedOut
+        ? 'timeout'
+        : own.signal.aborted
+          ? 'aborted'
+          : error instanceof LlmError
+            ? 'model'
+            : 'internal';
+      // Which step failed, and nothing more: never a content.
       log.warn({ reason, step }, 'greetings generation failed');
     } finally {
       timers.clearTimeout(timer);

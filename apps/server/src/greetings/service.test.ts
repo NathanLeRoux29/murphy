@@ -801,6 +801,68 @@ describe('greetings service', () => {
     });
   });
 
+  it('names the model when the review fails after a long generation', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.timers.advance(20_000);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    // Fifteen more seconds: the generation's deadline must no longer count once it answered.
+    h.timers.advance(15_000);
+    h.pending[0]?.reject(new LlmError('network'));
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'model', step: 'review' },
+        }),
+      );
+    });
+  });
+
+  it('names the closing when the review is abandoned after a long generation', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.timers.advance(20_000);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    h.timers.advance(15_000);
+    await h.greetings.close();
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'aborted', step: 'review' },
+        }),
+      );
+    });
+  });
+
+  it('names the save when recording the reviewed batch fails', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    h.db.greetings.saveBatch = () => {
+      throw new Error('storage failed');
+    };
+    await respondReview(h, batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'internal', step: 'save' },
+        }),
+      );
+    });
+    // The attempt stays counted, and nothing of the batch is served.
+    expect(h.attempts()).toBe(1);
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+  });
+
   it('presents the phrases to the review in the order of the moments, whatever the generation used', async () => {
     const h = harness();
     h.greetings.forDate(TODAY);
