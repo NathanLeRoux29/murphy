@@ -69,7 +69,12 @@ describe('deploy/murphy-update', () => {
         '    if [ "${FAKE_SWITCH_FAILS:-0}" = 1 ]; then echo "échec du switch" >&2; exit 1; fi ;;',
         '  "fetch origin")',
         '    if [ "${FAKE_GIT_FETCH_FAILS:-0}" = 1 ]; then echo "fetch échoué" >&2; exit 1; fi ;;',
-        '  "cat-file -e") ;;',
+        '  "cat-file -e")',
+        '    rev="${3%%:*}"',
+        '    case " ${FAKE_GIT_HEAD:-} ${FAKE_GIT_ORIGIN:-} ${FAKE_GIT_COMMITS:-} " in',
+        '      *" $rev "*) ;;',
+        '      *) exit 1 ;;',
+        '    esac ;;',
         '  "show "*) echo "compose: ${2%%:*}" ;;',
         '  *) echo "faux git : appel inattendu : $*" >&2; exit 1 ;;',
         'esac',
@@ -96,23 +101,46 @@ describe('deploy/murphy-update', () => {
         'case "$cmd" in',
         '  build)',
         '    if [ "${FAKE_BUILD_FAILS:-0}" = 1 ]; then echo "échec de construction (faux docker)" >&2; exit 1; fi',
+        '    prev=""',
+        '    for a in "${args[@]}"; do',
+        '      [ "$prev" = "-t" ] && img="$a"',
+        '      prev="$a"',
+        '    done',
+        '    if [ -n "${img:-}" ]; then grep -qFx "$img" "$FAKE_DIR/images" 2>/dev/null || printf "%s\\n" "$img" >> "$FAKE_DIR/images"; fi',
         '    ;;',
         '  compose)',
         '    case "$sub" in',
         '      ps) echo fake-container ;;',
-        '      stop) if [ -n "${FAKE_STOP_SLEEP:-}" ]; then sleep "$FAKE_STOP_SLEEP"; fi ;;',
+        '      stop)',
+        '        if [ -n "${FAKE_STOP_LOCKS_HOME:-}" ] && [ ! -f "$FAKE_DIR/home-locked" ]; then',
+        '          touch "$FAKE_DIR/home-locked"',
+        '          chmod 555 "$MURPHY_HOME"',
+        '        fi',
+        '        if [ -n "${FAKE_STOP_SLEEP:-}" ]; then sleep "$FAKE_STOP_SLEEP"; fi ;;',
         '      start) ;;',
         '      up)',
         '        printf "%s\\n" "${MURPHY_IMAGE:-latest}" >> "$FAKE_DIR/running-image"',
+        '        if ! grep -qFx "murphy-server:${MURPHY_IMAGE:-latest}" "$FAKE_DIR/images" 2>/dev/null; then',
+        '          echo "image murphy-server:${MURPHY_IMAGE:-latest} introuvable (faux docker)" >&2',
+        '          exit 1',
+        '        fi',
         '        if [ "${FAKE_UP_FAILS:-0}" = 1 ] && [ ! -f "$FAKE_DIR/up-failed-once" ]; then',
         '          touch "$FAKE_DIR/up-failed-once"',
         '          echo "échec du lancement (faux docker)" >&2',
+        '          exit 1',
+        '        fi',
+        '        if [ "${FAKE_UP_FAILS_EVERY:-0}" = 1 ]; then',
+        '          echo "échec du lancement (faux docker, toujours)" >&2',
         '          exit 1',
         '        fi ;;',
         '      *) echo "faux docker : compose $sub inattendu" >&2; exit 1 ;;',
         '    esac',
         '    ;;',
         '  inspect)',
+        '    if [ -n "${FAKE_INSPECT_CHMOD:-}" ] && [ ! -f "$FAKE_DIR/inspect-chmod-done" ]; then',
+        '      touch "$FAKE_DIR/inspect-chmod-done"',
+        '      chmod "${FAKE_INSPECT_CHMOD}" "$MURPHY_HOME/backups" 2>/dev/null',
+        '    fi',
         '    if [ "${FAKE_HEALTH_MODE:-healthy}" = stuck ]; then echo starting; else echo healthy; fi',
         '    ;;',
         '  image)',
@@ -238,6 +266,15 @@ describe('deploy/murphy-update', () => {
     return (calls('docker').match(/docker build/g) ?? []).length;
   }
 
+  // Le registre du faux docker : une image doit exister pour qu'un « up »
+  // la lance (une construction la crée).
+  function seedImages(tags: string[]): void {
+    writeFileSync(
+      join(root, 'images'),
+      `${tags.map((tag) => `murphy-server:${tag}`).join('\n')}\n`,
+    );
+  }
+
   it('ne construit rien et n’écrit rien quand le dernier commit déployé est déjà origin/dev', () => {
     writeFileSync(join(home, '.update-state'), `${OLD}\n`);
     const result = runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: OLD }));
@@ -317,7 +354,7 @@ describe('deploy/murphy-update', () => {
     expect(calls('git')).toContain(`switch --detach ${NEW}`);
   });
 
-  it('laisse le serveur en place quand la construction échoue', () => {
+  it('laisse le serveur en place quand la construction échoue, sans retenter à l’infini', () => {
     const result = runScript(
       env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_BUILD_FAILS: '1' }),
     );
@@ -326,24 +363,34 @@ describe('deploy/murphy-update', () => {
     expect(calls('docker')).not.toContain('up -d');
     expect(runningImage()).toBeUndefined();
     expect(lastGood()).toBeUndefined();
-    // Un échec de construction ne met pas le commit sur liste noire : ce sont
-    // souvent des causes passagères, et un commit « pas healthy » mérite mieux.
-    expect(lastFailed()).toBeUndefined();
+    // Le commit raté est noté : pas de reconstruction toutes les 5 minutes
+    // tant que dev n'a pas bougé.
+    expect(lastFailed()).toBe(NEW);
     expect(log()).toContain('échec');
     expect(log()).not.toContain('réussie');
   });
 
-  it('réessaie au passage suivant après un échec de construction', () => {
+  it('ne reconstruit pas un commit qui a raté à la construction, retente au commit suivant', () => {
     writeFileSync(join(home, '.update-state'), `${OLD}\n`);
-    const first = runScript(
-      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_BUILD_FAILS: '1' }),
-    );
+    const broken = env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_BUILD_FAILS: '1' });
+    const first = runScript(broken);
     expect(first.status).not.toBe(0);
-    const second = runScript(env({ FAKE_GIT_HEAD: NEW, FAKE_GIT_ORIGIN: NEW }));
+    expect(lastFailed()).toBe(NEW);
+
+    // Deuxième passage, même commit : ignoré, aucune construction.
+    const logAfterFirst = log();
+    const second = runScript(broken);
     expect(second.status).toBe(0);
+    expect(buildCount()).toBe(1);
+    expect(log()).toBe(logAfterFirst);
+
+    // Troisième passage : dev a bougé, on construit le nouveau commit.
+    const third = runScript(env({ FAKE_GIT_HEAD: NEW, FAKE_GIT_ORIGIN: NEXT }));
+    expect(third.status).toBe(0);
     expect(buildCount()).toBe(2);
-    expect(runningImage()).toBe(NEW);
-    expect(lastGood()).toBe(NEW);
+    expect(runningImage()).toBe(NEXT);
+    expect(lastGood()).toBe(NEXT);
+    expect(lastFailed()).toBeUndefined();
   });
 
   it('sauvegarde data/ sous le commit qu’on quitte et ne garde que les 5 dernières', () => {
@@ -372,6 +419,7 @@ describe('deploy/murphy-update', () => {
 
   it('revient à l’image précédente, à sa compose.yaml et à la sauvegarde si pas healthy', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
     for (let day = 1; day <= 5; day++) {
       const dir = join(home, 'backups', `2026120${String(day)}-000000-${PREV}`);
       mkdirSync(dir, { recursive: true });
@@ -392,12 +440,16 @@ describe('deploy/murphy-update', () => {
     expect(lastFailed()).toBe(NEW);
     // Le retour arrière a lui aussi fait tourner les sauvegardes : 5 au total.
     expect(backupDirs()).toHaveLength(5);
+    // Le clone repart sur le commit qui marche : le minuteur lancera le
+    // script de la version en place.
+    expect(calls('git')).toContain(`switch --detach ${PREV}`);
     expect(log()).toContain('retour arrière');
     expect(log()).not.toContain('réussie');
   });
 
   it('déclenche le retour arrière quand le lancement du conteneur échoue', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
     const result = runScript(
       env({ FAKE_GIT_HEAD: PREV, FAKE_GIT_ORIGIN: NEW, FAKE_UP_FAILS: '1' }),
     );
@@ -407,6 +459,68 @@ describe('deploy/murphy-update', () => {
     expect(lastGood()).toBe(PREV);
     expect(lastFailed()).toBe(NEW);
     expect(log()).toContain('retour arrière');
+  });
+
+  it('annonce un serveur arrêté et tourne les sauvegardes quand rien ne repart', () => {
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    for (let day = 1; day <= 5; day++) {
+      const dir = join(home, 'backups', `2026120${String(day)}-000000-${PREV}`);
+      mkdirSync(dir, { recursive: true });
+      utimesSync(dir, new Date(2026, 11, day), new Date(2026, 11, day));
+    }
+    const result = runScript(
+      env({
+        FAKE_GIT_HEAD: PREV,
+        FAKE_GIT_ORIGIN: NEW,
+        FAKE_UP_FAILS_EVERY: '1',
+      }),
+    );
+    expect(result.status).not.toBe(0);
+    // Les deux lancements ont échoué : le journal dit l'urgence.
+    expect(runningImageHistory()).toEqual([NEW, PREV]);
+    expect(log()).toContain('intervention nécessaire');
+    // Le commit raté est noté et les sauvegardes ont tourné malgré tout.
+    expect(lastFailed()).toBe(NEW);
+    expect(backupDirs()).toHaveLength(5);
+  });
+
+  it('restitue les données intactes quand la restauration elle-même échoue', () => {
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    const dataFile = join(home, 'data', 'murphy.sqlite');
+    mkdirSync(join(home, 'data'), { recursive: true });
+    writeFileSync(dataFile, 'donnees');
+    // Dès le premier contrôle de santé, le dossier des sauvegardes devient
+    // illisible : la copie de restauration ne peut pas se faire.
+    const result = runScript(
+      env({
+        FAKE_GIT_HEAD: PREV,
+        FAKE_GIT_ORIGIN: NEW,
+        FAKE_HEALTH_MODE: 'stuck',
+        FAKE_INSPECT_CHMOD: '000',
+      }),
+    );
+    chmodSync(join(home, 'backups'), 0o755);
+    expect(result.status).not.toBe(0);
+    // data/ n'a jamais été supprimé : la copie incomplète n'a pas pris sa place.
+    expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
+    // L'ancienne image repart quand même.
+    expect(runningImage()).toBe(PREV);
+    expect(log()).toContain('échec de la restauration');
+  });
+
+  it('relance le conteneur même si le journal ne peut plus s’écrire', () => {
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    // Dès l'arrêt du conteneur, MURPHY_HOME devient inscriptible : le journal
+    // et le reste ne peuvent plus s'écrire, la remise en état doit continuer.
+    const result = runScript(
+      env({ FAKE_GIT_HEAD: PREV, FAKE_GIT_ORIGIN: NEW, FAKE_STOP_LOCKS_HOME: '1' }),
+    );
+    chmodSync(home, 0o755);
+    expect(result.status).not.toBe(0);
+    expect(runningImage()).toBe(PREV);
   });
 
   it('première mise à jour ratée : relance la nouvelle image avec les données d’avant', () => {
@@ -448,6 +562,7 @@ describe('deploy/murphy-update', () => {
 
   it('relance le conteneur si la sauvegarde échoue (dossier de sauvegardes verrouillé)', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
     mkdirSync(join(home, 'backups'), { recursive: true });
     chmodSync(join(home, 'backups'), 0o555);
     const result = runScript(env({ FAKE_GIT_HEAD: PREV, FAKE_GIT_ORIGIN: NEW }));
@@ -459,6 +574,7 @@ describe('deploy/murphy-update', () => {
 
   it('ne compte pas une sauvegarde interrompue et ne détruit pas les données', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
     const dataFile = join(home, 'data', 'murphy.sqlite');
     mkdirSync(join(home, 'data'), { recursive: true });
     writeFileSync(dataFile, 'donnees');
@@ -551,6 +667,10 @@ describe('deploy/murphy-update', () => {
 
   it('remet data/ en place et relance le conteneur si systemd interrompt', async () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    const dataFile = join(home, 'data', 'murphy.sqlite');
+    mkdirSync(join(home, 'data'), { recursive: true });
+    writeFileSync(dataFile, 'donnees');
     const child = spawn('/bin/bash', [scriptPath], {
       env: env({
         FAKE_GIT_HEAD: PREV,
@@ -570,6 +690,7 @@ describe('deploy/murphy-update', () => {
     expect(code).not.toBe(0);
     // Le conteneur a été relancé avec l'image précédente, data/ est intact.
     expect(runningImage()).toBe(PREV);
+    expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
     expect(log()).toContain('remise en état');
   }, 20_000);
 });
