@@ -36,10 +36,11 @@ export interface CurrencyRatesService {
 /** Thrown by `parseEcbRates` on a file it does not read as the daily file of the ECB. */
 class RatesFormatError extends Error {}
 
-/** The date of the rates, read and checked as a calendar day. */
+/** The date of the rates, read and checked as a calendar day: the file carries exactly one. */
 function dateOf(text: string): string {
-  const match = /<Cube\s+time\s*=\s*(['"])(\d{4}-\d{2}-\d{2})\1\s*\/?>/.exec(text);
-  if (match === null) throw new RatesFormatError();
+  const dates = [...text.matchAll(/<Cube\s+time\s*=\s*(['"])(\d{4}-\d{2}-\d{2})\1\s*\/?>/g)];
+  const match = dates[0];
+  if (dates.length !== 1 || match === undefined) throw new RatesFormatError();
   const date = match[2] ?? '';
   const [year, month, day] = [
     Number(date.slice(0, 4)),
@@ -163,7 +164,9 @@ export function createCurrencyRatesService(options: {
         .read()
         .then((text) => {
           const rates = parseEcbRates(text);
-          current = { rates, fetchedOn: dayOf(now()) };
+          // The day the attempt began, not the one it may have ended on: a read that crosses
+          // midnight stays the read of its day.
+          current = { rates, fetchedOn: dayOf(at) };
           return { ok: true, rates, stale: false } as const;
         })
         .catch((): RatesOutcome =>

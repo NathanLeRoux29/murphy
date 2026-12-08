@@ -326,33 +326,35 @@ export function createCalculateTool(options: CalculateOptions = {}): ToolDefinit
         throw error;
       }
       const ratesService = options.rates;
-      const conversion = ratesService === undefined ? null : CURRENCY_CONVERSION.exec(converted);
-      if (conversion !== null && ratesService !== undefined) {
-        const rates = await ratesService.rates();
-        if (rates.ok) {
-          const from = conversion[2]?.toUpperCase() ?? '';
-          const to = conversion[3]?.toUpperCase() ?? '';
-          const rateFrom = rates.rates.rates[from];
-          const rateTo = rates.rates.rates[to];
-          // Only known codes are currencies: anything else (a unit of three letters, a word the
-          // model left in) goes to the sandbox, which answers its own refusal.
-          if (rateFrom !== undefined && rateTo !== undefined) {
-            // The conversion itself stays in the sandbox: the exact numbers and the formatting
-            // of every other result are the same here. The rates never enter the worker: they
-            // are read in the main thread, and only the arithmetic of this one expression is
-            // evaluated by it.
-            const reply = await evaluator.evaluate(
-              `(${String(conversion[1])}) / ${rateFrom} * ${rateTo}`,
-            );
-            if (!reply.ok) return { ok: false, error: reply.error };
-            return {
-              ok: true,
-              value: {
-                result: `${reply.result} ${to}`,
-                rateDate: rates.rates.date,
-                ...(rates.stale ? { stale: true } : {}),
-              },
-            };
+      if (ratesService !== undefined) {
+        const conversion = CURRENCY_CONVERSION.exec(converted);
+        if (conversion !== null) {
+          const rates = await ratesService.rates();
+          if (rates.ok) {
+            const from = conversion[2]?.toUpperCase() ?? '';
+            const to = conversion[3]?.toUpperCase() ?? '';
+            const rateFrom = rates.rates.rates[from];
+            const rateTo = rates.rates.rates[to];
+            // Only known codes are currencies: anything else (a unit of three letters, a word the
+            // model left in) goes to the sandbox, which answers its own refusal.
+            if (rateFrom !== undefined && rateTo !== undefined) {
+              // The conversion itself stays in the sandbox: the exact numbers and the formatting
+              // of every other result are the same here. The rates never enter the worker: they
+              // are read in the main thread, and only the arithmetic of this one expression is
+              // evaluated by it.
+              const reply = await evaluator.evaluate(
+                `(${String(conversion[1])}) / ${rateFrom} * ${rateTo}`,
+              );
+              if (!reply.ok) return { ok: false, error: reply.error };
+              return {
+                ok: true,
+                value: {
+                  result: `${reply.result} ${to}`,
+                  rateDate: rates.rates.date,
+                  ...(rates.stale ? { stale: true } : {}),
+                },
+              };
+            }
           }
         }
       }

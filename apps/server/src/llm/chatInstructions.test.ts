@@ -704,6 +704,10 @@ describe('CALCULATE_INSTRUCTIONS', () => {
     // A stale answer is the last known rate: the model says so, it does not stay silent on it.
     expect(rule).toContain('stale');
     expect(rule).toContain('derniers taux connus');
+    // With no rate at all, the tool refuses the currency like an unknown symbol: the model
+    // knows what that means, and the web search stays the fallback it was.
+    expect(rule).toContain('unknown symbol');
+    expect(rule).toContain('cherche un taux sur le web');
   });
 
   it('tell the model to reword a refused expression, not to insist', () => {

@@ -96,6 +96,25 @@ describe('parseEcbRates', () => {
     expect(() => parseEcbRates(`${ECB_FILE}&amp;`)).toThrow();
   });
 
+  it('refuses a file that carries a second date', () => {
+    const twice = ECB_FILE.replace(
+      "<Cube currency='GBP' rate='0.5'/>",
+      "<Cube time='2026-12-03'/><Cube currency='GBP' rate='0.5'/>",
+    );
+    expect(() => parseEcbRates(twice)).toThrow();
+  });
+
+  it('accepts attributes it does not read on the entries', () => {
+    const extra = ECB_FILE.replace(
+      "<Cube currency='USD' rate='1.25'/>",
+      "<Cube currency='USD' rate='1.25' source='bank'/>",
+    );
+    expect(parseEcbRates(extra)).toEqual({
+      date: '2026-12-04',
+      rates: { EUR: '1', USD: '1.25', JPY: '150', GBP: '0.5' },
+    });
+  });
+
   it('refuses a file without any rate', () => {
     expect(() =>
       parseEcbRates('<?xml version="1.0"?><Cube><Cube time="2026-12-04"></Cube></Cube>'),
