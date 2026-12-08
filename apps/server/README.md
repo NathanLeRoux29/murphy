@@ -598,6 +598,8 @@ curl -s "$MURPHY_URL/conversations/$CONV/messages" -H "Authorization: Bearer $AC
 
 L'image contient le serveur construit et ses dépendances, **sans aucun secret** : la configuration arrive par l'environnement au lancement. L'image **publiée** sur GHCR est construite pour **amd64 seulement** (PC ou serveur x86 64 bits) : elle ne tourne pas sur un Raspberry Pi ou un autre hôte ARM. Sur une machine arm64, construire l'image soi-même (voir ci-dessous) peut fonctionner, mais n'a pas été testé.
 
+Pour le serveur de tous les jours (démarrage avec le PC, mise à jour automatique depuis `dev`), suis plutôt [Le serveur de tous les jours : `deploy/`](#le-serveur-de-tous-les-jours--deploy).
+
 ### Obtenir l'image
 
 Soit la récupérer sur GitHub Container Registry, où elle est publiée à chaque fusion sur `main` (étiquettes `latest` et empreinte complète du commit) :
@@ -734,6 +736,109 @@ Compose nomme le conteneur `<dossier>-murphy-1` et le volume `<dossier>_murphy-d
 | `docker start murphy`        | `docker compose start murphy`        |
 
 Pour mettre à jour : `docker compose pull`, puis `docker compose up -d`. Les conversations restent dans le volume.
+
+### Le serveur de tous les jours : `deploy/`
+
+Le dossier [`deploy/`](../../deploy/) du dépôt rassemble tout ce qu'il faut pour que le serveur se lance avec le PC, revienne seul après un plantage et se mette à jour tout seul après chaque fusion sur `dev` :
+
+- [`compose.yaml`](../../deploy/compose.yaml) : les deux conteneurs côte à côte — `murphy`, construit depuis `apps/server/Dockerfile`, et `searxng`, avec la même image épinglée et le même `settings.yml` que dans ce guide ;
+- [`murphy-update`](../../deploy/murphy-update) : le script de mise à jour, lancé par un minuteur ;
+- [`murphy-update.service`](../../deploy/murphy-update.service) et [`murphy-update.timer`](../../deploy/murphy-update.timer) : les unités systemd utilisateur qui le lancent toutes les 5 minutes et au démarrage du PC.
+
+Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour. Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
+
+#### Installation, pas à pas
+
+1. **Le clone.** Crée le dossier et clone le dépôt dedans :
+
+   ```bash
+   mkdir -p ~/murphy
+   git clone https://github.com/<propriétaire>/murphy.git ~/murphy/src
+   ```
+
+   Remplace `<propriétaire>` par le nom du compte GitHub. Ce clone ne sert qu'au déploiement : il suit `origin/dev`, et rien d'autre n'y est lancé que la construction de l'image et le lancement des conteneurs.
+
+2. **`murphy.env`.** Comme dans [Lancer le conteneur](#lancer-le-conteneur) : `~/murphy/murphy.env`, lisible par toi seul, avec au moins `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` et `ACCESS_TOKEN`. **N'y mets pas `DB_PATH`** (l'image le fixe à `/data/murphy.sqlite`) ni `HOST` ni `PORT` ; `TZ` et `SEARXNG_URL` sont fixées par `deploy/compose.yaml`, inutile de les y écrire.
+
+3. **`searxng.env`.** Comme dans [Préparer la clé secrète](#préparer-la-clé-secrète) : la clé de SearXNG dans `~/murphy/searxng.env`, lisible par toi seul.
+
+4. **Les données.** Prépare le dossier monté sur `/data` :
+
+   ```bash
+   mkdir -p ~/murphy/data
+   sudo chown 1000:1000 ~/murphy/data
+   chmod 700 ~/murphy/data
+   ```
+
+   Pour reprendre un serveur existant : arrête-le d'abord, puis copie sa base SQLite et son dossier des photos dans `~/murphy/data`. La connexion Google et toute la mémoire suivent avec la base (voir [Connexion de l'agenda Google](#connexion-de-lagenda-google) plus bas).
+
+5. **Fais la place.** Si des conteneurs `murphy` ou `searxng` d'une installation à l'ancienne ([docker run](#lancer-le-conteneur)) tournent encore, arrête-les et retire-les : `compose.yaml` donne le même nom à ses conteneurs. Leurs volumes restent en place ; copie d'abord ce que tu veux garder dans `~/murphy/data` (étape 4).
+
+6. **La première mise à jour.** Lance le script une fois à la main : il construit l'image depuis `origin/dev`, lance les deux conteneurs et attend que le serveur réponde.
+
+   ```bash
+   ~/murphy/src/deploy/murphy-update
+   tail -f ~/murphy/update.log
+   ```
+
+   En cas d'échec, le journal `update.log` dit ce qui s'est passé ; le serveur en place, s'il y en avait un, n'a jamais été arrêté avant que la nouvelle image soit construite.
+
+7. **Le minuteur.** Installe les deux unités dans ta session systemd :
+
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cp ~/murphy/src/deploy/murphy-update.service ~/murphy/src/deploy/murphy-update.timer \
+     ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now murphy-update.timer
+   ```
+
+   Vérifie avec `systemctl --user list-timers murphy-update.timer`. Pour que le minuteur vive sans connexion graphique, la session doit rester active (« linger ») : `loginctl show-user "$USER" --property=Linger` doit répondre `yes`, sinon `sudo loginctl enable-linger "$USER"`.
+
+#### Journaux et état
+
+| Quoi                              | Comment                                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Journaux du serveur               | `docker logs -f murphy` (ou `docker compose -f ~/murphy/src/deploy/compose.yaml logs -f murphy`) |
+| Journaux de SearXNG               | `docker logs -f searxng`                                                                         |
+| Journal des mises à jour          | `tail -f ~/murphy/update.log`                                                                    |
+| Sortie de la dernière mise à jour | `journalctl --user -u murphy-update.service`                                                     |
+| Conteneurs en place               | `docker compose -f ~/murphy/src/deploy/compose.yaml ps`                                          |
+| Santé du serveur                  | `docker inspect --format '{{.State.Health.Status}}' murphy`                                      |
+| Dernier commit en place           | `cat ~/murphy/.update-state` (et chaque ligne de `update.log`)                                   |
+
+Le script écrit dans `update.log` : le commit visé, la construction, la sauvegarde, le résultat, les retours en arrière. Jamais de secret dedans.
+
+#### Connexion de l'agenda Google
+
+La connexion se fait une seule fois, depuis le PC, comme décrit dans [Agenda Google](#agenda-google) (y compris le cas du conteneur, où l'adresse de retour se colle dans le terminal). La base visée est celle du déploiement :
+
+```bash
+cd ~/murphy/src/apps/server
+pnpm install --frozen-lockfile   # la première fois : le clone sert au déploiement, pas au développement
+read -rs GOOGLE_CLIENT_ID && export GOOGLE_CLIENT_ID
+read -rs GOOGLE_CLIENT_SECRET && export GOOGLE_CLIENT_SECRET
+DB_PATH="$HOME/murphy/data/murphy.sqlite" pnpm google:connect
+```
+
+#### Revenir en arrière à la main
+
+Chaque mise à jour réussie laisse une sauvegarde des données dans `~/murphy/backups/<date>-<commit>/` et une image par commit (`docker image ls 'murphy-server:*'`). Pour revenir à un commit précis :
+
+```bash
+MURPHY_IMAGE=<commit> docker compose -f ~/murphy/src/deploy/compose.yaml up -d murphy
+```
+
+Et pour reprendre les données d'une sauvegarde :
+
+```bash
+docker compose -f ~/murphy/src/deploy/compose.yaml stop murphy
+rm -rf ~/murphy/data
+cp -a ~/murphy/backups/<date>-<commit>/data ~/murphy/data
+MURPHY_IMAGE=<commit> docker compose -f ~/murphy/src/deploy/compose.yaml up -d murphy
+```
+
+La mise à jour suivante repartira du dernier `origin/dev`, peu importe le commit en place.
 
 ## Recherche web avec SearXNG
 

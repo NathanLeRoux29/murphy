@@ -1,0 +1,9 @@
+[Unit]
+Description=Mise à jour du serveur Murphy depuis dev
+
+[Service]
+Type=oneshot
+# La construction de l'image peut prendre plusieurs minutes : le délai par
+# défaut de systemd (90 s) tuerait la mise à jour en pleine construction.
+TimeoutStartSec=15min
+ExecStart=%h/murphy/src/deploy/murphy-update

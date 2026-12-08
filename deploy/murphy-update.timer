@@ -1,0 +1,13 @@
+[Unit]
+Description=Regarde toutes les 5 minutes si dev a bougé, pour mettre à jour Murphy
+
+[Timer]
+Unit=murphy-update.service
+# Au démarrage du PC, puis toutes les 5 minutes. Persistent=true rattrape une
+# déclinaison manquée (PC éteint) au réveil de la session.
+OnBootSec=10min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

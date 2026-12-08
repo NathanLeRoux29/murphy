@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Met le serveur de tous les jours de Murphy à jour depuis origin/dev.
+#
+# Lancé par le minuteur murphy-update.timer (voir la section Docker du README du
+# serveur), il travaille dans un clone du dépôt à part (${MURPHY_HOME}/src,
+# jamais dans un dossier de développement) :
+#   1. fetch ; si origin/dev est déjà en place, rien à faire ;
+#   2. construction de l'image, étiquetée avec l'empreinte du commit
+#      (en cas d'échec, le serveur en place continue) ;
+#   3. sauvegarde de data/, conteneur arrêté quelques secondes, dans
+#      ${MURPHY_HOME}/backups/<date>-<commit>/ (les 5 dernières sont gardées) ;
+#   4. relance avec la nouvelle image, et attente du contrôle de santé
+#      (deux minutes au plus) ;
+#   5. si le serveur ne devient pas healthy, retour à l'image précédente et à
+#      la sauvegarde des données ;
+#   6. le résultat va dans ${MURPHY_HOME}/update.log, sans aucun secret.
+#
+# Tout passe par MURPHY_HOME (défaut ~/murphy) : aucun chemin absolu ici.
+# MURPHY_UPDATE_HEALTH_INTERVAL et MURPHY_UPDATE_HEALTH_TIMEOUT règlent
+# l'attente du contrôle de santé (réglés par les tests ; 5 s et 120 s par défaut).
+
+set -euo pipefail
+
+MURPHY_HOME="${MURPHY_HOME:-$HOME/murphy}"
+export MURPHY_HOME
+
+src="$MURPHY_HOME/src"
+log_file="$MURPHY_HOME/update.log"
+state_file="$MURPHY_HOME/.update-state"
+backups_dir="$MURPHY_HOME/backups"
+lock_file="$MURPHY_HOME/.update.lock"
+keep_backups=5
+health_timeout="${MURPHY_UPDATE_HEALTH_TIMEOUT:-120}"
+health_interval="${MURPHY_UPDATE_HEALTH_INTERVAL:-5}"
+image_base="murphy-server"
+
+log() {
+  printf '%s %s\n' "$(date '+%F %T%z')" "$*" >>"$log_file"
+}
+
+compose() {
+  docker compose -f "$src/deploy/compose.yaml" "$@"
+}
+
+# Attend que le conteneur murphy réponde au contrôle de santé.
+# Renvoie 1 si le délai est dépassé.
+wait_healthy() {
+  local deadline=$((SECONDS + health_timeout)) container
+  while :; do
+    container="$(compose ps -q murphy)"
+    if [ -n "$container" ] &&
+      [ "$(docker inspect --format '{{.State.Health.Status}}' "$container" 2>/dev/null)" = healthy ]; then
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      return 1
+    fi
+    sleep "$health_interval"
+  done
+}
+
+# Ne garde que les $keep_backups sauvegardes les plus récentes.
+prune_backups() {
+  local old
+  ls -1 "$backups_dir" 2>/dev/null |
+    grep -E '^[0-9]{8}-[0-9]{6}-[0-9a-f]{40}$' |
+    sort |
+    head -n -"$keep_backups" |
+    while IFS= read -r old; do
+      rm -rf "${backups_dir:?}/${old}"
+    done
+  return 0
+}
+
+rollback() {
+  local backup_dir="$1" previous="$2"
+  log "le serveur n'est pas devenu healthy : retour arrière"
+  compose stop murphy
+  if [ -d "$backup_dir/data" ]; then
+    rm -rf "${MURPHY_HOME:?}/data"
+    cp -a "$backup_dir/data" "$MURPHY_HOME/data"
+  fi
+  if [ -n "$previous" ]; then
+    MURPHY_IMAGE="$previous" compose up -d murphy
+    if wait_healthy; then
+      log "retour arrière terminé : image $image_base:$previous en place, données restaurées depuis $backup_dir"
+    else
+      log "retour arrière : le serveur n'est toujours pas healthy, à voir sur place"
+    fi
+  else
+    # Première mise à jour : pas d'image précédente vers laquelle revenir.
+    log "aucune image précédente connue : le conteneur avec la nouvelle image reste en place"
+  fi
+}
+
+main() {
+  mkdir -p "$MURPHY_HOME"
+  # Un seul murphy-update à la fois.
+  exec 9>"$lock_file"
+  if ! flock -n 9; then
+    log "verrou déjà tenu : une mise à jour est déjà en cours, rien à faire"
+    return 0
+  fi
+
+  if [ ! -d "$src" ]; then
+    log "clone introuvable dans $src : suis la section Docker du README du serveur pour l'installation"
+    echo "murphy-update : clone introuvable dans $src (voir la section Docker du README du serveur)" >&2
+    return 1
+  fi
+  if ! git -C "$src" rev-parse --git-dir >/dev/null 2>&1; then
+    log "$src n'est pas un dépôt git : à refaire selon la section Docker du README du serveur"
+    echo "murphy-update : $src n'est pas un dépôt git" >&2
+    return 1
+  fi
+
+  git -C "$src" fetch origin dev
+  local new_commit
+  new_commit="$(git -C "$src" rev-parse origin/dev)"
+  local current
+  current="$(git -C "$src" rev-parse HEAD)"
+  if [ "$new_commit" = "$current" ]; then
+    log "origin/dev déjà en place ($new_commit) : rien à faire"
+    return 0
+  fi
+  log "début : $current → $new_commit"
+
+  git -C "$src" switch --detach "$new_commit"
+
+  local previous=""
+  if [ -f "$state_file" ]; then
+    previous="$(head -n 1 "$state_file")"
+  fi
+
+  # Construction : en cas d'échec, le serveur en place continue.
+  if ! docker build -f apps/server/Dockerfile -t "$image_base:$new_commit" "$src"; then
+    log "échec de la construction de l'image $image_base:$new_commit : le serveur en place continue"
+    return 1
+  fi
+  log "image $image_base:$new_commit construite"
+
+  # Sauvegarde des données, conteneur arrêté quelques secondes.
+  compose stop murphy
+  local stamp backup_dir
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  backup_dir="$backups_dir/$stamp-$new_commit"
+  mkdir -p "$backup_dir"
+  if [ -d "$MURPHY_HOME/data" ]; then
+    cp -a "$MURPHY_HOME/data" "$backup_dir/data"
+    log "données sauvegardées dans $backup_dir"
+  else
+    log "pas encore de données à sauvegarder (premier lancement)"
+  fi
+
+  MURPHY_IMAGE="$new_commit" compose up -d murphy
+  if wait_healthy; then
+    printf '%s\n' "$new_commit" >"$state_file"
+    log "mise à jour réussie : commit $new_commit en place (image $image_base:$new_commit)"
+    prune_backups
+  else
+    rollback "$backup_dir" "$previous"
+    return 1
+  fi
+}
+
+main "$@"
