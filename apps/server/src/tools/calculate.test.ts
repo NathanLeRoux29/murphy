@@ -321,16 +321,38 @@ describe('the expression the tool refuses', () => {
   }, 10_000);
 
   it(
-    'answers the call that follows an error quickly, the worker having ended',
+    'answers the call that follows an evaluation failure quickly, the worker having ended',
     { timeout: 10_000 },
     async () => {
-      expect((await calculated('1 +')).ok).toBe(false);
+      expect((await calculated('tan(10^1000)')).ok).toBe(false);
       const start = Date.now();
       expect(await resultOf('1 + 1')).toBe('2');
       // The worker ended with its error reply and its replacement boots at once: the next call
       // waits only for that boot (loading mathjs, up to a second on a loaded machine), never for
       // the evaluation deadline on a dead worker.
       expect(Date.now() - start).toBeLessThan(2000);
+    },
+  );
+
+  it(
+    'does not rebuild the worker for a refusal that never evaluated anything',
+    { timeout: 10_000 },
+    async () => {
+      let spawns = 0;
+      const tool = createCalculateTool({
+        onSpawn: () => {
+          spawns += 1;
+        },
+      });
+      await resultOf('1 + 1', tool);
+      const before = spawns;
+      expect((await calculated('1 +', tool)).ok).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      // A syntax error touches nothing in the sandbox: no replacement is being built for it,
+      // the same worker answers on.
+      expect(spawns).toBe(before);
+      expect(await resultOf('1 + 1', tool)).toBe('2');
+      expect(spawns).toBe(before);
     },
   );
 

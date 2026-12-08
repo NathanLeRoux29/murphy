@@ -19,7 +19,8 @@ const MAX_EVAL_MS = 1_000;
 const MAX_WORKER_HEAP_MB = 64;
 
 /** What the worker answers to the tool, as the message protocol carries it. */
-type WorkerReply = { ok: true; result: string } | { ok: false; error: string };
+type WorkerReply =
+  { ok: true; result: string; closing?: true } | { ok: false; error: string; closing?: true };
 
 /** The deadline was reached: the model must simplify, not insist. */
 const TOO_LONG = 'The calculation took too long: simplify the expression.';
@@ -199,10 +200,11 @@ function createEvaluator(
       let settled = false;
       const onMessage = (reply: unknown): void => {
         const heard = reply as WorkerReply;
-        // An error reply is the worker's last word: it ends with it (its sandbox may be
-        // unusable after a failure), so its replacement starts at once, without racing its
-        // exit event.
-        if (!heard.ok) discard(current);
+        // A `closing` reply is the worker's last word: its sandbox was shaken (a computation
+        // that failed, a configuration that moved), it ends with it, and its replacement starts
+        // at once, without racing its exit event. A refusal that never evaluated anything does
+        // not close it.
+        if (heard.closing) discard(current);
         settle(heard);
       };
       const onExit = (): void => {
@@ -269,11 +271,17 @@ export interface CalculateOptions {
  * for the model, never as a breakdown of a service: the bubble shows the refusal as done.
  */
 export function createCalculateTool(options: CalculateOptions = {}): ToolDefinition {
+  // Any option of the tests gives the tool its own worker: the shared one stays anonymous.
   const evaluator =
-    options.extraWorkerSetup === undefined
+    options.extraWorkerSetup === undefined && options.onSpawn === undefined
       ? (sharedEvaluator ??= createEvaluator(buildWorkerSource({ mathjsPath })))
       : createEvaluator(
-          buildWorkerSource({ mathjsPath, extraSetup: options.extraWorkerSetup }),
+          buildWorkerSource({
+            mathjsPath,
+            ...(options.extraWorkerSetup === undefined
+              ? {}
+              : { extraSetup: options.extraWorkerSetup }),
+          }),
           options.onSpawn,
         );
   return {

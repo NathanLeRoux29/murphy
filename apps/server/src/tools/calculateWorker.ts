@@ -204,9 +204,17 @@ math.import(
 // evaluation deadline.
 parentPort.postMessage({ ready: true });
 parentPort.on('message', ({ expression }) => {
+  // Set once the sandbox starts computing: a failure from there on may leave decimal.js in a
+  // state nothing outside can fully reset, and the worker ends with its reply. A refusal made
+  // before any evaluation (a syntax error, a forbidden function) touches nothing: the worker
+  // answers on.
+  let computing = false;
+  let failed = false;
+  let reply = { ok: false, error: 'No answer.' };
   try {
     const tree = math.parse(expression);
     check(tree);
+    computing = true;
     const value = tree.evaluate();
     const formatted = math.format(value, {
       notation: 'auto',
@@ -215,26 +223,34 @@ parentPort.on('message', ({ expression }) => {
       precision: 15,
     });
     if (formatted.length > MAX_RESULT_LENGTH) throw new Error('Result too large to show.');
-    parentPort.postMessage({ ok: true, result: formatted });
+    reply = { ok: true, result: formatted };
   } catch (error) {
+    if (computing) failed = true;
     if (error instanceof ForbiddenExpressionError) {
-      parentPort.postMessage({ ok: false, error: FORBIDDEN });
+      reply = { ok: false, error: FORBIDDEN };
     } else if (error instanceof UnknownSymbolError) {
-      parentPort.postMessage({ ok: false, error: error.message });
+      reply = { ok: false, error: error.message };
     } else {
-      parentPort.postMessage({ ok: false, error: 'Invalid expression: ' + shortReason(error) });
+      reply = { ok: false, error: 'Invalid expression: ' + shortReason(error) };
     }
-    // Whatever failed, the worker ends with its reply: decimal.js leaves an internal flag
-    // nothing outside can reset, so the next call builds a fresh worker.
-    parentPort.close();
   } finally {
     // Back exactly where the instance started, after every message, error or not: the
     // configuration of the exact numbers, and the units the « auto » system kept on the way.
+    const precision = BigNumberConstructor.precision;
+    const rounding = BigNumberConstructor.rounding;
     BigNumberConstructor.set(SANDBOX_CONFIG);
+    const configChanged =
+      precision !== SANDBOX_CONFIG.precision || rounding !== SANDBOX_CONFIG.rounding;
     for (const name of Object.keys(UNIT_SYSTEM)) {
       if (!(name in UNIT_SYSTEM0)) delete UNIT_SYSTEM[name];
     }
     Object.assign(UNIT_SYSTEM, UNIT_SYSTEM0);
+    // A configuration that moved, or a computation that failed, may have shaken the sandbox
+    // deeper than the values above show: the worker ends, saying so, and the next call runs on
+    // a fresh one.
+    const closing = failed || configChanged;
+    parentPort.postMessage(closing ? { ...reply, closing: true } : reply);
+    if (closing) parentPort.close();
   }
 });
 `;
