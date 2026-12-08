@@ -3,15 +3,15 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'rea
 
 import {
   colors,
-  iconSize,
-  photoOverlayColors,
   fontFamily,
   fontSize,
+  iconSize,
   MIN_TOUCH,
+  photoOverlayColors,
   radii,
 } from '../theme';
 import { photoLabel } from './PhotoGrid';
-import { X } from 'lucide-react-native';
+import { X } from './icons';
 import { Icon } from './Icon';
 import type { DraftPhoto } from './usePhotoDraft';
 
@@ -105,7 +105,13 @@ export function PendingPhotos({ photos, onRemove, onOpen }: PendingPhotosProps) 
               }}
             >
               <View style={styles.disc}>
-                <Icon icon={X} size={iconSize.overlay} color={photoOverlayColors.removeCross} />
+                <Icon
+                  icon={X}
+                  size={iconSize.overlay}
+                  color={photoOverlayColors.removeCross}
+                  strokeWidth={1.1}
+                  nonScalingStroke
+                />
               </View>
             </Pressable>
           </View>

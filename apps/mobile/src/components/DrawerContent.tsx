@@ -1,12 +1,21 @@
 import type { Conversation } from '@murphy/shared';
-import { Settings, SquarePen } from 'lucide-react-native';
 import { memo, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { groupByDate } from '../format/groupByDate';
 import { displayTitle } from '../state/conversations';
-import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { Settings, SquarePen } from './icons';
+import {
+  colors,
+  fontFamily,
+  fontSize,
+  iconSize,
+  MENU_ICON_GAP,
+  MIN_TOUCH,
+  radii,
+  spacing,
+} from '../theme';
 import type { ConversationAction } from './ConversationActions';
 import { Icon } from './Icon';
 import { Murphy } from './Murphy';
@@ -115,7 +124,7 @@ export function DrawerContent({
         onPress={onNewConversation}
       >
         <View style={styles.buttonContent}>
-          <Icon icon={SquarePen} size={iconSize.medium} color={colors.textStrong} />
+          <Icon icon={SquarePen} size={iconSize.menu} color={colors.accent} />
           <Text style={styles.newButtonText}>Nouvelle discussion</Text>
         </View>
       </Pressable>
@@ -146,7 +155,7 @@ export function DrawerContent({
         onPress={onSettings}
       >
         <View style={styles.buttonContent}>
-          <Icon icon={Settings} size={iconSize.medium} color={colors.text} />
+          <Icon icon={Settings} size={iconSize.menu} color={colors.accent} />
           <Text style={styles.settingsText}>Réglages</Text>
         </View>
       </Pressable>
@@ -180,12 +189,13 @@ const styles = StyleSheet.create({
     borderRadius: radii.control,
   },
   newButtonText: {
+    flexShrink: 1,
     color: colors.textStrong,
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
   },
   /** The icon and the label of a full-width button of the menu, on one line. */
-  buttonContent: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
+  buttonContent: { flexDirection: 'row', alignItems: 'center', gap: MENU_ICON_GAP },
   list: { flex: 1 },
   listContent: { paddingBottom: spacing[4] },
   group: { marginTop: spacing[3], paddingHorizontal: spacing[3] },
@@ -213,6 +223,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
   },
   settingsText: {
+    flexShrink: 1,
     color: colors.text,
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,

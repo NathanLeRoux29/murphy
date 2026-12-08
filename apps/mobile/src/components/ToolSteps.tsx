@@ -1,4 +1,4 @@
-import { Ban, Check, X, type LucideIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -8,11 +8,13 @@ import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, spacing } from '../t
 import { Chevron } from './Chevron';
 import { HIDDEN } from './common';
 import { Icon } from './Icon';
+import { Ban, Check, X } from './icons';
 
 // Sizes of mockup B (#103), validated by the owner.
-const ICON_SIZE = 14;
 const FAILURE_DOT = 7;
 const LIST_LINE = 20;
+/** The icons sit on a 14 px box, their line at 1.6 px on screen, like the drawings they replace. */
+const STEP_STROKE = 1.6;
 
 /** The Lucide icon of each state (issue #273); the running one is still a plain dot. */
 const ICONS: Record<
@@ -24,14 +26,23 @@ const ICONS: Record<
   cancelled: { icon: Ban, color: colors.textSecondary },
 };
 
-/** The icon of a step's state, for the eye only. */
+/** The icon of a step's state, for the eye only: the drawn element carries the mask and the id. */
 function StepIcon({ state }: { state: ActivityStep['state'] }) {
   if (state === 'running') {
     // Still running when read from the server: a still dot, nothing moves after the reply.
-    return <View style={styles.runningDot} />;
+    return <View style={styles.runningDot} testID={`step-icon-${state}`} {...HIDDEN} />;
   }
   const drawn = ICONS[state];
-  return <Icon icon={drawn.icon} size={iconSize.step} color={drawn.color} />;
+  return (
+    <Icon
+      icon={drawn.icon}
+      size={iconSize.step}
+      color={drawn.color}
+      strokeWidth={STEP_STROKE}
+      nonScalingStroke
+      testID={`step-icon-${state}`}
+    />
+  );
 }
 
 /** What the list says of a step: its label with a capital, and how it ended. */
@@ -51,7 +62,8 @@ export interface StepsButtonProps {
 }
 
 /**
- * « 3 étapes », with its chevron, next to the pill of the sources (mockup B): it shows or hides what Murphy did,
+ * « 3 étapes », with its chevron, next to the pill of the sources (mockup B): it shows or
+ * hides what Murphy did,
  * with a red dot and « · 1 échec » when a step failed.
  */
 export const StepsButton = memo(function StepsButton({
@@ -87,7 +99,7 @@ export const StepList = memo(function StepList({ steps }: { steps: readonly Acti
       {steps.map((step, index) => (
         // The steps are only ever added at the end: their place is their key.
         <View key={index} style={styles.row}>
-          <View testID={`step-icon-${step.state}`} style={styles.icon} {...HIDDEN}>
+          <View style={styles.icon}>
             <StepIcon state={step.state} />
           </View>
           <Text
@@ -128,7 +140,7 @@ const styles = StyleSheet.create({
     height: FAILURE_DOT,
     borderRadius: FAILURE_DOT / 2,
     backgroundColor: colors.accent,
-    // Centré dans la boîte d'une icône, comme les états dessinés par Lucide.
+    // Centred in an icon's box, like the states Lucide draws.
     marginTop: (iconSize.step - FAILURE_DOT) / 2,
   },
   list: {
@@ -145,7 +157,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.caption,
   },
   row: { flexDirection: 'row', gap: spacing[2] },
-  icon: { marginTop: (LIST_LINE - ICON_SIZE) / 2 },
+  icon: { width: iconSize.step, alignItems: 'center', marginTop: (LIST_LINE - iconSize.step) / 2 },
   label: {
     flex: 1,
     color: colors.textSecondary,

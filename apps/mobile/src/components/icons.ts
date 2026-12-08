@@ -1,0 +1,59 @@
+/**
+ * The Lucide icons of the app (issue #273), imported each by its own path: the package's index
+ * would bring every icon into the bundle (Metro does not tree-shake it, +2.3 MB of JS).
+ * Everything else imports them from here, never from `lucide-react-native` (ESLint enforces it).
+ * The types stay on the package: `import type { LucideIcon } from 'lucide-react-native'` erases.
+ */
+import AlignLeft from 'lucide-react-native/icons/align-left';
+import ArrowDown from 'lucide-react-native/icons/arrow-down';
+import ArrowUp from 'lucide-react-native/icons/arrow-up';
+import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
+import Ban from 'lucide-react-native/icons/ban';
+import Bookmark from 'lucide-react-native/icons/bookmark';
+import Camera from 'lucide-react-native/icons/camera';
+import Check from 'lucide-react-native/icons/check';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import CircleDot from 'lucide-react-native/icons/circle-dot';
+import Clock from 'lucide-react-native/icons/clock';
+import ImageIcon from 'lucide-react-native/icons/image';
+import MapPin from 'lucide-react-native/icons/map-pin';
+import Menu from 'lucide-react-native/icons/menu';
+import MessageSquare from 'lucide-react-native/icons/message-square';
+import Plus from 'lucide-react-native/icons/plus';
+import Repeat from 'lucide-react-native/icons/repeat';
+import Settings from 'lucide-react-native/icons/settings';
+import Sparkle from 'lucide-react-native/icons/sparkle';
+import Square from 'lucide-react-native/icons/square';
+import SquarePen from 'lucide-react-native/icons/square-pen';
+import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
+import X from 'lucide-react-native/icons/x';
+
+export {
+  AlignLeft,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  Ban,
+  Bookmark,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleDot,
+  Clock,
+  ImageIcon,
+  MapPin,
+  Menu,
+  MessageSquare,
+  Plus,
+  Repeat,
+  Settings,
+  Sparkle,
+  Square,
+  SquarePen,
+  TriangleAlert,
+  X,
+};

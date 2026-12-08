@@ -1,12 +1,12 @@
-import { Bookmark, ChevronRight } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { memoryLine, memoryLineHint } from '../format/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { commonStyles, HIDDEN } from './common';
+import { commonStyles } from './common';
 import { Icon } from './Icon';
+import { Bookmark, ChevronRight } from './icons';
 
 interface LineProps {
   label: string;
@@ -18,8 +18,9 @@ interface LineProps {
 }
 
 /**
- * A line of option A of the mockup (the discreet line): the bookmark, the text, « › »; a button of
- * 44 px, read as a whole, the bookmark and « › » for the eye only.
+ * A line of option A of the mockup (the discreet line): the bookmark, the text, the chevron; a
+ * button of
+ * 44 px, read as a whole, the bookmark and the chevron for the eye only.
  */
 function Line({ label, hint, gone, onPress, children }: LineProps) {
   return (
@@ -30,7 +31,7 @@ function Line({ label, hint, gone, onPress, children }: LineProps) {
       style={styles.line}
       onPress={onPress}
     >
-      <View testID="memory-line-icon" {...HIDDEN}>
+      <View testID="memory-line-icon">
         <Icon
           icon={Bookmark}
           size={iconSize.small}
@@ -49,7 +50,8 @@ export interface MemoryLineButtonProps {
 }
 
 /**
- * One line, « Murphy a retenu : Habite à Annecy › »: under the reply, and in the list of a grouped
+ * One line, « Murphy a retenu : Habite à Annecy », its chevron at the end: under the reply, and
+ * in the list of a grouped
  * line. A fact gone is struck out, which screen readers do not say: the verb carries the meaning.
  */
 export function MemoryLineButton({ event, onPress }: MemoryLineButtonProps) {

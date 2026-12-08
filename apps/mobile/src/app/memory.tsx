@@ -1,5 +1,4 @@
 import { MAX_MEMORY_FACTS, type MemoryFact } from '@murphy/shared';
-import { ChevronRight, Plus, Sparkle } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -7,6 +6,7 @@ import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from
 import { memoryApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import { attemptMemoryChange, type MemoryOutcome } from '../api/memory';
+import { ChevronRight, Plus, Sparkle } from '../components/icons';
 import { MemoryPanel, type FactStep, type MemoryPanelRequest } from '../components/MemoryPanel';
 import { Icon } from '../components/Icon';
 import { Murphy } from '../components/Murphy';
@@ -321,7 +321,7 @@ function FactRow({ fact, now, onOpen }: FactRowProps) {
       <View style={styles.factTexts}>
         <Text style={styles.factText}>{fact.text}</Text>
         <View style={styles.factMetaRow}>
-          {inferred && <Icon icon={Sparkle} size={iconSize.pill} color={colors.accent} />}
+          {inferred && <Icon icon={Sparkle} size={iconSize.row} color={colors.accent} />}
           <Text style={[styles.factMeta, inferred && styles.accent]}>
             {`${originLabel(fact.origin)} · ${factDate(fact.updatedAt, 'short', now)}`}
           </Text>
@@ -386,6 +386,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.control,
   },
   addButtonText: {
+    flexShrink: 1,
     color: colors.textStrong,
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
@@ -404,8 +405,14 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   factTexts: { flex: 1, gap: 2 },
-  factText: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.body },
+  factText: {
+    flexShrink: 1,
+    color: colors.text,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.body,
+  },
   factMeta: {
+    flexShrink: 1,
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
     fontSize: fontSize.caption,

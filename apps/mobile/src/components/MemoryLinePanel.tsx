@@ -1,4 +1,3 @@
-import { ChevronRight } from 'lucide-react-native';
 import { memoryFactTextSchema } from '@murphy/shared';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -14,6 +13,7 @@ import { commonStyles } from './common';
 import { Icon } from './Icon';
 import { MemoryLineButton } from './MemoryLineButton';
 import { deleteQuestion, FactField, useAnnounce } from './MemoryPanel';
+import { ChevronRight } from './icons';
 import { useSender } from './useSender';
 
 const TEST_ID = 'memory-line-panel';
@@ -58,7 +58,7 @@ export function MemoryLinePanel({ events, eventId, actions, onClose }: MemoryLin
   );
 }
 
-/** « Voir toute la mémoire › »: closes the panel, then opens the Mémoire screen. */
+/** « Voir toute la mémoire », its chevron at the end: closes the panel, opens the Mémoire screen. */
 function SeeAllLink({ onPress }: { onPress: () => void }) {
   return (
     <Pressable
@@ -350,7 +350,12 @@ const styles = StyleSheet.create({
   meta: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
   notice: { color: colors.warning, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
   link: { minHeight: MIN_TOUCH, justifyContent: 'center' },
-  linkText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  linkText: {
+    flexShrink: 1,
+    color: colors.accent,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
   /** The label and its chevron, on one line. */
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
 });

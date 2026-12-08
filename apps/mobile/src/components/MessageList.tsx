@@ -5,7 +5,6 @@ import {
   type ListRenderItem,
 } from '@shopify/flash-list';
 import { isWebSource, type Action, type ConversationSource } from '@murphy/shared';
-import { ArrowDown } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Animated,
@@ -22,6 +21,7 @@ import { useSettingsStore } from '../settings/store';
 import { actionCardHandlers } from '../state/actionCard';
 import { useCitedConversationStore } from '../state/citedConversations';
 import { memoryLineActions } from '../state/memoryLine';
+import { ArrowDown } from './icons';
 import {
   isLive,
   photosAnswered,

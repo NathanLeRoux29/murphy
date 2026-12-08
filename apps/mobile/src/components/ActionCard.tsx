@@ -1,4 +1,3 @@
-import { Ban, Check, ChevronRight, CircleDot } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -6,6 +5,7 @@ import type { CardLabel, LabelTone } from '../format/actionCard';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
 import { Icon } from './Icon';
+import { Ban, Check, ChevronRight, CircleDot } from './icons';
 
 /** How many lines of the detail show before « Lire tout ». */
 const FOLDED_LINES = 3;
@@ -170,9 +170,7 @@ export function ActionCard({
         accessibilityLabel={headerLabel}
         style={styles.heading}
       >
-        <View {...HIDDEN}>
-          <Icon icon={CircleDot} size={ICON_SIZE} color={danger ? colors.danger : colors.accent} />
-        </View>
+        <Icon icon={CircleDot} size={ICON_SIZE} color={danger ? colors.danger : colors.accent} />
         <Text style={styles.headingText}>{heading}</Text>
       </View>
       {body ?? (
@@ -257,7 +255,8 @@ export interface FoldedActionLineProps {
 }
 
 /**
- * The line a decided action folds into (« Issue #182 créée · titre », a check for the eye), like « Murphy
+ * The line a decided action folds into (« Issue #182 créée · titre », its check for the eye),
+ * like « Murphy
  * a retenu »: a button of 44 px, read as a whole, which opens the detail.
  */
 export function FoldedActionLine({

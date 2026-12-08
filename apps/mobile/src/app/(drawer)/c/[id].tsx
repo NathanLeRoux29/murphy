@@ -69,10 +69,12 @@ function useBackToCitingConversation(from: string | undefined, goBack: () => voi
 }
 
 /**
- * A conversation with Murphy: the header (☰, which opens the side menu, and the title), the
+ * A conversation with Murphy: the header (the menu icon, which opens the side menu, and the
+ * title), the
  * messages and the input bar. The list, the input bar and each cell subscribe to their own part of
  * the message store. Opened from a source of another conversation, the header shows a back button
- * in place of ☰, and the list scrolls to the message cited and shows it out a moment.
+ * in place of the menu icon, and the list scrolls to the message cited and shows it out a
+ * moment.
  */
 export default function ChatScreen() {
   const params = useLocalSearchParams<ChatParams>();

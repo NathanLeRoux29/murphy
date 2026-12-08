@@ -1,5 +1,4 @@
 import { MAX_PHOTOS_PER_MESSAGE } from '@murphy/shared';
-import { ArrowUp, Plus, Square } from 'lucide-react-native';
 import { memo, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -12,6 +11,7 @@ import { announcePolitely } from './announcePolitely';
 import { Icon } from './Icon';
 import { PendingPhotos } from './PendingPhotos';
 import { PhotoViewer } from './PhotoViewer';
+import { ArrowUp, Plus, Square } from './icons';
 import { usePhotoDraft } from './usePhotoDraft';
 
 export interface ComposerProps {

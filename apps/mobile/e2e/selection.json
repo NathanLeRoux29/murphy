@@ -13,6 +13,7 @@
     "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages"
   },
   "paths": {
+    "apps/mobile/src/components/icons.ts": ["*"],
     "apps/mobile/README.md": [],
     "apps/mobile/test/": [],
     "apps/mobile/e2e/photo-de-test.png": ["photos"],

@@ -22,6 +22,7 @@ import type { ActionDecision } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
 import {
   ACTION_ID,
+  CALENDAR_REF,
   calendarAction,
   calendarDeleteAction,
   calendarUpdateAction,
@@ -633,6 +634,37 @@ describe('le détail d’une carte de l’agenda', () => {
     expect(openURL).toHaveBeenCalledWith('https://calendar.exemple.test/event?eid=un');
     await fireEvent.press(within(panel).getByText('Fermer'));
     expect(screen.queryByTestId('action-detail')).toBeNull();
+  });
+
+  it('créé : un agenda au nom très long rétrécit à côté de la coche, il ne repousse pas le texte', async () => {
+    const long = 'Agenda des Saisies, été comme hiver, du col au lac';
+    const base = createdEvent();
+    const card = base.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    await renderCards([
+      {
+        ...base,
+        proposal: {
+          title: 'Nouvel événement : Garagiste : révision de la voiture',
+          detail: 'Créer « Garagiste : révision de la voiture » le mardi 8 décembre.',
+          calendar: {
+            ...card,
+            event: {
+              ...card.event,
+              calendar: { ref: CALENDAR_REF, name: long, color: '#A78BFA', primary: true },
+            },
+          },
+        },
+      },
+    ]);
+
+    await fireEvent.press(screen.getByTestId('action-line'));
+
+    const panel = screen.getByTestId('action-detail-sheet');
+    const done = within(panel).getByText(`Créé dans ${long}`);
+    expect(done).toBeOnTheScreen();
+    // La coche garde sa place : le texte du statut rétrécit plutôt que de la pousser hors écran.
+    expect(flatStyle(done).flexShrink).toBe(1);
   });
 
   it('modifié : le panneau garde l’avant → après', async () => {

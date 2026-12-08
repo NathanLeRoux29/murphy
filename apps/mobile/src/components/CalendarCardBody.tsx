@@ -1,5 +1,4 @@
 import type { CalendarCard, CalendarCardEvent } from '@murphy/shared';
-import { AlignLeft, Clock, MapPin, Repeat, TriangleAlert } from 'lucide-react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -8,6 +7,7 @@ import { overlapsLine, slotLong, slotShort } from '../format/calendarCard';
 import { colors, fontFamily, fontSize, iconSize, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
 import { Icon } from './Icon';
+import { AlignLeft, Clock, MapPin, Repeat, TriangleAlert } from './icons';
 
 /**
  * The body of a card of the agenda (mockup of the 2026-12-05, part A): the event recalled in
@@ -48,9 +48,7 @@ function Row({
 }) {
   return (
     <View testID={testID} accessible accessibilityLabel={label} style={styles.row}>
-      <View {...HIDDEN} style={styles.icon}>
-        {icon}
-      </View>
+      <View style={styles.icon}>{icon}</View>
       {children}
     </View>
   );
@@ -227,7 +225,7 @@ export function CalendarCardBody({
       </View>
       {warn !== null && (
         <View testID={`${testID}-warn`} accessible style={styles.warn}>
-          <View {...HIDDEN} style={styles.warnIcon}>
+          <View style={styles.warnIcon}>
             <Icon icon={TriangleAlert} size={iconSize.small} color={colors.warning} />
           </View>
           <Text style={styles.warnText}>{warn}</Text>
@@ -257,7 +255,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[2] + 2,
     paddingVertical: spacing[2],
   },
-  warnIcon: { width: 16, marginTop: 1 },
+  warnIcon: { width: iconSize.small, marginTop: 1 },
   warnText: {
     color: colors.warning,
     fontFamily: fontFamily.semiBold,

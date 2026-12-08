@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, X, type LucideIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   Image,
@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PhotoSource } from '../api/photos';
+import { ChevronLeft, ChevronRight, X } from './icons';
 import {
   colors,
   fontFamily,
@@ -48,7 +49,7 @@ export interface PhotoViewerProps {
 const DOT_SIZE = 7;
 /** The size of the cross drawn in the close button, in px. */
 const CROSS_SIZE = iconSize.small;
-/** The size of the arrows ‹ ›, in px (mockup of step 7). */
+/** The size of the arrows, in px (mockup of step 7). */
 const ARROW_SIZE = iconSize.large;
 
 interface PageProps {
@@ -113,6 +114,7 @@ function Arrow({ label, chevron, side, onPress }: ArrowProps) {
       style={[styles.arrow, side === 'left' ? styles.arrowLeft : styles.arrowRight]}
       onPress={onPress}
     >
+      <Text style={{ color: colors.textStrong }}>‹</Text>
       <Icon icon={chevron} size={ARROW_SIZE} color={colors.textStrong} />
     </Pressable>
   );

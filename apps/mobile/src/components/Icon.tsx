@@ -11,6 +11,11 @@ export interface IconProps {
   color: string;
   /** The theme's stroke, unless the icon asks otherwise. */
   strokeWidth?: number;
+  /**
+   * The stroke is drawn at `strokeWidth` px on screen, instead of scaled with the size: the tiny
+   * icons keep the line the drawings they replace had.
+   */
+  nonScalingStroke?: boolean;
   /** The testID of the drawn `Svg`, for tests. */
   testID?: string;
 }
@@ -24,6 +29,7 @@ export function Icon({
   size,
   color,
   strokeWidth = ICON_STROKE,
+  nonScalingStroke = false,
   testID,
 }: IconProps) {
   return (
@@ -31,6 +37,7 @@ export function Icon({
       size={size}
       color={color}
       strokeWidth={strokeWidth}
+      {...(nonScalingStroke && { nonScalingStroke: true })}
       {...(testID !== undefined && { testID })}
       {...HIDDEN}
     />

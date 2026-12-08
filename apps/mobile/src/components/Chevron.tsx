@@ -1,8 +1,8 @@
-import { ChevronDown } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 
 import { colors, iconSize } from '../theme';
 import { Icon } from './Icon';
+import { ChevronDown } from './icons';
 
 /**
  * The chevron of a button that shows or hides a list, turned over while the list shows: the same

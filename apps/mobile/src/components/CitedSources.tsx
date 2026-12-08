@@ -4,7 +4,6 @@ import {
   type ReplySource,
   type Source,
 } from '@murphy/shared';
-import { MessageSquare } from 'lucide-react-native';
 import { memo, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -15,7 +14,17 @@ import {
 } from '../format/conversationSources';
 import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
+import { MessageSquare } from './icons';
+import {
+  colors,
+  fontFamily,
+  fontSize,
+  iconSize,
+  MIN_TOUCH,
+  radii,
+  sourceColors,
+  spacing,
+} from '../theme';
 import { Chevron } from './Chevron';
 import { Icon } from './Icon';
 import { useFade } from './useFade';
@@ -67,9 +76,6 @@ const ROW_TEXT = 12;
 const ROW_TITLE = 14;
 const NUMBER_WIDTH = 14;
 /** The speech bubble of a cited conversation, in its disc (step 4 mockup, option B). */
-const PILL_ICON_SIZE = 11;
-const ROW_ICON_SIZE = 13;
-
 /** « 1 source », « 2 sources ». */
 function countLabel(count: number): string {
   return `${String(count)} ${count > 1 ? 'sources' : 'source'}`;
@@ -197,7 +203,7 @@ function ConversationRow({
       >
         <ConversationIcon
           testID={`source-${number}-conversation-icon`}
-          size={ROW_ICON_SIZE}
+          size={iconSize.row}
           color={deleted ? colors.textSecondary : sourceColors.letter}
         />
       </View>
@@ -332,7 +338,7 @@ function SourcesPill({
             ) : (
               <ConversationIcon
                 testID="source-initial-conversation"
-                size={PILL_ICON_SIZE}
+                size={iconSize.pill}
                 color={sourceColors.letter}
               />
             )}

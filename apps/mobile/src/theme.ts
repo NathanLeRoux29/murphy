@@ -145,17 +145,24 @@ export const iconSize = Object.freeze({
   overlay: 10,
   /** Bulle de la source « discussion », dans la pilule des sources. */
   pill: 11,
-  /** Bulle de la source « discussion », sur une ligne de détail. */
+  /** Bulle de la source « discussion », sur une ligne de la liste des sources. */
   row: 13,
   /** État d'une étape d'outil, coche et interdit des lignes d'action pliées. */
   step: 14,
   /** En-tête d'une carte, marque-page, croix du plein écran, chevron d'une ligne. */
   small: 16,
-  /** Boutons d'en-tête et de la barre de saisie, entrées des menus. */
+  /** Icônes des entrées du menu de côté (maquette de l'étape 6). */
+  menu: 18,
+  /** Icônes des boutons d'en-tête (menu, retour), maquette de l'étape 6. */
+  header: 20,
+  /** Boutons de la barre de saisie. */
   medium: 22,
   /** Flèches du plein écran d'une photo. */
   large: 28,
 } as const);
+
+/** Écart entre l'icône et le texte d'une entrée du menu de côté, en px (maquette de l'étape 6). */
+export const MENU_ICON_GAP = 10;
 
 /**
  * Thème de React Navigation, fait des jetons. Sans lui, le conteneur des piles d'écrans reste gris clair.

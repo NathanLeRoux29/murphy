@@ -104,15 +104,14 @@ const BULLET_SIZE = 4;
 /** The styles of the drawn bullet, next to the styles of the Markdown. */
 const dotStyles = StyleSheet.create({
   line: { flexDirection: 'row' },
-  item: { flex: 1 },
+  item: { flex: 1, flexShrink: 1 },
+  bulletBox: { alignItems: 'flex-end' },
   bullet: {
     width: BULLET_SIZE,
     height: BULLET_SIZE,
     borderRadius: BULLET_SIZE / 2,
     backgroundColor: colors.textSecondary,
-    // The middle of the first line of an item (16 px text on a 24 px line), half the dot.
-    marginTop: (fontSize.body + spacing[2]) / 2 - BULLET_SIZE / 2,
-    marginRight: spacing[2] - BULLET_SIZE,
+    marginLeft: spacing[1] - 2,
   },
 });
 
@@ -254,6 +253,43 @@ function restyled(node: ReactNode, look: Surroundings): ReactNode {
 }
 
 /**
+ * The items of an unordered list, each with its drawn bullet (issue #273) instead of the « • »
+ * the library puts in text. The bullet sits in a box as wide as a numbered list's marker of a few
+ * items (two codepoints at 0.6 em, as the library computes its box), so both kinds of lists line
+ * their text up; the dot is centred on the first line, from the line height of the item's text.
+ * A nested list lives inside its item, its own box adds to the indentation.
+ */
+function DotList({
+  li,
+  listStyle,
+  textStyle,
+}: {
+  li: ReactNode[];
+  listStyle?: ViewStyle | undefined;
+  textStyle?: TextStyle | undefined;
+}) {
+  const size = textStyle?.fontSize ?? fontSize.body;
+  const lineHeight = textStyle?.lineHeight ?? size + spacing[2];
+  return (
+    <View style={listStyle}>
+      {li.map((node, index) => (
+        <View key={index} style={dotStyles.line}>
+          <View
+            style={[
+              dotStyles.bulletBox,
+              { width: 2 * size * 0.6, marginTop: (lineHeight - BULLET_SIZE) / 2 },
+            ]}
+          >
+            <View style={dotStyles.bullet} />
+          </View>
+          <View style={dotStyles.item}>{node}</View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
  * The renderer of Murphy's replies. A reply is written by a model, so:
  * - only web and e-mail links open (`openableUrl`); any other link stays plain text; a link to
  *   the phone or the home network asks first (`openLink`);
@@ -270,19 +306,6 @@ function restyled(node: ReactNode, look: Surroundings): ReactNode {
  * number, any other stays text. A link never draws one: what it shows is a string, or rendered
  * text whose source numbers make it look like a citation, and so plain text.
  */
-function DotList({ li }: { li: ReactNode[] }) {
-  return (
-    <>
-      {li.map((node, index) => (
-        <View key={index} style={dotStyles.line}>
-          <View style={dotStyles.bullet} />
-          <View style={dotStyles.item}>{node}</View>
-        </View>
-      ))}
-    </>
-  );
-}
-
 class ReplyRenderer extends Renderer {
   private readonly citations: ReplyCitations;
 
@@ -305,7 +328,9 @@ class ReplyRenderer extends Renderer {
     textStyle?: TextStyle,
     startIndex?: number,
   ): ReactNode {
-    if (!ordered) return <DotList key={this.getKey()} li={li} />;
+    if (!ordered) {
+      return <DotList key={this.getKey()} li={li} listStyle={listStyle} textStyle={textStyle} />;
+    }
     return super.list(ordered, li, listStyle, textStyle, startIndex);
   }
 

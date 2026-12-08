@@ -1,9 +1,9 @@
 import type { Action, CalendarCard } from '@murphy/shared';
-import { ArrowUpRight, Check } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { actionContent, issueForm, type ActionContent } from '../format/actionCard';
+import { ArrowUpRight, Check } from './icons';
 import {
   calendarCard,
   calendarForm,
@@ -415,7 +415,7 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
       ) : (
         <View style={styles.doneRow}>
           <Icon icon={Check} size={iconSize.step} color={colors.success} />
-          <Text style={styles.done}>
+          <Text testID="action-detail-done" style={styles.done}>
             {card === null ? (content.line?.lead ?? '') : doneText(card)}
           </Text>
         </View>
@@ -443,7 +443,12 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
 
 /** The styles of the detail panel: what became of the action, and the link to its result. */
 const styles = StyleSheet.create({
-  done: { color: colors.success, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  done: {
+    flexShrink: 1,
+    color: colors.success,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
   /** The check and its text, on one line. */
   doneRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
   cancelled: {
