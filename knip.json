@@ -9,6 +9,11 @@
     },
     "apps/mobile": {
       "ignoreDependencies": ["react-native-drawer-layout"]
+    },
+    "apps/server": {
+      // mathjs n'est appelé que depuis la chaîne qui construit le worker de calculate :
+      // knip ne voit ni l'un ni l'autre.
+      "ignoreDependencies": ["mathjs"]
     }
   }
 }
