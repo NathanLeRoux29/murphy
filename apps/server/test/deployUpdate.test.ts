@@ -20,7 +20,10 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 // (--project-directory) et le fichier -f (exigé, relatif au dossier courant
 // comme pour le vrai), refusent un « up » sans image construite, et notent
 // chaque stop, start et up. Leur comportement se règle par des variables
-// FAKE_* et chaque appel est noté dans des fichiers journaux relus par les tests.
+// FAKE_* et chaque appel est noté dans des fichiers journaux relus par les
+// tests. Des repères (stop-started, up-started-<image>, inspect-started)
+// servent de rendez-vous aux tests d'interruption : le signal part quand
+// l'étape visée est en cours, plus jamais à un délai fixe près.
 
 const repoRoot = join(import.meta.dirname, '..', '..', '..');
 const scriptPath = join(repoRoot, 'deploy', 'murphy-update');
@@ -122,6 +125,13 @@ describe('deploy/murphy-update', () => {
         '    case "$sub" in',
         '      ps) echo fake-container ;;',
         '      stop)',
+        '        touch "$FAKE_DIR/stop-started"',
+        '        if [ "${FAKE_STOP_WAIT_RELEASE:-0}" = 1 ]; then',
+        '          for i in $(seq 200); do',
+        '            [ -f "$FAKE_DIR/stop-release" ] && break',
+        '            sleep 0.05',
+        '          done',
+        '        fi',
         '        if [ "${FAKE_STOP_FAILS:-0}" = 1 ]; then echo "échec de l’arrêt (faux docker)" >&2; exit 1; fi',
         '        if [ -n "${FAKE_STOP_LOCKS_HOME:-}" ] && [ ! -f "$FAKE_DIR/home-locked" ]; then',
         '          touch "$FAKE_DIR/home-locked"',
@@ -145,17 +155,33 @@ describe('deploy/murphy-update', () => {
         '          exit 1',
         '        fi',
         '        # La nouvelle version « migre » les données, comme un vrai démarrage',
-        '        # (une seule fois : la remise en état relance une autre image).',
-        '        if [ -n "${FAKE_UP_TOUCHES_DATA:-}" ] && [ -d "$MURPHY_HOME/data" ] && [ ! -f "$FAKE_DIR/up-touched-data" ]; then',
-        '          touch "$FAKE_DIR/up-touched-data"',
+        '        # (une seule fois, et seulement pour l’image qui y est autorisée :',
+        '        # la remise en état relance une autre image, qui ne migre pas).',
+        '        if [ -n "${FAKE_UP_TOUCHES_DATA:-}" ] && [ "${MURPHY_IMAGE:-}" = "${FAKE_UP_TOUCHES_DATA:-}" ] && [ -d "$MURPHY_HOME/data" ] && [ ! -f "$FAKE_DIR/up-touched-data" ]; then',
         '          printf "migration\\n" >> "$MURPHY_HOME/data/murphy.sqlite"',
+        '          touch "$FAKE_DIR/up-touched-data"',
         '        fi',
-        '        if [ -n "${FAKE_UP_SLEEP:-}" ]; then sleep "$FAKE_UP_SLEEP"; fi ;;',
+        '        # Rendez-vous pour les tests d’interruption : le « up » reste en',
+        '        # cours jusqu’à ce que le test écrive up-release, pour que le',
+        '        # signal tombe pendant lui, quelle que soit la vitesse de la machine.',
+        '        if [ "${FAKE_UP_WAIT_RELEASE:-0}" = 1 ]; then',
+        '          touch "$FAKE_DIR/up-started-${MURPHY_IMAGE:-latest}"',
+        '          for i in $(seq 200); do',
+        '            [ -f "$FAKE_DIR/up-release" ] && break',
+        '            sleep 0.05',
+        '          done',
+        '        fi ;;',
         '      *) echo "faux docker : compose $sub inattendu" >&2; exit 1 ;;',
         '    esac',
         '    ;;',
         '  inspect)',
-        '    if [ -n "${FAKE_INSPECT_SLEEP:-}" ]; then sleep "$FAKE_INSPECT_SLEEP"; fi',
+        '    touch "$FAKE_DIR/inspect-started"',
+        '    if [ "${FAKE_INSPECT_WAIT_RELEASE:-0}" = 1 ]; then',
+        '      for i in $(seq 200); do',
+        '        [ -f "$FAKE_DIR/inspect-release" ] && break',
+        '        sleep 0.05',
+        '      done',
+        '    fi',
         '    if [ -n "${FAKE_INSPECT_CHMOD:-}" ] && [ ! -f "$FAKE_DIR/inspect-chmod-done" ]; then',
         '      touch "$FAKE_DIR/inspect-chmod-done"',
         '      chmod "${FAKE_INSPECT_CHMOD}" "$MURPHY_HOME/backups" 2>/dev/null',
@@ -303,6 +329,20 @@ describe('deploy/murphy-update', () => {
     mkdirSync(join(home, 'data'), { recursive: true });
     writeFileSync(dataFile, content);
     return dataFile;
+  }
+
+  // Attend qu'un repère du faux docker apparaisse : le rendez-vous avec le
+  // script remplace un délai fixe, pour que le signal d'interruption tombe
+  // exactement pendant l'étape visée, quelle que soit la vitesse de la
+  // machine. Interrogation toutes les 20 ms, 10 s au plus.
+  async function waitForFile(path: string): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(path)) {
+      if (Date.now() > deadline) {
+        throw new Error(`repère attendu absent : ${path}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   }
 
   it('ne construit rien et n’écrit rien quand le dernier commit déployé est déjà origin/dev', () => {
@@ -781,18 +821,23 @@ describe('deploy/murphy-update', () => {
       env: env({
         FAKE_GIT_HEAD: PREV,
         FAKE_GIT_ORIGIN: NEW,
-        FAKE_STOP_SLEEP: '1.5',
+        FAKE_STOP_WAIT_RELEASE: '1',
       }),
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    child.kill('SIGTERM');
-    const code = await new Promise<number | null>((resolve) => {
+    const closed = new Promise<number | null>((resolve) => {
       child.on('close', (received) => {
         resolve(received);
       });
     });
+    // Le signal part quand le faux docker annonce l'arrêt en cours, et le
+    // « stop » attend la levée : le rendez-vous remplace un délai fixe, le
+    // test ne dépend plus de la vitesse de la machine.
+    await waitForFile(join(root, 'stop-started'));
+    child.kill('SIGTERM');
+    writeFileSync(join(root, 'stop-release'), '');
+    const code = await closed;
     expect(code).not.toBe(0);
     // Le conteneur a été relancé avec l'image précédente, data/ est intact.
     expect(runningImage()).toBe(PREV);
@@ -802,7 +847,9 @@ describe('deploy/murphy-update', () => {
 
   it('si systemd interrompt pendant la relance : arrêt, restauration, ancienne image', async () => {
     // Le signal arrive après la sauvegarde, pendant le « up » de la nouvelle
-    // image (qui a déjà écrit dans data/ : une migration).
+    // image (qui a déjà écrit dans data/ : une migration). L'arrêt ralenti
+    // prouve l'indépendance au temps : même très lent, il ne décale plus le
+    // signal, qui attend le rendez-vous du « up ».
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
     seedImages([PREV]);
     makeData();
@@ -810,19 +857,25 @@ describe('deploy/murphy-update', () => {
       env: env({
         FAKE_GIT_HEAD: PREV,
         FAKE_GIT_ORIGIN: NEW,
-        FAKE_UP_SLEEP: '1.5',
-        FAKE_UP_TOUCHES_DATA: '1',
+        FAKE_STOP_SLEEP: '0.8',
+        FAKE_UP_WAIT_RELEASE: '1',
+        FAKE_UP_TOUCHES_DATA: NEW,
       }),
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    child.kill('SIGTERM');
-    const code = await new Promise<number | null>((resolve) => {
+    const closed = new Promise<number | null>((resolve) => {
       child.on('close', (received) => {
         resolve(received);
       });
     });
+    // Rendez-vous : le signal part quand le « up » de la nouvelle image est
+    // en cours (la migration déjà écrite) ; le faux docker attend alors la
+    // levée pour finir, et le script traite le signal à sa sortie.
+    await waitForFile(join(root, `up-started-${NEW}`));
+    child.kill('SIGTERM');
+    writeFileSync(join(root, 'up-release'), '');
+    const code = await closed;
     expect(code).not.toBe(0);
     // Le conteneur a été arrêté avant la restauration : data/ est revenu à
     // l'état de la sauvegarde, sans la « migration » de la nouvelle image,
@@ -839,18 +892,23 @@ describe('deploy/murphy-update', () => {
       env: env({
         FAKE_GIT_HEAD: PREV,
         FAKE_GIT_ORIGIN: NEW,
-        FAKE_INSPECT_SLEEP: '1',
+        FAKE_INSPECT_WAIT_RELEASE: '1',
       }),
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    child.kill('SIGTERM');
-    const code = await new Promise<number | null>((resolve) => {
+    const closed = new Promise<number | null>((resolve) => {
       child.on('close', (received) => {
         resolve(received);
       });
     });
+    // Le signal part au premier contrôle de santé, pas avant, et
+    // l'« inspect » attend la levée : le piège « interruption pendant
+    // l'attente » est déjà posé, quelle que soit la vitesse de la machine.
+    await waitForFile(join(root, 'inspect-started'));
+    child.kill('SIGTERM');
+    writeFileSync(join(root, 'inspect-release'), '');
+    const code = await closed;
     expect(code).not.toBe(0);
     expect(runningImageHistory()).toEqual([NEW, PREV]);
     expect(lastFailed()).toBe(NEW);
