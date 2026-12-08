@@ -56,7 +56,7 @@ env:
     visible:
       id: action-detail-sheet
     timeout: 15000
-- assertVisible: Atelier
+- assertVisible: '.*Atelier.*'
 - assertVisible: 'Tu as annulé\. L’événement est toujours dans ton agenda\.'
 - assertNotVisible:
     id: action-detail-link

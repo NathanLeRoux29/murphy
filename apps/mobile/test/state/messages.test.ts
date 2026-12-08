@@ -3425,17 +3425,24 @@ describe('carte d’action', () => {
       expect(lastActions(harness)).toEqual([cancelled]);
     });
 
-    it('une action en attente se modifie, et une en échec repart', async () => {
+    it('une action en attente se modifie, une en échec repart, et « Revoir » la remet en attente', async () => {
       const harness = setupWith(() => json({ messages: withActions([pending]) }));
       await openConversation(harness);
 
       harness.store.getState().applyAction(edited);
       expect(lastActions(harness)).toEqual([edited]);
       harness.store.getState().applyAction(failed);
-      harness.store.getState().applyAction(pending);
-      expect(lastActions(harness)).toEqual([failed]);
       harness.store.getState().applyAction(running);
       expect(lastActions(harness)).toEqual([running]);
+      // « Revoir » : seule la réponse de la relecture répond `pending` pour une action en échec,
+      // et elle est fraîche (les relectures tardives sont écartées par leur numéro, avant).
+      harness.store.getState().applyAction(failed);
+      harness.store.getState().applyAction(pending);
+      expect(lastActions(harness)).toEqual([pending]);
+      // Une carte décidée ne revient jamais en attente.
+      harness.store.getState().applyAction(cancelled);
+      harness.store.getState().applyAction(pending);
+      expect(lastActions(harness)).toEqual([cancelled]);
     });
 
     it('une relecture partie avant la réponse d’un réessai ne la fait pas reculer', async () => {

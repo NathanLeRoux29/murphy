@@ -23,13 +23,14 @@ env:
 - extendedWaitUntil:
     visible: Murphy regarde ton agenda…
     timeout: 20000
-# La réponse liste les événements, chacun avec le nom de son agenda.
+# La réponse liste les événements, chacun avec le nom de son agenda (le motif doit couvrir tout
+# le texte de la réponse : Maestro exige une correspondance complète).
 - extendedWaitUntil:
-    visible: 'repas de famille toute la journée \(Famille\)'
+    visible: '.*repas de famille toute la journée \(Famille\).*'
     timeout: 20000
-- assertVisible: 'musculation à 9 h \(Agenda principal\)'
-- assertVisible: 'rappel à 8 h \(Famille\)'
-- assertVisible: 'réunion de quartier à 18 h \(Agenda principal\)'
+- assertVisible: '.*musculation à 9 h \(Agenda principal\).*'
+- assertVisible: '.*rappel à 8 h \(Famille\).*'
+- assertVisible: '.*réunion de quartier à 18 h \(Agenda principal\).*'
 - takeScreenshot: agenda-lue
 
 # « 1 étape » : la lecture a été la seule étape de la réponse.
@@ -82,7 +83,7 @@ env:
     timeout: 15000
 - assertVisible: 'Agenda Google · Connecté'
 - assertVisible: Agendas lus
-- assertVisible: Fuseau horaire
+- assertVisible: '.*Fuseau horaire.*'
 - takeScreenshot: agenda-reglages
 - tapOn:
     id: calendar-detail-close
