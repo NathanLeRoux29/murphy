@@ -1,0 +1,381 @@
+import type { Action, ActionArgs, CalendarCard, CalendarCardEvent } from '@murphy/shared';
+
+import type { ActionContent, FoldedLine } from './actionCard';
+
+/**
+ * What the cards of the calendar write to the owner's Google Agenda read, in French written by
+ * hand (mockup of 2026-12-05, parts 2 to 5 and 7): the dates and the hours of the stamps the
+ * server gives, in the zone the server says they hold — never the phone's own —, the words of
+ * each state, and the form the panel « Modifier » edits. No `Intl`: Hermes does not carry it.
+ */
+
+/** The longest title of an event, as the server's writing tools allow. */
+export const MAX_EVENT_TITLE_LENGTH = 120;
+
+const WEEKDAYS_SHORT = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'] as const;
+const WEEKDAYS_LONG = [
+  'dimanche',
+  'lundi',
+  'mardi',
+  'mercredi',
+  'jeudi',
+  'vendredi',
+  'samedi',
+] as const;
+const MONTHS_SHORT = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+] as const;
+const MONTHS_LONG = [
+  'janvier',
+  'février',
+  'mars',
+  'avril',
+  'mai',
+  'juin',
+  'juillet',
+  'août',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
+] as const;
+
+/** The parts of a day a stamp holds: `2026-12-08` and `2026-12-08T14:30` alike. */
+function dayOf(stamp: string): { weekday: number; day: number; monthIndex: number } {
+  const instant = Date.parse(`${stamp.slice(0, 10)}T12:00:00Z`);
+  const day = new Date(instant).getUTCDay();
+  return {
+    weekday: day,
+    day: Number(stamp.slice(8, 10)),
+    monthIndex: Number(stamp.slice(5, 7)) - 1,
+  };
+}
+
+/** The date for the eye: « mar. 8 déc. ». */
+export function frenchDateShort(stamp: string): string {
+  const { weekday, day, monthIndex } = dayOf(stamp);
+  return `${WEEKDAYS_SHORT[weekday] ?? ''} ${String(day)} ${MONTHS_SHORT[monthIndex] ?? ''}`;
+}
+
+/** The date for screen readers: « mardi 8 décembre ». */
+export function frenchDateLong(stamp: string): string {
+  const { weekday, day, monthIndex } = dayOf(stamp);
+  return `${WEEKDAYS_LONG[weekday] ?? ''} ${String(day)} ${MONTHS_LONG[monthIndex] ?? ''}`;
+}
+
+/** The hour of a timed stamp, as the mockup writes it: « 14 h 30 », « 9 h ». */
+export function frenchTime(stamp: string): string {
+  const hour = Number(stamp.slice(11, 13));
+  const minutes = stamp.slice(14, 16);
+  return `${String(hour)} h${minutes === '00' ? '' : ` ${minutes}`}`;
+}
+
+/** The hours of an event, told short: « 14 h 30–15 h 30 ». */
+function frenchRange(event: { start: string; end: string }): string {
+  return `${frenchTime(event.start)}–${frenchTime(event.end)}`;
+}
+
+/** The parts of a slot the two spellings share. */
+interface Slot {
+  start: string;
+  end: string;
+  allDay: boolean;
+}
+
+/** The slot for the eye: « mar. 8 déc. · 14 h 30–15 h 30 », « mar. 8 déc. · toute la journée ». */
+export function slotShort(event: Slot): string {
+  if (event.allDay) {
+    return event.start === event.end
+      ? `${frenchDateShort(event.start)} · toute la journée`
+      : `du ${frenchDateShort(event.start)} au ${frenchDateShort(event.end)} · toute la journée`;
+  }
+  return `${frenchDateShort(event.start)} · ${frenchRange(event)}`;
+}
+
+/** The slot for screen readers: « mardi 8 décembre, de 14 h 30 à 15 h 30 ». */
+export function slotLong(event: Slot): string {
+  const day = frenchDateLong(event.start);
+  if (event.allDay) {
+    return event.start === event.end
+      ? `${day}, toute la journée`
+      : `du ${frenchDateLong(event.start)} au ${frenchDateLong(event.end)}, toute la journée`;
+  }
+  return `${day}, de ${frenchTime(event.start)} à ${frenchTime(event.end)}`;
+}
+
+/** What the card says of the events the period crosses, written out, never color alone. */
+export function overlapsLine(overlaps: NonNullable<CalendarCard['overlaps']>): string {
+  const first = overlaps.items[0];
+  if (first === undefined) return '';
+  const rest = overlaps.count - 1;
+  return `Chevauche : ${first.title} ${frenchRange(first)}${
+    rest === 1 ? ' et 1 autre' : rest > 1 ? ` et ${String(rest)} autres` : ''
+  }`;
+}
+
+/** The card of the agenda an action writes with, `null` for any other action. */
+export function calendarCard(action: Action): CalendarCard | null {
+  return action.proposal.calendar ?? null;
+}
+
+/** The words of each operation, as the mockup writes them. */
+const OPERATIONS = {
+  create: {
+    heading: 'Nouvel événement',
+    confirmLabel: 'Créer',
+    runningText: 'Création dans Google Agenda…',
+    doneLead: 'Créé',
+    doneAnnouncement: 'Événement créé',
+    cancelledLead: 'Annulé',
+    cancelledText: 'Tu as annulé. Rien n’a été ajouté à ton agenda.',
+  },
+  update: {
+    heading: 'Modifier un événement',
+    confirmLabel: 'Appliquer',
+    runningText: 'Modification dans Google Agenda…',
+    doneLead: 'Modifié',
+    doneAnnouncement: 'Événement modifié',
+    cancelledLead: 'Annulé',
+    cancelledText: 'Tu as annulé. L’événement n’a pas bougé.',
+  },
+  delete: {
+    heading: 'Supprimer un événement',
+    confirmLabel: 'Supprimer',
+    runningText: 'Suppression dans Google Agenda…',
+    doneLead: 'Supprimé',
+    doneAnnouncement: 'Événement supprimé',
+    cancelledLead: 'Suppression annulée',
+    cancelledText: 'Tu as annulé. L’événement est toujours dans ton agenda.',
+  },
+} as const;
+
+/** Why a carried-out write failed, as the mockup writes each one, said once to screen readers. */
+const FAILURES = {
+  outage: {
+    text: 'Google Agenda ne répond pas. Ta proposition est gardée.',
+    announcement: 'Google Agenda ne répond pas, ta proposition est gardée',
+  },
+  disconnected: {
+    text: 'Murphy n’a plus accès à ton agenda Google. Reconnecte-le depuis le PC, puis réessaie.',
+    announcement: 'Murphy n’a plus accès à ton agenda Google, reconnecte-le depuis le PC',
+  },
+  changed: {
+    text: 'L’événement a changé depuis la proposition.',
+    announcement: 'L’événement a changé depuis la proposition',
+  },
+  gone: {
+    text: 'Cet événement n’est plus dans ton agenda.',
+    announcement: 'Cet événement n’est plus dans ton agenda',
+  },
+} as const;
+
+/** What a failure without any known reason says, as any other card does. */
+const GENERIC_FAILURE = {
+  text: 'Le résultat n’est pas confirmé. Ta proposition est gardée.',
+  announcement: 'Le résultat n’est pas confirmé, réessaie.',
+} as const;
+
+/** What the card of a modification cut short after the cut adds, on the flag the server sends. */
+export const HALF_DONE_NOTE =
+  'La série est déjà coupée dans Google Agenda : réessaie pour créer la suite, sinon les ' +
+  'prochaines occurrences manqueront.';
+
+/** The event the action acts on: the one after the action, the one it was, for a deletion. */
+function shownEvent(card: CalendarCard): CalendarCardEvent {
+  return card.event;
+}
+
+/** What the folded line carries after its lead, for the eye: « Garagiste, mar. 8 déc. · 14 h 30–15 h 30 ». */
+function lineTitle(card: CalendarCard): string {
+  const title = shownEvent(card).title ?? '(sans titre)';
+  return `${title}, ${slotShort(shownEvent(card))}`;
+}
+
+/** What screen readers say of a folded line, after its lead: the long slot. */
+function lineLabel(card: CalendarCard, lead: string): string {
+  const title = shownEvent(card).title ?? '(sans titre)';
+  return `${lead} : ${title}, ${slotLong(shownEvent(card))}. Ouvrir le détail`;
+}
+
+/**
+ * The content of a card of the calendar, chosen by its operation and its state: the same states
+ * as any card, the words of the mockup, and a folded line once decided (a `gone` failure folds
+ * too: the event is no longer there, the card keeps its detail).
+ */
+export function calendarContent(action: Action, card: CalendarCard): ActionContent {
+  const words = OPERATIONS[card.operation];
+  const event = shownEvent(card);
+  const before = card.before;
+  const title = event.title ?? '(sans titre)';
+  const moves =
+    card.operation === 'update' &&
+    (before?.start !== undefined || before?.end !== undefined || before?.allDay !== undefined);
+  const span = moves
+    ? `de ${slotLong({
+        start: before.start ?? event.start,
+        end: before.end ?? event.end,
+        allDay: before.allDay ?? event.allDay,
+      })} à ${slotLong(event)}`
+    : slotLong(event);
+  const headerLabel = `${words.heading} : ${title}, ${span}`;
+  const doneLine: FoldedLine = {
+    mark: '✓',
+    lead: words.doneLead,
+    label: lineLabel(card, words.doneLead),
+  };
+  const cancelledLine: FoldedLine = {
+    mark: '⊘',
+    lead: words.cancelledLead,
+    label: lineLabel(card, words.cancelledLead),
+  };
+  const goneLine: FoldedLine = {
+    mark: '⊘',
+    lead: 'Événement introuvable',
+    label: lineLabel(card, 'Événement introuvable'),
+  };
+  const failure = action.failure === undefined ? undefined : FAILURES[action.failure];
+  const gone = action.state === 'failed' && action.failure === 'gone';
+  const line =
+    action.state === 'done'
+      ? doneLine
+      : action.state === 'cancelled'
+        ? cancelledLine
+        : gone
+          ? goneLine
+          : null;
+  const announcement =
+    action.state === 'done'
+      ? words.doneAnnouncement
+      : action.state === 'cancelled'
+        ? words.cancelledLead
+        : gone
+          ? FAILURES.gone.announcement
+          : action.state === 'failed'
+            ? (failure ?? GENERIC_FAILURE).announcement
+            : null;
+  return {
+    heading: words.heading,
+    headerLabel,
+    labels: [],
+    notice: action.halfDone === true && card.operation === 'update' ? HALF_DONE_NOTE : null,
+    confirmLabel: words.confirmLabel,
+    runningText: words.runningText,
+    failedText:
+      action.failure === undefined ? GENERIC_FAILURE.text : (failure ?? GENERIC_FAILURE).text,
+    failedAnnouncement:
+      action.failure === undefined
+        ? GENERIC_FAILURE.announcement
+        : (failure ?? GENERIC_FAILURE).announcement,
+    linkLabel: 'Voir dans Google Agenda ↗',
+    linkSpokenLabel: 'Voir dans Google Agenda',
+    cancelledText: words.cancelledText,
+    line,
+    lineTitle: lineTitle(card),
+    announcement,
+    /** The panel edits a creation or a change, on the calendars the card says are writable. */
+    editable: card.operation !== 'delete' && card.writableCalendars !== undefined,
+    /** The title is struck out on a folded line once the event is gone from the agenda. */
+    lineStruck: gone || (action.state === 'done' && card.operation === 'delete'),
+  };
+}
+
+/** The form the panel « Modifier » edits, from the event as the action leaves it. */
+export interface CalendarForm {
+  title: string;
+  /** The day the event starts on, `YYYY-MM-DD`. */
+  date: string;
+  allDay: boolean;
+  /** The hours of a timed event, `HH:MM`; empty on an all-day one, until the switch turns off. */
+  start: string;
+  end: string;
+  location: string;
+  description: string;
+  /** The reference of the calendar the event goes to. */
+  calendar: string;
+}
+
+const DEFAULT_TIMES = { start: '09:00', end: '10:00' } as const;
+
+/** The hours a stamp holds: none on an all-day one, the defaults then. */
+function timeOf(stamp: string): string {
+  return stamp.length >= 16 ? stamp.slice(11, 16) : '';
+}
+
+/** The form of a creation or a change; `null` for a deletion, or without where to write. */
+export function calendarForm(card: CalendarCard): CalendarForm | null {
+  if (card.operation === 'delete' || card.writableCalendars === undefined) return null;
+  const { event } = card;
+  const times = event.allDay
+    ? { ...DEFAULT_TIMES }
+    : {
+        start: timeOf(event.start) || DEFAULT_TIMES.start,
+        end: timeOf(event.end) || DEFAULT_TIMES.end,
+      };
+  return {
+    title: event.title ?? '',
+    date: event.start.slice(0, 10),
+    allDay: event.allDay,
+    ...times,
+    location: event.location ?? '',
+    description: event.description ?? '',
+    calendar: event.calendar.ref,
+  };
+}
+
+/** What blocks « Enregistrer »: an empty title, or an end that does not follow the start. */
+export type CalendarProblem = 'title' | 'end';
+
+/**
+ * The arguments « Enregistrer » sends: the form, trimmed, over the arguments of the action (its
+ * part kept, its portée with them); whether they change anything from the form read `before`,
+ * whether the server may take them, and what blocks them. A creation names the calendar it goes
+ * to (`calendar`), a change the one it moves to (`moveTo`); a place or a description left empty
+ * is sent empty, which the server takes for a removal on a change and ignores on a creation.
+ */
+export function calendarEdit(
+  card: CalendarCard,
+  args: ActionArgs,
+  before: CalendarForm,
+  form: CalendarForm,
+): { args: ActionArgs; changed: boolean; valid: boolean; problem: CalendarProblem | null } {
+  const title = form.title.trim();
+  const start = form.allDay ? form.date : `${form.date}T${form.start}`;
+  const end = form.allDay ? form.date : `${form.date}T${form.end}`;
+  const location = form.location.trim();
+  const description = form.description.trim();
+  const problem: CalendarProblem | null =
+    title === '' ? 'title' : !form.allDay && form.end <= form.start ? 'end' : null;
+  const edit =
+    card.operation === 'update' ? { moveTo: form.calendar } : { calendar: form.calendar };
+  const next: ActionArgs = {
+    ...args,
+    title,
+    start,
+    end,
+    allDay: form.allDay,
+    location,
+    description,
+    ...edit,
+  };
+  const changed =
+    before.title.trim() !== title ||
+    before.date !== form.date ||
+    before.allDay !== form.allDay ||
+    before.start !== form.start ||
+    before.end !== form.end ||
+    before.location.trim() !== location ||
+    before.description.trim() !== description ||
+    before.calendar !== form.calendar;
+  return { args: next, changed, valid: problem === null, problem };
+}

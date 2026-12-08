@@ -1,0 +1,416 @@
+import type { Action, CalendarCard } from '@murphy/shared';
+
+import {
+  calendarCard,
+  calendarEdit,
+  calendarForm,
+  frenchDateLong,
+  frenchDateShort,
+  frenchTime,
+  MAX_EVENT_TITLE_LENGTH,
+  overlapsLine,
+  slotLong,
+  slotShort,
+  type CalendarForm,
+} from '../../src/format/calendarCard';
+import { actionContent } from '../../src/format/actionCard';
+import {
+  CALENDAR_REF,
+  calendarAction,
+  calendarDeleteAction,
+  calendarUpdateAction,
+  createdEvent,
+  OTHER_CALENDAR_REF,
+  recurringDeleteAction,
+} from '../fakeServer';
+
+/** The card of the agenda the action carries, failing the test when it holds none. */
+function cardOf(action: Action): CalendarCard {
+  const card = action.proposal.calendar;
+  if (card === undefined) throw new Error('Aucune carte d’agenda.');
+  return card;
+}
+
+describe('heures et dates en français', () => {
+  it('dit les heures comme la maquette, sans zéro inutile', () => {
+    expect(frenchTime('2026-12-08T14:30')).toBe('14 h 30');
+    expect(frenchTime('2026-12-08T09:00')).toBe('9 h');
+    expect(frenchTime('2026-12-08T00:30')).toBe('0 h 30');
+  });
+
+  it('dit les dates courtes pour l’œil, longues pour les lecteurs d’écran', () => {
+    expect(frenchDateShort('2026-12-08')).toBe('mar. 8 déc.');
+    expect(frenchDateLong('2026-12-08')).toBe('mardi 8 décembre');
+    expect(frenchDateShort('2027-01-01')).toBe('ven. 1 janv.');
+    expect(frenchDateLong('2026-02-14')).toBe('samedi 14 février');
+  });
+
+  it('dit le créneau d’un événement horaire, puis d’une journée entière', () => {
+    expect(slotShort({ start: '2026-12-08T14:30', end: '2026-12-08T15:30', allDay: false })).toBe(
+      'mar. 8 déc. · 14 h 30–15 h 30',
+    );
+    expect(slotShort({ start: '2026-12-08', end: '2026-12-08', allDay: true })).toBe(
+      'mar. 8 déc. · toute la journée',
+    );
+    expect(slotShort({ start: '2026-12-08', end: '2026-12-10', allDay: true })).toBe(
+      'du mar. 8 déc. au jeu. 10 déc. · toute la journée',
+    );
+    expect(slotLong({ start: '2026-12-08T14:30', end: '2026-12-08T15:30', allDay: false })).toBe(
+      'mardi 8 décembre, de 14 h 30 à 15 h 30',
+    );
+    expect(slotLong({ start: '2026-12-08', end: '2026-12-08', allDay: true })).toBe(
+      'mardi 8 décembre, toute la journée',
+    );
+  });
+
+  it('dit le chevauchement en toutes lettres, un ou plusieurs', () => {
+    const one: CalendarCard['overlaps'] = {
+      count: 1,
+      items: [{ title: 'Dentiste', start: '2026-12-08T14:00', end: '2026-12-08T15:00' }],
+    };
+    expect(overlapsLine(one)).toBe('Chevauche : Dentiste 14 h–15 h');
+    const two: CalendarCard['overlaps'] = {
+      count: 2,
+      items: [
+        { title: 'Dentiste', start: '2026-12-08T14:00', end: '2026-12-08T15:00' },
+        { title: 'Natation', start: '2026-12-08T08:30', end: '2026-12-08T09:30' },
+      ],
+    };
+    expect(overlapsLine(two)).toBe('Chevauche : Dentiste 14 h–15 h et 1 autre');
+    expect(overlapsLine({ count: 7, items: two.items })).toBe(
+      'Chevauche : Dentiste 14 h–15 h et 6 autres',
+    );
+  });
+});
+
+describe('la carte d’agenda d’une action', () => {
+  it('les trois outils d’écriture portent leur carte, les autres non', () => {
+    expect(calendarCard(calendarAction())).not.toBeNull();
+    expect(calendarCard(calendarDeleteAction())).not.toBeNull();
+    expect(calendarCard({ ...calendarAction(), proposal: { title: 'T', detail: 'd' } })).toBeNull();
+  });
+
+  it('une création : en-tête, boutons, créneau, sans modification pour une suppression', () => {
+    const content = actionContent(calendarAction());
+    expect(content).toMatchObject({
+      heading: 'Nouvel événement',
+      headerLabel:
+        'Nouvel événement : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30',
+      notice: null,
+      confirmLabel: 'Créer',
+      runningText: 'Création dans Google Agenda…',
+      linkLabel: 'Voir dans Google Agenda ↗',
+      linkSpokenLabel: 'Voir dans Google Agenda',
+      cancelledText: 'Tu as annulé. Rien n’a été ajouté à ton agenda.',
+      editable: true,
+    });
+    const deleted = actionContent(calendarDeleteAction());
+    expect(deleted).toMatchObject({
+      heading: 'Supprimer un événement',
+      headerLabel: 'Supprimer un événement : Dîner chez Léa, samedi 12 décembre, de 20 h à 23 h',
+      confirmLabel: 'Supprimer',
+      runningText: 'Suppression dans Google Agenda…',
+      cancelledText: 'Tu as annulé. L’événement est toujours dans ton agenda.',
+      editable: false,
+    });
+  });
+
+  it('une modification : « Appliquer », et l’en-tête dit le passage de l’avant à l’après', () => {
+    const content = actionContent(calendarUpdateAction());
+    expect(content).toMatchObject({
+      heading: 'Modifier un événement',
+      headerLabel:
+        'Modifier un événement : Dentiste, de mardi 8 décembre, de 14 h à 15 h à vendredi 11 décembre, de 9 h à 10 h',
+      confirmLabel: 'Appliquer',
+      runningText: 'Modification dans Google Agenda…',
+      cancelledText: 'Tu as annulé. L’événement n’a pas bougé.',
+      editable: true,
+    });
+  });
+
+  it('sans agenda où écrire dans la carte : pas de « Modifier »', () => {
+    const action = calendarAction({
+      proposal: {
+        ...calendarAction().proposal,
+        calendar: { ...cardOf(calendarAction()), writableCalendars: undefined },
+      },
+    });
+    expect(actionContent(action).editable).toBe(false);
+  });
+});
+
+describe('les lignes repliées des cartes de l’agenda', () => {
+  it('créé : « ✓ Créé · titre, créneau › », annoncé « Événement créé »', () => {
+    const content = actionContent(createdEvent());
+    expect(content.line).toEqual({
+      mark: '✓',
+      lead: 'Créé',
+      label:
+        'Créé : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
+    });
+    expect(content.announcement).toBe('Événement créé');
+  });
+
+  it('modifié et supprimé, avec le créneau visé, annoncé comme la maquette', () => {
+    expect(actionContent(calendarUpdateAction({ state: 'done' })).line).toMatchObject({
+      lead: 'Modifié',
+      label: 'Modifié : Dentiste, vendredi 11 décembre, de 9 h à 10 h. Ouvrir le détail',
+    });
+    expect(actionContent(calendarUpdateAction({ state: 'done' })).announcement).toBe(
+      'Événement modifié',
+    );
+    expect(actionContent(calendarDeleteAction({ state: 'done' })).line).toMatchObject({
+      lead: 'Supprimé',
+      label: 'Supprimé : Dîner chez Léa, samedi 12 décembre, de 20 h à 23 h. Ouvrir le détail',
+    });
+    expect(actionContent(calendarDeleteAction({ state: 'done' })).announcement).toBe(
+      'Événement supprimé',
+    );
+  });
+
+  it('annulé : titre barré, sauf pour une suppression où l’événement reste', () => {
+    expect(actionContent(calendarAction({ state: 'cancelled' })).line).toMatchObject({
+      mark: '⊘',
+      lead: 'Annulé',
+      label:
+        'Annulé : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
+    });
+    expect(actionContent(calendarDeleteAction({ state: 'cancelled' })).line).toMatchObject({
+      lead: 'Suppression annulée',
+      label:
+        'Suppression annulée : Dîner chez Léa, samedi 12 décembre, de 20 h à 23 h. Ouvrir le détail',
+    });
+    expect(actionContent(calendarUpdateAction({ state: 'cancelled' })).announcement).toBe('Annulé');
+    expect(actionContent(calendarDeleteAction({ state: 'cancelled' })).announcement).toBe(
+      'Suppression annulée',
+    );
+  });
+});
+
+describe('les échecs par motif', () => {
+  it('Google ne répond pas : le texte de la maquette, « Réessayer » annoncé', () => {
+    const content = actionContent(calendarAction({ state: 'failed', failure: 'outage' }));
+    expect(content).toMatchObject({
+      failedText: 'Google Agenda ne répond pas. Ta proposition est gardée.',
+      failedAnnouncement: 'Google Agenda ne répond pas, ta proposition est gardée',
+      line: null,
+    });
+  });
+
+  it('accès retiré : reconnecter depuis le PC, puis réessayer', () => {
+    const content = actionContent(calendarAction({ state: 'failed', failure: 'disconnected' }));
+    expect(content.failedText).toBe(
+      'Murphy n’a plus accès à ton agenda Google. Reconnecte-le depuis le PC, puis réessaie.',
+    );
+  });
+
+  it('changé entre-temps : le texte court, « Revoir » ensuite', () => {
+    const content = actionContent(calendarAction({ state: 'failed', failure: 'changed' }));
+    expect(content).toMatchObject({
+      failedText: 'L’événement a changé depuis la proposition.',
+      failedAnnouncement: 'L’événement a changé depuis la proposition',
+      line: null,
+    });
+  });
+
+  it('plus là : la carte se réduit à une ligne grise, au titre barré', () => {
+    const content = actionContent(calendarAction({ state: 'failed', failure: 'gone' }));
+    expect(content.line).toEqual({
+      mark: '⊘',
+      lead: 'Événement introuvable',
+      label:
+        'Événement introuvable : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
+    });
+    expect(content.announcement).toBe('Cet événement n’est plus dans ton agenda');
+  });
+
+  it('sans motif connu : le texte générique des cartes', () => {
+    const content = actionContent(calendarAction({ state: 'failed' }));
+    expect(content).toMatchObject({
+      failedText: 'Le résultat n’est pas confirmé. Ta proposition est gardée.',
+      failedAnnouncement: 'Le résultat n’est pas confirmé, réessaie.',
+    });
+    const odd = actionContent(
+      calendarAction({ state: 'failed', failure: 'postponed' as 'outage' }),
+    );
+    expect(odd.failedText).toBe('Le résultat n’est pas confirmé. Ta proposition est gardée.');
+  });
+
+  it('la série déjà coupée : la carte ajoute ce que le drapeau du serveur dit', () => {
+    const half = calendarUpdateAction({ state: 'failed', failure: 'outage', halfDone: true });
+    expect(actionContent(half).notice).toBe(
+      'La série est déjà coupée dans Google Agenda : réessaie pour créer la suite, sinon les ' +
+        'prochaines occurrences manqueront.',
+    );
+    // Rien à ajouter sur une carte en attente, ni sans drapeau.
+    expect(actionContent(calendarUpdateAction()).notice).toBeNull();
+    expect(actionContent({ ...half, halfDone: undefined }).notice).toBeNull();
+  });
+});
+
+describe('formulaire « Modifier » de l’agenda', () => {
+  const CARD = cardOf(calendarAction());
+
+  it('reprend les valeurs de l’événement proposé, l’agenda où il va', () => {
+    expect(calendarForm(CARD)).toEqual({
+      title: 'Garagiste : révision de la voiture',
+      date: '2026-12-08',
+      allDay: false,
+      start: '14:30',
+      end: '15:30',
+      location: 'Garage du centre',
+      description: '',
+      calendar: CALENDAR_REF,
+    });
+    expect(calendarForm(cardOf(calendarDeleteAction()))).toBeNull();
+  });
+
+  it('sans agenda où écrire dans la carte : pas de formulaire', () => {
+    expect(calendarForm({ ...CARD, writableCalendars: undefined })).toBeNull();
+  });
+
+  it('une journée entière : les heures par défaut, prêtes si l’interrupteur revient', () => {
+    const allDay = {
+      ...CARD,
+      event: { ...CARD.event, allDay: true, start: '2026-12-08', end: '2026-12-08' },
+    };
+    expect(calendarForm(allDay)).toEqual({
+      title: 'Garagiste : révision de la voiture',
+      date: '2026-12-08',
+      allDay: true,
+      start: '09:00',
+      end: '10:00',
+      location: 'Garage du centre',
+      description: '',
+      calendar: CALENDAR_REF,
+    });
+  });
+
+  it('envoie les arguments d’une création, nettoyés, avec l’agenda choisi', () => {
+    const before = calendarForm(CARD) ?? fail();
+    const form: CalendarForm = {
+      ...before,
+      title: ' Garagiste mardi ',
+      date: '2026-12-09',
+      start: '10:30',
+      end: '11:30',
+      location: ' Garage du centre ',
+      description: ' Avec la facture ',
+      calendar: OTHER_CALENDAR_REF,
+    };
+    expect(calendarEdit(CARD, calendarAction().args, before, form)).toEqual({
+      args: {
+        title: 'Garagiste mardi',
+        start: '2026-12-09T10:30',
+        end: '2026-12-09T11:30',
+        allDay: false,
+        location: 'Garage du centre',
+        description: 'Avec la facture',
+        calendar: OTHER_CALENDAR_REF,
+      },
+      changed: true,
+      valid: true,
+      problem: null,
+    });
+  });
+
+  it('envoie les arguments d’une modification, l’agenda visé partant dans `moveTo`', () => {
+    const action = calendarUpdateAction();
+    const before = calendarForm(cardOf(action)) ?? fail();
+    const form = { ...before, start: '09:00', end: '10:00', calendar: OTHER_CALENDAR_REF };
+    // La partie des arguments que le panneau ne touche pas reste, l'événement part en entier.
+    expect(calendarEdit(cardOf(action), action.args, before, form)).toEqual({
+      args: {
+        calendar: CALENDAR_REF,
+        eventId: 'evt-dentiste',
+        title: 'Dentiste',
+        start: '2026-12-11T09:00',
+        end: '2026-12-11T10:00',
+        allDay: false,
+        location: '',
+        description: '',
+        moveTo: OTHER_CALENDAR_REF,
+      },
+      changed: true,
+      valid: true,
+      problem: null,
+    });
+  });
+
+  it('une journée entière : les dates seules, le même jour au départ et à la fin', () => {
+    const before = calendarForm(CARD) ?? fail();
+    const form = { ...before, allDay: true };
+    expect(calendarEdit(CARD, calendarAction().args, before, form)).toEqual({
+      args: {
+        title: 'Garagiste : révision de la voiture',
+        start: '2026-12-08',
+        end: '2026-12-08',
+        allDay: true,
+        location: 'Garage du centre',
+        description: '',
+        calendar: CALENDAR_REF,
+      },
+      changed: true,
+      valid: true,
+      problem: null,
+    });
+  });
+
+  it('un titre vide, une fin avant le début : rien à enregistrer, et pourquoi', () => {
+    const before = calendarForm(CARD) ?? fail();
+    expect(MAX_EVENT_TITLE_LENGTH).toBe(120);
+    expect(calendarEdit(CARD, calendarAction().args, before, { ...before, title: '   ' })).toEqual({
+      args: expect.any(Object) as unknown,
+      changed: true,
+      valid: false,
+      problem: 'title',
+    });
+    expect(calendarEdit(CARD, calendarAction().args, before, { ...before, end: '14:00' })).toEqual({
+      args: expect.any(Object) as unknown,
+      changed: true,
+      valid: false,
+      problem: 'end',
+    });
+    expect(
+      calendarEdit(CARD, calendarAction().args, before, {
+        ...before,
+        start: '15:30',
+        end: '15:30',
+      }),
+    ).toEqual({ args: expect.any(Object) as unknown, changed: true, valid: false, problem: 'end' });
+    expect(calendarEdit(CARD, calendarAction().args, before, before).changed).toBe(false);
+  });
+
+  it('lieu et description retirés : une chaîne vide, que le serveur prend pour un retrait', () => {
+    const card = cardOf(calendarUpdateAction());
+    const withPlace = {
+      ...card,
+      event: { ...card.event, location: 'Cabinet dentaire', description: 'Venir à jeun.' },
+    };
+    const before = calendarForm(withPlace) ?? fail();
+    const form = { ...before, location: ' ', description: '' };
+    expect(calendarEdit(withPlace, calendarUpdateAction().args, before, form)).toMatchObject({
+      args: { location: '', description: '' },
+      changed: true,
+      valid: true,
+    });
+    // Sans changement réel (des espaces seulement) : rien à enregistrer.
+    const same = { ...before, location: ' Cabinet dentaire ' };
+    expect(calendarEdit(withPlace, calendarUpdateAction().args, before, same).changed).toBe(false);
+  });
+});
+
+describe('la portée d’un événement qui se répète', () => {
+  it('la carte d’une suppression n’ouvre pas le panneau, et garde la portée de ses arguments', () => {
+    const action = recurringDeleteAction();
+    expect(actionContent(action).editable).toBe(false);
+    // « Tous les suivants » part comme une modification des arguments, la portée avec eux.
+    expect(
+      recurringDeleteAction({ args: { ...recurringDeleteAction().args, scope: 'following' } }).args,
+    ).toEqual({
+      calendar: OTHER_CALENDAR_REF,
+      eventId: 'serie-natation_20261208T073000Z',
+      scope: 'following',
+    });
+  });
+});
