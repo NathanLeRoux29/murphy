@@ -347,9 +347,14 @@ main() {
   trap - ERR
   trap health_interrupted TERM INT
   if wait_healthy; then
-    trap - TERM INT
+    # Le serveur répond : plus de retour arrière à prévoir. On ignore les
+    # signaux le temps de noter l'état : un SIGTERM entre les deux laisserait
+    # la nouvelle image saine mais sans état noté, donc une reconstruction
+    # inutile au prochain passage.
+    trap '' TERM INT
     printf '%s\n' "$new_commit" >"$state_file"
     rm -f "$failed_file"
+    trap - TERM INT
     log "mise à jour réussie : commit $new_commit en place (image $image_base:$new_commit)"
     prune_backups
     cleanup_images
