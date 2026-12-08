@@ -125,10 +125,15 @@ const mathjsPath = createRequire(import.meta.url).resolve('mathjs');
  * evaluation, say) is replaced the same way. The calls of one evaluator wait for one another:
  * the worker answers them in order.
  */
-function createEvaluator(source: string): { evaluate(expression: string): Promise<WorkerReply> } {
+function createEvaluator(
+  source: string,
+  onSpawn?: () => void,
+): { evaluate(expression: string): Promise<WorkerReply> } {
   let worker: Worker | undefined;
   /** Settles once the worker said it is ready: loading mathjs is not part of the deadline. */
   let ready: Promise<void> = Promise.resolve();
+  /** The workers that said « ready »: only those are replaced in advance. */
+  const readyWorkers = new Set<Worker>();
   let queue: Promise<void> = Promise.resolve();
 
   function spawnWorker(): Worker {
@@ -136,6 +141,7 @@ function createEvaluator(source: string): { evaluate(expression: string): Promis
       eval: true,
       resourceLimits: { maxOldGenerationSizeMb: MAX_WORKER_HEAP_MB },
     });
+    onSpawn?.();
     // The process must be able to stop without waiting for an idle worker.
     spawned.unref();
     // A worker that dies (its heap limit, say) raises an `error`: swallowed here, the call in
@@ -150,6 +156,7 @@ function createEvaluator(source: string): { evaluate(expression: string): Promis
     ready = new Promise((resolveReady) => {
       const onReady = (): void => {
         spawned.off('exit', onExit);
+        readyWorkers.add(spawned);
         resolveReady();
       };
       const onExit = (): void => {
@@ -163,14 +170,16 @@ function createEvaluator(source: string): { evaluate(expression: string): Promis
   }
 
   /**
-   * Loses a worker that is gone and builds its replacement at once: the boot of a fresh worker
-   * (loading mathjs) starts while the model rewords its expression, instead of delaying the
-   * next call by as much.
+   * Loses a worker that is gone. One that had said « ready » is replaced at once: the boot of
+   * its replacement (loading mathjs) starts while the model rewords its expression, instead of
+   * delaying the next call by as much. One that never made it that far is not — its boot cannot
+   * succeed, and replacing it in advance would loop; the next call builds one itself, and
+   * answers a short error if that fails again.
    */
   function discard(dying: Worker): void {
     if (worker !== dying) return;
     worker = undefined;
-    spawnWorker();
+    if (readyWorkers.delete(dying)) spawnWorker();
   }
 
   function ensureWorker(): Worker {
@@ -248,6 +257,8 @@ export interface CalculateOptions {
    * production, which uses the shared worker.
    */
   extraWorkerSetup?: string;
+  /** Called each time the evaluator builds a worker: how a test counts the boots. */
+  onSpawn?: () => void;
 }
 
 /**
@@ -261,7 +272,10 @@ export function createCalculateTool(options: CalculateOptions = {}): ToolDefinit
   const evaluator =
     options.extraWorkerSetup === undefined
       ? (sharedEvaluator ??= createEvaluator(buildWorkerSource({ mathjsPath })))
-      : createEvaluator(buildWorkerSource({ mathjsPath, extraSetup: options.extraWorkerSetup }));
+      : createEvaluator(
+          buildWorkerSource({ mathjsPath, extraSetup: options.extraWorkerSetup }),
+          options.onSpawn,
+        );
   return {
     name: CALCULATE_TOOL_NAME,
     description:

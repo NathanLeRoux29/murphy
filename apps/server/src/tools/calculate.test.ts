@@ -112,6 +112,15 @@ describe('the expression the tool evaluates', () => {
     expect(await resultOf('5 sec to min')).toBe('0.0833333333333333 minute');
   });
 
+  it('keeps the unit system as the instance started it, whatever the units met', async () => {
+    expect(await resultOf('10 kWh / 2 h')).toBe('5 kW');
+    expect(await resultOf('1 ft')).toBe('1 ft');
+    // The « auto » unit system keeps the units met along the way and would choose them for the
+    // next derived results: `1 N * 1 m` would read uWh. It is put back after every calculation.
+    expect(await resultOf('1 N * 1 m')).toBe('1 J');
+    expect(await resultOf('1 J / 1 N')).toBe('1 m');
+  });
+
   it('accepts the French decimal comma outside functions, and the semicolon inside them', async () => {
     expect(await resultOf('3,5 + 1')).toBe('4.5');
     // A French decimal reading, kept as documented: « 1,234 » is one and two hundredths…
@@ -322,6 +331,31 @@ describe('the expression the tool refuses', () => {
       // waits only for that boot (loading mathjs, up to a second on a loaded machine), never for
       // the evaluation deadline on a dead worker.
       expect(Date.now() - start).toBeLessThan(2000);
+    },
+  );
+
+  it(
+    'does not rebuild a worker in advance when its boot cannot succeed',
+    { timeout: 20_000 },
+    async () => {
+      let spawns = 0;
+      const tool = createCalculateTool({
+        // Thrown while loading, before the worker ever says « ready ».
+        extraWorkerSetup: 'throw new Error("no boot");',
+        onSpawn: () => {
+          spawns += 1;
+        },
+      });
+      expect((await calculated('1 + 1', tool)).ok).toBe(false);
+      const after = spawns;
+      expect(after).toBeGreaterThan(0);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      // No call, no replacement being built in advance: the boot cannot succeed, rebuilding it
+      // without end would loop.
+      expect(spawns).toBe(after);
+      // A call builds workers again, bounded, and answers a short error.
+      expect((await calculated('1 + 1', tool)).ok).toBe(false);
+      expect(spawns).toBeGreaterThan(after);
     },
   );
 });

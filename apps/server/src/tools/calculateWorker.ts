@@ -171,6 +171,7 @@ function isMatrix(node) {
 }
 
 const { parentPort } = require('node:worker_threads');
+${extraSetup}
 // The configuration of the exact numbers, as the instance built it: a function of decimal.js
 // raises it and fails to restore it (a trigonometry on a huge argument, say), and every later
 // number would be silently wrong until it is put back.
@@ -179,6 +180,11 @@ const SANDBOX_CONFIG = {
   precision: BigNumberConstructor.precision,
   rounding: BigNumberConstructor.rounding,
 };
+// The « auto » system of units keeps every unit met along the way and would choose it for the
+// next derived results (1 N * 1 m would read uWh after a kWh): what it held at the start is
+// put back after every message.
+const UNIT_SYSTEM = math.Unit.UNIT_SYSTEMS.auto;
+const UNIT_SYSTEM0 = { ...UNIT_SYSTEM };
 // The modulo past the precision of the numbers reads a wrong result (mod(3^100, 7) would
 // answer 0 instead of 4): it refuses. The % operator evaluates through mod as well.
 const MOD_LIMIT = math.bignumber('1e32');
@@ -212,23 +218,24 @@ parentPort.on('message', ({ expression }) => {
     parentPort.postMessage({ ok: true, result: formatted });
   } catch (error) {
     if (error instanceof ForbiddenExpressionError) {
-      parentPort.postMessage({ ok: false, error: FORBIDDEN, dead: true });
+      parentPort.postMessage({ ok: false, error: FORBIDDEN });
     } else if (error instanceof UnknownSymbolError) {
-      parentPort.postMessage({ ok: false, error: error.message, dead: true });
+      parentPort.postMessage({ ok: false, error: error.message });
     } else {
-      parentPort.postMessage({
-        ok: false,
-        error: 'Invalid expression: ' + shortReason(error),
-        dead: true,
-      });
+      parentPort.postMessage({ ok: false, error: 'Invalid expression: ' + shortReason(error) });
     }
     // Whatever failed, the worker ends with its reply: decimal.js leaves an internal flag
     // nothing outside can reset, so the next call builds a fresh worker.
     parentPort.close();
   } finally {
-    // Back exactly where the instance started, after every message, error or not.
+    // Back exactly where the instance started, after every message, error or not: the
+    // configuration of the exact numbers, and the units the « auto » system kept on the way.
     BigNumberConstructor.set(SANDBOX_CONFIG);
+    for (const name of Object.keys(UNIT_SYSTEM)) {
+      if (!(name in UNIT_SYSTEM0)) delete UNIT_SYSTEM[name];
+    }
+    Object.assign(UNIT_SYSTEM, UNIT_SYSTEM0);
   }
 });
-${extraSetup}`;
+`;
 }
