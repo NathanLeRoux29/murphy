@@ -747,6 +747,8 @@ Le dossier [`deploy/`](../../deploy/) du dépôt rassemble tout ce qu'il faut po
 
 Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour. Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
 
+Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecStart=` de `murphy-update.service` (ou ajoute-lui une ligne `Environment=MURPHY_HOME=…`) : le chemin du script à lancer y est écrit avec `%h/murphy`.
+
 #### Installation, pas à pas
 
 1. **Le clone.** Crée le dossier et clone le dépôt dedans :
@@ -838,7 +840,7 @@ cp -a ~/murphy/backups/<date>-<commit>/data ~/murphy/data
 MURPHY_IMAGE=<commit> docker compose -f ~/murphy/src/deploy/compose.yaml up -d murphy
 ```
 
-La mise à jour suivante repartira du dernier `origin/dev`, peu importe le commit en place.
+La mise à jour suivante repartira du dernier `origin/dev` : tant que `dev` n'a pas avancé, le minuteur ne défait pas ton retour arrière.
 
 ## Recherche web avec SearXNG
 

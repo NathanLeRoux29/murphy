@@ -3,10 +3,11 @@ Description=Regarde toutes les 5 minutes si dev a bougé, pour mettre à jour Mu
 
 [Timer]
 Unit=murphy-update.service
-# Au démarrage du PC, puis toutes les 5 minutes. Persistent=true rattrape une
-# déclinaison manquée (PC éteint) au réveil de la session.
+# Au démarrage du PC, puis toutes les 5 minutes.
 OnBootSec=10min
 OnUnitActiveSec=5min
+# Sans effet sur OnBootSec/OnUnitActiveSec (le rattrapage au démarrage vient
+# d'OnBootSec) ; utile seulement si un jour un horaire calendaire s'ajoute.
 Persistent=true
 
 [Install]

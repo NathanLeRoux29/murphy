@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -124,6 +124,24 @@ describe('deploy/compose.yaml', () => {
           env: { ...process.env, MURPHY_HOME: absent },
         }),
       ).toThrow();
+    });
+
+    it('retombe sur $HOME/murphy quand MURPHY_HOME n’est pas réglée', () => {
+      if (!available) return;
+      // Avec HOME = <tmp>, le défaut vaut <tmp>/murphy : les fichiers d'environnement
+      // et le dossier de données y attendus.
+      const murphyDefault = join(murphyHome, 'murphy');
+      mkdirSync(murphyDefault, { recursive: true });
+      writeFileSync(join(murphyDefault, 'murphy.env'), 'ACCESS_TOKEN=essai\n');
+      writeFileSync(join(murphyDefault, 'searxng.env'), 'SEARXNG_SECRET=essai\n');
+      const withoutMurphyHome = { ...process.env };
+      delete withoutMurphyHome['MURPHY_HOME'];
+      const resolved = execFileSync('docker', ['compose', '-f', composeFile, 'config'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        env: { ...withoutMurphyHome, HOME: murphyHome, MURPHY_IMAGE: 'abc1234' },
+      });
+      expect(resolved).toContain(join(murphyDefault, 'data'));
     });
   });
 });

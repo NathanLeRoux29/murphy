@@ -86,7 +86,7 @@ describe('deploy/murphy-update', () => {
         '  "rev-parse HEAD") echo "${FAKE_GIT_HEAD:-}" ;;',
         '  "rev-parse origin/dev") echo "${FAKE_GIT_ORIGIN:-}" ;;',
         '  "switch --detach") ;;',
-        '  "fetch origin") ;;',
+        '  "fetch origin") if [ "${FAKE_GIT_FETCH_FAILS:-0}" = 1 ]; then echo "fetch échoué" >&2; exit 1; fi ;;',
         '  *) echo "faux git : appel inattendu : $*" >&2; exit 1 ;;',
         'esac',
       ].join('\n'),
@@ -173,16 +173,28 @@ describe('deploy/murphy-update', () => {
     return readdirSync(dir).sort();
   }
 
-  it('ne construit rien quand origin/dev est déjà en place', () => {
+  it('ne construit rien quand le dernier commit déployé est déjà origin/dev', () => {
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
     const result = runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: OLD }));
     expect(result.status).toBe(0);
     expect(calls('git')).toContain('fetch origin dev');
     expect(calls('docker')).not.toContain('build');
     expect(log()).toContain(OLD);
-    expect(lastGood()).toBeUndefined();
+    expect(lastGood()).toBe(OLD);
+  });
+
+  it('construit et lance au premier passage, même si le clone est déjà sur origin/dev', () => {
+    // Clone neuf : HEAD == origin/dev, mais rien n'a encore été déployé.
+    const result = runScript(env({ FAKE_GIT_HEAD: NEW, FAKE_GIT_ORIGIN: NEW }));
+    expect(result.status).toBe(0);
+    expect(calls('docker')).toContain(`build -f apps/server/Dockerfile -t murphy-server:${NEW}`);
+    expect(runningImage()).toBe(NEW);
+    expect(lastGood()).toBe(NEW);
+    expect(log()).toContain('réussie');
   });
 
   it('construit l’image étiquetée par commit, sauvegarde les données et relance', () => {
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
     const result = runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW }));
     expect(result.status).toBe(0);
 
@@ -196,6 +208,21 @@ describe('deploy/murphy-update', () => {
     expect(log()).toContain('réussie');
     // Le clone est resté sur le commit construit, pour la prochaine comparaison.
     expect(calls('git')).toContain(`switch --detach ${NEW}`);
+  });
+
+  it('réessaie au passage suivant après un échec de construction', () => {
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
+    // Premier passage : le clone est passé sur origin/dev, mais la construction échoue.
+    const first = runScript(
+      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_BUILD_FAILS: '1' }),
+    );
+    expect(first.status).not.toBe(0);
+    // Second passage : le clone est resté sur origin/dev, la mise à jour n'est pas perdue.
+    const second = runScript(env({ FAKE_GIT_HEAD: NEW, FAKE_GIT_ORIGIN: NEW }));
+    expect(second.status).toBe(0);
+    expect(calls('docker')).toContain(`build -f apps/server/Dockerfile -t murphy-server:${NEW}`);
+    expect(runningImage()).toBe(NEW);
+    expect(lastGood()).toBe(NEW);
   });
 
   it('laisse le serveur en place quand la construction échoue', () => {
@@ -260,6 +287,26 @@ describe('deploy/murphy-update', () => {
     expect(runningImage()).toBe(NEW);
     expect(log()).toContain('retour arrière');
     expect(log()).toContain('aucune image précédente');
+  });
+
+  it('note le fetch qui échoue dans le journal et ne touche à rien', () => {
+    const result = runScript(
+      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_GIT_FETCH_FAILS: '1' }),
+    );
+    expect(result.status).not.toBe(0);
+    expect(calls('docker')).not.toContain('build');
+    expect(log()).toContain('fetch');
+  });
+
+  it('relance le conteneur avec l’image en place si la sauvegarde échoue', () => {
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    mkdirSync(join(home, 'backups'), { recursive: true });
+    chmodSync(join(home, 'backups'), 0o555);
+    const result = runScript(env({ FAKE_GIT_HEAD: PREV, FAKE_GIT_ORIGIN: NEW }));
+    chmodSync(join(home, 'backups'), 0o755);
+    expect(result.status).not.toBe(0);
+    expect(runningImage()).toBe(PREV);
+    expect(log()).toContain('relance');
   });
 
   it('refuse de se lancer deux fois en même temps (verrou)', () => {

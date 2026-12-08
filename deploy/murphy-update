@@ -4,7 +4,8 @@
 # Lancé par le minuteur murphy-update.timer (voir la section Docker du README du
 # serveur), il travaille dans un clone du dépôt à part (${MURPHY_HOME}/src,
 # jamais dans un dossier de développement) :
-#   1. fetch ; si origin/dev est déjà en place, rien à faire ;
+#   1. fetch ; si origin/dev est déjà le dernier commit déployé avec succès
+#      (fichier .update-state), rien à faire ;
 #   2. construction de l'image, étiquetée avec l'empreinte du commit
 #      (en cas d'échec, le serveur en place continue) ;
 #   3. sauvegarde de data/, conteneur arrêté quelques secondes, dans
@@ -61,15 +62,16 @@ wait_healthy() {
 
 # Ne garde que les $keep_backups sauvegardes les plus récentes.
 prune_backups() {
-  local old
-  ls -1 "$backups_dir" 2>/dev/null |
+  local stale old
+  # `|| true` : sous set -e, une étape du pipeline sans résultat (grep, head)
+  # ne doit pas arrêter le script.
+  stale="$(ls -1 "$backups_dir" 2>/dev/null |
     grep -E '^[0-9]{8}-[0-9]{6}-[0-9a-f]{40}$' |
     sort |
-    head -n -"$keep_backups" |
-    while IFS= read -r old; do
-      rm -rf "${backups_dir:?}/${old}"
-    done
-  return 0
+    head -n -"$keep_backups" || true)"
+  for old in $stale; do
+    rm -rf "${backups_dir:?}/${old}"
+  done
 }
 
 rollback() {
@@ -77,8 +79,11 @@ rollback() {
   log "le serveur n'est pas devenu healthy : retour arrière"
   compose stop murphy
   if [ -d "$backup_dir/data" ]; then
+    # Copie d'abord à côté, échange ensuite : si la copie échoue, data/ reste en place.
+    rm -rf "${MURPHY_HOME:?}/data.tmp"
+    cp -a "$backup_dir/data" "$MURPHY_HOME/data.tmp"
     rm -rf "${MURPHY_HOME:?}/data"
-    cp -a "$backup_dir/data" "$MURPHY_HOME/data"
+    mv "$MURPHY_HOME/data.tmp" "$MURPHY_HOME/data"
   fi
   if [ -n "$previous" ]; then
     MURPHY_IMAGE="$previous" compose up -d murphy
@@ -113,16 +118,25 @@ main() {
     return 1
   fi
 
-  git -C "$src" fetch origin dev
+  # La comparaison se fait avec le dernier commit déployé avec succès, pas avec
+  # l'emplacement du clone : un clone neuf comme un échec de construction
+  # doivent déclencher une mise à jour, pas un « rien à faire ».
+  if ! git -C "$src" fetch origin dev; then
+    log "fetch a échoué : origin/dev injoignable, nouvel essai au prochain passage"
+    echo "murphy-update : fetch a échoué (origin/dev injoignable)" >&2
+    return 1
+  fi
   local new_commit
   new_commit="$(git -C "$src" rev-parse origin/dev)"
-  local current
-  current="$(git -C "$src" rev-parse HEAD)"
-  if [ "$new_commit" = "$current" ]; then
-    log "origin/dev déjà en place ($new_commit) : rien à faire"
+  local deployed=""
+  if [ -f "$state_file" ]; then
+    deployed="$(head -n 1 "$state_file")"
+  fi
+  if [ "$new_commit" = "$deployed" ]; then
+    log "origin/dev déjà déployé ($new_commit) : rien à faire"
     return 0
   fi
-  log "début : $current → $new_commit"
+  log "début : ${deployed:-première installation} → $new_commit"
 
   git -C "$src" switch --detach "$new_commit"
 
@@ -138,7 +152,15 @@ main() {
   fi
   log "image $image_base:$new_commit construite"
 
-  # Sauvegarde des données, conteneur arrêté quelques secondes.
+  # Sauvegarde des données, conteneur arrêté quelques secondes. Pendant cette
+  # fenêtre, tout échec relance le conteneur avec l'image connue : le serveur
+  # ne doit pas rester arrêté à cause d'une sauvegarde manquée.
+  relaunch_on_backup_failure() {
+    log "échec pendant l'arrêt ou la sauvegarde : relance du conteneur"
+    MURPHY_IMAGE="${previous:-$new_commit}" compose up -d murphy || true
+    exit 1
+  }
+  trap relaunch_on_backup_failure ERR
   compose stop murphy
   local stamp backup_dir
   stamp="$(date +%Y%m%d-%H%M%S)"
@@ -150,6 +172,7 @@ main() {
   else
     log "pas encore de données à sauvegarder (premier lancement)"
   fi
+  trap - ERR
 
   MURPHY_IMAGE="$new_commit" compose up -d murphy
   if wait_healthy; then
