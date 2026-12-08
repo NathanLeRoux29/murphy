@@ -19,7 +19,7 @@ async function calculated(
   const value = result.ok ? (result.value as { result: unknown }) : undefined;
   return result.ok && typeof value?.result === 'string'
     ? { ok: true, result: value.result }
-    : { ok: false, error: result.ok ? undefined : result.error };
+    : { ok: false, ...(result.ok ? {} : { error: result.error }) };
 }
 
 /** The result of a successful run. */
