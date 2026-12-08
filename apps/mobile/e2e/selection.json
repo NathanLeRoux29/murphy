@@ -362,6 +362,33 @@
       "signaler",
       "outils",
       "photos"
+    ],
+    "apps/mobile/src/components/CalendarCardBody.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos"
+    ],
+    "apps/mobile/src/components/CalendarEditPanel.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos"
+    ],
+    "apps/mobile/src/format/calendarCard.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos"
     ]
   },
   "e2eServerFiles": [

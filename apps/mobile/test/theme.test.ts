@@ -68,6 +68,10 @@ describe('couleurs du thème (spec §3.2)', () => {
       warningBackground: '#2A2206',
       dangerBackground: '#2A0F0F',
       dangerSoft: '#FCA5A5',
+      /** Liseré rouge discret d'une carte de suppression (maquette de l'agenda). */
+      dangerBorder: '#4A1D1D',
+      /** Liseré du bouton « Supprimer » d'une carte de suppression. */
+      dangerBorderSoft: '#5A2323',
       gaugeTrack: '#1A1A1A',
     });
   });

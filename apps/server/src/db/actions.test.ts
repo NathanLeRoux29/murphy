@@ -309,6 +309,72 @@ describe('ActionStore', () => {
       });
     });
 
+    it('records the flag of an action half done, and clears it at the next attempt or the cancel', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const finished = db.actions.finish(action.id, {
+        state: 'failed',
+        failure: 'outage',
+        halfDone: true,
+      });
+      expect(finished).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'outage',
+        halfDone: true,
+        updatedAt: expect.any(Number) as unknown,
+      });
+      // A new attempt keeps the flag: the cut an earlier attempt made is still in place, nothing
+      // undoes it. A retry that fails before the cut, without a flag of its own, keeps it too.
+      expect(db.actions.start(action.id)).toEqual({
+        ...action,
+        state: 'running',
+        halfDone: true,
+        updatedAt: expect.any(Number) as unknown,
+      });
+      expect(db.actions.finish(action.id, { state: 'failed', failure: 'outage' })).toMatchObject({
+        halfDone: true,
+      });
+      db.actions.finish(action.id, { state: 'failed', failure: 'outage', halfDone: true });
+      expect(db.actions.cancel(action.id)).toEqual({
+        ...action,
+        state: 'cancelled',
+        updatedAt: expect.any(Number) as unknown,
+      });
+    });
+
+    it('the flag stands only on a failed action, and goes when it is done', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      db.actions.finish(action.id, { state: 'failed', failure: 'outage', halfDone: true });
+      db.actions.start(action.id);
+      // Carried out at last: nothing is half done any more, and the app reads none of it.
+      expect(db.actions.finish(action.id, { state: 'done', result: { label: 'Fait' } })).toEqual({
+        ...action,
+        state: 'done',
+        result: { label: 'Fait' },
+        updatedAt: expect.any(Number) as unknown,
+      });
+    });
+
+    it('a review turned gone leaves nothing half done behind', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      // A failure carrying both the reason `changed` and the flag never happens today; the store
+      // still refuses to keep a flag on an action the owner can no longer retry.
+      db.actions.finish(action.id, { state: 'failed', failure: 'changed', halfDone: true });
+      const gone = db.actions.markGone(action.id);
+      expect(gone).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'gone',
+        updatedAt: expect.any(Number) as unknown,
+      });
+    });
+
     it('finishes only a running action: anything else is left as it is', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);

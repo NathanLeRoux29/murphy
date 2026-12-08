@@ -26,6 +26,7 @@ function fakeHandlers(outcome: ActionOutcome = { ok: true }) {
     edit: jest.fn<Promise<ActionOutcome>, Parameters<ActionCardHandlers['edit']>>(() =>
       Promise.resolve(outcome),
     ),
+    review: jest.fn<Promise<ActionOutcome>, [string]>(() => Promise.resolve(outcome)),
   };
 }
 

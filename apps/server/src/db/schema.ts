@@ -154,6 +154,12 @@ export const actions = sqliteTable(
     failure: text('failure', {
       enum: ['outage', 'disconnected', 'changed', 'gone'],
     }),
+    /**
+     * Whether part of what a `failed` action does is already in place (a run cut short after its
+     * first write): the app says so, and confirming again finishes the work. Cleared when the
+     * action is started again, cancelled, or reviewed.
+     */
+    halfDone: integer('half_done', { mode: 'boolean' }),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

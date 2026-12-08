@@ -157,28 +157,30 @@ function panel(testID = 'memory-panel') {
   return screen.getByTestId(testID);
 }
 
+// Les instants des faits sont pris en milieu de matinée UTC : leur jour reste le même dans tous
+// les fuseaux des tests (UTC, America/New_York, Pacific/Kiritimati).
 const GRENOBLE = memoryFact(1, {
   text: 'Habite à Grenoble',
   origin: 'said',
-  updatedAt: '2026-12-03T12:00:00.000Z',
+  updatedAt: '2026-12-03T08:00:00.000Z',
 });
 const RUNNING = memoryFact(2, {
   text: 'Va courir le dimanche matin',
   origin: 'inferred',
-  updatedAt: '2026-12-01T12:00:00.000Z',
+  updatedAt: '2026-12-01T08:00:00.000Z',
   conversationTitle: 'Sortie du dimanche',
 });
 const TUTOIEMENT = memoryFact(3, {
   text: 'Préfère le tutoiement',
   origin: 'manual',
-  updatedAt: '2026-11-24T12:00:00.000Z',
+  updatedAt: '2026-11-24T08:00:00.000Z',
   conversationId: null,
   conversationTitle: null,
 });
 const COMPUTING = memoryFact(4, {
   text: 'Travaille dans l’informatique',
   origin: 'inferred',
-  updatedAt: '2026-11-30T12:00:00.000Z',
+  updatedAt: '2026-11-30T08:00:00.000Z',
   conversationId: null,
   conversationTitle: null,
 });
@@ -189,8 +191,9 @@ beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 let listRead: jest.SpyInstance;
 
 beforeEach(() => {
-  // The day the dates of the facts are read against: renderRouter keeps this clock.
-  jest.useFakeTimers({ now: new Date('2026-12-03T15:00:00.000Z') });
+  // The day the dates of the facts are read against: renderRouter keeps this clock. Fifteen
+  // hours of the machine's own zone, so the tests' time zone changes nothing.
+  jest.useFakeTimers({ now: new Date(2026, 11, 3, 15, 0, 0, 0) });
   resetSecureStore();
   seedSettings();
   fetchMock.mockReset();

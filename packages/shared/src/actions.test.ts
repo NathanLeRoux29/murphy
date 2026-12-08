@@ -86,6 +86,25 @@ describe('actionFailureSchema', () => {
       state: 'failed',
     });
   });
+
+  it('takes the flag of an action half done, with the reason of its failure', () => {
+    const failed = { ...pending, state: 'failed', failure: 'outage', halfDone: true };
+    expect(actionSchema.parse(failed)).toEqual(failed);
+    // A server that does not know the flag sends none: the action stays readable.
+    expect(actionSchema.parse({ ...pending, state: 'failed' })).toEqual({
+      ...pending,
+      state: 'failed',
+    });
+  });
+
+  it('reads a damaged flag as none, and the action stays readable', () => {
+    const damaged = { ...pending, state: 'failed', failure: 'outage', halfDone: 'yes' };
+    expect(actionSchema.parse(damaged)).toEqual({
+      ...pending,
+      state: 'failed',
+      failure: 'outage',
+    });
+  });
 });
 
 describe('actionProposalSchema', () => {

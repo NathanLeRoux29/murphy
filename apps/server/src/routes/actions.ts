@@ -134,7 +134,11 @@ async function outcomeOf(
     if (!result.ok) {
       return result.failure === undefined
         ? { state: 'failed' }
-        : { state: 'failed', failure: result.failure };
+        : {
+            state: 'failed',
+            failure: result.failure,
+            ...(result.halfDone === true && { halfDone: true }),
+          };
     }
     const shownResult = actionResultSchema.safeParse(result.value);
     return shownResult.success ? { state: 'done', result: shownResult.data } : { state: 'done' };

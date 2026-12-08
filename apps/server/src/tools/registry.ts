@@ -69,11 +69,13 @@ export interface ToolContext {
  * A `write` tool's failure may also carry `failure`, the reason the action failed, which the app
  * shows on the card (`outage`, `disconnected`, `changed`, `gone`): the action stays `failed`,
  * confirmable again, and `changed` alone offers « Revoir ». It must stay free of the owner's data:
- * it goes to the app, and to the model in the note of the history.
+ * it goes to the app, and to the model in the note of the history. A failure after part of the
+ * writes went through carries `halfDone` as well: the app says so, and confirming again finishes
+ * the work.
  */
 export type ToolResult =
   | { ok: true; value: JSONValue }
-  | { ok: false; error: string; outage?: true; failure?: ActionFailure };
+  | { ok: false; error: string; outage?: true; failure?: ActionFailure; halfDone?: true };
 
 /**
  * One wording of a call's bubble, French text that follows « Murphy » in the app: a verb in the

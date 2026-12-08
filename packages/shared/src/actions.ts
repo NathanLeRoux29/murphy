@@ -78,6 +78,12 @@ export const actionSchema = z.object({
    * know, or one that is damaged, reads as none, and the action stays readable.
    */
   failure: actionFailureSchema.optional().catch(undefined),
+  /**
+   * Once `failed`, whether part of what the action does is already in place (a run cut short
+   * after its first write): the app may say so, and confirming again finishes the work. A server
+   * that does not know it sends none.
+   */
+  halfDone: z.boolean().optional().catch(undefined),
 });
 
 /**

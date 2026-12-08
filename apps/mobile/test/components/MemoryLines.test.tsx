@@ -110,7 +110,8 @@ const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
 const announcePolitely = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
 
 beforeEach(() => {
-  jest.useFakeTimers({ now: new Date('2026-12-03T15:00:00.000Z') });
+  // 15 h de la machine, le 3 décembre 2026 : le fuseau des tests ne doit rien changer.
+  jest.useFakeTimers({ now: new Date(2026, 11, 3, 15, 0, 0, 0) });
   announce.mockClear();
   announcePolitely.mockClear();
   jest.mocked(openMemory).mockClear();

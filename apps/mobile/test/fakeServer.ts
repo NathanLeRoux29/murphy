@@ -88,7 +88,9 @@ export function conversationSource(
     conversationId: '00000000-0000-4000-8000-0000000000c1',
     messageId: '00000000-0000-4000-8000-0000000000a1',
     title,
-    date: '2026-11-12T18:30:00.000Z',
+    // L'instant est pris en milieu de matinée UTC : le 12 novembre reste le 12 novembre dans
+    // tous les fuseaux des tests (UTC, America/New_York, Pacific/Kiritimati).
+    date: '2026-11-12T08:30:00.000Z',
   };
 }
 
@@ -173,6 +175,167 @@ export function createdIssue(): Action {
   return issueAction({
     state: 'done',
     result: { label: 'Issue #182', url: 'https://example.org/depot/issues/182' },
+  });
+}
+
+/** The reference of the owner's calendar, as the server gives it: never a Google id. */
+export const CALENDAR_REF = 'cal-1a2b3c4d';
+/** Another calendar the owner may write to. */
+export const OTHER_CALENDAR_REF = 'cal-2b3c4d5e';
+
+/** A creation in the owner's agenda, waiting for the owner, as the server builds its card. */
+export function calendarAction(more: Partial<Action> = {}): Action {
+  return {
+    id: ACTION_ID,
+    tool: 'calendar_create_event',
+    state: 'pending',
+    proposal: {
+      title: 'Nouvel événement : Garagiste : révision de la voiture',
+      detail:
+        'Créer « Garagiste : révision de la voiture » le mardi 8 décembre, de 14 h 30 à 15 h 30, ' +
+        'à Garage du centre (agenda Perso).',
+      calendar: {
+        operation: 'create',
+        event: {
+          title: 'Garagiste : révision de la voiture',
+          start: '2026-12-08T14:30',
+          end: '2026-12-08T15:30',
+          allDay: false,
+          location: 'Garage du centre',
+          calendar: { ref: CALENDAR_REF, name: 'Perso', color: '#A78BFA', primary: true },
+        },
+        writableCalendars: [
+          { ref: CALENDAR_REF, name: 'Perso', color: '#A78BFA', primary: true },
+          { ref: OTHER_CALENDAR_REF, name: 'Famille', color: '#86EFAC', primary: false },
+        ],
+        timeZone: 'Europe/Paris',
+      },
+    },
+    args: {
+      title: 'Garagiste : révision de la voiture',
+      start: '2026-12-08T14:30',
+      end: '2026-12-08T15:30',
+      allDay: false,
+      location: 'Garage du centre',
+      calendar: CALENDAR_REF,
+    },
+    ...more,
+  };
+}
+
+/** The same creation once written in Google Agenda. */
+export function createdEvent(): Action {
+  return calendarAction({
+    state: 'done',
+    result: { label: 'Événement créé', url: 'https://calendar.exemple.test/event?eid=un' },
+  });
+}
+
+/** A move of the dentist's appointment, from Tuesday to Friday. */
+export function calendarUpdateAction(more: Partial<Action> = {}): Action {
+  return calendarAction({
+    tool: 'calendar_update_event',
+    proposal: {
+      title: "Modifier l'événement : Dentiste",
+      detail:
+        "Modifier « Dentiste » : l'horaire passe du mardi 8 décembre (14 h–15 h) au vendredi " +
+        '11 décembre (9 h–10 h).',
+      calendar: {
+        operation: 'update',
+        event: {
+          title: 'Dentiste',
+          start: '2026-12-11T09:00',
+          end: '2026-12-11T10:00',
+          allDay: false,
+          calendar: { ref: CALENDAR_REF, name: 'Perso', color: '#A78BFA', primary: true },
+        },
+        before: {
+          start: '2026-12-08T14:00',
+          end: '2026-12-08T15:00',
+          allDay: false,
+        },
+        overlaps: {
+          count: 2,
+          items: [
+            {
+              title: 'Formation premiers secours',
+              start: '2026-12-11T09:00',
+              end: '2026-12-11T12:00',
+            },
+            { title: 'Récupérer le colis', start: '2026-12-11T17:00', end: '2026-12-11T17:30' },
+          ],
+        },
+        writableCalendars: [{ ref: CALENDAR_REF, name: 'Perso', color: '#A78BFA', primary: true }],
+        timeZone: 'Europe/Paris',
+      },
+    },
+    args: {
+      calendar: CALENDAR_REF,
+      eventId: 'evt-dentiste',
+      start: '2026-12-11T09:00',
+      end: '2026-12-11T10:00',
+    },
+    ...more,
+  });
+}
+
+/** The deletion of a one-off dinner. */
+export function calendarDeleteAction(more: Partial<Action> = {}): Action {
+  return calendarAction({
+    tool: 'calendar_delete_event',
+    proposal: {
+      title: 'Supprimer « Dîner chez Léa » ?',
+      detail:
+        'Supprimer « Dîner chez Léa » le samedi 12 décembre, de 20 h à 23 h, à Chez Léa (agenda ' +
+        'Perso).',
+      calendar: {
+        operation: 'delete',
+        event: {
+          title: 'Dîner chez Léa',
+          start: '2026-12-12T20:00',
+          end: '2026-12-12T23:00',
+          allDay: false,
+          location: 'Chez Léa',
+          description: 'Apporter le dessert.',
+          calendar: { ref: CALENDAR_REF, name: 'Perso', color: '#A78BFA', primary: true },
+        },
+        timeZone: 'Europe/Paris',
+      },
+    },
+    args: { calendar: CALENDAR_REF, eventId: 'evt-diner' },
+    ...more,
+  });
+}
+
+/** The deletion of one occurrence of the swimming series, which repeats every Tuesday. */
+export function recurringDeleteAction(more: Partial<Action> = {}): Action {
+  return calendarDeleteAction({
+    proposal: {
+      title: 'Supprimer « Natation » ?',
+      detail:
+        'Supprimer « Natation » le mardi 8 décembre, de 8 h 30 à 9 h 30, à Piscine municipale ' +
+        '(agenda Sport). Se répète : chaque semaine, le mardi.',
+      calendar: {
+        operation: 'delete',
+        event: {
+          title: 'Natation',
+          start: '2026-12-08T08:30',
+          end: '2026-12-08T09:30',
+          allDay: false,
+          location: 'Piscine municipale',
+          calendar: { ref: OTHER_CALENDAR_REF, name: 'Sport', color: '#FDBA74', primary: false },
+        },
+        recurrence: 'Chaque semaine, le mardi',
+        scope: 'one',
+        timeZone: 'Europe/Paris',
+      },
+    },
+    args: {
+      calendar: OTHER_CALENDAR_REF,
+      eventId: 'serie-natation_20261208T073000Z',
+      scope: 'one',
+    },
+    ...more,
   });
 }
 

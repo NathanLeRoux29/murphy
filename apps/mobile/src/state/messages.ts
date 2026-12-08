@@ -56,8 +56,8 @@ type MemoryTrace =
 /** What Murphy did to the memory card during a reply, and what the owner did since, if anything. */
 export type ChatMemoryEvent = MemoryEvent & { trace?: MemoryTrace };
 
-/** A decision the owner sends from the card of an action. */
-export type ActionDecision = 'confirm' | 'cancel';
+/** A decision the owner sends from the card of an action: « Revoir » reopens a failed one. */
+export type ActionDecision = 'confirm' | 'cancel' | 'review';
 
 export interface ChatMessage {
   /** Stable list key: the server id for loaded messages, a local key for the ones sent here. */

@@ -1832,7 +1832,7 @@ describe('carte d’action', () => {
     remove: jest.fn(),
     undo: jest.fn(),
   };
-  const handlers = { confirm: jest.fn(), cancel: jest.fn(), edit: jest.fn() };
+  const handlers = { confirm: jest.fn(), cancel: jest.fn(), edit: jest.fn(), review: jest.fn() };
 
   it('se place après les sources, les étapes et la ligne mémoire, hors de la cellule, avant « Réessayer »', async () => {
     await render(

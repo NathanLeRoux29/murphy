@@ -9,10 +9,18 @@ import { useMessageStore, type ActionDecision, type MessageStore } from './messa
  * How a decision or an edit sent from the card ended: the card shows the failure's message while
  * the action stands where it was read once the failure came (`state`), and no longer once it
  * changes. `readLater`: the action is read again at the end of the reply under way; the message
- * is about the state that read gives.
+ * is about the state that read gives. `status`: the HTTP status of a refusal the server sent,
+ * for a panel that says a breakdown in its own words.
  */
 export type ActionOutcome =
-  { ok: true } | { ok: false; message: string; state?: ActionState | undefined; readLater?: true };
+  | { ok: true }
+  | {
+      ok: false;
+      message: string;
+      state?: ActionState | undefined;
+      readLater?: true;
+      status?: number | undefined;
+    };
 
 /**
  * What the card of an action does: each change waits for the server, then the card shows the
@@ -24,6 +32,8 @@ export interface ActionCardHandlers {
   cancel(id: string): Promise<ActionOutcome>;
   /** New arguments for a `pending` action: the server rebuilds its card, still `pending`. */
   edit(id: string, args: ActionArgs): Promise<ActionOutcome>;
+  /** Rereads the service of a `failed` action whose target changed elsewhere: « Revoir ». */
+  review(id: string): Promise<ActionOutcome>;
 }
 
 /** What the handlers change in the message store. */
@@ -51,13 +61,21 @@ export function createActionCardHandlers(
     } catch (error) {
       const failure = failureOf(error);
       const message = failureMessage(failure);
+      const status = failure.kind === 'server' ? failure.status : undefined;
       if (failure.kind !== 'server' || failure.status !== 400) {
         const refresh = await store().refreshActions();
-        if (refresh === 'later') return { ok: false, message, readLater: true };
+        if (refresh === 'later') {
+          return { ok: false, message, readLater: true, ...(status !== undefined && { status }) };
+        }
       }
       const state = store().actionState(id);
       if (state === 'done' || state === 'cancelled') return { ok: true };
-      return { ok: false, message, ...(state === undefined ? {} : { state }) };
+      return {
+        ok: false,
+        message,
+        ...(state === undefined ? {} : { state }),
+        ...(status !== undefined && { status }),
+      };
     }
   }
 
@@ -79,6 +97,7 @@ export function createActionCardHandlers(
     confirm: (id) => decide(id, 'confirm'),
     cancel: (id) => decide(id, 'cancel'),
     edit: (id, args) => attempt(id, () => client.editAction(id, args)),
+    review: (id) => decide(id, 'review'),
   };
 }
 

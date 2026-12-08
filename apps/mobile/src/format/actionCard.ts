@@ -1,6 +1,7 @@
 import type { Action, ActionArgs, ActionResult } from '@murphy/shared';
 import { z } from 'zod';
 
+import { calendarCard, calendarContent } from './calendarCard';
 import { countedLength } from './textLength';
 
 /** The tool that proposes an issue on the repository (`report_issue` on the server). */
@@ -18,7 +19,7 @@ export interface CardLabel {
 }
 
 /** The line a decided action folds into: « ✓ Issue #182 créée · titre › ». */
-interface FoldedLine {
+export interface FoldedLine {
   /** For the eye only: ✓ or ⊘. */
   mark: string;
   lead: string;
@@ -27,8 +28,9 @@ interface FoldedLine {
 }
 
 /**
- * What the card of an action shows, chosen by its tool: an issue has its own words, any other
- * tool a generic card. The title and the detail are always the server's (`proposal`).
+ * What the card of an action shows, chosen by its tool: an issue has its own words, a write in
+ * the Google Agenda its own (`calendarContent`), any other tool a generic card. The title and the
+ * detail are always the server's (`proposal`).
  */
 export interface ActionContent {
   heading: string;
@@ -43,6 +45,8 @@ export interface ActionContent {
   confirmLabel: string;
   runningText: string;
   failedText: string;
+  /** What screen readers are told when the action reaches its failure. */
+  failedAnnouncement: string;
   /** The link to the result, once done. */
   linkLabel: string;
   /** The same link for screen readers: without the arrow, which is for the eye. */
@@ -51,12 +55,24 @@ export interface ActionContent {
   /** Once decided (`done`, `cancelled`), the line the card folds into; `null` otherwise. */
   line: FoldedLine | null;
   /**
+   * What the line shows after its lead, when it is not the proposal's title: the event and its
+   * short slot, for a card of the agenda.
+   */
+  lineTitle?: string;
+  /**
    * What screen readers are told when the action reaches its state, `null` for none. Spoken, like
    * the label of the line: « # » is left out, it would be read aloud.
    */
   announcement: string | null;
   /** Whether « Modifier » shows: only for an issue the app can read the arguments of. */
   editable: boolean;
+  /**
+   * The title struck out on the folded line, whatever the state: an event the agenda no longer
+   * holds, or one a deletion removed. `false` for a line that is only cancelled or done.
+   */
+  lineStruck?: boolean;
+  /** A folded line of a failed action: grey, no green mark of success. */
+  lineGrey?: boolean;
 }
 
 /** The words of a kind of action: how it is named in each state. */
@@ -141,6 +157,8 @@ function foldedLine(mark: string, lead: string, title: string): FoldedLine {
 }
 
 export function actionContent(action: Action): ActionContent {
+  const card = calendarCard(action);
+  if (card !== null) return calendarContent(action, card);
   const issue = action.tool === REPORT_ISSUE;
   const words = issue ? ISSUE : GENERIC;
   const { title } = action.proposal;
@@ -164,6 +182,7 @@ export function actionContent(action: Action): ActionContent {
     confirmLabel: words.confirmLabel,
     runningText: words.runningText,
     failedText: words.failedText,
+    failedAnnouncement: words.failedAnnouncement,
     linkLabel: words.linkLabel,
     linkSpokenLabel: withoutArrow(words.linkLabel),
     cancelledText: words.cancelledText,

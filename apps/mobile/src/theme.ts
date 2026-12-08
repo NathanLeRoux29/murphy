@@ -36,6 +36,10 @@ export const colors = Object.freeze({
   dangerBackground: '#2A0F0F',
   /** Texte rose d'une erreur sous le champ de saisie (photo non préparée), sur `dangerBackground`. */
   dangerSoft: '#FCA5A5',
+  /** Liseré rouge discret d'une carte de suppression, et de son en-tête (maquette de l'agenda). */
+  dangerBorder: '#4A1D1D',
+  /** Liseré du bouton « Supprimer » d'une carte de suppression. */
+  dangerBorderSoft: '#5A2323',
   /** Rail de la jauge de la mémoire, sous sa partie remplie. */
   gaugeTrack: '#1A1A1A',
 } as const);
