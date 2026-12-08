@@ -696,8 +696,14 @@ describe('CALCULATE_INSTRUCTIONS', () => {
     expect(CALCULATE_INSTRUCTIONS).toContain('simplifie-la et reformule-la');
   });
 
-  it('send the currency rates to the web search, the tool knows none', () => {
-    expect(CALCULATE_INSTRUCTIONS).toContain('taux de change');
+  it('teach the currency conversions at the daily rate of the ECB, and to cite its date', () => {
+    const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) => line.includes('Devises'));
+    expect(rule).toContain('120 USD to EUR');
+    expect(rule).toContain('Banque centrale européenne');
+    expect(rule).toContain('rateDate');
+    // A stale answer is the last known rate: the model says so, it does not stay silent on it.
+    expect(rule).toContain('stale');
+    expect(rule).toContain('derniers taux connus');
   });
 
   it('tell the model to reword a refused expression, not to insist', () => {

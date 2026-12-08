@@ -871,14 +871,22 @@ export async function startE2eServer({
         GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
       },
-      // The web, GitHub and Google come from fakes too: the flows never reach SearXNG, any web
-      // page, GitHub nor Google. The test write tool covers the confirmation of an action; never
-      // offered in production.
+      // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
+      // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool
+      // covers the confirmation of an action; never offered in production.
       {
         web: { search: e2eSearch(searchDelayMs), reader: fakePageReader().reader },
         githubApiUrl: github.url,
         googleOAuthUrl: google.oauthUrl,
         googleApiUrl: google.apiUrl,
+        rates: {
+          rates: () =>
+            Promise.resolve({
+              ok: true,
+              stale: false,
+              rates: { date: '2026-12-04', rates: { EUR: '1', USD: '1.25' } },
+            }),
+        },
         extraTools: [createTestWriteTool()],
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },
