@@ -1,38 +1,9 @@
-import { create, all } from 'mathjs';
+import { createRequire } from 'node:module';
+import { Worker } from 'node:worker_threads';
 import { object, string } from 'zod';
 
-import type { ToolDefinition, ToolResult, ToolWording } from './registry.js';
-
-/** How a result reads: plain numbers keep their digits past 1e5. */
-interface FormatOptions {
-  notation: 'auto';
-  lowerExp: number;
-  upperExp: number;
-}
-
-/** How a function of the sandbox is called: whatever the expression gives it. */
-type SandboxFunction = (...args: never[]) => unknown;
-
-/**
- * The small part of mathjs the tool uses. Declared apart: the library's own types drown under
- * the strict rules, and the sandbox only ever needs these five entries.
- */
-interface Sandbox {
-  evaluate: (expression: string) => unknown;
-  format: (value: unknown, options: FormatOptions) => string;
-  import: (definitions: Record<string, unknown>, options: { override: boolean }) => void;
-  /** The functions kept but bounded: their originals, read before they are replaced. */
-  factorial: SandboxFunction;
-  gamma: SandboxFunction;
-  permutations: SandboxFunction;
-  combinations: SandboxFunction;
-  combinationsWithRep: SandboxFunction;
-  multinomial: SandboxFunction;
-  stirlingS2: SandboxFunction;
-  bellNumbers: SandboxFunction;
-  catalan: SandboxFunction;
-  composition: SandboxFunction;
-}
+import type { ToolDefinition, ToolWording } from './registry.js';
+import { buildWorkerSource } from './calculateWorker.js';
 
 /** The tool's name, as the model calls it: the system instructions follow whether it is offered. */
 export const CALCULATE_TOOL_NAME = 'calculate';
@@ -40,203 +11,246 @@ export const CALCULATE_TOOL_NAME = 'calculate';
 /** The longest expression, in characters once trimmed (`MAX_QUERY_LENGTH` of the search tools). */
 const MAX_EXPRESSION_LENGTH = 200;
 
-/** The longest result the tool shows, in characters: anything longer is of no use to a reply. */
-const MAX_RESULT_LENGTH = 500;
+/** The evaluation is abandoned, and the worker with it, after this long. */
+const MAX_EVAL_MS = 1_000;
 
-/** The largest argument of a function whose cost grows with it (factorial, gamma…). */
-const MAX_COSTLY_ARGUMENT = 10_000;
+/** The heap the worker may keep (`resourceLimits`): a runaway computation dies well before it
+ * starves the server. */
+const MAX_WORKER_HEAP_MB = 64;
+
+/** What the worker answers to the tool, as the message protocol carries it. */
+type WorkerReply = { ok: true; result: string } | { ok: false; error: string };
+
+/** The deadline was reached: the model must simplify, not insist. */
+const TOO_LONG = 'The calculation took too long: simplify the expression.';
+
+/** The worker died (its resource limit, say): the call is lost, the next one starts anew. */
+const WORKER_DIED = 'The calculation failed.';
+
+/** The expression of the model is refused before it reaches the sandbox. */
+class RefusedExpressionError extends Error {}
 
 /**
- * The expression uses something the sandbox refuses (a function that would reach outside of it,
- * a structure builder…): the model must reword it, not insist.
+ * The `%` the model writes for a percentage is read by mathjs natively (`150 + 10%` is 165, and
+ * `7%2` is the modulo), and the degree signs of a French message name the units mathjs knows:
+ * « 180 °F to °C ».
  */
-class ForbiddenExpressionError extends Error {}
-
-/** The expression is valid but would run for too long (a huge factorial, say). */
-class CostlyExpressionError extends Error {}
+const DEGREES: readonly (readonly [RegExp, string])[] = [
+  [/°F/g, 'degF'],
+  [/°C/g, 'degC'],
+  [/°/g, 'deg'],
+];
 
 /**
- * The mathjs instance of the sandbox: exact numbers (`BigNumber`, so `0.1 + 0.2` is `0.3`), built
- * once. `mathjs` is synchronous, so the cost is bounded by the guards below rather than by a
- * worker: every function whose run time grows with its argument refuses past
- * `MAX_COSTLY_ARGUMENT`, and the builders of arbitrarily large structures are banned.
+ * Reads the expression the model wrote as mathjs reads numbers and arguments: a comma between
+ * two digits is a French decimal mark, but only outside functions and brackets — inside them it
+ * is ambiguous (`max(1,2)` would silently become `max(1.2)`), so it is refused with the line
+ * that says how to write it. A semicolon is an argument separator inside a call; anywhere else,
+ * like any comma or any line break, it would chain statements together: refused. The same scan
+ * never lets a silent wrong number through.
  */
-// The types of mathjs hand `all` over as if it could be missing (a read in an indexed record):
-// it is the whole library, and the empty map could never build a working sandbox.
-const math = create(all ?? {}, {
-  number: 'BigNumber',
-  precision: 32,
-}) as unknown as Sandbox;
-
-/** The one way in, kept before it is banned: the sandbox itself may use it. */
-const evaluate = math.evaluate;
-
-/** What the sandbox answers when the model calls one of the banned functions. */
-function banned(): never {
-  throw new ForbiddenExpressionError();
+function ofFrenchNotation(expression: string): string {
+  let converted = '';
+  let depth = 0;
+  // By index, not by code points: whatever the characters the expression carries, each one is
+  // copied as is, and the neighbours a rule reads (digits, brackets) are all single units.
+  for (let index = 0; index < expression.length; index += 1) {
+    const character = expression.charAt(index);
+    const previous = expression[index - 1];
+    const next = expression[index + 1];
+    const digitsAround =
+      (previous === undefined || /\d/.test(previous)) && (next === undefined || /\d/.test(next));
+    switch (character) {
+      case '\n':
+      case '\r':
+        throw new RefusedExpressionError('Invalid expression: one expression at a time.');
+      case '(':
+      case '[':
+        depth += 1;
+        converted += character;
+        continue;
+      case ')':
+      case ']':
+        depth = Math.max(depth - 1, 0);
+        converted += character;
+        continue;
+      case ';':
+        if (depth === 0) {
+          throw new RefusedExpressionError('Invalid expression: one expression at a time.');
+        }
+        converted += ',';
+        continue;
+      case ',':
+        if (depth === 0) {
+          if (digitsAround) {
+            converted += '.';
+            continue;
+          }
+          throw new RefusedExpressionError('Invalid expression: one expression at a time.');
+        }
+        if (digitsAround) {
+          throw new RefusedExpressionError(
+            'Sépare les arguments par ; et écris les décimales avec un point dans les fonctions.',
+          );
+        }
+        converted += ',';
+        continue;
+      default:
+        converted += character;
+    }
+  }
+  for (const [sign, unit] of DEGREES) converted = converted.replace(sign, unit);
+  return converted;
 }
 
+/** The resolved path of mathjs, as the worker requires it, whatever the working directory. */
+const mathjsPath = createRequire(import.meta.url).resolve('mathjs');
+
 /**
- * Wraps a function whose cost grows with its numeric arguments: past `MAX_COSTLY_ARGUMENT`, it
- * refuses instead of running for minutes (the check reads the values, so a variable escapes
- * nothing). Whatever is not an exact number is left to the original function.
+ * One worker thread and its queue. The worker holds the whole sandbox; a call that does not
+ * answer before `MAX_EVAL_MS` is abandoned and the worker terminated — the next call builds a
+ * fresh one. A worker that dies (its resource limit, say) is replaced the same way. The calls
+ * of one evaluator wait for one another: the worker answers them in order.
  */
-function costly(original: SandboxFunction, names: readonly string[]): SandboxFunction {
-  return (...args) => {
-    for (const arg of args) {
-      if ((arg as { isBigNumber?: boolean } | undefined)?.isBigNumber === true) {
-        const value = (arg as { toNumber(): number }).toNumber();
-        if (!Number.isFinite(value) || Math.abs(value) > MAX_COSTLY_ARGUMENT) {
-          throw new CostlyExpressionError(`too costly: ${names.join(', ')}`);
-        }
+function createEvaluator(source: string): { evaluate(expression: string): Promise<WorkerReply> } {
+  let worker: Worker | undefined;
+  /** Settles once the worker said it is ready: loading mathjs is not part of the deadline. */
+  let ready: Promise<void> = Promise.resolve();
+  let queue: Promise<void> = Promise.resolve();
+
+  function ensureWorker(): Worker {
+    if (worker !== undefined) return worker;
+    const spawned = new Worker(source, {
+      eval: true,
+      resourceLimits: { maxOldGenerationSizeMb: MAX_WORKER_HEAP_MB },
+    });
+    // The process must be able to stop without waiting for an idle worker.
+    spawned.unref();
+    // A worker that dies (its heap limit, say) raises an `error`: swallowed here, the call in
+    // flight learns the death from `exit`, and the next call builds a fresh worker.
+    spawned.on('error', () => undefined);
+    worker = spawned;
+    ready = new Promise((resolveReady) => {
+      const onReady = (): void => {
+        spawned.off('exit', onExit);
+        resolveReady();
+      };
+      const onExit = (): void => {
+        spawned.off('message', onReady);
+        resolveReady();
+      };
+      spawned.once('message', onReady);
+      spawned.once('exit', onExit);
+    });
+    return spawned;
+  }
+
+  async function runOnce(expression: string): Promise<WorkerReply> {
+    const current = ensureWorker();
+    // The worker may still be loading mathjs: the deadline arms once it is ready. If it dies
+    // while loading, the call is lost the same way.
+    await ready;
+    return new Promise((resolve) => {
+      let settled = false;
+      const onMessage = (reply: unknown): void => {
+        settle(reply as WorkerReply);
+      };
+      const onExit = (): void => {
+        // Whatever killed it (a timeout elsewhere, its heap limit), the worker is gone: the next
+        // call must build a fresh one.
+        if (worker === current) worker = undefined;
+        settle({ ok: false, error: WORKER_DIED });
+      };
+      const timer = setTimeout(() => {
+        void current.terminate();
+        worker = undefined;
+        settle({ ok: false, error: TOO_LONG });
+      }, MAX_EVAL_MS);
+      function settle(reply: WorkerReply): void {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        current.off('message', onMessage);
+        current.off('exit', onExit);
+        resolve(reply);
       }
-    }
-    return original(...args);
+      current.once('message', onMessage);
+      current.once('exit', onExit);
+      current.postMessage({ expression });
+    });
+  }
+
+  return {
+    evaluate(expression: string): Promise<WorkerReply> {
+      const run = queue.then(() => runOnce(expression));
+      queue = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    },
   };
 }
 
-/**
- * What the model may not reach, by name: the ways to run code or to touch the environment
- * (`import`, the nested `evaluate`, `parse`, `compile`, `parser`, the JSON `reviver`), the
- * symbolic algebra (a small expression can expand into a huge one), the builders of structures
- * of an arbitrary size (a matrix of a billion zeros) and `zeta`, whose series can fail to
- * converge in any reasonable time.
- */
-const BANNED = [
-  'import',
-  'createUnit',
-  'evaluate',
-  'parse',
-  'compile',
-  'parser',
-  'reviver',
-  'simplify',
-  'derivative',
-  'resolve',
-  'rationalize',
-  'expand',
-  'zeros',
-  'ones',
-  'identity',
-  'eye',
-  'range',
-  'sequence',
-  'linspace',
-  'logspace',
-  'repeat',
-  'resize',
-  'matrixFromFunction',
-  'zeta',
-] as const;
-
-/** The functions whose cost grows with their argument, kept but bounded, with their originals. */
-const COSTLY: Record<string, SandboxFunction> = {
-  factorial: math.factorial,
-  gamma: math.gamma,
-  permutations: math.permutations,
-  combinations: math.combinations,
-  combinationsWithRep: math.combinationsWithRep,
-  multinomial: math.multinomial,
-  stirlingS2: math.stirlingS2,
-  bellNumbers: math.bellNumbers,
-  catalan: math.catalan,
-  composition: math.composition,
-};
-
-/** The replacements, by name: a ban, or a bounded cost. */
-const overrides: Record<string, SandboxFunction> = {};
-for (const name of BANNED) overrides[name] = banned;
-for (const [name, original] of Object.entries(COSTLY)) {
-  overrides[name] = costly(original, [name]);
-}
-// One call, whatever it takes: banning `import` replaces `math.import` itself.
-math.import(overrides, { override: true });
-
-/**
- * A `%` right after a number (or a closing parenthesis) and not right before one is a percentage:
- * « 150 + 10% », « 20% * 250 ». With a digit on both sides it is the modulo operator, as the
- * model writes it (« 7%2 »): left alone.
- */
-const PERCENT = /(?<=[\d)])%(?![\d.])/g;
-
-/**
- * A comma between two digits, without a space, is a French decimal mark: « 3,5 ». One with a
- * space after it (« max(1, 2) ») is an argument separator, kept as is.
- */
-const DECIMAL_COMMA = /(?<=\d),(?=\d)/g;
-
-/** The semicolon is the argument separator the model writes (« round(3,14159; 2) »). */
-const ARGUMENT_SEPARATOR = /;/g;
-
-/** The expression of the model, read as mathjs reads numbers and arguments. */
-function ofFrenchNotation(expression: string): string {
-  return expression
-    .replace(PERCENT, '/100')
-    .replace(DECIMAL_COMMA, '.')
-    .replace(ARGUMENT_SEPARATOR, ',');
-}
-
-/**
- * How a result reads: mathjs writes a number in exponential notation past 1e5 by default, far
- * too early for a reply; the bounds below are the ones of a plain number (`3628800`, not
- * `3.6288e+6`).
- */
-const FORMAT_OPTIONS = { notation: 'auto' as const, lowerExp: -7, upperExp: 21 };
-
-/** One short line of the reason an expression failed: what the model adapts to, never a stack. */
-function shortReason(error: unknown): string {
-  const firstLine = String(error instanceof Error ? error.message : error).split('\n')[0] ?? '';
-  return firstLine.slice(0, 120);
-}
+/** The evaluator every tool shares: one worker for the whole server. */
+let sharedEvaluator: ReturnType<typeof createEvaluator> | undefined;
 
 /** The wordings of the bubble: the tool says the same thing whatever it computes (issue #271). */
 const WORDINGS: readonly ToolWording[] = [
   () => ({ running: 'calcule', done: 'a calculé', failed: "n'a pas pu calculer" }),
 ];
 
-/**
- * One expression, evaluated in the sandbox above: its formatted result, or the short message of
- * its refusal. Everything that fails — a syntax error, a banned function, a too costly argument —
- * comes back as a short message for the model, never as a breakdown of a service: the bubble
- * shows the refusal as done.
- */
-function compute(expression: string): ToolResult {
-  try {
-    const value: unknown = evaluate(ofFrenchNotation(expression));
-    const formatted = math.format(value, FORMAT_OPTIONS);
-    if (formatted.length > MAX_RESULT_LENGTH) throw new CostlyExpressionError('result');
-    return { ok: true, value: { result: formatted } };
-  } catch (error) {
-    if (error instanceof ForbiddenExpressionError) {
-      return { ok: false, error: 'This expression uses a forbidden function.' };
-    }
-    if (error instanceof CostlyExpressionError) {
-      return { ok: false, error: 'Expression too costly to evaluate.' };
-    }
-    return { ok: false, error: `Invalid expression: ${shortReason(error)}` };
-  }
+/** The options of the tool: the tests may plant a function of their own in the worker. */
+export interface CalculateOptions {
+  /**
+   * Code run once, in the worker, after the sandbox is built: how a test plants a function that
+   * loops or eats memory, to prove the deadline and the resource limit hold. Never given in
+   * production, which uses the shared worker.
+   */
+  extraWorkerSetup?: string;
 }
 
 /**
  * The `calculate` tool: one expression in, its exact result out. Arithmetic, percentages, unit
- * conversions (« 3,5 mi to km »), in the sandbox above.
+ * conversions (« 3,5 mi to km »), evaluated in a worker thread that a hostile expression cannot
+ * hold for long: the deadline ends it, the heap limit starves it, and the allow-list leaves
+ * nothing that would reach outside of the sandbox. Every refusal comes back as a short message
+ * for the model, never as a breakdown of a service: the bubble shows the refusal as done.
  */
-export function createCalculateTool(): ToolDefinition {
+export function createCalculateTool(options: CalculateOptions = {}): ToolDefinition {
+  const evaluator =
+    options.extraWorkerSetup === undefined
+      ? (sharedEvaluator ??= createEvaluator(buildWorkerSource({ mathjsPath })))
+      : createEvaluator(buildWorkerSource({ mathjsPath, extraSetup: options.extraWorkerSetup }));
   return {
     name: CALCULATE_TOOL_NAME,
     description:
       'Calculate one mathematical expression, exactly (no rounding drift): arithmetic, powers, ' +
-      'percentages (write 10% for 10/100), functions, and unit conversions with `to` ' +
-      '(3.5 mi to km, 180 degF to degC). Use it whenever a numeric result matters, instead of ' +
-      'computing it yourself. Write decimals with a comma (3,5) and separate the arguments of a ' +
-      'function with a semicolon (round(3,14159; 2)). It knows no currency exchange rate: search ' +
-      'the web for one, then calculate with it. Nothing is kept between calls: one ' +
-      'self-contained expression per call.',
+      'percentages (150 + 10% is 165), functions, and unit conversions with `to` (3.5 mi to km, ' +
+      '180 °F to °C). Use it whenever a numeric result matters, instead of computing it ' +
+      'yourself. Write decimals with a comma outside functions (3,5), and with a dot inside ' +
+      'them, separating the arguments with a semicolon (round(3.14159; 2)). It knows no currency ' +
+      'exchange rate: search the web for one, then calculate with it. Nothing is kept between ' +
+      'calls: one single-line expression per call.',
     parameters: object({
       expression: string().trim().min(1).max(MAX_EXPRESSION_LENGTH),
     }),
     kind: 'read',
     labels: WORDINGS,
-    execute: ({ expression }: { expression: string }) => Promise.resolve(compute(expression)),
+    execute: async ({ expression }: { expression: string }) => {
+      let converted: string;
+      try {
+        converted = ofFrenchNotation(expression);
+      } catch (error) {
+        if (error instanceof RefusedExpressionError) {
+          return { ok: false, error: error.message };
+        }
+        throw error;
+      }
+      const reply = await evaluator.evaluate(converted);
+      return reply.ok
+        ? { ok: true, value: { result: reply.result } }
+        : { ok: false, error: reply.error };
+    },
   };
 }

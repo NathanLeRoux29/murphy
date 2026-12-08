@@ -11,8 +11,8 @@ const NO_OPTIONS = {} as never;
 /** Runs one expression through the tool and returns what the model would get. */
 async function calculated(
   expression: string,
+  tool: ReturnType<typeof createCalculateTool> = createCalculateTool(),
 ): Promise<{ ok: boolean; result?: string; error?: string }> {
-  const tool = createCalculateTool();
   const parameters = tool.parameters.safeParse({ expression });
   if (!parameters.success) return { ok: false, error: 'Invalid arguments: expression' };
   const result: ToolResult = await tool.execute(parameters.data, CONTEXT);
@@ -23,8 +23,11 @@ async function calculated(
 }
 
 /** The result of a successful run. */
-async function resultOf(expression: string): Promise<string> {
-  const result = await calculated(expression);
+async function resultOf(
+  expression: string,
+  tool: ReturnType<typeof createCalculateTool> = createCalculateTool(),
+): Promise<string> {
+  const result = await calculated(expression, tool);
   if (!result.ok || typeof result.result !== 'string') {
     throw new Error(
       `the tool should succeed on ${JSON.stringify(expression)}: ${JSON.stringify(result)}`,
@@ -32,6 +35,17 @@ async function resultOf(expression: string): Promise<string> {
   }
   return result.result;
 }
+
+/**
+ * Setup code of a worker that hangs forever once `wait()` is called: what a hostile expression
+ * would need to loop, since the allowed functions all run in bounded time.
+ */
+const WAIT_SETUP =
+  "ALLOWED_FUNCTIONS.add('wait'); math.import({ wait: () => { while (true); } }, { override: true });";
+
+/** Setup code of a worker that eats memory until the resource limit kills it, once `hog()` runs. */
+const HOG_SETUP =
+  "ALLOWED_FUNCTIONS.add('hog'); math.import({ hog: () => { const held = []; while (true) held.push(new Array(10000).fill(0.1)); } }, { override: true });";
 
 describe('createCalculateTool', () => {
   it('is a read tool the registry accepts', () => {
@@ -68,27 +82,40 @@ describe('the expression the tool evaluates', () => {
     expect(await resultOf('0.1 + 0.2')).toBe('0.3');
   });
 
-  it('computes percentages as hundredths', async () => {
+  it('computes percentages the way a calculator does, natively', async () => {
+    expect(await resultOf('150 + 10%')).toBe('165');
+    expect(await resultOf('50 - 10%')).toBe('45');
     expect(await resultOf('20% * 250')).toBe('50');
-    expect(await resultOf('80 - 80 * 15%')).toBe('68');
-    expect(await resultOf('150 + 10%')).toBe('150.1');
+    expect(await resultOf('10%')).toBe('0.1');
   });
 
   it('leaves the modulo operator alone', async () => {
-    expect(await resultOf('7 % 2')).toBe('1');
+    expect(await resultOf('7%2')).toBe('1');
+    expect(await resultOf('mod(7; 2)')).toBe('1');
   });
 
-  it('converts units', async () => {
+  it('converts units, shown with fifteen significant digits at most', async () => {
     expect(await resultOf('3.5 mi to km')).toBe('5.632704 km');
-    expect(await resultOf('180 degF to degC')).toMatch(/^82\.2\d* degC$/);
+    expect(await resultOf('180 degF to degC')).toBe('82.2222222222222 degC');
   });
 
-  it('accepts the French decimal comma, without touching the argument separators', async () => {
+  it('accepts the degree signs of a French message', async () => {
+    expect(await resultOf('180 °F to °C')).toBe('82.2222222222222 degC');
+    expect(await resultOf('180° in rad')).toBe('3.14159265358979 rad');
+  });
+
+  it('accepts the French decimal comma outside functions, and the semicolon inside them', async () => {
     expect(await resultOf('3,5 + 1')).toBe('4.5');
-    expect(await resultOf('round(3,14159; 2)')).toBe('3.14');
+    // A French decimal reading, kept as documented: « 1,234 » is one and two hundredths…
+    expect(await resultOf('1,234 + 1')).toBe('2.234');
+    expect(await resultOf('round(3.14159; 2)')).toBe('3.14');
     expect(await resultOf('max(1; 2)')).toBe('2');
-    // A comma followed by a space is a separator, as the model writes them.
+    // A comma followed by a space is a separator, as the model may write them.
     expect(await resultOf('max(1, 2)')).toBe('2');
+  });
+
+  it('shows one third with fifteen significant digits, the computation staying exact', async () => {
+    expect(await resultOf('1/3')).toBe('0.333333333333333');
   });
 });
 
@@ -102,24 +129,67 @@ describe('the expression the tool refuses', () => {
     expect(error.length).toBeLessThanOrEqual(160);
   });
 
+  it('refuses a comma between digits inside functions or brackets, and says how to write them', async () => {
+    for (const expression of ['max(1,2)', 'round(3,14159; 2)', '[1,2]', 'sum(1,2,3)']) {
+      expect(await calculated(expression)).toMatchObject({
+        ok: false,
+        error:
+          'Sépare les arguments par ; et écris les décimales avec un point dans les fonctions.',
+      });
+    }
+  });
+
+  it('refuses a comma outside a function call: one expression at a time', async () => {
+    for (const expression of ['1, 2', '1; 2', 'a = 2', 'f(x) = x * x', 'x = 1\nx + 1']) {
+      const refused = await calculated(expression);
+      expect(refused.ok).toBe(false);
+      expect(refused.error ?? '').toMatch(/^(Invalid expression|This expression uses a forbidden)/);
+    }
+  });
+
   it.each([
+    ['config', 'config({number: "number"})'],
     ['import', "import('process')"],
     ['createUnit', "createUnit('dot', 'm')"],
     ['a nested evaluate', "evaluate('1 + 1')"],
     ['a nested parse', "parse('1 + 1')"],
     ['a nested compile', "compile('1 + 1')"],
     ['a nested parser', 'parser()'],
+    ['random', 'random(10)'],
+    ['a primality test', 'isPrime(10)'],
+    ['a bitwise operation', 'bitAnd(7, 1)'],
+    ['kron', 'kron([1], [2])'],
+    ['format', 'format(1)'],
     ['simplify', 'simplify("2x + 3x")'],
     ['derivative', 'derivative("x^2", "x")'],
-    ['resolve', 'resolve("x + 1", "x")'],
-    ['rationalize', 'rationalize("x^2 + y")'],
     ['a structure builder', 'zeros(10^9)'],
     ['another structure builder', 'range(1, 10^9)'],
-    ['an access to the environment', 'process'],
+    ['factorial', 'factorial(10)'],
   ])('refuses %s', async (_case, expression) => {
-    const refused = await calculated(expression);
-    expect(refused.ok).toBe(false);
-    expect(refused.error ?? '').toMatch(/^(Invalid expression|This expression uses a forbidden)/);
+    expect(await calculated(expression)).toMatchObject({
+      ok: false,
+      error: 'This expression uses a forbidden function.',
+    });
+  });
+
+  it('refuses a symbol outside the constants and the units', async () => {
+    expect(await calculated('process')).toMatchObject({
+      ok: false,
+      error: 'Invalid expression: unknown symbol "process".',
+    });
+    expect(await calculated('typed')).toMatchObject({
+      ok: false,
+      error: 'Invalid expression: unknown symbol "typed".',
+    });
+  });
+
+  it('keeps the shared sandbox untouched after a refused attempt to change it', async () => {
+    // The configuration attack changes the instance for every later call; the allow-list keeps
+    // it out, and the exact decimals stay exact.
+    expect(await calculated('config({number: "number"})')).toMatchObject({ ok: false });
+    expect(await resultOf('0.1 + 0.2')).toBe('0.3');
+    expect(await calculated('config({precision: 100000})')).toMatchObject({ ok: false });
+    expect(await resultOf('1/3')).toBe('0.333333333333333');
   });
 
   it('refuses an expression longer than the limit at the schema', () => {
@@ -130,21 +200,30 @@ describe('the expression the tool refuses', () => {
     expect(tool.parameters.safeParse({ expression: `${'1'.repeat(201)} + 1` }).success).toBe(false);
   });
 
-  it('refuses a factorial that would run for a long time, even through a variable', async () => {
+  it('answers within two seconds when the evaluation would loop, and still answers the next call', async () => {
+    const tool = createCalculateTool({ extraWorkerSetup: WAIT_SETUP });
     const start = Date.now();
-    expect((await calculated('factorial(10^8)')).error ?? '').toContain('too costly');
-    expect((await calculated('n = 10^8\nfactorial(n)')).error ?? '').toContain('too costly');
-    // A long factorial would run for minutes: the refusal must be immediate.
+    expect((await calculated('wait()', tool)).error ?? '').toContain('too long');
     expect(Date.now() - start).toBeLessThan(2000);
-  });
+    // The hung worker is gone: the next call runs on a fresh one.
+    expect(await resultOf('1 + 1', tool)).toBe('2');
+  }, 10_000);
 
-  it('refuses a gamma that would run for a long time', async () => {
-    expect((await calculated('gamma(10^9)')).error ?? '').toContain('too costly');
-  });
+  it('answers when the evaluation eats memory until its limit, and still answers the next call', async () => {
+    const tool = createCalculateTool({ extraWorkerSetup: HOG_SETUP });
+    const first = await calculated('hog()', tool);
+    expect(first.ok).toBe(false);
+    // The worker died of the resource limit: the next call runs on a fresh one.
+    expect(await resultOf('1 + 1', tool)).toBe('2');
+  }, 10_000);
 
-  it('still computes small costly functions', async () => {
-    expect(await resultOf('factorial(10)')).toBe('3628800');
-    expect(await resultOf('gamma(5)')).toBe('24');
+  it('answers an expression too costly for the deadline with the same message', async () => {
+    // A path the allow-list cannot rule out by name: huge but built of allowed pieces.
+    const tool = createCalculateTool({
+      extraWorkerSetup:
+        "ALLOWED_FUNCTIONS.add('slowSum'); math.import({ slowSum: (n) => { let s = 0; for (let i = 0; i < n; i++) s += i; return s; } }, { override: true });",
+    });
+    expect((await calculated('slowSum(10^9)', tool)).error ?? '').toContain('too long');
   });
 });
 
