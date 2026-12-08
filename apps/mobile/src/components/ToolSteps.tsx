@@ -51,7 +51,7 @@ export interface StepsButtonProps {
 }
 
 /**
- * « 3 étapes ⌄ », next to the pill of the sources (mockup B): it shows or hides what Murphy did,
+ * « 3 étapes », with its chevron, next to the pill of the sources (mockup B): it shows or hides what Murphy did,
  * with a red dot and « · 1 échec » when a step failed.
  */
 export const StepsButton = memo(function StepsButton({

@@ -151,8 +151,10 @@ export const iconSize = Object.freeze({
   step: 14,
   /** En-tête d'une carte, marque-page, croix du plein écran, chevron d'une ligne. */
   small: 16,
-  /** Boutons d'en-tête et de la barre de saisie, entrées des menus, flèches du plein écran. */
+  /** Boutons d'en-tête et de la barre de saisie, entrées des menus. */
   medium: 22,
+  /** Flèches du plein écran d'une photo. */
+  large: 28,
 } as const);
 
 /**

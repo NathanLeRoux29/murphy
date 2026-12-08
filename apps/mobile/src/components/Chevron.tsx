@@ -15,7 +15,7 @@ export function Chevron({ expanded, testID }: { expanded: boolean; testID: strin
       testID={testID}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.chevron, expanded && styles.expanded]}
+      style={expanded && styles.expanded}
     >
       <Icon icon={ChevronDown} size={iconSize.small} color={colors.textSecondary} />
     </View>
@@ -23,6 +23,5 @@ export function Chevron({ expanded, testID }: { expanded: boolean; testID: strin
 }
 
 const styles = StyleSheet.create({
-  chevron: {},
   expanded: { transform: [{ rotate: '180deg' }] },
 });

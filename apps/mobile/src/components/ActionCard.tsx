@@ -10,7 +10,7 @@ import { Icon } from './Icon';
 /** How many lines of the detail show before « Lire tout ». */
 const FOLDED_LINES = 3;
 
-const ICON_SIZE = 16;
+const ICON_SIZE = iconSize.small;
 
 /** The colors of a label, on top of its written name. */
 const LABEL_COLORS: Record<LabelTone, { color: string; backgroundColor: string }> = {
@@ -257,7 +257,7 @@ export interface FoldedActionLineProps {
 }
 
 /**
- * The line a decided action folds into (« ✓ Issue #182 créée · titre › »), like the line « Murphy
+ * The line a decided action folds into (« Issue #182 créée · titre », a check for the eye), like « Murphy
  * a retenu »: a button of 44 px, read as a whole, which opens the detail.
  */
 export function FoldedActionLine({

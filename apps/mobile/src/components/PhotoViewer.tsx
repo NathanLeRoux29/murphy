@@ -16,7 +16,15 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PhotoSource } from '../api/photos';
-import { colors, fontFamily, fontSize, MIN_TOUCH, photoViewerColors, spacing } from '../theme';
+import {
+  colors,
+  fontFamily,
+  fontSize,
+  iconSize,
+  MIN_TOUCH,
+  photoViewerColors,
+  spacing,
+} from '../theme';
 import { announcePolitely } from './announcePolitely';
 import { Icon } from './Icon';
 import { photoLabel, usePhotoImage } from './PhotoGrid';
@@ -39,9 +47,9 @@ export interface PhotoViewerProps {
 /** The size of a dot of the pagination, in px (mockup of step 7). */
 const DOT_SIZE = 7;
 /** The size of the cross drawn in the close button, in px. */
-const CROSS_SIZE = 16;
+const CROSS_SIZE = iconSize.small;
 /** The size of the arrows ‹ ›, in px (mockup of step 7). */
-const ARROW_SIZE = 28;
+const ARROW_SIZE = iconSize.large;
 
 interface PageProps {
   photo: PhotoSource;

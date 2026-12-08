@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
-import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, radii, spacing } from '../theme';
 import { BottomSheet } from './BottomSheet';
 import { Camera, Image } from 'lucide-react-native';
 import { Icon } from './Icon';
@@ -55,7 +55,7 @@ export function AddPhotoSheet({ room, onPick, onClose }: AddPhotoSheetProps) {
   );
 }
 
-const ICON_SIZE = 22;
+const ICON_SIZE = iconSize.medium;
 
 const styles = StyleSheet.create({
   meta: {
