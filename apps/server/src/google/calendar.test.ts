@@ -878,6 +878,25 @@ describe('the writes of the calendar client', () => {
     expect(cut.more).toBe(true);
   });
 
+  it('expands a monthly series from its first occurrence on, the day of the month kept', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Loyer',
+        start: { dateTime: '2027-01-15T14:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2027-01-15T15:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=MONTHLY;BYMONTHDAY=15;COUNT=3'],
+      },
+      signal,
+    );
+    const instances = await client.instances(PRIMARY, created.id, {}, signal);
+    expect(instances.events.map(({ start }) => start.dateTime)).toEqual([
+      '2027-01-15T13:00:00.000Z',
+      '2027-02-15T13:00:00.000Z',
+      '2027-03-15T13:00:00.000Z',
+    ]);
+  });
+
   it('says more when a COUNT series holds more occurrences than the cap reads, pages gone through', async () => {
     // Between 731 and 750 occurrences, the last page holds the end of the series without a page
     // after it: the cap of 730 cut it all the same, and the read must say so.

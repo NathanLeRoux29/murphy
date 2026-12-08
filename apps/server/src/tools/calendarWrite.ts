@@ -769,19 +769,35 @@ async function collectTarget(
           // An occurrence changed apart after the cut — its hour moved, or a field of its own
           // that the series does not hold: the new series brings its slot back at the settings
           // of the series. The one the action acts on is not one of them; the card says it,
-          // before the owner decides. The end the rule would give the occurrence stands at its
-          // original hour carried by the length of the series; a place or a description the
-          // series holds, gone from the occurrence, is a change apart too.
+          // before the owner decides. The length is judged by the wall times the series gives,
+          // not by the instants, so that a series that crosses a change of clock is not read as
+          // changed; a place or a description the series holds, gone from the occurrence, is a
+          // change apart too.
           const cutAt = instantOfStamp(cut, seriesZone) ?? Number.NaN;
-          const duration =
-            (instantOfEvent(read.end) ?? Number.NaN) - (instantOfEvent(read.start) ?? Number.NaN);
+          const wallMinutes = (instant: number | undefined): number | undefined => {
+            const stamp =
+              instant === undefined
+                ? undefined
+                : stampOf(new Date(instant).toISOString(), seriesZone);
+            return stamp === undefined || stamp.length < 16
+              ? undefined
+              : Number(stamp.slice(11, 13)) * 60 + Number(stamp.slice(14, 16));
+          };
+          const spanOfEvent = (one: CalendarEvent): number | undefined => {
+            const begin = wallMinutes(instantOfEvent(one.start));
+            const finish = wallMinutes(instantOfEvent(one.end));
+            return begin === undefined || finish === undefined ? undefined : finish - begin;
+          };
+          const masterSpan = spanOfEvent(read);
           movedAfterCut = sorted.some(
             ({ at, one }) =>
               at > cutAt &&
               one.status !== 'cancelled' &&
               one.originalStartTime !== undefined &&
               (instantOfEvent(one.start) !== instantOfEvent(one.originalStartTime) ||
-                (!Number.isNaN(duration) && instantOfEvent(one.end) !== at + duration) ||
+                (masterSpan !== undefined &&
+                  spanOfEvent(one) !== undefined &&
+                  spanOfEvent(one) !== masterSpan) ||
                 one.summary !== read.summary ||
                 one.location !== read.location ||
                 one.description !== read.description),
@@ -789,9 +805,10 @@ async function collectTarget(
           if (movedAfterCut) {
             series = { ...series, movedAfter: true };
           }
-          if (dayShift !== 0) {
-            series = { ...series, dayShift };
-          }
+          // The days the move counts, decided once here — zero when the change moves no day, the
+          // reference being the slot the rule gave the occurrence — and carried by the run as it
+          // was decided, never computed again.
+          series = { ...series, dayShift };
         }
       }
     }
@@ -810,6 +827,26 @@ async function collectTarget(
       event.originalStartTime === undefined
         ? undefined
         : stampOfEvent(event.originalStartTime, zone, false);
+    // For a change « tous les suivants », what the new series starts from is the slot the rule
+    // gave the occurrence, not the one the occurrence was moved to: a change that moves no hour
+    // must not carry the move of the occurrence into the whole series to come. The card
+    // describes what will really be written, horaire and day of the series to come.
+    let beforeStart = start;
+    let beforeEnd = end;
+    if (occurrences && scope === 'following' && originalStart !== undefined) {
+      beforeStart = originalStart;
+      if (allDay) {
+        beforeEnd = shiftedDay(originalStart, daysBetween(start.slice(0, 10), end.slice(0, 10)));
+      } else {
+        const at = instantOfStamp(originalStart, zone);
+        const lasts =
+          (instantOfEvent(event.end) ?? Number.NaN) - (instantOfEvent(event.start) ?? Number.NaN);
+        beforeEnd =
+          at === undefined || Number.isNaN(lasts)
+            ? end
+            : (stampOf(new Date(at + lasts).toISOString(), zone) ?? end);
+      }
+    }
     return {
       calendars: snapshot.calendars,
       timeZone: zone,
@@ -818,8 +855,8 @@ async function collectTarget(
       etag: event.etag,
       before: {
         ...(title === '' ? {} : { title }),
-        start,
-        end,
+        start: beforeStart,
+        end: beforeEnd,
         allDay,
         ...(location === undefined || location === '' ? {} : { location }),
         ...(description === undefined || description === '' ? {} : { description }),
@@ -1049,7 +1086,19 @@ function updateDetail(
   scope: 'one' | 'following',
   movedAfterCut: boolean,
   overlaps: CalendarCard['overlaps'],
+  /** The zone the card reads the times in, and the one the series gives its own. */
+  zone: string,
+  seriesZone: string,
 ): string {
+  // The day a move counts is judged in the zone the series gives its times in: the day the
+  // series to come stands on, not the one the zone of the card happens to read.
+  const dayOf = (values: { start: string; allDay: boolean }): string => {
+    if (values.allDay) return values.start.slice(0, 10);
+    const instant = instantOfStamp(values.start, zone);
+    const inSeries =
+      instant === undefined ? undefined : stampOf(new Date(instant).toISOString(), seriesZone);
+    return (inSeries ?? values.start).slice(0, 10);
+  };
   const changes: string[] = [];
   if (merged.title !== before.title) {
     changes.push(`le titre devient « ${merged.title ?? '(sans titre)'} »`);
@@ -1061,13 +1110,14 @@ function updateDetail(
   ) {
     // Carried to another day, the same kind apart: the card names the days. Otherwise the two
     // spans stand side by side, told short (« 14 h–15 h »).
-    const dayMoved =
-      merged.allDay === before.allDay && merged.start.slice(0, 10) !== before.start.slice(0, 10);
+    const beforeDay = dayOf(before);
+    const mergedDay = dayOf(merged);
+    const dayMoved = merged.allDay === before.allDay && beforeDay !== mergedDay;
     changes.push(
       dayMoved && merged.allDay
-        ? `l'horaire passe du ${frenchDay(before.start.slice(0, 10))} au ${frenchDay(merged.start.slice(0, 10))}`
+        ? `l'horaire passe du ${frenchDay(beforeDay)} au ${frenchDay(mergedDay)}`
         : dayMoved
-          ? `l'horaire passe du ${frenchWeekday(before.start.slice(0, 10))} ${shortSpanOf(before)} au ${frenchWeekday(merged.start.slice(0, 10))} ${shortSpanOf(merged)}`
+          ? `l'horaire passe du ${frenchWeekday(beforeDay)} ${shortSpanOf(before)} au ${frenchWeekday(mergedDay)} ${shortSpanOf(merged)}`
           : `l'horaire passe de ${before.allDay ? spanOf(before) : shortSpanOf(before)} à ${merged.allDay ? spanOf(merged) : shortSpanOf(merged)}`,
     );
   }
@@ -1241,6 +1291,8 @@ export function createCalendarUpdateTool({
           scope,
           series?.movedAfter === true,
           overlaps,
+          zone,
+          series?.zone ?? zone,
         ),
         calendar: {
           operation: 'update',
@@ -1793,10 +1845,9 @@ async function followSeries(
     endInstant === undefined
       ? merged.end
       : (stampOf(new Date(endInstant).toISOString(), seriesZone) ?? merged.end);
-  // The days the move counts: the exclusions and the bound follow the day the series starts on
-  // now, from the one the occurrence the action acts on held — decided at the proposal, and
-  // computed here only for the arguments an older shape froze.
-  const dayShift = series.dayShift ?? daysBetween(given.slice(0, 10), start.slice(0, 10));
+  // The days the move counts: decided at the proposal, frozen with the rest, never computed
+  // again — the run repeats the very decision the card showed.
+  const dayShift = series.dayShift ?? 0;
   // The new series: the values the action asks for, the rules the series had — bound by what
   // the proposal froze — and the identifier of the action, so that a second attempt finds it
   // instead of creating it twice.

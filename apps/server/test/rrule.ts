@@ -144,7 +144,8 @@ function slotInstant(
       : `${shiftedDay(mondayOf(day), rank * interval * 7 + weekday)}T${time}`;
   if (freq !== 'DAILY' && freq !== 'WEEKLY') {
     const months = (freq === 'MONTHLY' ? interval : freq === 'YEARLY' ? 12 * interval : 0) * rank;
-    if (months === 0 && freq !== 'DAILY' && freq !== 'WEEKLY') return Number.NaN;
+    // The series' own first occurrence: no month to move, the base stands.
+    if (months === 0) return base;
     const [year, month, date] = at.slice(0, 10).split('-').map(Number);
     const moved = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1 + months, date ?? 1));
     return instantOfWall(`${moved.toISOString().slice(0, 10)}T${time}`, zone);
@@ -181,6 +182,23 @@ export function expandSeries(
   const base = instantOfStart(master.start, zone);
   const end = instantOfStart(master.end, zone);
   const duration = Number.isNaN(end) || Number.isNaN(base) ? 0 : end - base;
+  // The end of an occurrence keeps the wall time the series gave it, the way Google does (the
+  // hour stays local when the clocks change): the wall time of the end, and the days from the
+  // day the series starts on to the day it ends on, applied to the day of each slot.
+  const startWall = Number.isNaN(base) ? undefined : zonedWall(new Date(base), zone);
+  const endWall = Number.isNaN(end) ? undefined : zonedWall(new Date(end), zone);
+  const endDayOffset =
+    startWall === undefined || endWall === undefined
+      ? 0
+      : Math.round(
+          (Date.parse(`${endWall.slice(0, 10)}T12:00:00Z`) -
+            Date.parse(`${startWall.slice(0, 10)}T12:00:00Z`)) /
+            86_400_000,
+        );
+  const endOfSlot = (slot: number): number =>
+    allDay || startWall === undefined || endWall === undefined
+      ? slot + duration
+      : instantOfWall(`${shiftedDay(dayOf(slot), endDayOffset)}T${endWall.slice(11)}`, zone);
   const parts = ruleParts(master.recurrence ?? []);
   const freq = (parts.get('FREQ') ?? '').toUpperCase();
   const intervalRaw = Number(parts.get('INTERVAL') ?? '1');
@@ -284,7 +302,7 @@ export function expandSeries(
         source?.end ??
         (allDay
           ? { date: dayOf(slot + duration) }
-          : { dateTime: new Date(slot + duration).toISOString(), ...timed }),
+          : { dateTime: new Date(endOfSlot(slot)).toISOString(), ...timed }),
     } as CalendarEvent;
   };
   for (const slot of [...slots, ...added].sort((left, right) => left - right)) {
