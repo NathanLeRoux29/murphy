@@ -8,8 +8,10 @@ import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
 import {
   ACTION_PROPOSED,
+  BAD_ARGUMENTS,
   BAD_PROPOSAL,
   buildProposal,
+  reviewProposal,
   ACTION_UNAVAILABLE,
   ONE_ACTION_PER_REPLY,
   PROPOSAL_TIMEOUT_MS,
@@ -152,6 +154,49 @@ describe('a write tool called by the model', () => {
       expect(proposed).toHaveLength(1);
     },
   );
+
+  it('refuses arguments the tool refuses at the proposal, with a fixed message', async () => {
+    // The arguments the model sent are parsed once more with what the server collected: an
+    // argument the tool does not take is a refusal, fixed, never a raw error.
+    const strict = {
+      ...createTestWriteTool(),
+      // The tool takes its arguments alone: the one the server adds makes them refuse.
+      // The key the server adds is one the tool refuses: absent, the arguments pass; present,
+      // they do not (the schema of the model alone never sees it, `modelParameters` omits it).
+      parameters: z.object({
+        title: z.string().min(1),
+        body: z.string().min(1),
+        stamp: z.never().optional(),
+      }),
+      serverArgs: { key: 'stamp', collect: () => Promise.resolve('du serveur') },
+    } as unknown as ToolDefinition;
+    const result = await call(NOTE, strict);
+    expect(result).toEqual({ ok: false, error: BAD_ARGUMENTS });
+    expect(db.actions.byMessage(conversationId).get(messageId) ?? []).toHaveLength(0);
+  });
+
+  it('refuses, at the review, arguments the tool no longer takes', async () => {
+    await call(NOTE);
+    const [first] = db.actions.byMessage(conversationId).get(messageId) ?? [];
+    if (first === undefined) throw new Error('No action.');
+    db.actions.edit(first.id, {
+      args: { ...NOTE, stamp: 'du serveur' },
+      proposal: { title: 'Note : Courses', detail: 'Lait, beurre. (du serveur)' },
+    });
+    const strict = {
+      ...createTestWriteTool(),
+      // The tool takes its arguments alone: the one the server had added refuses now.
+      parameters: z.object({
+        title: z.string().min(1),
+        body: z.string().min(1),
+        stamp: z.never().optional(),
+      }),
+      serverArgs: { key: 'stamp', collect: () => Promise.resolve('du serveur') },
+    } as unknown as ToolDefinition;
+    await expect(
+      reviewProposal(strict, first.args, toolContext({ db, conversationId })),
+    ).rejects.toBeInstanceOf(ProposalRefusal);
+  });
 
   it('refuses, at the building alone, a card the schema refuses', async () => {
     const broken = {

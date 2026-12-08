@@ -147,7 +147,7 @@ export function instantOfStamp(stamp: string, zone: string): number | undefined 
 }
 
 /** The instant an event starts or ends at, from the values Google gave; `undefined` without. */
-function instantOfEvent(given: {
+export function instantOfEvent(given: {
   date?: string | undefined;
   dateTime?: string | undefined;
 }): number | undefined {

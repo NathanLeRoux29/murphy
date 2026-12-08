@@ -110,6 +110,8 @@ interface CalendarEventPatch {
 interface InstancesWindow {
   timeMin?: string;
   timeMax?: string;
+  /** The occurrences deleted (`cancelled`) come along when true, as Google answers them. */
+  showDeleted?: boolean;
 }
 
 /**
@@ -626,10 +628,11 @@ export function createCalendarClient({
       );
     },
 
-    async instances(calendarId, eventId, { timeMin, timeMax }, signal) {
+    async instances(calendarId, eventId, { timeMin, timeMax, showDeleted }, signal) {
       const query = new URLSearchParams({ maxResults: String(MAX_EVENTS) });
       if (timeMin !== undefined) query.set('timeMin', timeMin);
       if (timeMax !== undefined) query.set('timeMax', timeMax);
+      if (showDeleted === true) query.set('showDeleted', 'true');
       const answer = await call(
         { url: `${eventUrl(calendarId, eventId)}/instances?${query.toString()}` },
         listSchema,

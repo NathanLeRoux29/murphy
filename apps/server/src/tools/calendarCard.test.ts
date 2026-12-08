@@ -177,30 +177,49 @@ describe('the card helpers', () => {
   });
 
   describe('withUntil, the rules of a series cut', () => {
-    it('replaces the RRULE line, wherever it stands, and keeps the other lines', () => {
+    // The cut stands at the occurrence of the fixed day, 14 h in Paris.
+    const CUT = Date.parse('2026-12-08T13:00:00Z');
+    const CUT_OPTIONS = { cutInstant: CUT, allDay: false, zone: 'Europe/Paris' };
+
+    it('cuts just before the occurrence, the COUNT and the UNTIL gone, the EXDATE kept', () => {
       expect(
         withUntil(
           [
             'EXDATE;TZID=Europe/Paris:20261201T140000',
-            'RRULE:FREQ=WEEKLY;BYDAY=TU',
-            'RDATE;TZID=Europe/Paris:20270105T140000',
+            'RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10',
+            'RDATE;TZID=Europe/Paris:20261202T140000',
           ],
-          '20261208T125959Z',
+          CUT_OPTIONS,
         ),
       ).toEqual([
         'EXDATE;TZID=Europe/Paris:20261201T140000',
         'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z',
-        'RDATE;TZID=Europe/Paris:20270105T140000',
+        'RDATE;TZID=Europe/Paris:20261202T140000',
       ]);
     });
 
-    it('replaces an UNTIL or a COUNT that was already there', () => {
-      expect(withUntil(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], '20261208T125959Z')).toEqual([
-        'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z',
-      ]);
-      expect(withUntil(['RRULE:FREQ=DAILY'], '20261208T125959Z')).toEqual([
+    it('takes the RDATE entries from the cut on out of the old series', () => {
+      expect(
+        withUntil(
+          ['RDATE:20261201T140000,20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU'],
+          CUT_OPTIONS,
+        ),
+      ).toEqual(['RDATE:20261201T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z']);
+      // An entry that cannot be read stays, so that nothing is lost.
+      expect(withUntil(['RDATE:unedate', 'RRULE:FREQ=DAILY'], CUT_OPTIONS)).toEqual([
+        'RDATE:unedate',
         'RRULE:FREQ=DAILY;UNTIL=20261208T125959Z',
       ]);
+    });
+
+    it('cuts an all-day series to the day before the occurrence', () => {
+      expect(
+        withUntil(['RRULE:FREQ=DAILY'], {
+          ...CUT_OPTIONS,
+          allDay: true,
+          cutInstant: Date.parse('2026-12-08T12:00:00Z'),
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261207']);
     });
   });
 
@@ -209,78 +228,63 @@ describe('the card helpers', () => {
     const CUT = Date.parse('2026-12-08T13:00:00Z');
     const CUT_OPTIONS = { cutInstant: CUT, zone: 'Europe/Paris', allDay: false };
 
-    it('keeps the rules of the old series, its UNTIL included: the series stays as long', () => {
+    it('never carries a COUNT nor an UNTIL of its own making, and none at all when the series is endless', () => {
       expect(ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU'], CUT_OPTIONS)).toEqual([
         'RRULE:FREQ=WEEKLY;BYDAY=TU',
       ]);
+    });
+
+    it('keeps the UNTIL a series that ended at a date already had', () => {
       expect(ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20260331'], CUT_OPTIONS)).toEqual([
         'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20260331',
       ]);
-      expect(
-        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10;UNTIL=20260331'], {
-          ...CUT_OPTIONS,
-          remainingCount: 4,
-        }),
-      ).toEqual(['RRULE:FREQ=DAILY;COUNT=4;UNTIL=20260331']);
     });
 
-    it('turns a COUNT into what remains, when the count can be trusted', () => {
+    it('bounds a series that had a COUNT by the end of the local day of the last original occurrence', () => {
+      // The last occurrence stood on December 29 at 14 h in Paris: the new series may use the
+      // whole day, so that moving the hour loses nothing.
       expect(
-        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], { ...CUT_OPTIONS, remainingCount: 4 }),
-      ).toEqual(['RRULE:FREQ=DAILY;COUNT=4']);
-    });
-
-    it('replaces a COUNT it cannot trust with the UNTIL of the last original occurrence', () => {
-      // The occurrences deleted never show in the instances: the count they would give lies.
-      expect(
-        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], {
+        ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], {
           ...CUT_OPTIONS,
-          lastInstant: Date.parse('2027-01-05T13:00:00Z'),
+          lastOriginal: '2026-12-29T14:00',
         }),
-      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20270105T130000Z']);
-      // A COUNT that comes to nothing (everything went before the cut) is never kept as zero:
-      // the new series would hold its first occurrence alone, bounded by the last one.
+      ).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261229T225959Z']);
+      // An all-day series takes the day of the last original occurrence, alone.
       expect(
-        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=3'], {
-          ...CUT_OPTIONS,
-          remainingCount: 0,
-          lastInstant: Date.parse('2026-12-15T13:00:00Z'),
-        }),
-      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261215T130000Z']);
-      // An all-day series takes a date alone, the last day itself.
-      expect(
-        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=3'], {
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=5'], {
           ...CUT_OPTIONS,
           allDay: true,
-          lastInstant: Date.parse('2026-12-15T12:00:00Z'),
+          lastOriginal: '2026-12-29',
         }),
-      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261215']);
-      // Nothing is known of the end: the new series holds the occurrence acted on, alone.
-      expect(ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=3'], CUT_OPTIONS)).toEqual([
-        'RRULE:FREQ=DAILY;UNTIL=20261208T130000Z',
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261229']);
+      // No last original is known (the rule was frozen without one): the new series holds the
+      // occurrence acted on, alone, rather than repeating without end.
+      expect(ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], CUT_OPTIONS)).toEqual([
+        'RRULE:FREQ=DAILY;UNTIL=20261208T225959Z',
       ]);
     });
 
-    it('keeps the RDATE entries the cut leaves to the new series, and leaves the ones before', () => {
-      expect(
-        ruleForNewSeries(['RDATE:20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU'], CUT_OPTIONS),
-      ).toEqual(['RDATE:20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU']);
-      expect(
-        ruleForNewSeries(['RDATE:20261201T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU'], CUT_OPTIONS),
-      ).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TU']);
+    it('keeps only the EXDATE and RDATE entries from the cut on, in both their forms', () => {
       expect(
         ruleForNewSeries(
-          ['RDATE;TZID=Europe/Paris:20261201T140000,20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU'],
+          [
+            'RRULE:FREQ=WEEKLY;BYDAY=TU',
+            'EXDATE;TZID=Europe/Paris:20261201T140000,20261215T140000',
+            'RDATE:20261201,20270105',
+            'RDATE;TZID=Europe/Paris:20261202T140000,20270106T140000',
+          ],
           CUT_OPTIONS,
         ),
-      ).toEqual(['RDATE;TZID=Europe/Paris:20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU']);
-      // An entry in UTC keeps its form; an unparseable one is kept, so that nothing is lost.
+      ).toEqual([
+        'RRULE:FREQ=WEEKLY;BYDAY=TU',
+        'EXDATE;TZID=Europe/Paris:20261215T140000',
+        'RDATE:20270105',
+        'RDATE;TZID=Europe/Paris:20270106T140000',
+      ]);
+      // An entry that cannot be read stays, so that nothing is lost.
       expect(
-        ruleForNewSeries(
-          ['RDATE:20270105T130000Z', 'RDATE:unedate', 'RRULE:FREQ=DAILY'],
-          CUT_OPTIONS,
-        ),
-      ).toEqual(['RDATE:20270105T130000Z', 'RDATE:unedate', 'RRULE:FREQ=DAILY']);
+        ruleForNewSeries(['RDATE:unedate', 'EXDATE:unedate', 'RRULE:FREQ=DAILY'], CUT_OPTIONS),
+      ).toEqual(['RDATE:unedate', 'EXDATE:unedate', 'RRULE:FREQ=DAILY']);
     });
   });
 

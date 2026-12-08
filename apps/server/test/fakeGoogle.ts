@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { expandSeries } from './rrule.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { startLocalHttpServer, type RecordedRequest } from './httpServer.js';
 
@@ -799,6 +800,35 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     const event = fake.events.find(
       (candidate) => candidate.calendarId === calendarId && candidate.id === eventId,
     );
+    if (event === undefined && /^.+_\d{8}T\d{6}Z$/.test(eventId)) {
+      // An occurrence the rule brings, the way the expansion shows it: deleting it materializes
+      // the exception, cancelled, as Google does — the slot is gone from the series.
+      const at = eventId.lastIndexOf('_');
+      const stamp = eventId.slice(at + 1);
+      const day = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}`;
+      const wall = `${day}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}`;
+      const master = fake.events.find(
+        (candidate) =>
+          candidate.calendarId === calendarId &&
+          candidate.id === eventId.slice(0, at) &&
+          candidate.recurrence !== undefined,
+      );
+      if (master === undefined) return [404, { error: { code: 404 } }];
+      // The stamp of an instance identifier is a UTC instant, as the expansion writes it.
+      const starts = new Date(Date.parse(`${wall}Z`));
+      const made: FakeEvent = {
+        calendarId,
+        id: eventId,
+        status: 'cancelled',
+        ...(master.summary === undefined ? {} : { summary: master.summary }),
+        starts,
+        ends: new Date(starts.getTime() + 3_600_000),
+        recurringEventId: master.id ?? '',
+        originalStarts: starts,
+      };
+      fake.events.push(made);
+      return [200, {}];
+    }
     if (event === undefined) return [404, { error: { code: 404 } }];
     if (event.status === 'cancelled') return [410, { error: { code: 410 } }];
     if (changedElsewhere(event, undefined)) return [412, { error: { code: 412 } }];
@@ -840,11 +870,39 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     // The series itself, or one of its instances: the occurrences are the same.
     const seriesId =
       target.recurrence !== undefined ? (target.id ?? '') : (target.recurringEventId ?? '');
+    const master = fake.events.find(
+      (event) => event.calendarId === calendarId && event.id === seriesId,
+    );
     const timeMin = instantOf(url.searchParams.get('timeMin'));
     const timeMax = instantOf(url.searchParams.get('timeMax'));
+    const showDeleted = url.searchParams.get('showDeleted') === 'true';
+    console.log(
+      'DBG master ' +
+        String(master?.id) +
+        ' ' +
+        JSON.stringify(master?.recurrence) +
+        ' zone=' +
+        zone,
+    );
+    if (master?.recurrence !== undefined) {
+      // The rule is expanded, the way Google does: COUNT, UNTIL, EXDATE, RDATE, and the
+      // exceptions of the series, the deleted ones when `showDeleted` asks them.
+      const items = expandSeries(
+        asGoogleEvent(master, zone, etagOf(master)) as never,
+        fake.events
+          .filter((event) => event.calendarId === calendarId && event.recurringEventId === seriesId)
+          .map((event) => asGoogleEvent(event, zone, etagOf(event)) as never),
+        { timeMin, timeMax },
+        showDeleted,
+        zone,
+      );
+      console.log('DBG items ' + String(items.length));
+      return [200, { kind: 'calendar#events', items }];
+    }
     const items = fake.events
       .filter((event) => event.calendarId === calendarId && event.recurringEventId === seriesId)
       .filter((event) => withinWindow(event, timeMin, timeMax, zone))
+      .filter((event) => showDeleted || event.status !== 'cancelled')
       .sort((left, right) => startKey(left, zone).localeCompare(startKey(right, zone)))
       .map((event) => asGoogleEvent(event, zone, etagOf(event)));
     return [200, { kind: 'calendar#events', items }];

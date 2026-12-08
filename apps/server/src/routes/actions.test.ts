@@ -538,6 +538,44 @@ describe('action routes', () => {
       expect(run).toHaveBeenCalledOnce();
     });
 
+    it('lets the run go on when the client leaves during it: the action is not done before, done after', async () => {
+      const held: { finish: (result: ToolResult) => void; signal?: AbortSignal } = {
+        finish: () => undefined,
+      };
+      const run = vi.fn(
+        (_note: TestNote, context: ToolContext) =>
+          new Promise<ToolResult>((resolve) => {
+            held.signal = context.signal;
+            held.finish = resolve;
+          }),
+      );
+      const t = await startTestServer({ extraTools: [createTestWriteTool({ run })] });
+      const { action } = seedAction(t.db);
+      const client = new AbortController();
+      const response = fetch(`${t.url}/actions/${action.id}/decision`, {
+        method: 'POST',
+        headers: { ...t.authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ decision: 'confirm' }),
+        signal: client.signal,
+      }).catch(() => 'gone');
+      await vi.waitFor(() => {
+        expect(run).toHaveBeenCalledOnce();
+      });
+      client.abort();
+      // The confirmation is asynchronous: the run is the server's own, the client's departure
+      // does not cut it short, and the action is not said done while it goes on.
+      expect(held.signal?.aborted).toBe(false);
+      expect(t.db.actions.get(action.id)?.state).toBe('running');
+      held.finish({ ok: true, value: { label: 'Notée' } });
+      await vi.waitFor(() => {
+        expect(t.db.actions.get(action.id)).toMatchObject({
+          state: 'done',
+          result: { label: 'Notée' },
+        });
+      });
+      await response;
+    });
+
     it('keeps no result the app could not read', async () => {
       const t = await setup(() => Promise.resolve({ ok: true, value: { label: '' } }));
       const { action } = seedAction(t.db);

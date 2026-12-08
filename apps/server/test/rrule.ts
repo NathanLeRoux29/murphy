@@ -1,0 +1,262 @@
+import type { CalendarEvent } from '../src/google/calendar.js';
+
+/** The wall time (`2026-01-15T14:30:00`) of an instant in `zone`, the zone honored. */
+function zonedWall(instant: Date, zone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((candidate) => candidate.type === type)?.value ?? '';
+  return (
+    `${part('year')}-${part('month')}-${part('day')}` +
+    `T${part('hour')}:${part('minute')}:${part('second')}`
+  );
+}
+
+/** The offset of `zone` at an instant, in minutes. */
+function offsetMinutes(instant: Date, zone: string): number {
+  const wall = zonedWall(instant, zone);
+  const asUtc = Date.parse(`${wall}Z`);
+  return Math.round((asUtc - instant.getTime()) / 60_000);
+}
+
+/** The instant of a wall time in `zone`, the zone honored. */
+function instantOfWall(wall: string, zone: string): number {
+  const naive = Date.parse(`${wall}Z`);
+  if (Number.isNaN(naive)) return Number.NaN;
+  const offset = offsetMinutes(new Date(naive), zone);
+  return naive - offset * 60_000;
+}
+
+/** The lines of a recurrence, as `key: value` pairs of its `RRULE` line. */
+function ruleParts(recurrence: readonly string[]): Map<string, string> {
+  const line = recurrence.find((candidate) => /^RRULE:/i.test(candidate)) ?? '';
+  const parts = new Map<string, string>();
+  for (const piece of line.slice('RRULE:'.length).split(';')) {
+    const [key, value] = piece.split('=');
+    if (key !== undefined && value !== undefined) parts.set(key.toUpperCase(), value);
+  }
+  return parts;
+}
+
+/** The entries of an EXDATE or an RDATE line: `RDATE;TZID=…:v1,v2` gives its values alone. */
+function lineEntries(line: string): string[] {
+  const colon = line.indexOf(':');
+  return colon === -1
+    ? []
+    : line
+        .slice(colon + 1)
+        .split(',')
+        .filter((value) => value !== '');
+}
+
+/** The instant an entry of an EXDATE or an RDATE stands for: `20270105`, `20270105T140000Z`… */
+function instantOfEntry(value: string, zone: string, allDay: boolean): number {
+  const day = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+  if (!value.includes('T')) return Date.parse(allDay ? day : `${day}T00:00:00Z`);
+  const wall = `${day}T${value.slice(9, 11)}:${value.slice(11, 13)}:${value.slice(13, 15) || '00'}`;
+  return value.endsWith('Z') ? Date.parse(`${wall}Z`) : instantOfWall(wall, zone);
+}
+
+/** The instant of a start an event carries: its wall time for a timed one, its day otherwise. */
+function instantOfStart(start: { date?: string; dateTime?: string }, zone: string): number {
+  if (start.date !== undefined) return Date.parse(start.date);
+  const given = start.dateTime ?? '';
+  return given.endsWith('Z') ? Date.parse(given) : instantOfWall(given.slice(0, 19), zone);
+}
+
+/** The day (`YYYY-MM-DD`) an all-day occurrence stands on. */
+function dayOf(instant: number): string {
+  return new Date(instant).toISOString().slice(0, 10);
+}
+
+/** The identifier Google gives an instance: the series' own, and the instant it stands at. */
+function instanceId(masterId: string, instant: number): string {
+  return `${masterId}_${new Date(instant).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')}`;
+}
+
+const WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const;
+
+/** The days of the week a weekly rule names, as offsets from the Monday of its base week. */
+function weekdayOffsets(byday: string): Map<string, number> {
+  const offsets = new Map<string, number>();
+  for (const code of byday.split(',')) {
+    const at = WEEKDAYS.indexOf(code.toUpperCase() as (typeof WEEKDAYS)[number]);
+    if (at >= 0) offsets.set(code.toUpperCase(), at);
+  }
+  return offsets;
+}
+
+/** The instant an occurrence stands at, from the base one and the rank of the period. */
+function slotInstant(
+  base: number,
+  allDay: boolean,
+  freq: string,
+  interval: number,
+  rank: number,
+  zone: string,
+  weekday: number | undefined,
+): number {
+  const at = new Date(base);
+  if (freq === 'DAILY') at.setUTCDate(at.getUTCDate() + rank * interval);
+  else if (freq === 'WEEKLY') {
+    if (weekday === undefined) at.setUTCDate(at.getUTCDate() + rank * interval * 7);
+    else {
+      // The weekday the rule names, in the week `rank` intervals after the base's own week.
+      const monday = new Date(base);
+      monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+      monday.setUTCDate(monday.getUTCDate() + rank * interval * 7 + weekday);
+      return allDay ? monday.getTime() : instantOfWall(zonedWall(monday, zone), zone);
+    }
+  } else if (freq === 'MONTHLY') at.setUTCMonth(at.getUTCMonth() + rank * interval);
+  else if (freq === 'YEARLY') at.setUTCFullYear(at.getUTCFullYear() + rank * interval);
+  else return Number.NaN;
+  return allDay ? Date.parse(dayOf(at.getTime())) : at.getTime();
+}
+
+export interface SeriesWindow {
+  timeMin?: number | undefined;
+  timeMax?: number | undefined;
+}
+
+/** How many occurrences an endless series may give before the fake gives up: plenty, bounded. */
+const MAX_SLOTS = 2_000;
+
+/**
+ * The occurrences a series' rule brings, the way Google expands it: the rule itself (`FREQ`,
+ * `INTERVAL`, the `BYDAY` of a weekly series, `COUNT`, `UNTIL`), the occurrences taken out
+ * (`EXDATE`), the ones added (`RDATE`, in their `DATE` and `DATE-TIME` forms, with or without
+ * `TZID`), and the exceptions of the series — an event of their own, carrying the id of the
+ * series and the start the rule gave them, moved or deleted (`cancelled`). The deleted ones
+ * only when `showDeleted` says so; two occurrences at the same instant are one, the identifier
+ * of an instance coming from its date and time. The window holds on the hour the rule gave
+ * each occurrence; an exception whose slot the rule no longer brings is an orphan, left out.
+ */
+export function expandSeries(
+  master: CalendarEvent,
+  exceptions: readonly CalendarEvent[],
+  window: SeriesWindow,
+  showDeleted: boolean,
+  zone: string,
+): CalendarEvent[] {
+  const allDay = master.start.date !== undefined;
+  const base = instantOfStart(master.start, zone);
+  const end = instantOfStart(master.end, zone);
+  const duration = Number.isNaN(end) || Number.isNaN(base) ? 0 : end - base;
+  const parts = ruleParts(master.recurrence ?? []);
+  const freq = (parts.get('FREQ') ?? '').toUpperCase();
+  const intervalRaw = Number(parts.get('INTERVAL') ?? '1');
+  const interval = Number.isInteger(intervalRaw) && intervalRaw >= 1 ? intervalRaw : 1;
+  const countValue = parts.get('COUNT');
+  const count = countValue === undefined ? undefined : Number(countValue);
+  const untilValue = parts.get('UNTIL');
+  const until = untilValue === undefined ? undefined : instantOfEntry(untilValue, zone, allDay);
+  const byday = parts.get('BYDAY');
+  const weekdays = byday === undefined ? new Map<string, number>() : weekdayOffsets(byday);
+  const weeklyByDay = freq === 'WEEKLY' && weekdays.size > 0 ? [...weekdays.values()] : undefined;
+
+  // The slots the rule brings, in the order of the rule; an endless one is bounded here alone.
+  const slots: number[] = [];
+  if (!Number.isNaN(base) && freq !== '') {
+    for (let rank = 0; slots.length < MAX_SLOTS; rank += 1) {
+      const candidates =
+        weeklyByDay === undefined
+          ? [slotInstant(base, allDay, freq, interval, rank, zone, undefined)]
+          : weeklyByDay.map((weekday) =>
+              slotInstant(base, allDay, freq, interval, rank, zone, weekday),
+            );
+      const next = candidates
+        .filter((at) => !Number.isNaN(at))
+        .filter((at) => at >= base)
+        .sort((left, right) => left - right);
+      const fresh =
+        slots.length === 0
+          ? next
+          : next.filter((at) => at > (slots.at(-1) ?? Number.NEGATIVE_INFINITY));
+      if (fresh.length === 0) break;
+      for (const at of fresh) {
+        if (count !== undefined && slots.length >= count) break;
+        if (until !== undefined && at > until) break;
+        slots.push(at);
+      }
+      if (count !== undefined && slots.length >= count) break;
+      if (until !== undefined && fresh.some((at) => at > until)) break;
+      const bound = window.timeMax;
+      if (bound !== undefined && fresh.every((at) => at > bound)) break;
+    }
+  }
+
+  // The occurrences taken out, and the ones added, as their lines hold them.
+  const excluded = new Set<number>();
+  const added: number[] = [];
+  for (const line of master.recurrence ?? []) {
+    if (/^EXDATE/i.test(line)) {
+      for (const value of lineEntries(line)) excluded.add(instantOfEntry(value, zone, allDay));
+    }
+    if (/^RDATE/i.test(line)) {
+      for (const value of lineEntries(line)) {
+        const at = instantOfEntry(value, zone, allDay);
+        if (!Number.isNaN(at)) added.push(at);
+      }
+    }
+  }
+
+  // The exception of each slot, by the start the rule gave it.
+  const byOriginal = new Map<number, CalendarEvent>();
+  for (const exception of exceptions) {
+    const at = instantOfStart(exception.originalStartTime ?? exception.start, zone);
+    if (!Number.isNaN(at)) byOriginal.set(at, exception);
+  }
+
+  const kept = new Map<string, CalendarEvent>();
+  const push = (slot: number, source: CalendarEvent | undefined): void => {
+    const id = instanceId(master.id, slot);
+    if (kept.has(id)) return;
+    kept.set(id, { ...occurrence(slot, source), id });
+  };
+  const within = (at: number): boolean =>
+    (window.timeMin === undefined || at >= window.timeMin) &&
+    (window.timeMax === undefined || at <= window.timeMax);
+  const occurrence = (slot: number, source: CalendarEvent | undefined): CalendarEvent => {
+    const start = allDay ? { date: dayOf(slot) } : { dateTime: new Date(slot).toISOString() };
+    const values =
+      source ??
+      ({
+        etag: master.etag,
+        status: 'confirmed',
+        ...(master.summary === undefined ? {} : { summary: master.summary }),
+      } as Partial<CalendarEvent>);
+    return {
+      ...values,
+      recurringEventId: master.id,
+      originalStartTime: allDay
+        ? { date: dayOf(slot) }
+        : { dateTime: new Date(slot).toISOString() },
+      start: source?.start ?? start,
+      end:
+        source?.end ??
+        (allDay
+          ? { date: dayOf(slot + duration) }
+          : { dateTime: new Date(slot + duration).toISOString() }),
+    } as CalendarEvent;
+  };
+  for (const slot of [...slots, ...added].sort((left, right) => left - right)) {
+    if (!within(slot)) continue;
+    if (excluded.has(slot)) continue;
+    const exception = byOriginal.get(slot);
+    if (exception?.status === 'cancelled' && !showDeleted) continue;
+    push(slot, exception);
+  }
+  return [...kept.values()].sort((left, right) =>
+    (left.start.dateTime ?? left.start.date ?? '').localeCompare(
+      right.start.dateTime ?? right.start.date ?? '',
+    ),
+  );
+}

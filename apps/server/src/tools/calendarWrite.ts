@@ -27,6 +27,7 @@ import {
   eventIdForAction,
   frenchDay,
   frenchTime,
+  instantOfEvent,
   instantOfStamp,
   overlapsLine,
   overlapsOf,
@@ -198,6 +199,13 @@ const targetServerArgsSchema = z.object({
       id: z.string().min(1),
       etag: z.string().min(1),
       recurrence: z.array(z.string()),
+      /**
+       * The original hour of the last occurrence the rule's `COUNT` brings, read once at the
+       * proposal (`showDeleted`, bounded to two years): what the new series a « following »
+       * starts with is bounded by, whatever a later attempt does — nothing is read again after
+       * the cut.
+       */
+      lastOriginal: stampSchema.optional(),
     })
     .optional(),
 });
@@ -610,6 +618,42 @@ async function collectTarget(
           etag: read.etag,
           recurrence: read.recurrence ?? [],
         };
+        // A rule with a COUNT: the last occurrence it still brings bounds the new series a
+        // « following » starts with. Read once, here, the deleted occurrences included
+        // (`showDeleted`), bounded to two years — never again, so that a later attempt, even
+        // one cut short and retried, freezes the very same bound.
+        const countRule = (read.recurrence ?? []).find((line) => /^RRULE:.*COUNT=/i.test(line));
+        if (countRule !== undefined) {
+          const from = event.originalStartTime ?? event.start;
+          const fromInstant = stampOfEvent(from, zone, false);
+          if (fromInstant !== undefined) {
+            const begin = instantOfStamp(fromInstant, zone) ?? 0;
+            const occurrences = await calendar.instances(
+              entry.id,
+              read.id,
+              {
+                timeMax: new Date(begin + 2 * 366 * 24 * 3_600_000).toISOString(),
+                showDeleted: true,
+              },
+              signal,
+            );
+            const last = occurrences
+              .slice(0, 730)
+              .map((one) => ({
+                at: instantOfEvent(one.originalStartTime ?? one.start),
+                one,
+              }))
+              .filter(({ at }) => at !== undefined)
+              .sort((left, right) => (left.at ?? 0) - (right.at ?? 0))
+              .at(-1)?.one;
+            if (last !== undefined) {
+              const stamp = stampOfEvent(last.originalStartTime ?? last.start, zone, false);
+              if (stamp !== undefined) {
+                series = { ...series, lastOriginal: stamp };
+              }
+            }
+          }
+        }
       }
     }
     // What Google holds may be long, or oddly empty: bounded to what the card may show, so that
@@ -1053,9 +1097,15 @@ export function createCalendarUpdateTool({
 
 /**
  * The rules of a series, cut just before the occurrence the action acts on: the `RRULE` line
- * takes the `UNTIL`, wherever it stands, and the other lines (EXDATE, RDATE) stay as they are.
+ * loses its `COUNT` and its `UNTIL`, and takes the `UNTIL` that stands just before the hour the
+ * rule gave the occurrence; the `EXDATE` lines stay as they are; the `RDATE` entries from the
+ * cut on go (they belong to the new series, and would otherwise stand twice).
  */
-export function withUntil(recurrence: readonly string[], until: string): string[] {
+export function withUntil(
+  recurrence: readonly string[],
+  options: { cutInstant: number; allDay: boolean; zone: string },
+): string[] {
+  const until = untilValue(options.cutInstant, options.allDay);
   const cut = (rule: string): string => {
     const parts = rule
       .slice('RRULE:'.length)
@@ -1063,68 +1113,107 @@ export function withUntil(recurrence: readonly string[], until: string): string[
       .filter((piece) => piece !== '' && !/^(UNTIL|COUNT)=/i.test(piece));
     return `RRULE:${[...parts, `UNTIL=${until}`].join(';')}`;
   };
-  const lines = recurrence.map((line) => (/^RRULE:/i.test(line) ? cut(line) : line));
+  const lines = recurrence.flatMap((line) => {
+    if (/^RRULE:/i.test(line)) return [cut(line)];
+    if (/^EXDATE/i.test(line)) return [line];
+    if (/^RDATE/i.test(line)) {
+      const kept = keepEntries(line, options.zone, (instant) => instant < options.cutInstant);
+      return kept === undefined ? [] : [kept];
+    }
+    return [line];
+  });
   return lines.some((line) => /^RRULE:/i.test(line)) ? lines : [...lines, cut('RRULE:')];
 }
 
 /**
- * The rules a new series starts with, from the ones the old series had. The rules stay as they
- * are — an `UNTIL` included, for a series that ended at a date keeps ending there — but a
- * `COUNT` cannot be copied as it stands: the occurrences the old series already had would be
- * counted twice. What remains is computed, by the caller that knows how many went before the
- * cut; when it cannot be trusted (the occurrences taken out of the series never show in the
- * instances) or comes to nothing, the `COUNT` goes, and the last occurrence the original series
- * still had bounds the new one — never a series without end, never a `COUNT` of zero. The
- * `RDATE` entries before the cut stay with the old series; the ones from the cut on come along,
- * an instant the rule generates again collapsing with it in Google (the identifier of an
- * instance comes from its date and time).
+ * The rules a new series starts with, from the ones the old series had. The `RRULE` line loses
+ * its `COUNT` and its `UNTIL`, and takes its bound alone:
+ *
+ * - the rule had a `COUNT`: the `UNTIL` is the end of the local day of `lastOriginal`, the
+ *   original hour of the last occurrence the proposal froze — a whole day, so that moving the
+ *   hour of the occurrence loses none;
+ * - the rule had an `UNTIL`: that one stays;
+ * - the rule had neither: nothing, the series stays endless;
+ * - the rule had a `COUNT` without a frozen `lastOriginal` (an argument of an older shape): the
+ *   end of the day of the occurrence acted on, so that the new series never repeats without end.
+ *
+ * Never a `COUNT` in the new series, never a `COUNT` beside an `UNTIL`. The `EXDATE` and `RDATE`
+ * entries from the cut on come along, the ones before stay with the old series; an entry that
+ * cannot be read stays, so that nothing is lost; two occurrences at the same instant are one in
+ * Google, the identifier of an instance coming from its date and time.
  */
 export function ruleForNewSeries(
   recurrence: readonly string[],
   options: {
-    /** The instant the cut stands at: the RDATE entries before it stay with the old series. */
+    /** The instant of the hour the rule gave the occurrence the action acts on. */
     cutInstant: number;
-    /** The zone the floating RDATE entries are read in (the calendar's own). */
+    /** The zone the floating entries are read in (the calendar's own). */
     zone: string;
     allDay: boolean;
-    /** The count the new series keeps, when the rule had a COUNT and it can be trusted. */
-    remainingCount?: number;
-    /** The instant of the last occurrence the original series still had: bounds a COUNT dropped. */
-    lastInstant?: number;
+    /** The original hour of the last occurrence the proposal froze, when the rule had a COUNT. */
+    lastOriginal?: string;
   },
 ): string[] {
-  return recurrence.flatMap((line) => {
-    if (/^RDATE/i.test(line)) {
-      const kept = keepAfter(line, options.cutInstant, options.zone);
-      return kept === undefined ? [] : [kept];
-    }
-    if (!/^RRULE:/i.test(line)) return [line];
-    const parts = line
-      .slice('RRULE:'.length)
-      .split(';')
-      .filter((piece) => piece !== '');
-    const hasUntil = parts.some((piece) => /^UNTIL=/i.test(piece));
-    const hadCount = parts.some((piece) => /^COUNT=/i.test(piece));
-    const trusted = options.remainingCount !== undefined && options.remainingCount >= 1;
-    const counted = parts
-      .map((piece) =>
-        /^COUNT=/i.test(piece) && trusted ? `COUNT=${String(options.remainingCount)}` : piece,
-      )
-      .filter((piece) => !(!trusted && /^COUNT=/i.test(piece)));
-    if (hadCount && !trusted && !hasUntil) {
-      counted.push(
-        `UNTIL=${untilOfLast(options.lastInstant ?? options.cutInstant, options.allDay)}`,
+  const line = recurrence.find((candidate) => /^RRULE:/i.test(candidate)) ?? 'RRULE:';
+  const parts = line
+    .slice('RRULE:'.length)
+    .split(';')
+    .filter((piece) => piece !== '');
+  const hadCount = parts.some((piece) => /^COUNT=/i.test(piece));
+  const kept = parts.filter((piece) => !/^(COUNT|UNTIL)=/i.test(piece));
+  const originalUntil = parts.find((piece) => /^UNTIL=/i.test(piece));
+  const bound =
+    hadCount && options.lastOriginal !== undefined
+      ? `UNTIL=${endOfDay(options.lastOriginal, options.allDay, options.zone)}`
+      : (originalUntil ??
+        (hadCount
+          ? `UNTIL=${endOfDayOfInstant(options.cutInstant, options.allDay, options.zone)}`
+          : undefined));
+  const rebuilt = `RRULE:${bound === undefined ? kept.join(';') : [...kept, bound].join(';')}`;
+  const lines = recurrence.flatMap((candidate) => {
+    if (/^RRULE:/i.test(candidate)) return [rebuilt];
+    if (/^EXDATE/i.test(candidate) || /^RDATE/i.test(candidate)) {
+      const filtered = keepEntries(
+        candidate,
+        options.zone,
+        (instant) => instant >= options.cutInstant,
       );
+      return filtered === undefined ? [] : [filtered];
     }
-    return [`RRULE:${counted.join(';')}`];
+    return [candidate];
   });
+  return lines.some((candidate) => /^RRULE:/i.test(candidate)) ? lines : [rebuilt, ...lines];
+}
+
+/** The UNTIL that ends the local day of a stamp: 23:59:59 in UTC for a timed series, the day alone for an all-day one. */
+function endOfDay(stamp: string, allDay: boolean, zone: string): string {
+  return endOfDayOfInstant(
+    instantOfStamp(`${stamp.slice(0, 10)}T23:59`, zone) ?? Number.NaN,
+    allDay,
+    zone,
+  );
+}
+
+/** The same, from an instant: the end of its local day, or the day itself for an all-day one. */
+function endOfDayOfInstant(instant: number, allDay: boolean, zone: string): string {
+  if (allDay || Number.isNaN(instant)) {
+    return new Date(instant).toISOString().slice(0, 10).replaceAll('-', '');
+  }
+  const day = (stampOf(new Date(instant).toISOString(), zone) ?? '').slice(0, 10);
+  const end = instantOfStamp(`${day}T23:59`, zone) ?? instant;
+  return new Date(end + 59_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
 }
 
 /**
- * The RDATE line with the entries before the instant taken out: the same line when nothing goes,
- * `undefined` when every entry goes. An entry that cannot be read stays, so that nothing is lost.
+ * The EXDATE or RDATE line with only the entries the predicate keeps: the same line when
+ * nothing goes, `undefined` when every entry goes. An entry that cannot be read stays, so that
+ * nothing is lost.
  */
-function keepAfter(line: string, cutInstant: number, zone: string): string | undefined {
+function keepEntries(
+  line: string,
+  zone: string,
+  keep: (instant: number) => boolean,
+): string | undefined {
   const colon = line.indexOf(':');
   if (colon === -1) return line;
   const zoneOfLine = /TZID=([^;]+)/i.exec(line.slice(0, colon))?.[1] ?? zone;
@@ -1133,33 +1222,24 @@ function keepAfter(line: string, cutInstant: number, zone: string): string | und
     .split(',')
     .filter((value) => {
       if (value === '') return false;
-      const instant = instantOfRdate(value, zoneOfLine);
-      return instant === undefined || instant >= cutInstant;
+      const instant = instantOfEntry(value, zoneOfLine);
+      return instant === undefined || keep(instant);
     });
   return kept.length === 0 ? undefined : `${line.slice(0, colon)}:${kept.join(',')}`;
 }
 
-/** The instant an entry of an RDATE stands for: in UTC (`…Z`), in its `TZID`, or floating. */
-function instantOfRdate(value: string, zone: string): number | undefined {
+/** The instant an entry of an EXDATE or an RDATE stands for: `20270105`, `20270105T140000Z`… */
+function instantOfEntry(value: string, zone: string): number | undefined {
   const day = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
-  const time = value.includes('T')
-    ? `T${value.slice(9, 11)}:${value.slice(11, 13)}:${value.slice(13, 15) || '00'}`
-    : 'T00:00:00';
+  if (!value.includes('T')) {
+    const instant = Date.parse(`${day}T00:00:00Z`);
+    return Number.isNaN(instant) ? undefined : instant;
+  }
+  const wall = `${day}T${value.slice(9, 11)}:${value.slice(11, 13)}:${value.slice(13, 15) || '00'}`;
   const instant = value.endsWith('Z')
-    ? Date.parse(`${day}${time}Z`)
-    : (instantOfStamp(`${day}T${value.slice(9, 11)}:${value.slice(11, 13)}`, zone) ?? Number.NaN);
-  return Number.isNaN(instant) ? undefined : instant;
-}
-
-/**
- * The UNTIL that keeps the occurrence at `instant`: the instant itself for a timed series, its
- * day for an all-day one — the opposite of `untilValue`, which stands just before an occurrence.
- */
-function untilOfLast(instant: number, allDay: boolean): string {
-  const at = new Date(instant).toISOString();
-  return allDay
-    ? at.slice(0, 10).replaceAll('-', '')
-    : at.replace(/[-:]/g, '').replace(/\.\d+/, '');
+    ? Date.parse(`${wall}Z`)
+    : instantOfStamp(wall.slice(0, 16), zone);
+  return instant === undefined || Number.isNaN(instant) ? undefined : instant;
 }
 
 /** The UNTIL of a rule, as Google reads it: a UTC instant, or a date for an all-day series. */
@@ -1176,52 +1256,7 @@ export function untilValue(instant: number, allDay: boolean): string {
   return at;
 }
 
-/** Whether the series is already cut where the action wants it: an earlier attempt did it. */
-async function seriesCut(
-  calendar: WritableCalendarClient,
-  calendarId: string,
-  seriesId: string,
-  fromInstant: number,
-  signal: AbortSignal,
-): Promise<boolean> {
-  const instances = await calendar.instances(
-    calendarId,
-    seriesId,
-    { timeMin: new Date(fromInstant).toISOString() },
-    signal,
-  );
-  return instances.every(({ status }) => status === 'cancelled');
-}
-
-/** How many occurrences the series had before the instant given: what a COUNT must lose. */
-async function occurrencesBefore(
-  calendar: WritableCalendarClient,
-  calendarId: string,
-  seriesId: string,
-  untilInstant: number,
-  signal: AbortSignal,
-): Promise<number> {
-  const instances = await calendar.instances(
-    calendarId,
-    seriesId,
-    { timeMax: new Date(untilInstant).toISOString() },
-    signal,
-  );
-  // Strictly before the instant: the occurrence the action acts on belongs to the new series,
-  // not to the ones the count loses.
-  return instances.filter(({ status, start }) => {
-    if (status === 'cancelled') return false;
-    const at = Date.parse(start.dateTime ?? start.date ?? '');
-    return !Number.isNaN(at) && at < untilInstant;
-  }).length;
-}
-
-/**
- * Shortens the series just before the occurrence the action acts on, its own version protecting
- * it, unless an earlier attempt already did. The cut follows the hour the rule gives the
- * occurrence (`originalStart`), not the one it may have been moved to. `undefined` when the
- * series stands as the action wants it; the failure of the run otherwise.
- */
+/** The series shortened before the occurrence, the failures of Google turned into the reasons. */
 async function shortenSeries(
   calendar: WritableCalendarClient,
   snapshot: TargetServerArgs,
@@ -1261,10 +1296,11 @@ async function shortenSeriesWork(
       snapshot.calendarId,
       series.id,
       {
-        recurrence: withUntil(
-          read.recurrence ?? series.recurrence,
-          untilValue(cutInstant, snapshot.before.allDay),
-        ),
+        recurrence: withUntil(read.recurrence ?? series.recurrence, {
+          cutInstant,
+          allDay: snapshot.before.allDay,
+          zone: snapshot.timeZone,
+        }),
       },
       { ifMatch: series.etag },
       signal,
@@ -1288,28 +1324,21 @@ async function shortenSeriesWork(
   }
 }
 
-/**
- * The instant of the last occurrence the series still has from the instant given on: the bound a
- * COUNT that cannot be trusted is replaced with.
- */
-async function lastOccurrenceAfter(
+/** Whether the series is already cut where the action wants it: an earlier attempt did it. */
+async function seriesCut(
   calendar: WritableCalendarClient,
   calendarId: string,
   seriesId: string,
   fromInstant: number,
   signal: AbortSignal,
-): Promise<number | undefined> {
+): Promise<boolean> {
   const instances = await calendar.instances(
     calendarId,
     seriesId,
     { timeMin: new Date(fromInstant).toISOString() },
     signal,
   );
-  const starts = instances
-    .map(({ start }) => Date.parse(start.dateTime ?? start.date ?? ''))
-    .filter((at) => !Number.isNaN(at))
-    .sort((left, right) => left - right);
-  return starts.at(-1);
+  return instances.every(({ status }) => status === 'cancelled');
 }
 
 /**
@@ -1331,40 +1360,10 @@ async function followSeries(
   if (cut !== undefined) return cut;
   const cutInstant = instantOfStamp(snapshot.before.originalStart ?? snapshot.before.start, zone);
   if (cutInstant === undefined) return { ok: false, error: UNREADABLE_CUT };
-  // The new series: the values the action asks for, the rules the series had — and the
-  // identifier of the action, so that a second attempt finds it instead of creating it twice.
+  // The new series: the values the action asks for, the rules the series had — bound by what
+  // the proposal froze — and the identifier of the action, so that a second attempt finds it
+  // instead of creating it twice.
   const id = eventIdForAction(actionId);
-  let remainingCount: number | undefined;
-  let lastInstant: number | undefined;
-  const countLine = series.recurrence.find((line) => /^RRULE:.*COUNT=/i.test(line));
-  if (countLine !== undefined) {
-    const expected = Number(/COUNT=(\d+)/i.exec(countLine)?.[1] ?? '0');
-    // The occurrences taken out of the series (EXDATE) never show in the instances: a count they
-    // would give lies. Without one, the count is the instances' to give; a breakdown stops the
-    // run, with the reason the card shows, and the next attempt, the series already cut, counts
-    // again and finishes.
-    if (!series.recurrence.some((line) => /^EXDATE/i.test(line))) {
-      const gone = await occurrencesBefore(
-        calendar,
-        snapshot.calendarId,
-        series.id,
-        cutInstant,
-        signal,
-      );
-      const remaining = expected - gone;
-      if (remaining >= 1) remainingCount = remaining;
-    }
-    if (remainingCount === undefined) {
-      // No count to trust: the last occurrence the original series still had bounds the new one.
-      lastInstant = await lastOccurrenceAfter(
-        calendar,
-        snapshot.calendarId,
-        series.id,
-        cutInstant,
-        signal,
-      );
-    }
-  }
   try {
     const created = await calendar.insertEvent(
       snapshot.calendarId,
@@ -1383,8 +1382,7 @@ async function followSeries(
           cutInstant,
           zone,
           allDay: snapshot.before.allDay,
-          ...(remainingCount === undefined ? {} : { remainingCount }),
-          ...(lastInstant === undefined ? {} : { lastInstant }),
+          ...(series.lastOriginal === undefined ? {} : { lastOriginal: series.lastOriginal }),
         }),
       },
       signal,
@@ -1449,7 +1447,7 @@ async function runUpdate(
   signal: AbortSignal,
 ): Promise<ToolResult> {
   try {
-    return await runUpdateWork(calendar, args, context, actionId, signal);
+    return await runUpdateWork(calendar, args, actionId, signal);
   } catch (error) {
     if (error instanceof GoogleError) return writeFailureOf(error, signal);
     throw error;
@@ -1460,7 +1458,6 @@ async function runUpdate(
 async function runUpdateWork(
   calendar: WritableCalendarClient,
   args: UpdateArgs,
-  _context: ToolContext,
   actionId: string,
   signal: AbortSignal,
 ): Promise<ToolResult> {
@@ -1567,13 +1564,15 @@ function deleteDetail(
   scope: 'one' | 'following',
 ): string {
   const last = before.end.slice(0, 10);
-  const when = !before.allDay
-    ? `de ${frenchTime(before.start)} à ${frenchTime(before.end)}`
-    : before.start.slice(0, 10) === last
-      ? `toute la journée du ${frenchDay(before.start.slice(0, 10))}`
-      : `toute la journée du ${frenchDay(before.start.slice(0, 10))} au ${frenchDay(last)}`;
+  const day =
+    before.allDay && before.start.slice(0, 10) !== last
+      ? `du ${frenchDay(before.start.slice(0, 10))} au ${frenchDay(last)}`
+      : `le ${frenchDay(before.start.slice(0, 10))}`;
+  const when = before.allDay
+    ? 'toute la journée'
+    : `de ${frenchTime(before.start)} à ${frenchTime(before.end)}`;
   const lines = [
-    `Supprimer « ${before.title ?? '(sans titre)'} » le ${frenchDay(before.start.slice(0, 10))}, ${when}${
+    `Supprimer « ${before.title ?? '(sans titre)'} » ${day}, ${when}${
       before.location === undefined ? '' : `, à ${before.location}`
     } (agenda ${entry.name}).`,
     ...(before.description === undefined ? [] : [`Description : ${before.description}`]),

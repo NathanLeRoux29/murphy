@@ -133,6 +133,24 @@ export function withServerArgs(
 export const ACTION_PROPOSED =
   'Proposed to the owner: nothing is done yet. The owner confirms, edits or cancels it on a card ' +
   'under your reply. Never say it is done; a later message tells you what became of it.';
+export const BAD_ARGUMENTS =
+  'Not proposed: the arguments no longer fit the tool. Read the situation again, and propose ' +
+  'the action once more.';
+const BAD_ARGUMENTS_FOR_OWNER =
+  "Les arguments de l'action ne vont plus avec l'outil : annule-la et redemande-la.";
+
+/** The arguments as the tool's schema holds them: ones it refuses are a refusal, fixed. */
+function parseArguments(definition: ToolDefinition, args: unknown): unknown {
+  try {
+    return definition.parameters.parse(args);
+  } catch (error) {
+    if (error instanceof Error && error.name === 'ZodError') {
+      throw new ProposalRefusal(BAD_ARGUMENTS, BAD_ARGUMENTS_FOR_OWNER);
+    }
+    throw error;
+  }
+}
+
 export const BAD_PROPOSAL =
   'Not proposed: the card the tool built does not hold together. Nothing was done. Tell the ' +
   'owner, and propose the action again if it still makes sense.';
@@ -210,7 +228,7 @@ export async function reviewProposal(
     const args =
       definition.serverArgs === undefined
         ? modelArgs
-        : definition.parameters.parse(withServerArgs(definition, modelArgs, collected));
+        : parseArguments(definition, withServerArgs(definition, modelArgs, collected));
     return {
       args,
       proposal: parseProposal(await definition.proposal?.(args, scoped)),
@@ -284,7 +302,7 @@ export async function proposeAction(
       const args =
         definition.serverArgs === undefined
           ? modelArgs
-          : definition.parameters.parse(withServerArgs(definition, modelArgs, collected));
+          : parseArguments(definition, withServerArgs(definition, modelArgs, collected));
       return {
         args,
         proposal: parseProposal(await definition.proposal?.(args, scoped)),

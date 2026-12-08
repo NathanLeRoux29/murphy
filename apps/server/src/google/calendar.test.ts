@@ -690,6 +690,73 @@ describe('the writes of the calendar client', () => {
     );
   });
 
+  it('expands the occurrences of a series, its COUNT, EXDATE and RDATE applied', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Série de test',
+        start: { dateTime: '2026-12-01T10:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-12-01T11:00', timeZone: 'Europe/Paris' },
+        recurrence: [
+          'RRULE:FREQ=DAILY;COUNT=3',
+          'EXDATE;TZID=Europe/Paris:20261202T100000',
+          'RDATE;TZID=Europe/Paris:20261205T100000',
+        ],
+      },
+      signal,
+    );
+    const instances = await client.instances(PRIMARY, created.id, {}, signal);
+    // Three occurrences: the rule brought December 1, 2 and 3, the EXDATE took the 2nd out, the
+    // RDATE added the 5th.
+    expect(instances.map(({ start }) => start.dateTime)).toEqual([
+      '2026-12-01T09:00:00.000Z',
+      '2026-12-03T09:00:00.000Z',
+      '2026-12-05T09:00:00.000Z',
+    ]);
+    expect(instances.every(({ recurringEventId }) => recurringEventId === created.id)).toBe(true);
+  });
+
+  it('answers the instances the UNTIL of a cut leaves, and the deleted ones when asked', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Série coupée',
+        start: { dateTime: '2026-12-01T10:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-12-01T11:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=DAILY;COUNT=4'],
+      },
+      signal,
+    );
+    const id = created.id;
+    // The second occurrence is deleted, « only this one ».
+    await client.deleteEvent(PRIMARY, `${id}_20261202T090000Z`, {}, signal);
+    const kept = await client.instances(PRIMARY, id, {}, signal);
+    expect(kept.map(({ status }) => status)).toEqual(['confirmed', 'confirmed', 'confirmed']);
+    const every = await client.instances(PRIMARY, id, { showDeleted: true }, signal);
+    expect(every.map(({ status }) => status)).toEqual([
+      'confirmed',
+      'cancelled',
+      'confirmed',
+      'confirmed',
+    ]);
+    // The cut: the series ends before the third of January, the instances follow.
+    const before = await client.getEvent(PRIMARY, id, signal);
+    await client.patchEvent(
+      PRIMARY,
+      id,
+      { recurrence: ['RRULE:FREQ=DAILY;UNTIL=20261203T225959Z'] },
+      { ifMatch: before?.etag ?? '' },
+      signal,
+    );
+    const after = await client.instances(PRIMARY, id, { showDeleted: true }, signal);
+    // The deleted one shows the exception it became, the rule's own occurrences in UTC.
+    expect(after.map(({ start }) => start.dateTime)).toEqual([
+      '2026-12-01T09:00:00.000Z',
+      '2026-12-02T10:00:00+01:00',
+      '2026-12-03T09:00:00.000Z',
+    ]);
+  });
+
   it('sends the rules of a series a change brings, in the body Google reads', async () => {
     const before = await client.getEvent(PRIMARY, 'serie-atelier', signal);
     await client.patchEvent(
