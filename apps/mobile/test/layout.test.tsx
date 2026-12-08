@@ -132,14 +132,14 @@ describe('layout racine', () => {
     useSettingsStore.setState({ load: () => undefined });
     try {
       await renderRouter('./src/app');
-      expect(screen.queryByText('Salut, moi c’est Murphy.')).toBeNull();
+      expect(screen.queryByTestId('home-screen')).toBeNull();
       expect(SplashScreen.hide).not.toHaveBeenCalled();
 
       await act(() => {
         load();
       });
 
-      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+      expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
       expect(SplashScreen.hide).toHaveBeenCalled();
     } finally {
       useSettingsStore.setState({ load });
@@ -158,14 +158,14 @@ describe('layout racine', () => {
       return [loaded, null];
     });
     await renderRouter('./src/app');
-    expect(screen.queryByText('Salut, moi c’est Murphy.')).toBeNull();
+    expect(screen.queryByTestId('home-screen')).toBeNull();
     expect(SplashScreen.hide).not.toHaveBeenCalled();
 
     await act(() => {
       finishLoading();
     });
 
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
     expect(SplashScreen.hide).toHaveBeenCalled();
   });
 
@@ -174,7 +174,7 @@ describe('layout racine', () => {
 
     await renderRouter('./src/app');
 
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
     expect(SplashScreen.hide).toHaveBeenCalled();
   });
 
@@ -281,7 +281,7 @@ describe('layout racine', () => {
       expect(
         screen.getByTestId('startup-splash', { includeHiddenElements: true }),
       ).toBeOnTheScreen();
-      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+      expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
       expect(jest.mocked(SplashScreen.hide)).toHaveBeenCalled();
 
       await act(() => {
@@ -289,7 +289,7 @@ describe('layout racine', () => {
       });
 
       expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
-      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+      expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
     });
 
     it('ne revient pas au retour depuis l’arrière-plan : le clin d’œil ne joue qu’au lancement', async () => {
@@ -314,7 +314,7 @@ describe('layout racine', () => {
 
         expect(resumeActionWatch).toHaveBeenCalledWith('background');
         expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
-        expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+        expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
       } finally {
         resumeActionWatch.mockRestore();
       }
@@ -340,7 +340,7 @@ describe('layout racine', () => {
         jest.advanceTimersByTime(300);
       });
       expect(screen.queryByTestId('startup-splash', { includeHiddenElements: true })).toBeNull();
-      expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+      expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
     });
   });
 });

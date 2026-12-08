@@ -159,7 +159,7 @@ describe('navigation des réglages', () => {
 
     expect(screen).toHavePathname('/settings');
     expect(screen.getByLabelText('Adresse du serveur')).toBeOnTheScreen();
-    expect(screen.queryByText('Salut, moi c’est Murphy.')).toBeNull();
+    expect(screen.queryByTestId('home-screen')).toBeNull();
   });
 
   it('ouvre l’écran Personnalité depuis une ligne des réglages', async () => {
@@ -290,7 +290,7 @@ describe('navigation des réglages', () => {
     await press('Enregistrer');
 
     expect(screen).toHavePathname('/');
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
   });
 
   it('ouvre les Réglages quand les réglages enregistrés sont incomplets', async () => {
@@ -307,7 +307,7 @@ describe('navigation des réglages', () => {
     await renderRouter('./src/app');
 
     expect(screen).toHavePathname('/');
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
   });
 
   it('enregistre puis revient à l’accueil', async () => {
@@ -318,7 +318,7 @@ describe('navigation des réglages', () => {
     await press('Enregistrer');
 
     expect(screen).toHavePathname('/');
-    expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
+    expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
     expect(secureStoreData.get('murphy.serverUrl')).toBe(URL);
     expect(secureStoreData.get('murphy.accessToken')).toBe(TOKEN);
   });

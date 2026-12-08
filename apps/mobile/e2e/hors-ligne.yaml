@@ -1,6 +1,8 @@
-# Serveur coupé : l'adresse pointe vers un port où rien n'écoute, et le bandeau
-# « Murphy fait dodo » s'affiche. On attend le bandeau lui-même (son id, ou son texte) et non
-# « Murphy fait dodo » : la nuit, la mascotte de l'accueil porte le même libellé (#262).
+# Serveur coupé : l'adresse pointe vers un port où rien n'écoute. L'accueil montre alors son
+# propre écran « Murphy fait dodo » (#298) et le bandeau du haut ne s'affiche pas au-dessus de
+# lui ; ce parcours va donc voir les Réglages, qui gardent le bandeau.
+# On attend le bandeau lui-même (son id, ou son texte) et non « Murphy fait dodo » : l'accueil
+# et sa mascotte portent le même libellé (#262, #298).
 appId: dev.murphy.app
 name: Serveur injoignable
 tags:
@@ -10,9 +12,18 @@ env:
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Enregistrer
+# L'accueil montre « Murphy fait dodo » en grand, sans le bandeau du haut.
+- extendedWaitUntil:
+    visible: "Je n’arrive pas à joindre le serveur\\."
+    timeout: 20000
+- assertNotVisible:
+    id: offline-banner
+# Les autres écrans gardent le bandeau : les Réglages le montrent au-dessus d'eux.
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
 - extendedWaitUntil:
     visible:
       id: offline-banner
     timeout: 20000
-- assertVisible: Impossible de joindre le serveur\.
+- assertVisible: "Impossible de joindre le serveur\\."
 - takeScreenshot: hors-ligne

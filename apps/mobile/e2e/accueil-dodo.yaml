@@ -1,0 +1,32 @@
+# Accueil sans serveur : l'adresse pointe vers un port où rien n'écoute. À l'ouverture d'une
+# discussion neuve, l'accueil passe à « Murphy fait dodo » en grand, avec la mascotte endormie et
+# le bouton « Réessayer » (#298) ; le bandeau du haut ne s'affiche pas en plus, pour ne pas le
+# dire deux fois. « Réessayer » ne change rien tant que le serveur ne répond pas.
+appId: dev.murphy.app
+name: Accueil, serveur injoignable
+tags:
+  - hors-ligne
+env:
+  SERVER_URL: http://10.0.2.2:2
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-dodo
+    timeout: 20000
+- assertVisible: "Je n’arrive pas à joindre le serveur\\."
+- assertNotVisible:
+    id: offline-banner
+- tapOn:
+    id: home-retry
+# La vérification a fini : le texte du bouton est revenu (le serveur n'a pas répondu).
+- extendedWaitUntil:
+    visible: Réessayer
+    timeout: 20000
+# Le serveur ne répond toujours pas : l'accueil reste au dodo, bandeau toujours absent.
+- assertVisible:
+    id: home-dodo
+- assertNotVisible:
+    id: offline-banner
+- takeScreenshot: accueil-dodo

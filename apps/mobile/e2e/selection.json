@@ -1,7 +1,7 @@
 {
   "tags": {
     "reglages": "Écran Réglages, test de connexion et écran Personnalité",
-    "hors-ligne": "Bandeau « Murphy fait dodo » quand le serveur est injoignable",
+    "hors-ligne": "Serveur injoignable : l'accueil « Murphy fait dodo » et le bandeau du haut",
     "discussion": "Envoi d'un message, réponse en flux et titre automatique",
     "menu": "Menu de côté : liste, renommage et suppression des conversations",
     "sources": "Sources citées sous une réponse : numéros, pastille et liste",
@@ -34,6 +34,7 @@
     "apps/mobile/src/components/OfflineBanner.tsx": ["*"],
     "apps/mobile/src/components/useKeyboardShown.ts": ["*"],
     "apps/mobile/src/components/useReducedMotion.ts": ["*"],
+    "apps/mobile/src/components/useServerCheck.ts": ["*"],
     "apps/mobile/src/format/activity.ts": ["*"],
     "apps/mobile/src/format/groupByDate.ts": ["*"],
     "apps/mobile/src/format/memory.ts": ["*"],
@@ -47,7 +48,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/app/(drawer)/c/": [
       "discussion",
@@ -137,7 +139,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -187,7 +190,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
@@ -197,7 +201,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/PendingPhotos.tsx": [
       "discussion",
@@ -207,7 +212,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/PhotoIcons.tsx": [
       "discussion",
@@ -217,7 +223,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/usePhotoDraft.ts": [
       "discussion",
@@ -227,7 +234,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
@@ -287,7 +295,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/MessageList.tsx": [
       "discussion",
@@ -307,7 +316,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/PhotoViewer.tsx": [
       "discussion",
@@ -317,7 +327,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "hors-ligne"
     ],
     "apps/mobile/src/components/ToolSteps.tsx": [
       "discussion",
@@ -452,7 +463,8 @@
     "agenda-lire.yaml": 75,
     "agenda-supprimer.yaml": 65,
     "conversation.yaml": 95,
-    "hors-ligne.yaml": 28,
+    "accueil-dodo.yaml": 48,
+    "hors-ligne.yaml": 30,
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,
     "message.yaml": 50,

@@ -8,6 +8,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { OfflineBanner } from '../../src/components/OfflineBanner';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { useOpeningScreenStore } from '../../src/state/openingScreen';
 import { CONVERSATION_ID, conversation, envelope, json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { spacing } from '../../src/theme';
@@ -91,6 +92,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
   useConversationStore.setState({ connectivity: 'online', redirect: null, conversations: [] });
+  useOpeningScreenStore.setState({ inView: false });
 });
 
 describe('bandeau « Murphy fait dodo »', () => {
@@ -187,6 +189,26 @@ describe('bandeau « Murphy fait dodo »', () => {
     expect(screen.getByTestId('screen')).toHaveTextContent('marge 0');
   });
 
+  it('s’efface quand l’accueil est en vue : c’est lui qui montre « Murphy fait dodo » (#298)', async () => {
+    await renderBanner();
+    await goOffline();
+    expect(screen.getByTestId('offline-banner')).toBeOnTheScreen();
+
+    await act(() => {
+      useOpeningScreenStore.getState().setInView(true);
+    });
+
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    // Les écrans récupèrent leur marge du haut : le bandeau ne la prend plus.
+    expect(screen.getByTestId('screen')).toHaveTextContent('marge 24');
+
+    await act(() => {
+      useOpeningScreenStore.getState().setInView(false);
+    });
+    expect(screen.getByTestId('offline-banner')).toBeOnTheScreen();
+    expect(screen.getByTestId('screen')).toHaveTextContent('marge 0');
+  });
+
   it('a un bouton « Réessayer » d’au moins 44 px', async () => {
     await renderBanner();
     await goOffline();
@@ -267,6 +289,38 @@ describe('bandeau « Murphy fait dodo »', () => {
       await waitFor(() => {
         expect(screen.queryByText('Murphy fait dodo')).toBeNull();
       });
+    });
+
+    it('abandonne la vérification au bout de 3 s, comme la lecture des phrases (#298)', async () => {
+      jest.useFakeTimers();
+      try {
+        // Un serveur qui ne répond jamais : la vérification attend son abandon, pas la réponse.
+        fetchMock.mockImplementation(
+          (_input: Parameters<typeof appFetch>[0], init: RequestInit = {}) =>
+            new Promise<Response>((_resolve, reject) => {
+              init.signal?.addEventListener('abort', () => {
+                reject(init.signal?.reason as Error);
+              });
+            }),
+        );
+        await renderBanner();
+        await goOffline();
+
+        await fireEvent.press(retryButton());
+
+        await jest.advanceTimersByTimeAsync(2_999);
+        expect(retryButton()).toBeDisabled();
+
+        await jest.advanceTimersByTimeAsync(1);
+        await waitFor(() => {
+          expect(retryButton()).toBeEnabled();
+        });
+        // Le serveur n'a pas répondu : le bandeau reste, et une nouvelle vérification est possible.
+        expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+        expect(useConversationStore.getState().connectivity).toBe('offline');
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('laisse le bandeau si le serveur reste injoignable, et permet de réessayer', async () => {

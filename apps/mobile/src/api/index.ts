@@ -7,7 +7,7 @@ import { createCalendarClient } from './calendar';
 import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
 import { fetch } from './fetch';
-import { createGreetingsClient } from './greetings';
+import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
 import { createMemoryClient } from './memory';
 import type { StreamDeps } from './stream';
 import { systemSleep, systemTimers } from './timers';
@@ -42,9 +42,25 @@ export const calendarApi = createCalendarClient({ getSettings: currentSettings, 
 
 /**
  * The app's client of the greetings' route (`GET /greetings`): the opening screen's background
- * refresh of the personalized phrases uses it (#264).
+ * refresh of the personalized phrases uses it (#264). Its read is also the screen's server check
+ * (#298): it runs on the short delay `GREETINGS_TIMEOUT_MS`, not the client's default one.
  */
-export const greetingsApi = createGreetingsClient({ getSettings: currentSettings, fetch });
+export const greetingsApi = createGreetingsClient({
+  getSettings: currentSettings,
+  fetch,
+  timeoutMs: GREETINGS_TIMEOUT_MS,
+});
+
+/**
+ * The client of the server check (`/health`): the « Réessayer » buttons use it. The check must
+ * not hang the screen for the client's default 15 s: it runs on the same short delay as the
+ * greetings read that serves as the opening screen's check (#298).
+ */
+export const checkApi = createApiClient({
+  getSettings: currentSettings,
+  fetch,
+  timeoutMs: GREETINGS_TIMEOUT_MS,
+});
 
 /**
  * What the app's reply streams need (`sendMessage`, `retryLastReply`), with what the app says of

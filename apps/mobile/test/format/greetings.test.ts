@@ -88,6 +88,56 @@ describe('les listes de phrases', () => {
     for (const greeting of all) expect(greeting.question.length).toBeGreaterThan(0);
   });
 
+  it('réécrit les phrases de secours, toutes chaleureuses (maquette accueil v2, section 3)', () => {
+    const titlesOf = (list: readonly Greeting[]): string[] =>
+      list.map((greeting) => greeting.title);
+    expect({
+      morning: titlesOf(MOMENT_GREETINGS.morning),
+      noon: titlesOf(MOMENT_GREETINGS.noon),
+      afternoon: titlesOf(MOMENT_GREETINGS.afternoon),
+      evening: titlesOf(MOMENT_GREETINGS.evening),
+      night: titlesOf(MOMENT_GREETINGS.night),
+    }).toEqual({
+      morning: [
+        'Bonjour ! Bien dormi ?',
+        'Bonjour ! Prêt pour la journée ?',
+        'Un café, et on s’y met ensemble ?',
+        'Bonjour ! Une idée pour aujourd’hui ?',
+      ],
+      noon: [
+        'Bon appétit !',
+        'Une petite pause ensemble ?',
+        'Salut ! Envie de souffler un peu ?',
+        'Bon appétit ! Je suis là si besoin.',
+      ],
+      afternoon: [
+        'Comment se passe ta journée ?',
+        'Salut ! Besoin d’un coup de main ?',
+        'Une question pour cet après-midi ?',
+        'Salut ! Je suis tout à toi.',
+      ],
+      evening: [
+        'Bonsoir ! Ta journée s’est bien passée ?',
+        'Bonsoir ! Envie de te poser un peu ?',
+        'Salut ! Qu’est-ce qu’on fait ce soir ?',
+        'Bonsoir ! Une envie pour ce soir ?',
+      ],
+      night: [
+        'Encore debout ? Je suis là.',
+        'Une dernière chose avant de dormir ?',
+        'Tu ne dors pas ? On discute un peu ?',
+        'Il est tard, prends soin de toi.',
+      ],
+    });
+    // Les phrases du week-end restent inchangées.
+    expect(titlesOf(WEEKEND_GREETINGS)).toEqual([
+      'C’est le week-end ! Un plan en tête ?',
+      'Bon week-end ! On en profite ?',
+      'Salut ! Quoi de neuf ce week-end ?',
+      'Week-end ! Une idée de sortie ?',
+    ]);
+  });
+
   it('garde la présentation d’origine pour la première ouverture', () => {
     expect(INTRO_GREETING).toEqual({
       title: 'Salut, moi c’est Murphy.',
@@ -144,48 +194,46 @@ describe('tirage de la phrase', () => {
     }
   });
 
-  it('mêle les phrases personnalisées aux préenregistrées du moment, et les rend deux fois plus probables', () => {
+  it('tire seulement parmi les phrases personnalisées quand il y en a', () => {
     const personalized: Greeting[] = [
       { title: 'Salut Sam ! Prêt pour la muscu de ce soir ?', question: 'On y va ?' },
+      { title: 'Alors, Lisbonne, ça se précise ?', question: 'On regarde les vols ?' },
     ];
     const now = weekdayAt(9);
-    const pool = poolOf(now);
-    // Chaque personnalisée entre deux fois : la liste porte 4 préenregistrées + 2 fois la sienne.
-    const expectedPool = [...pool, personalized[0], personalized[0]];
-    expect(expectedPool).toHaveLength(6);
-    // Une préenregistrée reste atteignable (début de la liste)…
-    expect(pickGreeting({ now, random: () => 0, personalized })).toBe(pool[0]);
-    // … comme une personnalisée (fin de la liste), deux fois plus probable qu'une préenregistrée.
-    expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[0]);
-    // Le tirage reste borné par la liste mêlée, pas par celle du moment seul.
-    expect(expectedPool).toContain(pickGreeting({ now, random: () => 0.9, personalized }));
-    // Le poids ×2 se voit au milieu de la liste : au-delà des 4 préenregistrées (4/6, 5/6), le
-    // tirage tombe sur la personnalisée. Entrée une seule fois, ces hasards donneraient les
-    // dernières préenregistrées (la liste n'aurait que 5 places).
-    expect(pickGreeting({ now, random: () => 4 / 6, personalized })).toBe(personalized[0]);
-    expect(pickGreeting({ now, random: () => 5 / 6, personalized })).toBe(personalized[0]);
-    expect(pool[3]).not.toBe(personalized[0]);
+    const preRegistered = poolOf(now);
+    // Chaque part du tirage, du début à la fin, tombe sur une personnalisée : les phrases
+    // préenregistrées ne servent plus qu'en secours, quand Murphy n'a rien préparé.
+    for (let part = 0; part < 20; part += 1) {
+      expect(personalized).toContain(pickGreeting({ now, random: () => part / 20, personalized }));
+    }
+    expect(pickGreeting({ now, random: () => 0, personalized })).toBe(personalized[0]);
+    expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[1]);
+    expect(MOMENT_GREETINGS.morning).not.toContain(
+      pickGreeting({ now, random: () => 0.5, personalized }),
+    );
+    expect(preRegistered).not.toContain(pickGreeting({ now, random: () => 0.5, personalized }));
   });
 
-  it('mêle les phrases personnalisées à celles du week-end, comme au reste', () => {
+  it('ne mêle pas les phrases du week-end quand des phrases personnalisées existent', () => {
     const personalized: Greeting[] = [
       { title: 'Alors, Lisbonne, ça se précise ?', question: 'On regarde les vols ?' },
     ];
     const now = weekendAt('saturday', 9);
-    // Le début de la liste mêlée garde les préenregistrées, week-end compris.
-    expect(pickGreeting({ now, random: () => 0, personalized })).toBe(poolOf(now)[0]);
-    // La fin porte les personnalisées, entrées deux fois.
-    expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[0]);
+    // Le samedi, le tirage porte quand même sur les personnalisées seules.
+    expect(pickGreeting({ now, random: () => 0, personalized })).toBe(personalized[0]);
+    expect(WEEKEND_GREETINGS).not.toContain(pickGreeting({ now, random: () => 0.9, personalized }));
   });
 
-  it('garde le tirage de la nuit quand une phrase personnalisée existe : la mascotte reste en dodo', () => {
+  it('garde le tirage de la nuit parmi les personnalisées quand il y en a', () => {
     const personalized: Greeting[] = [
       { title: 'Encore debout ? Une dernière chose ?', question: 'On y regarde ?' },
     ];
     const now = weekendAt('saturday', 2);
-    // La nuit, la liste du moment seul compte : le week-end n'y entre pas, la personnalisée oui.
-    expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[0]);
-    expect(MOMENT_GREETINGS.night).toContain(pickGreeting({ now, random: () => 0, personalized }));
+    // La nuit comme le jour : des personnalisées, et rien d'autre.
+    expect(pickGreeting({ now, random: () => 0, personalized })).toBe(personalized[0]);
+    expect(MOMENT_GREETINGS.night).not.toContain(
+      pickGreeting({ now, random: () => 0.9, personalized }),
+    );
   });
 
   it('par défaut, tire au hasard avec Math.random', () => {
