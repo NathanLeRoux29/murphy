@@ -300,6 +300,7 @@ describe('startServer', { timeout: 20_000 }, () => {
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
+        'calculate',
         'search_conversations',
         'memory',
       ]);
@@ -332,6 +333,7 @@ describe('startServer', { timeout: 20_000 }, () => {
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
+        'calculate',
         'search_conversations',
         'memory',
         'web_search',
@@ -356,6 +358,7 @@ describe('startServer', { timeout: 20_000 }, () => {
 
       expect(inputs[0]?.tools?.definitions.map((definition) => definition.name)).toEqual([
         'datetime',
+        'calculate',
         'search_conversations',
         'memory',
       ]);

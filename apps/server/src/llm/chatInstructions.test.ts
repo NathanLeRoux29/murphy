@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { createDb } from '../db/client.js';
 import type { CardFact } from '../memory/replyMemory.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
+import { CALCULATE_TOOL_NAME } from '../tools/calculate.js';
 import { DATETIME_TOOL_NAME } from '../tools/date.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import { READ_PAGE_TOOL_NAME } from '../tools/readPage.js';
@@ -11,6 +12,7 @@ import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import {
+  CALCULATE_INSTRUCTIONS,
   CALENDAR_INSTRUCTIONS,
   CALENDAR_UNAVAILABLE,
   chatInstructions,
@@ -34,7 +36,7 @@ describe('chatInstructions', () => {
       db.close();
     });
     expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
-      DEFAULT_PERSONALITY,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}`,
     );
   });
 
@@ -45,7 +47,7 @@ describe('chatInstructions', () => {
     });
     db.settings.put('personality', 'Tu es direct et efficace.');
     expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
-      'Tu es direct et efficace.',
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}`,
     );
   });
 
@@ -56,7 +58,7 @@ describe('chatInstructions', () => {
     });
     db.settings.put('personality', '   ');
     expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
-      DEFAULT_PERSONALITY,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}`,
     );
   });
 
@@ -67,7 +69,7 @@ describe('chatInstructions', () => {
     });
     db.settings.put('personality', 'a'.repeat(PERSONALITY_MAX_LENGTH + 1));
     expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).toBe(
-      'a'.repeat(PERSONALITY_MAX_LENGTH),
+      `${'a'.repeat(PERSONALITY_MAX_LENGTH)}\n\n${CALCULATE_INSTRUCTIONS}`,
     );
   });
 
@@ -77,7 +79,7 @@ describe('chatInstructions', () => {
       db.close();
     });
     expect(chatInstructions(db, { webSearch: true, conversationSearch: false })).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
     );
   });
 
@@ -88,7 +90,7 @@ describe('chatInstructions', () => {
     });
     db.settings.put('personality', 'Tu es direct et efficace.');
     expect(chatInstructions(db, { webSearch: true, conversationSearch: false })).toBe(
-      `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
     );
   });
 
@@ -99,7 +101,7 @@ describe('chatInstructions', () => {
     });
     db.settings.put('personality', 'Tu es direct et efficace.');
     expect(chatInstructions(db, { webSearch: false, conversationSearch: true })).toBe(
-      `Tu es direct et efficace.\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     );
   });
 
@@ -109,7 +111,7 @@ describe('chatInstructions', () => {
       db.close();
     });
     expect(chatInstructions(db, { webSearch: true, conversationSearch: true })).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
     );
   });
 
@@ -125,6 +127,7 @@ describe('chatInstructions', () => {
     ).toBe(
       [
         'Tu es direct et efficace.',
+        CALCULATE_INSTRUCTIONS,
         MEMORY_INSTRUCTIONS,
         memoryCardSection(card),
         WEB_SEARCH_INSTRUCTIONS,
@@ -140,7 +143,9 @@ describe('chatInstructions', () => {
     });
     expect(
       chatInstructions(db, { webSearch: false, conversationSearch: false, memoryCard: [] }),
-    ).toBe(`${DEFAULT_PERSONALITY}\n\n${MEMORY_INSTRUCTIONS}\n\n${memoryCardSection([])}`);
+    ).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}\n\n${memoryCardSection([])}`,
+    );
   });
 
   it('keeps the whole block after a personality cut at its maximum length', () => {
@@ -150,7 +155,7 @@ describe('chatInstructions', () => {
     });
     db.settings.put('personality', 'a'.repeat(PERSONALITY_MAX_LENGTH + 1));
     expect(chatInstructions(db, { webSearch: true, conversationSearch: false })).toBe(
-      `${'a'.repeat(PERSONALITY_MAX_LENGTH)}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
+      `${'a'.repeat(PERSONALITY_MAX_LENGTH)}\n\n${CALCULATE_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}`,
     );
   });
 });
@@ -219,6 +224,7 @@ describe('REPORT_ISSUE_INSTRUCTIONS', () => {
     expect(instructions(true)).toBe(
       [
         DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
         WEB_SEARCH_INSTRUCTIONS,
         CONVERSATION_SEARCH_INSTRUCTIONS,
         REPORT_ISSUE_INSTRUCTIONS,
@@ -230,6 +236,7 @@ describe('REPORT_ISSUE_INSTRUCTIONS', () => {
     expect(instructions(false)).toBe(
       [
         DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
         WEB_SEARCH_INSTRUCTIONS,
         CONVERSATION_SEARCH_INSTRUCTIONS,
         REPORT_ISSUE_UNAVAILABLE,
@@ -299,6 +306,7 @@ describe('PHOTO_INSTRUCTIONS', () => {
     expect(instructions(true)).toBe(
       [
         DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
         MEMORY_INSTRUCTIONS,
         memoryCardSection([]),
         PHOTO_INSTRUCTIONS,
@@ -354,6 +362,7 @@ describe('CALENDAR_INSTRUCTIONS', () => {
     ).toBe(
       [
         DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
         WEB_SEARCH_INSTRUCTIONS,
         CONVERSATION_SEARCH_INSTRUCTIONS,
         CALENDAR_INSTRUCTIONS,
@@ -363,7 +372,9 @@ describe('CALENDAR_INSTRUCTIONS', () => {
   });
 
   it('give way to one line saying the function is not wired on this server, when it is not offered', () => {
-    expect(instructions(false)).toBe(`${DEFAULT_PERSONALITY}\n\n${CALENDAR_UNAVAILABLE}`);
+    expect(instructions(false)).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}`,
+    );
     expect(CALENDAR_UNAVAILABLE).not.toContain('\n');
     expect(CALENDAR_UNAVAILABLE).toContain("n'est pas branchée sur ce serveur");
     expect(instructions(undefined)).not.toContain(CALENDAR_UNAVAILABLE);
@@ -632,5 +643,57 @@ describe('MEMORY_INSTRUCTIONS', () => {
       expect(text).not.toMatch(/[^\P{C}\n]/u);
       expect(text).not.toMatch(/[^\P{Z} ]/u);
     }
+  });
+});
+
+describe('CALCULATE_INSTRUCTIONS', () => {
+  function instructions(): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, { webSearch: false, conversationSearch: false });
+  }
+
+  it('travel with every reply, whatever the tools the server offers: calculate needs no service', () => {
+    expect(instructions()).toContain(CALCULATE_INSTRUCTIONS);
+  });
+
+  it('name the tool, and send the model to it as soon as a numeric result matters', () => {
+    expect(CALCULATE_INSTRUCTIONS).toContain(CALCULATE_TOOL_NAME);
+    const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) =>
+      line.includes(CALCULATE_TOOL_NAME),
+    );
+    expect(rule).toContain('au lieu de calculer de tête');
+  });
+
+  it('teach the French notation: the decimal comma, the semicolon between arguments', () => {
+    for (const part of ['3,5', 'point-virgule', 'round(3,14159; 2)']) {
+      expect(CALCULATE_INSTRUCTIONS).toContain(part);
+    }
+  });
+
+  it('teach the percentage, as a hundredth', () => {
+    const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) => line.includes('%'));
+    expect(rule).toContain('20/100');
+  });
+
+  it('teach the unit conversions, in English units, with `to`', () => {
+    const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) => line.includes('to km'));
+    expect(rule).toContain('to');
+    expect(rule).toContain('degF');
+  });
+
+  it('send the currency rates to the web search, the tool knows none', () => {
+    expect(CALCULATE_INSTRUCTIONS).toContain('taux de change');
+  });
+
+  it('tell the model to reword a refused expression, not to insist', () => {
+    expect(CALCULATE_INSTRUCTIONS).toContain('reformule');
+  });
+
+  it('hold only visible characters and plain spaces', () => {
+    expect(CALCULATE_INSTRUCTIONS).not.toMatch(/[^\P{C}\n]/u);
+    expect(CALCULATE_INSTRUCTIONS).not.toMatch(/[^\P{Z} ]/u);
   });
 });

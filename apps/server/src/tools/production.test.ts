@@ -19,12 +19,12 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers the date and time tool, the search in the conversations and the memory without web tools: no weather tool', () => {
+  it('registers the date and time tool, the calculation tool, the search in the conversations and the memory without web tools: no weather tool', () => {
     // The weather comes from web search (`WEB_SEARCH_INSTRUCTIONS`).
     const names = createProductionTools({})
       .all()
       .map((tool) => tool.name);
-    expect(names).toEqual(['datetime', 'search_conversations', 'memory']);
+    expect(names).toEqual(['datetime', 'calculate', 'search_conversations', 'memory']);
   });
 
   it('adds the reading tool of the agenda and the three writes when it is given the calendar', () => {
@@ -43,6 +43,7 @@ describe('createProductionTools', () => {
       .map((tool) => tool.name);
     expect(names).toEqual([
       'datetime',
+      'calculate',
       'search_conversations',
       'memory',
       'calendar_events',
@@ -57,7 +58,13 @@ describe('createProductionTools', () => {
     const names = createProductionTools({ issues: tracker })
       .all()
       .map((tool) => tool.name);
-    expect(names).toEqual(['datetime', 'search_conversations', 'memory', 'report_issue']);
+    expect(names).toEqual([
+      'datetime',
+      'calculate',
+      'search_conversations',
+      'memory',
+      'report_issue',
+    ]);
   });
 
   it('adds the web tools when they are given their services, and runs them on them', async () => {
@@ -69,6 +76,7 @@ describe('createProductionTools', () => {
     }).all();
     expect(tools.map((tool) => tool.name)).toEqual([
       'datetime',
+      'calculate',
       'search_conversations',
       'memory',
       'web_search',
