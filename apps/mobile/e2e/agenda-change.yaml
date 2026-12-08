@@ -2,10 +2,12 @@
 # échoue, la carte dit « L'événement a changé depuis la proposition. » et ne propose que « Revoir »
 # (et « Annuler ») ; « Revoir » relit Google et rend la carte à l'attente, avec la note de la
 # relecture ; « Appliquer » applique alors la modification.
-# « avance la musculation change42 » fait proposer le déplacement de la musculation, le titre de
-# l'événement portant le mot qui fait changer l'événement ailleurs au faux Google avant la
-# première application (E2E_CALENDAR_UPDATE_TRIGGER et E2E_CALENDAR_CHANGED_WORD, dans
-# apps/server/test/e2eServer.ts, FAKE_GOOGLE_CHANGED_WORD dans apps/server/test/fakeGoogle.ts).
+# « avance la natation change42 » fait proposer le déplacement de la natation, l'événement dédié
+# au scénario, sur son jour à lui (les scénarios de l'agenda ne se partagent aucun événement, et
+# repartent chacun des leurs à chaque passe), dont le titre porte le mot qui fait changer
+# l'événement ailleurs au faux Google avant la première application (E2E_CALENDAR_UPDATE_TRIGGER
+# et E2E_CALENDAR_CHANGED_WORD, dans apps/server/test/e2eServer.ts, FAKE_GOOGLE_CHANGED_WORD dans
+# apps/server/test/fakeGoogle.ts).
 appId: dev.murphy.app
 name: Événement changé ailleurs, puis « Revoir »
 tags:
@@ -18,7 +20,7 @@ env:
 - tapOn: Ouvrir le menu
 - tapOn: Nouvelle discussion
 - tapOn: Message pour Murphy
-- inputText: Avance la musculation change42
+- inputText: Avance la natation change42
 - tapOn: Envoyer
 - extendedWaitUntil:
     visible:
@@ -26,9 +28,9 @@ env:
     timeout: 30000
 # La carte « avant → après » : l'ancien créneau barré, le nouveau dessous.
 - assertVisible: Modifier un événement
-- assertVisible: Musculation
-- assertVisible: 'jeu\. 15 janv\. · 9 h–10 h'
-- assertVisible: 'jeu\. 15 janv\. · 11 h–12 h'
+- assertVisible: Natation
+- assertVisible: 'jeu\. 22 janv\. · 9 h–10 h'
+- assertVisible: 'jeu\. 22 janv\. · 11 h–12 h'
 - assertVisible:
     id: action-card-confirm
     text: Appliquer
@@ -58,13 +60,13 @@ env:
     text: Appliquer
 
 # « Appliquer » : la modification passe cette fois. Le titre de l'événement est celui que le
-# faux modèle propose (« Musculation change42 », le mot qui fait refuser la première fois).
+# faux modèle propose (« Natation change42 », le mot qui fait refuser la première fois).
 - tapOn:
     id: action-card-confirm
 - extendedWaitUntil:
     visible:
       id: action-line
-      text: 'Modifié : Musculation change42, jeudi 15 janvier, de 11 h à 12 h.*'
+      text: 'Modifié : Natation change42, jeudi 22 janvier, de 11 h à 12 h.*'
     timeout: 20000
 - assertNotVisible:
     id: action-card

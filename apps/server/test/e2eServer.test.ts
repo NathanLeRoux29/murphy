@@ -11,6 +11,7 @@ import {
 } from '../src/tools/calendarWrite.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
+import { FAKE_GOOGLE_OUTAGE_WORD } from './fakeGoogle.js';
 import {
   E2E_ACCESS_TOKEN,
   E2E_ACTION_ASYNC_TRIGGER,
@@ -146,7 +147,10 @@ function capturing(fakes: FakeLlm[]) {
  * Starts the e2e server and keeps its fake model, to queue answers and read its requests. Its web
  * searches answer at once, unless `searchDelay` keeps the delay the flows get.
  */
-async function startWithFake({ searchDelay = false }: { searchDelay?: boolean } = {}): Promise<{
+async function startWithFake({
+  searchDelay = false,
+  calendarDelay = false,
+}: { searchDelay?: boolean; calendarDelay?: boolean } = {}): Promise<{
   fake: FakeLlm;
   url: string;
 }> {
@@ -156,6 +160,7 @@ async function startWithFake({ searchDelay = false }: { searchDelay?: boolean } 
     loggerStream: silent,
     startFake: capturing(fakes),
     ...(searchDelay ? {} : { searchDelayMs: 0 }),
+    ...(calendarDelay ? {} : { calendarDelayMs: 0 }),
   });
   const [fake] = fakes;
   if (fake === undefined) throw new Error('the fake model should have started');
@@ -442,7 +447,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
   });
 
   it(`reading the agenda takes ${String(E2E_CALENDAR_DELAY_MS)} ms by default: the status line stays long enough for the flows to see it`, async () => {
-    const { url } = await startWithFake();
+    const { url } = await startWithFake({ calendarDelay: true });
     const started = performance.now();
 
     const { text } = await sendInNewConversation(url, `Dis, ${E2E_CALENDAR_TRIGGER} ?`);
@@ -777,8 +782,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(action.tool).toBe(CALENDAR_UPDATE_TOOL_NAME);
     expect(action.proposal.calendar).toMatchObject({
       operation: 'update',
-      event: { title: 'Musculation', start: '2026-01-15T11:00', end: '2026-01-15T12:00' },
-      before: { start: '2026-01-15T09:00', end: '2026-01-15T10:00' },
+      event: { title: 'Natation', start: '2026-01-22T11:00', end: '2026-01-22T12:00' },
+      before: { start: '2026-01-22T09:00', end: '2026-01-22T10:00' },
     });
 
     expect(
@@ -1166,5 +1171,156 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     server = undefined;
     expect(existsSync(running.dataDir)).toBe(false);
     await expect(fetch(`${url}/health`)).rejects.toThrow();
+  });
+});
+
+/**
+ * The five agenda flows, played one after the other on one server, as the Maestro flows call it:
+ * each one gets what it expects at every pass, whatever ran before it on the same server, and
+ * whatever its own previous pass left behind — each scenario restarts from its own dedicated
+ * events, on days or slots that never cross.
+ */
+describe('startE2eServer, the agenda flows one after the other on one server', () => {
+  /** Reads the agenda: the reply is the fixed list of the day's events, agenda named. */
+  async function agendaLire(url: string): Promise<void> {
+    const { text } = await sendInNewConversation(url, `Dis, ${E2E_CALENDAR_TRIGGER} ?`);
+    expect(text).toBe(E2E_CALENDAR_REPLY);
+  }
+
+  /** Creates the overlapping event: one overlap, the dedicated one, before and after the edit. */
+  async function agendaCreer(url: string): Promise<void> {
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_CREATE_OVERLAP_TRIGGER} ma musculation`,
+    );
+    const action = onlyAction(events);
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'create',
+      event: { title: 'Garagiste', start: '2026-01-15T09:30', end: '2026-01-15T10:30' },
+    });
+    expect(action.proposal.calendar?.overlaps).toMatchObject({
+      count: 1,
+      items: [{ title: 'Musculation', start: '2026-01-15T09:00', end: '2026-01-15T10:00' }],
+    });
+
+    // The panel's « Enregistrer »: the title and the end changed, the empty place and
+    // description sent as they stand.
+    const edited = await call(`${url}/actions/${action.id}`, {
+      method: 'PATCH',
+      body: {
+        args: {
+          ...action.args,
+          title: 'Garage',
+          start: '2026-01-15T09:30',
+          end: '2026-01-15T11:00',
+          allDay: false,
+          location: '',
+          description: '',
+        },
+      },
+    });
+    const updated = (await edited.json()) as Action;
+    expect(updated.proposal.calendar).toMatchObject({
+      event: { title: 'Garage', start: '2026-01-15T09:30', end: '2026-01-15T11:00' },
+    });
+    expect(updated.proposal.calendar?.overlaps).toMatchObject({
+      count: 1,
+      items: [{ title: 'Musculation' }],
+    });
+
+    expect(
+      await (
+        await call(`${url}/actions/${action.id}/decision`, {
+          method: 'POST',
+          body: { decision: 'confirm' },
+        })
+      ).json(),
+    ).toMatchObject({ state: 'done', result: { label: 'Événement créé' } });
+  }
+
+  /** Deletes one occurrence of the series, then cancels: the proposal is the same at every pass. */
+  async function agendaSupprimer(url: string): Promise<void> {
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER}`,
+    );
+    const action = onlyAction(events);
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'delete',
+      event: { title: 'Atelier', start: '2026-01-15T14:00', end: '2026-01-15T15:00' },
+      recurrence: 'Chaque semaine, le jeudi',
+      scope: 'one',
+    });
+    expect(
+      await (
+        await call(`${url}/actions/${action.id}/decision`, {
+          method: 'POST',
+          body: { decision: 'cancel' },
+        })
+      ).json(),
+    ).toMatchObject({ state: 'cancelled' });
+  }
+
+  /** Moves the dedicated event, refused once as changed elsewhere, then applied after « Revoir ». */
+  async function agendaChanger(url: string): Promise<void> {
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_UPDATE_TRIGGER} ${E2E_CALENDAR_CHANGED_WORD}`,
+    );
+    const action = onlyAction(events);
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'update',
+      event: { title: `Natation ${E2E_CALENDAR_CHANGED_WORD}`, start: '2026-01-22T11:00' },
+      before: { title: 'Natation', start: '2026-01-22T09:00', end: '2026-01-22T10:00' },
+    });
+    const decide = (decision: string) =>
+      call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'failed',
+      failure: 'changed',
+    });
+    expect(await (await decide('review')).json()).toMatchObject({ state: 'pending' });
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Événement modifié' },
+    });
+  }
+
+  /** Creates the outage event: the first creation breaks down, the retry creates it. */
+  async function agendaGoogleInjoignable(url: string): Promise<void> {
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_CREATE_OUTAGE_TRIGGER}`,
+    );
+    const action = onlyAction(events);
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'create',
+      event: { title: `Garage en ${FAKE_GOOGLE_OUTAGE_WORD}`, start: '2026-01-21T10:30' },
+    });
+    const decide = (decision: string) =>
+      call(`${url}/actions/${action.id}/decision`, { method: 'POST', body: { decision } });
+
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'failed',
+      failure: 'outage',
+    });
+    expect(await (await decide('confirm')).json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Événement créé' },
+    });
+  }
+
+  it('plays them twice, first in one order then in the reverse one, each one getting what it expects', async () => {
+    const { url } = await startWithFake();
+    const forward = [
+      agendaLire,
+      agendaCreer,
+      agendaSupprimer,
+      agendaChanger,
+      agendaGoogleInjoignable,
+    ];
+    for (const step of forward) await step(url);
+    for (const step of [...forward].reverse()) await step(url);
   });
 });

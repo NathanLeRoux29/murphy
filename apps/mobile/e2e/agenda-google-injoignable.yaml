@@ -3,7 +3,8 @@
 # l'événement, qui n'est créé qu'une fois (le faux Google refuse la première tentative, puis
 # l'accepte : FAKE_GOOGLE_OUTAGE_WORD, dans apps/server/test/fakeGoogle.ts).
 # « ajoute un rendez vous en panne » fait proposer une création dont le titre porte le mot de la
-# panne (E2E_CALENDAR_CREATE_OUTAGE_TRIGGER, dans apps/server/test/e2eServer.ts).
+# panne, sur son jour à lui, comme chaque scénario de l'agenda (E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
+# dans apps/server/test/e2eServer.ts).
 appId: dev.murphy.app
 name: Google Agenda injoignable, puis « Réessayer »
 tags:
@@ -23,7 +24,7 @@ env:
       id: action-card
     timeout: 30000
 - assertVisible: Nouvel événement
-- assertVisible: Garagiste en panne
+- assertVisible: Garage en panne
 
 - tapOn:
     id: action-card-confirm
@@ -46,7 +47,7 @@ env:
 - extendedWaitUntil:
     visible:
       id: action-line
-      text: 'Créé : Garagiste en panne, jeudi 15 janvier, de 10 h 30 à 11 h 30.*'
+      text: 'Créé : Garage en panne, mercredi 21 janvier, de 10 h 30 à 11 h 30.*'
     timeout: 20000
 - assertNotVisible:
     id: action-card

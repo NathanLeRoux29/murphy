@@ -128,6 +128,18 @@ export interface FakeGoogle {
   written: unknown[];
   /** The failures of the next requests, one per request, in order: `undefined` lets one through. */
   failures: (FakeGoogleFailure | undefined)[];
+  /**
+   * Puts an event back as the end-to-end scenario started it, in place of the one the previous
+   * pass left (its title, its times, whatever the writes changed): the one-shots that watch it
+   * (the change refused once) are armed again, since the event is another one.
+   */
+  restoreEvent(eventId: string, initial: Partial<Omit<FakeEvent, 'id' | 'calendarId'>>): void;
+  /**
+   * Removes the events a previous pass of an end-to-end scenario left behind, the ones whose
+   * summary starts with the prefix, and arms their one-shots again (the creation that breaks
+   * down once): a new pass starts clean.
+   */
+  forgetEvents(summaryPrefix: string): void;
   /** Answers the requests held by `delay`, as if nothing went wrong. */
   release(): void;
   /** A new valid access token, without going through the token endpoint. */
@@ -1049,6 +1061,23 @@ export async function startFakeGoogle({
     failures: [],
     release() {
       for (const resolve of held.splice(0)) resolve();
+    },
+    restoreEvent(eventId, initial) {
+      const index = fake.events.findIndex((event) => event.id === eventId);
+      if (index === -1) return;
+      // Another event in its place: the versions and the one-shots keyed by the old one are
+      // left behind, the new one starts clean.
+      fake.events[index] = {
+        calendarId: fake.events[index]?.calendarId ?? '',
+        id: eventId,
+        ...initial,
+      };
+    },
+    forgetEvents(summaryPrefix) {
+      fake.events = fake.events.filter((event) => !(event.summary ?? '').startsWith(summaryPrefix));
+      for (const summary of [...brokenDown]) {
+        if (summary.startsWith(summaryPrefix)) brokenDown.delete(summary);
+      }
     },
     issueAccessToken,
     expireAccessTokens() {

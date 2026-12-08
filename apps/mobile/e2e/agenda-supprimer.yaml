@@ -28,10 +28,10 @@ env:
 - assertVisible: 'Chaque semaine, le jeudi'
 - assertVisible:
     id: action-card-scope-one
-    text: Seulement celui-ci
+    checked: true
 - assertVisible:
     id: action-card-scope-following
-    text: Tous les suivants
+    checked: false
 # Une suppression ne se modifie pas.
 - assertNotVisible:
     id: action-card-edit

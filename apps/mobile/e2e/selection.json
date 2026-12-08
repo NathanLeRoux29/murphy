@@ -447,9 +447,9 @@
   ],
   "durations": {
     "agenda-change.yaml": 75,
-    "agenda-creer.yaml": 100,
-    "agenda-google-injoignable.yaml": 60,
-    "agenda-lire.yaml": 75,
+    "agenda-creer.yaml": 105,
+    "agenda-google-injoignable.yaml": 65,
+    "agenda-lire.yaml": 80,
     "agenda-supprimer.yaml": 70,
     "conversation.yaml": 95,
     "hors-ligne.yaml": 28,
