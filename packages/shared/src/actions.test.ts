@@ -96,6 +96,15 @@ describe('actionFailureSchema', () => {
       state: 'failed',
     });
   });
+
+  it('reads a damaged flag as none, and the action stays readable', () => {
+    const damaged = { ...pending, state: 'failed', failure: 'outage', halfDone: 'yes' };
+    expect(actionSchema.parse(damaged)).toEqual({
+      ...pending,
+      state: 'failed',
+      failure: 'outage',
+    });
+  });
 });
 
 describe('actionProposalSchema', () => {

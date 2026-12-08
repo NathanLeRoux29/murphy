@@ -83,7 +83,7 @@ export const actionSchema = z.object({
    * after its first write): the app may say so, and confirming again finishes the work. A server
    * that does not know it sends none.
    */
-  halfDone: z.boolean().optional(),
+  halfDone: z.boolean().optional().catch(undefined),
 });
 
 /**

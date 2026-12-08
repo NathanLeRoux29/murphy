@@ -422,7 +422,7 @@ export function createActionStore(
     markGone(id, readAt) {
       const [row] = db
         .update(actions)
-        .set({ failure: 'gone', updatedAt: version() })
+        .set({ failure: 'gone', halfDone: null, updatedAt: version() })
         .where(
           and(
             eq(actions.id, id),

@@ -339,6 +339,22 @@ describe('ActionStore', () => {
       });
     });
 
+    it('a review turned gone leaves nothing half done behind', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      // A failure carrying both the reason `changed` and the flag never happens today; the store
+      // still refuses to keep a flag on an action the owner can no longer retry.
+      db.actions.finish(action.id, { state: 'failed', failure: 'changed', halfDone: true });
+      const gone = db.actions.markGone(action.id);
+      expect(gone).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'gone',
+        updatedAt: expect.any(Number) as unknown,
+      });
+    });
+
     it('finishes only a running action: anything else is left as it is', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);
