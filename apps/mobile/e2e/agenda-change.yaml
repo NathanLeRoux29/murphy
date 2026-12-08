@@ -57,13 +57,14 @@ env:
     id: action-card-confirm
     text: Appliquer
 
-# « Appliquer » : la modification passe cette fois.
+# « Appliquer » : la modification passe cette fois. Le titre de l'événement est celui que le
+# faux modèle propose (« Musculation change42 », le mot qui fait refuser la première fois).
 - tapOn:
     id: action-card-confirm
 - extendedWaitUntil:
     visible:
       id: action-line
-      text: 'Modifié : Musculation, jeudi 15 janvier, de 11 h à 12 h.*'
+      text: 'Modifié : Musculation change42, jeudi 15 janvier, de 11 h à 12 h.*'
     timeout: 20000
 - assertNotVisible:
     id: action-card
