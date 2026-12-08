@@ -337,8 +337,9 @@ describe('pastille des sources', () => {
     const web = source(2, 'recettes.exemple.test', 'Recette fictive des crêpes');
 
     beforeEach(() => {
-      // Le 4 décembre 2026 : la discussion du 12 novembre est de l'année, sans son année.
-      jest.useFakeTimers({ now: new Date('2026-12-04T12:00:00.000Z') });
+      // Le 4 décembre 2026, à midi de la machine (le fuseau des tests ne doit rien changer) :
+      // la discussion du 12 novembre est de l'année, sans son année.
+      jest.useFakeTimers({ now: new Date(2026, 11, 4, 12, 0, 0, 0) });
     });
 
     afterEach(() => {

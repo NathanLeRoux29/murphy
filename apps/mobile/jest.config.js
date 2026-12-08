@@ -19,6 +19,10 @@ if (withFlashList === nodeModulesPattern) {
   );
 }
 
+// Un fuseau fixe, et pas UTC : les tests ne dépendent plus du fuseau de la machine qui les
+// lance. Les dates des cartes sont lues composante par composante, jamais converties.
+process.env.TZ = 'Pacific/Kiritimati';
+
 /** @type {import('jest').Config} */
 module.exports = {
   preset: 'jest-expo',
