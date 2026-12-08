@@ -446,11 +446,11 @@
     "apps/server/test/testWriteTool.ts"
   ],
   "durations": {
-    "agenda-change.yaml": 75,
-    "agenda-creer.yaml": 105,
+    "agenda-change.yaml": 70,
+    "agenda-creer.yaml": 100,
     "agenda-google-injoignable.yaml": 65,
-    "agenda-lire.yaml": 80,
-    "agenda-supprimer.yaml": 70,
+    "agenda-lire.yaml": 75,
+    "agenda-supprimer.yaml": 65,
     "conversation.yaml": 95,
     "hors-ligne.yaml": 28,
     "memoire-ecran.yaml": 100,
