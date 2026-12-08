@@ -32,6 +32,13 @@ module.exports = {
   // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le reste
   // du menu d'Expo Router est le vrai (voir le fichier). Ajouté aux fichiers de jest-expo.
   setupFiles: ['<rootDir>/test/drawerLayoutStandIn.tsx'],
+  // Les icônes Lucide (issue #273) sont rendues pour de vrai, mais leur build CJS : le preset
+  // résout la condition « react-native » du paquet, qui donne son module ES (.mjs), que Jest ne
+  // peut pas charger.
+  moduleNameMapper: {
+    '^lucide-react-native$':
+      '<rootDir>/node_modules/lucide-react-native/dist/cjs/lucide-react-native.js',
+  },
   transformIgnorePatterns: [withFlashList, ...otherPatterns],
   collectCoverageFrom: ['src/**/*.{ts,tsx}'],
   coverageReporters: ['text', ['lcov', { projectRoot: '../..' }]],
