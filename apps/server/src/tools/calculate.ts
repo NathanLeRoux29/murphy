@@ -61,7 +61,12 @@ class CostlyExpressionError extends Error {}
  * worker: every function whose run time grows with its argument refuses past
  * `MAX_COSTLY_ARGUMENT`, and the builders of arbitrarily large structures are banned.
  */
-const math = create(all, { number: 'BigNumber', precision: 32 }) as unknown as Sandbox;
+// The types of mathjs hand `all` over as if it could be missing (a read in an indexed record):
+// it is the whole library, and the empty map could never build a working sandbox.
+const math = create(all ?? {}, {
+  number: 'BigNumber',
+  precision: 32,
+}) as unknown as Sandbox;
 
 /** The one way in, kept before it is banned: the sandbox itself may use it. */
 const evaluate = math.evaluate;
