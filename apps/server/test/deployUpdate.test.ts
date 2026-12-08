@@ -126,6 +126,12 @@ describe('deploy/murphy-update', () => {
         '      ps) echo fake-container ;;',
         '      stop)',
         '        touch "$FAKE_DIR/stop-started"',
+        '        if [ "${FAKE_STOP_WAIT_RELEASE:-0}" = 1 ]; then',
+        '          for i in $(seq 200); do',
+        '            [ -f "$FAKE_DIR/stop-release" ] && break',
+        '            sleep 0.05',
+        '          done',
+        '        fi',
         '        if [ "${FAKE_STOP_FAILS:-0}" = 1 ]; then echo "échec de l’arrêt (faux docker)" >&2; exit 1; fi',
         '        if [ -n "${FAKE_STOP_LOCKS_HOME:-}" ] && [ ! -f "$FAKE_DIR/home-locked" ]; then',
         '          touch "$FAKE_DIR/home-locked"',
@@ -151,7 +157,7 @@ describe('deploy/murphy-update', () => {
         '        # La nouvelle version « migre » les données, comme un vrai démarrage',
         '        # (une seule fois, et seulement pour l’image qui y est autorisée :',
         '        # la remise en état relance une autre image, qui ne migre pas).',
-        '        if [ "${MURPHY_IMAGE:-}" = "${FAKE_UP_TOUCHES_DATA:-}" ] && [ -d "$MURPHY_HOME/data" ] && [ ! -f "$FAKE_DIR/up-touched-data" ]; then',
+        '        if [ -n "${FAKE_UP_TOUCHES_DATA:-}" ] && [ "${MURPHY_IMAGE:-}" = "${FAKE_UP_TOUCHES_DATA:-}" ] && [ -d "$MURPHY_HOME/data" ] && [ ! -f "$FAKE_DIR/up-touched-data" ]; then',
         '          printf "migration\\n" >> "$MURPHY_HOME/data/murphy.sqlite"',
         '          touch "$FAKE_DIR/up-touched-data"',
         '        fi',
@@ -170,7 +176,12 @@ describe('deploy/murphy-update', () => {
         '    ;;',
         '  inspect)',
         '    touch "$FAKE_DIR/inspect-started"',
-        '    if [ -n "${FAKE_INSPECT_SLEEP:-}" ]; then sleep "$FAKE_INSPECT_SLEEP"; fi',
+        '    if [ "${FAKE_INSPECT_WAIT_RELEASE:-0}" = 1 ]; then',
+        '      for i in $(seq 200); do',
+        '        [ -f "$FAKE_DIR/inspect-release" ] && break',
+        '        sleep 0.05',
+        '      done',
+        '    fi',
         '    if [ -n "${FAKE_INSPECT_CHMOD:-}" ] && [ ! -f "$FAKE_DIR/inspect-chmod-done" ]; then',
         '      touch "$FAKE_DIR/inspect-chmod-done"',
         '      chmod "${FAKE_INSPECT_CHMOD}" "$MURPHY_HOME/backups" 2>/dev/null',
@@ -810,21 +821,23 @@ describe('deploy/murphy-update', () => {
       env: env({
         FAKE_GIT_HEAD: PREV,
         FAKE_GIT_ORIGIN: NEW,
-        FAKE_STOP_SLEEP: '0.8',
+        FAKE_STOP_WAIT_RELEASE: '1',
       }),
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    // Le signal part quand le faux docker annonce l'arrêt en cours : le
-    // rendez-vous remplace un délai fixe, le test ne dépend plus de la
-    // vitesse de la machine.
-    await waitForFile(join(root, 'stop-started'));
-    child.kill('SIGTERM');
-    const code = await new Promise<number | null>((resolve) => {
+    const closed = new Promise<number | null>((resolve) => {
       child.on('close', (received) => {
         resolve(received);
       });
     });
+    // Le signal part quand le faux docker annonce l'arrêt en cours, et le
+    // « stop » attend la levée : le rendez-vous remplace un délai fixe, le
+    // test ne dépend plus de la vitesse de la machine.
+    await waitForFile(join(root, 'stop-started'));
+    child.kill('SIGTERM');
+    writeFileSync(join(root, 'stop-release'), '');
+    const code = await closed;
     expect(code).not.toBe(0);
     // Le conteneur a été relancé avec l'image précédente, data/ est intact.
     expect(runningImage()).toBe(PREV);
@@ -851,17 +864,18 @@ describe('deploy/murphy-update', () => {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const closed = new Promise<number | null>((resolve) => {
+      child.on('close', (received) => {
+        resolve(received);
+      });
+    });
     // Rendez-vous : le signal part quand le « up » de la nouvelle image est
     // en cours (la migration déjà écrite) ; le faux docker attend alors la
     // levée pour finir, et le script traite le signal à sa sortie.
     await waitForFile(join(root, `up-started-${NEW}`));
     child.kill('SIGTERM');
     writeFileSync(join(root, 'up-release'), '');
-    const code = await new Promise<number | null>((resolve) => {
-      child.on('close', (received) => {
-        resolve(received);
-      });
-    });
+    const code = await closed;
     expect(code).not.toBe(0);
     // Le conteneur a été arrêté avant la restauration : data/ est revenu à
     // l'état de la sauvegarde, sans la « migration » de la nouvelle image,
@@ -878,20 +892,23 @@ describe('deploy/murphy-update', () => {
       env: env({
         FAKE_GIT_HEAD: PREV,
         FAKE_GIT_ORIGIN: NEW,
-        FAKE_INSPECT_SLEEP: '1',
+        FAKE_INSPECT_WAIT_RELEASE: '1',
       }),
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    // Le signal part au premier contrôle de santé, pas avant : le piège
-    // « interruption pendant l'attente » est déjà posé.
-    await waitForFile(join(root, 'inspect-started'));
-    child.kill('SIGTERM');
-    const code = await new Promise<number | null>((resolve) => {
+    const closed = new Promise<number | null>((resolve) => {
       child.on('close', (received) => {
         resolve(received);
       });
     });
+    // Le signal part au premier contrôle de santé, pas avant, et
+    // l'« inspect » attend la levée : le piège « interruption pendant
+    // l'attente » est déjà posé, quelle que soit la vitesse de la machine.
+    await waitForFile(join(root, 'inspect-started'));
+    child.kill('SIGTERM');
+    writeFileSync(join(root, 'inspect-release'), '');
+    const code = await closed;
     expect(code).not.toBe(0);
     expect(runningImageHistory()).toEqual([NEW, PREV]);
     expect(lastFailed()).toBe(NEW);
