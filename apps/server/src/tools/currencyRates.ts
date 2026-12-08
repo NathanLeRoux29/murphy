@@ -45,13 +45,16 @@ const MAX_RATE = 1e7;
 class RatesFormatError extends Error {}
 
 /**
- * The comments of XML, gone: what they hold is never read, and one that never ends makes the
- * file refused — what follows could hide anything.
+ * The comments of XML, gone: what they hold is never read. One that never ends makes the file
+ * refused first — what follows it could hide anything — so what the removal leaves behind can
+ * only be text that stood outside of every comment.
  */
 function withoutComments(text: string): string {
-  const stripped = text.replace(/<!--[\s\S]{0,10000}?-->/g, '');
-  if (stripped.includes('<!--')) throw new RatesFormatError();
-  return stripped;
+  const lastComment = text.lastIndexOf('<!--');
+  if (lastComment >= 0 && !text.includes('-->', lastComment + '<!--'.length)) {
+    throw new RatesFormatError();
+  }
+  return text.replace(/<!--[\s\S]{0,10000}?-->/g, '');
 }
 
 /** The date of the rates, read and checked as a calendar day: the file carries exactly one. */
