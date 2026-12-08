@@ -17,6 +17,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Recherche web avec SearXNG](#recherche-web-avec-searxng)
 - [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
 - [Mémoire](#mémoire)
+- [Listes](#listes)
 - [Phrases d'accueil](#phrases-daccueil)
 - [Confirmation avant écriture](#confirmation-avant-écriture)
 - [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)
@@ -201,6 +202,16 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                     | `204`, sans corps                    |
 | `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                        | `204`, sans corps                    |
 | `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                               | `200`, `{ "events": [...] }`         |
+| `GET`    | `/lists`                            | Les listes, la plus récemment touchée en premier, avec leurs éléments à faire ([Listes](#listes))    | `200`, `{ "lists": [...] }`          |
+| `POST`   | `/lists`                            | Crée une liste : corps `{ "name": "…" }`                                                             | `201`, la liste                      |
+| `GET`    | `/lists/:id`                        | Une liste, ses éléments à faire dans l'ordre, puis ses cochés                                        | `200`, `{ "list", "items": [...] }`  |
+| `PATCH`  | `/lists/:id`                        | Renomme : corps `{ "name": "…" }`                                                                    | `200`, la liste                      |
+| `DELETE` | `/lists/:id`                        | Supprime la liste et ses éléments                                                                    | `204`, sans corps                    |
+| `POST`   | `/lists/:id/items`                  | Ajoute un ou plusieurs éléments à la fin : corps `{ "items": ["…", …] }`                             | `201`, `{ "items": [...] }`          |
+| `PATCH`  | `/lists/:id/items/:itemId`          | Change le texte d'un élément : corps `{ "text": "…" }`                                               | `200`, l'élément                     |
+| `PATCH`  | `/lists/:id/items/:itemId/checked`  | Coche ou décoche : corps `{ "checked": true }` ou `{ "checked": false }`                             | `200`, l'élément                     |
+| `DELETE` | `/lists/:id/items/:itemId`          | Supprime un élément                                                                                  | `204`, sans corps                    |
+| `DELETE` | `/lists/:id/checked`                | Vide les cochés de la liste, les à faire restent                                                     | `204`, sans corps                    |
 | `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                   | `200`, l'action                      |
 | `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`      | `200`, l'action                      |
 | `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))              | `201`, `{ "id", "width", "height" }` |
@@ -1139,6 +1150,92 @@ curl -s -X POST "$MURPHY_URL/memory" \
 
 # Annuler ce que Murphy a fait : l'identifiant de l'événement se lit dans `memory` d'un message
 curl -s -X POST "$MURPHY_URL/memory/events/<id de l'événement>/undo" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+## Listes
+
+Murphy tient des **listes** de choses à faire (« Courses », « À faire »), avec leurs éléments à cocher. Elles sont dans la base SQLite, avec les conversations (tables `lists` et `list_items`) : elles ne partent vers aucun autre service. Les routes ci-dessous servent à l'appli pour montrer et modifier les listes ; Murphy agira sur elles dans la discussion plus tard, avec les mêmes règles.
+
+### Une liste, un élément
+
+Une **liste** a la forme `{ "id", "name", "createdAt", "updatedAt" }`. Le listing (`GET /lists`) ajoute `todoCount`, le nombre d'éléments encore à faire.
+
+Un **élément** a la forme `{ "id", "listId", "text", "checked", "checkedAt" }` : `checkedAt` vaut `null` tant que l'élément est à faire, la date du cochage ensuite.
+
+- **Nom** : de 1 à 40 caractères, après le nettoyage ci-dessous. Il est unique **sans tenir compte de la casse ni des accents** : « Épicerie », « épicerie » et « EPICERIE » sont la même liste. Le nom affiché garde la casse et les accents saisis.
+- **Texte d'un élément** : de 1 à 120 caractères, après le même nettoyage.
+- **Nettoyage** : le même que pour les titres des sources — les caractères invisibles partent, les fins de ligne et les caractères de contrôle deviennent des espaces, les espaces sont réduites à une, et les bords sont rognés. Un nom ou un texte vide après nettoyage est refusé. Les longueurs se comptent en points de code Unicode.
+- **Plafonds** : **50 listes** au plus, et **300 éléments par liste**. Un ajout de plusieurs éléments qui dépasserait le plafond est refusé **en entier** : rien n'est ajouté.
+- **Ordre** : un élément ajouté va **à la fin des à faire**. Cocher le fait descendre parmi les cochés, qui se lisent **du plus récemment coché au plus ancien** ; le décocher le remet **à la fin des à faire**. La position n'est jamais montrée : elle ne sert qu'à l'ordre.
+- **`updatedAt`** de la liste avance à chaque changement qui la touche : renommage, ajout, cochage, décochage, changement de texte, suppression d'un élément ou des cochés. `GET /lists` rend les listes de la plus récemment touchée à la plus ancienne.
+
+### Les routes
+
+Toutes derrière le code d'accès, comme le reste. `:id` désigne une liste, `:itemId` un élément.
+
+| Méthode  | Chemin                             | Rôle                                                           | Succès                       |
+| -------- | ---------------------------------- | -------------------------------------------------------------- | ---------------------------- |
+| `GET`    | `/lists`                           | Les listes, avec leurs éléments à faire                        | `200`, `{ "lists": [...] }`  |
+| `POST`   | `/lists`                           | Crée une liste : corps `{ "name": "…" }`                       | `201`, la liste              |
+| `GET`    | `/lists/:id`                       | La liste, ses à faire dans l'ordre, puis ses cochés            | `200`, `{ "list", "items" }` |
+| `PATCH`  | `/lists/:id`                       | Renomme la liste : corps `{ "name": "…" }`                     | `200`, la liste              |
+| `DELETE` | `/lists/:id`                       | Supprime la liste **et ses éléments**                          | `204`, sans corps            |
+| `POST`   | `/lists/:id/items`                 | Ajoute un ou plusieurs éléments : corps `{ "items": ["…"] }`   | `201`, `{ "items": [...] }`  |
+| `PATCH`  | `/lists/:id/items/:itemId`         | Change le texte : corps `{ "text": "…" }`                      | `200`, l'élément             |
+| `PATCH`  | `/lists/:id/items/:itemId/checked` | Coche (`true`) ou décoche (`false`) : corps `{ "checked": … }` | `200`, l'élément             |
+| `DELETE` | `/lists/:id/items/:itemId`         | Supprime un élément                                            | `204`, sans corps            |
+| `DELETE` | `/lists/:id/checked`               | Vide les cochés, les à faire restent                           | `204`, sans corps            |
+
+Les éléments ajoutés reviennent dans l'ordre du corps. Lire une liste (`GET /lists/:id`) rend ses éléments d'un seul tenant : les à faire d'abord, dans l'ordre, puis les cochés.
+
+### Erreurs des listes
+
+| Statut | `code`            | Message                                                                          | Quand                                                                                            |
+| ------ | ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `400`  | `invalid_request` | `Identifiant de liste invalide.` ou `Identifiant d'élément invalide.`            | `:id` ou `:itemId` n'est pas un UUID. Vérifié avant le corps.                                    |
+| `400`  | `invalid_request` | `Le nom doit contenir entre 1 et 40 caractères.`                                 | Corps absent, `name` absent, vide, trop long, ou qui n'est pas du texte                          |
+| `400`  | `invalid_request` | `L'élément doit contenir entre 1 et 120 caractères.`                             | Corps d'ajout sans `items` texte, vide, ou avec un texte invalide ; texte de changement invalide |
+| `400`  | `invalid_request` | `La case à cocher doit être vraie ou fausse.`                                    | Corps de cochage sans `checked` booléen                                                          |
+| `404`  | `not_found`       | `Liste introuvable.`                                                             | Aucune liste avec cet identifiant                                                                |
+| `404`  | `not_found`       | `Élément introuvable.`                                                           | Aucun élément avec cet identifiant dans cette liste                                              |
+| `409`  | `conflict`        | `Une liste porte déjà ce nom.`                                                   | Création ou renommage vers un nom pris, sans casse ni accents                                    |
+| `409`  | `conflict`        | `Tu as 50 listes : supprime d'abord une liste.`                                  | Création d'une 51ᵉ liste                                                                         |
+| `409`  | `conflict`        | `Cette liste est pleine (300 éléments) : supprime d'abord des éléments.`         | Ajout d'un élément dans une liste de 300                                                         |
+| `409`  | `conflict`        | `Cet ajout dépasserait la limite de 300 éléments par liste : rien n'est ajouté.` | Ajout de plusieurs éléments qui dépasserait le plafond : rien n'est ajouté                       |
+
+### Ce qui reste, ce qui part
+
+- Supprimer une liste emporte ses éléments. « Vider les cochés » ne touche pas aux à faire.
+- Rien du contenu des listes ne va dans les journaux du serveur : ni noms, ni textes.
+- Comme pour la mémoire, la base écrase le contenu supprimé (`secure_delete`) et vide son journal juste après une suppression : un élément effacé ne reste ni dans le fichier SQLite ni dans le journal WAL.
+
+### Exemples avec `curl`
+
+```bash
+# Les listes
+curl -s "$MURPHY_URL/lists" -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# Créer une liste
+curl -s -X POST "$MURPHY_URL/lists" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "name": "Courses" }'
+
+# Ajouter des éléments
+curl -s -X POST "$MURPHY_URL/lists/<id de la liste>/items" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "items": ["Du lait", "6 œufs"] }'
+
+# Cocher un élément
+curl -s -X PATCH "$MURPHY_URL/lists/<id de la liste>/items/<id de l'élément>/checked" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "checked": true }'
+
+# Vider les cochés
+curl -s -X DELETE "$MURPHY_URL/lists/<id de la liste>/checked" \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
