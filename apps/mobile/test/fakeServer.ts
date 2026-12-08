@@ -88,9 +88,9 @@ export function conversationSource(
     conversationId: '00000000-0000-4000-8000-0000000000c1',
     messageId: '00000000-0000-4000-8000-0000000000a1',
     title,
-    // Tôt dans la journée UTC : le 12 novembre reste le 12 novembre, quelle que soit la
-    // valeurs du fuseau des tests.
-    date: '2026-11-12T02:30:00.000Z',
+    // L'instant est pris en milieu de matinée UTC : le 12 novembre reste le 12 novembre dans
+    // tous les fuseaux des tests (UTC, America/New_York, Pacific/Kiritimati).
+    date: '2026-11-12T08:30:00.000Z',
   };
 }
 

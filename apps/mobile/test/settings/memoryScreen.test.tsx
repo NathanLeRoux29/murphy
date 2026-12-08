@@ -157,28 +157,30 @@ function panel(testID = 'memory-panel') {
   return screen.getByTestId(testID);
 }
 
+// Les instants des faits sont pris en milieu de matinée UTC : leur jour reste le même dans tous
+// les fuseaux des tests (UTC, America/New_York, Pacific/Kiritimati).
 const GRENOBLE = memoryFact(1, {
   text: 'Habite à Grenoble',
   origin: 'said',
-  updatedAt: '2026-12-03T02:00:00.000Z',
+  updatedAt: '2026-12-03T08:00:00.000Z',
 });
 const RUNNING = memoryFact(2, {
   text: 'Va courir le dimanche matin',
   origin: 'inferred',
-  updatedAt: '2026-12-01T02:00:00.000Z',
+  updatedAt: '2026-12-01T08:00:00.000Z',
   conversationTitle: 'Sortie du dimanche',
 });
 const TUTOIEMENT = memoryFact(3, {
   text: 'Préfère le tutoiement',
   origin: 'manual',
-  updatedAt: '2026-11-24T02:00:00.000Z',
+  updatedAt: '2026-11-24T08:00:00.000Z',
   conversationId: null,
   conversationTitle: null,
 });
 const COMPUTING = memoryFact(4, {
   text: 'Travaille dans l’informatique',
   origin: 'inferred',
-  updatedAt: '2026-11-30T02:00:00.000Z',
+  updatedAt: '2026-11-30T08:00:00.000Z',
   conversationId: null,
   conversationTitle: null,
 });
