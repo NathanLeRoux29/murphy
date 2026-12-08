@@ -1,5 +1,6 @@
 import { storedSourceUrls } from '../db/storedSources.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
+import { createCalculateTool } from './calculate.js';
 import { createCalendarEventsTool } from './calendarEvents.js';
 import {
   createCalendarCreateTool,
@@ -29,12 +30,13 @@ export interface ToolServices {
 /**
  * Murphy's tools. The services are given by the caller: SearXNG and the page reader in production,
  * fakes in the tests, which never reach the network. No weather tool: the weather comes from web
- * search (`WEB_SEARCH_INSTRUCTIONS`). The search in the earlier conversations and the memory are
- * always there: they run on the database alone.
+ * search (`WEB_SEARCH_INSTRUCTIONS`). The calculation, the search in the earlier conversations and
+ * the memory are always there: they run on nothing but themselves and the database.
  */
 export function createProductionTools({ web, issues, calendar }: ToolServices): ToolRegistry {
   return createToolRegistry([
     createDateTimeTool(),
+    createCalculateTool(),
     createSearchConversationsTool(),
     createMemoryTool(),
     ...(calendar === undefined

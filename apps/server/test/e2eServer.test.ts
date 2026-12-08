@@ -351,6 +351,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     };
     expect(first.tools.map((tool) => tool.function.name)).toEqual([
       'datetime',
+      'calculate',
       'search_conversations',
       'memory',
       'calendar_events',
