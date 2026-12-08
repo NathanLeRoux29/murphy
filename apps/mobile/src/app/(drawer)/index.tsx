@@ -271,7 +271,8 @@ export default function NewConversationScreen() {
         // Le serveur est injoignable (#298) : « Murphy fait dodo » en grand, à la place de la
         // phrase. Le bandeau du haut se tait sur cet écran : c'est ici qu'on le dit, une fois.
         <View testID="home-dodo" style={styles.welcome}>
-          <Murphy mood="dodo" size={MASCOT_SIZE} />
+          {/* Le titre dit déjà « Murphy fait dodo » : la mascotte ne le répète pas, comme dans le bandeau. */}
+          <Murphy mood="dodo" size={MASCOT_SIZE} accessible={false} />
           <Text accessibilityRole="header" testID="home-greeting" style={styles.greeting}>
             Murphy fait dodo
           </Text>

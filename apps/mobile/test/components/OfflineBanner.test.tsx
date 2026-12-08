@@ -291,6 +291,38 @@ describe('bandeau « Murphy fait dodo »', () => {
       });
     });
 
+    it('abandonne la vérification au bout de 3 s, comme la lecture des phrases (#298)', async () => {
+      jest.useFakeTimers();
+      try {
+        // Un serveur qui ne répond jamais : la vérification attend son abandon, pas la réponse.
+        fetchMock.mockImplementation(
+          (_input: string | URL | Request, init: RequestInit = {}) =>
+            new Promise<Response>((_resolve, reject) => {
+              init.signal?.addEventListener('abort', () => {
+                reject(init.signal?.reason as Error);
+              });
+            }),
+        );
+        await renderBanner();
+        await goOffline();
+
+        await fireEvent.press(retryButton());
+
+        await jest.advanceTimersByTimeAsync(2_999);
+        expect(retryButton()).toBeDisabled();
+
+        await jest.advanceTimersByTimeAsync(1);
+        await waitFor(() => {
+          expect(retryButton()).toBeEnabled();
+        });
+        // Le serveur n'a pas répondu : le bandeau reste, et une nouvelle vérification est possible.
+        expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+        expect(useConversationStore.getState().connectivity).toBe('offline');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('laisse le bandeau si le serveur reste injoignable, et permet de réessayer', async () => {
       const requests = startServer(unreachable);
       await renderBanner();

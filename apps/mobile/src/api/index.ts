@@ -52,6 +52,17 @@ export const greetingsApi = createGreetingsClient({
 });
 
 /**
+ * The client of the server check (`/health`): the « Réessayer » buttons use it. The check must
+ * not hang the screen for the client's default 15 s: it runs on the same short delay as the
+ * greetings read that serves as the opening screen's check (#298).
+ */
+export const checkApi = createApiClient({
+  getSettings: currentSettings,
+  fetch,
+  timeoutMs: GREETINGS_TIMEOUT_MS,
+});
+
+/**
  * What the app's reply streams need (`sendMessage`, `retryLastReply`), with what the app says of
  * itself: its version and the phone's system.
  */

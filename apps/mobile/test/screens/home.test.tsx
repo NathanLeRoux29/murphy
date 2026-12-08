@@ -360,7 +360,11 @@ describe('phrase d’accueil selon le moment', () => {
 
       expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
       expect(screen.getByText('Je n’arrive pas à joindre le serveur.')).toBeOnTheScreen();
-      expect(screen.getByTestId('murphy-dodo')).toBeOnTheScreen();
+      // Comme dans le bandeau : la mascotte est cachée au lecteur d'écran (le titre le dit déjà),
+      // donc hors des requêtes par défaut.
+      const mascot = screen.getByTestId('murphy-dodo', { includeHiddenElements: true });
+      expect(mascot).toBeOnTheScreen();
+      expect(mascot).toHaveProp('accessible', false);
       expect(screen.getByRole('button', { name: RETRY_NAME })).toBeOnTheScreen();
       // Le bandeau du haut se tait ici : l'accueil le dit déjà, en plus grand.
       expect(screen.queryByTestId('offline-banner')).toBeNull();
