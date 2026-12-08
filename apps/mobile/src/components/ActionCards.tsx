@@ -121,6 +121,8 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const [panel, setPanel] = useState<'detail' | 'edit' | null>(null);
   /** A choice of scope being sent: one at a time, the card waits for the server. */
   const [changing, setChanging] = useState(false);
+  // Set at once: a second press in the same frame sends nothing, before the state says so.
+  const changingRef = useRef(false);
   /** The card was reviewed (« Revoir »): the note of the rereading, until it changes again. */
   const [reviewed, setReviewed] = useState(false);
   // A confirmation being sent shows as running, before the server says so.
@@ -143,10 +145,12 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
 
   /** « Seulement celui-ci » / « Tous les suivants »: sent as an edit of the arguments. */
   async function chooseScope(scope: 'one' | 'following'): Promise<void> {
-    if (changing) return;
+    if (changingRef.current) return;
+    changingRef.current = true;
     setChanging(true);
     setFailure(null);
     keep(await handlers.edit(action.id, { ...action.args, scope }));
+    changingRef.current = false;
     setChanging(false);
   }
 
@@ -344,6 +348,8 @@ function ScopeChoice({
               disabled={disabled}
               style={[styles.scope, checked && styles.scopeChecked]}
               onPress={() => {
+                // Already the choice on the card: nothing to send, the server holds it.
+                if (checked) return;
                 onChoose(scope);
               }}
             >

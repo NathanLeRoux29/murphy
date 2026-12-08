@@ -15,7 +15,9 @@ import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCa
 import { ACTION_ID, CALENDAR_REF, calendarAction, OTHER_CALENDAR_REF } from '../fakeServer';
 
 // Le sélecteur de date et d'heure est un module natif : une doublure le remplace, qui répond ce
-// que le téléphone donnerait (le 9 décembre pour une date, 16 h 30 pour une heure).
+// que le téléphone donnerait (le 9 décembre pour une date, l'heure de `mockGivenTime`). Le nom
+// préfixé `mock` est ce que babel-jest autorise à traverser la fabrique du `jest.mock`.
+let mockGivenTime = new Date(2026, 11, 8, 16, 30, 0, 0);
 jest.mock('@react-native-community/datetimepicker', () => {
   const { View, Pressable } = jest.requireActual<typeof import('react-native')>('react-native');
   function MockPicker({
@@ -29,8 +31,7 @@ jest.mock('@react-native-community/datetimepicker', () => {
     onValueChange: (event: unknown, date: Date) => void;
     onDismiss: () => void;
   }) {
-    const given =
-      mode === 'date' ? new Date(2026, 11, 9, 12, 0, 0, 0) : new Date(2026, 11, 8, 16, 30, 0, 0);
+    const given = mode === 'date' ? new Date(2026, 11, 9, 12, 0, 0, 0) : mockGivenTime;
     return (
       <View testID={testID} accessibilityLabel={`picker ${mode}`}>
         <Pressable
@@ -231,6 +232,69 @@ describe('le panneau « Modifier » de l’agenda', () => {
     expect(screen.getByTestId('action-edit-save')).toBeDisabled();
     expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
       'Le titre ne peut pas être vide.',
+    );
+  });
+
+  it('un titre trop long : son message à lui', async () => {
+    await openEdit();
+
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), 'a'.repeat(121));
+
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
+      'Le titre est trop long : 120 caractères au plus.',
+    );
+  });
+
+  it('une journée entière sur plusieurs jours : le panneau garde la date de fin', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const span = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, allDay: true, start: '2026-12-08', end: '2026-12-10' },
+        },
+      },
+    });
+    const handlers = await openEdit(span);
+
+    expect(screen.getByTestId('action-edit-date')).toHaveTextContent('mardi 8 décembre');
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('jeudi 10 décembre');
+    // Les heures sont cachées, la date de fin reste.
+    expect(screen.queryByTestId('action-edit-start')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('action-edit-enddate'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08', end: '2026-12-09', allDay: true }) as unknown,
+    );
+  });
+
+  it('la durée qui franchit minuit porte la fin au lendemain', async () => {
+    const handlers = await openEdit();
+    mockGivenTime = new Date(2026, 11, 8, 23, 30, 0, 0);
+
+    // Le début passe à 23 h 30, la durée de 1 h finit à 0 h 30 le lendemain : la date de fin
+    // apparaît, portée au 9 décembre.
+    await fireEvent.press(screen.getByTestId('action-edit-start'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    await fireEvent.press(screen.getByTestId('action-edit-duration-60'));
+
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mercredi 9 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08T23:30', end: '2026-12-09T00:30' }) as unknown,
     );
   });
 

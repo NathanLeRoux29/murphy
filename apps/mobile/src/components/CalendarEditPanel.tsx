@@ -72,6 +72,7 @@ type EndMode = 'end' | 'dur';
 
 const PROBLEM_TEXTS = {
   title: 'Le titre ne peut pas être vide.',
+  titleLength: 'Le titre est trop long : 120 caractères au plus.',
   end: 'La fin doit être après le début.',
 } as const;
 
@@ -108,11 +109,11 @@ export function CalendarEditPanel({
   const [endMode, setEndMode] = useState<EndMode>('end');
   const [duration, setDuration] = useState<Duration>(durationOf(before) ?? 60);
   /** The picker shown, `null` for none: one at a time. */
-  const [picker, setPicker] = useState<'date' | 'start' | 'end' | null>(null);
+  const [picker, setPicker] = useState<'date' | 'enddate' | 'start' | 'end' | null>(null);
   const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
 
-  const end = endMode === 'dur' ? shift(form.start, duration) : form.end;
-  const edit = calendarEdit(card, args, before, { ...form, end });
+  const resolved = resolvedForm(form, endMode, duration);
+  const edit = calendarEdit(card, args, before, resolved);
 
   function change(next: Partial<CalendarForm>) {
     setForm((current) => ({ ...current, ...next }));
@@ -122,7 +123,7 @@ export function CalendarEditPanel({
   function switchEndMode(mode: EndMode) {
     setEndMode(mode);
     // Coming back to the hour, the field takes what the length gave: never a stale value.
-    if (mode === 'end') change({ end: shift(form.start, duration) });
+    if (mode === 'end') setForm((current) => resolvedForm(current, 'dur', duration));
   }
 
   function save() {
@@ -166,6 +167,24 @@ export function CalendarEditPanel({
       >
         <Text style={styles.fieldText}>{frenchDateLong(form.date)}</Text>
       </Pressable>
+      {(form.allDay || form.endDate !== form.date) && (
+        <>
+          <Text style={styles.label}>Fin</Text>
+          <Pressable
+            testID="action-edit-enddate"
+            accessibilityRole="button"
+            accessibilityLabel={`Fin : ${frenchDateLong(form.endDate)}`}
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            style={[sheetStyles.input, styles.field]}
+            onPress={() => {
+              setPicker('enddate');
+            }}
+          >
+            <Text style={styles.fieldText}>{frenchDateLong(form.endDate)}</Text>
+          </Pressable>
+        </>
+      )}
       <Pressable
         testID="action-edit-allday"
         accessibilityRole="switch"
@@ -259,6 +278,9 @@ export function CalendarEditPanel({
                     style={[styles.duration, duration === minutes && styles.choiceChecked]}
                     onPress={() => {
                       setDuration(minutes);
+                      // The end the length gives stands in the form at once, its day with it
+                      // when it passes midnight: the card shows what will be sent.
+                      setForm((current) => resolvedForm(current, 'dur', minutes));
                       setError(null);
                     }}
                   >
@@ -366,11 +388,12 @@ export function CalendarEditPanel({
                     Number(form.start.slice(3, 5)),
                   )
           }
-          mode={picker === 'date' ? 'date' : 'time'}
+          mode={picker === 'start' || picker === 'end' ? 'time' : 'date'}
           is24Hour
           onValueChange={(_event, date) => {
             setPicker(null);
             if (picker === 'date') change({ date: dayOf(date) });
+            else if (picker === 'enddate') change({ endDate: dayOf(date) });
             else if (picker === 'start') change({ start: timeOf(date) });
             else change({ end: timeOf(date) });
           }}
@@ -383,11 +406,38 @@ export function CalendarEditPanel({
   );
 }
 
-/** The hour carried by a length: « 14:30 » plus 90 min gives « 16:00 », the same day. */
-function shift(start: string, minutes: number): string {
-  const at = Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5)) + minutes;
+/** The minutes an hour holds: « 14:30 » is 870. */
+function minutesOf(time: string): number {
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+}
+
+/** The hour the minutes hold, `HH:MM` on the clock's face, 0 h 00 included. */
+function timeOfMinutes(at: number): string {
   const pad = (value: number): string => String(value).padStart(2, '0');
   return `${pad(Math.floor(at / 60) % 24)}:${pad(at % 60)}`;
+}
+
+/** The day carried by a number of days: its date alone moves, the rest stands. */
+function dayShifted(day: string, days: number): string {
+  if (days === 0) return day;
+  const moved = new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  return moved;
+}
+
+/**
+ * The form « Enregistrer » sends: in the mode « Durée », the end is the start carried by the
+ * length, the day going with it when it passes midnight.
+ */
+function resolvedForm(form: CalendarForm, endMode: EndMode, duration: Duration): CalendarForm {
+  if (form.allDay || endMode !== 'dur') return form;
+  const at = minutesOf(form.start) + duration;
+  return {
+    ...form,
+    end: timeOfMinutes(at),
+    endDate: dayShifted(form.date, Math.floor(at / (24 * 60))),
+  };
 }
 
 const styles = StyleSheet.create({

@@ -210,7 +210,7 @@ export function CalendarCardBody({
             <Text style={styles.rowText}>{card.recurrence}</Text>
           </Row>
         )}
-        {place.now !== '' && (
+        {(place.now !== '' || (place.old !== null && place.old !== '')) && (
           <Row testID={`${testID}-place`} label={place.label} icon={<PinIcon />}>
             {place.old === null || place.old === '' ? (
               <Text style={styles.rowText}>{place.now}</Text>
@@ -243,7 +243,7 @@ export function CalendarCardBody({
             <Text style={styles.rowText}>{calendarName(event.calendar)}</Text>
           </View>
         </Row>
-        {description.now !== '' && (
+        {(description.now !== '' || (description.old !== null && description.old !== '')) && (
           <Row testID={`${testID}-description`} label={description.label} icon={<TextIcon />}>
             {description.old === null || description.old === '' ? (
               <Text style={styles.rowText}>{description.now}</Text>

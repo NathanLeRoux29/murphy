@@ -318,6 +318,8 @@ export interface CalendarForm {
   title: string;
   /** The day the event starts on, `YYYY-MM-DD`. */
   date: string;
+  /** The day it ends on: the same for most events, another one for a span of days. */
+  endDate: string;
   allDay: boolean;
   /** The hours of a timed event, `HH:MM`; empty on an all-day one, until the switch turns off. */
   start: string;
@@ -348,6 +350,7 @@ export function calendarForm(card: CalendarCard): CalendarForm | null {
   return {
     title: event.title ?? '',
     date: event.start.slice(0, 10),
+    endDate: event.end.slice(0, 10),
     allDay: event.allDay,
     ...times,
     location: event.location ?? '',
@@ -356,15 +359,20 @@ export function calendarForm(card: CalendarCard): CalendarForm | null {
   };
 }
 
-/** What blocks « Enregistrer »: an empty title, or an end that does not follow the start. */
-export type CalendarProblem = 'title' | 'end';
+/**
+ * What blocks « Enregistrer »: an empty or too long title, or an end that does not follow the
+ * start.
+ */
+export type CalendarProblem = 'title' | 'titleLength' | 'end';
 
 /**
  * The arguments « Enregistrer » sends: the form, trimmed, over the arguments of the action (its
  * part kept, its portée with them); whether they change anything from the form read `before`,
  * whether the server may take them, and what blocks them. A creation names the calendar it goes
  * to (`calendar`), a change the one it moves to (`moveTo`); a place or a description left empty
- * is sent empty, which the server takes for a removal on a change and ignores on a creation.
+ * is sent empty, which the server takes for a removal on a change and ignores on a creation. The
+ * end keeps its own day: an all-day event over several days and an event that ends after midnight
+ * hold both, the panel shows the end day then.
  */
 export function calendarEdit(
   card: CalendarCard,
@@ -373,16 +381,26 @@ export function calendarEdit(
   form: CalendarForm,
 ): { args: ActionArgs; changed: boolean; valid: boolean; problem: CalendarProblem | null } {
   const title = form.title.trim();
+  // Moving the start day carries the end day with it, when the end stood on the start's day:
+  // a one-day event moved elsewhere stays one day, a span keeps its own end.
+  const endDate =
+    form.endDate === before.date && form.date !== before.date ? form.date : form.endDate;
   const start = form.allDay ? form.date : `${form.date}T${form.start}`;
-  const end = form.allDay ? form.date : `${form.date}T${form.end}`;
+  const end = form.allDay ? endDate : `${endDate}T${form.end}`;
   const location = form.location.trim();
   const description = form.description.trim();
   const problem: CalendarProblem | null =
-    title === '' || countedLength(title) > MAX_EVENT_TITLE_LENGTH
+    title === ''
       ? 'title'
-      : !form.allDay && form.end <= form.start
-        ? 'end'
-        : null;
+      : countedLength(title) > MAX_EVENT_TITLE_LENGTH
+        ? 'titleLength'
+        : form.allDay
+          ? endDate < form.date
+            ? 'end'
+            : null
+          : end <= start
+            ? 'end'
+            : null;
   const edit =
     card.operation === 'update' ? { moveTo: form.calendar } : { calendar: form.calendar };
   const next: ActionArgs = {
@@ -398,6 +416,7 @@ export function calendarEdit(
   const changed =
     before.title.trim() !== title ||
     before.date !== form.date ||
+    before.endDate !== form.endDate ||
     before.allDay !== form.allDay ||
     before.start !== form.start ||
     before.end !== form.end ||

@@ -284,6 +284,7 @@ describe('formulaire « Modifier » de l’agenda', () => {
     expect(calendarForm(CARD)).toEqual({
       title: 'Garagiste : révision de la voiture',
       date: '2026-12-08',
+      endDate: '2026-12-08',
       allDay: false,
       start: '14:30',
       end: '15:30',
@@ -306,6 +307,7 @@ describe('formulaire « Modifier » de l’agenda', () => {
     expect(calendarForm(allDay)).toEqual({
       title: 'Garagiste : révision de la voiture',
       date: '2026-12-08',
+      endDate: '2026-12-08',
       allDay: true,
       start: '09:00',
       end: '10:00',
@@ -408,6 +410,63 @@ describe('formulaire « Modifier » de l’agenda', () => {
       }),
     ).toEqual({ args: expect.any(Object) as unknown, changed: true, valid: false, problem: 'end' });
     expect(calendarEdit(CARD, calendarAction().args, before, before).changed).toBe(false);
+  });
+
+  it('un titre trop long : son propre blocage, distinct du titre vide', () => {
+    const before = calendarForm(CARD) ?? fail();
+    expect(
+      calendarEdit(CARD, calendarAction().args, before, {
+        ...before,
+        title: 'a'.repeat(MAX_EVENT_TITLE_LENGTH + 1),
+      }),
+    ).toEqual({
+      args: expect.any(Object) as unknown,
+      changed: true,
+      valid: false,
+      problem: 'titleLength',
+    });
+  });
+
+  it('une journée entière sur plusieurs jours : la fin garde son jour', () => {
+    const card = cardOf(calendarAction());
+    const span = {
+      ...card,
+      event: { ...card.event, allDay: true, start: '2026-12-08', end: '2026-12-10' },
+    };
+    const before = calendarForm(span) ?? fail();
+    const form = { ...before, title: 'Séjour' };
+    expect(calendarEdit(span, calendarAction().args, before, form)).toMatchObject({
+      args: { start: '2026-12-08', end: '2026-12-10', allDay: true, title: 'Séjour' },
+      changed: true,
+      valid: true,
+      problem: null,
+    });
+  });
+
+  it('un événement qui finit après minuit : la fin porte le lendemain', () => {
+    const card = cardOf(calendarAction());
+    const night = {
+      ...card,
+      event: {
+        ...card.event,
+        start: '2026-12-08T23:30',
+        end: '2026-12-09T00:30',
+      },
+    };
+    const before = calendarForm(night) ?? fail();
+    expect(before).toMatchObject({
+      date: '2026-12-08',
+      endDate: '2026-12-09',
+      start: '23:30',
+      end: '00:30',
+    });
+    const form = { ...before, title: 'Veillée' };
+    expect(calendarEdit(night, calendarAction().args, before, form)).toMatchObject({
+      args: { start: '2026-12-08T23:30', end: '2026-12-09T00:30' },
+      changed: true,
+      valid: true,
+      problem: null,
+    });
   });
 
   it('lieu et description retirés : une chaîne vide, que le serveur prend pour un retrait', () => {

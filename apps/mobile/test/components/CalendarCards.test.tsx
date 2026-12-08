@@ -203,6 +203,37 @@ describe('la carte d’une modification', () => {
     expect(within(body).getByText('Cabinet dentaire')).toBeOnTheScreen();
     expect(within(body).getByText('Nouveau cabinet')).toBeOnTheScreen();
   });
+
+  it('un lieu ou une description retiré : l’ancienne valeur barrée reste sur la carte', async () => {
+    const card = calendarUpdateAction().proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const stripped = calendarUpdateAction({
+      proposal: {
+        title: "Modifier l'événement : Dentiste",
+        detail: 'Modifier « Dentiste » : le lieu est retiré.',
+        calendar: {
+          ...card,
+          event: { ...card.event, location: undefined },
+          before: { location: 'Cabinet dentaire' },
+        },
+      },
+    });
+    await renderCards([stripped]);
+
+    const row = screen.getByTestId('action-card-place');
+    expect(row.props['accessibilityLabel']).toBe('Avant : Cabinet dentaire. Après : (sans lieu)');
+    expect(within(row).getByText('Cabinet dentaire')).toBeOnTheScreen();
+  });
+
+  it('appuyer sur la portée déjà choisie n’envoie rien', async () => {
+    const handlers = fakeHandlers();
+    await renderCards([recurringDeleteAction()], handlers);
+
+    await fireEvent.press(screen.getByTestId('action-card-scope-one'));
+    await settle();
+
+    expect(handlers.edit).not.toHaveBeenCalled();
+  });
 });
 
 describe('la carte d’une suppression', () => {
