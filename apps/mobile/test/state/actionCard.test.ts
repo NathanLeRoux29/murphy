@@ -145,6 +145,7 @@ describe('actions de la carte', () => {
     await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({
       ok: false,
       message: 'Cette action est déjà faite.',
+      status: 409,
     });
 
     expect(store.applyAction).not.toHaveBeenCalled();
@@ -194,6 +195,7 @@ describe('actions de la carte', () => {
       ok: false,
       message: 'Cette action n’attend plus.',
       state: 'running',
+      status: 409,
     });
   });
 
@@ -207,6 +209,7 @@ describe('actions de la carte', () => {
       ok: false,
       message: 'Cette action n’attend plus.',
       readLater: true,
+      status: 409,
     });
   });
 
@@ -217,6 +220,7 @@ describe('actions de la carte', () => {
     await expect(handlers.edit(ACTION_ID, ARGS)).resolves.toEqual({
       ok: false,
       message: 'Arguments invalides (title).',
+      status: 400,
     });
     expect(store.refreshActions).not.toHaveBeenCalled();
   });

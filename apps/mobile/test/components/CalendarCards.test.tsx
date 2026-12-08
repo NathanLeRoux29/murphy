@@ -11,6 +11,12 @@ import {
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ActionCards } from '../../src/components/ActionCards';
+
+jest.mock('@react-native-community/datetimepicker', () => {
+  const { MockDateTimePicker } =
+    jest.requireActual<typeof import('../mockDateTimePicker')>('../mockDateTimePicker');
+  return { __esModule: true, default: MockDateTimePicker };
+});
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
 import type { ActionDecision } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
@@ -20,6 +26,7 @@ import {
   calendarDeleteAction,
   calendarUpdateAction,
   createdEvent,
+  OTHER_CALENDAR_REF,
   recurringDeleteAction,
 } from '../fakeServer';
 
@@ -225,6 +232,57 @@ describe('la carte d’une modification', () => {
     expect(within(row).getByText('Cabinet dentaire')).toBeOnTheScreen();
   });
 
+  it('le titre changé : l’ancien barré au-dessus du nouveau, lu « Avant : … Après : … »', async () => {
+    const base = calendarUpdateAction().proposal.calendar;
+    if (base === undefined) throw new Error('Aucune carte.');
+    const renamed = calendarUpdateAction({
+      proposal: {
+        title: "Modifier l'événement : Dentiste (contrôle)",
+        detail: 'Modifier « Dentiste » : le titre devient « Dentiste (contrôle) ».',
+        calendar: {
+          ...base,
+          event: { ...base.event, title: 'Dentiste (contrôle)' },
+          before: { title: 'Dentiste' },
+        },
+      },
+    });
+    await renderCards([renamed]);
+
+    const body = screen.getByTestId('action-card');
+    const rows = within(body);
+    expect(
+      flatStyle(rows.getByText('Dentiste', { includeHiddenElements: true })).textDecorationLine,
+    ).toBe('line-through');
+    // L'ancien se lit au-dessus du nouveau, en « Avant / Après ».
+    const block = screen.getByTestId('action-card-title-change');
+    expect(block.props['accessibilityLabel']).toBe('Avant : Dentiste. Après : Dentiste (contrôle)');
+  });
+
+  it('l’agenda changé : lu « Avant : … Après : … »', async () => {
+    const base = calendarUpdateAction().proposal.calendar;
+    if (base === undefined) throw new Error('Aucune carte.');
+    const moved = calendarUpdateAction({
+      proposal: {
+        title: "Modifier l'événement : Dentiste",
+        detail: "Modifier « Dentiste » : l'événement va dans l'agenda Famille.",
+        calendar: {
+          ...base,
+          event: {
+            ...base.event,
+            calendar: { ref: OTHER_CALENDAR_REF, name: 'Famille', primary: false },
+          },
+          before: { calendar: base.event.calendar },
+        },
+      },
+    });
+    await renderCards([moved]);
+
+    const row = screen.getByTestId('action-card-calendar');
+    expect(row.props['accessibilityLabel']).toBe(
+      'Avant : Agenda Perso (principal). Après : Agenda Famille',
+    );
+  });
+
   it('appuyer sur la portée déjà choisie n’envoie rien', async () => {
     const handlers = fakeHandlers();
     await renderCards([recurringDeleteAction()], handlers);
@@ -268,14 +326,19 @@ describe('la carte d’une suppression', () => {
     });
   });
 
-  it('choisir « Tous les suivants » envoie une modification des arguments, le titre suit', async () => {
+  it('choisir « Tous les suivants » envoie une modification des arguments, le titre et l’heure suivent', async () => {
     const handlers = fakeHandlers();
+    // La réponse du serveur est réaliste : la carte est reconstruite avec la portée choisie, mais
+    // son titre reste celui d'une suppression simple — l'appli adapte le titre et la ligne d'heure.
+    const before = recurringDeleteAction();
+    const card = before.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
     const chosen = recurringDeleteAction({
       proposal: {
-        ...recurringDeleteAction().proposal,
-        title: 'Supprimer « Natation » et les suivants ?',
+        ...before.proposal,
+        calendar: { ...card, scope: 'following' as const },
       },
-      args: { ...recurringDeleteAction().args, scope: 'following' as const },
+      args: { ...before.args, scope: 'following' as const },
     });
     const { update } = await renderCards([recurringDeleteAction()], handlers);
 
@@ -286,16 +349,20 @@ describe('la carte d’une suppression', () => {
       ...recurringDeleteAction().args,
       scope: 'following',
     });
-    // Le serveur répond : le titre suit le choix.
+    // Le serveur répond : le titre suit le choix, l'heure dit « à partir du ».
     await update([chosen]);
+    const body = screen.getByTestId('action-card');
     expect(
-      within(screen.getByTestId('action-card')).getByText(
-        'Supprimer « Natation » et les suivants ?',
-        {
-          includeHiddenElements: true,
-        },
-      ),
+      within(body).getByText('Supprimer « Natation » et les suivants ?', {
+        includeHiddenElements: true,
+      }),
     ).toBeOnTheScreen();
+    expect(within(body).getByText('à partir du mar. 8 déc. · 8 h 30–9 h 30')).toBeOnTheScreen();
+    const whenLabel: unknown =
+      within(body).getByTestId('action-card-when').props['accessibilityLabel'];
+    expect(
+      typeof whenLabel === 'string' && whenLabel.startsWith('à partir du mardi 8 décembre'),
+    ).toBe(true);
   });
 
   it('pendant l’envoi du choix, tout attend ; pas de choix sur une carte décidée', async () => {
@@ -473,15 +540,45 @@ describe('les états d’une carte de l’agenda', () => {
 
     const line = screen.getByTestId('action-line');
     expect(line.props['accessibilityLabel']).toBe(
-      'Événement introuvable : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
+      'Cet événement n’est plus dans ton agenda : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
     );
     expect(
       flatStyle(within(line).getByText(`· ${TITLE}, mar. 8 déc. · 14 h 30–15 h 30`))
         .textDecorationLine,
     ).toBe('line-through');
+    // Ligne grise : le ⊘ n'est pas du vert de succès.
+    expect(flatStyle(within(line).getByText('⊘', { includeHiddenElements: true })).color).toBe(
+      '#A1A1A1',
+    );
     expect(announcePolitely).toHaveBeenCalledWith('Cet événement n’est plus dans ton agenda', {
       queue: true,
     });
+  });
+
+  it('la note de la relecture s’en va dès qu’une modification part', async () => {
+    const handlers = fakeHandlers();
+    const { update } = await renderCards(
+      [calendarUpdateAction({ state: 'failed', failure: 'changed' })],
+      handlers,
+    );
+
+    await fireEvent.press(button('Revoir'));
+    await update([calendarUpdateAction()]);
+    expect(
+      within(screen.getByTestId('action-card')).getByText(
+        'Revue avec la version actuelle de Google Agenda.',
+      ),
+    ).toBeOnTheScreen();
+
+    // Le panneau enregistre une modification : la note de la relecture n'a plus de sens.
+    await fireEvent.press(button('Modifier'));
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+    await update([calendarUpdateAction()]);
+
+    expect(screen.queryByText('Revue avec la version actuelle de Google Agenda.')).toBeNull();
   });
 
   it('la série déjà coupée : la carte ajoute ce que le serveur lui envoie', async () => {

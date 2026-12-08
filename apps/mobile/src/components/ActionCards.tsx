@@ -149,6 +149,8 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
     changingRef.current = true;
     setChanging(true);
     setFailure(null);
+    // The card is about to change: the note of a rereading it may carry has no sense any more.
+    setReviewed(false);
     keep(await handlers.edit(action.id, { ...action.args, scope }));
     changingRef.current = false;
     setChanging(false);
@@ -163,6 +165,8 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   // Kept for the card: a panel closed because the action was decided meanwhile (409, read again
   // running) leaves its reason on the card, until the action changes again.
   const saveEdit = async (args: Action['args']): Promise<ActionOutcome> => {
+    // The card is about to change: the note of a rereading it may carry has no sense any more.
+    setReviewed(false);
     const outcome = await handlers.edit(action.id, args);
     keep(outcome);
     return outcome;
@@ -179,6 +183,7 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
           title={content.lineTitle ?? action.proposal.title}
           cancelled={action.state === 'cancelled'}
           struck={content.lineStruck}
+          grey={content.lineGrey === true}
           label={line.label}
           onPress={() => {
             setPanel('detail');
@@ -309,7 +314,13 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
 
 /** The title a card of the agenda shows: the event's, or the question a deletion asks. */
 function cardTitle(action: Action, card: CalendarCard): string {
-  return card.operation === 'delete' ? action.proposal.title : (card.event.title ?? '(sans titre)');
+  if (card.operation !== 'delete') return card.event.title ?? '(sans titre)';
+  // « Tous les suivants » : le serveur renvoie le titre de la suppression simple ; le titre suit
+  // le choix de portée que la carte affiche (maquette, partie 4).
+  if (card.scope === 'following') {
+    return `Supprimer « ${card.event.title ?? '(sans titre)'} » et les suivants ?`;
+  }
+  return action.proposal.title;
 }
 
 /** What an event that repeats adds to its card: the choice of what the action acts on. */

@@ -141,6 +141,9 @@ export function CalendarCardBody({
     ((before.start !== undefined && before.start !== event.start) ||
       (before.end !== undefined && before.end !== event.end) ||
       (before.allDay !== undefined && before.allDay !== event.allDay));
+  // Une suppression « tous les suivants » dit à partir de quand l'agenda change (maquette, partie 4).
+  const fromHere = card.operation === 'delete' && card.scope === 'following';
+  const fromText = fromHere ? 'à partir du ' : '';
   const when: { label: string; old: string | null; now: string } = moved
     ? {
         label: `Avant : ${slotLong({
@@ -155,7 +158,11 @@ export function CalendarCardBody({
         }),
         now: slotShort(event),
       }
-    : { label: slotLong(event), old: null, now: slotShort(event) };
+    : {
+        label: `${fromText}${slotLong(event)}`,
+        old: null,
+        now: `${fromText}${slotShort(event)}`,
+      };
   const place =
     card.operation === 'update' &&
     before?.location !== undefined &&
@@ -188,13 +195,21 @@ export function CalendarCardBody({
     card.operation === 'delete' || card.overlaps === undefined ? null : overlapsLine(card.overlaps);
   return (
     <>
+      {card.operation === 'update' && before?.title !== undefined && (
+        // The title changed too: the old one struck out above the new one the card shows, the
+        // pair read as « Avant / Après » by screen readers (the new one is said by the header).
+        <View
+          testID={`${testID}-title-change`}
+          accessible
+          accessibilityLabel={`Avant : ${before.title}. Après : ${title}`}
+          style={styles.change}
+        >
+          <Text style={[styles.rowText, styles.old]}>{before.title}</Text>
+        </View>
+      )}
       <Text style={[styles.title, struck && commonStyles.struck]} {...(titleHidden && HIDDEN)}>
         {title}
       </Text>
-      {card.operation === 'update' && before?.title !== undefined && (
-        // The title changed too: the old one struck out, under the new one the card shows.
-        <Text style={[styles.rowText, styles.old]}>{before.title}</Text>
-      )}
       <View style={styles.rows}>
         <Row testID={`${testID}-when`} label={when.label} icon={<ClockIcon />}>
           {when.old === null ? (
@@ -223,7 +238,11 @@ export function CalendarCardBody({
         )}
         <Row
           testID={`${testID}-calendar`}
-          label={calendarName(event.calendar)}
+          label={
+            previousCalendar === undefined
+              ? calendarName(event.calendar)
+              : `Avant : ${calendarName(previousCalendar)}. Après : ${calendarName(event.calendar)}`
+          }
           icon={
             <View testID={`${testID}-calendar-dot`} style={styles.dotWrap}>
               <View

@@ -71,6 +71,8 @@ export interface ActionContent {
    * holds, or one a deletion removed. `false` for a line that is only cancelled or done.
    */
   lineStruck?: boolean;
+  /** A folded line of a failed action: grey, no green mark of success. */
+  lineGrey?: boolean;
 }
 
 /** The words of a kind of action: how it is named in each state. */

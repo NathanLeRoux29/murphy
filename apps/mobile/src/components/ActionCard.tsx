@@ -251,6 +251,8 @@ export interface FoldedActionLineProps {
    * gone. `undefined` follows `cancelled`; a `false` keeps a cancelled deletion's title standing.
    */
   struck?: boolean | undefined;
+  /** A line of a failed action: grey, no green mark of success. */
+  grey?: boolean;
   /** What screen readers say of the line. */
   label: string;
   onPress: () => void;
@@ -267,6 +269,7 @@ export function FoldedActionLine({
   title,
   cancelled,
   struck,
+  grey = false,
   label,
   onPress,
 }: FoldedActionLineProps) {
@@ -278,7 +281,7 @@ export function FoldedActionLine({
       style={styles.line}
       onPress={onPress}
     >
-      <Text style={[styles.mark, !cancelled && styles.done]} {...HIDDEN}>
+      <Text style={[styles.mark, !cancelled && !grey && styles.done]} {...HIDDEN}>
         {mark}
       </Text>
       <Text style={styles.lead}>{lead}</Text>
