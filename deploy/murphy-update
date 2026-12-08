@@ -354,7 +354,10 @@ main() {
     prune_backups
     cleanup_images
   else
-    trap - TERM INT
+    # Pas de « trap - TERM INT » ici : rollback pose lui-même
+    # « trap '' TERM INT ». Tant qu'il n'est pas posé, le piège
+    # health_interrupted reste en place — un signal entre les deux déclenche
+    # le même retour arrière, au lieu de tuer le script sans retour.
     rollback "$backup_dir" "$previous"
     conclude_failure
     return 1
