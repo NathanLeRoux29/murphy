@@ -683,6 +683,8 @@ describe('CALCULATE_INSTRUCTIONS', () => {
     const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) => line.includes('to km'));
     expect(rule).toContain('to');
     expect(rule).toContain('180 °F to °C');
+    // The unit `min` hides behind the function `min`: the consignes say `minute`.
+    expect(rule).toContain('minute');
   });
 
   it('keep the expression to one single line', () => {

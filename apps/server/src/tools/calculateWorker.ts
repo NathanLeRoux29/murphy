@@ -55,6 +55,9 @@ const ALLOWED_FUNCTIONS = [
 /** The named constants the model may read, besides every unit name (`Unit.isValuelessUnit`). */
 const ALLOWED_SYMBOLS = ['pi', 'e', 'tau', 'phi', 'i', 'true', 'false'];
 
+/** The most elements a matrix written in the expression may hold: enough for any calculation. */
+const MAX_MATRIX_ELEMENTS = 100;
+
 /** The result the tool shows, in characters: anything longer is of no use to a reply. */
 const MAX_RESULT_LENGTH = 500;
 
@@ -72,6 +75,7 @@ const math = create(all, { number: 'BigNumber', precision: 32 });
 const ALLOWED_OPERATORS = new Set(${JSON.stringify(ALLOWED_OPERATORS)});
 const ALLOWED_FUNCTIONS = new Set(${JSON.stringify(ALLOWED_FUNCTIONS)});
 const ALLOWED_SYMBOLS = new Set(${JSON.stringify(ALLOWED_SYMBOLS)});
+const MAX_MATRIX_ELEMENTS = ${String(MAX_MATRIX_ELEMENTS)};
 const MAX_RESULT_LENGTH = ${String(MAX_RESULT_LENGTH)};
 const FORBIDDEN = 'This expression uses a forbidden function.';
 
@@ -81,26 +85,55 @@ class ForbiddenExpressionError extends Error {}
 /** Thrown by the check below for a name the sandbox does not know: a typo, most likely. */
 class UnknownSymbolError extends Error {}
 
+/** How many elements a matrix literal holds, its nested rows included. */
+function countElements(node) {
+  if (node.type !== 'ArrayNode' && node.type !== 'MatrixNode') return 1;
+  return (node.items ?? []).reduce((total, item) => total + countElements(item), 0);
+}
+
 /**
- * Walks the tree and refuses everything outside the lists above. Default deny: an unknown kind
- * of node (an assignment, a function definition, a range, an object) is refused, so nothing can
- * change the state of the instance from one call to the next.
+ * Walks the tree and refuses everything outside the lists above. Default deny on the kinds of
+ * node too: only plain numbers, allowed symbols and operators, allowed function calls (the
+ * called function must be a bare name, never a method on an object), parentheses and small
+ * matrices are read — an assignment, a function definition, an index, an accessor or a text is
+ * refused, so nothing can change the state of the instance from one call to the next.
  */
 function check(node) {
   switch (node.type) {
-    case 'ConstantNode':
+    case 'ConstantNode': {
+      // Numbers arrive as BigNumber objects (the instance config), booleans as booleans:
+      // anything else — a quoted text, say — is not a calculation.
+      const value = node.value;
+      const number =
+        typeof value === 'number' ||
+        typeof value === 'boolean' ||
+        (value !== null && typeof value === 'object' && value.isBigNumber === true);
+      if (!number) throw new ForbiddenExpressionError();
       return;
+    }
     case 'ParenthesisNode':
       check(node.content);
       return;
-    case 'OperatorNode':
+    case 'OperatorNode': {
       if (!ALLOWED_OPERATORS.has(node.op)) throw new ForbiddenExpressionError();
+      const args = node.args ?? [];
+      // A matrix raised to a power grows without bound: refused, however small it looks.
+      if (
+        node.op === '^' &&
+        (args[0]?.type === 'ArrayNode' || args[0]?.type === 'MatrixNode')
+      ) {
+        throw new ForbiddenExpressionError();
+      }
       if (node.fn && typeof node.fn === 'object') check(node.fn);
-      (node.args ?? []).forEach(check);
+      args.forEach(check);
       return;
+    }
     case 'FunctionNode': {
-      const name = typeof node.fn === 'string' ? node.fn : node.fn && node.fn.name;
-      if (typeof name !== 'string' || !ALLOWED_FUNCTIONS.has(name)) {
+      if (
+        !node.fn ||
+        node.fn.type !== 'SymbolNode' ||
+        !ALLOWED_FUNCTIONS.has(node.fn.name)
+      ) {
         throw new ForbiddenExpressionError();
       }
       (node.args ?? []).forEach(check);
@@ -112,7 +145,9 @@ function check(node) {
       }
       return;
     case 'ArrayNode':
-      node.items.forEach(check);
+    case 'MatrixNode':
+      if (countElements(node) > MAX_MATRIX_ELEMENTS) throw new ForbiddenExpressionError();
+      (node.items ?? []).forEach(check);
       return;
     default:
       throw new ForbiddenExpressionError();

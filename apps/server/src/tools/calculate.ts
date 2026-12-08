@@ -100,8 +100,20 @@ function ofFrenchNotation(expression: string): string {
     }
   }
   for (const [sign, unit] of DEGREES) converted = converted.replace(sign, unit);
+  for (const [name, unit] of SHADOWED_UNITS) converted = converted.replace(name, unit);
   return converted;
 }
+
+/**
+ * The unit names a function of the same name hides in mathjs: `2 min` would multiply by the
+ * function `min`, `5 sec` by the secant. A `min` or a `sec` that does not call the function
+ * means the unit, glued to a number or not. (The unit `chain` stays hidden: no other name
+ * names it.)
+ */
+const SHADOWED_UNITS: readonly (readonly [RegExp, string])[] = [
+  [/(?<![a-zA-Z])min\b(?!\s*\()/g, ' minute'],
+  [/(?<![a-zA-Z])sec\b(?!\s*\()/g, ' second'],
+];
 
 /** The resolved path of mathjs, as the worker requires it, whatever the working directory. */
 const mathjsPath = createRequire(import.meta.url).resolve('mathjs');
