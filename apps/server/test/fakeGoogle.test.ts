@@ -184,6 +184,27 @@ describe('the fake Google', () => {
   });
 });
 
+describe('the fake Google, delayed for the end-to-end flows', () => {
+  it('answers the listing of the events only once the delay asked is over', async () => {
+    const google = await startFakeGoogle({ eventsDelayMs: 1000 });
+    try {
+      let answered = false;
+      const pending = fetch(`${google.apiUrl}/calendars/proprietaire%40exemple.test/events`, {
+        headers: { authorization: `Bearer ${google.issueAccessToken()}` },
+      }).then((response) => {
+        answered = true;
+        return response.status;
+      });
+      await expect.poll(() => google.requests.length).toBe(1);
+      // The listing is on its way: the status line of the flows stays long enough to be seen.
+      expect(answered).toBe(false);
+      expect(await pending).toBe(200);
+    } finally {
+      await google.close();
+    }
+  });
+});
+
 describe('the fake Google, writing', () => {
   let google: FakeGoogle;
 

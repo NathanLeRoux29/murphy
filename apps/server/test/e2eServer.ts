@@ -197,6 +197,13 @@ export const E2E_CALENDAR_WRITE_REPLY =
 const E2E_CALENDAR_WRITE_REFUSED_REPLY = 'Je ne peux pas te proposer cette écriture.';
 
 /**
+ * How long each listing of the events of the fake Google takes: every read of the agenda goes
+ * through it, so the status line « Murphy regarde ton agenda… » stays long enough for the flows
+ * to see it before the reply comes.
+ */
+export const E2E_CALENDAR_DELAY_MS = 1500;
+
+/**
  * Words that make the fake model propose `E2E_NOTE` through the test write tool, wherever they
  * stand in the message, whatever their case: ASCII only, typed as is by the flows.
  */
@@ -778,6 +785,8 @@ export interface E2eServerOptions {
   startFake?: (options: FakeLlmOptions) => Promise<FakeLlm>;
   /** How long each web search takes: `E2E_SEARCH_DELAY_MS` by default. */
   searchDelayMs?: number;
+  /** How long each listing of the events takes: `E2E_CALENDAR_DELAY_MS` by default. */
+  calendarDelayMs?: number;
   /**
    * Starts with an agenda Google no longer knows: the stored refresh token is not one of the fake
    * Google's, so reading the agenda fails as disconnected. Connected by default.
@@ -809,7 +818,8 @@ export interface E2eServer extends RunningServer {
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
  * reader, a fake GitHub (`startFakeGithub`) and a fake Google (`startFakeGoogle`), whose
- * connection is stored in the base, connected or lost (`googleDisconnected`). Its environment is
+ * connection is stored in the base, connected or lost (`googleDisconnected`) and whose listings
+ * of events take `calendarDelayMs`, so that the flows see the reading at work. Its environment is
  * built here, never read from
  * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, nor a GitHub
  * token, and no page is fetched from the web. The database lives in a temporary folder, removed
@@ -821,6 +831,7 @@ export async function startE2eServer({
   loggerStream,
   startFake = startFakeLlm,
   searchDelayMs = E2E_SEARCH_DELAY_MS,
+  calendarDelayMs = E2E_CALENDAR_DELAY_MS,
   googleDisconnected = false,
 }: E2eServerOptions = {}): Promise<E2eServer> {
   const fake = await startFake({
@@ -845,7 +856,7 @@ export async function startE2eServer({
   let running: RunningServer;
   try {
     github = await startFakeGithub();
-    google = await startFakeGoogle();
+    google = await startFakeGoogle({ eventsDelayMs: calendarDelayMs });
     // The agenda comes connected: the connection is stored in the base before the server starts,
     // on a refresh token of the fake Google, or on one it no longer knows.
     const refreshToken = googleDisconnected ? 'faux-rafraichir-perdu' : 'faux-rafraichir-e2e';

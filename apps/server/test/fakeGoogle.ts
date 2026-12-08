@@ -400,6 +400,14 @@ function says(text: string | undefined, word: string): boolean {
   return (text ?? '').toLowerCase().includes(word);
 }
 
+export interface FakeGoogleOptions {
+  /**
+   * How long the listing of the events takes, for the end-to-end flows: the status line of the
+   * reading (« Murphy regarde ton agenda… ») stays long enough to be seen. None by default.
+   */
+  eventsDelayMs?: number;
+}
+
 /**
  * A Google that runs on a local port, for the tests and the end-to-end server: the CI never
  * reaches the real one. It knows:
@@ -431,7 +439,9 @@ function says(text: string | undefined, word: string): boolean {
  *
  * Plain code, without vitest: the e2e server runs outside.
  */
-export async function startFakeGoogle(): Promise<FakeGoogle> {
+export async function startFakeGoogle({
+  eventsDelayMs = 0,
+}: FakeGoogleOptions = {}): Promise<FakeGoogle> {
   const codes = new Map<string, PendingCode>();
   const held: (() => void)[] = [];
   /** The version of every event touched, as an etag reads. */
@@ -561,6 +571,9 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       const calendar = fake.calendars.find(({ id }) => id === calendarId);
       if (calendar === undefined) return [404, { error: { code: 404 } }];
       if (req.method === 'POST') return insert(calendar, req);
+      // The listing takes its time when asked to: the reads of the agenda are what the
+      // end-to-end flows watch, the writes are not delayed.
+      if (eventsDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, eventsDelayMs));
       // As the API does: the times rendered in the time zone the request asks, the window taken
       // into account, the events sorted by start, `maxResults` holding.
       const zone = url.searchParams.get('timeZone') ?? calendar.timeZone;

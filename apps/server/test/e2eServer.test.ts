@@ -25,6 +25,7 @@ import {
   E2E_BUG,
   E2E_BUG_OUTAGE_TRIGGER,
   E2E_BUG_TRIGGER,
+  E2E_CALENDAR_DELAY_MS,
   E2E_CALENDAR_DISCONNECTED_REPLY,
   E2E_CALENDAR_DISCONNECTED_TRIGGER,
   E2E_CALENDAR_REPLY,
@@ -438,6 +439,16 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
 
     expect(performance.now() - started).toBeGreaterThanOrEqual(E2E_SEARCH_DELAY_MS);
     expect(text).toBe(E2E_SEARCH_REPLY);
+  });
+
+  it(`reading the agenda takes ${String(E2E_CALENDAR_DELAY_MS)} ms by default: the status line stays long enough for the flows to see it`, async () => {
+    const { url } = await startWithFake();
+    const started = performance.now();
+
+    const { text } = await sendInNewConversation(url, `Dis, ${E2E_CALENDAR_TRIGGER} ?`);
+
+    expect(performance.now() - started).toBeGreaterThanOrEqual(E2E_CALENDAR_DELAY_MS);
+    expect(text).toBe(E2E_CALENDAR_REPLY);
   });
 
   it('a web search while SearXNG is down: the step fails, and the fake model says so, citing nothing', async () => {
