@@ -6,7 +6,12 @@ import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
 import { LlmError } from '../llm/client.js';
 import { GREETING_REVIEW_INSTRUCTIONS } from './instructions.js';
-import { GREETING_TIMEOUT_MS, MAX_GREETING_ATTEMPTS_PER_DATE, createGreetings } from './service.js';
+import {
+  GREETING_REVIEW_TIMEOUT_MS,
+  GREETING_TIMEOUT_MS,
+  MAX_GREETING_ATTEMPTS_PER_DATE,
+  createGreetings,
+} from './service.js';
 
 /** 2026-12-07T09:30:00.000Z, a Monday. */
 const NOW = Date.UTC(2026, 11, 7, 9, 30);
@@ -549,7 +554,7 @@ describe('greetings service', () => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
           message: 'greetings generation failed',
-          details: { reason: 'aborted' },
+          details: { reason: 'aborted', step: 'generation' },
         }),
       );
     });
@@ -559,6 +564,30 @@ describe('greetings service', () => {
     h.greetings.forDate(TODAY);
     await new Promise((resolve) => setImmediate(resolve));
     expect(h.calls).toHaveLength(1);
+  });
+
+  it('close() abandons the review in flight too', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    await h.greetings.close();
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'aborted', step: 'review' },
+        }),
+      );
+    });
+    expect(h.attempts()).toBe(1);
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    // The server is closing: nothing starts again.
+    h.greetings.forDate(TODAY);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(h.calls).toHaveLength(2);
   });
 
   it('gives up when the model does not answer in time', async () => {
@@ -571,7 +600,7 @@ describe('greetings service', () => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
           message: 'greetings generation failed',
-          details: { reason: 'timeout' },
+          details: { reason: 'timeout', step: 'generation' },
         }),
       );
     });
@@ -591,7 +620,7 @@ describe('greetings service', () => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
           message: 'greetings generation failed',
-          details: { reason: 'model' },
+          details: { reason: 'model', step: 'generation' },
         }),
       );
     });
@@ -610,7 +639,7 @@ describe('greetings service', () => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
           message: 'greetings generation failed',
-          details: { reason: 'internal' },
+          details: { reason: 'internal', step: 'generation' },
         }),
       );
     });
@@ -711,15 +740,15 @@ describe('greetings service', () => {
     await vi.waitFor(() => {
       expect(h.calls).toHaveLength(2);
     });
-    // The same deadline covers the whole attempt: the review has what is left of it.
-    h.timers.advance(GREETING_TIMEOUT_MS - 1);
+    // The review has a deadline of its own, started when its call began.
+    h.timers.advance(GREETING_REVIEW_TIMEOUT_MS - 1);
     expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
     h.timers.advance(1);
     await vi.waitFor(() => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
           message: 'greetings generation failed',
-          details: { reason: 'timeout' },
+          details: { reason: 'timeout', step: 'review' },
         }),
       );
     });
@@ -728,6 +757,23 @@ describe('greetings service', () => {
     h.greetings.forDate(TODAY);
     await vi.waitFor(() => {
       expect(h.calls).toHaveLength(3);
+    });
+  });
+
+  it('records the batch when the generation and the review each take their time', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    // Twenty seconds of generation, within its own deadline.
+    h.timers.advance(20_000);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    // Twenty more for the review, within its own: together, more than one deadline would give.
+    h.timers.advance(20_000);
+    await respondReview(h, batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
     });
   });
 
@@ -743,7 +789,7 @@ describe('greetings service', () => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
           message: 'greetings generation failed',
-          details: { reason: 'model' },
+          details: { reason: 'model', step: 'review' },
         }),
       );
     });
@@ -753,5 +799,32 @@ describe('greetings service', () => {
     await vi.waitFor(() => {
       expect(h.calls).toHaveLength(3);
     });
+  });
+
+  it('presents the phrases to the review in the order of the moments, whatever the generation used', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    // A batch the schema takes, but with the moments in the wrong order: the night first.
+    const shuffled = JSON.stringify({
+      greetings: (
+        JSON.parse(batchJson('Titre')) as { greetings: { period: string }[] }
+      ).greetings.toReversed(),
+    });
+    h.respond(shuffled);
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    const prompt = JSON.parse(h.calls[1]?.prompt ?? '{}') as {
+      greetings: { period: string }[];
+    };
+    expect(prompt.greetings.map((greeting) => greeting.period)).toEqual(
+      GREETING_PERIODS.flatMap((period) => [period, period, period]),
+    );
+    // The review puts a batch back in order: the batch is kept, not lost to a shuffle.
+    await respondReview(h, batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    expect(h.lines).toEqual([expect.objectContaining({ message: 'greetings prepared' })]);
   });
 });

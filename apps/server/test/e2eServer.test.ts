@@ -10,6 +10,7 @@ import {
   CALENDAR_UPDATE_TOOL_NAME,
 } from '../src/tools/calendarWrite.js';
 import { GREETING_MARKER, GREETING_REVIEW_INSTRUCTIONS } from '../src/greetings/instructions.js';
+import { MEMORY_CARD_START } from '../src/llm/chatInstructions.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { FAKE_GOOGLE_OUTAGE_WORD } from './fakeGoogle.js';
@@ -116,7 +117,7 @@ function systemTextOf(body: unknown): string {
 }
 
 /** The text of the last user message of a chat request, `''` without. */
-function jsonTextOf(body: unknown): string {
+function lastUserTextOf(body: unknown): string {
   const { messages } = (typeof body === 'object' && body !== null ? body : {}) as {
     messages?: { role?: unknown; content?: unknown }[];
   };
@@ -387,8 +388,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     );
     expect(reviews).toHaveLength(1);
     // La relecture ne voit que les phrases : la fiche mémoire n'est pas dans sa demande.
-    const reviewPrompt = jsonTextOf(reviews[0]?.body);
-    expect(reviewPrompt).not.toContain('Début de la fiche mémoire');
+    const reviewPrompt = lastUserTextOf(reviews[0]?.body);
+    expect(reviewPrompt).not.toContain(MEMORY_CARD_START);
     expect(reviewPrompt).toContain('{"greetings":[');
   });
 

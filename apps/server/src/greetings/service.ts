@@ -1,4 +1,9 @@
-import { greetingBatchSchema, type Greeting, type GreetingsResponse } from '@murphy/shared';
+import {
+  GREETING_PERIODS,
+  greetingBatchSchema,
+  type Greeting,
+  type GreetingsResponse,
+} from '@murphy/shared';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/client.js';
 import { GREETINGS_STATE_KEY } from '../db/greetings.js';
@@ -12,8 +17,11 @@ import { GREETING_INSTRUCTIONS, GREETING_REVIEW_INSTRUCTIONS } from './instructi
 /** How many times the model may be asked for one date, whatever the outcome: then nothing until the next day. */
 export const MAX_GREETING_ATTEMPTS_PER_DATE = 3;
 
-/** How long one attempt — the generation and its review — may take before it is abandoned. */
+/** How long the generation of one batch may take before the attempt is abandoned. */
 export const GREETING_TIMEOUT_MS = 30_000;
+
+/** How long the review of one batch may take before the attempt is abandoned. */
+export const GREETING_REVIEW_TIMEOUT_MS = 30_000;
 
 /** Where the greetings tell what they prepared, and what failed; satisfied by Fastify's logger. */
 export interface GreetingLog {
@@ -33,8 +41,8 @@ export interface Greetings {
   /** The server's today, `AAAA-MM-JJ`, as the route checks the date asked against it. */
   today(): string;
   /**
-   * The server is closing: aborts the generation in flight, and resolves once it has settled.
-   * `forDate` starts nothing any more.
+   * The server is closing: aborts the attempt in flight, its review included, and resolves once
+   * it has settled. `forDate` starts nothing any more.
    */
   close(): Promise<void>;
 }
@@ -124,6 +132,17 @@ function parseAnswer(raw: string): unknown {
   }
 }
 
+/** The periods of the day, in the order the greetings come in. */
+const PERIOD_ORDER = new Map(GREETING_PERIODS.map((period, index) => [period, index]));
+
+/** The phrases in the order of the moments, the ones of a moment in the order they came. */
+function inPeriodOrder(greetings: readonly Greeting[]): Greeting[] {
+  // A stable sort: the phrases of a moment keep the order the generation gave them.
+  return [...greetings].sort(
+    (left, right) => (PERIOD_ORDER.get(left.period) ?? 0) - (PERIOD_ORDER.get(right.period) ?? 0),
+  );
+}
+
 /** Whether the review kept the moments where the generation put them, three per moment. */
 function keptThePeriods(before: readonly Greeting[], after: readonly Greeting[]): boolean {
   // The batch schema already takes only three per period: the review may not add, drop, or move
@@ -171,11 +190,15 @@ export function createGreetings(deps: {
     own: AbortController,
   ): Promise<void> {
     const timeout = new AbortController();
-    // One deadline for the whole attempt: the generation and its review share the same timer, so
-    // an attempt stays bounded by `GREETING_TIMEOUT_MS` in total, and no second delay is tuned.
+    // The generation has a deadline of its own: a generation that took its time does not eat the
+    // review's, which gets one just as long when its call begins.
     const timer = timers.setTimeout(() => {
       timeout.abort();
     }, GREETING_TIMEOUT_MS);
+    // The step that failed, for the log: the attempt holds two calls, and the log says which one.
+    let step: 'generation' | 'review' = 'generation';
+    let reviewTimeout: AbortController | undefined;
+    let reviewTimer: unknown;
     try {
       // The attempt is consumed before the call: a crash or a shutdown mid-way leaves it counted.
       writeState(date, { attempts: previous.attempts + 1, memory: previous.memory });
@@ -194,14 +217,22 @@ export function createGreetings(deps: {
         return;
       }
       // The review sees the JSON of the phrases alone, never the card: it cannot pull a fact out
-      // of it, and its answer is held to the same shape as the generation's.
+      // of it, and its answer is held to the same shape as the generation's. The phrases reach it
+      // in the order of the moments, whatever order the generation used: a batch the review puts
+      // back in order is not lost to a shuffle.
+      const ordered = inPeriodOrder(parsed.data.greetings);
+      reviewTimeout = new AbortController();
+      reviewTimer = timers.setTimeout(() => {
+        reviewTimeout?.abort();
+      }, GREETING_REVIEW_TIMEOUT_MS);
+      step = 'review';
       const reviewed = await llm.complete({
         instructions: GREETING_REVIEW_INSTRUCTIONS,
-        prompt: JSON.stringify(parsed.data),
-        signal,
+        prompt: JSON.stringify({ greetings: ordered }),
+        signal: AbortSignal.any([reviewTimeout.signal, own.signal]),
       });
       const checked = greetingBatchSchema.safeParse(parseAnswer(reviewed));
-      if (!checked.success || !keptThePeriods(parsed.data.greetings, checked.data.greetings)) {
+      if (!checked.success || !keptThePeriods(ordered, checked.data.greetings)) {
         log.warn({ reason: 'invalid_review' satisfies GreetingFailure }, 'greetings not prepared');
         return;
       }
@@ -217,16 +248,19 @@ export function createGreetings(deps: {
       });
       log.info({}, 'greetings prepared');
     } catch (error) {
-      const reason: GreetingFailure = timeout.signal.aborted
-        ? 'timeout'
-        : own.signal.aborted
-          ? 'aborted'
-          : error instanceof LlmError
-            ? 'model'
-            : 'internal';
-      log.warn({ reason }, 'greetings generation failed');
+      const reason: GreetingFailure =
+        timeout.signal.aborted || reviewTimeout?.signal.aborted === true
+          ? 'timeout'
+          : own.signal.aborted
+            ? 'aborted'
+            : error instanceof LlmError
+              ? 'model'
+              : 'internal';
+      // Which call failed, and nothing more: never a content.
+      log.warn({ reason, step }, 'greetings generation failed');
     } finally {
       timers.clearTimeout(timer);
+      if (reviewTimer !== undefined) timers.clearTimeout(reviewTimer);
       // Freed inside the attempt itself: the next call may generate at once.
       running = false;
       inFlight = undefined;
