@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_ACTIVE_REMINDERS,
+  MAX_REMINDER_TEXT_LENGTH,
+  MAX_RUNNING_TIMERS,
+  MAX_TIMER_DURATION_MS,
+  MIN_TIMER_DURATION_MS,
+  createReminderRequestSchema,
+  createTimerRequestSchema,
+  reminderListResponseSchema,
+  reminderSchema,
+  snoozeReminderRequestSchema,
+  timerListResponseSchema,
+  timerSchema,
+  updateReminderRequestSchema,
+} from './reminders';
+
+const ID = '00000000-0000-4000-8000-000000000001';
+
+/** A reminder the schemas must accept, as the server answers with one. */
+function reminder(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    id: ID,
+    text: 'Sortir les poubelles',
+    dueAt: '2026-12-14T08:00:00.000Z',
+    timeZone: 'Europe/Paris',
+    repeat: { kind: 'none' },
+    status: 'active',
+    doneAt: null,
+    ...overrides,
+  };
+}
+
+describe('reminderSchema', () => {
+  it('accepts a complete reminder', () => {
+    expect(reminderSchema.parse(reminder())).toEqual(reminder());
+  });
+
+  it('accepts every kind of repetition', () => {
+    for (const repeat of [
+      { kind: 'none' },
+      { kind: 'daily' },
+      { kind: 'weekly', weekdays: [1, 3] },
+      { kind: 'monthly', monthDay: 31 },
+    ]) {
+      expect(reminderSchema.parse(reminder({ repeat })).repeat).toEqual(repeat);
+    }
+  });
+
+  it('refuses an unknown weekday, an empty week and a day of month out of range', () => {
+    expect(
+      reminderSchema.safeParse(reminder({ repeat: { kind: 'weekly', weekdays: [7] } })).success,
+    ).toBe(false);
+    expect(
+      reminderSchema.safeParse(reminder({ repeat: { kind: 'weekly', weekdays: [] } })).success,
+    ).toBe(false);
+    expect(
+      reminderSchema.safeParse(reminder({ repeat: { kind: 'monthly', monthDay: 0 } })).success,
+    ).toBe(false);
+    expect(
+      reminderSchema.safeParse(reminder({ repeat: { kind: 'monthly', monthDay: 32 } })).success,
+    ).toBe(false);
+  });
+
+  it('refuses a text with a line break or a hidden character, like the memory', () => {
+    expect(reminderSchema.safeParse(reminder({ text: 'deux\nlignes' })).success).toBe(false);
+    expect(reminderSchema.safeParse(reminder({ text: 'invisi​ble' })).success).toBe(false);
+  });
+
+  it('refuses a text beyond 120 code points', () => {
+    expect(reminderSchema.safeParse(reminder({ text: 'a'.repeat(121) })).success).toBe(false);
+    expect(
+      reminderSchema.safeParse(reminder({ text: 'a'.repeat(MAX_REMINDER_TEXT_LENGTH) })).success,
+    ).toBe(true);
+  });
+
+  it('refuses an unknown status', () => {
+    expect(reminderSchema.safeParse(reminder({ status: 'running' })).success).toBe(false);
+  });
+
+  it('refuses an offset datetime: UTC with a Z suffix only', () => {
+    expect(reminderSchema.safeParse(reminder({ dueAt: '2026-12-14T08:00:00+01:00' })).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('timerSchema', () => {
+  it('accepts a timer without a label', () => {
+    expect(
+      timerSchema.parse({
+        id: ID,
+        label: null,
+        endsAt: '2026-12-14T08:00:00.000Z',
+        status: 'running',
+      }),
+    ).toEqual({ id: ID, label: null, endsAt: '2026-12-14T08:00:00.000Z', status: 'running' });
+  });
+
+  it('refuses an unknown status', () => {
+    expect(
+      timerSchema.safeParse({
+        id: ID,
+        label: null,
+        endsAt: '2026-12-14T08:00:00.000Z',
+        status: 'active',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('createReminderRequestSchema', () => {
+  it('fills the repetition with none and the time zone with the server default when absent', () => {
+    expect(
+      createReminderRequestSchema.parse({
+        text: 'Appeler le garage',
+        dueAt: '2026-12-14T08:00:00.000Z',
+      }),
+    ).toEqual({
+      text: 'Appeler le garage',
+      dueAt: '2026-12-14T08:00:00.000Z',
+      timeZone: undefined,
+      repeat: { kind: 'none' },
+    });
+  });
+
+  it('refuses an empty or over-long text', () => {
+    expect(
+      createReminderRequestSchema.safeParse({ text: '   ', dueAt: '2026-12-14T08:00:00.000Z' })
+        .success,
+    ).toBe(false);
+    expect(
+      createReminderRequestSchema.safeParse({
+        text: 'a'.repeat(MAX_REMINDER_TEXT_LENGTH + 1),
+        dueAt: '2026-12-14T08:00:00.000Z',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('updateReminderRequestSchema', () => {
+  it('accepts a change of one field alone', () => {
+    expect(updateReminderRequestSchema.parse({ text: 'Nouveau texte' })).toEqual({
+      text: 'Nouveau texte',
+    });
+    expect(
+      updateReminderRequestSchema.parse({ repeat: { kind: 'weekly', weekdays: [6] } }),
+    ).toEqual({ repeat: { kind: 'weekly', weekdays: [6] } });
+  });
+
+  it('refuses an empty change', () => {
+    expect(updateReminderRequestSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('snoozeReminderRequestSchema', () => {
+  it('accepts only ten minutes and one hour', () => {
+    expect(snoozeReminderRequestSchema.parse({ minutes: 10 })).toEqual({ minutes: 10 });
+    expect(snoozeReminderRequestSchema.parse({ minutes: 60 })).toEqual({ minutes: 60 });
+    expect(snoozeReminderRequestSchema.safeParse({ minutes: 5 }).success).toBe(false);
+    expect(snoozeReminderRequestSchema.safeParse({ minutes: 1440 }).success).toBe(false);
+  });
+});
+
+describe('createTimerRequestSchema', () => {
+  it('accepts a duration of one second to twenty-four hours, label optional', () => {
+    expect(createTimerRequestSchema.parse({ durationMs: MIN_TIMER_DURATION_MS })).toEqual({
+      durationMs: MIN_TIMER_DURATION_MS,
+    });
+    expect(
+      createTimerRequestSchema.parse({ label: 'Pâtes', durationMs: MAX_TIMER_DURATION_MS }),
+    ).toEqual({ label: 'Pâtes', durationMs: MAX_TIMER_DURATION_MS });
+  });
+
+  it('refuses a duration out of bounds and a label over-long or hidden', () => {
+    expect(
+      createTimerRequestSchema.safeParse({ durationMs: MIN_TIMER_DURATION_MS - 1 }).success,
+    ).toBe(false);
+    expect(
+      createTimerRequestSchema.safeParse({ durationMs: MAX_TIMER_DURATION_MS + 1 }).success,
+    ).toBe(false);
+    expect(createTimerRequestSchema.safeParse({ durationMs: 1.5 }).success).toBe(false);
+    expect(createTimerRequestSchema.safeParse({ label: 'a​b', durationMs: 60_000 }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('lists', () => {
+  it('keeps the reminders it can read, and leaves a damaged one out', () => {
+    const list = reminderListResponseSchema.parse({
+      reminders: [reminder(), { id: 'damaged' }, reminder({ text: 'Second' })],
+    });
+    expect(list.reminders).toHaveLength(2);
+    expect(list.reminders[0]?.text).toBe('Sortir les poubelles');
+    expect(list.reminders[1]?.text).toBe('Second');
+  });
+
+  it('keeps the timers it can read, and leaves a damaged one out', () => {
+    const list = timerListResponseSchema.parse({
+      timers: [
+        { id: ID, label: null, endsAt: '2026-12-14T08:00:00.000Z', status: 'running' },
+        { nope: true },
+      ],
+    });
+    expect(list.timers).toHaveLength(1);
+  });
+
+  it('refuses a list without its field, like every response schema', () => {
+    expect(reminderListResponseSchema.safeParse({}).success).toBe(false);
+    expect(timerListResponseSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('bounds', () => {
+  it('sets the documented caps', () => {
+    expect(MAX_ACTIVE_REMINDERS).toBe(200);
+    expect(MAX_RUNNING_TIMERS).toBe(20);
+    expect(MIN_TIMER_DURATION_MS).toBe(1_000);
+    expect(MAX_TIMER_DURATION_MS).toBe(24 * 60 * 60 * 1_000);
+  });
+});

@@ -9,5 +9,6 @@ export * from './greetings';
 export * from './memory';
 export * from './personality';
 export * from './photos';
+export * from './reminders';
 export * from './streamEvents';
 export * from './text';
