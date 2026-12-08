@@ -143,7 +143,10 @@ export function CalendarCardBody({
       (before.allDay !== undefined && before.allDay !== event.allDay));
   // Une suppression « tous les suivants » dit à partir de quand l'agenda change (maquette, partie 4).
   const fromHere = card.operation === 'delete' && card.scope === 'following';
-  const fromText = fromHere ? 'à partir du ' : '';
+  const nowSlot = slotShort(event);
+  // Un créneau sur plusieurs jours commence déjà par « du » : « à partir du ven. 11 déc. … au
+  // dim. … », sans « du » doublé.
+  const fromText = fromHere ? (nowSlot.startsWith('du ') ? 'à partir ' : 'à partir du ') : '';
   const when: { label: string; old: string | null; now: string } = moved
     ? {
         label: `Avant : ${slotLong({
@@ -156,12 +159,12 @@ export function CalendarCardBody({
           end: before.end ?? event.end,
           allDay: before.allDay ?? event.allDay,
         }),
-        now: slotShort(event),
+        now: nowSlot,
       }
     : {
         label: `${fromText}${slotLong(event)}`,
         old: null,
-        now: `${fromText}${slotShort(event)}`,
+        now: `${fromText}${nowSlot}`,
       };
   const place =
     card.operation === 'update' &&

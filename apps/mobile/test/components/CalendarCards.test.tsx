@@ -365,6 +365,31 @@ describe('la carte d’une suppression', () => {
     ).toBe(true);
   });
 
+  it('une suppression « tous les suivants » sur plusieurs jours : pas de « du » doublé', async () => {
+    const before = recurringDeleteAction();
+    const card = before.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    // La réponse du serveur reste réaliste : le titre est celui d'une suppression simple, la
+    // portée seule dit « et les suivants ».
+    const weekend = recurringDeleteAction({
+      proposal: {
+        ...before.proposal,
+        calendar: {
+          ...card,
+          scope: 'following' as const,
+          event: { ...card.event, start: '2026-12-11T18:00', end: '2026-12-13T20:00' },
+        },
+      },
+      args: { ...before.args, scope: 'following' as const },
+    });
+    await renderCards([weekend]);
+
+    const body = screen.getByTestId('action-card');
+    expect(
+      within(body).getByText('à partir du ven. 11 déc. 18 h au dim. 13 déc. 20 h'),
+    ).toBeOnTheScreen();
+  });
+
   it('pendant l’envoi du choix, tout attend ; pas de choix sur une carte décidée', async () => {
     const handlers = fakeHandlers();
     let release: (() => void) | undefined;
