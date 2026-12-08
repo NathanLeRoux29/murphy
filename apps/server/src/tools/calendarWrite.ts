@@ -665,9 +665,11 @@ async function collectTarget(
       throw new ProposalRefusal(UNREADABLE_EVENT, UNREADABLE_EVENT_FOR_OWNER);
     }
     let series: TargetServerArgs['series'];
+    let master: CalendarEvent | undefined;
     if (event.recurringEventId !== undefined) {
       const read = await calendar.getEvent(entry.id, event.recurringEventId, signal);
       if (read !== undefined) {
+        master = read;
         // The series has a zone of its own, the one its master gives its wall times in: the cut
         // and the bound are read in it, not in the zone of the card.
         const seriesZone = read.start.timeZone ?? entry.timeZone ?? zone;
@@ -779,9 +781,11 @@ async function collectTarget(
               instant === undefined
                 ? undefined
                 : stampOf(new Date(instant).toISOString(), seriesZone);
-            return stamp === undefined || stamp.length < 16
-              ? undefined
-              : Number(stamp.slice(11, 13)) * 60 + Number(stamp.slice(14, 16));
+            if (stamp === undefined || stamp.length < 16) return undefined;
+            // On the wall clock of the zone, days counted: an occurrence carried to a whole day
+            // more is a change apart too.
+            const at = Date.parse(`${stamp.slice(0, 16)}:00Z`) / 60_000;
+            return Number.isNaN(at) ? undefined : at;
           };
           const spanOfEvent = (one: CalendarEvent): number | undefined => {
             const begin = wallMinutes(instantOfEvent(one.start));
@@ -813,38 +817,78 @@ async function collectTarget(
       }
     }
     // What Google holds may be long, or oddly empty: bounded to what the card may show, so that
-    // the values before never break the card of an action.
-    const title = shortened((event.summary ?? '').trim(), MAX_EVENT_TITLE_LENGTH);
+    // the values before never break the card of an action. For a change « tous les suivants »,
+    // the title, the place and the description are the ones the series holds, whatever the
+    // occurrence carried apart — even when the series holds none; « seulement celle-ci » keeps
+    // the occurrence's own.
+    const shown = occurrences && scope === 'following' ? master : undefined;
+    const title = shortened(
+      (shown === undefined ? (event.summary ?? '') : (shown.summary ?? '')).trim(),
+      MAX_EVENT_TITLE_LENGTH,
+    );
+    const rawLocation = shown === undefined ? event.location : shown.location;
     const location =
-      event.location === undefined
+      rawLocation === undefined
         ? undefined
-        : shortened(event.location.trim(), MAX_EVENT_LOCATION_LENGTH);
-    const description =
-      event.description === undefined
-        ? undefined
-        : shortened(event.description.trim(), MAX_EVENT_DESCRIPTION_LENGTH);
+        : shortened(rawLocation.trim(), MAX_EVENT_LOCATION_LENGTH);
+    const description = shortened(
+      (shown === undefined ? (event.description ?? '') : (shown.description ?? '')).trim(),
+      MAX_EVENT_DESCRIPTION_LENGTH,
+    );
     const originalStart =
       event.originalStartTime === undefined
         ? undefined
         : stampOfEvent(event.originalStartTime, zone, false);
     // For a change « tous les suivants », what the new series starts from is the slot the rule
-    // gave the occurrence, not the one the occurrence was moved to: a change that moves no hour
-    // must not carry the move of the occurrence into the whole series to come. The card
-    // describes what will really be written, horaire and day of the series to come.
+    // gave the occurrence, not the one the occurrence was moved to or stretched to: a change
+    // that moves no hour must not carry the change of the occurrence into the whole series to
+    // come. The length is the one the series master holds. The card describes what will really
+    // be written, horaire and day of the series to come.
     let beforeStart = start;
     let beforeEnd = end;
-    if (occurrences && scope === 'following' && originalStart !== undefined) {
+    if (shown !== undefined && originalStart !== undefined) {
       beforeStart = originalStart;
       if (allDay) {
-        beforeEnd = shiftedDay(originalStart, daysBetween(start.slice(0, 10), end.slice(0, 10)));
+        const masterStart = stampOfEvent(shown.start, zone, false);
+        const masterEnd = stampOfEvent(shown.end, zone, true);
+        beforeEnd =
+          masterStart === undefined || masterEnd === undefined
+            ? end
+            : shiftedDay(
+                originalStart,
+                daysBetween(masterStart.slice(0, 10), masterEnd.slice(0, 10)),
+              );
       } else {
+        // The length the series holds is read on the wall clock, as the checks of a change
+        // apart read it: the end of the slot stands at the hour the series ends its
+        // occurrences at, whatever a change of clock puts between the two.
         const at = instantOfStamp(originalStart, zone);
-        const lasts =
-          (instantOfEvent(event.end) ?? Number.NaN) - (instantOfEvent(event.start) ?? Number.NaN);
+        const wallMinuteOf = (instant: number | undefined): number | undefined => {
+          const stamp =
+            instant === undefined ? undefined : stampOf(new Date(instant).toISOString(), zone);
+          if (stamp === undefined || stamp.length < 16) return undefined;
+          const minute = Date.parse(`${stamp.slice(0, 16)}:00Z`) / 60_000;
+          return Number.isNaN(minute) ? undefined : minute;
+        };
+        const masterStart = instantOfEvent(shown.start);
+        const masterEnd = instantOfEvent(shown.end);
+        const begin = wallMinuteOf(masterStart);
+        const finish = wallMinuteOf(masterEnd);
+        let lasts = Number.NaN;
+        if (
+          begin !== undefined &&
+          finish !== undefined &&
+          masterStart !== undefined &&
+          masterEnd !== undefined
+        ) {
+          lasts = (finish - begin) * 60_000;
+        }
         beforeEnd =
           at === undefined || Number.isNaN(lasts)
             ? end
-            : (stampOf(new Date(at + lasts).toISOString(), zone) ?? end);
+            : new Date(Date.parse(`${originalStart.slice(0, 16)}:00Z`) + lasts)
+                .toISOString()
+                .slice(0, 16);
       }
     }
     return {
@@ -859,7 +903,7 @@ async function collectTarget(
         end: beforeEnd,
         allDay,
         ...(location === undefined || location === '' ? {} : { location }),
-        ...(description === undefined || description === '' ? {} : { description }),
+        ...(description === '' ? {} : { description }),
         calendarRef: entry.ref,
         ...(originalStart === undefined ? {} : { originalStart }),
         ...(event.recurrence === undefined ? {} : { recurrence: event.recurrence }),
@@ -1103,6 +1147,20 @@ function updateDetail(
   if (merged.title !== before.title) {
     changes.push(`le titre devient « ${merged.title ?? '(sans titre)'} »`);
   }
+  // The hours of the change are told in the zone the series gives its own, and the card says
+  // so when it is not the one the agenda reads.
+  const shortSpan = (values: { start: string; end: string; allDay: boolean }): string => {
+    if (values.allDay) return 'toute la journée';
+    if (seriesZone === zone) return shortSpanOf(values);
+    const at = (stamp: string): string => {
+      const instant = instantOfStamp(stamp, zone);
+      return instant === undefined
+        ? stamp
+        : (stampOf(new Date(instant).toISOString(), seriesZone) ?? stamp);
+    };
+    return `${frenchTime(at(values.start))}–${frenchTime(at(values.end))}`;
+  };
+  const zoneSaid = seriesZone === zone ? '' : `, à l'heure de la série (${seriesZone})`;
   if (
     merged.start !== before.start ||
     merged.end !== before.end ||
@@ -1115,10 +1173,10 @@ function updateDetail(
     const dayMoved = merged.allDay === before.allDay && beforeDay !== mergedDay;
     changes.push(
       dayMoved && merged.allDay
-        ? `l'horaire passe du ${frenchDay(beforeDay)} au ${frenchDay(mergedDay)}`
+        ? `l'horaire passe du ${frenchDay(beforeDay)} au ${frenchDay(mergedDay)}${zoneSaid}`
         : dayMoved
-          ? `l'horaire passe du ${frenchWeekday(beforeDay)} ${shortSpanOf(before)} au ${frenchWeekday(mergedDay)} ${shortSpanOf(merged)}`
-          : `l'horaire passe de ${before.allDay ? spanOf(before) : shortSpanOf(before)} à ${merged.allDay ? spanOf(merged) : shortSpanOf(merged)}`,
+          ? `l'horaire passe du ${frenchWeekday(beforeDay)} ${shortSpan(before)} au ${frenchWeekday(mergedDay)} ${shortSpan(merged)}${zoneSaid}`
+          : `l'horaire passe de ${before.allDay ? spanOf(before) : shortSpan(before)} à ${merged.allDay ? spanOf(merged) : shortSpan(merged)}${zoneSaid}`,
     );
   }
   if (merged.location !== before.location) {

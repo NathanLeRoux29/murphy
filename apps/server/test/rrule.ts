@@ -1,17 +1,25 @@
 import type { CalendarEvent } from '../src/google/calendar.js';
 
+/** The wall-time formatters, one per zone, built once: the expansion calls them thousands of times. */
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+
 /** The wall time (`2026-01-15T14:30:00`) of an instant in `zone`, the zone honored. */
 function zonedWall(instant: Date, zone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(instant);
+  let formatter = wallFormatters.get(zone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    wallFormatters.set(zone, formatter);
+  }
+  const parts = formatter.formatToParts(instant);
   const part = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((candidate) => candidate.type === type)?.value ?? '';
   return (
@@ -27,12 +35,31 @@ function offsetMinutes(instant: Date, zone: string): number {
   return Math.round((asUtc - instant.getTime()) / 60_000);
 }
 
-/** The instant of a wall time in `zone`, the zone honored. */
+/** The instant of a wall time in `zone`, the zone honored; an hour the change of clock removes (02 h 30 the night the clocks move forward) is read after the change, as Google does. */
 function instantOfWall(wall: string, zone: string): number {
   const naive = Date.parse(`${wall}Z`);
   if (Number.isNaN(naive)) return Number.NaN;
-  const offset = offsetMinutes(new Date(naive), zone);
-  return naive - offset * 60_000;
+  const first = naive - offsetMinutes(new Date(naive), zone) * 60_000;
+  if (zonedWall(new Date(first), zone) === wall) return first;
+  // The wall time does not exist: the change of clock stands between the instant read and the
+  // naive one. From the first instant of the new offset, the wall time asked is read, carried
+  // by what it stood past the last hour the change kept.
+  const offsetAt = (at: number): number => offsetMinutes(new Date(at), zone);
+  let low = first;
+  let high = naive;
+  const before = offsetAt(low);
+  while (high - low > 60_000) {
+    const middle = Math.round((low + high) / 2 / 60_000) * 60_000;
+    if (offsetAt(middle) === before) low = middle;
+    else high = middle;
+  }
+  const asked = Date.parse(`${wall}Z`) - Date.parse(`${wall.slice(0, 10)}T00:00:00Z`);
+  const lastWall = zonedWall(new Date(high - 1), zone);
+  const gapStart =
+    Date.parse(`${lastWall.slice(0, 10)}T${lastWall.slice(11, 19)}Z`) +
+    1_000 -
+    Date.parse(`${wall.slice(0, 10)}T00:00:00Z`);
+  return high + (asked - gapStart);
 }
 
 /** The lines of a recurrence, as `key: value` pairs of its `RRULE` line. */
@@ -143,9 +170,11 @@ function slotInstant(
       ? `${shiftedDay(day, (freq === 'WEEKLY' ? 7 : freq === 'DAILY' ? 1 : 0) * interval * rank)}T${time}`
       : `${shiftedDay(mondayOf(day), rank * interval * 7 + weekday)}T${time}`;
   if (freq !== 'DAILY' && freq !== 'WEEKLY') {
+    // The series' own first occurrence: nothing to move yet, the base stands.
+    if (rank === 0) return base;
     const months = (freq === 'MONTHLY' ? interval : freq === 'YEARLY' ? 12 * interval : 0) * rank;
-    // The series' own first occurrence: no month to move, the base stands.
-    if (months === 0) return base;
+    // A frequency the fake does not know brings no occurrence at all.
+    if (months === 0) return Number.NaN;
     const [year, month, date] = at.slice(0, 10).split('-').map(Number);
     const moved = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1 + months, date ?? 1));
     return instantOfWall(`${moved.toISOString().slice(0, 10)}T${time}`, zone);
@@ -198,7 +227,10 @@ export function expandSeries(
   const endOfSlot = (slot: number): number =>
     allDay || startWall === undefined || endWall === undefined
       ? slot + duration
-      : instantOfWall(`${shiftedDay(dayOf(slot), endDayOffset)}T${endWall.slice(11)}`, zone);
+      : instantOfWall(
+          `${shiftedDay(zonedWall(new Date(slot), zone).slice(0, 10), endDayOffset)}T${endWall.slice(11)}`,
+          zone,
+        );
   const parts = ruleParts(master.recurrence ?? []);
   const freq = (parts.get('FREQ') ?? '').toUpperCase();
   const intervalRaw = Number(parts.get('INTERVAL') ?? '1');
@@ -211,9 +243,11 @@ export function expandSeries(
   const weekdays = byday === undefined ? new Map<string, number>() : weekdayOffsets(byday);
   const weeklyByDay = freq === 'WEEKLY' && weekdays.size > 0 ? [...weekdays.values()] : undefined;
 
-  // The slots the rule brings, in the order of the rule; an endless one is bounded here alone.
+  // The slots the rule brings, in the order of the rule; an endless one is bounded here alone,
+  // and a frequency the fake does not know brings none at all.
   const slots: number[] = [];
-  if (!Number.isNaN(base) && freq !== '') {
+  const known = freq === 'DAILY' || freq === 'WEEKLY' || freq === 'MONTHLY' || freq === 'YEARLY';
+  if (!Number.isNaN(base) && known) {
     for (let rank = 0; slots.length < MAX_SLOTS; rank += 1) {
       const candidates =
         weeklyByDay === undefined

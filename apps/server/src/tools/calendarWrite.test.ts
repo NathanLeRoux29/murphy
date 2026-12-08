@@ -3203,7 +3203,7 @@ describe('the tools of the calendar, a series continued, the cases seen again', 
       }),
     );
     expect((proposal as { detail: string }).detail).toContain(
-      "l'horaire passe du mardi 02 h–03 h au mercredi 06 h 30–07 h 30",
+      "l'horaire passe du mardi 20 h–21 h au mercredi 00 h 30–01 h 30, à l'heure de la série (America/New_York)",
     );
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     const { made } = writesOf(calendar);
@@ -3211,6 +3211,147 @@ describe('the tools of the calendar, a series continued, the cases seen again', 
       start: { dateTime: '2027-01-13T00:30:00', timeZone: 'America/New_York' },
       recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20270211T045959Z'],
     });
+  });
+
+  it('starts the new series with the length of the series, not the one the occurrence was changed to', async () => {
+    // The occurrence of January 12 was stretched apart to 14 h–17 h: renamed « following »,
+    // the series to come lasts the hour the series gives, and the card says no change of hour.
+    const calendar = series2027(
+      'serie-cours',
+      '2027-01-05T14:00:00+01:00',
+      '2027-01-05T15:00:00+01:00',
+      ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4'],
+    );
+    calendar.put(
+      event({
+        id: 'serie-cours_20270112T130000Z',
+        summary: 'Cours',
+        start: { dateTime: '2027-01-12T14:00:00+01:00' },
+        end: { dateTime: '2027-01-12T17:00:00+01:00' },
+        recurringEventId: 'serie-cours',
+        originalStartTime: { dateTime: '2027-01-12T14:00:00+01:00' },
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { proposal, args } = okOf(
+      await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-cours_20270112T130000Z',
+        scope: 'following',
+        title: 'Cours renommé',
+      }),
+    );
+    expect((cardOf(proposal) as { event: { end?: string } }).event.end).toBe('2027-01-12T15:00');
+    expect((proposal as { detail: string }).detail).not.toContain('horaire passe');
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
+      body: {
+        start: { dateTime: '2027-01-12T14:00:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2027-01-12T15:00:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20270126T225959Z'],
+      },
+    });
+  });
+
+  it('starts the new series at the slot of the series when the occurrence was moved and stretched', async () => {
+    // The occurrence of January 12 was moved to the Wednesday and stretched to 14 h–17 h:
+    // renamed « following », the series to come stands on the Tuesday, 14 h–15 h.
+    const calendar = series2027(
+      'serie-cours',
+      '2027-01-05T14:00:00+01:00',
+      '2027-01-05T15:00:00+01:00',
+      ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4'],
+    );
+    calendar.put(
+      event({
+        id: 'serie-cours_20270112T130000Z',
+        summary: 'Cours',
+        start: { dateTime: '2027-01-13T14:00:00+01:00' },
+        end: { dateTime: '2027-01-13T17:00:00+01:00' },
+        recurringEventId: 'serie-cours',
+        originalStartTime: { dateTime: '2027-01-12T14:00:00+01:00' },
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { proposal, args } = okOf(
+      await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-cours_20270112T130000Z',
+        scope: 'following',
+        title: 'Cours renommé',
+      }),
+    );
+    const detail = (proposal as { detail: string }).detail;
+    expect(detail).not.toContain('horaire passe');
+    expect(detail).toContain('Événement : le mardi 12 janvier, de 14 h à 15 h');
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
+      body: {
+        start: { dateTime: '2027-01-12T14:00:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2027-01-12T15:00:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20270126T225959Z'],
+      },
+    });
+  });
+
+  it('keeps the title and the place of the series when the occurrence was changed apart', async () => {
+    // The occurrence of January 12 was renamed apart « Cours (salle B) » and given a place of
+    // its own: the following is carried to 16 h, and the series to come keeps the title and
+    // the place of the series — the card says the hour alone.
+    const calendar = series2027(
+      'serie-cours',
+      '2027-01-05T14:00:00+01:00',
+      '2027-01-05T15:00:00+01:00',
+      ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=4'],
+    );
+    calendar.put(
+      event({
+        id: 'serie-cours_20270112T130000Z',
+        summary: 'Cours (salle B)',
+        location: 'Salle B',
+        start: { dateTime: '2027-01-12T14:00:00+01:00' },
+        end: { dateTime: '2027-01-12T15:00:00+01:00' },
+        recurringEventId: 'serie-cours',
+        originalStartTime: { dateTime: '2027-01-12T14:00:00+01:00' },
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { proposal, args } = okOf(
+      await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-cours_20270112T130000Z',
+        scope: 'following',
+        start: '2027-01-12T16:00',
+        end: '2027-01-12T17:00',
+      }),
+    );
+    const detail = (proposal as { detail: string }).detail;
+    expect(detail).toContain("l'horaire passe de 14 h–15 h à 16 h–17 h");
+    expect(detail).not.toContain('salle B');
+    expect(detail).not.toContain('Salle B');
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    const made = calendar.writes.find(({ method }) => method === 'insert')?.body as {
+      summary?: string;
+      location?: string;
+    };
+    expect(made).toMatchObject({
+      summary: 'Cours',
+      start: { dateTime: '2027-01-12T16:00:00', timeZone: 'Europe/Paris' },
+    });
+    expect(made.location).toBeUndefined();
+  });
+
+  it('says the occurrences changed apart on when their length is a whole day more', async () => {
+    // The occurrence of December 15 was stretched to a whole day more, its hours kept: changed
+    // apart all the same, and the card says it.
+    const calendar = setup(
+      ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'],
+      occurrence('2026-12-01'),
+      occurrence('2026-12-15', { end: { dateTime: '2026-12-16T15:00:00+01:00' } }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { proposal } = okOf(await propose(tool, followingArgs('2026-12-01')));
+    expect((proposal as { detail: string }).detail).toContain('reprendront');
   });
 
   it('lets an error that is not Google’s speak for itself, instead of calling Google down', async () => {

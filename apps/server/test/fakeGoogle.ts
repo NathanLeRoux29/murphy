@@ -278,17 +278,25 @@ const defaultEvents = (): FakeEvent[] => [
 ];
 
 /** An instant as Google writes it in `zone`: `2026-01-15T09:00:00+01:00`. */
+/** The wall-time formatters, one per zone, built once: the fake renders thousands of times. */
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function zonedIso(instant: Date, zone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(instant);
+  let formatter = wallFormatters.get(zone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    wallFormatters.set(zone, formatter);
+  }
+  const parts = formatter.formatToParts(instant);
   const part = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((candidate) => candidate.type === type)?.value ?? '';
   const wall =
@@ -732,11 +740,31 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
   }
 
   /** The instant of a wall time (`2026-01-15T14:30:00`) in `zone`, the zone honored. */
+  /** The instant of a wall time in `zone`, the zone honored; an hour the change of clock removes (02 h 30 the night the clocks move forward) is read after the change, as Google does. */
   function instantOfWall(wall: string, zone: string): number {
     const naive = Date.parse(`${wall.slice(0, 19)}Z`);
     if (Number.isNaN(naive)) return Number.NaN;
-    const offset = offsetMinutes(new Date(naive), zone);
-    return naive - offset * 60_000;
+    const first = naive - offsetMinutes(new Date(naive), zone) * 60_000;
+    if (zonedIso(new Date(first), zone).slice(0, 19) === wall.slice(0, 19)) return first;
+    // The wall time does not exist: the change of clock stands between the instant read and
+    // the naive one. From the first instant of the new offset, the wall time asked is read,
+    // carried by what it stood past the last hour the change kept.
+    const offsetAt = (at: number): number => offsetMinutes(new Date(at), zone);
+    let low = first;
+    let high = naive;
+    const before = offsetAt(low);
+    while (high - low > 60_000) {
+      const middle = Math.round((low + high) / 2 / 60_000) * 60_000;
+      if (offsetAt(middle) === before) low = middle;
+      else high = middle;
+    }
+    const asked = naive - Date.parse(`${wall.slice(0, 10)}T00:00:00Z`);
+    const lastWall = zonedIso(new Date(high - 1), zone).slice(0, 19);
+    const gapStart =
+      Date.parse(`${lastWall.slice(0, 10)}T${lastWall.slice(11, 19)}Z`) +
+      1_000 -
+      Date.parse(`${wall.slice(0, 10)}T00:00:00Z`);
+    return high + (asked - gapStart);
   }
 
   /** Changes the fields the request gives, under the version it sends, if it still holds. */

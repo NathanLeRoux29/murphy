@@ -897,6 +897,42 @@ describe('the writes of the calendar client', () => {
     ]);
   });
 
+  it('reads an hour that does not exist after the change of clock, as Google does', async () => {
+    // A series at 02 h 30: the night the clocks move forward, the hour does not exist and
+    // Google reads it 03 h 30, the shift the change carries applied.
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Nuit',
+        start: { dateTime: '2027-03-21T02:30', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2027-03-21T03:30', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=SU;COUNT=3'],
+      },
+      signal,
+    );
+    const after = await client.instances(PRIMARY, created.id, {}, signal);
+    expect(after.events.map(({ start }) => start.dateTime)).toEqual([
+      '2027-03-21T01:30:00.000Z',
+      '2027-03-28T01:30:00.000Z',
+      '2027-04-04T00:30:00.000Z',
+    ]);
+  });
+
+  it('expands nothing for a rule whose frequency it does not know', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Étrange',
+        start: { dateTime: '2027-01-05T10:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2027-01-05T11:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=WEIRD;COUNT=2'],
+      },
+      signal,
+    );
+    const after = await client.instances(PRIMARY, created.id, {}, signal);
+    expect(after.events).toEqual([]);
+  });
+
   it('says more when a COUNT series holds more occurrences than the cap reads, pages gone through', async () => {
     // Between 731 and 750 occurrences, the last page holds the end of the series without a page
     // after it: the cap of 730 cut it all the same, and the read must say so.
