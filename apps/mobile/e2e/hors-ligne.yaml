@@ -14,7 +14,7 @@ env:
 - tapOn: Enregistrer
 # L'accueil montre « Murphy fait dodo » en grand, sans le bandeau du haut.
 - extendedWaitUntil:
-    visible: 'Je n’arrive pas à joindre le serveur'
+    visible: "Je n’arrive pas à joindre le serveur\\."
     timeout: 20000
 - assertNotVisible:
     id: offline-banner
