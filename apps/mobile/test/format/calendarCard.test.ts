@@ -83,6 +83,15 @@ describe('heures et dates en français', () => {
     );
   });
 
+  it('un créneau de 0 h à 0 h le lendemain est une plage de vingt-quatre heures, pas « 0 h–0 h »', () => {
+    expect(slotShort({ start: '2026-12-08T00:00', end: '2026-12-09T00:00', allDay: false })).toBe(
+      'du mar. 8 déc. 0 h au mer. 9 déc. 0 h',
+    );
+    expect(slotLong({ start: '2026-12-08T00:00', end: '2026-12-09T00:00', allDay: false })).toBe(
+      'du mardi 8 décembre 0 h au mercredi 9 décembre 0 h',
+    );
+  });
+
   it('dit le chevauchement en toutes lettres, un ou plusieurs', () => {
     const one: CalendarCard['overlaps'] = {
       count: 1,
@@ -342,7 +351,10 @@ describe('formulaire « Modifier » de l’agenda', () => {
     const form: CalendarForm = {
       ...before,
       title: ' Garagiste mardi ',
+      // Le panneau reporte la fin avec le jour du début qu'il déplace (`carriedEndDate`) : ce
+      // qu'il envoie ici est déjà le formulaire porté.
       date: '2026-12-09',
+      endDate: '2026-12-09',
       start: '10:30',
       end: '11:30',
       location: ' Garage du centre ',

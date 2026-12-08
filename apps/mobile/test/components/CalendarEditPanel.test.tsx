@@ -426,8 +426,9 @@ describe('le panneau « Modifier » de l’agenda', () => {
 
     await fireEvent.press(screen.getByTestId('action-edit-allday'));
 
-    // Une soirée de 23 h à 0 h devient une journée entière d'un seul jour, pas deux.
-    expect(screen.queryByTestId('action-edit-enddate')).toBeNull();
+    // Une soirée de 23 h à 0 h devient une journée entière d'un seul jour, pas deux : le champ
+    // Fin reste, pour pouvoir étendre la journée entière ensuite.
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mardi 8 décembre');
 
     await fireEvent.press(screen.getByTestId('action-edit-save'));
     await settle();
@@ -435,6 +436,128 @@ describe('le panneau « Modifier » de l’agenda', () => {
     expect(handlers.edit).toHaveBeenCalledWith(
       ACTION_ID,
       expect.objectContaining({ start: '2026-12-08', end: '2026-12-08', allDay: true }) as unknown,
+    );
+  });
+
+  it('« Toute la journée » va et vient sur une soirée de 23 h à 0 h : la soirée revient', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const evening = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T23:00', end: '2026-12-09T00:00' },
+        },
+      },
+    });
+    await openEdit(evening);
+
+    await fireEvent.press(screen.getByTestId('action-edit-allday'));
+    await fireEvent.press(screen.getByTestId('action-edit-allday'));
+
+    // Les heures reviennent telles qu'elles étaient : la fin retrouve le lendemain, sans blocage,
+    // et le panneau n'a plus rien changé à enregistrer.
+    expect(screen.queryByTestId('action-edit-error')).toBeNull();
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mercredi 9 décembre');
+    expect(screen.getByTestId('action-edit-start')).toHaveTextContent('23 h');
+    expect(screen.getByTestId('action-edit-end')).toHaveTextContent('0 h');
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('une journée entière d’un seul jour : le champ Fin permet de l’étendre', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const oneDay = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, allDay: true, start: '2026-12-08', end: '2026-12-08' },
+        },
+      },
+    });
+    const handlers = await openEdit(oneDay);
+
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mardi 8 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-enddate'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mercredi 9 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08', end: '2026-12-09', allDay: true }) as unknown,
+    );
+  });
+
+  it('l’heure de fin seule sur un événement de plusieurs jours : la fin garde son jour', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const weekend = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-11T18:00', end: '2026-12-13T20:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(weekend);
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('dimanche 13 décembre');
+
+    // L'heure de fin passe à 21 h : le week-end reste entier (vendredi 11 → dimanche 13).
+    mockGivenTime.current = new Date(2026, 11, 13, 21, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-end'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('dimanche 13 décembre');
+    expect(screen.queryByTestId('action-edit-error')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-11T18:00', end: '2026-12-13T21:00' }) as unknown,
+    );
+  });
+
+  it('la date déplacée en mode Durée sur une soirée qui passait minuit : la fin suit, sans blocage', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const night = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-10T23:30', end: '2026-12-11T00:30' },
+        },
+      },
+    });
+    const handlers = await openEdit(night);
+
+    // Mode Durée (1 h), puis la date passe au 9 : la fin se recalcule du nouveau début.
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.queryByTestId('action-edit-error')).toBeNull();
+    expect(screen.getByTestId('action-edit-save')).toBeEnabled();
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-09T23:30', end: '2026-12-10T00:30' }) as unknown,
     );
   });
 

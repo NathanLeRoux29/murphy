@@ -101,12 +101,14 @@ function nextDay(day: string): string {
 
 /**
  * Whether a timed event ends at the very midnight that follows its start (23 h → 0 h): it reads
- * as one evening, on the start's day alone.
+ * as one evening, on the start's day alone. A slot that starts at midnight too is a whole day
+ * long (0 h → 0 h the next day): it reads as the span of days it is, never as « 0 h–0 h ».
  */
 function endsAtNextMidnight(event: Slot): boolean {
   return (
     nextDay(event.start.slice(0, 10)) === event.end.slice(0, 10) &&
-    event.end.slice(11, 16) === '00:00'
+    event.end.slice(11, 16) === '00:00' &&
+    event.start.slice(11, 16) !== '00:00'
   );
 }
 
@@ -406,7 +408,9 @@ export function carriedEndDate(before: CalendarForm, form: CalendarForm): string
  * to (`calendar`), a change the one it moves to (`moveTo`); a place or a description left empty
  * is sent empty, which the server takes for a removal on a change and ignores on a creation. The
  * end keeps its own day: an all-day event over several days and an event that ends after midnight
- * hold both, the panel shows the end day then.
+ * hold both, the panel shows the end day then. The end day is the one the form carries: the panel
+ * has already carried it with the start day where it must (`carriedEndDate`), so the sent end is
+ * always the end the fields showed — carrying it again here could pull a derived end back.
  */
 export function calendarEdit(
   card: CalendarCard,
@@ -415,7 +419,7 @@ export function calendarEdit(
   form: CalendarForm,
 ): { args: ActionArgs; changed: boolean; valid: boolean; problem: CalendarProblem | null } {
   const title = form.title.trim();
-  const endDate = carriedEndDate(before, form);
+  const endDate = form.endDate;
   const start = form.allDay ? form.date : `${form.date}T${form.start}`;
   const end = form.allDay ? endDate : `${endDate}T${form.end}`;
   const location = form.location.trim();

@@ -117,8 +117,15 @@ export function CalendarEditPanel({
   const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
 
   const resolved = resolvedForm(form, endMode, duration);
-  /** What « Enregistrer » sends, end day carried with the start day: the fields show exactly it. */
-  const shown: CalendarForm = { ...resolved, endDate: carriedEndDate(before, resolved) };
+  /**
+   * What « Enregistrer » sends, end day carried with the start day: the fields show exactly it.
+   * In the mode « Durée » the end day is derived from the start and the length — carrying it
+   * again could pull it back onto the start's day and block a move the length allows.
+   */
+  const shown: CalendarForm =
+    endMode === 'dur' && !form.allDay
+      ? resolved
+      : { ...resolved, endDate: carriedEndDate(before, resolved) };
   const edit = calendarEdit(card, args, before, shown);
 
   function change(next: Partial<CalendarForm>) {
@@ -178,7 +185,7 @@ export function CalendarEditPanel({
       >
         <Text style={styles.fieldText}>{frenchDateLong(form.date)}</Text>
       </Pressable>
-      {shown.endDate !== shown.date && (
+      {(form.allDay || shown.endDate !== shown.date) && (
         <>
           <Text style={styles.label}>Fin</Text>
           <Pressable
@@ -205,7 +212,8 @@ export function CalendarEditPanel({
         style={styles.switchRow}
         onPress={() => {
           // An event that ended at the very next midnight (23 h → 0 h) is one evening: whole
-          // day, it takes the start's day alone, not two.
+          // day, it takes the start's day alone, not two. Switching the hours back on, the
+          // evening returns as it was: the end goes back to the day after the start.
           const next = !form.allDay;
           if (
             next &&
@@ -214,6 +222,14 @@ export function CalendarEditPanel({
             form.end === '00:00'
           ) {
             change({ allDay: true, endDate: form.date });
+          } else if (
+            !next &&
+            before.endDate === dayShifted(before.date, 1) &&
+            before.end === '00:00' &&
+            form.end === '00:00' &&
+            form.endDate === form.date
+          ) {
+            change({ allDay: false, endDate: dayShifted(form.date, 1) });
           } else {
             change({ allDay: next });
           }
@@ -420,9 +436,10 @@ export function CalendarEditPanel({
             else if (picker === 'start') change({ start: timeOf(date) });
             else {
               const time = timeOf(date);
-              // An end hour that follows the start on the same day needs no other day: an event
-              // that ended at the next midnight comes back to the start's day.
-              if (form.endDate !== form.date && time > form.start) {
+              // An end hour that follows the start on the same day needs no other day — but only
+              // on an event that crossed midnight by less than a day (23 h → 0 h 30): it comes
+              // back to the start's day. A longer event keeps its own end day.
+              if (form.endDate === dayShifted(form.date, 1) && time > form.start) {
                 change({ end: time, endDate: form.date });
               } else {
                 change({ end: time });
