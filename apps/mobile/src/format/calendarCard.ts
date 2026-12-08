@@ -94,9 +94,15 @@ interface Slot {
   allDay: boolean;
 }
 
+/** The day carried by a number of days: its date alone moves, the rest stands. */
+function shiftDay(day: string, days: number): string {
+  if (days === 0) return day;
+  return new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 /** The day after a day, `YYYY-MM-DD`. */
 function nextDay(day: string): string {
-  return new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return shiftDay(day, 1);
 }
 
 /**
@@ -392,13 +398,20 @@ export function calendarForm(card: CalendarCard): CalendarForm | null {
 export type CalendarProblem = 'title' | 'titleLength' | 'end';
 
 /**
- * The end day the panel shows and « Enregistrer » sends: moving the start day carries the end day
- * with it, when the end stood on the start's day — a one-day event moved elsewhere stays one day,
- * a span keeps its own end. The panel derives what it displays from this very function, so that
- * the field never shows another end than the one that will be sent.
+ * The end day of the form once its start day moves to `date`: the end moves by the same number
+ * of days — the length of the event is kept, as Google Agenda keeps it — for as long as the user
+ * has not set the end day themselves in the panel (`touched`): it then stays where they put it.
  */
-export function carriedEndDate(before: CalendarForm, form: CalendarForm): string {
-  return form.endDate === before.date && form.date !== before.date ? form.date : form.endDate;
+export function endDateAfterMove(
+  form: { date: string; endDate: string },
+  date: string,
+  touched: boolean,
+): string {
+  if (touched || date === form.date) return form.endDate;
+  const days = Math.round(
+    (Date.parse(`${date}T12:00:00Z`) - Date.parse(`${form.date}T12:00:00Z`)) / 86_400_000,
+  );
+  return shiftDay(form.endDate, days);
 }
 
 /**
@@ -408,9 +421,9 @@ export function carriedEndDate(before: CalendarForm, form: CalendarForm): string
  * to (`calendar`), a change the one it moves to (`moveTo`); a place or a description left empty
  * is sent empty, which the server takes for a removal on a change and ignores on a creation. The
  * end keeps its own day: an all-day event over several days and an event that ends after midnight
- * hold both, the panel shows the end day then. The end day is the one the form carries: the panel
- * has already carried it with the start day where it must (`carriedEndDate`), so the sent end is
- * always the end the fields showed — carrying it again here could pull a derived end back.
+ * hold both, the panel shows the end day then. The end day is the one the form carries: the
+ * panel keeps it in step with the start day as the user edits (`endDateAfterMove`), so the sent
+ * end is always the end the fields showed.
  */
 export function calendarEdit(
   card: CalendarCard,

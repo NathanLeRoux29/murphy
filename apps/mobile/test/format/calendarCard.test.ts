@@ -6,6 +6,7 @@ import {
   doneText,
   calendarEdit,
   calendarForm,
+  endDateAfterMove,
   frenchDateLong,
   frenchDateShort,
   frenchTime,
@@ -517,6 +518,43 @@ describe('formulaire « Modifier » de l’agenda', () => {
     // Sans changement réel (des espaces seulement) : rien à enregistrer.
     const same = { ...before, location: ' Cabinet dentaire ' };
     expect(calendarEdit(withPlace, calendarUpdateAction().args, before, same).changed).toBe(false);
+  });
+});
+
+describe('la date de fin quand le jour du début se déplace', () => {
+  it('un événement d’un jour suit le jour du début', () => {
+    const oneDay = { date: '2026-12-08', endDate: '2026-12-08' };
+    expect(endDateAfterMove(oneDay, '2026-12-09', false)).toBe('2026-12-09');
+    expect(endDateAfterMove(oneDay, '2026-12-01', false)).toBe('2026-12-01');
+  });
+
+  it('une soirée qui passe minuit garde sa durée, en arrière comme en avant', () => {
+    const evening = { date: '2026-12-08', endDate: '2026-12-09' };
+    expect(endDateAfterMove(evening, '2026-12-05', false)).toBe('2026-12-06');
+    expect(endDateAfterMove(evening, '2026-12-09', false)).toBe('2026-12-10');
+    expect(endDateAfterMove(evening, '2026-12-15', false)).toBe('2026-12-16');
+  });
+
+  it('un créneau de plusieurs jours garde sa longueur', () => {
+    const weekend = { date: '2026-12-11', endDate: '2026-12-13' };
+    expect(endDateAfterMove(weekend, '2026-12-18', false)).toBe('2026-12-20');
+  });
+
+  it('une journée entière de plusieurs jours garde sa longueur', () => {
+    const span = { date: '2026-12-08', endDate: '2026-12-10' };
+    expect(endDateAfterMove(span, '2026-12-20', false)).toBe('2026-12-22');
+  });
+
+  it('une date de fin posée par l’utilisateur ne bouge plus', () => {
+    const oneDay = { date: '2026-12-08', endDate: '2026-12-08' };
+    expect(endDateAfterMove(oneDay, '2026-12-20', true)).toBe('2026-12-08');
+    const span = { date: '2026-12-08', endDate: '2026-12-10' };
+    expect(endDateAfterMove(span, '2026-12-20', true)).toBe('2026-12-10');
+  });
+
+  it('le même jour ne déplace rien', () => {
+    const span = { date: '2026-12-08', endDate: '2026-12-10' };
+    expect(endDateAfterMove(span, '2026-12-08', false)).toBe('2026-12-10');
   });
 });
 
