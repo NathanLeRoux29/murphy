@@ -120,9 +120,10 @@ const mathjsPath = createRequire(import.meta.url).resolve('mathjs');
 
 /**
  * One worker thread and its queue. The worker holds the whole sandbox; a call that does not
- * answer before `MAX_EVAL_MS` is abandoned and the worker terminated — the next call builds a
- * fresh one. A worker that dies (its resource limit, say) is replaced the same way. The calls
- * of one evaluator wait for one another: the worker answers them in order.
+ * answer before `MAX_EVAL_MS` is abandoned and the worker terminated — a fresh one is built at
+ * once and waits ready. A worker that dies (its resource limit, its own end after a failed
+ * evaluation, say) is replaced the same way. The calls of one evaluator wait for one another:
+ * the worker answers them in order.
  */
 function createEvaluator(source: string): { evaluate(expression: string): Promise<WorkerReply> } {
   let worker: Worker | undefined;
@@ -130,8 +131,7 @@ function createEvaluator(source: string): { evaluate(expression: string): Promis
   let ready: Promise<void> = Promise.resolve();
   let queue: Promise<void> = Promise.resolve();
 
-  function ensureWorker(): Worker {
-    if (worker !== undefined) return worker;
+  function spawnWorker(): Worker {
     const spawned = new Worker(source, {
       eval: true,
       resourceLimits: { maxOldGenerationSizeMb: MAX_WORKER_HEAP_MB },
@@ -139,8 +139,13 @@ function createEvaluator(source: string): { evaluate(expression: string): Promis
     // The process must be able to stop without waiting for an idle worker.
     spawned.unref();
     // A worker that dies (its heap limit, say) raises an `error`: swallowed here, the call in
-    // flight learns the death from `exit`, and the next call builds a fresh worker.
+    // flight learns the death from `exit`, and a fresh worker is built at once.
     spawned.on('error', () => undefined);
+    // A worker may end on its own (an evaluation that failed, its sandbox being unusable after
+    // it): heard for good, so no call is ever sent to a worker that is gone.
+    spawned.on('exit', () => {
+      if (worker === spawned) discard(spawned);
+    });
     worker = spawned;
     ready = new Promise((resolveReady) => {
       const onReady = (): void => {
@@ -157,25 +162,48 @@ function createEvaluator(source: string): { evaluate(expression: string): Promis
     return spawned;
   }
 
-  async function runOnce(expression: string): Promise<WorkerReply> {
+  /**
+   * Loses a worker that is gone and builds its replacement at once: the boot of a fresh worker
+   * (loading mathjs) starts while the model rewords its expression, instead of delaying the
+   * next call by as much.
+   */
+  function discard(dying: Worker): void {
+    if (worker !== dying) return;
+    worker = undefined;
+    spawnWorker();
+  }
+
+  function ensureWorker(): Worker {
+    return worker ?? spawnWorker();
+  }
+
+  async function runOnce(expression: string, attempts = 0): Promise<WorkerReply> {
     const current = ensureWorker();
-    // The worker may still be loading mathjs: the deadline arms once it is ready. If it dies
-    // while loading, the call is lost the same way.
+    // The worker may still be loading mathjs: the deadline arms once it is ready. If it died
+    // while loading, its replacement is already built: this call starts over on it.
     await ready;
+    if (worker !== current) {
+      if (attempts >= 3) return { ok: false, error: WORKER_DIED };
+      return runOnce(expression, attempts + 1);
+    }
     return new Promise((resolve) => {
       let settled = false;
       const onMessage = (reply: unknown): void => {
-        settle(reply as WorkerReply);
+        const heard = reply as WorkerReply;
+        // An error reply is the worker's last word: it ends with it (its sandbox may be
+        // unusable after a failure), so its replacement starts at once, without racing its
+        // exit event.
+        if (!heard.ok) discard(current);
+        settle(heard);
       };
       const onExit = (): void => {
-        // Whatever killed it (a timeout elsewhere, its heap limit), the worker is gone: the next
-        // call must build a fresh one.
-        if (worker === current) worker = undefined;
+        // Whatever killed it (a timeout elsewhere, its heap limit), the worker is gone.
+        discard(current);
         settle({ ok: false, error: WORKER_DIED });
       };
       const timer = setTimeout(() => {
         void current.terminate();
-        worker = undefined;
+        discard(current);
         settle({ ok: false, error: TOO_LONG });
       }, MAX_EVAL_MS);
       function settle(reply: WorkerReply): void {
