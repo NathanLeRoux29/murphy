@@ -98,6 +98,24 @@ const styles: MarkedStyles = {
   table: { borderColor: colors.borderStrong },
 };
 
+/** The bullet of an unordered list, drawn (issue #273): no « • » in text, set on the first line. */
+const BULLET_SIZE = 4;
+
+/** The styles of the drawn bullet, next to the styles of the Markdown. */
+const dotStyles = StyleSheet.create({
+  line: { flexDirection: 'row' },
+  item: { flex: 1 },
+  bullet: {
+    width: BULLET_SIZE,
+    height: BULLET_SIZE,
+    borderRadius: BULLET_SIZE / 2,
+    backgroundColor: colors.textSecondary,
+    // The middle of the first line of an item (16 px text on a 24 px line), half the dot.
+    marginTop: (fontSize.body + spacing[2]) / 2 - BULLET_SIZE / 2,
+    marginRight: spacing[2] - BULLET_SIZE,
+  },
+});
+
 /** The space above and below a table, as around a block of code. */
 const tableScrollerStyle: ViewStyle = { marginVertical: spacing[1] };
 
@@ -252,6 +270,19 @@ function restyled(node: ReactNode, look: Surroundings): ReactNode {
  * number, any other stays text. A link never draws one: what it shows is a string, or rendered
  * text whose source numbers make it look like a citation, and so plain text.
  */
+function DotList({ li }: { li: ReactNode[] }) {
+  return (
+    <>
+      {li.map((node, index) => (
+        <View key={index} style={dotStyles.line}>
+          <View style={dotStyles.bullet} />
+          <View style={dotStyles.item}>{node}</View>
+        </View>
+      ))}
+    </>
+  );
+}
+
 class ReplyRenderer extends Renderer {
   private readonly citations: ReplyCitations;
 
@@ -261,6 +292,21 @@ class ReplyRenderer extends Renderer {
   constructor(citations: ReplyCitations) {
     super({ selectable: false });
     this.citations = citations;
+  }
+
+  /**
+   * An unordered list draws its bullet (issue #273): a small disc, for the eye only, instead of
+   * the « • » the library puts in text. An ordered list keeps the library's numbers.
+   */
+  override list(
+    ordered: boolean,
+    li: ReactNode[],
+    listStyle?: ViewStyle,
+    textStyle?: TextStyle,
+    startIndex?: number,
+  ): ReactNode {
+    if (!ordered) return <DotList key={this.getKey()} li={li} />;
+    return super.list(ordered, li, listStyle, textStyle, startIndex);
   }
 
   override text(content: string | ReactNode[], style?: TextStyle): ReactNode {

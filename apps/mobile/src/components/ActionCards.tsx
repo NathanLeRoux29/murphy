@@ -1,5 +1,5 @@
 import type { Action, CalendarCard } from '@murphy/shared';
-import { Check } from 'lucide-react-native';
+import { ArrowUpRight, Check } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -430,7 +430,10 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
             openWebLink(url);
           }}
         >
-          <Text style={styles.linkText}>{content.linkLabel}</Text>
+          <View style={styles.linkRow}>
+            <Text style={styles.linkText}>{content.linkLabel}</Text>
+            <Icon icon={ArrowUpRight} size={iconSize.small} color={colors.onPrimaryButton} />
+          </View>
         </Pressable>
       )}
       <SheetAction testID="action-detail-close" label="Fermer" onPress={onClose} />
@@ -456,6 +459,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryButton,
   },
   linkText: { color: colors.onPrimaryButton, fontFamily: fontFamily.bold, fontSize: fontSize.body },
+  /** The label and its external-link icon, on one line. */
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
   scopeLabel: {
     color: colors.textSecondary,
     fontFamily: fontFamily.semiBold,

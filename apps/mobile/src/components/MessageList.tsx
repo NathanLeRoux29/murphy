@@ -422,7 +422,12 @@ export const MessageList = memo(function MessageList({
           style={styles.toBottom}
           onPress={toBottom}
         >
-          <Icon icon={ArrowDown} size={iconSize.medium} color={colors.textStrong} />
+          <Icon
+            icon={ArrowDown}
+            size={iconSize.medium}
+            color={colors.textStrong}
+            testID="to-bottom-icon"
+          />
         </Pressable>
       )}
     </View>

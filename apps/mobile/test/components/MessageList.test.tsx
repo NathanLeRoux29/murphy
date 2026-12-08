@@ -715,7 +715,8 @@ describe('bouton « tout en bas »', () => {
 
     const button = screen.getByRole('button', { name: 'Défiler tout en bas' });
     expect(button).toHaveStyle({ minWidth: MIN_TOUCH, minHeight: MIN_TOUCH });
-    expect(button.props['children']).toBeDefined();
+    // La flèche est une icône Lucide, pour l'œil seulement.
+    expect(screen.getByTestId('to-bottom-icon', { includeHiddenElements: true })).toBeOnTheScreen();
   });
 
   it('reste caché à 0,15 écran du bas, là où la liste suit encore le texte', async () => {

@@ -211,11 +211,14 @@ describe('aucun signe ni emoji rendu comme icône (#273)', () => {
         undone: false,
       },
     });
-    stream.push(delta('Voilà ce que je sais faire.'));
+    stream.push(delta('Voilà ce que je sais faire.\n\n- Chercher sur le web\n- Lire une page'));
     stream.push(done);
     stream.close();
 
-    await screen.findByText('Voilà ce que je sais faire.');
+    // Pendant la réponse, le bouton d'envoi est devenu « Arrêter la réponse » (le carré).
+    expectNoIconSign();
+    await screen.findByText('Chercher sur le web');
+    await screen.findByText('Lire une page');
     expectNoIconSign();
   });
 

@@ -128,6 +128,8 @@ const styles = StyleSheet.create({
     height: FAILURE_DOT,
     borderRadius: FAILURE_DOT / 2,
     backgroundColor: colors.accent,
+    // Centré dans la boîte d'une icône, comme les états dessinés par Lucide.
+    marginTop: (iconSize.step - FAILURE_DOT) / 2,
   },
   list: {
     marginHorizontal: spacing[4],
