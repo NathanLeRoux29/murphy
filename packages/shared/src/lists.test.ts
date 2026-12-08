@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_LISTS,
+  MAX_LIST_ITEM_LENGTH,
+  MAX_LIST_ITEMS_PER_LIST,
+  MAX_LIST_NAME_LENGTH,
+  cleanListText,
+  listCreateRequestSchema,
+  listDetailResponseSchema,
+  listItemCheckedRequestSchema,
+  listItemSchema,
+  ListItemTextRequestSchema,
+  listItemTextSchema,
+  listItemsAddRequestSchema,
+  listItemsAddResponseSchema,
+  listNameKey,
+  listNameSchema,
+  listsListResponseSchema,
+  listSummarySchema,
+} from './lists';
+
+const LIST_ID = '00000000-0000-4000-8000-000000000001';
+const ITEM_ID = '00000000-0000-4000-8000-000000000002';
+const DATE = '2026-12-09T10:00:00.000Z';
+
+describe('list limits', () => {
+  it('bounds a name, an item, the lists and their items', () => {
+    expect(MAX_LIST_NAME_LENGTH).toBe(40);
+    expect(MAX_LIST_ITEM_LENGTH).toBe(120);
+    expect(MAX_LISTS).toBe(50);
+    expect(MAX_LIST_ITEMS_PER_LIST).toBe(300);
+  });
+});
+
+describe('cleanListText', () => {
+  it('trims and collapses the spaces', () => {
+    expect(cleanListText('  Du   lait  ')).toBe('Du lait');
+  });
+
+  it('turns line breaks and controls into spaces', () => {
+    expect(cleanListText('du\nlait\r\net\rdu beurre')).toBe('du lait et du beurre');
+    expect(cleanListText('du\u0007lait')).toBe('du lait');
+  });
+
+  it('removes the hidden characters, the blank fillers standing for a space', () => {
+    expect(cleanListText('du​lait')).toBe('dulait');
+    expect(cleanListText('⠀du​lait')).toBe('dulait');
+  });
+
+  it('keeps the zero-width joiners and the emoji selector', () => {
+    expect(cleanListText('👍🏽')).toBe('👍🏽');
+  });
+
+  it('does not cut: the caller refuses beyond the limit', () => {
+    expect(cleanListText(`  ${'x'.repeat(41)}  `)).toBe('x'.repeat(41));
+  });
+});
+
+describe('listNameSchema', () => {
+  it('keeps the case and the accents of the name, cleaned', () => {
+    expect(listNameSchema.parse('  Épicerie du  coin ')).toBe('Épicerie du coin');
+  });
+
+  it('takes a name of exactly 40 characters after cleaning', () => {
+    const name = 'x'.repeat(40);
+    expect(listNameSchema.parse(` ${name} `)).toBe(name);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['made of spaces', '   '],
+    ['made of hidden characters', '​​'],
+    ['too long', 'x'.repeat(41)],
+    ['too long once cleaned', `  ${'x'.repeat(41)}  `],
+    ['not a string', 42],
+  ])('refuses a %s name', (_label, name) => {
+    expect(listNameSchema.safeParse(name).success).toBe(false);
+  });
+});
+
+describe('listItemTextSchema', () => {
+  it('keeps a text of exactly 120 characters after cleaning', () => {
+    const text = 'y'.repeat(120);
+    expect(listItemTextSchema.parse(text)).toBe(text);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['made of spaces', ' ​ '],
+    ['too long', 'y'.repeat(121)],
+    ['not a string', null],
+  ])('refuses a %s text', (_label, text) => {
+    expect(listItemTextSchema.safeParse(text).success).toBe(false);
+  });
+});
+
+describe('listNameKey', () => {
+  it('ignores the case', () => {
+    expect(listNameKey('Courses')).toBe(listNameKey('COURSES'));
+    expect(listNameKey('Courses')).toBe('courses');
+  });
+
+  it('ignores the accents, removed by NFD', () => {
+    expect(listNameKey('Épicerie')).toBe(listNameKey('epicerie'));
+    expect(listNameKey('À faire')).toBe('a faire');
+  });
+
+  it('collapses the spaces, on a name already cleaned', () => {
+    expect(listNameKey('  Des  idées  ')).toBe('des idees');
+  });
+});
+
+describe('the schemas of the routes', () => {
+  const list = {
+    id: LIST_ID,
+    name: 'Courses',
+    createdAt: DATE,
+    updatedAt: DATE,
+  };
+  const item = {
+    id: ITEM_ID,
+    listId: LIST_ID,
+    text: 'Du lait',
+    checked: false,
+    checkedAt: null,
+  };
+
+  it('reads a list summary, with its count of items still to do', () => {
+    expect(listSummarySchema.parse({ ...list, todoCount: 2 })).toEqual({ ...list, todoCount: 2 });
+    expect(listSummarySchema.safeParse({ ...list, todoCount: -1 }).success).toBe(false);
+    expect(listSummarySchema.safeParse(list).success).toBe(false);
+  });
+
+  it('reads an item, its checked date null while it is still to do', () => {
+    expect(listItemSchema.parse(item)).toEqual(item);
+    expect(listItemSchema.parse({ ...item, checked: true, checkedAt: DATE })).toEqual({
+      ...item,
+      checked: true,
+      checkedAt: DATE,
+    });
+    expect(listItemSchema.safeParse({ ...item, checked: true }).success).toBe(false);
+    expect(listItemSchema.safeParse({ ...item, checkedAt: 'demain' }).success).toBe(false);
+  });
+
+  it('reads the detail of a list: the list, then its items in order', () => {
+    expect(listDetailResponseSchema.parse({ list, items: [item] })).toEqual({
+      list,
+      items: [item],
+    });
+    expect(listDetailResponseSchema.safeParse({ list }).success).toBe(false);
+  });
+
+  it('reads the answer of the listing of the lists', () => {
+    expect(listsListResponseSchema.parse({ lists: [{ ...list, todoCount: 0 }] })).toEqual({
+      lists: [{ ...list, todoCount: 0 }],
+    });
+  });
+
+  it('reads the body of a creation or a rename', () => {
+    expect(listCreateRequestSchema.parse({ name: ' Courses ' })).toEqual({ name: 'Courses' });
+    expect(listCreateRequestSchema.safeParse({}).success).toBe(false);
+    expect(listCreateRequestSchema.safeParse({ name: '' }).success).toBe(false);
+  });
+
+  it('reads the body of an addition of items: one text at least', () => {
+    expect(listItemsAddRequestSchema.parse({ items: [' Du lait ', '6 œufs'] })).toEqual({
+      items: ['Du lait', '6 œufs'],
+    });
+    expect(listItemsAddRequestSchema.safeParse({ items: [] }).success).toBe(false);
+    expect(listItemsAddRequestSchema.safeParse({ items: [''] }).success).toBe(false);
+    expect(listItemsAddRequestSchema.safeParse({ items: 'lait' }).success).toBe(false);
+    expect(listItemsAddRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('reads the body of a text change and of a check', () => {
+    expect(ListItemTextRequestSchema.parse({ text: ' 6 œufs ' })).toEqual({ text: '6 œufs' });
+    expect(ListItemTextRequestSchema.safeParse({}).success).toBe(false);
+    expect(listItemCheckedRequestSchema.parse({ checked: true })).toEqual({ checked: true });
+    expect(listItemCheckedRequestSchema.safeParse({ checked: 'oui' }).success).toBe(false);
+  });
+
+  it('reads the answer of an addition of items', () => {
+    expect(listItemsAddResponseSchema.parse({ items: [item] })).toEqual({ items: [item] });
+    expect(listItemsAddResponseSchema.safeParse({ items: [] }).success).toBe(false);
+  });
+});
