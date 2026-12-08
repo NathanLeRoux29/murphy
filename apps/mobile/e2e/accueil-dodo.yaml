@@ -18,7 +18,7 @@ env:
     visible:
       id: home-dodo
     timeout: 20000
-- assertVisible: "Je n'arrive pas à joindre le serveur\\."
+- assertVisible: "Je n’arrive pas à joindre le serveur\\."
 - assertNotVisible:
     id: offline-banner
 - tapOn:
