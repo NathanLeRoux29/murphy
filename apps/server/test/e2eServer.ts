@@ -149,9 +149,19 @@ export const E2E_CALENDAR_TRIGGER = 'qu est ce que j ai demain';
  * tool fails as disconnected, and the step fails with it.
  */
 export const E2E_CALENDAR_DISCONNECTED_TRIGGER = 'ton agenda marche encore';
-/** The day the fake Google holds its events on, and that the call asks for. */
+/**
+ * The day the fake Google holds the events of the reading on, and that the reading call asks for:
+ * the creations of the scenarios write there too, on slots that only cross the musculation, the
+ * overlap the creation card must say.
+ */
 const E2E_CALENDAR_DAY = '2026-01-15';
-const CALENDAR_ARGUMENTS = JSON.stringify({ from: E2E_CALENDAR_DAY, to: E2E_CALENDAR_DAY });
+/**
+ * The day of the event dedicated to the modification, and the day of the creation that breaks
+ * down: each scenario of the agenda has its own events, on days that never cross, so that the
+ * flows do not depend on the order they run in, nor on what their own previous pass left behind.
+ */
+const E2E_CALENDAR_UPDATE_DAY = '2026-01-22';
+const E2E_CALENDAR_OUTAGE_DAY = '2026-01-21';
 /** Murphy's reply once the agenda was read: the events of the fixed day, agenda named. */
 export const E2E_CALENDAR_REPLY =
   'Je vois ta journée : repas de famille toute la journée (Famille), rappel à 8 h (Famille), ' +
@@ -177,11 +187,12 @@ export const E2E_CALENDAR_CREATE_OVERLAP_TRIGGER = 'ajoute un rendez vous qui ch
  */
 export const E2E_CALENDAR_CREATE_OUTAGE_TRIGGER = 'ajoute un rendez vous en panne';
 /**
- * Words that make the fake model propose to move the musculation of the fixed day later. With
- * `E2E_CALENDAR_CHANGED_WORD` in the message, the new title holds the word that makes the fake
- * Google change the event elsewhere before the first attempt: « Revoir » then reopens the card.
+ * Words that make the fake model propose to move the natation later, the event dedicated to the
+ * modification, on its own day. With `E2E_CALENDAR_CHANGED_WORD` in the message, the new title
+ * holds the word that makes the fake Google change the event elsewhere before the first attempt:
+ * « Revoir » then reopens the card.
  */
-export const E2E_CALENDAR_UPDATE_TRIGGER = 'avance la musculation';
+export const E2E_CALENDAR_UPDATE_TRIGGER = 'avance la natation';
 /** The word the flows put in the message to make the change refused once, changed elsewhere. */
 export const E2E_CALENDAR_CHANGED_WORD = 'change42';
 /**
@@ -195,6 +206,14 @@ export const E2E_CALENDAR_WRITE_REPLY =
   'Je te propose cette écriture dans ton agenda : relis-la sur la carte, puis confirme-la ou annule-la.';
 /** Murphy's reply when the write could not be proposed. */
 const E2E_CALENDAR_WRITE_REFUSED_REPLY = 'Je ne peux pas te proposer cette écriture.';
+
+/**
+ * How long each listing of the events of the fake Google takes: every read of the agenda goes
+ * through it, so the status line « Murphy regarde ton agenda… » stays long enough for the flows
+ * to see it before the reply comes. Three seconds: the line shows for that long, with a margin
+ * for a slow emulator.
+ */
+export const E2E_CALENDAR_DELAY_MS = 3000;
 
 /**
  * Words that make the fake model propose `E2E_NOTE` through the test write tool, wherever they
@@ -334,11 +353,11 @@ function afterCalendar(result: unknown): StreamScenario {
   return { kind: 'stream', chunks: [E2E_CALENDAR_FAILED_REPLY] };
 }
 
-/** A call of `calendar_events`, on the fixed day the fake Google holds its events on. */
-function calendarCall(): StreamScenario {
+/** A call of `calendar_events`, on the day the scenario asks for. */
+function calendarCall(day: string = E2E_CALENDAR_DAY): StreamScenario {
   return {
     kind: 'toolCalls',
-    calls: [{ name: CALENDAR_EVENTS_TOOL_NAME, arguments: CALENDAR_ARGUMENTS }],
+    calls: [{ name: CALENDAR_EVENTS_TOOL_NAME, arguments: JSON.stringify({ from: day, to: day }) }],
   };
 }
 
@@ -383,9 +402,14 @@ function calendarWriteCall(text: string, result: unknown): StreamScenario | unde
   const ref = value === undefined ? undefined : primaryRefOf(value);
   if (ref === undefined) return undefined;
   const lowered = text.toLowerCase();
-  // The longer triggers first: a shorter one holds inside a longer one.
+  // The longer triggers first: a shorter one holds inside a longer one. Each scenario writes on
+  // its own day, the one its reading just gave.
   if (lowered.includes(E2E_CALENDAR_CREATE_OUTAGE_TRIGGER)) {
-    return createCall({ title: `Garagiste en ${FAKE_GOOGLE_OUTAGE_WORD}` });
+    return createCall({
+      title: `Garage en ${FAKE_GOOGLE_OUTAGE_WORD}`,
+      start: `${E2E_CALENDAR_OUTAGE_DAY}T10:30`,
+      end: `${E2E_CALENDAR_OUTAGE_DAY}T11:30`,
+    });
   }
   if (lowered.includes(E2E_CALENDAR_CREATE_OVERLAP_TRIGGER)) {
     return createCall({ title: 'Garagiste', start: '2026-01-15T09:30', end: '2026-01-15T10:30' });
@@ -394,10 +418,10 @@ function calendarWriteCall(text: string, result: unknown): StreamScenario | unde
     return createCall({ title: 'Garagiste', start: '2026-01-15T10:30', end: '2026-01-15T11:30' });
   }
   if (lowered.includes(E2E_CALENDAR_UPDATE_TRIGGER)) {
-    const musculation = eventOf(value ?? {}, 'Musculation');
-    if (musculation === undefined) return undefined;
+    const natation = eventOf(value ?? {}, 'Natation');
+    if (natation === undefined) return undefined;
     const title = lowered.includes(E2E_CALENDAR_CHANGED_WORD)
-      ? `Musculation ${FAKE_GOOGLE_CHANGED_WORD}`
+      ? `Natation ${FAKE_GOOGLE_CHANGED_WORD}`
       : undefined;
     return {
       kind: 'toolCalls',
@@ -406,9 +430,9 @@ function calendarWriteCall(text: string, result: unknown): StreamScenario | unde
           name: CALENDAR_UPDATE_TOOL_NAME,
           arguments: JSON.stringify({
             calendar: ref,
-            eventId: musculation.eventId,
-            start: '2026-01-15T11:00',
-            end: '2026-01-15T12:00',
+            eventId: natation.eventId,
+            start: `${E2E_CALENDAR_UPDATE_DAY}T11:00`,
+            end: `${E2E_CALENDAR_UPDATE_DAY}T12:00`,
             ...(title === undefined ? {} : { title }),
           }),
         },
@@ -678,19 +702,15 @@ function e2eReply(body: unknown): StreamScenario {
   if (asksFor(body, E2E_SEARCH_TRIGGER)) return webSearchCall(SEARCH_ARGUMENTS);
   if (asksFor(body, E2E_CALENDAR_TRIGGER)) return calendarCall();
   if (asksFor(body, E2E_CALENDAR_DISCONNECTED_TRIGGER)) return calendarCall();
-  // A write of the agenda starts by reading the day: the card must say what it would overlap.
-  for (const trigger of [
-    E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
-    E2E_CALENDAR_CREATE_OVERLAP_TRIGGER,
-    E2E_CALENDAR_CREATE_TRIGGER,
-    E2E_CALENDAR_UPDATE_TRIGGER,
-    E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
-    E2E_CALENDAR_CREATE_OVERLAP_TRIGGER,
-    E2E_CALENDAR_CREATE_TRIGGER,
-    E2E_CALENDAR_UPDATE_TRIGGER,
-  ]) {
-    if (asksFor(body, trigger)) return calendarCall();
+  // A write of the agenda starts by reading its own day: the card must say what it would
+  // overlap, and the modification needs the identifier of its dedicated event. The longer
+  // triggers first: a shorter one holds inside a longer one.
+  if (asksFor(body, E2E_CALENDAR_CREATE_OUTAGE_TRIGGER)) {
+    return calendarCall(E2E_CALENDAR_OUTAGE_DAY);
   }
+  if (asksFor(body, E2E_CALENDAR_CREATE_OVERLAP_TRIGGER)) return calendarCall();
+  if (asksFor(body, E2E_CALENDAR_CREATE_TRIGGER)) return calendarCall();
+  if (asksFor(body, E2E_CALENDAR_UPDATE_TRIGGER)) return calendarCall(E2E_CALENDAR_UPDATE_DAY);
   for (const trigger of [E2E_CALENDAR_DELETE_TRIGGER, E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER]) {
     if (asksFor(body, trigger)) return calendarDaysCall();
   }
@@ -769,6 +789,29 @@ export function e2eGreetingsBatch(): string {
   });
 }
 
+/** The first word of the titles the creation scenarios leave behind once carried out. */
+const E2E_CREATE_LEFTOVER_PREFIX = 'Garage';
+
+/**
+ * The scenarios of the agenda each restart from their own fixtures, so that the flows do not
+ * depend on the order they run in, nor on what their own previous pass left on the same server:
+ * the modification finds its dedicated event as it started, the change refused once armed again;
+ * the creations find their day without the events of the passes before, and the first creation
+ * of the outage scenario breaks down again.
+ */
+function resetAgendaScenarios(google: FakeGoogle, body: unknown): void {
+  if (asksFor(body, E2E_CALENDAR_UPDATE_TRIGGER)) {
+    google.restoreEvent('evt-natation', {
+      summary: 'Natation',
+      starts: new Date(`${E2E_CALENDAR_UPDATE_DAY}T09:00:00+01:00`),
+      ends: new Date(`${E2E_CALENDAR_UPDATE_DAY}T10:00:00+01:00`),
+    });
+  }
+  if (asksFor(body, E2E_CALENDAR_CREATE_TRIGGER)) {
+    google.forgetEvents(E2E_CREATE_LEFTOVER_PREFIX);
+  }
+}
+
 export interface E2eServerOptions {
   port?: number;
   /** `127.0.0.1` by default: the emulator reaches the host loopback at 10.0.2.2. */
@@ -778,6 +821,8 @@ export interface E2eServerOptions {
   startFake?: (options: FakeLlmOptions) => Promise<FakeLlm>;
   /** How long each web search takes: `E2E_SEARCH_DELAY_MS` by default. */
   searchDelayMs?: number;
+  /** How long each listing of the events takes: `E2E_CALENDAR_DELAY_MS` by default. */
+  calendarDelayMs?: number;
   /**
    * Starts with an agenda Google no longer knows: the stored refresh token is not one of the fake
    * Google's, so reading the agenda fails as disconnected. Connected by default.
@@ -809,11 +854,14 @@ export interface E2eServer extends RunningServer {
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
  * reader, a fake GitHub (`startFakeGithub`) and a fake Google (`startFakeGoogle`), whose
- * connection is stored in the base, connected or lost (`googleDisconnected`). Its environment is
- * built here, never read from
- * `process.env`: no real model address or key can reach it, nor `SEARXNG_URL`, nor a GitHub
- * token, and no page is fetched from the web. The database lives in a temporary folder, removed
- * on `stop`, or at once if the server cannot start.
+ * connection is stored in the base, connected or lost (`googleDisconnected`) and whose listings
+ * of events take `calendarDelayMs`, so that the flows see the reading at work. Each scenario of
+ * the agenda restarts from its own fixtures when its trigger comes (`resetAgendaScenarios`): the
+ * flows do not depend on the order they run in, nor on what their own previous pass left on the
+ * same server. Its environment is built here, never read from `process.env`: no real model
+ * address or key can reach it, nor `SEARXNG_URL`, nor a GitHub token, and no page is fetched from
+ * the web. The database lives in a temporary folder, removed on `stop`, or at once if the server
+ * cannot start.
  */
 export async function startE2eServer({
   port = 3000,
@@ -821,11 +869,18 @@ export async function startE2eServer({
   loggerStream,
   startFake = startFakeLlm,
   searchDelayMs = E2E_SEARCH_DELAY_MS,
+  calendarDelayMs = E2E_CALENDAR_DELAY_MS,
   googleDisconnected = false,
 }: E2eServerOptions = {}): Promise<E2eServer> {
+  let google: FakeGoogle | undefined;
   const fake = await startFake({
     whenEmpty: {
-      stream: e2eReply,
+      // The scenarios of the agenda restart clean before the fake model answers: each pass, in
+      // any order, finds the fixtures it expects.
+      stream: (body) => {
+        if (google !== undefined) resetAgendaScenarios(google, body);
+        return e2eReply(body);
+      },
       json: (body) =>
         isGreetingRequest(body)
           ? { kind: 'json', content: e2eGreetingsBatch() }
@@ -834,7 +889,6 @@ export async function startE2eServer({
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
   let github: FakeGithub | undefined;
-  let google: FakeGoogle | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
       await Promise.all([fake.close(), github?.close(), google?.close()]);
@@ -845,7 +899,17 @@ export async function startE2eServer({
   let running: RunningServer;
   try {
     github = await startFakeGithub();
-    google = await startFakeGoogle();
+    google = await startFakeGoogle({ eventsDelayMs: calendarDelayMs });
+    // The event dedicated to the modification scenario, on its own day: no other scenario reads
+    // it, and it alone is moved.
+    const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
+    google.events.push({
+      calendarId: primaryId,
+      id: 'evt-natation',
+      summary: 'Natation',
+      starts: new Date(`${E2E_CALENDAR_UPDATE_DAY}T09:00:00+01:00`),
+      ends: new Date(`${E2E_CALENDAR_UPDATE_DAY}T10:00:00+01:00`),
+    });
     // The agenda comes connected: the connection is stored in the base before the server starts,
     // on a refresh token of the fake Google, or on one it no longer knows.
     const refreshToken = googleDisconnected ? 'faux-rafraichir-perdu' : 'faux-rafraichir-e2e';

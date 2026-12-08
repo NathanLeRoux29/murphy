@@ -1,0 +1,112 @@
+# Un ajout qui chevauche un rendez-vous : la carte « Nouvel événement » porte l'avertissement
+# « Chevauche : … » ; « Modifier » change le titre et choisit une durée (jamais les sélecteurs
+# natifs de date et d'heure, instables sur l'émulateur), « Enregistrer » met la carte à jour ;
+# « Créer » replie la carte en ligne « Créé · … », qui rouvre le détail avec son lien « Voir dans
+# Google Agenda » (jamais ouvert : il quitterait l'appli pour le navigateur).
+# « ajoute un rendez vous qui chevauche » fait lire le jour fixé au faux modèle, puis proposer la
+# création qui chevauche la musculation de 9 h (E2E_CALENDAR_CREATE_OVERLAP_TRIGGER, dans
+# apps/server/test/e2eServer.ts).
+appId: dev.murphy.app
+name: Événement créé, modifié d'abord
+tags:
+  - agenda
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Ajoute un rendez vous qui chevauche ma musculation
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+# La carte : le créneau, et ce qu'il chevauche, écrit en toutes lettres.
+- assertVisible: Nouvel événement
+- assertVisible: Garagiste
+- assertVisible: 'jeu\. 15 janv\. · 9 h 30–10 h 30'
+- assertVisible: 'Chevauche : Musculation 9 h–10 h'
+- assertVisible:
+    id: action-card-confirm
+    text: Créer
+- assertVisible:
+    id: action-card-edit
+- takeScreenshot: agenda-carte-chevauche
+
+# « Modifier » : le titre, ouvert avec le clavier et le curseur à la fin, perd sa fin ; la durée
+# « 1 h 30 » porte le créneau à 9 h 30–11 h, qui chevauche toujours la musculation.
+- tapOn:
+    id: action-card-edit
+- extendedWaitUntil:
+    visible:
+      id: action-edit-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-edit-title
+    text: Garagiste
+- assertVisible:
+    id: action-edit-count
+    text: 9 / 120
+- eraseText: 60
+- inputText: Garage
+- assertVisible:
+    id: action-edit-title
+    text: Garage
+- assertVisible:
+    id: action-edit-count
+    text: 6 / 120
+- hideKeyboard
+- tapOn:
+    id: action-edit-endmode-dur
+- tapOn:
+    id: action-edit-duration-90
+- takeScreenshot: agenda-modifier
+- tapOn:
+    id: action-edit-save
+- extendedWaitUntil:
+    notVisible:
+      id: action-edit-sheet
+    timeout: 15000
+# La carte montre ce que le serveur a repris, avertissement recalculé compris. L'ancien créneau
+# et l'ancien titre ont quitté la carte (« Garage » seul vaudrait aussi pour « Garagiste »).
+- extendedWaitUntil:
+    visible: 'jeu\. 15 janv\. · 9 h 30–11 h'
+    timeout: 20000
+- assertNotVisible: Garagiste
+- assertVisible: 'Chevauche : Musculation 9 h–10 h'
+
+# « Créer » : la carte se replie en ligne.
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Créé : Garage, jeudi 15 janvier, de 9 h 30 à 11 h.*'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: agenda-cree
+
+# La ligne rouvre le détail, avec le lien vers Google Agenda.
+- tapOn:
+    id: action-line
+- extendedWaitUntil:
+    visible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible: '✓ Créé dans Agenda principal'
+- assertVisible:
+    id: action-detail-link
+    text: 'Voir dans Google Agenda.*'
+- takeScreenshot: agenda-detail-cree
+- tapOn:
+    id: action-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-line

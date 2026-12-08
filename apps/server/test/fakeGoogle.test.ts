@@ -184,6 +184,27 @@ describe('the fake Google', () => {
   });
 });
 
+describe('the fake Google, delayed for the end-to-end flows', () => {
+  it('answers the listing of the events only once the delay asked is over', async () => {
+    const google = await startFakeGoogle({ eventsDelayMs: 1000 });
+    try {
+      let answered = false;
+      const pending = fetch(`${google.apiUrl}/calendars/proprietaire%40exemple.test/events`, {
+        headers: { authorization: `Bearer ${google.issueAccessToken()}` },
+      }).then((response) => {
+        answered = true;
+        return response.status;
+      });
+      await expect.poll(() => google.requests.length).toBe(1);
+      // The listing is on its way: the status line of the flows stays long enough to be seen.
+      expect(answered).toBe(false);
+      expect(await pending).toBe(200);
+    } finally {
+      await google.close();
+    }
+  });
+});
+
 describe('the fake Google, writing', () => {
   let google: FakeGoogle;
 
@@ -235,5 +256,63 @@ describe('the fake Google, writing', () => {
       body: '{}',
     });
     expect(response.status).toBe(401);
+  });
+
+  describe('the fixtures of the end-to-end scenarios, put back between two passes', () => {
+    /** Reads the one event whose summary starts with the prefix, typed loosely. */
+    function eventOf(prefix: string): { summary?: string } | undefined {
+      return google.events.find((event) => (event.summary ?? '').startsWith(prefix));
+    }
+
+    const bearer = () => `Bearer ${google.issueAccessToken()}`;
+
+    const patch = async (eventId: string, body: Record<string, unknown>): Promise<Response> =>
+      fetch(
+        `${google.apiUrl}/calendars/proprietaire%40exemple.test/events/${encodeURIComponent(eventId)}`,
+        {
+          method: 'PATCH',
+          headers: { authorization: bearer(), 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+
+    it('restoreEvent puts an event back as it is given, and re-arms the change refused once', async () => {
+      // The first change of an event whose title holds the changed word is refused, changed
+      // elsewhere; the retry goes through.
+      expect((await patch('evt-musculation', { summary: 'Musculation change42' })).status).toBe(
+        412,
+      );
+      expect((await patch('evt-musculation', { summary: 'Musculation change42' })).status).toBe(
+        200,
+      );
+
+      google.restoreEvent('evt-musculation', {
+        summary: 'Musculation',
+        starts: new Date('2026-01-15T09:00:00+01:00'),
+        ends: new Date('2026-01-15T10:00:00+01:00'),
+      });
+      const restored = eventOf('Musculation');
+      expect(restored).toMatchObject({ summary: 'Musculation' });
+      // The one-shot of the changed word is armed again: the first change is refused once more.
+      expect((await patch('evt-musculation', { summary: 'Musculation change42' })).status).toBe(
+        412,
+      );
+      expect((await patch('evt-musculation', { summary: 'Musculation change42' })).status).toBe(
+        200,
+      );
+    });
+
+    it('forgetEvents removes the events a pass left behind, and re-arms the outage refused once', async () => {
+      const body = { summary: `Garage en ${FAKE_GOOGLE_OUTAGE_WORD}` };
+      expect((await create(body)).status).toBe(503);
+      expect((await create(body)).status).toBe(200);
+      expect(eventOf('Garage')).toBeDefined();
+
+      google.forgetEvents('Garage');
+      expect(eventOf('Garage')).toBeUndefined();
+      // The one-shot of the outage word is armed again: the first creation breaks down once more.
+      expect((await create(body)).status).toBe(503);
+      expect((await create(body)).status).toBe(200);
+    });
   });
 });

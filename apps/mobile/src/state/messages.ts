@@ -348,13 +348,20 @@ const DECIDED = ACTION_PROGRESS.done;
 
 /**
  * The action to show once `next` comes, when `known` is shown: `next`, unless it would take the
- * card back (an answer, an event or a read that comes late), then `known`.
+ * card back (an answer, an event or a read that comes late), then `known`. One exception: an
+ * action the card knows failed may wait again (« Revoir » reread the service) — the only way the
+ * server answers `pending` for a failed one, and the answers that carry it are fresh (a late read
+ * is set aside by its number before this sees it).
  */
 function laterAction(known: Action | undefined, next: Action): Action {
   if (known === undefined) return next;
   const before = ACTION_PROGRESS[known.state];
   const after = ACTION_PROGRESS[next.state];
-  return after > before || (after === before && before !== DECIDED) ? next : known;
+  return after > before ||
+    (after === before && before !== DECIDED) ||
+    (known.state === 'failed' && next.state === 'pending')
+    ? next
+    : known;
 }
 
 /** The action, added at the end, or in place of the one of the same id already there. */

@@ -128,6 +128,18 @@ export interface FakeGoogle {
   written: unknown[];
   /** The failures of the next requests, one per request, in order: `undefined` lets one through. */
   failures: (FakeGoogleFailure | undefined)[];
+  /**
+   * Puts an event back as the end-to-end scenario started it, in place of the one the previous
+   * pass left (its title, its times, whatever the writes changed): the one-shots that watch it
+   * (the change refused once) are armed again, since the event is another one.
+   */
+  restoreEvent(eventId: string, initial: Partial<Omit<FakeEvent, 'id' | 'calendarId'>>): void;
+  /**
+   * Removes the events a previous pass of an end-to-end scenario left behind, the ones whose
+   * summary starts with the prefix, and arms their one-shots again (the creation that breaks
+   * down once): a new pass starts clean.
+   */
+  forgetEvents(summaryPrefix: string): void;
   /** Answers the requests held by `delay`, as if nothing went wrong. */
   release(): void;
   /** A new valid access token, without going through the token endpoint. */
@@ -400,6 +412,14 @@ function says(text: string | undefined, word: string): boolean {
   return (text ?? '').toLowerCase().includes(word);
 }
 
+export interface FakeGoogleOptions {
+  /**
+   * How long the listing of the events takes, for the end-to-end flows: the status line of the
+   * reading (« Murphy regarde ton agenda… ») stays long enough to be seen. None by default.
+   */
+  eventsDelayMs?: number;
+}
+
 /**
  * A Google that runs on a local port, for the tests and the end-to-end server: the CI never
  * reaches the real one. It knows:
@@ -431,7 +451,9 @@ function says(text: string | undefined, word: string): boolean {
  *
  * Plain code, without vitest: the e2e server runs outside.
  */
-export async function startFakeGoogle(): Promise<FakeGoogle> {
+export async function startFakeGoogle({
+  eventsDelayMs = 0,
+}: FakeGoogleOptions = {}): Promise<FakeGoogle> {
   const codes = new Map<string, PendingCode>();
   const held: (() => void)[] = [];
   /** The version of every event touched, as an etag reads. */
@@ -561,6 +583,9 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       const calendar = fake.calendars.find(({ id }) => id === calendarId);
       if (calendar === undefined) return [404, { error: { code: 404 } }];
       if (req.method === 'POST') return insert(calendar, req);
+      // The listing takes its time when asked to: the reads of the agenda are what the
+      // end-to-end flows watch, the writes are not delayed.
+      if (eventsDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, eventsDelayMs));
       // As the API does: the times rendered in the time zone the request asks, the window taken
       // into account, the events sorted by start, `maxResults` holding.
       const zone = url.searchParams.get('timeZone') ?? calendar.timeZone;
@@ -1036,6 +1061,23 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     failures: [],
     release() {
       for (const resolve of held.splice(0)) resolve();
+    },
+    restoreEvent(eventId, initial) {
+      const index = fake.events.findIndex((event) => event.id === eventId);
+      if (index === -1) return;
+      // Another event in its place: the versions and the one-shots keyed by the old one are
+      // left behind, the new one starts clean.
+      fake.events[index] = {
+        calendarId: fake.events[index]?.calendarId ?? '',
+        id: eventId,
+        ...initial,
+      };
+    },
+    forgetEvents(summaryPrefix) {
+      fake.events = fake.events.filter((event) => !(event.summary ?? '').startsWith(summaryPrefix));
+      for (const summary of [...brokenDown]) {
+        if (summary.startsWith(summaryPrefix)) brokenDown.delete(summary);
+      }
     },
     issueAccessToken,
     expireAccessTokens() {

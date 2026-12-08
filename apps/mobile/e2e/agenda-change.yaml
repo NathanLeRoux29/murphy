@@ -1,0 +1,73 @@
+# Un événement changé ailleurs entre la proposition et « Appliquer » : la première application
+# échoue, la carte dit « L'événement a changé depuis la proposition. » et ne propose que « Revoir »
+# (et « Annuler ») ; « Revoir » relit Google et rend la carte à l'attente, avec la note de la
+# relecture ; « Appliquer » applique alors la modification.
+# « avance la natation change42 » fait proposer le déplacement de la natation, l'événement dédié
+# au scénario, sur son jour à lui (les scénarios de l'agenda ne se partagent aucun événement, et
+# repartent chacun des leurs à chaque passe), dont le titre porte le mot qui fait changer
+# l'événement ailleurs au faux Google avant la première application (E2E_CALENDAR_UPDATE_TRIGGER
+# et E2E_CALENDAR_CHANGED_WORD, dans apps/server/test/e2eServer.ts, FAKE_GOOGLE_CHANGED_WORD dans
+# apps/server/test/fakeGoogle.ts).
+appId: dev.murphy.app
+name: Événement changé ailleurs, puis « Revoir »
+tags:
+  - agenda
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Avance la natation change42
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+# La carte « avant → après » : l'ancien créneau barré, le nouveau dessous.
+- assertVisible: Modifier un événement
+- assertVisible: Natation
+- assertVisible: 'jeu\. 22 janv\. · 9 h–10 h'
+- assertVisible: 'jeu\. 22 janv\. · 11 h–12 h'
+- assertVisible:
+    id: action-card-confirm
+    text: Appliquer
+- takeScreenshot: agenda-carte-deplacement
+
+# « Appliquer » : l'événement a changé ailleurs, la carte ne propose plus que « Revoir ».
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible: 'L’événement a changé depuis la proposition\.'
+    timeout: 20000
+- assertVisible:
+    id: action-card-review
+    text: Revoir
+- assertNotVisible:
+    id: action-card-edit
+- takeScreenshot: agenda-change
+
+# « Revoir » : la carte revient à l'attente, avec la note de la relecture.
+- tapOn:
+    id: action-card-review
+- extendedWaitUntil:
+    visible: 'Revue avec la version actuelle de Google Agenda\.'
+    timeout: 20000
+- assertVisible:
+    id: action-card-confirm
+    text: Appliquer
+
+# « Appliquer » : la modification passe cette fois. Le titre de l'événement est celui que le
+# faux modèle propose (« Natation change42 », le mot qui fait refuser la première fois).
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Modifié : Natation change42, jeudi 22 janvier, de 11 h à 12 h.*'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: agenda-modifie

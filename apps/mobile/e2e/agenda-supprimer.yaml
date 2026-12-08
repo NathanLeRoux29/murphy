@@ -1,0 +1,71 @@
+# Suppression d'un événement qui se répète : la carte propose « Seulement celui-ci » (choisi par
+# défaut) et « Tous les suivants », puis « Annuler » replie la carte en ligne « Suppression
+# annulée », avec le titre non barré (l'événement est toujours dans l'agenda).
+# « supprime un atelier » fait lire les jours fixés au faux modèle, puis proposer la suppression
+# d'une occurrence de l'atelier (E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER, dans
+# apps/server/test/e2eServer.ts).
+appId: dev.murphy.app
+name: Occurrence d'une série annulée
+tags:
+  - agenda
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Supprime un atelier de la semaine
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+# La carte : la question, le créneau, la récurrence, et le choix de portée.
+- assertVisible: 'Supprimer « Atelier » \?'
+- assertVisible: 'jeu\. 15 janv\. · 14 h–15 h'
+- assertVisible: 'Chaque semaine, le jeudi'
+- assertVisible:
+    id: action-card-scope-one
+    checked: true
+- assertVisible:
+    id: action-card-scope-following
+    checked: false
+# Une suppression ne se modifie pas.
+- assertNotVisible:
+    id: action-card-edit
+- takeScreenshot: agenda-suppression
+
+# « Annuler » : la carte se replie en ligne, titre non barré.
+- tapOn:
+    id: action-card-cancel
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Suppression annulée : Atelier, jeudi 15 janvier, de 14 h à 15 h.*'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: agenda-suppression-annulee
+
+# Le détail dit que l'événement est toujours là.
+- tapOn:
+    id: action-line
+- extendedWaitUntil:
+    visible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible: '.*Atelier.*'
+- assertVisible: 'Tu as annulé\. L’événement est toujours dans ton agenda\.'
+- assertNotVisible:
+    id: action-detail-link
+- takeScreenshot: agenda-detail-annule
+- tapOn:
+    id: action-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-line

@@ -9,7 +9,8 @@
     "memoire": "Mémoire : écran Mémoire et ligne « Murphy a retenu » sous une réponse",
     "signaler": "Signaler : carte d’une issue proposée, « Modifier », création, échec et annulation",
     "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec",
-    "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran"
+    "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran",
+    "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages"
   },
   "paths": {
     "apps/mobile/README.md": [],
@@ -45,7 +46,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/app/(drawer)/c/": [
       "discussion",
@@ -54,7 +56,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/ActionCard.tsx": [
       "discussion",
@@ -63,7 +66,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/ActionCards.tsx": [
       "discussion",
@@ -72,7 +76,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/common.ts": [
       "discussion",
@@ -81,7 +86,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/CountedField.tsx": [
       "discussion",
@@ -90,7 +96,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/IssueEditPanel.tsx": [
       "discussion",
@@ -99,7 +106,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/useSender.ts": [
       "discussion",
@@ -108,7 +116,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/actionCard.ts": [
       "discussion",
@@ -117,7 +126,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
@@ -126,7 +136,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -135,7 +146,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/BackButton.tsx": [
       "discussion",
@@ -144,7 +156,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/Chevron.tsx": [
       "discussion",
@@ -153,7 +166,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/CitedSources.tsx": [
       "discussion",
@@ -162,7 +176,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/Composer.tsx": [
       "discussion",
@@ -171,7 +186,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
@@ -180,7 +196,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/PendingPhotos.tsx": [
       "discussion",
@@ -189,7 +206,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/PhotoIcons.tsx": [
       "discussion",
@@ -198,7 +216,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/usePhotoDraft.ts": [
       "discussion",
@@ -207,7 +226,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
@@ -216,7 +236,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/MemoryLineButton.tsx": [
       "discussion",
@@ -225,7 +246,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/MemoryLinePanel.tsx": [
       "discussion",
@@ -234,7 +256,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/MemoryLines.tsx": [
       "discussion",
@@ -243,7 +266,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/MemoryPanel.tsx": [
       "discussion",
@@ -252,7 +276,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/MessageBubble.tsx": [
       "discussion",
@@ -261,7 +286,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/MessageList.tsx": [
       "discussion",
@@ -270,7 +296,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/PhotoGrid.tsx": [
       "discussion",
@@ -279,7 +306,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/PhotoViewer.tsx": [
       "discussion",
@@ -288,7 +316,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/ToolSteps.tsx": [
       "discussion",
@@ -297,7 +326,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/useFade.ts": [
       "discussion",
@@ -306,7 +336,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/addresses.ts": [
       "discussion",
@@ -315,7 +346,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/conversationSources.ts": [
       "discussion",
@@ -324,7 +356,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/links.ts": [
       "discussion",
@@ -333,7 +366,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/memoryLine.ts": [
       "discussion",
@@ -342,7 +376,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/sites.ts": [
       "discussion",
@@ -351,7 +386,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/textLength.ts": [
       "reglages",
@@ -361,7 +397,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/components/CalendarCardBody.tsx": [
       "discussion",
@@ -370,8 +407,11 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
+    "apps/mobile/src/components/CalendarRow.tsx": ["*"],
+    "apps/mobile/src/components/CalendarPanel.tsx": ["*"],
     "apps/mobile/src/components/CalendarEditPanel.tsx": [
       "discussion",
       "sources",
@@ -379,7 +419,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ],
     "apps/mobile/src/format/calendarCard.ts": [
       "discussion",
@@ -388,7 +429,8 @@
       "memoire",
       "signaler",
       "outils",
-      "photos"
+      "photos",
+      "agenda"
     ]
   },
   "e2eServerFiles": [
@@ -404,6 +446,11 @@
     "apps/server/test/testWriteTool.ts"
   ],
   "durations": {
+    "agenda-change.yaml": 70,
+    "agenda-creer.yaml": 100,
+    "agenda-google-injoignable.yaml": 65,
+    "agenda-lire.yaml": 75,
+    "agenda-supprimer.yaml": 65,
     "conversation.yaml": 95,
     "hors-ligne.yaml": 28,
     "memoire-ecran.yaml": 100,

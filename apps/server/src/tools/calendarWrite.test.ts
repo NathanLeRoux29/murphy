@@ -487,6 +487,19 @@ describe('the calendar_create_event tool', () => {
     await expect(propose(tool, args)).rejects.toThrow();
   });
 
+  it('reads a blank place and description as absent, as the panel of the app sends them', async () => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { proposal } = okOf(
+      await propose(tool, { ...CREATE_ARGS, location: '', description: '   ' }),
+    );
+    // The card is the same as without any place nor description: nothing was sent to Google.
+    const { event } = cardOf(proposal) as { event: Record<string, unknown> };
+    expect(event).toMatchObject({ title: CREATE_ARGS.title });
+    expect(event).not.toHaveProperty('location');
+    expect(event).not.toHaveProperty('description');
+  });
+
   it('keeps an all-day event on its dates, the card ending on the last day included', async () => {
     const calendar = new StubCalendar();
     const tool = createCalendarCreateTool({ calendar });

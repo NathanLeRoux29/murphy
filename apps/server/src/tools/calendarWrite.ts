@@ -164,8 +164,14 @@ const changeableTitleSchema = z
     return points >= 1 && points <= MAX_EVENT_TITLE_LENGTH && isVisibleText(title);
   }, 'The title must hold at least one visible character, without hidden ones.');
 
-/** A place or a description the model gives: bounded; a blank reads as absent. */
-const boundedSchema = (max: number) => z.preprocess(absentIfBlank, z.string().trim().max(max));
+/**
+ * A place or a description the model gives: bounded; a blank reads as absent. The optionality
+ * stands inside, so that the blank the preprocess makes absent passes it: wrapped the other way
+ * (`z.preprocess(…).optional()`), a blank would reach the string schema as an absent value and be
+ * refused, which no edit of a creation without any place could survive.
+ */
+const boundedSchema = (max: number) =>
+  z.preprocess(absentIfBlank, z.string().trim().max(max).optional());
 
 /** The same, for a change: empty means cleared, on purpose. */
 const changeableBoundedSchema = (max: number) => z.string().trim().max(max);
