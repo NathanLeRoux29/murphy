@@ -1417,6 +1417,19 @@ describe('the tools of the calendar, the cases seen again', () => {
       await expect(propose(tool, { ...UPDATE_ARGS, title: '' })).rejects.toThrow(/visible/);
     });
 
+    it('bounds the changeable title in code points, like the app counts them', async () => {
+      const tool = createCalendarUpdateTool({ calendar: targetCalendar() });
+      // Sixty-one emoji are sixty-one code points, a hundred and twenty-two UTF-16 units: the
+      // panel of the app lets them through, so the server does, though a hundred and twenty
+      // UTF-16 units alone would refuse them. A hundred and twenty-one emoji are one too many.
+      await expect(
+        propose(tool, { ...UPDATE_ARGS, title: '\u{1F600}'.repeat(61) }),
+      ).resolves.toBeDefined();
+      await expect(
+        propose(tool, { ...UPDATE_ARGS, title: '\u{1F600}'.repeat(121) }),
+      ).rejects.toThrow();
+    });
+
     it('refuses to move one occurrence of a series to another calendar', async () => {
       const tool = createCalendarUpdateTool({ calendar: seriesCalendar() });
       const refused = await propose(tool, {

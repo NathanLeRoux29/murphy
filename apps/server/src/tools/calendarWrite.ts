@@ -159,11 +159,10 @@ const titleSchema = z
 const changeableTitleSchema = z
   .string()
   .trim()
-  .max(MAX_EVENT_TITLE_LENGTH)
-  .refine(
-    (title) => Array.from(title).length >= 1 && isVisibleText(title),
-    'The title must hold at least one visible character, without hidden ones.',
-  );
+  .refine((title) => {
+    const points = Array.from(title).length;
+    return points >= 1 && points <= MAX_EVENT_TITLE_LENGTH && isVisibleText(title);
+  }, 'The title must hold at least one visible character, without hidden ones.');
 
 /** A place or a description the model gives: bounded; a blank reads as absent. */
 const boundedSchema = (max: number) => z.preprocess(absentIfBlank, z.string().trim().max(max));
