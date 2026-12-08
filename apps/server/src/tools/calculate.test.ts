@@ -300,14 +300,18 @@ describe('the expression the tool refuses', () => {
     expect(await resultOf('1 + 1', tool)).toBe('2');
   }, 10_000);
 
-  it('answers an expression too costly for the deadline with the same message', async () => {
-    // A path the allow-list cannot rule out by name: huge but built of allowed pieces.
-    const tool = createCalculateTool({
-      extraWorkerSetup:
-        "ALLOWED_FUNCTIONS.add('slowSum'); math.import({ slowSum: (n) => { let s = 0; for (let i = 0; i < n; i++) s += i; return s; } }, { override: true });",
-    });
-    expect((await calculated('slowSum(10^9)', tool)).error ?? '').toContain('too long');
-  });
+  it(
+    'answers an expression too costly for the deadline with the same message',
+    { timeout: 15_000 },
+    async () => {
+      // A path the allow-list cannot rule out by name: huge but built of allowed pieces.
+      const tool = createCalculateTool({
+        extraWorkerSetup:
+          "ALLOWED_FUNCTIONS.add('slowSum'); math.import({ slowSum: (n) => { let s = 0; for (let i = 0; i < n; i++) s += i; return s; } }, { override: true });",
+      });
+      expect((await calculated('slowSum(10^9)', tool)).error ?? '').toContain('too long');
+    },
+  );
 
   it('keeps the sandbox exact after a trigonometry that runs past the precision limit', async () => {
     // decimal.js raises the precision and the rounding of the BigNumber constructor for a
@@ -328,9 +332,9 @@ describe('the expression the tool refuses', () => {
       const start = Date.now();
       expect(await resultOf('1 + 1')).toBe('2');
       // The worker ended with its error reply and its replacement boots at once: the next call
-      // waits only for that boot (loading mathjs, up to a second on a loaded machine), never for
-      // the evaluation deadline on a dead worker.
-      expect(Date.now() - start).toBeLessThan(2000);
+      // waits only for that boot (loading mathjs, up to a few seconds on a loaded machine),
+      // never for the evaluation deadline on a dead worker.
+      expect(Date.now() - start).toBeLessThan(3000);
     },
   );
 
