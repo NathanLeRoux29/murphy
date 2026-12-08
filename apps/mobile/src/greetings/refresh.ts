@@ -13,6 +13,13 @@ let readsStarted = 0;
 let lastWrittenRead = 0;
 
 /**
+ * The number of the last read that settled the check, a success or an `offline` failure: an older
+ * read that answers afterwards reports nothing, or a stale verdict — « dodo » for a visit the
+ * server answered after — would overwrite the freshest one.
+ */
+let lastSettledRead = 0;
+
+/**
  * The writes of the cache, one after the other in the order the answers came: two answers may
  * both be worth writing (the newest read started before the older one answered), and the write
  * order, not the timing of each write, decides what the cache keeps.
@@ -42,14 +49,19 @@ export async function refreshGreetings(): Promise<void> {
   } catch (error) {
     // Only the read answers the check: a failure as `offline` says the server is unreachable,
     // and any other failure stays silent here — it proves nothing about reaching the server.
-    // The original error is dropped: nothing else of a background read shows on the screen.
+    // A read older than the last one that settled says nothing either: its answer is out of
+    // date. The original error is dropped: nothing else of a background read shows on the screen.
     const failure = failureOf(error);
-    if (failure.kind === 'offline') {
+    if (failure.kind === 'offline' && read > lastSettledRead) {
+      lastSettledRead = read;
       useConversationStore.getState().reportFailure(failure, null);
     }
     return;
   }
-  useConversationStore.getState().reportSuccess();
+  if (read > lastSettledRead) {
+    lastSettledRead = read;
+    useConversationStore.getState().reportSuccess();
+  }
   // The decision happens at the time of the write, in the queue: an answer that arrived while
   // a newer one was still being written is out of date by then, and must not write. A write
   // that fails is outside the check: the server answered, the cache just stays as it is.

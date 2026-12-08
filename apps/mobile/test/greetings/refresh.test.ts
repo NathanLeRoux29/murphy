@@ -252,6 +252,52 @@ describe('la vérification du serveur de l’accueil (#298)', () => {
     expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Salut Sam !')]);
   });
 
+  it('une lecture dépassée qui échoue après une réussite plus récente ne dit pas le serveur injoignable', async () => {
+    // La première lecture traîne (le réseau de la visite 1) ; le propriétaire repart et revient,
+    // la seconde réussit vite, puis la première échoue à son tour.
+    let failFirst!: (error: Error) => void;
+    fetchMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            failFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce(json({ greetings: [greeting('morning', 'Rapide.')] }));
+    const slow = refreshGreetings();
+    await expect(refreshGreetings()).resolves.toBeUndefined();
+    expect(useConversationStore.getState().connectivity).toBe('online');
+
+    failFirst(new TypeError('Network request failed'));
+    await expect(slow).resolves.toBeUndefined();
+
+    // La lecture dépassée est plus ancienne que la dernière tranchée : elle ne rapporte rien.
+    expect(useConversationStore.getState().connectivity).toBe('online');
+  });
+
+  it('une réussite ancienne qui arrive après un échec plus récent ne fait pas revenir la phrase', async () => {
+    // La seconde lecture échoue hors ligne ; la première, plus ancienne, répond ensuite.
+    let answerFirst!: (response: Response) => void;
+    fetchMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerFirst = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new TypeError('Network request failed'));
+    const slow = refreshGreetings();
+    await expect(refreshGreetings()).resolves.toBeUndefined();
+    expect(useConversationStore.getState().connectivity).toBe('offline');
+
+    answerFirst(json({ greetings: [greeting('morning', 'Lente.')] }));
+    await expect(slow).resolves.toBeUndefined();
+
+    // La lecture ancienne ne tranche plus : le verdict le plus récent reste.
+    expect(useConversationStore.getState().connectivity).toBe('offline');
+    expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Lente.')]);
+  });
+
   it.each([
     ['un code refusé', json({ error: { code: 'unauthorized', message: 'Non.' } }, 401)],
     ['une date refusée', json({ error: { code: 'invalid_request', message: 'Non.' } }, 400)],
