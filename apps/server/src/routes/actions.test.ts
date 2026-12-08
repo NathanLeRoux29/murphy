@@ -641,6 +641,41 @@ describe('action routes', () => {
       },
     );
 
+    it('carries the flag of an action half done to the app, and drops it at the next attempt', async () => {
+      const results: ToolResult[] = [
+        { ok: false, error: 'Down.', failure: 'outage', halfDone: true },
+        { ok: true, value: { label: 'Notée' } },
+      ];
+      const run = vi.fn(() => {
+        const result = results.shift();
+        if (result === undefined) throw new Error('No more results.');
+        return Promise.resolve(result);
+      });
+      const t = await setup(run);
+      const { conversationId, action } = seedAction(t.db);
+
+      expect((await t.confirm(action.id)).json()).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'outage',
+        halfDone: true,
+      });
+      expect(await t.actionsOf(conversationId)).toEqual([
+        undefined,
+        [{ ...action, state: 'failed', failure: 'outage', halfDone: true }],
+      ]);
+      // A new attempt starts from a clean state, whatever it ends with.
+      expect((await t.confirm(action.id)).json()).toEqual({
+        ...action,
+        state: 'done',
+        result: { label: 'Notée' },
+      });
+      expect(await t.actionsOf(conversationId)).toEqual([
+        undefined,
+        [{ ...action, state: 'done', result: { label: 'Notée' } }],
+      ]);
+    });
+
     it('fails when the tool throws, keeping its message out of the answer', async () => {
       const t = await setup(() => Promise.reject(new Error('secret du propriétaire')));
       const { action } = seedAction(t.db);

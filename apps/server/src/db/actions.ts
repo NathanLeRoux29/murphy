@@ -66,6 +66,7 @@ export function shownAction({
   args,
   result,
   failure,
+  halfDone,
 }: StoredAction): Action {
   return {
     id,
@@ -75,16 +76,18 @@ export function shownAction({
     args: argsForApp(args),
     ...(result === undefined ? {} : { result }),
     ...(failure === undefined ? {} : { failure }),
+    ...(halfDone === true ? { halfDone } : {}),
   };
 }
 
 /**
  * How a run ended: done, with what it left for the app, or failed, its result not confirmed (the
  * service broke down or the run was cut short, after writing or not), with the reason the tool
- * gave, when it knows one.
+ * gave, when it knows one, and whether part of the writes went through before (`halfDone`).
  */
 export type ActionOutcome =
-  { state: 'done'; result?: ActionResult } | { state: 'failed'; failure?: ActionFailure };
+  | { state: 'done'; result?: ActionResult }
+  | { state: 'failed'; failure?: ActionFailure; halfDone?: boolean };
 
 export interface ActionStore {
   /**
@@ -220,6 +223,7 @@ function toAction(row: Row): Action | undefined {
     args: readJson(row.args),
     ...(result === undefined ? {} : { result }),
     ...(row.failure === null ? {} : { failure: row.failure }),
+    ...(row.halfDone === null ? {} : { halfDone: row.halfDone }),
   });
   return parsed.success ? parsed.data : undefined;
 }
@@ -362,18 +366,21 @@ export function createActionStore(
       return stored(row);
     },
     start(id) {
-      // A new attempt knows no reason of failure yet: the last one is gone with it.
-      return transition(id, OPEN, { state: 'running', failure: null });
+      // A new attempt knows no reason of failure yet: the last one, and what was half done, are
+      // gone with it.
+      return transition(id, OPEN, { state: 'running', failure: null, halfDone: null });
     },
     finish(id, outcome) {
       const result = outcome.state === 'done' ? outcome.result : undefined;
       const failure = outcome.state === 'failed' ? outcome.failure : undefined;
+      const halfDone = outcome.state === 'failed' ? outcome.halfDone : undefined;
       const [row] = db
         .update(actions)
         .set({
           state: outcome.state,
           result: result === undefined ? null : JSON.stringify(result),
           failure: failure ?? null,
+          halfDone: failure === undefined ? null : (halfDone ?? null),
           updatedAt: version(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))
@@ -383,7 +390,7 @@ export function createActionStore(
     },
     cancel(id) {
       // Nothing of a failed attempt is left: its reason goes with it.
-      return transition(id, OPEN, { state: 'cancelled', failure: null });
+      return transition(id, OPEN, { state: 'cancelled', failure: null, halfDone: null });
     },
     failRunning() {
       db.update(actions).set({ state: 'failed' }).where(eq(actions.state, 'running')).run();
@@ -396,6 +403,7 @@ export function createActionStore(
           args: JSON.stringify(change.args),
           proposal: JSON.stringify(change.proposal),
           failure: null,
+          halfDone: null,
           updatedAt: version(),
         })
         .where(

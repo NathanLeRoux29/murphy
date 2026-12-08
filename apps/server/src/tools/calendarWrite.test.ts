@@ -1683,6 +1683,78 @@ describe('the tools of the calendar, the cases seen again', () => {
       expect(timers.pending()).toBe(0);
     });
   });
+
+  describe('the run, an action half done', () => {
+    it('says a « following » change is half done when the series was cut and the new one failed', async () => {
+      const calendar = seriesCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+      // The cut goes through, the creation of the new series breaks down: the old series is
+      // already shortened in Google, the retry will only have to create the new one.
+      calendar.scripted.push(undefined, undefined, 'throw-outage');
+      expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject(
+        {
+          ok: false,
+          failure: 'outage',
+          outage: true,
+          halfDone: true,
+        },
+      );
+      // The proposal read the series once, frozen; the run reads it again, cuts it, and fails.
+      expect(calendar.writes.map(({ method }) => method)).toEqual([
+        'instances',
+        'instances',
+        'patch',
+        'insert',
+      ]);
+    });
+
+    it('says nothing is half done while the cut itself failed', async () => {
+      const calendar = seriesCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+      calendar.scripted.push(undefined, 'throw-outage');
+      const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+      expect(result).toMatchObject({ ok: false, failure: 'outage', outage: true });
+      expect(result).not.toHaveProperty('halfDone');
+    });
+
+    it('carries the flag through a GoogleError thrown after the cut', async () => {
+      const calendar = seriesCalendar();
+      const tool = createCalendarUpdateTool({ calendar });
+      const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+      // The insert answers 409 (the new series of an earlier attempt is there), and reading it
+      // back breaks down: the run ends in a GoogleError, which the run turns into its reason.
+      calendar.put(
+        event({
+          id: '0123456789ab4cde8f0123456789abcd',
+          summary: 'Atelier',
+          start: { dateTime: '2026-12-08T16:00:00+01:00' },
+          end: { dateTime: '2026-12-08T17:00:00+01:00' },
+        }),
+      );
+      calendar.scripted.push(undefined, undefined, 'throw-outage');
+      expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject(
+        { ok: false, failure: 'outage', outage: true, halfDone: true },
+      );
+    });
+
+    it('never says a deletion is half done: its cut is all there is to it', async () => {
+      const calendar = seriesCalendar();
+      const tool = createCalendarDeleteTool({ calendar });
+      const { args } = okOf(
+        await propose(tool, {
+          calendar: PERSO,
+          eventId: 'serie-atelier_20261208T130000Z',
+          scope: 'following',
+        }),
+      );
+      calendar.scripted.push(undefined, 'throw-outage');
+      const result = await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+      expect(result).toMatchObject({ ok: false, failure: 'outage', outage: true });
+      expect(result).not.toHaveProperty('halfDone');
+    });
+  });
 });
 
 describe('the tools of the calendar, a series continued in Google', () => {

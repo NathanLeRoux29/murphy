@@ -1869,10 +1869,19 @@ async function seriesCut(
 }
 
 /**
+ * The failure of a work that started after the cut: part of what the action does is already in
+ * place (the old series is shortened), which the card says, and the retry only has to finish.
+ */
+function halfDoneOf(result: ToolResult): ToolResult {
+  return result.ok ? result : { ...result, halfDone: true };
+}
+
+/**
  * Carries « following » out: the old series is shortened just before the occurrence, its own
  * version protecting it, then the new series is created from the occurrence, under the
  * identifier of the action. A 412 therefore only ever stands for a change made elsewhere, while
- * nothing was written; an attempt cut short between the two writes is retried whole.
+ * nothing was written; an attempt cut short between the two writes is retried whole. Whatever
+ * fails after the cut says the action is half done (`halfDone`).
  */
 async function followSeries(
   calendar: WritableCalendarClient,
@@ -1882,13 +1891,30 @@ async function followSeries(
   actionId: string,
   signal: AbortSignal,
 ): Promise<ToolResult> {
-  const zone = snapshot.timeZone;
   const cut = await shortenSeries(calendar, snapshot, series, signal);
   if (cut !== undefined) return cut;
+  try {
+    return await followSeriesWork(calendar, snapshot, series, merged, actionId, signal);
+  } catch (error) {
+    if (error instanceof GoogleError) return halfDoneOf(writeFailureOf(error, signal));
+    throw error;
+  }
+}
+
+/** The work after the cut, the failures of Google apart: `followSeries` marks them half done. */
+async function followSeriesWork(
+  calendar: WritableCalendarClient,
+  snapshot: TargetServerArgs,
+  series: NonNullable<TargetServerArgs['series']>,
+  merged: ReturnType<typeof mergedValues>,
+  actionId: string,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  const zone = snapshot.timeZone;
   const seriesZone = series.zone ?? zone;
   const given = series.cut ?? snapshot.before.originalStart ?? snapshot.before.start;
   const cutInstant = instantOfStamp(given, seriesZone);
-  if (cutInstant === undefined) return { ok: false, error: UNREADABLE_CUT };
+  if (cutInstant === undefined) return halfDoneOf({ ok: false, error: UNREADABLE_CUT });
   // The new series stands in the zone the series itself gives its times in: the wall times the
   // card holds are the ones of the zone of the card, carried over, so that the rule expands at
   // the hour the owner chose, whatever the zone each lives in. A whole day is kept on its
@@ -1939,9 +1965,11 @@ async function followSeries(
     return doneUpdate(created);
   } catch (error) {
     if (error instanceof GoogleError && error.status === 409) {
+      // The new series of an earlier attempt is there: answer with it, whatever reading it back
+      // then says — `followSeries` marks the failure half done.
       return doneUpdate(await calendar.getEvent(snapshot.calendarId, id, signal));
     }
-    return writeFailureOf(error, signal);
+    return halfDoneOf(writeFailureOf(error, signal));
   }
 }
 

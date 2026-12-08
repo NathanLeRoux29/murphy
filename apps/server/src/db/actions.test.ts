@@ -309,6 +309,36 @@ describe('ActionStore', () => {
       });
     });
 
+    it('records the flag of an action half done, and clears it at the next attempt or the cancel', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const finished = db.actions.finish(action.id, {
+        state: 'failed',
+        failure: 'outage',
+        halfDone: true,
+      });
+      expect(finished).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'outage',
+        halfDone: true,
+        updatedAt: expect.any(Number) as unknown,
+      });
+      // A new attempt starts from a clean state: the flag goes with the reason.
+      expect(db.actions.start(action.id)).toEqual({
+        ...action,
+        state: 'running',
+        updatedAt: expect.any(Number) as unknown,
+      });
+      db.actions.finish(action.id, { state: 'failed', failure: 'outage', halfDone: true });
+      expect(db.actions.cancel(action.id)).toEqual({
+        ...action,
+        state: 'cancelled',
+        updatedAt: expect.any(Number) as unknown,
+      });
+    });
+
     it('finishes only a running action: anything else is left as it is', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);
