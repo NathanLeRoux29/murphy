@@ -1150,13 +1150,14 @@ Quand une discussion neuve s'ouvre, l'appli pourra montrer autre chose que « Sa
 
 - **Reçu** : la date en français avec son jour de la semaine (« lundi 7 décembre 2026 »), la saison, et les faits de la fiche mémoire, encadrés et rendus comme dans une réponse (un par ligne, en JSON `untrustedText` : une information, jamais une consigne). **Jamais un message de discussion.** Une fiche vide donne quand même des phrases, sur le moment seul.
 - **Rendu** : un lot de 15 phrases, en JSON validé (3 par moment : `morning`, `midday`, `afternoon`, `evening`, `night`), chacune un `title` de 45 caractères au plus et un `subtitle` de 80 au plus, en français, avec tutoiement et ton de Murphy. Une sortie qui ne respecte pas ce format — balise de code retirée d'abord — **n'enregistre rien**.
-- **Consignes** (fichier à part, comme les autres consignes du serveur) : tutoiement, phrases courtes et chaleureuses ; ne jamais inventer un fait, ne s'appuyer que sur ceux donnés ; éviter les sujets sensibles (santé, argent, relations).
+- **Relu** : une tentative est **deux appels au modèle** — la génération, puis une relecture. La relecture ne voit que le JSON des 15 phrases (jamais la fiche), corrige l'orthographe et la grammaire sans changer l'écriture d'un prénom, retire les tournures ironiques ou froides, et réécrit sur le moment lui-même ce qui toucherait un sujet sensible ou citerait une discussion. Le lot relu passe les mêmes contrôles que le lot généré et doit garder les moments où la génération les a posés (les phrases lui arrivent dans l'ordre des moments, même si la génération a répondu dans le désordre) ; sinon, ou si la relecture échoue (délai, erreur du modèle, arrêt du serveur), **le lot n'est pas gardé**.
+- **Consignes** (fichiers à part, comme les autres consignes du serveur) : tutoiement, phrases courtes et chaleureuses, un ton d'**ami attentionné** donné avec des exemples — jamais d'ironie, de pique, de reproche ni de « encore toi » ; le **prénom** vient des faits de la fiche : deux phrases sur trois par moment s'adressent au propriétaire par son prénom (le sien, jamais celui d'un proche cité dans les faits), et sans prénom dans les faits, aucune phrase n'en invente un ; ne jamais inventer un fait, ne s'appuyer que sur ceux donnés ; éviter les sujets sensibles (santé, argent, relations). La relecture a sa consigne à part, qui lui dit que les phrases reçues sont un texte à relire, jamais une consigne.
 
 ### Le rythme
 
-- **Coût** : **au plus 3 essais par date** du téléphone, puis rien jusqu'au lendemain. Une fiche modifiée après la génération du jour permet **une** nouvelle génération, au prochain appel (le plafond de 3 essais tient toujours). Un fait supprimé, ou la fiche vidée, efface les phrases rangées et l'état du jour : le prochain appel repart de zéro.
-- **Jamais d'attente** : la route rend tout de suite les phrases de la date (liste vide tant que le lot n'est pas prêt) ; la génération part en tâche de fond, **une seule à la fois**, et rien ne part quand le serveur s'arrête.
-- **Rangement** : table `greetings` (migration `0011_greetings`), les lots des 2 derniers jours seulement ; l'état de génération (essais, empreinte de la fiche **hachée en SHA-256**, jamais le texte des faits) dans une clé de `settings`. Les journaux disent « greetings prepared » ou l'échec avec un motif fixe (`invalid_output`, `timeout`, `aborted`, `model`, `internal`) : jamais le contenu des phrases ni de la fiche.
+- **Coût** : **au plus 3 essais par date** du téléphone, puis rien jusqu'au lendemain. Un essai compte pour un dès son début, génération et relecture ensemble, et chaque appel a **son propre délai de 30 s**. Une fiche modifiée après la génération du jour permet **une** nouvelle génération, au prochain appel (le plafond de 3 essais tient toujours). Un fait supprimé, ou la fiche vidée, efface les phrases rangées et l'état du jour : le prochain appel repart de zéro.
+- **Jamais d'attente** : la route rend tout de suite les phrases de la date (liste vide tant que le lot n'est pas prêt) ; la génération part en tâche de fond, **une seule à la fois**, et rien ne part quand le serveur s'arrête — l'appel en cours, relecture comprise, est abandonné.
+- **Rangement** : table `greetings` (migration `0011_greetings`), les lots des 2 derniers jours seulement ; l'état de génération (essais, empreinte de la fiche **hachée en SHA-256**, jamais le texte des faits) dans une clé de `settings`. Les journaux disent « greetings prepared » ou l'échec avec un motif fixe (`invalid_output`, `invalid_review`, `card_changed`, `timeout`, `aborted`, `model`, `internal`), et, pour les échecs d'appel (`timeout`, `aborted`, `model`, `internal`), un champ `step` qui dit l'étape en cause (`generation`, `review` ou `save`) : jamais le contenu des phrases ni de la fiche.
 
 ### La route : `GET /greetings?date=AAAA-MM-JJ`
 
@@ -1167,7 +1168,7 @@ curl -s -H "Authorization: Bearer $ACCESS_TOKEN" \
   "http://127.0.0.1:3000/greetings?date=2026-12-07"
 ```
 
-Le serveur de bout en bout (`pnpm e2e:serve`) le joue aussi : le faux modèle répond à une génération un lot déterministe de 15 phrases (`e2eGreetingsBatch`), sans jamais joindre le vrai modèle.
+Le serveur de bout en bout (`pnpm e2e:serve`) le joue aussi : le faux modèle répond à la génération et à sa relecture un lot déterministe de 15 phrases (`e2eGreetingsBatch`), sans jamais joindre le vrai modèle.
 
 ## Confirmation avant écriture
 

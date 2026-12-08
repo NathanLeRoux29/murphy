@@ -139,6 +139,12 @@ describe('GET /greetings', () => {
     expect(first.json()).toEqual({ greetings: [] });
     expect(stub.prompts).toHaveLength(1);
     stub.respond(batchJson('Titre'));
+    // La relecture, second appel de la tentative, ne reçoit que les phrases.
+    await vi.waitFor(() => {
+      expect(stub.prompts).toHaveLength(2);
+    });
+    expect(stub.prompts[1]).toBe(batchJson('Titre'));
+    stub.respond(batchJson('Titre'));
     await vi.waitFor(() => {
       expect(test.db.greetings.listForDate(TODAY)).toHaveLength(
         GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
