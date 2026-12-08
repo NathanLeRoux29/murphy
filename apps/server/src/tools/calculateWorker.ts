@@ -117,13 +117,9 @@ function check(node) {
     case 'OperatorNode': {
       if (!ALLOWED_OPERATORS.has(node.op)) throw new ForbiddenExpressionError();
       const args = node.args ?? [];
-      // A matrix raised to a power grows without bound: refused, however small it looks.
-      if (
-        node.op === '^' &&
-        (args[0]?.type === 'ArrayNode' || args[0]?.type === 'MatrixNode')
-      ) {
-        throw new ForbiddenExpressionError();
-      }
+      // A matrix raised to a power grows without bound: refused, however small it looks,
+      // however it is written (behind parentheses too).
+      if (node.op === '^' && isMatrix(operandOf(args[0]))) throw new ForbiddenExpressionError();
       if (node.fn && typeof node.fn === 'object') check(node.fn);
       args.forEach(check);
       return;
@@ -134,6 +130,10 @@ function check(node) {
         node.fn.type !== 'SymbolNode' ||
         !ALLOWED_FUNCTIONS.has(node.fn.name)
       ) {
+        throw new ForbiddenExpressionError();
+      }
+      // pow raises its first argument: a matrix there grows without bound, refused as with ^.
+      if (node.fn.name === 'pow' && isMatrix(operandOf((node.args ?? [])[0]))) {
         throw new ForbiddenExpressionError();
       }
       (node.args ?? []).forEach(check);
@@ -159,7 +159,41 @@ function shortReason(error) {
   return String(error && error.message ? error.message : error).split('\\n')[0].slice(0, 120);
 }
 
+/** The operand, parentheses stripped: what it really is. */
+function operandOf(node) {
+  while (node && node.type === 'ParenthesisNode') node = node.content;
+  return node;
+}
+
+/** Whether the node is a matrix literal, however nested. */
+function isMatrix(node) {
+  return node !== undefined && (node.type === 'ArrayNode' || node.type === 'MatrixNode');
+}
+
 const { parentPort } = require('node:worker_threads');
+// The configuration of the exact numbers, as the instance built it: a function of decimal.js
+// raises it and fails to restore it (a trigonometry on a huge argument, say), and every later
+// number would be silently wrong until it is put back.
+const BigNumberConstructor = math.BigNumber;
+const SANDBOX_CONFIG = {
+  precision: BigNumberConstructor.precision,
+  rounding: BigNumberConstructor.rounding,
+};
+// The modulo past the precision of the numbers reads a wrong result (mod(3^100, 7) would
+// answer 0 instead of 4): it refuses. The % operator evaluates through mod as well.
+const MOD_LIMIT = math.bignumber('1e32');
+const mod = math.mod;
+math.import(
+  {
+    mod: (x, y) => {
+      if (x && x.isBigNumber && x.abs().gte(MOD_LIMIT)) {
+        throw new Error('a modulo that large is beyond the precision of the numbers');
+      }
+      return mod(x, y);
+    },
+  },
+  { override: true },
+);
 // The main thread waits for this before it sends anything: loading mathjs is not part of the
 // evaluation deadline.
 parentPort.postMessage({ ready: true });
@@ -178,12 +212,22 @@ parentPort.on('message', ({ expression }) => {
     parentPort.postMessage({ ok: true, result: formatted });
   } catch (error) {
     if (error instanceof ForbiddenExpressionError) {
-      parentPort.postMessage({ ok: false, error: FORBIDDEN });
+      parentPort.postMessage({ ok: false, error: FORBIDDEN, dead: true });
     } else if (error instanceof UnknownSymbolError) {
-      parentPort.postMessage({ ok: false, error: error.message });
+      parentPort.postMessage({ ok: false, error: error.message, dead: true });
     } else {
-      parentPort.postMessage({ ok: false, error: 'Invalid expression: ' + shortReason(error) });
+      parentPort.postMessage({
+        ok: false,
+        error: 'Invalid expression: ' + shortReason(error),
+        dead: true,
+      });
     }
+    // Whatever failed, the worker ends with its reply: decimal.js leaves an internal flag
+    // nothing outside can reset, so the next call builds a fresh worker.
+    parentPort.close();
+  } finally {
+    // Back exactly where the instance started, after every message, error or not.
+    BigNumberConstructor.set(SANDBOX_CONFIG);
   }
 });
 ${extraSetup}`;

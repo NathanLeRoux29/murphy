@@ -155,26 +155,33 @@ describe('the expression the tool refuses', () => {
     }
   });
 
-  it('refuses a method call, whatever the object it hangs on, and the sandbox stays clean', async () => {
-    const forbidden = 'This expression uses a forbidden function.';
-    // The method name is allowed, the object is not: evaluated, it would define a fake « km »
-    // unit and corrupt every later conversion of the shared worker.
-    expect(await calculated('createUnit("km", "1 m", {override: true}).abs(1)')).toMatchObject({
-      ok: false,
-      error: forbidden,
-    });
-    expect(await resultOf('5 km to m')).toBe('5000 m');
-    expect(await calculated('config({number: "number"}).sqrt(4)')).toMatchObject({
-      ok: false,
-      error: forbidden,
-    });
-    expect(await resultOf('0.1 + 0.2')).toBe('0.3');
-    expect(await calculated('random(1).abs(1)')).toMatchObject({ ok: false, error: forbidden });
-    expect(await calculated('parse("1").sqrt(1)')).toMatchObject({ ok: false, error: forbidden });
-    expect(await calculated('zeros([10^8]).abs(1)')).toMatchObject({ ok: false, error: forbidden });
-    // The worker answers the next call: nothing died refusing these.
-    expect(await resultOf('1 + 1')).toBe('2');
-  });
+  it(
+    'refuses a method call, whatever the object it hangs on, and the sandbox stays clean',
+    { timeout: 20_000 },
+    async () => {
+      const forbidden = 'This expression uses a forbidden function.';
+      // The method name is allowed, the object is not: evaluated, it would define a fake « km »
+      // unit and corrupt every later conversion of the shared worker.
+      expect(await calculated('createUnit("km", "1 m", {override: true}).abs(1)')).toMatchObject({
+        ok: false,
+        error: forbidden,
+      });
+      expect(await resultOf('5 km to m')).toBe('5000 m');
+      expect(await calculated('config({number: "number"}).sqrt(4)')).toMatchObject({
+        ok: false,
+        error: forbidden,
+      });
+      expect(await resultOf('0.1 + 0.2')).toBe('0.3');
+      expect(await calculated('random(1).abs(1)')).toMatchObject({ ok: false, error: forbidden });
+      expect(await calculated('parse("1").sqrt(1)')).toMatchObject({ ok: false, error: forbidden });
+      expect(await calculated('zeros([10^8]).abs(1)')).toMatchObject({
+        ok: false,
+        error: forbidden,
+      });
+      // The worker answers the next call: nothing died refusing these.
+      expect(await resultOf('1 + 1')).toBe('2');
+    },
+  );
 
   it('refuses text constants: a calculation holds no words', async () => {
     const forbidden = 'This expression uses a forbidden function.';
@@ -182,12 +189,34 @@ describe('the expression the tool refuses', () => {
     expect(await calculated('"1e400" + 1')).toMatchObject({ ok: false, error: forbidden });
   });
 
-  it('refuses a matrix raised to a power, and keeps small matrices', async () => {
-    expect(await calculated('[[1; 1]; [1; 1]]^(10^15)')).toMatchObject({
-      ok: false,
-      error: 'This expression uses a forbidden function.',
-    });
-    expect(await resultOf('sum([1; 2; 3])')).toBe('6');
+  it(
+    'refuses a matrix raised to a power, however it is written, and keeps small matrices',
+    { timeout: 15_000 },
+    async () => {
+      const forbidden = 'This expression uses a forbidden function.';
+      expect(await calculated('[[1; 1]; [1; 1]]^(10^15)')).toMatchObject({
+        ok: false,
+        error: forbidden,
+      });
+      // Behind parentheses, or through the function `pow`: the same refusal.
+      expect(await calculated('([[1; 1]; [1; 1]])^(10^15)')).toMatchObject({
+        ok: false,
+        error: forbidden,
+      });
+      expect(await calculated('pow([1; 1]; 2)')).toMatchObject({ ok: false, error: forbidden });
+      expect(await resultOf('pow(2; 3)')).toBe('8');
+      expect(await resultOf('(2)^3')).toBe('8');
+      expect(await resultOf('sum([1; 2; 3])')).toBe('6');
+    },
+  );
+
+  it('refuses a modulo beyond the precision of the numbers', { timeout: 10_000 }, async () => {
+    // `mod(3^100, 7)` would answer 0 instead of 4: past the precision, a modulo reads nothing.
+    const refused = await calculated('mod(3^100; 7)');
+    expect(refused.ok).toBe(false);
+    expect(refused.error ?? '').toMatch(/^Invalid expression/);
+    expect(await resultOf('mod(10; 3)')).toBe('1');
+    expect(await resultOf('10 % 3')).toBe('1');
   });
 
   it.each([
@@ -270,6 +299,31 @@ describe('the expression the tool refuses', () => {
     });
     expect((await calculated('slowSum(10^9)', tool)).error ?? '').toContain('too long');
   });
+
+  it('keeps the sandbox exact after a trigonometry that runs past the precision limit', async () => {
+    // decimal.js raises the precision and the rounding of the BigNumber constructor for a
+    // huge argument, and fails to restore them: every later number would be silently wrong.
+    expect((await calculated('tan(10^1000)')).ok).toBe(false);
+    expect(await resultOf('1/7')).toBe('0.142857142857143');
+    expect(await resultOf('2^0.5')).toBe('1.4142135623731');
+    expect(await resultOf('10 km to mi')).toBe('6.21371192237334 mi');
+    expect((await calculated('sin(10^(10^15))')).ok).toBe(false);
+    expect(await resultOf('1/3')).toBe('0.333333333333333');
+  }, 10_000);
+
+  it(
+    'answers the call that follows an error quickly, the worker having ended',
+    { timeout: 10_000 },
+    async () => {
+      expect((await calculated('1 +')).ok).toBe(false);
+      const start = Date.now();
+      expect(await resultOf('1 + 1')).toBe('2');
+      // The worker ended with its error reply and its replacement boots at once: the next call
+      // waits only for that boot (loading mathjs, up to a second on a loaded machine), never for
+      // the evaluation deadline on a dead worker.
+      expect(Date.now() - start).toBeLessThan(2000);
+    },
+  );
 });
 
 describe('the name the server instructions point to', () => {
