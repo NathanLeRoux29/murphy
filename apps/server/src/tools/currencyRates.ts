@@ -7,8 +7,8 @@ export const ECB_RATES_URL = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxre
 /** How long the read of the file may take, answer included. */
 export const RATES_TIMEOUT_MS = 10_000;
 
-/** The largest answer read: the file weighs about 20 KiB, the rest is margin. */
-export const MAX_RATES_BYTES = 256 * 1024;
+/** The largest answer read: the file weighs about 2 KiB, the rest is margin. */
+export const MAX_RATES_BYTES = 32 * 1024;
 
 /** The most currencies a file may hold: the ECB publishes about thirty. */
 export const MAX_CURRENCIES = 100;
@@ -33,8 +33,26 @@ export interface CurrencyRatesService {
   rates(): Promise<RatesOutcome>;
 }
 
+/** The longest value of an attribute the file may carry: the tags of the real file are shorter. */
+const MAX_ATTRIBUTE_LENGTH = 200;
+
+/** The longest rate, in characters, and the range it must stay within: the ECB writes small
+ * decimals, and anything else is not the daily file. */
+const MAX_RATE_LENGTH = 20;
+const MAX_RATE = 1e7;
+
 /** Thrown by `parseEcbRates` on a file it does not read as the daily file of the ECB. */
 class RatesFormatError extends Error {}
+
+/**
+ * The comments of XML, gone: what they hold is never read, and one that never ends makes the
+ * file refused — what follows could hide anything.
+ */
+function withoutComments(text: string): string {
+  const stripped = text.replace(/<!--[\s\S]{0,10000}?-->/g, '');
+  if (stripped.includes('<!--')) throw new RatesFormatError();
+  return stripped;
+}
 
 /** The date of the rates, read and checked as a calendar day: the file carries exactly one. */
 function dateOf(text: string): string {
@@ -66,19 +84,25 @@ function dateOf(text: string): string {
  * `MAX_CURRENCIES` of them. The base of the file is EUR, which it does not carry: added at 1.
  */
 export function parseEcbRates(text: string): CurrencyRates {
-  if (text.includes('&')) throw new RatesFormatError();
-  const date = dateOf(text);
+  const file = withoutComments(text);
+  if (file.includes('&')) throw new RatesFormatError();
+  const date = dateOf(file);
   const rates: Record<string, string> = { EUR: '1' };
-  const tags = text.matchAll(/<Cube\b([^>]*)>/g);
+  // The attributes are bounded: an opening tag that never closes cannot make the scan wander
+  // over the whole file, whatever the number of them.
+  const tags = file.matchAll(new RegExp(`<Cube\\b([^>]{0,${String(MAX_ATTRIBUTE_LENGTH)}})>`, 'g'));
   for (const tag of tags) {
     const attributes = tag[1] ?? '';
-    const currency = /currency\s*=\s*(['"])([A-Z]{3})\1/.exec(attributes)?.[2];
-    const rate = /rate\s*=\s*(['"])(\d+(?:\.\d+)?)\1/.exec(attributes)?.[2];
+    const currency = /\bcurrency\s*=\s*(['"])([A-Z]{3})\1/.exec(attributes)?.[2];
+    const rate = /\brate\s*=\s*(['"])(\d+(?:\.\d+)?)\1/.exec(attributes)?.[2];
     if (currency === undefined && rate === undefined) continue; // An opening tag, not an entry.
     if (currency === undefined || rate === undefined || rates[currency] !== undefined) {
       throw new RatesFormatError();
     }
-    if (Number(rate) <= 0 || !Number.isFinite(Number(rate))) throw new RatesFormatError();
+    const value = Number(rate);
+    if (rate.length > MAX_RATE_LENGTH || !(value > 0) || value >= MAX_RATE) {
+      throw new RatesFormatError();
+    }
     rates[currency] = rate;
     if (Object.keys(rates).length > MAX_CURRENCIES) throw new RatesFormatError();
   }
@@ -130,9 +154,10 @@ function dayOf(ms: number): string {
 
 /**
  * The rates of the ECB, read at most once a day and kept in memory. A call reuses the rates of
- * the day without reading; past a failed attempt, it waits `RATES_RETRY_MS` before trying again,
- * and meanwhile answers the last known rates, marked stale; the calls that overlap share one
- * read. Nothing is written anywhere: the cache lives as long as the process.
+ * the day without reading; past a **failed** attempt, it waits `RATES_RETRY_MS` before trying
+ * again — a success of the evening before never holds the morning back — and meanwhile answers
+ * the last known rates, marked stale; the calls that overlap share one read. Nothing is written
+ * anywhere: the cache lives as long as the process.
  */
 export function createCurrencyRatesService(options: {
   read: () => Promise<string>;
@@ -140,7 +165,7 @@ export function createCurrencyRatesService(options: {
 }): CurrencyRatesService {
   const now = options.now ?? Date.now;
   let current: { rates: CurrencyRates; fetchedOn: string } | undefined;
-  let lastAttempt = Number.NEGATIVE_INFINITY;
+  let lastFailure = Number.NEGATIVE_INFINITY;
   let inflight: Promise<RatesOutcome> | undefined;
 
   return {
@@ -150,14 +175,15 @@ export function createCurrencyRatesService(options: {
       if (current?.fetchedOn === dayOf(at)) {
         return Promise.resolve({ ok: true, rates: current.rates, stale: false });
       }
-      if (at - lastAttempt < RATES_RETRY_MS) {
+      const sinceFailure = at - lastFailure;
+      if (sinceFailure >= 0 && sinceFailure < RATES_RETRY_MS) {
         // A failure does not retry on every message: until the delay is over, the last known
-        // rates stand, and the absence of any is the answer.
+        // rates stand, and the absence of any is the answer. A clock that went backwards is a
+        // delay long past: a new attempt is allowed at once.
         return Promise.resolve(
           current === undefined ? { ok: false } : { ok: true, rates: current.rates, stale: true },
         );
       }
-      lastAttempt = at;
       // A file that cannot be read is a failure like an unreachable bank: same outcome, same
       // delay before a new attempt.
       inflight = options
@@ -169,9 +195,14 @@ export function createCurrencyRatesService(options: {
           current = { rates, fetchedOn: dayOf(at) };
           return { ok: true, rates, stale: false } as const;
         })
-        .catch((): RatesOutcome =>
-          current === undefined ? { ok: false } : { ok: true, rates: current.rates, stale: true },
-        );
+        .catch((): RatesOutcome => {
+          // The instant of the attempt, not of the catch: a failure is what the delay waits
+          // after, and a success never does.
+          lastFailure = at;
+          return current === undefined
+            ? { ok: false }
+            : { ok: true, rates: current.rates, stale: true };
+        });
       const settled = inflight;
       void settled.finally(() => {
         if (inflight === settled) inflight = undefined;

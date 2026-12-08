@@ -127,6 +127,52 @@ describe('parseEcbRates', () => {
       parseEcbRates(ECB_FILE.replace("<Cube currency='USD' rate='1.25'/>", "<Cube rate='1.25'/>")),
     ).toThrow();
   });
+
+  it('reads the rate attribute, not one that merely holds the word', () => {
+    const tricky = ECB_FILE.replace(
+      "<Cube currency='USD' rate='1.25'/>",
+      "<Cube currency='USD' exchangerate='3' rate='1.25'/>",
+    );
+    expect(parseEcbRates(tricky)).toMatchObject({ rates: { USD: '1.25' } });
+  });
+
+  it('refuses a rate that is too long, and one that is out of range', () => {
+    expect(() => parseEcbRates(ECB_FILE.replace("'1.25'", `'${'1'.repeat(21)}'`))).toThrow();
+    expect(() => parseEcbRates(ECB_FILE.replace("'1.25'", "'99999999'"))).toThrow();
+    // Small and precise, but within the range and the length: read as is.
+    expect(parseEcbRates(ECB_FILE.replace("'1.25'", "'0.0000001'"))).toMatchObject({
+      rates: { USD: '0.0000001' },
+    });
+  });
+
+  it('ignores what an XML comment holds', () => {
+    const commented = ECB_FILE.replace(
+      "<Cube currency='USD' rate='1.25'/>",
+      "<!-- <Cube time='1999-01-01'> <Cube currency='USD' rate='999'/> -->" +
+        " <Cube currency='USD' rate='1.25'/>",
+    );
+    expect(parseEcbRates(commented)).toEqual({
+      date: '2026-12-04',
+      rates: { EUR: '1', USD: '1.25', JPY: '150', GBP: '0.5' },
+    });
+  });
+
+  it('refuses a comment that never ends', () => {
+    expect(() => parseEcbRates(`${ECB_FILE}<!--`)).toThrow();
+  });
+
+  it('answers quickly on a hostile file of the largest size', () => {
+    // Openings of tags without any end. The reader stops at MAX_RATES_BYTES, but the parser
+    // stays linear whatever it is handed: four times that size, openings without end would
+    // cost whole seconds to an unbounded scan, and a few milliseconds to a bounded one.
+    const size = 4 * MAX_RATES_BYTES;
+    const openings = '<Cube '.repeat(Math.floor((size - ECB_FILE.length) / 6) + 1);
+    const hostile = `${ECB_FILE}${openings}`;
+    expect(hostile.length).toBeGreaterThan(size);
+    const start = performance.now();
+    expect(parseEcbRates(hostile)).toMatchObject({ date: '2026-12-04' });
+    expect(performance.now() - start).toBeLessThan(100);
+  });
 });
 
 /** The state of a fake bank: the file it answers, or the error it throws. */
@@ -175,6 +221,30 @@ describe('createCurrencyRatesService', () => {
     await service.rates();
     nowMs += 24 * 60 * 60 * 1000;
     await service.rates();
+    expect(reads()).toBe(2);
+  });
+
+  it('reads again just after midnight, the rates of the evening staying fresh', async () => {
+    // A read at 23:55, a call at 00:01: the delay after a failure has nothing to do here, the
+    // rates of the evening are one day old at most.
+    const evening = new Date(2026, 11, 4, 23, 55).getTime();
+    const afterMidnight = new Date(2026, 11, 5, 0, 1).getTime();
+    let nowMs = evening;
+    const { service, reads } = serviceOver({ file: ECB_FILE }, () => nowMs);
+    await expect(service.rates()).resolves.toMatchObject({ ok: true, stale: false });
+    nowMs = afterMidnight;
+    await expect(service.rates()).resolves.toMatchObject({ ok: true, stale: false });
+    expect(reads()).toBe(2);
+  });
+
+  it('treats a clock that went backwards as a delay long past', async () => {
+    let nowMs = 2 * 60 * 60 * 1000;
+    const bank: FakeBank = { file: new Error('down') };
+    const { service, reads } = serviceOver(bank, () => nowMs);
+    await expect(service.rates()).resolves.toMatchObject({ ok: false });
+    nowMs = 0; // Before the failure, as a clock that was corrected would be.
+    bank.file = ECB_FILE;
+    await expect(service.rates()).resolves.toMatchObject({ ok: true, stale: false });
     expect(reads()).toBe(2);
   });
 
@@ -280,6 +350,14 @@ describe('createEcbRatesReader', () => {
   it('fails on a status other than 2xx', async () => {
     const bank = await bankOf((res) => {
       res.writeHead(404).end();
+    });
+    const reader = createEcbRatesReader({ url: bank.url });
+    await expect(reader()).rejects.toThrow();
+  });
+
+  it('fails on a redirect instead of following it', async () => {
+    const bank = await bankOf((res) => {
+      res.writeHead(302, { location: '/elsewhere' }).end();
     });
     const reader = createEcbRatesReader({ url: bank.url });
     await expect(reader()).rejects.toThrow();

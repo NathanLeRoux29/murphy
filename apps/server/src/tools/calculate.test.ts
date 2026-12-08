@@ -412,6 +412,23 @@ function ratesServiceOf(outcome: RatesOutcome): CurrencyRatesService {
   return { rates: () => Promise.resolve(outcome) };
 }
 
+/** A rates service that counts its calls: what « the rates are not consulted » means. */
+function countingRates(outcome: RatesOutcome): {
+  service: CurrencyRatesService;
+  calls: () => number;
+} {
+  let calls = 0;
+  return {
+    service: {
+      rates: () => {
+        calls += 1;
+        return Promise.resolve(outcome);
+      },
+    },
+    calls: () => calls,
+  };
+}
+
 /** The rates of the fake ECB, read from its file. */
 function freshRates(): CurrencyRatesService {
   return createCurrencyRatesService({ read: () => Promise.resolve(RATES_FILE) });
@@ -510,8 +527,40 @@ describe('the currency conversions', () => {
     const refused = await calculatedWithRates('120 USD to EUR', ratesServiceOf({ ok: false }));
     expect(refused).toMatchObject({ ok: false });
     const { error } = refused as { error: string };
-    expect(error).toMatch(/^Invalid expression/);
+    expect(error).toMatch(/^Currency rates are unavailable/);
     expect(error).not.toMatch(/\n/);
+  });
+
+  it('does not consult the rates for a conversion of plain units', async () => {
+    const { service, calls } = countingRates(FRESH);
+    await expect(calculatedWithRates('10 bar to psi', service)).resolves.toEqual({
+      ok: true,
+      value: { result: '145.037737738703 psi' },
+    });
+    await expect(calculatedWithRates('10 kip to lbf', service)).resolves.toEqual({
+      ok: true,
+      value: { result: '10000 lbf' },
+    });
+    expect(calls()).toBe(0);
+  });
+
+  it('refuses an amount that is not a plain number, and says so', async () => {
+    // A unit glued to the amount, a complex result, parentheses that do not balance: none of
+    // them means anything once a rate is applied.
+    const withUnit = await calculatedWithRates('5 km USD to EUR', freshRates());
+    expect(withUnit).toMatchObject({ ok: false });
+    expect(withUnit.ok ? '' : withUnit.error).toMatch(/plain number/);
+    const complex = await calculatedWithRates('sqrt(-1) USD to EUR', freshRates());
+    expect(complex).toMatchObject({ ok: false });
+    expect(complex.ok ? '' : complex.error).toMatch(/plain number/);
+    const unbalanced = await calculatedWithRates('1) + (2 USD to EUR', freshRates());
+    expect(unbalanced).toMatchObject({ ok: false });
+    expect(unbalanced.ok ? '' : unbalanced.error).toMatch(/^Invalid expression/);
+    // The plain amounts still convert.
+    await expect(calculatedWithRates('120 USD to EUR', freshRates())).resolves.toMatchObject({
+      ok: true,
+      value: { result: '96 EUR', rateDate: '2026-12-04' },
+    });
   });
 
   it('still converts the plain units when the rates are wired', async () => {
