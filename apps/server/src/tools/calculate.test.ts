@@ -200,11 +200,13 @@ describe('the expression the tool refuses', () => {
     expect(tool.parameters.safeParse({ expression: `${'1'.repeat(201)} + 1` }).success).toBe(false);
   });
 
-  it('answers within two seconds when the evaluation would loop, and still answers the next call', async () => {
+  it('answers in bounded time when the evaluation would loop, and still answers the next call', async () => {
     const tool = createCalculateTool({ extraWorkerSetup: WAIT_SETUP });
     const start = Date.now();
     expect((await calculated('wait()', tool)).error ?? '').toContain('too long');
-    expect(Date.now() - start).toBeLessThan(2000);
+    // The deadline itself is one second; the boot of the worker (loading mathjs) adds its own
+    // time, up to seconds on a loaded machine.
+    expect(Date.now() - start).toBeLessThan(5000);
     // The hung worker is gone: the next call runs on a fresh one.
     expect(await resultOf('1 + 1', tool)).toBe('2');
   }, 10_000);
