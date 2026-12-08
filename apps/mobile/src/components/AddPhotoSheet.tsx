@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
 import { BottomSheet } from './BottomSheet';
-import { CameraIcon, GalleryIcon } from './PhotoIcons';
+import { Camera, Image } from 'lucide-react-native';
+import { Icon } from './Icon';
 import type { PickSource } from './usePhotoDraft';
 
 export interface AddPhotoSheetProps {
@@ -38,14 +39,14 @@ export function AddPhotoSheet({ room, onPick, onClose }: AddPhotoSheetProps) {
       <Text style={styles.meta}>Tu peux encore en ajouter {room} à ce message.</Text>
       <Choice
         label="Prendre une photo"
-        icon={<CameraIcon size={ICON_SIZE} color={colors.accent} />}
+        icon={<Icon icon={Camera} size={ICON_SIZE} color={colors.accent} />}
         onPress={() => {
           onPick('camera');
         }}
       />
       <Choice
         label="Choisir dans la galerie"
-        icon={<GalleryIcon size={ICON_SIZE} color={colors.accent} />}
+        icon={<Icon icon={Image} size={ICON_SIZE} color={colors.accent} />}
         onPress={() => {
           onPick('gallery');
         }}

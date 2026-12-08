@@ -1,12 +1,13 @@
 import type { CalendarCard, CalendarCardEvent } from '@murphy/shared';
+import { AlignLeft, Clock, MapPin, Repeat, TriangleAlert } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
-import type { SvgProps } from 'react-native-svg';
 
 import { overlapsLine, slotLong, slotShort } from '../format/calendarCard';
-import { colors, fontFamily, fontSize, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
+import { Icon } from './Icon';
 
 /**
  * The body of a card of the agenda (mockup of the 2026-12-05, part A): the event recalled in
@@ -16,70 +17,9 @@ import { commonStyles, HIDDEN } from './common';
  * buttons. The text of the agenda never becomes a link nor Markdown: plain text, always.
  */
 
-const ICON = 16;
-
-/** The decorative icons of the rows, drawn like the mockup's; screen readers skip them. */
-function Icon({ children, ...rest }: SvgProps) {
-  return (
-    <Svg width={ICON} height={ICON} viewBox="0 0 24 24" {...rest}>
-      {children}
-    </Svg>
-  );
-}
-
-const STROKE = {
-  fill: 'none',
-  stroke: colors.textSecondary,
-  strokeWidth: 2,
-  strokeLinecap: 'round' as const,
-  strokeLinejoin: 'round' as const,
-};
-
-function ClockIcon() {
-  return (
-    <Icon>
-      <Circle cx={12} cy={12} r={8.5} {...STROKE} />
-      <Path d="M12 7.5V12l3 2" {...STROKE} />
-    </Icon>
-  );
-}
-
-function RepeatIcon() {
-  return (
-    <Icon>
-      <Path d="M17 3l3 3-3 3" {...STROKE} />
-      <Path d="M4 11V9a3 3 0 013-3h13" {...STROKE} />
-      <Path d="M7 21l-3-3 3-3" {...STROKE} />
-      <Path d="M20 13v2a3 3 0 01-3 3H4" {...STROKE} />
-    </Icon>
-  );
-}
-
-function PinIcon() {
-  return (
-    <Icon>
-      <Path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0113 0c0 5-6.5 11-6.5 11z" {...STROKE} />
-      <Circle cx={12} cy={10} r={2.3} {...STROKE} />
-    </Icon>
-  );
-}
-
-function TextIcon() {
-  return (
-    <Icon>
-      <Path d="M5 7h14M5 12h14M5 17h9" {...STROKE} />
-    </Icon>
-  );
-}
-
-function WarnIcon() {
-  return (
-    <Icon>
-      <Path d="M12 3.5L2.5 20h19z" {...STROKE} />
-      <Path d="M12 10v4.5" {...STROKE} />
-      <Circle cx={12} cy={17.3} r={1.1} fill={colors.warning} />
-    </Icon>
-  );
+/** The decorative icons of the rows, Lucide's (issue #273); screen readers skip them. */
+function RowIcon({ icon }: { icon: LucideIcon }) {
+  return <Icon icon={icon} size={iconSize.small} color={colors.textSecondary} />;
 }
 
 export interface CalendarCardBodyProps {
@@ -214,7 +154,7 @@ export function CalendarCardBody({
         {title}
       </Text>
       <View style={styles.rows}>
-        <Row testID={`${testID}-when`} label={when.label} icon={<ClockIcon />}>
+        <Row testID={`${testID}-when`} label={when.label} icon={<RowIcon icon={Clock} />}>
           {when.old === null ? (
             <Text style={styles.rowText}>{when.now}</Text>
           ) : (
@@ -224,12 +164,16 @@ export function CalendarCardBody({
           )}
         </Row>
         {card.recurrence !== undefined && (
-          <Row testID={`${testID}-recurrence`} label={card.recurrence} icon={<RepeatIcon />}>
+          <Row
+            testID={`${testID}-recurrence`}
+            label={card.recurrence}
+            icon={<RowIcon icon={Repeat} />}
+          >
             <Text style={styles.rowText}>{card.recurrence}</Text>
           </Row>
         )}
         {(place.now !== '' || (place.old !== null && place.old !== '')) && (
-          <Row testID={`${testID}-place`} label={place.label} icon={<PinIcon />}>
+          <Row testID={`${testID}-place`} label={place.label} icon={<RowIcon icon={MapPin} />}>
             {place.old === null || place.old === '' ? (
               <Text style={styles.rowText}>{place.now}</Text>
             ) : (
@@ -266,7 +210,11 @@ export function CalendarCardBody({
           </View>
         </Row>
         {(description.now !== '' || (description.old !== null && description.old !== '')) && (
-          <Row testID={`${testID}-description`} label={description.label} icon={<TextIcon />}>
+          <Row
+            testID={`${testID}-description`}
+            label={description.label}
+            icon={<RowIcon icon={AlignLeft} />}
+          >
             {description.old === null || description.old === '' ? (
               <Text style={styles.rowText}>{description.now}</Text>
             ) : (
@@ -280,7 +228,7 @@ export function CalendarCardBody({
       {warn !== null && (
         <View testID={`${testID}-warn`} accessible style={styles.warn}>
           <View {...HIDDEN} style={styles.warnIcon}>
-            <WarnIcon />
+            <Icon icon={TriangleAlert} size={iconSize.small} color={colors.warning} />
           </View>
           <Text style={styles.warnText}>{warn}</Text>
         </View>

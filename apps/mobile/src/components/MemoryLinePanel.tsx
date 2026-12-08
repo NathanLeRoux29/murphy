@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react-native';
 import { memoryFactTextSchema } from '@murphy/shared';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -7,9 +8,10 @@ import { groupedMemoryLine, memoryLine, memoryUndoLabel } from '../format/memory
 import { openMemory } from '../navigation/openMemory';
 import type { FactLookup, MemoryLineActions } from '../state/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
 import { commonStyles } from './common';
+import { Icon } from './Icon';
 import { MemoryLineButton } from './MemoryLineButton';
 import { deleteQuestion, FactField, useAnnounce } from './MemoryPanel';
 import { useSender } from './useSender';
@@ -65,7 +67,10 @@ function SeeAllLink({ onPress }: { onPress: () => void }) {
       style={styles.link}
       onPress={onPress}
     >
-      <Text style={styles.linkText}>Voir toute la mémoire ›</Text>
+      <View style={styles.linkRow}>
+        <Text style={styles.linkText}>Voir toute la mémoire</Text>
+        <Icon icon={ChevronRight} size={iconSize.small} color={colors.accent} />
+      </View>
     </Pressable>
   );
 }
@@ -346,4 +351,6 @@ const styles = StyleSheet.create({
   notice: { color: colors.warning, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
   link: { minHeight: MIN_TOUCH, justifyContent: 'center' },
   linkText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  /** The label and its chevron, on one line. */
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
 });

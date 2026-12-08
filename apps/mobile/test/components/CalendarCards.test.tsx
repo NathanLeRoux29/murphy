@@ -437,7 +437,7 @@ describe('les états d’une carte de l’agenda', () => {
     expect(screen.queryByTestId('action-card-status')).toBeNull();
   });
 
-  it('créé : la carte se replie en ligne « ✓ Créé · titre, créneau › », annoncé « Événement créé »', async () => {
+  it('créé : la carte se replie en ligne « Créé · titre, créneau », annoncé « Événement créé »', async () => {
     const { update } = await renderCards([calendarAction()]);
     await fireEvent.press(button('Créer'));
 
@@ -447,7 +447,7 @@ describe('les états d’une carte de l’agenda', () => {
     expect(line.props['accessibilityLabel']).toBe(
       'Créé : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
     );
-    expect(line).toHaveTextContent(`✓Créé· ${TITLE}, mar. 8 déc. · 14 h 30–15 h 30›`);
+    expect(line).toHaveTextContent(`Créé· ${TITLE}, mar. 8 déc. · 14 h 30–15 h 30`);
     expect(announcePolitely).toHaveBeenCalledWith('Événement créé', { queue: true });
   });
 
@@ -487,7 +487,7 @@ describe('les états d’une carte de l’agenda', () => {
     );
     await fireEvent.press(line);
     const panel = screen.getByTestId('action-detail-sheet');
-    expect(within(panel).getByText('✓ Supprimé')).toBeOnTheScreen();
+    expect(within(panel).getByText('Supprimé')).toBeOnTheScreen();
     expect(within(panel).queryByRole('link')).toBeNull();
   });
 
@@ -571,10 +571,10 @@ describe('les états d’une carte de l’agenda', () => {
       flatStyle(within(line).getByText(`· ${TITLE}, mar. 8 déc. · 14 h 30–15 h 30`))
         .textDecorationLine,
     ).toBe('line-through');
-    // Ligne grise : le ⊘ n'est pas du vert de succès.
-    expect(flatStyle(within(line).getByText('⊘', { includeHiddenElements: true })).color).toBe(
-      '#A1A1A1',
-    );
+    // Ligne grise : l'icône du ⊘ n'est pas du vert de succès.
+    const mark = within(line).getByTestId('action-line-mark', { includeHiddenElements: true });
+    const markIcon = mark.props['children'] as { props: { color?: string } };
+    expect(markIcon.props.color).toBe('#A1A1A1');
     expect(announcePolitely).toHaveBeenCalledWith('Cet événement n’est plus dans ton agenda', {
       queue: true,
     });
@@ -620,14 +620,14 @@ describe('les états d’une carte de l’agenda', () => {
 });
 
 describe('le détail d’une carte de l’agenda', () => {
-  it('créé : le panneau montre l’événement, « ✓ Créé dans Perso » et le lien vers Google Agenda', async () => {
+  it('créé : le panneau montre l’événement, « Créé dans Perso » et le lien vers Google Agenda', async () => {
     await renderCards([createdEvent()]);
 
     await fireEvent.press(screen.getByTestId('action-line'));
 
     const panel = screen.getByTestId('action-detail-sheet');
     expect(within(panel).getByText('mar. 8 déc. · 14 h 30–15 h 30')).toBeOnTheScreen();
-    expect(within(panel).getByText('✓ Créé dans Perso')).toBeOnTheScreen();
+    expect(within(panel).getByText('Créé dans Perso')).toBeOnTheScreen();
     const link = within(panel).getByRole('link', { name: 'Voir dans Google Agenda' });
     await fireEvent.press(link);
     expect(openURL).toHaveBeenCalledWith('https://calendar.exemple.test/event?eid=un');
@@ -644,7 +644,7 @@ describe('le détail d’une carte de l’agenda', () => {
     expect(within(panel).getByTestId('action-detail-when').props['accessibilityLabel']).toBe(
       'Avant : mardi 8 décembre, de 14 h à 15 h. Après : vendredi 11 décembre, de 9 h à 10 h',
     );
-    expect(within(panel).getByText('✓ Modifié')).toBeOnTheScreen();
+    expect(within(panel).getByText('Modifié')).toBeOnTheScreen();
   });
 
   it('annulé : ce que l’annulation a laissé, sans lien', async () => {

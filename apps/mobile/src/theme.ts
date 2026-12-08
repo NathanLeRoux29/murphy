@@ -134,6 +134,28 @@ export const fontSize = Object.freeze({
 export const MIN_TOUCH = 44;
 
 /**
+ * Épaisseur du trait des icônes Lucide (issue #273) : celle des maquettes, en unités de la grille
+ * de 24 de Lucide. La couleur est celle du composant qui pose l'icône, jamais écrite ici.
+ */
+export const ICON_STROKE = 2;
+
+/** Tailles des icônes Lucide, en px : celle qu'avait le dessin qu'elles remplacent. */
+export const iconSize = Object.freeze({
+  /** Croix de retrait sur une vignette de photo. */
+  overlay: 10,
+  /** Bulle de la source « discussion », dans la pilule des sources. */
+  pill: 11,
+  /** Bulle de la source « discussion », sur une ligne de détail. */
+  row: 13,
+  /** État d'une étape d'outil, coche et interdit des lignes d'action pliées. */
+  step: 14,
+  /** En-tête d'une carte, marque-page, croix du plein écran, chevron d'une ligne. */
+  small: 16,
+  /** Boutons d'en-tête et de la barre de saisie, entrées des menus, flèches du plein écran. */
+  medium: 22,
+} as const);
+
+/**
  * Thème de React Navigation, fait des jetons. Sans lui, le conteneur des piles d'écrans reste gris clair.
  * La graisse est portée par le nom de la police : `fontWeight: 'normal'` évite qu'Android la grossisse encore.
  */

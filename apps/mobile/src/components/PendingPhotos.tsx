@@ -1,9 +1,18 @@
 import { MAX_PHOTOS_PER_MESSAGE } from '@murphy/shared';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, photoOverlayColors, fontFamily, fontSize, MIN_TOUCH, radii } from '../theme';
+import {
+  colors,
+  iconSize,
+  photoOverlayColors,
+  fontFamily,
+  fontSize,
+  MIN_TOUCH,
+  radii,
+} from '../theme';
 import { photoLabel } from './PhotoGrid';
-import { CloseIcon } from './PhotoIcons';
+import { X } from 'lucide-react-native';
+import { Icon } from './Icon';
 import type { DraftPhoto } from './usePhotoDraft';
 
 export interface PendingPhotosProps {
@@ -96,7 +105,7 @@ export function PendingPhotos({ photos, onRemove, onOpen }: PendingPhotosProps) 
               }}
             >
               <View style={styles.disc}>
-                <CloseIcon size={10} color={photoOverlayColors.removeCross} />
+                <Icon icon={X} size={iconSize.overlay} color={photoOverlayColors.removeCross} />
               </View>
             </Pressable>
           </View>

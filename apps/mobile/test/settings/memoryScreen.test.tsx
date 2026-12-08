@@ -262,7 +262,8 @@ describe('écran Mémoire', () => {
       'Travaille dans l’informatique. Déduit par Murphy, le 30 novembre.',
     ]);
     expect(screen.getByText('Dit par toi · 3 déc.')).toBeOnTheScreen();
-    expect(screen.getByText('✦ Déduit par Murphy · 1er déc.')).toHaveStyle({
+    // Le ✦ est une icône Lucide maintenant : la ligne de méta garde la couleur d'accent.
+    expect(screen.getByText('Déduit par Murphy · 1er déc.')).toHaveStyle({
       color: colors.accent,
     });
     expect(screen.getByText('Ajouté par toi · 24 nov.')).toBeOnTheScreen();
@@ -298,7 +299,7 @@ describe('écran Mémoire', () => {
     await awaitCard();
 
     expect(button('Ajouter un fait')).toHaveStyle({ borderColor: colors.borderStrong });
-    expect(within(button('Ajouter un fait')).getByText('＋ Ajouter un fait')).toHaveStyle({
+    expect(within(button('Ajouter un fait')).getByText('Ajouter un fait')).toHaveStyle({
       color: colors.textStrong,
     });
     expect(within(button('Tout effacer')).getByText('Tout effacer')).toHaveStyle({

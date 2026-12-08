@@ -4,9 +4,9 @@ import {
   type ReplySource,
   type Source,
 } from '@murphy/shared';
+import { MessageSquare } from 'lucide-react-native';
 import { memo, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 
 import {
   conversationSourceLabel,
@@ -17,6 +17,7 @@ import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
 import { Chevron } from './Chevron';
+import { Icon } from './Icon';
 import { useFade } from './useFade';
 import { useReducedMotion } from './useReducedMotion';
 
@@ -93,17 +94,7 @@ function ConversationIcon({
   color: string;
   testID: string;
 }) {
-  return (
-    <Svg testID={testID} width={size} height={size} viewBox="0 0 24 24">
-      <Path
-        d="M4 5h16v11H9l-5 4z"
-        fill="none"
-        stroke={color}
-        strokeWidth={2.4}
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
+  return <Icon icon={MessageSquare} size={size} color={color} strokeWidth={2.4} testID={testID} />;
 }
 
 /** The background behind a row whose number was touched in the text, for the eye only. */

@@ -1,33 +1,38 @@
-import { memo, type ReactElement } from 'react';
+import { Ban, Check, X, type LucideIcon } from 'lucide-react-native';
+import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
 
 import { capitalize, stepsAccessibilityLabel, stepsSummary } from '../format/activity';
 import type { ActivityStep } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, spacing } from '../theme';
 import { Chevron } from './Chevron';
 import { HIDDEN } from './common';
+import { Icon } from './Icon';
 
 // Sizes of mockup B (#103), validated by the owner.
 const ICON_SIZE = 14;
 const FAILURE_DOT = 7;
 const LIST_LINE = 20;
 
-const ICON_LINE = { strokeWidth: 1.8, strokeLinecap: 'round', fill: 'none' } as const;
-
-/** The icon of each state, drawn on a 16 × 16 grid. */
-const ICONS: Record<ActivityStep['state'], ReactElement> = {
-  done: <Path d="M3.5 8.5l3 3 6-7" stroke={colors.textSecondary} {...ICON_LINE} />,
-  failed: <Path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke={colors.danger} {...ICON_LINE} />,
-  cancelled: (
-    <>
-      <Circle cx={8} cy={8} r={5} stroke={colors.textSecondary} {...ICON_LINE} />
-      <Path d="M4.6 11.4l6.8-6.8" stroke={colors.textSecondary} {...ICON_LINE} />
-    </>
-  ),
-  // Still running when read from the server: a still dot, nothing moves after the reply.
-  running: <Circle cx={8} cy={8} r={4} fill={colors.accent} />,
+/** The Lucide icon of each state (issue #273); the running one is still a plain dot. */
+const ICONS: Record<
+  Exclude<ActivityStep['state'], 'running'>,
+  { icon: LucideIcon; color: string }
+> = {
+  done: { icon: Check, color: colors.textSecondary },
+  failed: { icon: X, color: colors.danger },
+  cancelled: { icon: Ban, color: colors.textSecondary },
 };
+
+/** The icon of a step's state, for the eye only. */
+function StepIcon({ state }: { state: ActivityStep['state'] }) {
+  if (state === 'running') {
+    // Still running when read from the server: a still dot, nothing moves after the reply.
+    return <View style={styles.runningDot} />;
+  }
+  const drawn = ICONS[state];
+  return <Icon icon={drawn.icon} size={iconSize.step} color={drawn.color} />;
+}
 
 /** What the list says of a step: its label with a capital, and how it ended. */
 function stepText({ label, state }: ActivityStep): string {
@@ -83,9 +88,7 @@ export const StepList = memo(function StepList({ steps }: { steps: readonly Acti
         // The steps are only ever added at the end: their place is their key.
         <View key={index} style={styles.row}>
           <View testID={`step-icon-${step.state}`} style={styles.icon} {...HIDDEN}>
-            <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 16 16">
-              {ICONS[step.state]}
-            </Svg>
+            <StepIcon state={step.state} />
           </View>
           <Text
             testID="step-label"
@@ -119,6 +122,12 @@ const styles = StyleSheet.create({
     height: FAILURE_DOT,
     borderRadius: FAILURE_DOT / 2,
     backgroundColor: colors.danger,
+  },
+  runningDot: {
+    width: FAILURE_DOT,
+    height: FAILURE_DOT,
+    borderRadius: FAILURE_DOT / 2,
+    backgroundColor: colors.accent,
   },
   list: {
     marginHorizontal: spacing[4],

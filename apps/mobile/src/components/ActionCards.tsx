@@ -1,4 +1,5 @@
 import type { Action, CalendarCard } from '@murphy/shared';
+import { Check } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -13,7 +14,7 @@ import {
 import { openWebLink } from '../format/links';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import {
   ActionBody,
   ActionCard,
@@ -24,6 +25,7 @@ import {
 } from './ActionCard';
 import { announcePolitely } from './announcePolitely';
 import { BottomSheet, SheetAction } from './BottomSheet';
+import { Icon } from './Icon';
 import { CalendarCardBody } from './CalendarCardBody';
 import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
@@ -411,15 +413,18 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
       ) : gone ? (
         <Text style={styles.cancelled}>{content.failedText}</Text>
       ) : (
-        <Text
-          style={styles.done}
-        >{`✓ ${card === null ? (content.line?.lead ?? '') : doneText(card)}`}</Text>
+        <View style={styles.doneRow}>
+          <Icon icon={Check} size={iconSize.step} color={colors.success} />
+          <Text style={styles.done}>
+            {card === null ? (content.line?.lead ?? '') : doneText(card)}
+          </Text>
+        </View>
       )}
       {url?.startsWith('https://') === true && (
         <Pressable
           testID="action-detail-link"
           accessibilityRole="link"
-          accessibilityLabel={content.linkSpokenLabel}
+          accessibilityLabel={content.linkLabel}
           style={styles.link}
           onPress={() => {
             openWebLink(url);
@@ -436,6 +441,8 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
 /** The styles of the detail panel: what became of the action, and the link to its result. */
 const styles = StyleSheet.create({
   done: { color: colors.success, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  /** The check and its text, on one line. */
+  doneRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
   cancelled: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,

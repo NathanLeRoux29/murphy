@@ -1,13 +1,12 @@
+import { Bookmark, ChevronRight } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 
 import { memoryLine, memoryLineHint } from '../format/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
-
-const ICON_SIZE = 16;
+import { Icon } from './Icon';
 
 interface LineProps {
   label: string;
@@ -32,20 +31,14 @@ function Line({ label, hint, gone, onPress, children }: LineProps) {
       onPress={onPress}
     >
       <View testID="memory-line-icon" {...HIDDEN}>
-        <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24">
-          <Path
-            d="M6 3h12v18l-6-4-6 4z"
-            fill="none"
-            stroke={gone ? colors.textSecondary : colors.accent}
-            strokeWidth={2}
-            strokeLinejoin="round"
-          />
-        </Svg>
+        <Icon
+          icon={Bookmark}
+          size={iconSize.small}
+          color={gone ? colors.textSecondary : colors.accent}
+        />
       </View>
       {children}
-      <Text style={styles.chevron} {...HIDDEN}>
-        ›
-      </Text>
+      <Icon icon={ChevronRight} size={iconSize.small} color={colors.textSecondary} />
     </Pressable>
   );
 }
@@ -98,5 +91,4 @@ const styles = StyleSheet.create({
     fontSize: fontSize.caption,
   },
   lead: { color: colors.text, fontFamily: fontFamily.semiBold },
-  chevron: { color: colors.textSecondary, fontSize: fontSize.body },
 });

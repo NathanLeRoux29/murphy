@@ -1,15 +1,16 @@
 import { MAX_PHOTOS_PER_MESSAGE } from '@murphy/shared';
+import { ArrowUp, Plus, Square } from 'lucide-react-native';
 import { memo, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { LocalPhoto } from '../photos/files';
 import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../photos/notices';
 import { messageContent } from '../state/messageContent';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AddPhotoSheet } from './AddPhotoSheet';
 import { announcePolitely } from './announcePolitely';
+import { Icon } from './Icon';
 import { PendingPhotos } from './PendingPhotos';
-import { PlusIcon } from './PhotoIcons';
 import { PhotoViewer } from './PhotoViewer';
 import { usePhotoDraft } from './usePhotoDraft';
 
@@ -74,7 +75,7 @@ export const Composer = memo(function Composer({
               setSheetOpen(true);
             }}
           >
-            <PlusIcon size={22} color={colors.text} />
+            <Icon icon={Plus} size={iconSize.medium} color={colors.text} />
           </Pressable>
           <TextInput
             accessibilityLabel="Message pour Murphy"
@@ -96,7 +97,7 @@ export const Composer = memo(function Composer({
               style={styles.button}
               onPress={onStop}
             >
-              <Text style={styles.icon}>■</Text>
+              <Icon icon={Square} size={iconSize.medium} color={colors.onPrimaryButton} />
             </Pressable>
           ) : (
             <Pressable
@@ -112,7 +113,7 @@ export const Composer = memo(function Composer({
                 draft.handOver();
               }}
             >
-              <Text style={styles.icon}>↑</Text>
+              <Icon icon={ArrowUp} size={iconSize.medium} color={colors.onPrimaryButton} />
             </Pressable>
           )}
         </View>
@@ -202,7 +203,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryButton,
   },
   disabled: { opacity: 0.4 },
-  icon: { color: colors.onPrimaryButton, fontFamily: fontFamily.bold, fontSize: fontSize.title },
   hint: {
     paddingHorizontal: spacing[1],
     color: colors.textSecondary,

@@ -1,10 +1,11 @@
+import { Ban, Check, ChevronRight, CircleDot } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
 
 import type { CardLabel, LabelTone } from '../format/actionCard';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
+import { Icon } from './Icon';
 
 /** How many lines of the detail show before « Lire tout ». */
 const FOLDED_LINES = 3;
@@ -78,7 +79,14 @@ export function ActionBody({
           setOpen(!open);
         }}
       >
-        <Text style={styles.moreText}>{open ? 'Réduire' : 'Lire tout ›'}</Text>
+        {open ? (
+          <Text style={styles.moreText}>Réduire</Text>
+        ) : (
+          <View style={styles.moreRow}>
+            <Text style={styles.moreText}>Lire tout</Text>
+            <Icon icon={ChevronRight} size={iconSize.small} color={colors.accent} />
+          </View>
+        )}
       </Pressable>
     </>
   );
@@ -163,17 +171,7 @@ export function ActionCard({
         style={styles.heading}
       >
         <View {...HIDDEN}>
-          <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24">
-            <Circle
-              cx={12}
-              cy={12}
-              r={9}
-              fill="none"
-              stroke={danger ? colors.danger : colors.accent}
-              strokeWidth={2}
-            />
-            <Circle cx={12} cy={12} r={2} fill={danger ? colors.danger : colors.accent} />
-          </Svg>
+          <Icon icon={CircleDot} size={ICON_SIZE} color={danger ? colors.danger : colors.accent} />
         </View>
         <Text style={styles.headingText}>{heading}</Text>
       </View>
@@ -240,8 +238,8 @@ export function ActionError({ testID, message, inset = false }: ActionErrorProps
 
 export interface FoldedActionLineProps {
   testID: string;
-  /** ✓ or ⊘, for the eye only. */
-  mark: string;
+  /** Whether the action was done (a check) or cancelled (a « banned » circle), for the eye only. */
+  mark: 'done' | 'cancelled';
   lead: string;
   title: string;
   /** A cancelled action: grey, its title struck out. */
@@ -281,9 +279,13 @@ export function FoldedActionLine({
       style={styles.line}
       onPress={onPress}
     >
-      <Text style={[styles.mark, !cancelled && !grey && styles.done]} {...HIDDEN}>
-        {mark}
-      </Text>
+      <View testID={`${testID}-mark`} {...HIDDEN}>
+        <Icon
+          icon={mark === 'done' ? Check : Ban}
+          size={iconSize.step}
+          color={!cancelled && !grey ? colors.success : colors.textSecondary}
+        />
+      </View>
       <Text style={styles.lead}>{lead}</Text>
       <Text
         style={[styles.lineTitle, (struck ?? cancelled) && commonStyles.struck]}
@@ -291,9 +293,7 @@ export function FoldedActionLine({
       >
         {`· ${title}`}
       </Text>
-      <Text style={styles.chevron} {...HIDDEN}>
-        ›
-      </Text>
+      <Icon icon={ChevronRight} size={iconSize.small} color={colors.textSecondary} />
     </Pressable>
   );
 }
@@ -331,6 +331,8 @@ const styles = StyleSheet.create({
   detail: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.caption + 1 },
   more: { alignSelf: 'flex-start', minHeight: MIN_TOUCH, justifyContent: 'center' },
   moreText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  /** « Lire tout » and its chevron, on one line. */
+  moreRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
   notice: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
@@ -371,12 +373,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.bubble,
     backgroundColor: colors.surface,
   },
-  mark: {
-    color: colors.textSecondary,
-    fontFamily: fontFamily.extraBold,
-    fontSize: fontSize.caption,
-  },
-  done: { color: colors.success },
   lead: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
   lineTitle: {
     flex: 1,
@@ -384,7 +380,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSize.caption,
   },
-  chevron: { color: colors.textSecondary, fontSize: fontSize.body },
 });
 
 const BUTTON_STYLES = StyleSheet.create({

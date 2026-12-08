@@ -1,8 +1,10 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { ChevronLeft } from 'lucide-react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
-import { colors, fontSize, MIN_TOUCH } from '../theme';
+import { colors, iconSize, MIN_TOUCH } from '../theme';
+import { Icon } from './Icon';
 
-/** The ← button of a screen's header, in place of ☰: it goes back where `onPress` says. */
+/** The back button of a screen's header, in place of the menu button: it goes where `onPress` says. */
 export function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Pressable
@@ -11,7 +13,7 @@ export function BackButton({ label, onPress }: { label: string; onPress: () => v
       style={styles.button}
       onPress={onPress}
     >
-      <Text style={styles.icon}>←</Text>
+      <Icon icon={ChevronLeft} size={iconSize.medium} color={colors.textStrong} />
     </Pressable>
   );
 }
@@ -23,5 +25,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  icon: { color: colors.textStrong, fontSize: fontSize.title },
 });

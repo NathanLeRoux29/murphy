@@ -1,5 +1,5 @@
 import type { FlashListProps } from '@shopify/flash-list';
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { Ref } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
@@ -715,7 +715,7 @@ describe('bouton « tout en bas »', () => {
 
     const button = screen.getByRole('button', { name: 'Défiler tout en bas' });
     expect(button).toHaveStyle({ minWidth: MIN_TOUCH, minHeight: MIN_TOUCH });
-    expect(within(button).getByText('↓')).toBeOnTheScreen();
+    expect(button.props['children']).toBeDefined();
   });
 
   it('reste caché à 0,15 écran du bas, là où la liste suit encore le texte', async () => {

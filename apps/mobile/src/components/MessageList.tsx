@@ -5,12 +5,12 @@ import {
   type ListRenderItem,
 } from '@shopify/flash-list';
 import { isWebSource, type Action, type ConversationSource } from '@murphy/shared';
+import { ArrowDown } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Animated,
   Pressable,
   StyleSheet,
-  Text,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -30,8 +30,9 @@ import {
   useMessageStore,
   type ActionDecision,
 } from '../state/messages';
-import { colors, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { AssistantMessage } from './AssistantMessage';
+import { Icon } from './Icon';
 import { MessageBubble } from './MessageBubble';
 import { useFade } from './useFade';
 import { useReducedMotion } from './useReducedMotion';
@@ -421,7 +422,7 @@ export const MessageList = memo(function MessageList({
           style={styles.toBottom}
           onPress={toBottom}
         >
-          <Text style={styles.toBottomIcon}>↓</Text>
+          <Icon icon={ArrowDown} size={iconSize.medium} color={colors.textStrong} />
         </Pressable>
       )}
     </View>
@@ -454,5 +455,4 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
   },
-  toBottomIcon: { color: colors.textStrong, fontSize: fontSize.title },
 });

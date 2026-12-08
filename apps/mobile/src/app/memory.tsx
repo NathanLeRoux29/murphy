@@ -1,4 +1,5 @@
 import { MAX_MEMORY_FACTS, type MemoryFact } from '@murphy/shared';
+import { ChevronRight, Plus, Sparkle } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -7,6 +8,7 @@ import { memoryApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import { attemptMemoryChange, type MemoryOutcome } from '../api/memory';
 import { MemoryPanel, type FactStep, type MemoryPanelRequest } from '../components/MemoryPanel';
+import { Icon } from '../components/Icon';
 import { Murphy } from '../components/Murphy';
 import {
   factAccessibilityLabel,
@@ -18,7 +20,7 @@ import {
   originLabel,
   type MemoryFill,
 } from '../format/memory';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 
 type Load =
   | { stage: 'loading' }
@@ -282,7 +284,10 @@ function AddButton({ full, onPress }: { full: boolean; onPress: () => void }) {
         style={[styles.addButton, full && styles.off]}
         onPress={onPress}
       >
-        <Text style={styles.addButtonText}>＋ Ajouter un fait</Text>
+        <View style={styles.buttonContent}>
+          <Icon icon={Plus} size={iconSize.medium} color={colors.textStrong} />
+          <Text style={styles.addButtonText}>Ajouter un fait</Text>
+        </View>
       </Pressable>
       {full && <Text style={styles.hint}>{FULL_HINT}</Text>}
     </>
@@ -315,11 +320,14 @@ function FactRow({ fact, now, onOpen }: FactRowProps) {
     >
       <View style={styles.factTexts}>
         <Text style={styles.factText}>{fact.text}</Text>
-        <Text style={[styles.factMeta, inferred && styles.accent]}>
-          {`${inferred ? '✦ ' : ''}${originLabel(fact.origin)} · ${factDate(fact.updatedAt, 'short', now)}`}
-        </Text>
+        <View style={styles.factMetaRow}>
+          {inferred && <Icon icon={Sparkle} size={iconSize.pill} color={colors.accent} />}
+          <Text style={[styles.factMeta, inferred && styles.accent]}>
+            {`${originLabel(fact.origin)} · ${factDate(fact.updatedAt, 'short', now)}`}
+          </Text>
+        </View>
       </View>
-      <Text style={styles.chevron}>›</Text>
+      <Icon icon={ChevronRight} size={iconSize.small} color={colors.textSecondary} />
     </Pressable>
   );
 }
@@ -382,6 +390,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
   },
+  /** The icon and the label of the add button, on one line. */
+  buttonContent: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
   off: { opacity: 0.4 },
   fact: {
     minHeight: 56,
@@ -400,7 +410,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSize.caption,
   },
-  chevron: { color: colors.textSecondary, fontSize: fontSize.body },
+  /** The sparkle of an inferred fact, set before its meta line. */
+  factMetaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
   wipe: {
     minHeight: MIN_TOUCH,
     alignItems: 'center',
