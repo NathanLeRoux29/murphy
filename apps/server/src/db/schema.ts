@@ -225,6 +225,54 @@ export const settings = sqliteTable('settings', {
 });
 
 /**
+ * The reminders Murphy keeps for the owner. A repeating one keeps `dueAt` on its next occurrence:
+ * « Fait » or the time gone by moves it forward. The hour of the day it rings at is read in
+ * `timeZone`, the server's at the creation; the repetition itself is a JSON object, as
+ * `reminderRepeatSchema` validated it.
+ */
+export const reminders = sqliteTable(
+  'reminders',
+  {
+    id: text('id').primaryKey(),
+    text: text('text').notNull(),
+    /** The instant of the next ring, in milliseconds since the epoch. */
+    dueAt: integer('due_at').notNull(),
+    timeZone: text('time_zone').notNull(),
+    repeat: text('repeat').notNull(),
+    status: text('status', { enum: ['active', 'done', 'cancelled'] }).notNull(),
+    /** The last time « Fait » was asked; null for a reminder never done, and for a cancelled one. */
+    doneAt: integer('done_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('reminders_status_due_at_idx').on(table.status, table.dueAt),
+    check('reminders_status_check', sql`${table.status} IN ('active', 'done', 'cancelled')`),
+  ],
+);
+
+/**
+ * The timers Murphy launched for the owner. One whose `endsAt` has passed is read `done`; its
+ * label says what it counts for, and stays out of the journals.
+ */
+export const timers = sqliteTable(
+  'timers',
+  {
+    id: text('id').primaryKey(),
+    label: text('label'),
+    /** The instant the timer rings at, in milliseconds since the epoch. */
+    endsAt: integer('ends_at').notNull(),
+    status: text('status', { enum: ['running', 'done', 'cancelled'] }).notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('timers_status_ends_at_idx').on(table.status, table.endsAt),
+    check('timers_status_check', sql`${table.status} IN ('running', 'done', 'cancelled')`),
+  ],
+);
+
+/**
  * The greetings Murphy prepared for one date, in batches: `GREETINGS_PER_PERIOD` greetings for
  * every period of `GREETING_PERIODS`. A generation replaces the whole batch of its date, and the
  * batches older than the two last days are erased with it.

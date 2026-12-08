@@ -1,0 +1,469 @@
+import {
+  MAX_ACTIVE_REMINDERS,
+  MAX_RUNNING_TIMERS,
+  MAX_TIMER_DURATION_MS,
+  MIN_TIMER_DURATION_MS,
+  reminderRepeatSchema,
+  reminderSchema,
+  reminderTextSchema,
+  timerSchema,
+  type Reminder,
+  type ReminderRepeat,
+  type Timer,
+} from '@murphy/shared';
+import { and, asc, desc, eq, lte, ne, sql } from 'drizzle-orm';
+import { nextOccurrence } from '../reminders/occurrences';
+import type { DrizzleDb } from './client';
+import { readJson } from './json';
+import { reminders, timers } from './schema';
+
+/**
+ * Why a write was refused: a text, a repetition, an instant or a duration the schemas refuse
+ * (`invalid`), a time zone Intl does not know (`invalid_zone`), a card full (`full`), or a
+ * reminder, a timer it does not hold (`not_found`), or one already `done` or `cancelled`
+ * (`conflict`).
+ */
+export type ReminderRefusal = 'invalid' | 'invalid_zone' | 'full' | 'not_found' | 'conflict';
+
+/** A write the reminders or the timers refused, nothing written: its message is French, for the owner. */
+export class ReminderError extends Error {
+  constructor(
+    readonly reason: ReminderRefusal,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ReminderError';
+  }
+}
+
+/** Why a reminder's text is refused, for the owner: the rule of the memory's facts. */
+export const INVALID_REMINDER_TEXT = `Le texte doit tenir sur une ligne, entre 1 et 120 caractères.`;
+export const INVALID_TIMER_LABEL = `Le libellé doit tenir sur une ligne, entre 1 et 120 caractères.`;
+export const INVALID_TIMER_DURATION = 'Le minuteur dure d’une seconde à vingt-quatre heures.';
+export const INVALID_ZONE = 'Fuseau horaire inconnu.';
+export const REMINDERS_FULL = `Tu as déjà ${String(MAX_ACTIVE_REMINDERS)} rappels actifs. Termine ou annule d’abord un rappel.`;
+export const TIMERS_FULL = `Tu as déjà ${String(MAX_RUNNING_TIMERS)} minuteurs en cours. Arrête-en un d’abord.`;
+export const REMINDER_NOT_FOUND = 'Rappel introuvable.';
+export const TIMER_NOT_FOUND = 'Minuteur introuvable.';
+export const REMINDER_CLOSED = 'Ce rappel est fait ou annulé : il ne se change plus.';
+export const TIMER_DONE = 'Ce minuteur est déjà terminé.';
+export const TIMER_CANCELLED = 'Ce minuteur est déjà annulé.';
+
+/** Whether Intl reads `zone` as a time zone; the empty string and the made-up ones do not. */
+export function isValidTimeZone(zone: unknown): zone is string {
+  if (typeof zone !== 'string' || zone === '' || zone.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat('fr-FR', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+type ReminderRow = typeof reminders.$inferSelect;
+type TimerRow = typeof timers.$inferSelect;
+
+/** The reminder as the app reads it, `undefined` when a column does not parse. */
+function toReminder(row: ReminderRow): Reminder | undefined {
+  const parsed = reminderSchema.safeParse({
+    id: row.id,
+    text: row.text,
+    dueAt: new Date(row.dueAt).toISOString(),
+    timeZone: row.timeZone,
+    repeat: readJson(row.repeat),
+    status: row.status,
+    doneAt: row.doneAt === null ? null : new Date(row.doneAt).toISOString(),
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** The timer as the app reads it, `undefined` when a column does not parse. */
+function toTimer(row: TimerRow): Timer | undefined {
+  const parsed = timerSchema.safeParse({
+    id: row.id,
+    label: row.label,
+    endsAt: new Date(row.endsAt).toISOString(),
+    status: row.status,
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** The text of a reminder, once checked: one line, 1 to 120 characters, nothing hidden. */
+function checkedText(text: string, message: string): string {
+  const parsed = reminderTextSchema.safeParse(text);
+  if (!parsed.success) throw new ReminderError('invalid', message);
+  return parsed.data;
+}
+
+function checkedRepeat(repeat: ReminderRepeat): ReminderRepeat {
+  const parsed = reminderRepeatSchema.safeParse(repeat);
+  if (!parsed.success) throw new ReminderError('invalid', 'Répétition invalide.');
+  return parsed.data;
+}
+
+function checkedDueAt(dueAt: number): number {
+  if (!Number.isFinite(dueAt)) throw new ReminderError('invalid', 'Date du rappel invalide.');
+  return dueAt;
+}
+
+/** A row this code has just written is always readable: if not, it is a bug of its own. */
+function requireReminder(row: ReminderRow): Reminder {
+  const reminder = toReminder(row);
+  if (reminder === undefined) throw new Error('Rappel illisible.');
+  return reminder;
+}
+
+/** A timer row this code has just written, always readable like the others. */
+function requireTimer(row: TimerRow): Timer {
+  const timer = toTimer(row);
+  if (timer === undefined) throw new Error('Minuteur illisible.');
+  return timer;
+}
+
+export interface ReminderStore {
+  /** The active reminders, the next to ring first; a repeating one late moves to its next ring. */
+  list(): Reminder[];
+  /** The reminders done or cancelled, the most recently due first. */
+  listPast(): Reminder[];
+  get(id: string): Reminder | undefined;
+  count(): number;
+  /**
+   * A reminder, from its text, the instant of its first ring, its time zone and its repetition.
+   * A repeating one whose instant has gone by is set on its next occurrence at once.
+   */
+  create(input: {
+    text: string;
+    dueAt: number;
+    timeZone: string;
+    repeat: ReminderRepeat;
+  }): Reminder;
+  /**
+   * Changes the text, the instant, the time zone or the repetition of an active reminder: the
+   * others are refused. A repeating one moved in the past is set on its next occurrence.
+   */
+  update(
+    id: string,
+    change: { text?: string; dueAt?: number; timeZone?: string; repeat?: ReminderRepeat },
+  ): Reminder;
+  /**
+   * « Fait »: a simple reminder is done; a repeating one is set on its next occurrence and stays
+   * active, `doneAt` telling when it was last done.
+   */
+  markDone(id: string): Reminder;
+  /** Puts an active reminder off, from now: its repetition follows the new instant. */
+  snooze(id: string, minutes: 10 | 60): Reminder;
+  /** Cancels an active reminder, which both lists leave. */
+  cancel(id: string): Reminder;
+}
+
+export function createReminderStore(
+  db: DrizzleDb,
+  now: () => number,
+  newId: () => string,
+): ReminderStore {
+  function countActive(): number {
+    return (
+      db
+        .select({ total: sql<number>`count(*)` })
+        .from(reminders)
+        .where(eq(reminders.status, 'active'))
+        .get()?.total ?? 0
+    );
+  }
+
+  function requireRow(id: string): ReminderRow {
+    const row = db.select().from(reminders).where(eq(reminders.id, id)).get();
+    if (row === undefined) throw new ReminderError('not_found', REMINDER_NOT_FOUND);
+    return row;
+  }
+
+  function writeRow(id: string, set: Partial<ReminderRow>): ReminderRow {
+    const [row] = db
+      .update(reminders)
+      .set({ ...set, updatedAt: now() })
+      .where(eq(reminders.id, id))
+      .returning()
+      .all();
+    if (row === undefined) throw new ReminderError('not_found', REMINDER_NOT_FOUND);
+    return row;
+  }
+
+  /**
+   * A repeating reminder whose time has gone by moves to its next occurrence, once: the missed
+   * ones are never made up. A simple reminder stays where it is, until « Fait » or « Annuler ».
+   */
+  function advance(row: ReminderRow, reminder: Reminder): Reminder {
+    if (reminder.status !== 'active' || reminder.repeat.kind === 'none' || row.dueAt > now()) {
+      return reminder;
+    }
+    const next = nextOccurrence({
+      dueAt: row.dueAt,
+      now: now(),
+      repeat: reminder.repeat,
+      timeZone: row.timeZone,
+    });
+    const written = writeRow(row.id, { dueAt: next });
+    return toReminder(written) ?? reminder;
+  }
+
+  return {
+    list() {
+      return db.transaction(() => {
+        const rows = db
+          .select()
+          .from(reminders)
+          .where(eq(reminders.status, 'active'))
+          .orderBy(asc(reminders.dueAt), asc(reminders.createdAt))
+          .all();
+        return rows.flatMap((row) => {
+          const reminder = toReminder(row);
+          return reminder === undefined ? [] : [advance(row, reminder)];
+        });
+      });
+    },
+    listPast() {
+      return db
+        .select()
+        .from(reminders)
+        .where(ne(reminders.status, 'active'))
+        .orderBy(desc(reminders.dueAt))
+        .all()
+        .flatMap((row) => {
+          const reminder = toReminder(row);
+          return reminder === undefined ? [] : [reminder];
+        });
+    },
+    get(id) {
+      const row = db.select().from(reminders).where(eq(reminders.id, id)).get();
+      if (row === undefined) return undefined;
+      const reminder = toReminder(row);
+      return reminder === undefined ? undefined : advance(row, reminder);
+    },
+    count: countActive,
+    create(input) {
+      const text = checkedText(input.text, INVALID_REMINDER_TEXT);
+      const repeat = checkedRepeat(input.repeat);
+      const dueAt = checkedDueAt(input.dueAt);
+      if (!isValidTimeZone(input.timeZone)) throw new ReminderError('invalid_zone', INVALID_ZONE);
+      return db.transaction(() => {
+        let dueAtMs = dueAt;
+        if (repeat.kind !== 'none' && dueAtMs <= now()) {
+          // Created late: the first ring is the next occurrence, never a burst of missed ones.
+          dueAtMs = nextOccurrence({
+            dueAt: dueAtMs,
+            now: now(),
+            repeat,
+            timeZone: input.timeZone,
+          });
+        }
+        if (countActive() >= MAX_ACTIVE_REMINDERS) throw new ReminderError('full', REMINDERS_FULL);
+        const timestamp = now();
+        const row = db
+          .insert(reminders)
+          .values({
+            id: newId(),
+            text,
+            dueAt: dueAtMs,
+            timeZone: input.timeZone,
+            repeat: JSON.stringify(repeat),
+            status: 'active',
+            doneAt: null,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .returning()
+          .get();
+        return requireReminder(row);
+      });
+    },
+    update(id, change) {
+      const text =
+        change.text === undefined ? undefined : checkedText(change.text, INVALID_REMINDER_TEXT);
+      const repeat = change.repeat === undefined ? undefined : checkedRepeat(change.repeat);
+      const dueAt = change.dueAt === undefined ? undefined : checkedDueAt(change.dueAt);
+      if (change.timeZone !== undefined && !isValidTimeZone(change.timeZone)) {
+        throw new ReminderError('invalid_zone', INVALID_ZONE);
+      }
+      return db.transaction(() => {
+        const row = requireRow(id);
+        const current = toReminder(row);
+        if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
+        if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
+        const nextRepeat = repeat ?? current.repeat;
+        let dueAtMs = dueAt ?? row.dueAt;
+        if (nextRepeat.kind !== 'none' && dueAtMs <= now()) {
+          dueAtMs = nextOccurrence({
+            dueAt: dueAtMs,
+            now: now(),
+            repeat: nextRepeat,
+            timeZone: change.timeZone ?? row.timeZone,
+          });
+        }
+        return requireReminder(
+          writeRow(id, {
+            ...(text === undefined ? {} : { text }),
+            dueAt: dueAtMs,
+            ...(change.timeZone === undefined ? {} : { timeZone: change.timeZone }),
+            repeat: JSON.stringify(nextRepeat),
+          }),
+        );
+      });
+    },
+    markDone(id) {
+      return db.transaction(() => {
+        const row = requireRow(id);
+        const current = toReminder(row);
+        if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
+        if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
+        const doneAt = now();
+        if (current.repeat.kind === 'none') {
+          return requireReminder(writeRow(id, { status: 'done', doneAt }));
+        }
+        const next = nextOccurrence({
+          dueAt: row.dueAt,
+          now: doneAt,
+          repeat: current.repeat,
+          timeZone: row.timeZone,
+        });
+        return requireReminder(writeRow(id, { dueAt: next, doneAt }));
+      });
+    },
+    snooze(id, minutes) {
+      return db.transaction(() => {
+        const row = requireRow(id);
+        const current = toReminder(row);
+        if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
+        if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
+        // From now, with the injected clock: the repetition follows the new instant.
+        return requireReminder(writeRow(id, { dueAt: now() + minutes * 60_000 }));
+      });
+    },
+    cancel(id) {
+      return db.transaction(() => {
+        const row = requireRow(id);
+        const current = toReminder(row);
+        if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
+        if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
+        return requireReminder(writeRow(id, { status: 'cancelled' }));
+      });
+    },
+  };
+}
+
+export interface TimerStore {
+  /** The timers not cancelled, the next to end first; one whose end has passed is read `done`. */
+  list(): Timer[];
+  get(id: string): Timer | undefined;
+  /** A timer, from its label and how long it runs; refused once the running ones are at the cap. */
+  create(input: { label?: string | null; durationMs: number }): Timer;
+  /** Stops a running timer; a done or cancelled one is refused. */
+  cancel(id: string): Timer;
+}
+
+export function createTimerStore(
+  db: DrizzleDb,
+  now: () => number,
+  newId: () => string,
+): TimerStore {
+  /** The timers still running, whose end has passed: they become `done` as they are read. */
+  function sweepDone(): void {
+    db.update(timers)
+      .set({ status: 'done', updatedAt: now() })
+      .where(and(eq(timers.status, 'running'), lte(timers.endsAt, now())))
+      .run();
+  }
+
+  function requireRow(id: string): TimerRow {
+    const row = db.select().from(timers).where(eq(timers.id, id)).get();
+    if (row === undefined) throw new ReminderError('not_found', TIMER_NOT_FOUND);
+    return row;
+  }
+
+  return {
+    list() {
+      return db.transaction(() => {
+        sweepDone();
+        return db
+          .select()
+          .from(timers)
+          .where(ne(timers.status, 'cancelled'))
+          .orderBy(asc(timers.endsAt), asc(timers.createdAt))
+          .all()
+          .flatMap((row) => {
+            const timer = toTimer(row);
+            return timer === undefined ? [] : [timer];
+          });
+      });
+    },
+    get(id) {
+      return db.transaction(() => {
+        const row = db.select().from(timers).where(eq(timers.id, id)).get();
+        if (row === undefined) return undefined;
+        if (row.status === 'running' && row.endsAt <= now()) {
+          return toTimer(
+            db
+              .update(timers)
+              .set({ status: 'done', updatedAt: now() })
+              .where(eq(timers.id, id))
+              .returning()
+              .get(),
+          );
+        }
+        return toTimer(row);
+      });
+    },
+    create(input) {
+      let label: string | null = null;
+      if (input.label !== undefined && input.label !== null) {
+        label = checkedText(input.label, INVALID_TIMER_LABEL);
+      }
+      const { durationMs } = input;
+      if (
+        !Number.isInteger(durationMs) ||
+        durationMs < MIN_TIMER_DURATION_MS ||
+        durationMs > MAX_TIMER_DURATION_MS
+      ) {
+        throw new ReminderError('invalid', INVALID_TIMER_DURATION);
+      }
+      return db.transaction(() => {
+        sweepDone();
+        const running =
+          db
+            .select({ total: sql<number>`count(*)` })
+            .from(timers)
+            .where(eq(timers.status, 'running'))
+            .get()?.total ?? 0;
+        if (running >= MAX_RUNNING_TIMERS) throw new ReminderError('full', TIMERS_FULL);
+        const timestamp = now();
+        const row = db
+          .insert(timers)
+          .values({
+            id: newId(),
+            label,
+            endsAt: timestamp + durationMs,
+            status: 'running',
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .returning()
+          .get();
+        return requireTimer(row);
+      });
+    },
+    cancel(id) {
+      return db.transaction(() => {
+        const row = requireRow(id);
+        if (row.status === 'done') throw new ReminderError('conflict', TIMER_DONE);
+        if (row.status === 'cancelled') throw new ReminderError('conflict', TIMER_CANCELLED);
+        const [written] = db
+          .update(timers)
+          .set({ status: 'cancelled', updatedAt: now() })
+          .where(and(eq(timers.id, id), eq(timers.status, 'running')))
+          .returning()
+          .all();
+        if (written === undefined) throw new ReminderError('conflict', TIMER_DONE);
+        return requireTimer(written);
+      });
+    },
+  };
+}

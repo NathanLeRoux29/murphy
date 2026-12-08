@@ -1,0 +1,546 @@
+import {
+  MAX_ACTIVE_REMINDERS,
+  MAX_RUNNING_TIMERS,
+  reminderSchema,
+  timerSchema,
+  type Timer,
+} from '@murphy/shared';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createDb, type Db } from './client';
+import { ReminderError, type ReminderRefusal } from './reminders';
+
+const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
+
+const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
+
+function makeIds() {
+  let counter = 0;
+  return () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`;
+}
+
+/** The reminder error `fn` throws; any other error is thrown again. */
+function refusal(fn: () => unknown): ReminderRefusal {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof ReminderError) return error.reason;
+    throw error;
+  }
+  throw new Error('Not refused.');
+}
+
+describe('ReminderStore', () => {
+  let db: Db;
+  let clock: number;
+
+  beforeEach(() => {
+    clock = 1_000;
+    const ids = makeIds();
+    db = createDb(':memory:', {
+      migrationsFolder,
+      now: () => clock,
+      newId: ids,
+    });
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  /** Moves the clock to `instant`, in milliseconds since the epoch. */
+  function at(instant: number): void {
+    clock = instant;
+  }
+
+  /** The instant of a Paris wall time, on a winter day (UTC+1): `dueAt('2026-12-14', 7)` is 06:00 UTC. */
+  function dueAt(day: string, hour: number, minute = 0): number {
+    return (
+      Date.parse(
+        `${day}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`,
+      ) -
+      60 * 60 * 1_000
+    );
+  }
+
+  describe('create', () => {
+    it('saves a reminder, its text trimmed and its repetition none by default', () => {
+      at(dueAt('2026-12-14', 7));
+      const reminder = db.reminders.create({
+        text: '  Appeler le garage  ',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      expect(reminderSchema.parse(reminder)).toEqual({
+        id: expect.any(String) as unknown,
+        text: 'Appeler le garage',
+        dueAt: '2026-12-14T06:00:00.000Z',
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+        status: 'active',
+        doneAt: null,
+      });
+    });
+
+    it('refuses a text that is empty, over-long or holds a hidden character', () => {
+      const due = dueAt('2026-12-14', 7);
+      expect(
+        refusal(() =>
+          db.reminders.create({
+            text: '   ',
+            dueAt: due,
+            timeZone: 'Europe/Paris',
+            repeat: { kind: 'none' },
+          }),
+        ),
+      ).toBe('invalid');
+      expect(
+        refusal(() =>
+          db.reminders.create({
+            text: 'a'.repeat(121),
+            dueAt: due,
+            timeZone: 'Europe/Paris',
+            repeat: { kind: 'none' },
+          }),
+        ),
+      ).toBe('invalid');
+      expect(
+        refusal(() =>
+          db.reminders.create({
+            text: 'invisi​ble',
+            dueAt: due,
+            timeZone: 'Europe/Paris',
+            repeat: { kind: 'none' },
+          }),
+        ),
+      ).toBe('invalid');
+    });
+
+    it('refuses a time zone Intl does not know', () => {
+      expect(
+        refusal(() =>
+          db.reminders.create({
+            text: 'Rappel',
+            dueAt: dueAt('2026-12-14', 7),
+            timeZone: 'Mars/Olympus',
+            repeat: { kind: 'none' },
+          }),
+        ),
+      ).toBe('invalid_zone');
+    });
+
+    it('refuses the reminder beyond the cap of active reminders', () => {
+      for (let index = 0; index < MAX_ACTIVE_REMINDERS; index += 1) {
+        db.reminders.create({
+          text: `Rappel ${String(index)}`,
+          dueAt: dueAt('2026-12-14', 7) + index * 60_000,
+          timeZone: 'Europe/Paris',
+          repeat: { kind: 'none' },
+        });
+      }
+      expect(
+        refusal(() =>
+          db.reminders.create({
+            text: 'Un de trop',
+            dueAt: dueAt('2026-12-14', 7),
+            timeZone: 'Europe/Paris',
+            repeat: { kind: 'none' },
+          }),
+        ),
+      ).toBe('full');
+    });
+
+    it('normalizes a repeating reminder created late, to its next occurrence', () => {
+      // A daily reminder of 07:00 in Paris, created on December 14th at 08:00 local: it rings the
+      // day after, at 07:00.
+      at(dueAt('2026-12-14', 8));
+      const reminder = db.reminders.create({
+        text: 'Sortir les poubelles',
+        dueAt: dueAt('2026-12-10', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      expect(reminder.dueAt).toBe('2026-12-15T06:00:00.000Z');
+    });
+
+    it('keeps a simple reminder created late, the app showing it as gone by', () => {
+      at(dueAt('2026-12-14', 8));
+      const reminder = db.reminders.create({
+        text: 'Déjà passé',
+        dueAt: dueAt('2026-12-10', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      expect(reminder.dueAt).toBe('2026-12-10T06:00:00.000Z');
+      expect(reminder.status).toBe('active');
+    });
+  });
+
+  describe('list and listPast', () => {
+    it('lists the active reminders, the next to ring first, and the past ones apart', () => {
+      const first = db.reminders.create({
+        text: 'Premier',
+        dueAt: dueAt('2026-12-15', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      const second = db.reminders.create({
+        text: 'Second',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      const done = db.reminders.create({
+        text: 'Fait',
+        dueAt: dueAt('2026-12-13', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      db.reminders.markDone(done.id);
+      expect(db.reminders.list().map((reminder) => reminder.id)).toEqual([second.id, first.id]);
+      expect(db.reminders.listPast().map((reminder) => reminder.id)).toEqual([done.id]);
+    });
+
+    it('advances a repeating reminder whose time has gone by, once, when it is read', () => {
+      // A daily reminder of 08:00, seen three days later: its dueAt has moved to the next
+      // morning, and the past list does not hold it.
+      db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-17', 8));
+      const [reminder] = db.reminders.list();
+      expect(reminder?.dueAt).toBe('2026-12-18T06:00:00.000Z');
+      // The advance is written: the next read does not move it again.
+      at(dueAt('2026-12-17', 9));
+      expect(db.reminders.list()[0]?.dueAt).toBe('2026-12-18T06:00:00.000Z');
+      expect(db.reminders.listPast()).toEqual([]);
+    });
+
+    it('leaves a simple reminder whose time has gone by where it is, until « Fait » or « Annuler »', () => {
+      db.reminders.create({
+        text: 'Passé',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      at(dueAt('2026-12-17', 8));
+      expect(db.reminders.list()[0]?.dueAt).toBe('2026-12-14T06:00:00.000Z');
+    });
+  });
+
+  describe('update', () => {
+    it('changes the text, the instant, the time zone and the repetition', () => {
+      const reminder = db.reminders.create({
+        text: 'Avant',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      const updated = db.reminders.update(reminder.id, {
+        text: 'Après',
+        dueAt: dueAt('2026-12-21', 7),
+        timeZone: 'UTC',
+        repeat: { kind: 'weekly', weekdays: [1] },
+      });
+      expect(updated.text).toBe('Après');
+      expect(updated.dueAt).toBe('2026-12-21T06:00:00.000Z');
+      expect(updated.timeZone).toBe('UTC');
+      expect(updated.repeat).toEqual({ kind: 'weekly', weekdays: [1] });
+      expect(updated.status).toBe('active');
+    });
+
+    it('normalizes a repeating reminder moved in the past, to its next occurrence', () => {
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-20', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-22', 8));
+      const updated = db.reminders.update(reminder.id, { dueAt: dueAt('2026-12-14', 7) });
+      expect(updated.dueAt).toBe('2026-12-23T06:00:00.000Z');
+    });
+
+    it('refuses an unknown time zone and an unknown reminder', () => {
+      const reminder = db.reminders.create({
+        text: 'Rappel',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      expect(refusal(() => db.reminders.update(reminder.id, { timeZone: 'Mars/Olympus' }))).toBe(
+        'invalid_zone',
+      );
+      expect(refusal(() => db.reminders.update(UNKNOWN_ID, { text: 'Nouveau' }))).toBe('not_found');
+    });
+
+    it('refuses a reminder done or cancelled', () => {
+      const done = db.reminders.create({
+        text: 'Fait',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      db.reminders.markDone(done.id);
+      expect(refusal(() => db.reminders.update(done.id, { text: 'Après' }))).toBe('conflict');
+      const cancelled = db.reminders.create({
+        text: 'Annulé',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      db.reminders.cancel(cancelled.id);
+      expect(refusal(() => db.reminders.update(cancelled.id, { text: 'Après' }))).toBe('conflict');
+    });
+  });
+
+  describe('markDone', () => {
+    it('makes a simple reminder done, with the time of the « Fait »', () => {
+      const reminder = db.reminders.create({
+        text: 'Simple',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      at(dueAt('2026-12-14', 9));
+      const done = db.reminders.markDone(reminder.id);
+      expect(done.status).toBe('done');
+      expect(done.doneAt).toBe('2026-12-14T08:00:00.000Z');
+      expect(done.dueAt).toBe('2026-12-14T06:00:00.000Z');
+      expect(db.reminders.list()).toEqual([]);
+      expect(db.reminders.listPast().map((past) => past.id)).toEqual([reminder.id]);
+    });
+
+    it('moves a repeating reminder to its next occurrence, and keeps it active', () => {
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 9));
+      const done = db.reminders.markDone(reminder.id);
+      expect(done.status).toBe('active');
+      expect(done.dueAt).toBe('2026-12-15T06:00:00.000Z');
+      expect(done.doneAt).toBe('2026-12-14T08:00:00.000Z');
+      expect(db.reminders.list().map((active) => active.id)).toEqual([reminder.id]);
+      expect(db.reminders.listPast()).toEqual([]);
+    });
+
+    it('moves a repeating reminder marked done early, past the occurrence it was done for', () => {
+      // The reminder of 17:30 is marked done at 09:00: it will not ring again today.
+      const reminder = db.reminders.create({
+        text: 'Soir',
+        dueAt: dueAt('2026-12-14', 17, 30),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 9));
+      expect(db.reminders.markDone(reminder.id).dueAt).toBe('2026-12-15T16:30:00.000Z');
+    });
+
+    it('refuses a reminder done twice, and an unknown one', () => {
+      const reminder = db.reminders.create({
+        text: 'Simple',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      db.reminders.markDone(reminder.id);
+      expect(refusal(() => db.reminders.markDone(reminder.id))).toBe('conflict');
+      expect(refusal(() => db.reminders.markDone(UNKNOWN_ID))).toBe('not_found');
+    });
+  });
+
+  describe('snooze', () => {
+    it('puts a reminder off, from now, ten minutes or one hour', () => {
+      const reminder = db.reminders.create({
+        text: 'Rappel',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      at(dueAt('2026-12-14', 9));
+      expect(db.reminders.snooze(reminder.id, 10).dueAt).toBe('2026-12-14T08:10:00.000Z');
+      at(dueAt('2026-12-14', 10));
+      expect(db.reminders.snooze(reminder.id, 60).dueAt).toBe('2026-12-14T10:00:00.000Z');
+      expect(reminder.status).toBe('active');
+    });
+
+    it('carries the repetition from the snoozed time: the series follows the new hour', () => {
+      // A daily reminder of 07:00, snoozed at 08:00 by ten minutes: it rings at 08:10, and the
+      // next occurrence follows from there, the day after at 08:10.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 8));
+      const snoozed = db.reminders.snooze(reminder.id, 10);
+      expect(snoozed.dueAt).toBe('2026-12-14T07:10:00.000Z');
+      expect(db.reminders.markDone(reminder.id).dueAt).toBe('2026-12-15T07:10:00.000Z');
+    });
+
+    it('refuses a reminder done or cancelled, and an unknown one', () => {
+      const reminder = db.reminders.create({
+        text: 'Rappel',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      db.reminders.markDone(reminder.id);
+      expect(refusal(() => db.reminders.snooze(reminder.id, 10))).toBe('conflict');
+      expect(refusal(() => db.reminders.snooze(UNKNOWN_ID, 10))).toBe('not_found');
+    });
+  });
+
+  describe('cancel', () => {
+    it('cancels a reminder, which leaves both lists', () => {
+      const reminder = db.reminders.create({
+        text: 'Rappel',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      const cancelled = db.reminders.cancel(reminder.id);
+      expect(cancelled.status).toBe('cancelled');
+      expect(cancelled.doneAt).toBeNull();
+      expect(db.reminders.list()).toEqual([]);
+      expect(db.reminders.listPast().map((past) => past.id)).toEqual([reminder.id]);
+    });
+
+    it('refuses a reminder cancelled twice, and an unknown one', () => {
+      const reminder = db.reminders.create({
+        text: 'Rappel',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      db.reminders.cancel(reminder.id);
+      expect(refusal(() => db.reminders.cancel(reminder.id))).toBe('conflict');
+      expect(refusal(() => db.reminders.cancel(UNKNOWN_ID))).toBe('not_found');
+    });
+  });
+
+  describe('get', () => {
+    it('reads a reminder by its id, and advances a repeating one whose time has gone by', () => {
+      const reminder = db.reminders.create({
+        text: 'Rappel',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      expect(db.reminders.get(reminder.id)?.text).toBe('Rappel');
+      at(dueAt('2026-12-15', 8));
+      expect(db.reminders.get(reminder.id)?.dueAt).toBe('2026-12-16T06:00:00.000Z');
+      expect(db.reminders.get(UNKNOWN_ID)).toBeUndefined();
+    });
+  });
+});
+
+describe('TimerStore', () => {
+  let db: Db;
+  let clock: number;
+
+  beforeEach(() => {
+    clock = 1_000;
+    const ids = makeIds();
+    db = createDb(':memory:', {
+      migrationsFolder,
+      now: () => clock,
+      newId: ids,
+    });
+  });
+  afterEach(() => {
+    db.close();
+  });
+
+  function at(instant: number): void {
+    clock = instant;
+  }
+
+  function createTimer(overrides: { label?: string | null; durationMs?: number } = {}): Timer {
+    return db.timers.create({ label: null, durationMs: 60_000, ...overrides });
+  }
+
+  describe('create', () => {
+    it('saves a timer, its label when said, its end from the clock', () => {
+      const timer = createTimer({ label: 'Pâtes', durationMs: 90_000 });
+      expect(timerSchema.parse(timer)).toEqual({
+        id: expect.any(String) as unknown,
+        label: 'Pâtes',
+        endsAt: new Date(1_000 + 90_000).toISOString(),
+        status: 'running',
+      });
+      expect(createTimer().label).toBeNull();
+    });
+
+    it('refuses a duration out of bounds, and a label with a hidden character', () => {
+      expect(refusal(() => createTimer({ durationMs: 999 }))).toBe('invalid');
+      expect(refusal(() => createTimer({ durationMs: 24 * 60 * 60 * 1_000 + 1 }))).toBe('invalid');
+      expect(refusal(() => createTimer({ label: 'invisi​ble' }))).toBe('invalid');
+    });
+
+    it('refuses the timer beyond the cap of running timers, and counts the ended ones no more', () => {
+      for (let index = 0; index < MAX_RUNNING_TIMERS; index += 1)
+        createTimer({ durationMs: 60_000 * (index + 1) });
+      expect(refusal(() => createTimer())).toBe('full');
+      // The first timer ends: its room is free again.
+      at(1_000 + 60_000);
+      expect(createTimer().status).toBe('running');
+    });
+  });
+
+  describe('list', () => {
+    it('lists the timers that are not cancelled, the next to end first', () => {
+      const first = createTimer({ durationMs: 120_000 });
+      const second = createTimer({ durationMs: 60_000 });
+      expect(db.timers.list().map((timer) => timer.id)).toEqual([second.id, first.id]);
+    });
+
+    it('reads a timer whose end has passed as done, and writes it so', () => {
+      const timer = createTimer({ durationMs: 60_000 });
+      at(1_000 + 60_000);
+      expect(db.timers.list()[0]?.status).toBe('done');
+      at(1_000 + 120_000);
+      expect(db.timers.list()[0]?.status).toBe('done');
+      expect(db.timers.get(timer.id)?.status).toBe('done');
+    });
+
+    it('leaves a cancelled timer out of the list', () => {
+      const timer = createTimer();
+      db.timers.cancel(timer.id);
+      expect(db.timers.list()).toEqual([]);
+    });
+  });
+
+  describe('cancel', () => {
+    it('cancels a running timer', () => {
+      const timer = createTimer();
+      expect(db.timers.cancel(timer.id).status).toBe('cancelled');
+    });
+
+    it('refuses a timer already done or cancelled, and an unknown one', () => {
+      const timer = createTimer({ durationMs: 60_000 });
+      at(1_000 + 60_000);
+      expect(db.timers.list()[0]?.status).toBe('done');
+      expect(refusal(() => db.timers.cancel(timer.id))).toBe('conflict');
+      const cancelled = createTimer();
+      db.timers.cancel(cancelled.id);
+      expect(refusal(() => db.timers.cancel(cancelled.id))).toBe('conflict');
+      expect(refusal(() => db.timers.cancel(UNKNOWN_ID))).toBe('not_found');
+    });
+  });
+
+  describe('get', () => {
+    it('reads a timer by its id, and an unknown one as undefined', () => {
+      const timer = createTimer({ label: 'Pâtes' });
+      expect(db.timers.get(timer.id)?.label).toBe('Pâtes');
+      expect(db.timers.get(UNKNOWN_ID)).toBeUndefined();
+    });
+  });
+});

@@ -30,7 +30,7 @@ export const MAX_TIMER_DURATION_MS = 24 * 60 * 60 * 1_000;
  * A one-line text without any hidden character, the rule of the sources' titles and of the
  * memory's facts: a reader must see everything the text holds.
  */
-const reminderTextSchema = z
+export const reminderTextSchema = z
   .string()
   .trim()
   .min(1)
