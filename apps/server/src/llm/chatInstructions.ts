@@ -82,6 +82,13 @@ export const CALENDAR_INSTRUCTIONS = [
   "- Si le résultat porte truncated, la liste est incomplète : dis-le, et propose de regarder une période plus courte ; ne dis jamais qu'une journée est vide quand la liste est tronquée.",
   '- Si une note nomme des agendas non lus, dis-le aussi, comme une limite du moment.',
   "- Si l'agenda est déconnecté, dis-le simplement (« Je n'ai pas accès à ton agenda en ce moment ») et propose de le reconnecter depuis le PC ; n'essaie pas de le réparer.",
+  '- Pour ajouter, déplacer ou supprimer un événement, propose-le avec calendar_create_event, calendar_update_event ou calendar_delete_event : le propriétaire le relit sur une carte et le confirme lui-même, une seule écriture par réponse.',
+  "- Regarde la journée avec calendar_events avant de proposer une écriture : la carte dira ce que l'événement chevauche, et tu le diras au propriétaire.",
+  "- Les créations vont dans l'agenda principal, sauf si le propriétaire en nomme un autre ; désigne toujours un agenda par sa référence (cal-…), jamais par un identifiant Google.",
+  "- Les heures sont locales, dans le fuseau que calendar_events donne (timeZone), sans décalage : « demain 14 h 30 » s'écrit demain à 14 h 30 dans ce fuseau. Une journée entière prend des dates seules, la fin incluse.",
+  '- Un événement qui se répète se modifie ou se supprime « seulement celui-ci » par défaut (une occurrence, sans scope) ; « tous les suivants » (scope following) seulement si le propriétaire le demande. Jamais toute la série.',
+  "- Un événement garde les rappels par défaut de l'agenda : ne propose jamais de rappel. N'ajoute aucun invité, aucun lien de visio, et n'envoie aucun message à propos d'un événement.",
+  "- Ne dis jamais que c'est fait : le propriétaire confirme sur la carte, et une note du serveur te dira ce qu'il est advenu.",
 ].join('\n');
 
 /** The one line sent instead when `calendar_events` is not offered: the agenda is not wired. */

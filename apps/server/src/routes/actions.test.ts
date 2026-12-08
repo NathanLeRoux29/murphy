@@ -286,10 +286,13 @@ describe('action routes', () => {
       ]) {
         const response = await t.edit(args);
         expect(response.statusCode).toBe(200);
+        // The card says what the server filled; the app, which reads the arguments, never sees
+        // the key the server owns (`hideArgKeys`).
         expect(actionSchema.parse(response.json())).toMatchObject({
-          args: { title: 'Marché', body: 'Pommes.', stamp: 'du serveur' },
+          args: { title: 'Marché', body: 'Pommes.' },
           proposal: { title: 'Marché', detail: 'Pommes. (du serveur)' },
         });
+        expect(t.db.actions.get(t.action.id)?.args).toMatchObject({ stamp: 'du serveur' });
       }
     });
 
@@ -381,7 +384,7 @@ describe('action routes', () => {
 
       expect(response.statusCode).toBe(200);
       expect(actionSchema.parse(response.json())).toMatchObject({
-        args: { title: 'Marché', body: 'Pommes.', stamp: 'du serveur' },
+        args: { title: 'Marché', body: 'Pommes.' },
         proposal: { title: 'Marché', detail: 'Pommes. (reçu : du serveur)' },
       });
     });
@@ -533,6 +536,44 @@ describe('action routes', () => {
       expectError(await t.confirm(action.id), 409, 'conflict', CONFLICTS.done);
       expectError(await t.cancel(action.id), 409, 'conflict', CONFLICTS.done);
       expect(run).toHaveBeenCalledOnce();
+    });
+
+    it('lets the run go on when the client leaves during it: the action is not done before, done after', async () => {
+      const held: { finish: (result: ToolResult) => void; signal?: AbortSignal } = {
+        finish: () => undefined,
+      };
+      const run = vi.fn(
+        (_note: TestNote, context: ToolContext) =>
+          new Promise<ToolResult>((resolve) => {
+            held.signal = context.signal;
+            held.finish = resolve;
+          }),
+      );
+      const t = await startTestServer({ extraTools: [createTestWriteTool({ run })] });
+      const { action } = seedAction(t.db);
+      const client = new AbortController();
+      const response = fetch(`${t.url}/actions/${action.id}/decision`, {
+        method: 'POST',
+        headers: { ...t.authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ decision: 'confirm' }),
+        signal: client.signal,
+      }).catch(() => 'gone');
+      await vi.waitFor(() => {
+        expect(run).toHaveBeenCalledOnce();
+      });
+      client.abort();
+      // The confirmation is asynchronous: the run is the server's own, the client's departure
+      // does not cut it short, and the action is not said done while it goes on.
+      expect(held.signal?.aborted).toBe(false);
+      expect(t.db.actions.get(action.id)?.state).toBe('running');
+      held.finish({ ok: true, value: { label: 'Notée' } });
+      await vi.waitFor(() => {
+        expect(t.db.actions.get(action.id)).toMatchObject({
+          state: 'done',
+          result: { label: 'Notée' },
+        });
+      });
+      await response;
     });
 
     it('keeps no result the app could not read', async () => {
@@ -937,7 +978,8 @@ describe('action routes', () => {
       const reviewed = actionSchema.parse(response.json());
       expect(reviewed).toMatchObject({
         state: 'pending',
-        args: { ...REVIEW_NOTE, stamp: 'du serveur 1' },
+        // The app reads the arguments without the key the server owns.
+        args: { ...REVIEW_NOTE },
         proposal: { title: REVIEW_NOTE.title, detail: `${REVIEW_NOTE.body} (du serveur 1)` },
       });
       expect(reviewed.failure).toBeUndefined();

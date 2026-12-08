@@ -255,6 +255,24 @@ describe('REPORT_ISSUE_INSTRUCTIONS', () => {
     }
   });
 
+  it('tell the model how it proposes a write of the agenda', () => {
+    for (const part of [
+      'calendar_create_event',
+      'calendar_update_event',
+      'calendar_delete_event',
+      'une seule écriture par réponse',
+      'agenda principal',
+      'Regarde la journée avec calendar_events avant de proposer',
+      'chevauche',
+      "Ne dis jamais que c'est fait",
+      'rappels par défaut',
+      'aucun invité',
+      'seulement celui-ci',
+    ]) {
+      expect(CALENDAR_INSTRUCTIONS).toContain(part);
+    }
+  });
+
   it('hold only visible characters and plain spaces', () => {
     for (const text of [REPORT_ISSUE_INSTRUCTIONS, REPORT_ISSUE_UNAVAILABLE]) {
       expect(text).not.toMatch(/[^\P{C}\n]/u);

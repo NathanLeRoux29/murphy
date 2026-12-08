@@ -104,6 +104,39 @@ describe('actionProposalSchema', () => {
     );
     expect(() => actionProposalSchema.parse({ title: 'T', detail: ' \n ' })).toThrow(ZodError);
   });
+
+  it('takes the card of the agenda as a facultative field, and a proposal without it', () => {
+    expect(actionProposalSchema.parse({ title: 'T', detail: 'a' })).toEqual({
+      title: 'T',
+      detail: 'a',
+    });
+    const withCard = {
+      title: 'Nouvel événement : Garagiste',
+      detail: 'Créer « Garagiste » le mardi 8 décembre de 14 h 30 à 15 h 30 (agenda Perso).',
+      calendar: {
+        operation: 'create',
+        event: {
+          title: 'Garagiste',
+          start: '2026-12-08T14:30',
+          end: '2026-12-08T15:30',
+          allDay: false,
+          calendar: { ref: 'cal-1234abcd', name: 'Perso', color: '#7986CB', primary: true },
+        },
+        timeZone: 'Europe/Paris',
+      },
+    };
+    expect(actionProposalSchema.parse(withCard)).toEqual(withCard);
+  });
+
+  it('refuses a card of the agenda that is broken', () => {
+    expect(() =>
+      actionProposalSchema.parse({
+        title: 'T',
+        detail: 'a',
+        calendar: { operation: 'create', event: {}, timeZone: 'Europe/Paris' },
+      }),
+    ).toThrow(ZodError);
+  });
 });
 
 describe('actionResultSchema', () => {

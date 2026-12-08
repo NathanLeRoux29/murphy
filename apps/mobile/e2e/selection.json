@@ -373,6 +373,7 @@
     "apps/server/test/fakePageReader.ts",
     "apps/server/test/fakeSearxng.ts",
     "apps/server/test/httpServer.ts",
+    "apps/server/test/rrule.ts",
     "apps/server/test/testWriteTool.ts"
   ],
   "durations": {

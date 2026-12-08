@@ -115,7 +115,7 @@ function localDayOf(instant: number, timeZone: string): string {
 }
 
 /** The offset, in milliseconds the zone runs ahead of UTC, at one instant. */
-function offsetAt(instant: number, timeZone: string): number {
+export function offsetAt(instant: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
@@ -381,6 +381,11 @@ export function createCalendarEventsTool({
       const broken = answers.find((answer) => answer.error !== undefined && !refused(answer.error));
       if (broken !== undefined) return failureOf(broken.error, signal);
       const unreadable = answers.filter((answer) => answer.error !== undefined);
+      // Every calendar Google refused on its own, the call read nothing of the period: an empty
+      // list would read as an empty day, the call fails the way a breakdown does.
+      if (wanted.length > 0 && unreadable.length === wanted.length) {
+        return { ok: false, error: UNAVAILABLE, outage: true };
+      }
       let truncated = wanted.length > MAX_CALENDARS_READ;
       const read: EventForModel[] = [];
       for (const entry of answers) {
@@ -388,12 +393,8 @@ export function createCalendarEventsTool({
         for (const event of entry.answer?.events ?? []) {
           if (event.status === 'cancelled') continue;
           if (event.self?.responseStatus === 'declined') continue;
-          if (
-            event.start.date === undefined &&
-            localStamp(event.start.dateTime ?? '', zone) === undefined
-          ) {
-            continue;
-          }
+          // What the event itself cannot give (no start Google read, an all-day end missing),
+          // `eventForModel` already leaves it aside: no earlier filter of the same kind.
           const model = eventForModel(event, ref, zone);
           if (model === undefined) continue;
           read.push(model);
@@ -431,17 +432,20 @@ export function createCalendarEventsTool({
         writable: info.accessRole === 'writer' || info.accessRole === 'owner',
       }));
       // Spread, not the arrays themselves: what the model gets must read as plain JSON.
+      // The clock is read once: the day, the time and the weekday of the same instant, coherent
+      // across a midnight.
+      const instant = now();
       return {
         ok: true,
         value: {
           notice: CALENDAR_UNTRUSTED,
           timeZone: zone,
           now: {
-            ...localDateTime(now(), zone),
+            ...localDateTime(instant, zone),
             weekday: new Intl.DateTimeFormat('fr-FR', {
               timeZone: zone,
               weekday: 'long',
-            }).format(now()),
+            }).format(instant),
           },
           calendars: calendarsForModel.map((one) => ({ ...one })),
           events: read.slice(0, kept).map((one) => ({ ...one })),

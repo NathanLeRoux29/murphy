@@ -178,9 +178,12 @@ describe('toSdkTools', () => {
   });
 
   describe('what the model gets of a result', () => {
-    async function forModel(output: unknown): Promise<unknown> {
-      const tools = toSdkTools([dictionaryTool(vi.fn())], CONTEXT);
-      const convert = tools['dictionary']?.toModelOutput;
+    async function forModel(
+      output: unknown,
+      tool: ToolDefinition = dictionaryTool(vi.fn()),
+    ): Promise<unknown> {
+      const tools = toSdkTools([tool], CONTEXT);
+      const convert = tools[tool.name]?.toModelOutput;
       if (convert === undefined) throw new Error('No conversion for the model.');
       return convert({ toolCallId: 'call_a', input: { word: 'galette' }, output });
     }
@@ -193,6 +196,35 @@ describe('toSdkTools', () => {
       await expect(forModel({ ok: false, error: 'Word not found.' })).resolves.toEqual({
         type: 'json',
         value: { ok: false, error: 'Word not found.' },
+      });
+    });
+
+    it('never shows the address a tool marks as the app’s alone', async () => {
+      // The address of an event of Google Agenda holds the identifier of the calendar inside it:
+      // the tools of the calendar mark it, and the model never reads it.
+      const calendar = {
+        ...dictionaryTool(vi.fn()),
+        name: 'calendar_create_event',
+        urlForAppOnly: true,
+      };
+      await expect(
+        forModel(
+          { ok: true, value: { label: 'Événement créé', url: 'https://calendar.google.com/x' } },
+          calendar,
+        ),
+      ).resolves.toEqual({ type: 'json', value: { ok: true, value: { label: 'Événement créé' } } });
+      // A tool whose address says nothing private keeps it: the model may name it.
+      await expect(
+        forModel({
+          ok: true,
+          value: { title: 'Page fictive', url: 'https://forum.exemple.test/sujet' },
+        }),
+      ).resolves.toEqual({
+        type: 'json',
+        value: {
+          ok: true,
+          value: { title: 'Page fictive', url: 'https://forum.exemple.test/sujet' },
+        },
       });
     });
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { calendarCardSchema } from './calendar';
 import { displayTextSchema, toolNameSchema } from './display';
 import { readEach } from './lists';
 
@@ -35,11 +36,15 @@ const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
 
 /**
  * The card of an action, built by the server from the validated arguments: what the owner reads
- * before deciding, exactly what will be done. The detail may hold several lines.
+ * before deciding, exactly what will be done. The detail may hold several lines. A write in the
+ * owner's agenda comes with `calendar`, the part of the card that says what will change (a
+ * `calendarCardSchema`); an app that does not know it reads the detail alone, which stays
+ * complete.
  */
 export const actionProposalSchema = z.object({
   title: displayTextSchema,
   detail: z.string().trim().min(1).max(MAX_ACTION_DETAIL_LENGTH),
+  calendar: calendarCardSchema.optional(),
 });
 
 /** What an action carried out left, for the app: « Issue #182 », and where to see it. */

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { expandSeries } from './rrule.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { startLocalHttpServer, type RecordedRequest } from './httpServer.js';
 
@@ -9,6 +10,18 @@ export const FAKE_GOOGLE_CLIENT_SECRET = 'secret-de-test-google';
 /** The right Murphy asks for: reading and writing the calendars. */
 export const FAKE_GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
 
+/**
+ * A summary holding this word makes the fake Google fail the first creation it sees, as a service
+ * out for a moment would: the next attempt goes through (the same word as the fake GitHub's).
+ */
+export const FAKE_GOOGLE_OUTAGE_WORD = 'panne';
+/**
+ * An event whose title (the one it holds, or the one a write brings) holds this word makes the
+ * fake Google answer 412 to the first change or deletion it sees for it, after having changed the
+ * event elsewhere: its version moves on, and « Revoir » reads the new one.
+ */
+export const FAKE_GOOGLE_CHANGED_WORD = 'change42';
+
 /** A calendar of the owner's list, as the API gives it. */
 interface FakeCalendar {
   id: string;
@@ -18,6 +31,8 @@ interface FakeCalendar {
   primary?: boolean;
   accessRole: 'freeBusyReader' | 'reader' | 'writer' | 'owner';
   timeZone: string;
+  /** The color of its events, as Google gives it (`backgroundColor`). */
+  backgroundColor?: string;
 }
 
 /**
@@ -37,10 +52,21 @@ interface FakeEvent {
   /** Timed: the instants; the fake renders them in the time zone the request asks. */
   starts?: Date;
   ends?: Date;
+  /** The time zone the event gave its times, as Google keeps and answers it. */
+  timeZone?: string;
   location?: string;
   description?: string;
+  /** The rules of a series, on the event that holds them; the fake then hides it from the listings. */
+  recurrence?: string[];
   /** Set on the instances of a recurring event: the id of the series. */
   recurringEventId?: string;
+  /**
+   * Set on the instances of a recurring event: the start the rule gives them, even when the
+   * occurrence was moved elsewhere (`starts` then differs).
+   */
+  originalStarts?: Date;
+  /** Whether the event shows the owner as busy (`opaque`, by default) or available. */
+  transparency?: 'opaque' | 'transparent';
   /** The owner's seat at the event, as Google gives it on an invitation. */
   self?: {
     organizer?: boolean;
@@ -98,6 +124,8 @@ export interface FakeGoogle {
   issued: string[];
   /** Every request, in the order received. */
   requests: RecordedRequest[];
+  /** The JSON bodies of the writes it accepted to read, in the order received. */
+  written: unknown[];
   /** The failures of the next requests, one per request, in order: `undefined` lets one through. */
   failures: (FakeGoogleFailure | undefined)[];
   /** Answers the requests held by `delay`, as if nothing went wrong. */
@@ -124,6 +152,21 @@ function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   });
 }
 
+/** The JSON body of a request, `undefined` when it held none. */
+function readJson(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve) => {
+    const parts: Buffer[] = [];
+    req.on('data', (part: Buffer) => parts.push(part));
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown);
+      } catch {
+        resolve(undefined);
+      }
+    });
+  });
+}
+
 /**
  * The default calendars: the primary named by Google with the owner's address (no name of its
  * own), a shared one named, and a read-only one without any name at all, as Google gives some.
@@ -135,12 +178,14 @@ const defaultCalendars = (): FakeCalendar[] => [
     primary: true,
     accessRole: 'owner',
     timeZone: 'Europe/Paris',
+    backgroundColor: '#039BE5',
   },
   {
     id: 'famille@group.calendar.exemple.test',
     summary: 'Famille',
     accessRole: 'writer',
     timeZone: 'Europe/Paris',
+    backgroundColor: '#9A69C7',
   },
   {
     id: 'anniversaires@group.v.calendar.exemple.test',
@@ -169,11 +214,20 @@ const defaultEvents = (): FakeEvent[] => [
   },
   {
     calendarId: 'proprietaire@exemple.test',
+    id: 'serie-atelier',
+    summary: 'Atelier',
+    starts: new Date('2026-01-15T14:00:00+01:00'),
+    ends: new Date('2026-01-15T15:00:00+01:00'),
+    recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TH'],
+  },
+  {
+    calendarId: 'proprietaire@exemple.test',
     id: 'evt-instance-1',
     summary: 'Atelier',
     starts: new Date('2026-01-15T14:00:00+01:00'),
     ends: new Date('2026-01-15T15:00:00+01:00'),
     recurringEventId: 'serie-atelier',
+    originalStarts: new Date('2026-01-15T14:00:00+01:00'),
   },
   {
     calendarId: 'proprietaire@exemple.test',
@@ -224,17 +278,25 @@ const defaultEvents = (): FakeEvent[] => [
 ];
 
 /** An instant as Google writes it in `zone`: `2026-01-15T09:00:00+01:00`. */
+/** The wall-time formatters, one per zone, built once: the fake renders thousands of times. */
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function zonedIso(instant: Date, zone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(instant);
+  let formatter = wallFormatters.get(zone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    wallFormatters.set(zone, formatter);
+  }
+  const parts = formatter.formatToParts(instant);
   const part = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((candidate) => candidate.type === type)?.value ?? '';
   const wall =
@@ -283,27 +345,59 @@ function withinWindow(
   );
 }
 
-/** The event as the API answer holds it: its times rendered in `zone`. */
-function asGoogleEvent(event: FakeEvent, zone: string): Record<string, unknown> {
+/** The event as the API answer holds it: its times rendered in `zone`, its version with it. */
+function asGoogleEvent(event: FakeEvent, zone: string, etag: string): Record<string, unknown> {
+  // The zone the event itself gave its times in wins: Google answers the times in it.
+  const own = event.timeZone ?? zone;
   return {
     id: event.id,
+    etag,
     status: event.status ?? 'confirmed',
     ...(event.summary === undefined ? {} : { summary: event.summary }),
-    start:
-      event.date === undefined
-        ? { dateTime: zonedIso(event.starts ?? new Date(0), zone) }
-        : { date: event.date },
-    end:
-      event.endDate === undefined
-        ? { dateTime: zonedIso(event.ends ?? new Date(0), zone) }
-        : { date: event.endDate },
+    ...(event.status === 'cancelled' &&
+    event.starts === undefined &&
+    event.ends === undefined &&
+    event.date === undefined
+      ? {}
+      : {
+          start:
+            event.date === undefined
+              ? {
+                  dateTime: zonedIso(event.starts ?? new Date(0), own),
+                  ...(event.timeZone === undefined ? {} : { timeZone: event.timeZone }),
+                }
+              : { date: event.date },
+          end:
+            event.endDate === undefined
+              ? {
+                  dateTime: zonedIso(event.ends ?? new Date(0), own),
+                  ...(event.timeZone === undefined ? {} : { timeZone: event.timeZone }),
+                }
+              : { date: event.endDate },
+        }),
     ...(event.location === undefined ? {} : { location: event.location }),
     ...(event.description === undefined ? {} : { description: event.description }),
+    ...(event.recurrence === undefined ? {} : { recurrence: event.recurrence }),
     ...(event.recurringEventId === undefined ? {} : { recurringEventId: event.recurringEventId }),
+    ...(event.originalStarts === undefined
+      ? {}
+      : { originalStartTime: { dateTime: zonedIso(event.originalStarts, zone) } }),
+    ...(event.transparency === undefined ? {} : { transparency: event.transparency }),
+    ...(event.id === undefined ? {} : { htmlLink: htmlLinkOf(event.id) }),
     ...(event.self === undefined
       ? {}
       : { attendees: [{ self: true, organizer: event.self.organizer ?? false, ...event.self }] }),
   };
+}
+
+/** The address of an event on the fake Google Calendar itself, as Google would give it. */
+function htmlLinkOf(eventId: string): string {
+  return `https://calendar.google.com/calendar/event?eid=${encodeURIComponent(eventId)}`;
+}
+
+/** Whether a text holds the word, whatever its case. */
+function says(text: string | undefined, word: string): boolean {
+  return (text ?? '').toLowerCase().includes(word);
 }
 
 /**
@@ -318,13 +412,34 @@ function asGoogleEvent(event: FakeEvent, zone: string): Record<string, unknown> 
  * - `GET /calendar/v3/users/me/calendarList`: the calendars, with a valid access token;
  * - `GET /calendar/v3/calendars/{id}/events`: the events of one calendar, its window
  *   (`timeMin`, `timeMax`) and time zone honored, sorted by start, held in pages of
- *   `maxResults` (`eventsPageSize` makes the pages smaller for the tests).
+ *   `maxResults` (`eventsPageSize` makes the pages smaller for the tests), the series themselves
+ *   held back as `singleEvents=true` does;
+ * - `GET /calendar/v3/calendars/{id}/events/{eventId}`: one event, its etag and its address;
+ *   404 when the calendar never held it, 410 when it is no more (deleted, cancelled);
+ * - `POST /calendar/v3/calendars/{id}/events`: a creation, under the identifier the request chose
+ *   when it gave one (409 when the calendar already holds it); a summary holding
+ *   `FAKE_GOOGLE_OUTAGE_WORD` breaks down at its first attempt;
+ * - `PATCH /calendar/v3/calendars/{id}/events/{eventId}`: a change, its `If-Match` honored (412),
+ *   and the first change of an event whose title holds `FAKE_GOOGLE_CHANGED_WORD` refused after
+ *   having changed it elsewhere;
+ * - `DELETE /calendar/v3/calendars/{id}/events/{eventId}`: a deletion, its `If-Match` honored,
+ *   the event then cancelled and answered 410;
+ * - `POST /calendar/v3/calendars/{id}/events/{eventId}/move?destination=`: a move to another
+ *   calendar of the account, its identifier kept;
+ * - `GET /calendar/v3/calendars/{id}/events/{eventId}/instances`: the occurrences of a series
+ *   over a window.
  *
  * Plain code, without vitest: the e2e server runs outside.
  */
 export async function startFakeGoogle(): Promise<FakeGoogle> {
   const codes = new Map<string, PendingCode>();
   const held: (() => void)[] = [];
+  /** The version of every event touched, as an etag reads. */
+  const versions = new Map<FakeEvent, number>();
+  /** The events whose first change or deletion already answered 412. */
+  const changedOnce = new Set<FakeEvent>();
+  /** The creations whose first attempt already broke down (`FAKE_GOOGLE_OUTAGE_WORD`). */
+  const brokenDown = new Set<string>();
   let counter = 0;
   const next = (prefix: string): string => {
     counter += 1;
@@ -439,12 +554,13 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       return [200, { kind: 'calendar#calendarList', items: fake.calendars }];
     }
     const eventsMatch = /^\/calendar\/v3\/calendars\/([^/]+)\/events$/.exec(url.pathname);
-    if (req.method === 'GET' && eventsMatch !== null) {
+    if ((req.method === 'GET' || req.method === 'POST') && eventsMatch !== null) {
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
       if (!fake.accessTokens.includes(bearer)) return [401, { error: { code: 401 } }];
       const calendarId = decodeURIComponent(eventsMatch[1] ?? '');
       const calendar = fake.calendars.find(({ id }) => id === calendarId);
       if (calendar === undefined) return [404, { error: { code: 404 } }];
+      if (req.method === 'POST') return insert(calendar, req);
       // As the API does: the times rendered in the time zone the request asks, the window taken
       // into account, the events sorted by start, `maxResults` holding.
       const zone = url.searchParams.get('timeZone') ?? calendar.timeZone;
@@ -459,12 +575,14 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
           : fake.eventsPageSize;
       const matching = fake.events
         .filter((event) => event.calendarId === calendarId)
+        // As `singleEvents=true` does: the series themselves are not listed, their instances are.
+        .filter((event) => event.recurrence === undefined)
         .filter((event) => withinWindow(event, timeMin, timeMax, zone))
         .sort((left, right) => startKey(left, zone).localeCompare(startKey(right, zone)));
       const offset = Number(url.searchParams.get('pageToken') ?? '0');
       const items = matching
         .slice(offset, offset + page)
-        .map((event) => asGoogleEvent(event, zone));
+        .map((event) => asGoogleEvent(event, zone, etagOf(event)));
       const nextOffset = offset + items.length;
       return [
         200,
@@ -475,7 +593,387 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
         },
       ];
     }
+    const oneEventMatch =
+      /^\/calendar\/v3\/calendars\/([^/]+)\/events\/([^/]+)(\/instances|\/move)?$/.exec(
+        url.pathname,
+      );
+    if (oneEventMatch !== null) {
+      const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+      if (!fake.accessTokens.includes(bearer)) return [401, { error: { code: 401 } }];
+      const calendarId = decodeURIComponent(oneEventMatch[1] ?? '');
+      const eventId = decodeURIComponent(oneEventMatch[2] ?? '');
+      const rest = oneEventMatch[3] ?? '';
+      const calendar = fake.calendars.find(({ id }) => id === calendarId);
+      if (calendar === undefined) return [404, { error: { code: 404 } }];
+      if (req.method === 'GET' && rest === '/instances') {
+        return instances(calendarId, eventId, url, calendar.timeZone);
+      }
+      if (req.method === 'GET' && rest === '') return readOne(calendarId, eventId, calendar);
+      if (req.method === 'POST' && rest === '/move') {
+        return move(calendarId, eventId, url.searchParams.get('destination') ?? '');
+      }
+      if (req.method === 'POST' && rest === '') return insert(calendar, req);
+      if (req.method === 'PATCH' && rest === '') return patch(calendar, eventId, req);
+      if (req.method === 'DELETE' && rest === '') {
+        return remove(calendarId, eventId, req.headers['if-match']);
+      }
+      return [405, { error: { code: 405 } }];
+    }
     return [404, { error: 'not_found' }];
+  }
+
+  /** The version of an event, as an etag reads: quoted, moved along at every change. */
+  function etagOf(event: FakeEvent): string {
+    const version = versions.get(event) ?? 1;
+    return `"${String(version)}"`;
+  }
+
+  /** Moves an event's version ahead: the event changed, whatever made it. */
+  function bumpEtag(event: FakeEvent): void {
+    versions.set(event, (versions.get(event) ?? 1) + 1);
+  }
+
+  /**
+   * The first change or deletion of an event whose title holds the changed word: the event has
+   * changed elsewhere since the proposal read it, the version moves on and Google refuses (412).
+   * The next attempt, after « Revoir » read the event again, goes through.
+   */
+  function changedElsewhere(event: FakeEvent, incoming: unknown): boolean {
+    const summary =
+      typeof incoming === 'object' && incoming !== null
+        ? (incoming as { summary?: unknown }).summary
+        : undefined;
+    const saysChanged =
+      says(event.summary, FAKE_GOOGLE_CHANGED_WORD) ||
+      (typeof summary === 'string' && says(summary, FAKE_GOOGLE_CHANGED_WORD));
+    if (!saysChanged || changedOnce.has(event)) return false;
+    changedOnce.add(event);
+    bumpEtag(event);
+    return true;
+  }
+
+  /** One event, read in full: 404 when the calendar never held it, 410 when it is no more. */
+  function readOne(calendarId: string, eventId: string, calendar: FakeCalendar): [number, unknown] {
+    const event = fake.events.find(
+      (candidate) => candidate.calendarId === calendarId && candidate.id === eventId,
+    );
+    if (event === undefined) return [404, { error: { code: 404 } }];
+    if (event.status === 'cancelled') return [410, { error: { code: 410 } }];
+    return [200, asGoogleEvent(event, calendar.timeZone, etagOf(event))];
+  }
+
+  /** Creates an event, under the identifier the request chose when it gave one. */
+  async function insert(calendar: FakeCalendar, req: IncomingMessage): Promise<[number, unknown]> {
+    const body: unknown = await readJson(req);
+    fake.written.push(body);
+    const given =
+      typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+    const id = typeof given['id'] === 'string' ? given['id'] : next('faux-evenement');
+    if (fake.events.some((event) => event.calendarId === calendar.id && event.id === id)) {
+      return [409, { error: { code: 409, message: 'The event identifier is duplicated.' } }];
+    }
+    const summary = typeof given['summary'] === 'string' ? given['summary'] : undefined;
+    // A summary holding the outage word makes the first creation break down, as a service out
+    // for a moment would; the next attempt goes through.
+    if (says(summary, FAKE_GOOGLE_OUTAGE_WORD) && !brokenDown.has(summary ?? '')) {
+      brokenDown.add(summary ?? '');
+      return [503, { error: { code: 503 } }];
+    }
+    const event: FakeEvent = {
+      calendarId: calendar.id,
+      id,
+      ...(summary === undefined ? {} : { summary }),
+      ...startOf(given),
+      ...endOf(given),
+      ...(typeof given['location'] === 'string' ? { location: given['location'] } : {}),
+      ...(typeof given['description'] === 'string' ? { description: given['description'] } : {}),
+      ...(Array.isArray(given['recurrence'])
+        ? { recurrence: given['recurrence'].map(String) }
+        : {}),
+    };
+    fake.events.push(event);
+    return [200, asGoogleEvent(event, calendar.timeZone, etagOf(event))];
+  }
+
+  /** The start of a created event: its date, or its wall time read in the zone it gives. */
+  function startOf(
+    given: Record<string, unknown>,
+  ): Pick<FakeEvent, 'date' | 'starts' | 'timeZone'> {
+    const start =
+      typeof given['start'] === 'object' && given['start'] !== null
+        ? (given['start'] as Record<string, unknown>)
+        : {};
+    if (typeof start['date'] === 'string') return { date: start['date'] };
+    if (typeof start['dateTime'] !== 'string') return {};
+    const zone = typeof start['timeZone'] === 'string' ? start['timeZone'] : calendarZone();
+    return {
+      starts: new Date(instantOfWall(start['dateTime'], zone)),
+      ...(typeof start['timeZone'] === 'string' ? { timeZone: start['timeZone'] } : {}),
+    };
+  }
+
+  /** The end of a created event, the same way: its date, or its wall time in its zone. */
+  function endOf(given: Record<string, unknown>): Pick<FakeEvent, 'endDate' | 'ends' | 'timeZone'> {
+    const end =
+      typeof given['end'] === 'object' && given['end'] !== null
+        ? (given['end'] as Record<string, unknown>)
+        : {};
+    if (typeof end['date'] === 'string') return { endDate: end['date'] };
+    if (typeof end['dateTime'] !== 'string') return {};
+    const zone = typeof end['timeZone'] === 'string' ? end['timeZone'] : calendarZone();
+    return {
+      ends: new Date(instantOfWall(end['dateTime'], zone)),
+      ...(typeof end['timeZone'] === 'string' ? { timeZone: end['timeZone'] } : {}),
+    };
+  }
+
+  /** The zone of the calendar itself, for a time given without one: the primary's. */
+  function calendarZone(): string {
+    return fake.calendars.find(({ primary }) => primary === true)?.timeZone ?? 'UTC';
+  }
+
+  /** The wall time of an instant in `zone`, as Google would render it. */
+  function offsetMinutes(instant: Date, zone: string): number {
+    const wall = zonedIso(instant, zone);
+    const asUtc = Date.parse(`${wall.slice(0, 19)}Z`);
+    return Math.round((asUtc - instant.getTime()) / 60_000);
+  }
+
+  /** The instant of a wall time (`2026-01-15T14:30:00`) in `zone`, the zone honored. */
+  /** The instant of a wall time in `zone`, the zone honored; an hour the change of clock removes (02 h 30 the night the clocks move forward) is read after the change, as Google does. */
+  function instantOfWall(wall: string, zone: string): number {
+    const naive = Date.parse(`${wall.slice(0, 19)}Z`);
+    if (Number.isNaN(naive)) return Number.NaN;
+    const first = naive - offsetMinutes(new Date(naive), zone) * 60_000;
+    if (zonedIso(new Date(first), zone).slice(0, 19) === wall.slice(0, 19)) return first;
+    // The wall time does not exist: the change of clock stands between the instant read and
+    // the naive one. From the first instant of the new offset, the wall time asked is read,
+    // carried by what it stood past the last hour the change kept.
+    const offsetAt = (at: number): number => offsetMinutes(new Date(at), zone);
+    let low = first;
+    let high = naive;
+    const before = offsetAt(low);
+    while (high - low > 60_000) {
+      const middle = Math.round((low + high) / 2 / 60_000) * 60_000;
+      if (offsetAt(middle) === before) low = middle;
+      else high = middle;
+    }
+    const asked = naive - Date.parse(`${wall.slice(0, 10)}T00:00:00Z`);
+    const lastWall = zonedIso(new Date(high - 1), zone).slice(0, 19);
+    const gapStart =
+      Date.parse(`${lastWall.slice(0, 10)}T${lastWall.slice(11, 19)}Z`) +
+      1_000 -
+      Date.parse(`${wall.slice(0, 10)}T00:00:00Z`);
+    return high + (asked - gapStart);
+  }
+
+  /** Changes the fields the request gives, under the version it sends, if it still holds. */
+  async function patch(
+    calendar: FakeCalendar,
+    eventId: string,
+    req: IncomingMessage,
+  ): Promise<[number, unknown]> {
+    const event = fake.events.find(
+      (candidate) => candidate.calendarId === calendar.id && candidate.id === eventId,
+    );
+    if (event === undefined) return [404, { error: { code: 404 } }];
+    if (event.status === 'cancelled') return [410, { error: { code: 410 } }];
+    const body: unknown = await readJson(req);
+    fake.written.push(body);
+    if (changedElsewhere(event, body)) return [412, { error: { code: 412 } }];
+    const ifMatch = req.headers['if-match'];
+    if (typeof ifMatch === 'string' && ifMatch !== '' && ifMatch !== etagOf(event)) {
+      return [412, { error: { code: 412 } }];
+    }
+    const given =
+      typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+    if (typeof given['summary'] === 'string') {
+      if (given['summary'] === '') delete event.summary;
+      else event.summary = given['summary'];
+    }
+    // As Google's patch does, the objects merge: a field keeps its value unless the request
+    // gives the other kind, or gives it as null to clear it.
+    const start = given['start'];
+    if (typeof start === 'object' && start !== null) {
+      const asked = start as Record<string, unknown>;
+      if ('date' in asked) {
+        delete event.starts;
+        if (asked['date'] === null) delete event.date;
+        else if (typeof asked['date'] === 'string') event.date = asked['date'];
+      }
+      if ('dateTime' in asked) {
+        delete event.date;
+        if (asked['dateTime'] === null) delete event.starts;
+        else if (typeof asked['dateTime'] === 'string') {
+          const zone =
+            typeof asked['timeZone'] === 'string' ? asked['timeZone'] : calendar.timeZone;
+          event.starts = new Date(instantOfWall(asked['dateTime'], zone));
+        }
+      }
+    }
+    const end = given['end'];
+    if (typeof end === 'object' && end !== null) {
+      const asked = end as Record<string, unknown>;
+      if ('date' in asked) {
+        delete event.ends;
+        if (asked['date'] === null) delete event.endDate;
+        else if (typeof asked['date'] === 'string') event.endDate = asked['date'];
+      }
+      if ('dateTime' in asked) {
+        delete event.endDate;
+        if (asked['dateTime'] === null) delete event.ends;
+        else if (typeof asked['dateTime'] === 'string') {
+          const zone =
+            typeof asked['timeZone'] === 'string' ? asked['timeZone'] : calendar.timeZone;
+          event.ends = new Date(instantOfWall(asked['dateTime'], zone));
+        }
+      }
+    }
+    if (typeof given['location'] === 'string') {
+      if (given['location'] === '') delete event.location;
+      else event.location = given['location'];
+    }
+    if (typeof given['description'] === 'string') {
+      if (given['description'] === '') delete event.description;
+      else event.description = given['description'];
+    }
+    if (Array.isArray(given['recurrence'])) {
+      event.recurrence = given['recurrence'].map(String);
+    }
+    bumpEtag(event);
+    return [200, asGoogleEvent(event, calendar.timeZone, etagOf(event))];
+  }
+
+  /** Deletes an event: it stays as cancelled, and Google then answers 410 about it. */
+  function remove(
+    calendarId: string,
+    eventId: string,
+    ifMatch: string | string[] | undefined,
+  ): [number, unknown] {
+    const event = fake.events.find(
+      (candidate) => candidate.calendarId === calendarId && candidate.id === eventId,
+    );
+    if (event === undefined && /^.+_\d{8}T\d{6}Z$/.test(eventId)) {
+      // An occurrence the rule brings, the way the expansion shows it: deleting it materializes
+      // the exception, cancelled, as Google does — the slot is gone from the series.
+      const at = eventId.lastIndexOf('_');
+      const stamp = eventId.slice(at + 1);
+      const day = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}`;
+      const wall = `${day}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}`;
+      const master = fake.events.find(
+        (candidate) =>
+          candidate.calendarId === calendarId &&
+          candidate.id === eventId.slice(0, at) &&
+          candidate.recurrence !== undefined,
+      );
+      if (master === undefined) return [404, { error: { code: 404 } }];
+      // The stamp of an instance identifier is a UTC instant, as the expansion writes it.
+      const starts = new Date(Date.parse(`${wall}Z`));
+      // As Google sometimes answers, the cancelled occurrence carries its original start alone,
+      // without any time of its own.
+      const made: FakeEvent = {
+        calendarId,
+        id: eventId,
+        status: 'cancelled',
+        ...(master.summary === undefined ? {} : { summary: master.summary }),
+        recurringEventId: master.id ?? '',
+        originalStarts: starts,
+      };
+      fake.events.push(made);
+      return [200, {}];
+    }
+    if (event === undefined) return [404, { error: { code: 404 } }];
+    if (event.status === 'cancelled') return [410, { error: { code: 410 } }];
+    if (changedElsewhere(event, undefined)) return [412, { error: { code: 412 } }];
+    if (typeof ifMatch === 'string' && ifMatch !== '' && ifMatch !== etagOf(event)) {
+      return [412, { error: { code: 412 } }];
+    }
+    event.status = 'cancelled';
+    bumpEtag(event);
+    return [200, {}];
+  }
+
+  /** Moves an event to the destination calendar, its identifier kept. */
+  function move(calendarId: string, eventId: string, destination: string): [number, unknown] {
+    const event = fake.events.find(
+      (candidate) => candidate.calendarId === calendarId && candidate.id === eventId,
+    );
+    if (event === undefined) return [404, { error: { code: 404 } }];
+    if (event.status === 'cancelled') return [410, { error: { code: 410 } }];
+    if (!fake.calendars.some(({ id }) => id === destination)) {
+      return [404, { error: { code: 404 } }];
+    }
+    event.calendarId = destination;
+    bumpEtag(event);
+    const calendar = fake.calendars.find(({ id }) => id === destination);
+    return [200, asGoogleEvent(event, calendar?.timeZone ?? 'UTC', etagOf(event))];
+  }
+
+  /** The occurrences of a series over the window asked, sorted by start. */
+  function instances(
+    calendarId: string,
+    eventId: string,
+    url: URL,
+    zone: string,
+  ): [number, unknown] {
+    const target = fake.events.find(
+      (candidate) => candidate.calendarId === calendarId && candidate.id === eventId,
+    );
+    if (target === undefined) return [404, { error: { code: 404 } }];
+    // The series itself, or one of its instances: the occurrences are the same.
+    const seriesId =
+      target.recurrence !== undefined ? (target.id ?? '') : (target.recurringEventId ?? '');
+    const master = fake.events.find(
+      (event) => event.calendarId === calendarId && event.id === seriesId,
+    );
+    const timeMin = instantOf(url.searchParams.get('timeMin'));
+    const timeMax = instantOf(url.searchParams.get('timeMax'));
+    const showDeleted = url.searchParams.get('showDeleted') === 'true';
+    const page = (() => {
+      const asked = Number(url.searchParams.get('maxResults') ?? '250');
+      return Number.isInteger(asked) && asked > 0
+        ? Math.min(asked, fake.eventsPageSize)
+        : fake.eventsPageSize;
+    })();
+    const offset = Number(url.searchParams.get('pageToken') ?? '0');
+    /** The answer of a listing: a page of the items, the next page named when one remains. */
+    const answerOf = (all: unknown[]): [number, unknown] => {
+      const items = all.slice(offset, offset + page);
+      const nextOffset = offset + items.length;
+      return [
+        200,
+        {
+          kind: 'calendar#events',
+          items,
+          ...(nextOffset < all.length ? { nextPageToken: String(nextOffset) } : {}),
+        },
+      ];
+    };
+    if (master?.recurrence !== undefined) {
+      // The rule is expanded, the way Google does: COUNT, UNTIL, EXDATE, RDATE, and the
+      // exceptions of the series, the deleted ones when `showDeleted` asks them. The series is
+      // expanded in the zone it gives its own times in.
+      const seriesZone = master.timeZone ?? zone;
+      const items = expandSeries(
+        asGoogleEvent(master, seriesZone, etagOf(master)) as never,
+        fake.events
+          .filter((event) => event.calendarId === calendarId && event.recurringEventId === seriesId)
+          .map(
+            (event) => asGoogleEvent(event, event.timeZone ?? seriesZone, etagOf(event)) as never,
+          ),
+        { timeMin, timeMax },
+        showDeleted,
+        seriesZone,
+      );
+      return answerOf(items);
+    }
+    const all = fake.events
+      .filter((event) => event.calendarId === calendarId && event.recurringEventId === seriesId)
+      .filter((event) => withinWindow(event, timeMin, timeMax, zone))
+      .filter((event) => showDeleted || event.status !== 'cancelled')
+      .sort((left, right) => startKey(left, zone).localeCompare(startKey(right, zone)))
+      .map((event) => asGoogleEvent(event, event.timeZone ?? zone, etagOf(event)));
+    return answerOf(all);
   }
 
   /** The instant of an RFC 3339 parameter; `undefined` when absent or unreadable. */
@@ -534,6 +1032,7 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     revoked: [],
     issued: [],
     requests: server.requests,
+    written: [],
     failures: [],
     release() {
       for (const resolve of held.splice(0)) resolve();

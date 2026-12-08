@@ -40,7 +40,24 @@ export interface StoredAction extends Action {
   updatedAt: number;
 }
 
-/** The action as the app reads it: without the reply it belongs to. */
+/**
+ * The keys of the arguments the server filled itself (`serverArgs`), which the app never reads:
+ * the Google id of a calendar, say, which the app only ever sees as its reference. Set once the
+ * tools are known, before the server listens; the run keeps the whole arguments for itself.
+ */
+let hiddenArgKeys: ReadonlySet<string> = new Set();
+
+export function hideArgKeys(keys: readonly (string | undefined)[]): void {
+  hiddenArgKeys = new Set(keys.filter((key): key is string => key !== undefined));
+}
+
+/** The arguments as the app reads them: without the keys the server filled itself. */
+function argsForApp(args: ActionArgs): ActionArgs {
+  if (hiddenArgKeys.size === 0) return args;
+  return Object.fromEntries(Object.entries(args).filter(([key]) => !hiddenArgKeys.has(key)));
+}
+
+/** The action as the app reads it: without the reply it belongs to, nor the server's keys. */
 export function shownAction({
   id,
   tool,
@@ -55,7 +72,7 @@ export function shownAction({
     tool,
     state,
     proposal,
-    args,
+    args: argsForApp(args),
     ...(result === undefined ? {} : { result }),
     ...(failure === undefined ? {} : { failure }),
   };
@@ -235,6 +252,18 @@ export function createActionStore(
     return { ...action, messageId: row.messageId, conversationId, updatedAt: row.updatedAt };
   }
 
+  /**
+   * The version an action's row takes at every change: the clock's time, but strictly increasing,
+   * even when two changes fall in the same millisecond — the version is what a modification or a
+   * review read before waiting for its service, and two changes sharing one would confuse them.
+   */
+  let lastVersion = 0;
+  function version(): number {
+    const at = now();
+    lastVersion = at > lastVersion ? at : lastVersion + 1;
+    return lastVersion;
+  }
+
   /** The action, or the refusal of a transition from the state it is in. */
   function refuse(id: string, conflicts: Record<ActionState, string>): never {
     const row = rowOf(id);
@@ -270,7 +299,7 @@ export function createActionStore(
   ): StoredAction {
     const [row] = db
       .update(actions)
-      .set({ ...set, updatedAt: now() })
+      .set({ ...set, updatedAt: version() })
       .where(and(eq(actions.id, id), inArray(actions.state, from)))
       .returning()
       .all();
@@ -290,7 +319,7 @@ export function createActionStore(
           .where(eq(actions.messageId, messageId))
           .get();
         if (taken !== undefined) throw new ActionError('already_proposed', ALREADY_PROPOSED);
-        const timestamp = now();
+        const timestamp = version();
         const row = db
           .insert(actions)
           .values({
@@ -315,7 +344,11 @@ export function createActionStore(
     edit(id, { args, proposal, readAt }) {
       const [row] = db
         .update(actions)
-        .set({ args: JSON.stringify(args), proposal: JSON.stringify(proposal), updatedAt: now() })
+        .set({
+          args: JSON.stringify(args),
+          proposal: JSON.stringify(proposal),
+          updatedAt: version(),
+        })
         .where(
           and(
             eq(actions.id, id),
@@ -341,7 +374,7 @@ export function createActionStore(
           state: outcome.state,
           result: result === undefined ? null : JSON.stringify(result),
           failure: failure ?? null,
-          updatedAt: now(),
+          updatedAt: version(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))
         .returning()
@@ -363,7 +396,7 @@ export function createActionStore(
           args: JSON.stringify(change.args),
           proposal: JSON.stringify(change.proposal),
           failure: null,
-          updatedAt: now(),
+          updatedAt: version(),
         })
         .where(
           and(
@@ -381,7 +414,7 @@ export function createActionStore(
     markGone(id, readAt) {
       const [row] = db
         .update(actions)
-        .set({ failure: 'gone', updatedAt: now() })
+        .set({ failure: 'gone', updatedAt: version() })
         .where(
           and(
             eq(actions.id, id),
@@ -417,7 +450,11 @@ export function createActionStore(
         // A row this version cannot read is left out, never the whole conversation.
         const action = toAction(row);
         if (action === undefined) continue;
-        byMessage.set(row.messageId, [...(byMessage.get(row.messageId) ?? []), action]);
+        byMessage.set(row.messageId, [
+          ...(byMessage.get(row.messageId) ?? []),
+          // As the app reads it: without the keys the server filled itself.
+          { ...action, args: argsForApp(action.args) },
+        ]);
       }
       return byMessage;
     },

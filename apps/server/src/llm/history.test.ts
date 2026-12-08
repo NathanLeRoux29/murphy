@@ -451,12 +451,13 @@ describe('selectHistory', () => {
       const content = replyWith('Je te propose cette issue.', [
         { ...ACTION, state: 'done', result },
       ]);
+      // The address of a result never reaches the model: the label alone.
       expect(noteOf(content)).toEqual({
         tool: 'report_issue',
         untrustedTitle: ACTION.proposal.title,
         state: 'done',
         outcome: "Done, on the owner's confirmation.",
-        untrustedResult: result,
+        untrustedResult: { label: result.label },
       });
     });
 

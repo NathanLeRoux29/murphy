@@ -88,6 +88,65 @@ describe('the requests to Google', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('posts a JSON body, for a write of the calendar', async () => {
+    let body = '';
+    const { url, requests } = await serve((req, res) => {
+      void readBody(req).then((text) => {
+        body = text;
+        json(res, 200, { value: 'ok' });
+      });
+    });
+    await expect(
+      createGoogleHttp().json(
+        {
+          url: `${url}/events`,
+          method: 'POST',
+          json: { summary: 'Nouveau', start: { dateTime: '2026-12-08T14:30:00' } },
+          accessToken: ACCESS_TOKEN,
+        },
+        answerSchema,
+        signal,
+      ),
+    ).resolves.toEqual({ value: 'ok' });
+    expect(requests[0]?.method).toBe('POST');
+    expect(requests[0]?.headers['content-type']).toBe('application/json');
+    expect(requests[0]?.headers.authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(JSON.parse(body)).toEqual({
+      summary: 'Nouveau',
+      start: { dateTime: '2026-12-08T14:30:00' },
+    });
+  });
+
+  it('sends the version of the event in If-Match, on a patch as on a delete', async () => {
+    const { url, requests } = await serve((req, res) => {
+      if (req.method === 'DELETE') {
+        res.writeHead(204).end();
+        return;
+      }
+      json(res, 200, { value: 'ok' });
+    });
+    const http = createGoogleHttp();
+    await http.json(
+      {
+        url: `${url}/events/1`,
+        method: 'PATCH',
+        json: {},
+        ifMatch: '"v1"',
+        accessToken: ACCESS_TOKEN,
+      },
+      answerSchema,
+      signal,
+    );
+    expect(requests[0]?.method).toBe('PATCH');
+    expect(requests[0]?.headers['if-match']).toBe('"v1"');
+    await http.send(
+      { url: `${url}/events/1`, method: 'DELETE', ifMatch: '"v2"', accessToken: ACCESS_TOKEN },
+      signal,
+    );
+    expect(requests[1]?.method).toBe('DELETE');
+    expect(requests[1]?.headers['if-match']).toBe('"v2"');
+  });
+
   it('turns `invalid_grant` into a lost connection', async () => {
     const { url } = await serve((_req, res) => {
       json(res, 400, { error: 'invalid_grant', error_description: 'Token has been revoked.' });

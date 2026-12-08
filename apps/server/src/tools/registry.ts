@@ -170,6 +170,13 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    */
   proposedNote?(proposal: ActionProposal): JSONValue;
   /**
+   * `true` for a tool whose success `value` may hold a `url` that is for the app alone: the
+   * address of an event of Google Agenda carries the identifier of the calendar inside it, and
+   * the model never gets it (`forModel` takes it out). A tool whose address says nothing
+   * private (the page `read_page` read, the issue `report_issue` opened) leaves it unset.
+   */
+  urlForAppOnly?: boolean;
+  /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
    * stay free of the owner's data: it goes back to the model, never to a log. `outage` marks a
@@ -281,16 +288,33 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
       description: definition.description,
       inputSchema: jsonSchema(() => zodSchema(parameters).jsonSchema),
       execute: (input) => runDefinition(definition, parameters, input, context, admit),
-      toModelOutput: ({ output }) => ({ type: 'json', value: forModel(output) }),
+      toModelOutput: ({ output }) => ({ type: 'json', value: forModel(definition, output) }),
     });
   }
   return tools;
 }
 
-/** The result as the model gets it: without the outage flag, which is for the bubble only. */
-function forModel(result: ToolResult): JSONValue {
-  if (result.ok) return result;
-  return { ok: false, error: result.error };
+/**
+ * The result as the model gets it: without the outage flag, which is for the bubble only, and,
+ * for a tool that says so (`urlForAppOnly`), without the address of a result, which is for the
+ * app alone — the address of an event of Google Agenda carries the identifier of the calendar
+ * inside it. The address of a page `read_page` read, or of an issue `report_issue` opened, says
+ * nothing private: the model keeps it, and may name it to the owner.
+ */
+function forModel(definition: ToolDefinition, result: ToolResult): JSONValue {
+  if (!result.ok) return { ok: false, error: result.error };
+  if (
+    definition.urlForAppOnly === true &&
+    typeof result.value === 'object' &&
+    result.value !== null &&
+    !Array.isArray(result.value) &&
+    'url' in result.value
+  ) {
+    const withoutUrl = { ...(result.value as Record<string, JSONValue>) };
+    delete withoutUrl['url'];
+    return { ok: true, value: withoutUrl };
+  }
+  return result;
 }
 
 const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' });
