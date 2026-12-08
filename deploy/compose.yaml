@@ -1,0 +1,52 @@
+# Serveur de tous les jours de Murphy : le serveur et SearXNG côte à côte.
+# À lancer depuis un clone du dépôt (voir la section Docker du README du serveur) :
+#   docker compose -f deploy/compose.yaml up -d
+# Aucun secret ni chemin absolu ici : tout passe par MURPHY_HOME (défaut ~/murphy),
+# les fichiers d'environnement murphy.env et searxng.env, et l'image construite
+# depuis apps/server/Dockerfile. MURPHY_IMAGE choisit l'étiquette de l'image du
+# serveur (le commit courant pour murphy-update, « latest » sinon).
+
+name: murphy
+
+services:
+  murphy:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    image: murphy-server:${MURPHY_IMAGE:-latest}
+    container_name: murphy
+    restart: unless-stopped
+    stop_grace_period: 20s
+    env_file:
+      - ${MURPHY_HOME:-$HOME/murphy}/murphy.env
+    ports:
+      - '3000:3000'
+    volumes:
+      - type: bind
+        source: ${MURPHY_HOME:-$HOME/murphy}/data
+        target: /data
+        bind:
+          create_host_path: false
+    environment:
+      TZ: Europe/Paris
+      SEARXNG_URL: http://searxng:8080
+    depends_on:
+      - searxng
+
+  searxng:
+    image: searxng/searxng:2026.11.20-cd6d28091@sha256:b513f1ad02c1b0a985d801190eafc3cbcacdf661de8b1fe7b54fa67bafe97a7e
+    container_name: searxng
+    restart: unless-stopped
+    env_file:
+      - ${MURPHY_HOME:-$HOME/murphy}/searxng.env
+    ports:
+      - '127.0.0.1:8080:8080'
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - type: bind
+        source: ../apps/server/searxng/settings.yml
+        target: /etc/searxng/settings.yml
+        read_only: true
+        bind:
+          create_host_path: false

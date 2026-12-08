@@ -1,6 +1,9 @@
 {
   "workspaces": {
-    ".": {},
+    ".": {
+      // Le verrou du script de mise à jour (deploy/murphy-update), utilisé par ses tests.
+      "ignoreBinaries": ["flock"]
+    },
     "packages/shared": {
       "project": ["src/**/*.ts"]
     },
