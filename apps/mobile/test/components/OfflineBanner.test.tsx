@@ -296,7 +296,7 @@ describe('bandeau « Murphy fait dodo »', () => {
       try {
         // Un serveur qui ne répond jamais : la vérification attend son abandon, pas la réponse.
         fetchMock.mockImplementation(
-          (_input: string | URL | Request, init: RequestInit = {}) =>
+          (_input: Parameters<typeof appFetch>[0], init: RequestInit = {}) =>
             new Promise<Response>((_resolve, reject) => {
               init.signal?.addEventListener('abort', () => {
                 reject(init.signal?.reason as Error);
