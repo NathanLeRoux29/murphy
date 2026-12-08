@@ -72,6 +72,8 @@ describe('AssistantMessage compilé par le React Compiler', () => {
     expect(code).toContain('react/compiler-runtime');
   });
 
+  // Le test charge le module compilé et le rend deux fois : sous couverture, quand les
+  // travailleurs de Jest se partagent la machine, les cinq secondes par défaut peuvent manquer.
   it('recrée le renderer quand le texte change : le texte suit et les éléments déjà rendus restent', async () => {
     const Compiled = loadCompiled(code);
     const onCopy = jest.fn();
@@ -86,7 +88,7 @@ describe('AssistantMessage compilé par le React Compiler', () => {
     expect(screen.queryByText('Sec')).toBeNull();
     // Un renderer gardé d'un rendu à l'autre continuerait ses clés : « Premier. » serait recréé.
     expect(screen.getByText('Premier.')).toBe(first);
-  });
+  }, 30_000);
 
   it('ne recrée rien quand seul le statut change', async () => {
     const Compiled = loadCompiled(code);
