@@ -809,6 +809,7 @@ Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecSta
 | Santé du serveur                  | `docker inspect --format '{{.State.Health.Status}}' murphy`                                      |
 | Dernier commit en place           | `cat ~/murphy/.update-state` (et chaque ligne de `update.log`)                                   |
 | Commit en attente de réessai      | `cat ~/murphy/.update-failed` (vide ou absent : rien en attente)                                 |
+| Reprise après interruption        | un `data.old` résiduel est remis en place ou retiré au passage suivant (ligne dans `update.log`) |
 
 Le script écrit dans `update.log` les changements et les erreurs : le commit visé, la construction, la sauvegarde, le résultat, les retours en arrière. Les passages de 5 minutes sans rien à faire n'y écrivent rien, et seules les 1000 dernières lignes sont gardées. Jamais de secret dedans.
 
@@ -844,6 +845,8 @@ MURPHY_IMAGE=<commit> docker compose -f ~/murphy/src/deploy/compose.yaml up -d -
 ```
 
 La mise à jour suivante repartira du dernier `origin/dev` : tant que `dev` n'a pas avancé, le minuteur ne défait pas ton retour arrière.
+
+Quand le script fait lui-même un retour arrière, il remet d'abord le clone sur l'ancien commit et relance le conteneur avec le `compose.yaml` de cette époque (les chemins relatifs du fichier restent justes). L'échange des données passe par un dossier `data.old` : si le PC s'arrête en plein échange, le passage suivant remet `data.old` en place ou le retire, et le dit dans `update.log`.
 
 ## Recherche web avec SearXNG
 

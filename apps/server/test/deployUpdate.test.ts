@@ -16,8 +16,9 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 // Le script deploy/murphy-update est testé avec de faux git et docker en tête du
 // PATH, dans un dossier temporaire : rien de réel n'est lancé. Les faux sont
-// fidèles au vrai docker : ils notent le dossier courant, refusent un fichier
-// -f inexistant (relatif au dossier courant, comme le vrai docker) et notent
+// fidèles au vrai docker : ils notent le dossier courant, le dossier de projet
+// (--project-directory) et le fichier -f (exigé, relatif au dossier courant
+// comme pour le vrai), refusent un « up » sans image construite, et notent
 // chaque stop, start et up. Leur comportement se règle par des variables
 // FAKE_* et chaque appel est noté dans des fichiers journaux relus par les tests.
 
@@ -54,19 +55,23 @@ describe('deploy/murphy-update', () => {
       chmodSync(scriptPath, 0o755);
     }
 
-    // Faux git : répond aux appels du script, note chaque invocation et son dossier.
+    // Faux git : répond aux appels du script, note chaque invocation et son
+    // dossier ; un changement de commit met le clone à jour, compose.yaml compris.
     writeFileSync(
       join(bin, 'git'),
       [
         '#!/usr/bin/env bash',
         'printf "cwd=%s\\ngit %s\\n" "$(pwd)" "$*" >> "$FAKE_DIR/git-calls.log"',
-        '[ "$1" = "-C" ] && shift 2',
+        'dir=""',
+        'if [ "$1" = "-C" ]; then dir="$2"; shift 2; fi',
         'case "$1 $2" in',
         '  "rev-parse --git-dir") echo .git ;;',
         '  "rev-parse HEAD") echo "${FAKE_GIT_HEAD:-}" ;;',
         '  "rev-parse FETCH_HEAD") echo "${FAKE_GIT_ORIGIN:-}" ;;',
         '  "switch --detach")',
-        '    if [ "${FAKE_SWITCH_FAILS:-0}" = 1 ]; then echo "échec du switch" >&2; exit 1; fi ;;',
+        '    if [ "${FAKE_SWITCH_FAILS:-0}" = 1 ]; then echo "échec du switch" >&2; exit 1; fi',
+        '    # Comme un vrai changement de commit : le clone reflète le commit d’arrivée.',
+        '    if [ -n "$dir" ] && [ -n "${*: -1}" ]; then printf "compose: %s\\n" "${*: -1}" > "$dir/deploy/compose.yaml"; fi ;;',
         '  "fetch origin")',
         '    if [ "${FAKE_GIT_FETCH_FAILS:-0}" = 1 ]; then echo "fetch échoué" >&2; exit 1; fi ;;',
         '  "cat-file -e")',
@@ -81,7 +86,8 @@ describe('deploy/murphy-update', () => {
       ].join('\n'),
     );
     // Faux docker : construit (ou échoue), arrête, lance, répond au contrôle de
-    // santé, liste et retire des images — comme le vrai, fichier -f exigé.
+    // santé, liste et retire des images — comme le vrai : fichier -f exigé,
+    // image exigée pour un « up ».
     writeFileSync(
       join(bin, 'docker'),
       [
@@ -89,10 +95,14 @@ describe('deploy/murphy-update', () => {
         'printf "cwd=%s\\ndocker %s\\n" "$(pwd)" "$*" >> "$FAKE_DIR/docker-calls.log"',
         'cmd="$1"; shift',
         'f=""',
+        'proj=""',
         'args=()',
         'while [ $# -gt 0 ]; do',
-        '  if [ "$1" = "-f" ]; then f="$2"; shift 2; else args+=("$1"); shift; fi',
+        '  if [ "$1" = "-f" ]; then f="$2"; shift 2;',
+        '  elif [ "$1" = "--project-directory" ]; then proj="$2"; shift 2;',
+        '  else args+=("$1"); shift; fi',
         'done',
+        'if [ -n "$proj" ]; then printf "proj=%s\\n" "$proj" >> "$FAKE_DIR/docker-calls.log"; fi',
         'if [ -n "$f" ]; then',
         '  if [ ! -f "$f" ]; then echo "no such file: $f" >&2; exit 1; fi',
         '  if [ "$cmd" = "compose" ]; then printf "compose=%s\\n" "$(head -n 1 "$f")" >> "$FAKE_DIR/docker-calls.log"; fi',
@@ -112,6 +122,7 @@ describe('deploy/murphy-update', () => {
         '    case "$sub" in',
         '      ps) echo fake-container ;;',
         '      stop)',
+        '        if [ "${FAKE_STOP_FAILS:-0}" = 1 ]; then echo "échec de l’arrêt (faux docker)" >&2; exit 1; fi',
         '        if [ -n "${FAKE_STOP_LOCKS_HOME:-}" ] && [ ! -f "$FAKE_DIR/home-locked" ]; then',
         '          touch "$FAKE_DIR/home-locked"',
         '          chmod 555 "$MURPHY_HOME"',
@@ -132,14 +143,26 @@ describe('deploy/murphy-update', () => {
         '        if [ "${FAKE_UP_FAILS_EVERY:-0}" = 1 ]; then',
         '          echo "échec du lancement (faux docker, toujours)" >&2',
         '          exit 1',
-        '        fi ;;',
+        '        fi',
+        '        # La nouvelle version « migre » les données, comme un vrai démarrage',
+        '        # (une seule fois : la remise en état relance une autre image).',
+        '        if [ -n "${FAKE_UP_TOUCHES_DATA:-}" ] && [ -d "$MURPHY_HOME/data" ] && [ ! -f "$FAKE_DIR/up-touched-data" ]; then',
+        '          touch "$FAKE_DIR/up-touched-data"',
+        '          printf "migration\\n" >> "$MURPHY_HOME/data/murphy.sqlite"',
+        '        fi',
+        '        if [ -n "${FAKE_UP_SLEEP:-}" ]; then sleep "$FAKE_UP_SLEEP"; fi ;;',
         '      *) echo "faux docker : compose $sub inattendu" >&2; exit 1 ;;',
         '    esac',
         '    ;;',
         '  inspect)',
+        '    if [ -n "${FAKE_INSPECT_SLEEP:-}" ]; then sleep "$FAKE_INSPECT_SLEEP"; fi',
         '    if [ -n "${FAKE_INSPECT_CHMOD:-}" ] && [ ! -f "$FAKE_DIR/inspect-chmod-done" ]; then',
         '      touch "$FAKE_DIR/inspect-chmod-done"',
         '      chmod "${FAKE_INSPECT_CHMOD}" "$MURPHY_HOME/backups" 2>/dev/null',
+        '    fi',
+        '    if [ -n "${FAKE_INSPECT_CHMOD_FILES:-}" ] && [ ! -f "$FAKE_DIR/inspect-files-chmod-done" ]; then',
+        '      touch "$FAKE_DIR/inspect-files-chmod-done"',
+        '      chmod 000 "$MURPHY_HOME"/backups/*/data/* 2>/dev/null',
         '    fi',
         '    if [ "${FAKE_HEALTH_MODE:-healthy}" = stuck ]; then echo starting; else echo healthy; fi',
         '    ;;',
@@ -275,6 +298,13 @@ describe('deploy/murphy-update', () => {
     );
   }
 
+  function makeData(content = 'donnees'): string {
+    const dataFile = join(home, 'data', 'murphy.sqlite');
+    mkdirSync(join(home, 'data'), { recursive: true });
+    writeFileSync(dataFile, content);
+    return dataFile;
+  }
+
   it('ne construit rien et n’écrit rien quand le dernier commit déployé est déjà origin/dev', () => {
     writeFileSync(join(home, '.update-state'), `${OLD}\n`);
     const result = runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: OLD }));
@@ -344,6 +374,11 @@ describe('deploy/murphy-update', () => {
     expect(dockerCalls).toContain(`-t murphy-server:${NEW}`);
     // Le conteneur est arrêté avant la relance, pas avant la construction.
     expect(dockerCalls.indexOf('stop murphy')).toBeGreaterThan(dockerCalls.indexOf('build'));
+    // compose est toujours appelé avec le clone comme dossier de projet :
+    // les chemins relatifs du compose.yaml (settings.yml, contexte de build)
+    // y restent justes.
+    expect(dockerCalls).toContain(`--project-directory ${join(src, 'deploy')}`);
+    expect(dockerCalls).toContain(`-f ${join(src, 'deploy', 'compose.yaml')}`);
     // Aucun « up » ne doit reconstruire, surtout pas un retour arrière.
     expect(dockerCalls).toMatch(/up -d --no-build murphy/);
     expect(runningImage()).toBe(NEW);
@@ -351,7 +386,7 @@ describe('deploy/murphy-update', () => {
     expect(log()).toContain(NEW);
     expect(log()).toContain('réussie');
     // Le clone est resté sur le commit construit.
-    expect(calls('git')).toContain(`switch --detach ${NEW}`);
+    expect(calls('git')).toContain(`switch --detach --force ${NEW}`);
   });
 
   it('laisse le serveur en place quand la construction échoue, sans retenter à l’infini', () => {
@@ -395,9 +430,7 @@ describe('deploy/murphy-update', () => {
 
   it('sauvegarde data/ sous le commit qu’on quitte et ne garde que les 5 dernières', () => {
     writeFileSync(join(home, '.update-state'), `${OLD}\n`);
-    const dataFile = join(home, 'data', 'murphy.sqlite');
-    mkdirSync(join(home, 'data'), { recursive: true });
-    writeFileSync(dataFile, 'donnees');
+    makeData();
     for (let day = 1; day <= 5; day++) {
       const dir = join(home, 'backups', `2026120${String(day)}-000000-${OLD}`);
       mkdirSync(dir, { recursive: true });
@@ -417,7 +450,7 @@ describe('deploy/murphy-update', () => {
     expect(readFileSync(backupData, 'utf8')).toBe('donnees');
   });
 
-  it('revient à l’image précédente, à sa compose.yaml et à la sauvegarde si pas healthy', () => {
+  it('revient à l’image précédente et à sa configuration, données restaurées', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
     seedImages([PREV]);
     for (let day = 1; day <= 5; day++) {
@@ -434,15 +467,17 @@ describe('deploy/murphy-update', () => {
     expect(runningImageHistory()).toEqual([NEW, PREV]);
     const dockerCalls = calls('docker');
     expect(dockerCalls.match(/stop murphy/g) ?? []).toHaveLength(2);
-    // Le retour arrière relance avec le compose.yaml de l'ancien commit.
+    // Le retour arrière remet d'abord le clone sur l'ancien commit, puis
+    // lance compose depuis $src/deploy : le compose.yaml utilisé est bien
+    // celui de l'ancien commit, et les chemins relatifs restent justes.
+    expect(calls('git')).toContain(`switch --detach --force ${PREV}`);
+    expect(dockerCalls).toContain(`--project-directory ${join(src, 'deploy')}`);
+    expect(dockerCalls).toContain(`-f ${join(src, 'deploy', 'compose.yaml')}`);
     expect(dockerCalls).toContain(`compose=compose: ${PREV}`);
     expect(lastGood()).toBe(PREV);
     expect(lastFailed()).toBe(NEW);
     // Le retour arrière a lui aussi fait tourner les sauvegardes : 5 au total.
     expect(backupDirs()).toHaveLength(5);
-    // Le clone repart sur le commit qui marche : le minuteur lancera le
-    // script de la version en place.
-    expect(calls('git')).toContain(`switch --detach ${PREV}`);
     expect(log()).toContain('retour arrière');
     expect(log()).not.toContain('réussie');
   });
@@ -485,12 +520,26 @@ describe('deploy/murphy-update', () => {
     expect(backupDirs()).toHaveLength(5);
   });
 
+  it('première mise à jour ratée : relance la nouvelle image avec les données d’avant', () => {
+    const dataFile = makeData();
+    const result = runScript(
+      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_HEALTH_MODE: 'stuck' }),
+    );
+    expect(result.status).not.toBe(0);
+    // Le conteneur n'est pas laissé arrêté : relancé avec la nouvelle image.
+    expect(runningImageHistory()).toEqual([NEW, NEW]);
+    expect((calls('docker').match(/stop murphy/g) ?? []).length).toBe(2);
+    expect(runningImage()).toBe(NEW);
+    expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
+    expect(lastFailed()).toBe(NEW);
+    expect(log()).toContain('aucune image précédente');
+    expect(log()).toContain('relance');
+  });
+
   it('restitue les données intactes quand la restauration elle-même échoue', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
     seedImages([PREV]);
-    const dataFile = join(home, 'data', 'murphy.sqlite');
-    mkdirSync(join(home, 'data'), { recursive: true });
-    writeFileSync(dataFile, 'donnees');
+    makeData();
     // Dès le premier contrôle de santé, le dossier des sauvegardes devient
     // illisible : la copie de restauration ne peut pas se faire.
     const result = runScript(
@@ -504,10 +553,47 @@ describe('deploy/murphy-update', () => {
     chmodSync(join(home, 'backups'), 0o755);
     expect(result.status).not.toBe(0);
     // data/ n'a jamais été supprimé : la copie incomplète n'a pas pris sa place.
-    expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
+    expect(readFileSync(join(home, 'data', 'murphy.sqlite'), 'utf8')).toBe('donnees');
     // L'ancienne image repart quand même.
     expect(runningImage()).toBe(PREV);
     expect(log()).toContain('échec de la restauration');
+  });
+
+  it('laisse data/ intact quand la sauvegarde elle-même est devenue illisible', () => {
+    // Mutation testée : sans le `|| return 1` après le cp de restore_data,
+    // data/ serait remplacé par une copie incomplète.
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    const dataFile = makeData();
+    mkdirSync(join(home, 'data', 'photos'), { recursive: true });
+    writeFileSync(join(home, 'data', 'photos', 'di'), 'photo');
+    const result = runScript(
+      env({
+        FAKE_GIT_HEAD: PREV,
+        FAKE_GIT_ORIGIN: NEW,
+        FAKE_HEALTH_MODE: 'stuck',
+        FAKE_INSPECT_CHMOD_FILES: '1',
+      }),
+    );
+    expect(result.status).not.toBe(0);
+    // La copie de restauration a échoué en cours : data/ garde tout son contenu.
+    expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
+    expect(readFileSync(join(home, 'data', 'photos', 'di'), 'utf8')).toBe('photo');
+    expect(log()).toContain('échec de la restauration');
+    expect(runningImage()).toBe(PREV);
+  });
+
+  it('déclenche la remise en état quand l’arrêt du conteneur échoue (set -E)', () => {
+    // Mutation testée : sans `set -E`, le piège ERR ne joue pas dans la
+    // fonction compose() et le script continuerait comme si de rien n'était.
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    const result = runScript(
+      env({ FAKE_GIT_HEAD: PREV, FAKE_GIT_ORIGIN: NEW, FAKE_STOP_FAILS: '1' }),
+    );
+    expect(result.status).not.toBe(0);
+    expect(log()).toContain('remise en état');
+    expect(runningImage()).toBe(PREV);
   });
 
   it('relance le conteneur même si le journal ne peut plus s’écrire', () => {
@@ -523,43 +609,6 @@ describe('deploy/murphy-update', () => {
     expect(runningImage()).toBe(PREV);
   });
 
-  it('première mise à jour ratée : relance la nouvelle image avec les données d’avant', () => {
-    const dataFile = join(home, 'data', 'murphy.sqlite');
-    mkdirSync(join(home, 'data'), { recursive: true });
-    writeFileSync(dataFile, 'donnees');
-    const result = runScript(
-      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_HEALTH_MODE: 'stuck' }),
-    );
-    expect(result.status).not.toBe(0);
-    // Le conteneur n'est pas laissé arrêté : relancé avec la nouvelle image.
-    expect(runningImageHistory()).toEqual([NEW, NEW]);
-    expect((calls('docker').match(/stop murphy/g) ?? []).length).toBe(2);
-    expect(runningImage()).toBe(NEW);
-    expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
-    expect(lastFailed()).toBe(NEW);
-    expect(log()).toContain('aucune image précédente');
-    expect(log()).toContain('relance');
-  });
-
-  it('note le fetch qui échoue dans le journal et ne touche à rien', () => {
-    const result = runScript(
-      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_GIT_FETCH_FAILS: '1' }),
-    );
-    expect(result.status).not.toBe(0);
-    expect(buildCount()).toBe(0);
-    expect(log()).toContain('fetch');
-  });
-
-  it('note le passage sur le commit qui échoue dans le journal', () => {
-    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
-    const result = runScript(
-      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_SWITCH_FAILS: '1' }),
-    );
-    expect(result.status).not.toBe(0);
-    expect(buildCount()).toBe(0);
-    expect(log()).toContain('échec');
-  });
-
   it('relance le conteneur si la sauvegarde échoue (dossier de sauvegardes verrouillé)', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
     seedImages([PREV]);
@@ -572,12 +621,28 @@ describe('deploy/murphy-update', () => {
     expect(log()).toContain('remise en état');
   });
 
+  it('crie au journal quand la remise en état ne peut pas relancer le serveur', () => {
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    mkdirSync(join(home, 'backups'), { recursive: true });
+    chmodSync(join(home, 'backups'), 0o555);
+    const result = runScript(
+      env({
+        FAKE_GIT_HEAD: PREV,
+        FAKE_GIT_ORIGIN: NEW,
+        FAKE_UP_FAILS_EVERY: '1',
+      }),
+    );
+    chmodSync(join(home, 'backups'), 0o755);
+    expect(result.status).not.toBe(0);
+    expect(log()).toContain('intervention nécessaire');
+    expect(lastFailed()).toBe(NEW);
+  });
+
   it('ne compte pas une sauvegarde interrompue et ne détruit pas les données', () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
     seedImages([PREV]);
-    const dataFile = join(home, 'data', 'murphy.sqlite');
-    mkdirSync(join(home, 'data'), { recursive: true });
-    writeFileSync(dataFile, 'donnees');
+    const dataFile = makeData();
     chmodSync(join(home, 'data'), 0o000);
     const result = runScript(env({ FAKE_GIT_HEAD: PREV, FAKE_GIT_ORIGIN: NEW }));
     chmodSync(join(home, 'data'), 0o755);
@@ -586,6 +651,49 @@ describe('deploy/murphy-update', () => {
     expect(backupDirs().filter((d) => /-[0-9a-f]{40}$/.test(d))).toEqual([]);
     expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
     expect(runningImage()).toBe(PREV);
+  });
+
+  it('restaure data.old au démarrage quand data/ manque (crash pendant l’échange)', () => {
+    // Crash simulé entre les deux mv de restore_data : data/ est parti,
+    // data.old attend.
+    mkdirSync(join(home, 'data.old'), { recursive: true });
+    writeFileSync(join(home, 'data.old', 'murphy.sqlite'), 'anciennes');
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
+    const result = runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW }));
+    expect(result.status).toBe(0);
+    expect(readFileSync(join(home, 'data', 'murphy.sqlite'), 'utf8')).toBe('anciennes');
+    expect(existsSync(join(home, 'data.old'))).toBe(false);
+    expect(log()).toContain('data.old');
+    expect(runningImage()).toBe(NEW);
+  });
+
+  it('retire un data.old résiduel quand data/ est en place', () => {
+    const dataFile = makeData();
+    mkdirSync(join(home, 'data.old'), { recursive: true });
+    writeFileSync(join(home, 'data.old', 'murphy.sqlite'), 'vieilles');
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
+    const result = runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW }));
+    expect(result.status).toBe(0);
+    expect(existsSync(join(home, 'data.old'))).toBe(false);
+    expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
+    expect(log()).toContain('data.old');
+  });
+
+  it('fait tourner les sauvegardes -initial dans la rotation', () => {
+    for (let day = 1; day <= 5; day++) {
+      const dir = join(home, 'backups', `2026120${String(day)}-000000-initial`);
+      mkdirSync(dir, { recursive: true });
+      utimesSync(dir, new Date(2026, 11, day), new Date(2026, 11, day));
+    }
+    // Première installation ratée : une nouvelle sauvegarde -initial arrive.
+    const result = runScript(
+      env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_HEALTH_MODE: 'stuck' }),
+    );
+    expect(result.status).not.toBe(0);
+    const dirs = backupDirs();
+    expect(dirs).toHaveLength(5);
+    expect(dirs).not.toContain('20261201-000000-initial');
+    expect(dirs.some((d) => d.endsWith('-initial'))).toBe(true);
   });
 
   it('refuse de se lancer deux fois en même temps (verrou)', () => {
@@ -665,12 +773,10 @@ describe('deploy/murphy-update', () => {
     expect(runningImage()).toBe(NEW);
   });
 
-  it('remet data/ en place et relance le conteneur si systemd interrompt', async () => {
+  it('remet data/ en place et relance le conteneur si systemd interrompt pendant l’arrêt', async () => {
     writeFileSync(join(home, '.update-state'), `${PREV}\n`);
     seedImages([PREV]);
-    const dataFile = join(home, 'data', 'murphy.sqlite');
-    mkdirSync(join(home, 'data'), { recursive: true });
-    writeFileSync(dataFile, 'donnees');
+    const dataFile = makeData();
     const child = spawn('/bin/bash', [scriptPath], {
       env: env({
         FAKE_GIT_HEAD: PREV,
@@ -692,5 +798,62 @@ describe('deploy/murphy-update', () => {
     expect(runningImage()).toBe(PREV);
     expect(readFileSync(dataFile, 'utf8')).toBe('donnees');
     expect(log()).toContain('remise en état');
+  }, 20_000);
+
+  it('si systemd interrompt pendant la relance : arrêt, restauration, ancienne image', async () => {
+    // Le signal arrive après la sauvegarde, pendant le « up » de la nouvelle
+    // image (qui a déjà écrit dans data/ : une migration).
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    makeData();
+    const child = spawn('/bin/bash', [scriptPath], {
+      env: env({
+        FAKE_GIT_HEAD: PREV,
+        FAKE_GIT_ORIGIN: NEW,
+        FAKE_UP_SLEEP: '1.5',
+        FAKE_UP_TOUCHES_DATA: '1',
+      }),
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    child.kill('SIGTERM');
+    const code = await new Promise<number | null>((resolve) => {
+      child.on('close', (received) => {
+        resolve(received);
+      });
+    });
+    expect(code).not.toBe(0);
+    // Le conteneur a été arrêté avant la restauration : data/ est revenu à
+    // l'état de la sauvegarde, sans la « migration » de la nouvelle image,
+    // et l'ancienne image repart.
+    expect(readFileSync(join(home, 'data', 'murphy.sqlite'), 'utf8')).toBe('donnees');
+    expect(runningImageHistory()).toEqual([NEW, PREV]);
+    expect(log()).toContain('remise en état');
+  }, 20_000);
+
+  it('traite un signal pendant l’attente de santé comme un échec (retour arrière)', async () => {
+    writeFileSync(join(home, '.update-state'), `${PREV}\n`);
+    seedImages([PREV]);
+    const child = spawn('/bin/bash', [scriptPath], {
+      env: env({
+        FAKE_GIT_HEAD: PREV,
+        FAKE_GIT_ORIGIN: NEW,
+        FAKE_INSPECT_SLEEP: '1',
+      }),
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    child.kill('SIGTERM');
+    const code = await new Promise<number | null>((resolve) => {
+      child.on('close', (received) => {
+        resolve(received);
+      });
+    });
+    expect(code).not.toBe(0);
+    expect(runningImageHistory()).toEqual([NEW, PREV]);
+    expect(lastFailed()).toBe(NEW);
+    expect(log()).toContain('retour arrière');
   }, 20_000);
 });

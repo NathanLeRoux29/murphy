@@ -15,10 +15,10 @@
 #      interrompue reste en .partial, jamais comptée) ;
 #   4. relance avec la nouvelle image, et attente du contrôle de santé
 #      (deux minutes au plus) ;
-#   5. si le serveur ne devient pas healthy, retour à l'image précédente (avec
-#      son compose.yaml), à la sauvegarde des données ; le clone repart sur le
-#      commit en place, le commit raté va dans .update-failed : il ne sera
-#      retenté qu'après un nouveau commit sur dev ;
+#   5. si le serveur ne devient pas healthy, retour à l'image précédente : le
+#      clone est remis sur ce commit (son compose.yaml sert à relancer), la
+#      sauvegarde des données est restituée, le commit raté va dans
+#      .update-failed : il ne sera retenté qu'après un nouveau commit sur dev ;
 #   6. le résultat va dans ${MURPHY_HOME}/update.log, sans aucun secret : les
 #      changements et les erreurs, jamais les passages sans rien à faire ; les
 #      1000 dernières lignes sont gardées.
@@ -52,7 +52,6 @@ backup_dir=""
 had_data=""
 previous=""
 new_commit=""
-compose_file=""
 
 # Infaillible : journaliser ne doit jamais arrêter la mise à jour, même quand
 # le disque est plein ou MURPHY_HOME devenu non inscriptible.
@@ -65,10 +64,12 @@ log() {
   fi
 }
 
-# Le compose.yaml du clone, ou celui d'un commit plus ancien pendant un retour
-# arrière (variable compose_file remplie par rollback et recover).
+# Compose est toujours appelé avec le clone comme dossier de projet et son
+# propre compose.yaml : les chemins relatifs du fichier (le settings.yml de
+# SearXNG, le contexte de construction) restent justes, quel que soit le
+# commit sur lequel se trouve le clone.
 compose() {
-  docker compose -f "${compose_file:-$src/deploy/compose.yaml}" "$@"
+  docker compose --project-directory "$src/deploy" -f "$src/deploy/compose.yaml" "$@"
 }
 
 # Attend que le conteneur murphy réponde au contrôle de santé.
@@ -88,13 +89,14 @@ wait_healthy() {
   done
 }
 
-# Ne garde que les $keep_backups sauvegardes les plus récentes.
+# Ne garde que les $keep_backups sauvegardes les plus récentes (datées d'après
+# le commit quitté, ou -initial pour la première installation).
 prune_backups() {
   local stale old
   # `|| true` : sous set -e, une étape du pipeline sans résultat (grep, head)
   # ne doit pas arrêter le script.
   stale="$(ls -1 "$backups_dir" 2>/dev/null |
-    grep -E '^[0-9]{8}-[0-9]{6}-[0-9a-f]{40}$' |
+    grep -E '^[0-9]{8}-[0-9]{6}(-[0-9a-f]{40}|-initial)$' |
     sort |
     head -n -"$keep_backups" || true)"
   for old in $stale; do
@@ -113,32 +115,21 @@ cleanup_images() {
     grep -E "^$image_base:" || true)
 }
 
-# Remplace data/ par une sauvegarde : copie complète d'abord (copie à côté puis
-# échange), data/ n'est touché que quand la copie est prête. Chaque étape
-# échoue explicitement : en cas d'échec, data/ reste intact. Le second argument
-# dit si data/ existait au moment de la sauvegarde (rien à restaurer sinon).
+# Remplace data/ par une sauvegarde : copie complète d'abord (copie à côté),
+# puis échange par data.old — un crash entre les deux mv laisse data.old seul,
+# remis en place au passage suivant. data/ n'est touché que quand la copie est
+# prête ; chaque étape échoue explicitement : en cas d'échec, data/ reste
+# intact. Le second argument dit si data/ existait au moment de la sauvegarde
+# (rien à restaurer sinon).
 restore_data() {
   local from="$1" had_data="$2"
   [ "$had_data" = 1 ] || return 0
   [ -d "$from/data" ] || return 1
   rm -rf "${MURPHY_HOME:?}/data.tmp" || return 1
   cp -a "$from/data" "$MURPHY_HOME/data.tmp" || return 1
-  rm -rf "${MURPHY_HOME:?}/data" || return 1
+  mv "${MURPHY_HOME:?}/data" "${MURPHY_HOME:?}/data.old" || return 1
   mv "$MURPHY_HOME/data.tmp" "$MURPHY_HOME/data" || return 1
-}
-
-# Le compose.yaml tel qu'il était au commit donné, pour relancer un retour
-# arrière avec la configuration de son époque. Si l'extraction échoue, on
-# renvoie le compose.yaml courant plutôt qu'un chemin qui n'existe pas.
-compose_file_for() {
-  local commit="$1"
-  if git -C "$src" cat-file -e "$commit:deploy/compose.yaml" 2>/dev/null &&
-    git -C "$src" show "$commit:deploy/compose.yaml" >"$MURPHY_HOME/.compose-retour.yaml"; then
-    printf '%s' "$MURPHY_HOME/.compose-retour.yaml"
-  else
-    log "compose.yaml de $commit indisponible : le compose.yaml courant servira"
-    printf '%s' "$src/deploy/compose.yaml"
-  fi
+  rm -rf "${MURPHY_HOME:?}/data.old" || true
 }
 
 # Commit raté : noté, il ne sera retenté qu'après un nouveau commit sur dev ;
@@ -149,32 +140,42 @@ record_failure() {
   prune_backups
 }
 
-# Après un échec : le clone repart sur le commit en place (le minuteur lancera
-# le script de la version qui marche), et le commit raté est noté.
+# Après un échec : le commit raté est noté (le retour du clone sur le commit
+# en place est déjà fait par rollback ou recover).
 conclude_failure() {
-  if [ -n "$previous" ]; then
-    git -C "$src" switch --detach "$previous" >/dev/null 2>&1 ||
-      log "échec du retour du clone sur $previous"
-  fi
   record_failure "$new_commit"
 }
 
 # Fenêtre sensible (conteneur arrêté) : une erreur ou un signal (systemd coupe
 # le service en fin de délai) remet les données en place et relance le
-# conteneur au lieu de laisser le serveur éteint.
+# conteneur au lieu de laisser le serveur éteint. La remise en état ignore les
+# signaux suivants : elle doit aller au bout, quelques secondes au plus.
 recover() {
-  trap - ERR TERM INT
+  trap - ERR
+  trap '' TERM INT
   log "mise à jour interrompue ou en échec : remise en état"
+  compose stop murphy || true
   if [ -n "$backup_dir" ]; then
     restore_data "$backup_dir" "$had_data" ||
       log "échec de la restauration des données : voir $backup_dir"
   fi
   if [ -n "$previous" ]; then
-    compose_file="$(compose_file_for "$previous")" || true
-    MURPHY_IMAGE="$previous" compose up -d --no-build murphy || true
-    git -C "$src" switch --detach "$previous" >/dev/null 2>&1 || true
+    if git -C "$src" switch --detach --force "$previous" >/dev/null 2>&1; then
+      log "clone remis sur $previous : relance avec son compose.yaml"
+    else
+      log "échec du retour du clone sur $previous : relance avec le compose.yaml courant"
+    fi
+    if MURPHY_IMAGE="$previous" compose up -d --no-build murphy; then
+      log "remise en état terminée : image $image_base:$previous en place"
+    else
+      log "l'ancienne image ne repart pas : serveur arrêté, intervention nécessaire"
+    fi
   else
-    MURPHY_IMAGE="$new_commit" compose up -d --no-build murphy || true
+    if MURPHY_IMAGE="$new_commit" compose up -d --no-build murphy; then
+      log "remise en état terminée : conteneur relancé avec la nouvelle image"
+    else
+      log "la nouvelle image ne repart pas : serveur arrêté, intervention nécessaire"
+    fi
   fi
   chmod -R u+rwX "${backups_dir:?}/.partial" 2>/dev/null || true
   rm -rf "${backups_dir:?}/.partial" 2>/dev/null || true
@@ -193,7 +194,13 @@ rollback() {
   restore_data "$1" "$had_data" ||
     log "échec de la restauration des données : voir $1"
   if [ -n "$2" ]; then
-    compose_file="$(compose_file_for "$2")" || true
+    # Le clone repart d'abord sur l'ancien commit : compose sera lancé depuis
+    # $src/deploy avec le compose.yaml de cette époque.
+    if git -C "$src" switch --detach --force "$2" >/dev/null 2>&1; then
+      log "clone remis sur $2 : relance avec son compose.yaml"
+    else
+      log "échec du retour du clone sur $2 : relance avec le compose.yaml courant"
+    fi
     if MURPHY_IMAGE="$2" compose up -d --no-build murphy; then
       if wait_healthy; then
         log "retour arrière terminé : image $image_base:$2 en place, données restaurées depuis $1"
@@ -218,7 +225,16 @@ rollback() {
       log "la nouvelle image ne repart pas : serveur arrêté, intervention nécessaire"
     fi
   fi
-  rm -f "${MURPHY_HOME:?}/.compose-retour.yaml" || true
+}
+
+# Interruption pendant l'attente du contrôle de santé : traitée comme un
+# échec — retour arrière et commit noté, plutôt qu'un script tué sans état.
+health_interrupted() {
+  trap '' TERM INT
+  log "interrompu pendant l'attente du contrôle de santé : retour arrière"
+  rollback "$backup_dir" "$previous"
+  conclude_failure
+  exit 1
 }
 
 main() {
@@ -228,6 +244,21 @@ main() {
   if ! flock -n 9; then
     log "verrou déjà tenu : une mise à jour est déjà en cours, rien à faire"
     return 0
+  fi
+
+  # Reprise après une interruption pendant un échange de données : data.old
+  # seul (data/ manquant) signifie que le script est mort entre les deux mv.
+  if [ -d "$MURPHY_HOME/data.old" ]; then
+    if [ ! -d "$MURPHY_HOME/data" ]; then
+      if mv "$MURPHY_HOME/data.old" "$MURPHY_HOME/data"; then
+        log "data/ manquant mais data.old présent : données restituées depuis data.old"
+      else
+        log "échec de la remise en place de data.old : à voir sur place"
+      fi
+    else
+      rm -rf "${MURPHY_HOME:?}/data.old" || true
+      log "un data.old résiduel a été retiré (échange de données déjà terminé)"
+    fi
   fi
 
   if [ ! -d "$src" ]; then
@@ -266,7 +297,7 @@ main() {
   fi
   log "début : ${deployed:-première installation} → $new_commit"
 
-  if ! git -C "$src" switch --detach "$new_commit"; then
+  if ! git -C "$src" switch --detach --force "$new_commit" >/dev/null 2>&1; then
     log "échec du passage sur $new_commit dans le clone"
     echo "murphy-update : échec du passage sur $new_commit" >&2
     return 1
@@ -289,6 +320,8 @@ main() {
   backup_dir="$backups_dir/$stamp-${deployed:-initial}"
   partial="$backups_dir/.partial"
   trap recover ERR TERM INT
+  # Sans protection : un échec ici (fonction compose) ne déclenche le piège
+  # ERR que grâce à set -E — c'est ce qui lance la remise en état.
   compose stop murphy
   # Un .partial laissé par un passage interrompu peut porter des droits
   # copiés de data/ : on les rouvre avant de le retirer.
@@ -309,15 +342,19 @@ main() {
     conclude_failure
     return 1
   fi
-  # Le conteneur tourne : plus de remise en état à prévoir en cas de signal.
-  trap - ERR TERM INT
+  # Le conteneur tourne : plus de remise en état à prévoir en cas d'erreur,
+  # mais un signal pendant l'attente de santé reste un échec à traiter.
+  trap - ERR
+  trap health_interrupted TERM INT
   if wait_healthy; then
+    trap - TERM INT
     printf '%s\n' "$new_commit" >"$state_file"
     rm -f "$failed_file"
     log "mise à jour réussie : commit $new_commit en place (image $image_base:$new_commit)"
     prune_backups
     cleanup_images
   else
+    trap - TERM INT
     rollback "$backup_dir" "$previous"
     conclude_failure
     return 1
