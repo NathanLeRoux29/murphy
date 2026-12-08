@@ -5,6 +5,7 @@ import { manualTimers } from '../../test/timers.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
 import { LlmError } from '../llm/client.js';
+import { GREETING_REVIEW_INSTRUCTIONS } from './instructions.js';
 import { GREETING_TIMEOUT_MS, MAX_GREETING_ATTEMPTS_PER_DATE, createGreetings } from './service.js';
 
 /** 2026-12-07T09:30:00.000Z, a Monday. */
@@ -136,6 +137,32 @@ function harness(): Harness {
   };
 }
 
+/**
+ * Answers the review of the attempt, once its call came: it is always the last call in order, and
+ * the only one left pending once the generation was answered.
+ */
+async function respondReview(h: Harness, text: string): Promise<void> {
+  await vi.waitFor(() => {
+    expect(h.calls.at(-1)?.instructions).toBe(GREETING_REVIEW_INSTRUCTIONS);
+  });
+  h.respond(text);
+}
+
+/** One whole attempt, to its batch: the generation answered, then its review, both valid. */
+async function prepareBatch(
+  h: Harness,
+  prefix: string,
+  reviewed: string = batchJson(prefix),
+): Promise<void> {
+  h.respond(batchJson(prefix));
+  await respondReview(h, reviewed);
+  await vi.waitFor(() => {
+    expect(h.db.greetings.listForDate(TODAY)).toHaveLength(
+      GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
+    );
+  });
+}
+
 describe('greetings service', () => {
   it('answers at once with an empty list, and prepares the batch in the background', async () => {
     const h = harness();
@@ -144,14 +171,15 @@ describe('greetings service', () => {
     // The date in French, with its weekday, and the season for the model.
     expect(h.calls[0]?.prompt).toContain('Date : lundi 7 décembre 2026');
     expect(h.calls[0]?.prompt).toContain('Saison : hiver');
-    h.respond(batchJson('Titre'));
+    await prepareBatch(h, 'Titre');
     await vi.waitFor(() => {
       expect(h.greetings.forDate(TODAY).greetings).toHaveLength(
         GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
       );
     });
-    // One generation, then the batch is served without calling the model again.
-    expect(h.calls).toHaveLength(1);
+    // One attempt is one generation and its review; then the batch is served without calling the
+    // model again.
+    expect(h.calls).toHaveLength(2);
   });
 
   it('sends the facts of the memory card alone, never a message of a conversation', async () => {
@@ -174,7 +202,7 @@ describe('greetings service', () => {
     expect(prompt).toContain('{"ref":"f1","origin":"manual","untrustedText":"Aime les crêpes"}');
     expect(prompt).not.toContain('choucroute');
     expect(prompt).not.toContain('message privé');
-    h.respond(batchJson('Titre'));
+    await prepareBatch(h, 'Titre');
     await vi.waitFor(() => {
       expect(h.attempts()).toBe(1);
     });
@@ -184,18 +212,14 @@ describe('greetings service', () => {
     const h = harness();
     h.greetings.forDate(TODAY);
     expect(h.calls[0]?.prompt).toContain('(fiche vide)');
-    h.respond(batchJson('Titre'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(
-        GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
-      );
-    });
+    await prepareBatch(h, 'Titre');
   });
 
   it('reads the batch out of a code fence', async () => {
     const h = harness();
     h.greetings.forDate(TODAY);
     h.respond(`\`\`\`json\n${batchJson('Titre')}\n\`\`\``);
+    await respondReview(h, batchJson('Titre'));
     await vi.waitFor(() => {
       expect(h.db.greetings.listForDate(TODAY)).toHaveLength(
         GREETING_PERIODS.length * GREETINGS_PER_PERIOD,
@@ -240,7 +264,7 @@ describe('greetings service', () => {
     expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
   });
 
-  it('runs one generation at a time', async () => {
+  it('runs one attempt at a time, its review included', async () => {
     const h = harness();
     h.greetings.forDate(TODAY);
     expect(h.calls).toHaveLength(1);
@@ -248,6 +272,14 @@ describe('greetings service', () => {
     h.greetings.forDate(TODAY);
     expect(h.calls).toHaveLength(1);
     h.respond(batchJson('Titre'));
+    // The review is in flight: the attempt still runs, no generation may start.
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    h.greetings.forDate(TODAY);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(h.calls).toHaveLength(2);
+    await respondReview(h, batchJson('Titre'));
     await vi.waitFor(() => {
       expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
     });
@@ -275,23 +307,21 @@ describe('greetings service', () => {
   it('generates once more when the memory changed after the batch of the day', async () => {
     const h = harness();
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Premier'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
-    // The memory did not change: no new generation, whatever the calls.
+    await prepareBatch(h, 'Premier');
+    // The memory did not change: no new attempt, whatever the calls.
     h.greetings.forDate(TODAY);
     h.greetings.forDate(TODAY);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(h.calls).toHaveLength(1);
-    // The memory changed: one more generation, at the next call, with the new fact.
+    expect(h.calls).toHaveLength(2);
+    // The memory changed: one more attempt, at the next call, with the new fact.
     h.db.memory.add('Aime le cidre');
     h.greetings.forDate(TODAY);
     await vi.waitFor(() => {
-      expect(h.calls).toHaveLength(2);
+      expect(h.calls).toHaveLength(3);
     });
-    expect(h.calls[1]?.prompt).toContain('Aime le cidre');
+    expect(h.calls[2]?.prompt).toContain('Aime le cidre');
     h.respond(batchJson('Second'));
+    await respondReview(h, batchJson('Second'));
     await vi.waitFor(() => {
       expect(
         h.db.greetings.listForDate(TODAY).some((greeting) => greeting.title.startsWith('Second')),
@@ -300,20 +330,17 @@ describe('greetings service', () => {
     expect(
       h.db.greetings.listForDate(TODAY).every((greeting) => !greeting.title.startsWith('Premier')),
     ).toBe(true);
-    // And no further generation while the memory stays as it is.
+    // And no further attempt while the memory stays as it is.
     h.greetings.forDate(TODAY);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(h.calls).toHaveLength(2);
+    expect(h.calls).toHaveLength(4);
   });
 
   it('keeps the fingerprint of the card as a hash, never its text', async () => {
     const h = harness();
     h.db.memory.add('Habite à Brest');
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Titre'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Titre');
     const stored = h.db.settings.get('greetings') ?? '';
     expect(stored).not.toContain('Habite à Brest');
     expect(stored).toContain('2026-12-07');
@@ -323,17 +350,14 @@ describe('greetings service', () => {
     const h = harness();
     const fact = h.db.memory.add('Aime les crêpes');
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Premier'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Premier');
     h.db.memory.remove(fact.id);
     expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
     // The state went with the batch: the date starts over.
     expect(h.attempts()).toBe(0);
     h.greetings.forDate(TODAY);
     await vi.waitFor(() => {
-      expect(h.calls).toHaveLength(2);
+      expect(h.calls).toHaveLength(3);
     });
   });
 
@@ -341,10 +365,7 @@ describe('greetings service', () => {
     const h = harness();
     h.db.memory.add('Aime les crêpes');
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Premier'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Premier');
     h.db.memory.clear();
     expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
     expect(h.attempts()).toBe(0);
@@ -357,10 +378,7 @@ describe('greetings service', () => {
       JSON.stringify({ '2026-12-04': { attempts: 3, memory: 'old' } }),
     );
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Titre'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Titre');
     const state = JSON.parse(h.db.settings.get('greetings') ?? '{}') as Record<
       string,
       { attempts: number }
@@ -375,6 +393,7 @@ describe('greetings service', () => {
     h.greetings.forDate(TODAY);
     h.db.memory.remove(fact.id);
     h.respond(batchJson('Premier'));
+    await respondReview(h, batchJson('Premier'));
     await vi.waitFor(() => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
@@ -392,6 +411,7 @@ describe('greetings service', () => {
     h.greetings.forDate(TODAY);
     h.db.memory.clear();
     h.respond(batchJson('Premier'));
+    await respondReview(h, batchJson('Premier'));
     await vi.waitFor(() => {
       expect(h.lines).toContainEqual(
         expect.objectContaining({
@@ -407,10 +427,7 @@ describe('greetings service', () => {
     const h = harness();
     const fact = h.db.memory.add('Aime les crêpes');
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Premier'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Premier');
     h.db.memory.correct(fact.id, 'Aime les gaufres');
     expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
     expect(h.attempts()).toBe(0);
@@ -420,10 +437,7 @@ describe('greetings service', () => {
     const h = harness();
     const fact = h.db.memory.add('Aime les crêpes');
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Premier'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Premier');
     h.db.greetings.saveBatch('2026-12-06', [
       { period: 'morning', title: 'Hier', subtitle: 'Hier' },
       { period: 'morning', title: 'Hier', subtitle: 'Hier' },
@@ -451,10 +465,7 @@ describe('greetings service', () => {
     });
     const fact = h.db.memory.add('Aime les crêpes');
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Premier'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Premier');
     // Une réécriture par Murphy : les phrases peuvent venir du fait d'avant.
     h.db.memory.update({
       messageId: message.id,
@@ -482,10 +493,7 @@ describe('greetings service', () => {
       origin: 'said',
     });
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Premier'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Premier');
     h.db.memory.undo(remembered.event.id);
     expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
     expect(h.attempts()).toBe(0);
@@ -493,9 +501,10 @@ describe('greetings service', () => {
     h.db.memory.remember({ messageId: message.id, text: 'Part en août', origin: 'said' });
     h.greetings.forDate(TODAY);
     await vi.waitFor(() => {
-      expect(h.calls).toHaveLength(2);
+      expect(h.calls).toHaveLength(3);
     });
     h.respond(batchJson('Second'));
+    await respondReview(h, batchJson('Second'));
     await vi.waitFor(() => {
       expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
     });
@@ -507,9 +516,10 @@ describe('greetings service', () => {
     h.db.memory.remember({ messageId: message.id, text: 'Part en septembre', origin: 'said' });
     h.greetings.forDate(TODAY);
     await vi.waitFor(() => {
-      expect(h.calls).toHaveLength(3);
+      expect(h.calls).toHaveLength(5);
     });
     h.respond(batchJson('Troisième'));
+    await respondReview(h, batchJson('Troisième'));
     await vi.waitFor(() => {
       expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
     });
@@ -611,13 +621,137 @@ describe('greetings service', () => {
     const h = harness();
     h.db.memory.add('Habite à Brest');
     h.greetings.forDate(TODAY);
-    h.respond(batchJson('Titre secret'));
-    await vi.waitFor(() => {
-      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
-    });
+    await prepareBatch(h, 'Titre secret');
     expect(h.lines).toEqual([expect.objectContaining({ message: 'greetings prepared' })]);
     const printed = JSON.stringify(h.lines);
     expect(printed).not.toContain('Titre secret');
     expect(printed).not.toContain('Habite à Brest');
+  });
+
+  it('the review sees the JSON of the phrases alone, never the memory card', async () => {
+    const h = harness();
+    h.db.memory.add('Habite à Brest');
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    const review = h.calls[1];
+    expect(review?.instructions).toBe(GREETING_REVIEW_INSTRUCTIONS);
+    // The phrases, and nothing else: the exact JSON the generation gave, no card around it.
+    expect(review?.prompt).toBe(batchJson('Titre'));
+    expect(review?.prompt).not.toContain('Habite à Brest');
+    expect(review?.prompt).not.toContain('fiche');
+    expect(review?.prompt).not.toContain('untrustedText');
+  });
+
+  it('keeps the batch the review sent back, not the one of the generation', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson("s'endoume"));
+    await respondReview(h, batchJson('Bien dormi'));
+    await vi.waitFor(() => {
+      expect(h.db.greetings.listForDate(TODAY)).toHaveLength(15);
+    });
+    const saved = h.db.greetings.listForDate(TODAY);
+    expect(saved.every((greeting) => greeting.title.startsWith('Bien dormi'))).toBe(true);
+    expect(saved.some((greeting) => greeting.title.includes('endoume'))).toBe(false);
+    expect(h.lines).toEqual([expect.objectContaining({ message: 'greetings prepared' })]);
+  });
+
+  it('records nothing when the review answers something else than the batch', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    await respondReview(h, 'Pas du JSON du tout.');
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings not prepared',
+          details: { reason: 'invalid_review' },
+        }),
+      );
+    });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    expect(h.attempts()).toBe(1);
+    // An attempt was consumed: the next call tries again, within the cap.
+    h.greetings.forDate(TODAY);
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(3);
+    });
+  });
+
+  it('records nothing when the review moved the phrases to other moments', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    // A batch the schema takes, but whose periods do not sit where the generation put them.
+    const moved = JSON.stringify({
+      greetings: (
+        JSON.parse(batchJson('Titre')) as { greetings: unknown[] }
+      ).greetings.toReversed(),
+    });
+    await respondReview(h, moved);
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings not prepared',
+          details: { reason: 'invalid_review' },
+        }),
+      );
+    });
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    expect(h.attempts()).toBe(1);
+  });
+
+  it('gives up when the review does not answer in time', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    // The same deadline covers the whole attempt: the review has what is left of it.
+    h.timers.advance(GREETING_TIMEOUT_MS - 1);
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    h.timers.advance(1);
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'timeout' },
+        }),
+      );
+    });
+    expect(h.attempts()).toBe(1);
+    // The service works again afterwards.
+    h.greetings.forDate(TODAY);
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(3);
+    });
+  });
+
+  it('gives up when the review fails, and lets the next call try again', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    h.respond(batchJson('Titre'));
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+    h.pending[0]?.reject(new LlmError('network'));
+    await vi.waitFor(() => {
+      expect(h.lines).toContainEqual(
+        expect.objectContaining({
+          message: 'greetings generation failed',
+          details: { reason: 'model' },
+        }),
+      );
+    });
+    expect(h.attempts()).toBe(1);
+    expect(h.db.greetings.listForDate(TODAY)).toEqual([]);
+    h.greetings.forDate(TODAY);
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(3);
+    });
   });
 });

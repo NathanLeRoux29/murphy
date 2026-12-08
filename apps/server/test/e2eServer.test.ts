@@ -9,6 +9,7 @@ import {
   CALENDAR_DELETE_TOOL_NAME,
   CALENDAR_UPDATE_TOOL_NAME,
 } from '../src/tools/calendarWrite.js';
+import { GREETING_MARKER, GREETING_REVIEW_INSTRUCTIONS } from '../src/greetings/instructions.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { FAKE_GOOGLE_OUTAGE_WORD } from './fakeGoogle.js';
@@ -103,6 +104,24 @@ async function start(host?: string) {
 
 function e2eTempFolders(): string[] {
   return readdirSync(tmpdir()).filter((name) => name.startsWith('murphy-e2e-'));
+}
+
+/** The text of the system message of a chat request, `''` without. */
+function systemTextOf(body: unknown): string {
+  const { messages } = (typeof body === 'object' && body !== null ? body : {}) as {
+    messages?: { role?: unknown; content?: unknown }[];
+  };
+  const system = messages?.find((message) => message.role === 'system');
+  return typeof system?.content === 'string' ? system.content : '';
+}
+
+/** The text of the last user message of a chat request, `''` without. */
+function jsonTextOf(body: unknown): string {
+  const { messages } = (typeof body === 'object' && body !== null ? body : {}) as {
+    messages?: { role?: unknown; content?: unknown }[];
+  };
+  const last = messages?.at(-1);
+  return typeof last?.content === 'string' ? last.content : '';
 }
 
 /** An IPv4 address of this machine other than the loopback, if it has one. */
@@ -345,6 +364,32 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     });
     const expected = (JSON.parse(e2eGreetingsBatch()) as { greetings: typeof greetings }).greetings;
     expect(greetings).toEqual(expected);
+  });
+
+  it('recognizes the review of the greetings as a greeting request, and answers it a batch', async () => {
+    const { fake, url } = await startWithFake();
+    const today = new Date().toISOString().slice(0, 10);
+    await vi.waitFor(async () => {
+      const response = await call(`${url}/greetings?date=${today}`);
+      expect(response.status).toBe(200);
+      const { greetings } = (await response.json()) as { greetings: unknown[] };
+      expect(greetings).toHaveLength(E2E_GREETINGS.length);
+    });
+    // Two json calls for the day: the generation, and its review. Both carry the marker, and both
+    // got a batch: the review came back with one, or no batch would be served.
+    const jsonRequests = fake.requests.filter((request) => !request.stream);
+    expect(jsonRequests.length).toBeGreaterThanOrEqual(2);
+    for (const request of jsonRequests) {
+      expect(JSON.stringify(request.body)).toContain(GREETING_MARKER);
+    }
+    const reviews = jsonRequests.filter(
+      (request) => systemTextOf(request.body) === GREETING_REVIEW_INSTRUCTIONS,
+    );
+    expect(reviews).toHaveLength(1);
+    // La relecture ne voit que les phrases : la fiche mémoire n'est pas dans sa demande.
+    const reviewPrompt = jsonTextOf(reviews[0]?.body);
+    expect(reviewPrompt).not.toContain('Début de la fiche mémoire');
+    expect(reviewPrompt).toContain('{"greetings":[');
   });
 
   it('offers the model the agenda, the search in the conversations, the memory, the web search, the page reading, the issue report and the test write tools', async () => {

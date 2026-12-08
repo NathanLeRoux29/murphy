@@ -1,4 +1,4 @@
-import { greetingBatchSchema, type GreetingsResponse } from '@murphy/shared';
+import { greetingBatchSchema, type Greeting, type GreetingsResponse } from '@murphy/shared';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/client.js';
 import { GREETINGS_STATE_KEY } from '../db/greetings.js';
@@ -7,12 +7,12 @@ import { LlmError, type LlmClient } from '../llm/client.js';
 import type { CardFact } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { formatFrenchDate, previousDay, seasonOf, utcDate } from './dates.js';
-import { GREETING_INSTRUCTIONS } from './instructions.js';
+import { GREETING_INSTRUCTIONS, GREETING_REVIEW_INSTRUCTIONS } from './instructions.js';
 
 /** How many times the model may be asked for one date, whatever the outcome: then nothing until the next day. */
 export const MAX_GREETING_ATTEMPTS_PER_DATE = 3;
 
-/** How long one generation may take before it is abandoned. */
+/** How long one attempt — the generation and its review — may take before it is abandoned. */
 export const GREETING_TIMEOUT_MS = 30_000;
 
 /** Where the greetings tell what they prepared, and what failed; satisfied by Fastify's logger. */
@@ -100,9 +100,15 @@ function greetingPrompt(date: string, card: readonly CardFact[]): string {
   ].join('\n');
 }
 
-/** Why a generation stopped, for the log: never a content, only a fixed motif. */
+/** Why an attempt stopped, for the log: never a content, only a fixed motif. */
 type GreetingFailure =
-  'timeout' | 'aborted' | 'model' | 'internal' | 'invalid_output' | 'card_changed';
+  | 'timeout'
+  | 'aborted'
+  | 'model'
+  | 'internal'
+  | 'invalid_output'
+  | 'invalid_review'
+  | 'card_changed';
 
 /** The model's answer as JSON, or `undefined`: a syntax error is one invalid output more. */
 function parseAnswer(raw: string): unknown {
@@ -116,6 +122,13 @@ function parseAnswer(raw: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** Whether the review kept the moments where the generation put them, three per moment. */
+function keptThePeriods(before: readonly Greeting[], after: readonly Greeting[]): boolean {
+  // The batch schema already takes only three per period: the review may not add, drop, or move
+  // one. Its periods must also sit where the generation's did, phrase after phrase.
+  return before.every((greeting, index) => after[index]?.period === greeting.period);
 }
 
 export function createGreetings(deps: {
@@ -147,8 +160,9 @@ export function createGreetings(deps: {
   }
 
   /**
-   * Asks the model for the batch of the date, records it when the answer is valid, and says so.
-   * Never throws: every failure is logged with a fixed motif, and the service goes on.
+   * Asks the model for the batch of the date, has a second call review it, and records the
+   * reviewed batch when it all holds. Never throws: every failure is logged with a fixed motif,
+   * and the service goes on.
    */
   async function generate(
     date: string,
@@ -157,6 +171,8 @@ export function createGreetings(deps: {
     own: AbortController,
   ): Promise<void> {
     const timeout = new AbortController();
+    // One deadline for the whole attempt: the generation and its review share the same timer, so
+    // an attempt stays bounded by `GREETING_TIMEOUT_MS` in total, and no second delay is tuned.
     const timer = timers.setTimeout(() => {
       timeout.abort();
     }, GREETING_TIMEOUT_MS);
@@ -177,6 +193,18 @@ export function createGreetings(deps: {
         log.warn({ reason: 'invalid_output' satisfies GreetingFailure }, 'greetings not prepared');
         return;
       }
+      // The review sees the JSON of the phrases alone, never the card: it cannot pull a fact out
+      // of it, and its answer is held to the same shape as the generation's.
+      const reviewed = await llm.complete({
+        instructions: GREETING_REVIEW_INSTRUCTIONS,
+        prompt: JSON.stringify(parsed.data),
+        signal,
+      });
+      const checked = greetingBatchSchema.safeParse(parseAnswer(reviewed));
+      if (!checked.success || !keptThePeriods(parsed.data.greetings, checked.data.greetings)) {
+        log.warn({ reason: 'invalid_review' satisfies GreetingFailure }, 'greetings not prepared');
+        return;
+      }
       // The card may have lost a fact, or changed, while the model was answering: a batch built
       // on the card of before is never recorded.
       if (memoryFingerprint(db) !== fingerprint) {
@@ -184,7 +212,7 @@ export function createGreetings(deps: {
         return;
       }
       db.transaction(() => {
-        db.greetings.saveBatch(date, parsed.data.greetings);
+        db.greetings.saveBatch(date, checked.data.greetings);
         writeState(date, { attempts: previous.attempts + 1, memory: fingerprint });
       });
       log.info({}, 'greetings prepared');
@@ -199,7 +227,7 @@ export function createGreetings(deps: {
       log.warn({ reason }, 'greetings generation failed');
     } finally {
       timers.clearTimeout(timer);
-      // Freed inside the generation itself: the next call may generate at once.
+      // Freed inside the attempt itself: the next call may generate at once.
       running = false;
       inFlight = undefined;
     }
