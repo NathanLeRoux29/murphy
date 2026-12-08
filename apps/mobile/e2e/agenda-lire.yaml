@@ -1,0 +1,92 @@
+# Lecture de l'agenda : pendant la lecture, la ligne d'état « Murphy regarde ton agenda… »
+# remplace le nom ; la réponse liste les événements du jour avec le nom de l'agenda ; le bouton
+# « 1 étape » déplie « A regardé ton agenda » (libellé de fin du serveur, avec une majuscule).
+# Puis les Réglages : la ligne « Agenda Google » dit « Connecté » et son détail s'ouvre.
+# « qu est ce que j ai demain » fait lire l'agenda du jour fixé du faux Google au faux modèle
+# (E2E_CALENDAR_TRIGGER, dans apps/server/test/e2eServer.ts). Chaque liste d'événements du faux
+# Google prend E2E_CALENDAR_DELAY_MS : la ligne d'état reste à l'écran le temps de la voir.
+appId: dev.murphy.app
+name: Agenda lu, et Réglages connectés
+tags:
+  - agenda
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Dis, qu est ce que j ai demain ?
+- tapOn: Envoyer
+# La ligne d'état pendant la lecture. Une seule attente : elle ne reste que le temps de la lecture.
+- extendedWaitUntil:
+    visible: Murphy regarde ton agenda…
+    timeout: 20000
+# La réponse liste les événements, chacun avec le nom de son agenda.
+- extendedWaitUntil:
+    visible: 'repas de famille toute la journée \(Famille\)'
+    timeout: 20000
+- assertVisible: 'musculation à 9 h \(Agenda principal\)'
+- assertVisible: 'rappel à 8 h \(Famille\)'
+- assertVisible: 'réunion de quartier à 18 h \(Agenda principal\)'
+- takeScreenshot: agenda-lue
+
+# « 1 étape » : la lecture a été la seule étape de la réponse.
+- extendedWaitUntil:
+    visible:
+      id: steps-button
+    timeout: 15000
+- assertVisible: 1 étape
+- assertNotVisible: Ce que Murphy a fait
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    visible:
+      id: steps-list
+    timeout: 15000
+- assertVisible: Ce que Murphy a fait
+- assertVisible:
+    id: step-label
+    text: A regardé ton agenda
+- takeScreenshot: agenda-etapes
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    notVisible:
+      id: steps-list
+    timeout: 15000
+
+# Les Réglages : la ligne « Agenda Google » dit « Connecté », et son détail s'ouvre.
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: calendar-row
+    timeout: 5000
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: calendar-state-text
+      text: Connecté
+    timeout: 15000
+- tapOn:
+    id: calendar-row
+- extendedWaitUntil:
+    visible:
+      id: calendar-detail-sheet
+    timeout: 15000
+- assertVisible: 'Agenda Google · Connecté'
+- assertVisible: Agendas lus
+- assertVisible: Fuseau horaire
+- takeScreenshot: agenda-reglages
+- tapOn:
+    id: calendar-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: calendar-detail-sheet
+    timeout: 15000
