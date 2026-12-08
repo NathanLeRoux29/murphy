@@ -346,6 +346,12 @@ export function frenchDay(day: string): string {
   }).format(instant);
 }
 
+/** The day of the week in French, alone: « mardi ». */
+export function frenchWeekday(day: string): string {
+  const instant = Date.parse(`${day}T12:00:00Z`);
+  return new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', weekday: 'long' }).format(instant);
+}
+
 /** The time as the card and the detail say it: « 14 h 30 », « 14 h ». */
 export function frenchTime(stamp: string): string {
   const time = stamp.includes('T') ? stamp.slice(11) : undefined;
@@ -358,8 +364,9 @@ export function frenchTime(stamp: string): string {
 export function recurrenceText(recurrence: readonly string[] | undefined): string | undefined {
   if (recurrence === undefined) return undefined;
   const rules = recurrence.filter((line) => line.toUpperCase().startsWith('RRULE:'));
-  // One rule alone, without any exception: anything else would need a longer text.
-  if (rules.length !== 1 || recurrence.length !== 1) return 'Se répète';
+  // One rule alone: the EXDATE and RDATE lines say when an occurrence is away, not when the
+  // series repeats, and the text of the rule stands.
+  if (rules.length !== 1) return 'Se répète';
   const parts = new Map<string, string>();
   for (const piece of (rules[0] ?? '').slice(6).split(';')) {
     const [key, value] = piece.split('=');

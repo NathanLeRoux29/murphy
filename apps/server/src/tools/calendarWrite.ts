@@ -27,6 +27,7 @@ import {
   eventIdForAction,
   frenchDay,
   frenchTime,
+  frenchWeekday,
   instantOfEvent,
   instantOfStamp,
   overlapsLine,
@@ -126,6 +127,18 @@ const UNREADABLE_LAST =
   'propose it again later.';
 const UNREADABLE_LAST_FOR_OWNER =
   "La dernière occurrence de la série n'a pas pu être relue. Réessaie dans un instant.";
+const ANOTHER_DAY =
+  'Not proposed: this step does not yet know how to move the whole series to another day, its ' +
+  'rule being what it is. The owner may change this occurrence alone, or do it in Google ' +
+  'Calendar.';
+const ANOTHER_DAY_FOR_OWNER =
+  'Je ne sais pas encore déplacer à un autre jour toutes les occurrences de cette série. Tu ' +
+  'peux modifier seulement celle-ci, ou le faire dans Google Agenda.';
+const ALL_DAY_SWITCH =
+  'Not proposed: changing a whole series to an all-day one, or the reverse, is beyond this ' +
+  'step. The owner may do it in Google Calendar.';
+const ALL_DAY_SWITCH_FOR_OWNER =
+  'Pour passer toute la série en journée entière ou l’inverse, modifie-la dans Google Agenda.';
 const UNREADABLE_CUT =
   'Not carried out: the occurrence the action acts on could not be read back. The series may ' +
   'have been shortened already; check the agenda before asking again.';
@@ -228,6 +241,11 @@ const targetServerArgsSchema = z.object({
       cancelledAfter: z.array(stampSchema).optional(),
       /** Whether an occurrence from the cut on was changed apart: the card says what becomes of it. */
       movedAfter: z.boolean().optional(),
+      /**
+       * The days the move carries the series by, decided at the proposal: the exclusions, the
+       * bound and the day of the week of the new series follow it.
+       */
+      dayShift: z.number().int().optional(),
     })
     .optional(),
 });
@@ -608,10 +626,14 @@ async function collectTarget(
     calendar: ref,
     eventId,
     scope,
+    start: givenStart,
+    allDay: givenAllDay,
   } = modelArgs as {
     calendar: string;
     eventId: string;
     scope?: 'one' | 'following';
+    start?: string;
+    allDay?: boolean;
   };
   try {
     const { signal } = context;
@@ -663,6 +685,32 @@ async function collectTarget(
         // the very same thing. « Seulement celui-ci » needs none of it, and a deletion needs
         // none either: it cuts the series, and no new series is born from it.
         if (occurrences && scope === 'following' && cut !== undefined) {
+          // What the change asks the occurrences to become: the kind (a whole day, or an hour)
+          // and the day the series is carried to. Everything is decided here, before anything
+          // is read, for the card says it and the run only repeats it.
+          const newAllDay =
+            givenAllDay ?? (givenStart === undefined ? allDay : !givenStart.includes('T'));
+          if (newAllDay !== allDay) {
+            throw new ProposalRefusal(ALL_DAY_SWITCH, ALL_DAY_SWITCH_FOR_OWNER);
+          }
+          // The days the move counts: the day the new series starts on, in the zone of the
+          // series, from the day the occurrence acted on held. A whole day is carried by its
+          // dates alone, whatever the zone the instants would read it in.
+          let dayShift = 0;
+          if (givenStart !== undefined && !newAllDay) {
+            const instant = instantOfStamp(givenStart, zone);
+            const inSeries =
+              instant === undefined
+                ? undefined
+                : stampOf(new Date(instant).toISOString(), seriesZone);
+            dayShift =
+              inSeries === undefined ? 0 : daysBetween(cut.slice(0, 10), inSeries.slice(0, 10));
+          } else if (givenStart !== undefined) {
+            dayShift = daysBetween(cut.slice(0, 10), givenStart.slice(0, 10));
+          }
+          if (dayShift !== 0 && !movableToAnotherDay(read.recurrence ?? [])) {
+            throw new ProposalRefusal(ANOTHER_DAY, ANOTHER_DAY_FOR_OWNER);
+          }
           const begin = (instantOfStamp(cut, seriesZone) ?? Number.NaN) - 1_000;
           if (Number.isNaN(begin)) {
             throw new ProposalRefusal(UNREADABLE_LAST, UNREADABLE_LAST_FOR_OWNER);
@@ -721,20 +769,28 @@ async function collectTarget(
           // An occurrence changed apart after the cut — its hour moved, or a field of its own
           // that the series does not hold: the new series brings its slot back at the settings
           // of the series. The one the action acts on is not one of them; the card says it,
-          // before the owner decides.
+          // before the owner decides. The end the rule would give the occurrence stands at its
+          // original hour carried by the length of the series; a place or a description the
+          // series holds, gone from the occurrence, is a change apart too.
           const cutAt = instantOfStamp(cut, seriesZone) ?? Number.NaN;
+          const duration =
+            (instantOfEvent(read.end) ?? Number.NaN) - (instantOfEvent(read.start) ?? Number.NaN);
           movedAfterCut = sorted.some(
             ({ at, one }) =>
               at > cutAt &&
               one.status !== 'cancelled' &&
               one.originalStartTime !== undefined &&
               (instantOfEvent(one.start) !== instantOfEvent(one.originalStartTime) ||
+                (!Number.isNaN(duration) && instantOfEvent(one.end) !== at + duration) ||
                 one.summary !== read.summary ||
-                (one.location !== undefined && one.location !== read.location) ||
-                (one.description !== undefined && one.description !== read.description)),
+                one.location !== read.location ||
+                one.description !== read.description),
           );
           if (movedAfterCut) {
             series = { ...series, movedAfter: true };
+          }
+          if (dayShift !== 0) {
+            series = { ...series, dayShift };
           }
         }
       }
@@ -1003,7 +1059,17 @@ function updateDetail(
     merged.end !== before.end ||
     merged.allDay !== before.allDay
   ) {
-    changes.push(`l'horaire passe de ${spanOf(before)} à ${spanOf(merged)}`);
+    // Carried to another day, the same kind apart: the card names the days. Otherwise the two
+    // spans stand side by side, told short (« 14 h–15 h »).
+    const dayMoved =
+      merged.allDay === before.allDay && merged.start.slice(0, 10) !== before.start.slice(0, 10);
+    changes.push(
+      dayMoved && merged.allDay
+        ? `l'horaire passe du ${frenchDay(before.start.slice(0, 10))} au ${frenchDay(merged.start.slice(0, 10))}`
+        : dayMoved
+          ? `l'horaire passe du ${frenchWeekday(before.start.slice(0, 10))} ${shortSpanOf(before)} au ${frenchWeekday(merged.start.slice(0, 10))} ${shortSpanOf(merged)}`
+          : `l'horaire passe de ${before.allDay ? spanOf(before) : shortSpanOf(before)} à ${merged.allDay ? spanOf(merged) : shortSpanOf(merged)}`,
+    );
   }
   if (merged.location !== before.location) {
     changes.push(
@@ -1058,6 +1124,12 @@ function spanOf(values: { start: string; end: string; allDay: boolean }): string
       : `toute la journée, du ${frenchDay(values.start.slice(0, 10))} au ${frenchDay(last)}`;
   }
   return `de ${frenchTime(values.start)} à ${frenchTime(values.end)}`;
+}
+
+/** The hours of an event, told short: « 14 h–15 h », « toute la journée ». */
+function shortSpanOf(values: { start: string; end: string; allDay: boolean }): string {
+  if (values.allDay) return 'toute la journée';
+  return `${frenchTime(values.start)}–${frenchTime(values.end)}`;
 }
 
 /**
@@ -1154,7 +1226,9 @@ export function createCalendarUpdateTool({
         calendar: cardCalendarOf(destination ?? entry),
       };
       const recurrence = recurrenceText(
-        series === undefined ? snapshot.before.recurrence : series.recurrence,
+        series === undefined
+          ? snapshot.before.recurrence
+          : withShiftedDay(series.recurrence, series.dayShift ?? 0),
       );
       return {
         title: `Modifier l'événement : ${merged.title ?? '(sans titre)'}`,
@@ -1273,6 +1347,72 @@ export function withUntil(
 }
 
 /**
+ * Whether the rule of a series can be carried to another day: a daily rule follows the day of
+ * its start, a weekly one names a single day of the week that moves with it; anything else that
+ * pins days of the month or several days would not hold.
+ */
+function movableToAnotherDay(recurrence: readonly string[]): boolean {
+  const line = recurrence.find((candidate) => /^RRULE:/i.test(candidate));
+  if (line === undefined) return true;
+  const parts = line
+    .slice('RRULE:'.length)
+    .split(';')
+    .filter((piece) => piece !== '');
+  const freq = parts
+    .find((piece) => /^FREQ=/i.test(piece))
+    ?.slice(5)
+    .toUpperCase();
+  const byParts = parts.filter((piece) => /^BY/i.test(piece));
+  if (freq === 'DAILY') return byParts.length === 0;
+  if (freq === 'WEEKLY') {
+    const byday = byParts[0] ?? '';
+    return (
+      byParts.length === 0 ||
+      (byParts.length === 1 && /^BYDAY=/i.test(byday) && /^[A-Z]{2}$/.test(byday.slice(6)))
+    );
+  }
+  return false;
+}
+
+/** The days of the week, as the rules name them. */
+const WEEK_DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+
+/**
+ * The rules with the single day of the week a weekly rule names carried by the days the move
+ * counts (`TU` carried by one becomes `WE`): the new series repeats on the day its first
+ * occurrence stands on. Any other rule comes back as it was.
+ */
+function withShiftedDay(recurrence: readonly string[], shift: number): string[] {
+  if (shift === 0) return [...recurrence];
+  return recurrence.map((line) => {
+    if (!/^RRULE:/i.test(line)) return line;
+    const parts = line
+      .slice('RRULE:'.length)
+      .split(';')
+      .filter((piece) => piece !== '');
+    const freq = parts
+      .find((piece) => /^FREQ=/i.test(piece))
+      ?.slice(5)
+      .toUpperCase();
+    const byParts = parts.filter((piece) => /^BY/i.test(piece));
+    const byday = byParts[0] ?? '';
+    if (
+      freq !== 'WEEKLY' ||
+      byParts.length !== 1 ||
+      !/^BYDAY=/i.test(byday) ||
+      !/^[A-Z]{2}$/.test(byday.slice(6))
+    ) {
+      return line;
+    }
+    const at = WEEK_DAYS.indexOf(byday.slice(6).toUpperCase());
+    if (at === -1) return line;
+    const moved = WEEK_DAYS[(((at + shift) % 7) + 7) % 7] ?? byday.slice(6);
+    const next = parts.map((piece) => (/^BYDAY=/i.test(piece) ? `BYDAY=${moved}` : piece));
+    return `RRULE:${next.join(';')}`;
+  });
+}
+
+/**
  * The rules a new series starts with, from the ones the old series had. The `RRULE` line loses
  * its `COUNT` and its `UNTIL`, and takes its bound alone:
  *
@@ -1311,7 +1451,10 @@ export function ruleForNewSeries(
   },
 ): string[] {
   const shift = options.dayShift ?? 0;
-  const line = recurrence.find((candidate) => /^RRULE:/i.test(candidate)) ?? 'RRULE:';
+  // The day of the week the rule names moves with the series, so that the rule repeats on the
+  // day its first occurrence stands on.
+  const source = withShiftedDay(recurrence, shift);
+  const line = source.find((candidate) => /^RRULE:/i.test(candidate)) ?? 'RRULE:';
   const parts = line
     .slice('RRULE:'.length)
     .split(';')
@@ -1365,7 +1508,7 @@ export function ruleForNewSeries(
   };
   /** The entries of an EXDATE line that cannot be read, to keep them as they were. */
   const unreadableOf = new Map<string, string[]>();
-  for (const candidate of recurrence) {
+  for (const candidate of source) {
     if (!/^EXDATE/i.test(candidate)) continue;
     const colon = candidate.indexOf(':');
     const head = colon === -1 ? candidate : candidate.slice(0, colon);
@@ -1404,7 +1547,7 @@ export function ruleForNewSeries(
       : undefined;
   const lines: string[] = [];
   let exclusionsTold = false;
-  for (const candidate of recurrence) {
+  for (const candidate of source) {
     if (/^RRULE:/i.test(candidate)) {
       lines.push(rebuilt);
       continue;
@@ -1638,9 +1781,10 @@ async function followSeries(
   if (cutInstant === undefined) return { ok: false, error: UNREADABLE_CUT };
   // The new series stands in the zone the series itself gives its times in: the wall times the
   // card holds are the ones of the zone of the card, carried over, so that the rule expands at
-  // the hour the owner chose, whatever the zone each lives in.
-  const startInstant = instantOfStamp(merged.start, zone);
-  const endInstant = instantOfStamp(merged.end, zone);
+  // the hour the owner chose, whatever the zone each lives in. A whole day is kept on its
+  // dates: the instant a zone east of UTC would read it at would carry it to the day after.
+  const startInstant = merged.allDay ? undefined : instantOfStamp(merged.start, zone);
+  const endInstant = merged.allDay ? undefined : instantOfStamp(merged.end, zone);
   const start =
     startInstant === undefined
       ? merged.start
@@ -1650,8 +1794,9 @@ async function followSeries(
       ? merged.end
       : (stampOf(new Date(endInstant).toISOString(), seriesZone) ?? merged.end);
   // The days the move counts: the exclusions and the bound follow the day the series starts on
-  // now, from the one the occurrence the action acts on held.
-  const dayShift = daysBetween(given.slice(0, 10), start.slice(0, 10));
+  // now, from the one the occurrence the action acts on held — decided at the proposal, and
+  // computed here only for the arguments an older shape froze.
+  const dayShift = series.dayShift ?? daysBetween(given.slice(0, 10), start.slice(0, 10));
   // The new series: the values the action asks for, the rules the series had — bound by what
   // the proposal froze — and the identifier of the action, so that a second attempt finds it
   // instead of creating it twice.
@@ -1676,7 +1821,7 @@ async function followSeries(
           allDay: snapshot.before.allDay,
           ...(series.lastOriginal === undefined ? {} : { lastOriginal: series.lastOriginal }),
           ...(series.cancelledAfter === undefined ? {} : { cancelled: series.cancelledAfter }),
-          slotTime: start.slice(11, 16),
+          ...(merged.allDay ? {} : { slotTime: start.slice(11, 16) }),
           dayShift,
         }),
       },

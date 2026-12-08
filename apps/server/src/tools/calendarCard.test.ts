@@ -169,10 +169,21 @@ describe('the card helpers', () => {
       expect(recurrenceText(['RRULE:FREQ=DAILY;BYDAY=MO'])).toBe('Se répète');
       expect(recurrenceText(['RRULE:FREQ=MONTHLY;BYDAY=FR'])).toBe('Se répète');
       expect(recurrenceText(['RRULE:FREQ=YEARLY;BYMONTHDAY=29'])).toBe('Se répète');
-      expect(recurrenceText(['RRULE:FREQ=WEEKLY', 'EXDATE:20270101T100000'])).toBe('Se répète');
       expect(recurrenceText(['RRULE:FREQ=WEEKLY;INTERVAL=0'])).toBe('Se répète');
       expect(recurrenceText(['RDATE:20270101T100000'])).toBe('Se répète');
       expect(recurrenceText(undefined)).toBeUndefined();
+    });
+
+    it('tells the rule behind its exceptions, the EXDATE and RDATE lines aside', () => {
+      expect(recurrenceText(['RRULE:FREQ=WEEKLY', 'EXDATE:20270101T100000'])).toBe(
+        'Chaque semaine',
+      );
+      expect(
+        recurrenceText(['RRULE:FREQ=DAILY;COUNT=6', 'EXDATE;TZID=Europe/Paris:20270107T233000']),
+      ).toBe('Chaque jour');
+      expect(
+        recurrenceText(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=6', 'EXDATE;VALUE=DATE:20270126']),
+      ).toBe('Chaque semaine, le mardi');
     });
   });
 
@@ -375,6 +386,34 @@ describe('the card helpers', () => {
           dayShift: -1,
         }),
       ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261228T225959Z']);
+    });
+
+    it('carries the single day of a weekly rule by the days the move counts', () => {
+      // The series was carried a day later: it now repeats on the Wednesday, the day its first
+      // occurrence stands on.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=6'], {
+          ...CUT_OPTIONS,
+          lastOriginal: '2026-12-29T14:00',
+          dayShift: 1,
+        }),
+      ).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20261230T225959Z']);
+      // Carried a day earlier, the same the other way.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=6'], {
+          ...CUT_OPTIONS,
+          lastOriginal: '2026-12-29T14:00',
+          dayShift: -1,
+        }),
+      ).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261228T225959Z']);
+      // A daily rule carries nothing: its occurrences follow the day of its start.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=6'], {
+          ...CUT_OPTIONS,
+          lastOriginal: '2026-12-29T14:00',
+          dayShift: 1,
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261230T225959Z']);
     });
 
     it('merges the cancelled occurrences into the exclusions of the new series, each told once', () => {

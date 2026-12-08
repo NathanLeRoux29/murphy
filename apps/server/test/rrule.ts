@@ -268,6 +268,10 @@ export function expandSeries(
         etag: master.etag,
         status: 'confirmed',
         ...(master.summary === undefined ? {} : { summary: master.summary }),
+        // As Google does, an occurrence holds what the series holds, its place and its
+        // description with it.
+        ...(master.location === undefined ? {} : { location: master.location }),
+        ...(master.description === undefined ? {} : { description: master.description }),
       } as Partial<CalendarEvent>);
     return {
       ...values,
