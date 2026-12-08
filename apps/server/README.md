@@ -808,8 +808,11 @@ Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecSta
 | Conteneurs en place               | `docker compose -f ~/murphy/src/deploy/compose.yaml ps`                                          |
 | Santé du serveur                  | `docker inspect --format '{{.State.Health.Status}}' murphy`                                      |
 | Dernier commit en place           | `cat ~/murphy/.update-state` (et chaque ligne de `update.log`)                                   |
+| Commit en attente de réessai      | `cat ~/murphy/.update-failed` (vide ou absent : rien en attente)                                 |
 
-Le script écrit dans `update.log` : le commit visé, la construction, la sauvegarde, le résultat, les retours en arrière. Jamais de secret dedans.
+Le script écrit dans `update.log` les changements et les erreurs : le commit visé, la construction, la sauvegarde, le résultat, les retours en arrière. Les passages de 5 minutes sans rien à faire n'y écrivent rien, et seules les 1000 dernières lignes sont gardées. Jamais de secret dedans.
+
+Si un commit n'a jamais réussi son contrôle de santé, le script ne le retente pas à chaque passage : il attend un nouveau commit sur `dev`. Pour retenter quand même (par exemple si le problème venait d'ailleurs), retire `~/murphy/.update-failed` et relance le script.
 
 #### Connexion de l'agenda Google
 
@@ -825,13 +828,13 @@ DB_PATH="$HOME/murphy/data/murphy.sqlite" pnpm google:connect
 
 #### Revenir en arrière à la main
 
-Chaque mise à jour réussie laisse une sauvegarde des données dans `~/murphy/backups/<date>-<commit>/` et une image par commit (`docker image ls 'murphy-server:*'`). Pour revenir à un commit précis :
+Chaque mise à jour réussie laisse une sauvegarde des données dans `~/murphy/backups/<date>-<commit>/`, où `<commit>` est le commit **quitté** à ce moment-là : la sauvegarde contient l'état des données vues par cette image. Il reste aussi une image par commit (`docker image ls 'murphy-server:*'` — le script ne garde que les deux dernières, l'image en place et la précédente). Pour revenir à un commit précis :
 
 ```bash
 MURPHY_IMAGE=<commit> docker compose -f ~/murphy/src/deploy/compose.yaml up -d murphy
 ```
 
-Et pour reprendre les données d'une sauvegarde :
+Et pour reprendre les données qui vont avec cette image : la bonne sauvegarde est **la plus récente dont le nom se termine par `<commit>`** — celle prise au moment où on a quitté ce commit :
 
 ```bash
 docker compose -f ~/murphy/src/deploy/compose.yaml stop murphy

@@ -5,16 +5,21 @@
 # serveur), il travaille dans un clone du dépôt à part (${MURPHY_HOME}/src,
 # jamais dans un dossier de développement) :
 #   1. fetch ; si origin/dev est déjà le dernier commit déployé avec succès
-#      (fichier .update-state), rien à faire ;
+#      (.update-state), ou un commit déjà tenté sans jamais être healthy
+#      (.update-failed), rien à faire, sans même écrire au journal ;
 #   2. construction de l'image, étiquetée avec l'empreinte du commit
 #      (en cas d'échec, le serveur en place continue) ;
 #   3. sauvegarde de data/, conteneur arrêté quelques secondes, dans
-#      ${MURPHY_HOME}/backups/<date>-<commit>/ (les 5 dernières sont gardées) ;
+#      ${MURPHY_HOME}/backups/<date>-<commit quitté>/ (les 5 dernières sont
+#      gardées ; une copie interrompue reste en .partial, jamais comptée) ;
 #   4. relance avec la nouvelle image, et attente du contrôle de santé
 #      (deux minutes au plus) ;
-#   5. si le serveur ne devient pas healthy, retour à l'image précédente et à
-#      la sauvegarde des données ;
-#   6. le résultat va dans ${MURPHY_HOME}/update.log, sans aucun secret.
+#   5. si le serveur ne devient pas healthy, retour à l'image précédente (avec
+#      son compose.yaml), à la sauvegarde des données ; le commit raté va dans
+#      .update-failed : il ne sera retenté qu'après un nouveau commit sur dev ;
+#   6. le résultat va dans ${MURPHY_HOME}/update.log, sans aucun secret : les
+#      changements et les erreurs, jamais les passages sans rien à faire ; les
+#      1000 dernières lignes sont gardées.
 #
 # Tout passe par MURPHY_HOME (défaut ~/murphy) : aucun chemin absolu ici.
 # MURPHY_UPDATE_HEALTH_INTERVAL et MURPHY_UPDATE_HEALTH_TIMEOUT règlent
@@ -28,19 +33,34 @@ export MURPHY_HOME
 src="$MURPHY_HOME/src"
 log_file="$MURPHY_HOME/update.log"
 state_file="$MURPHY_HOME/.update-state"
+failed_file="$MURPHY_HOME/.update-failed"
 backups_dir="$MURPHY_HOME/backups"
 lock_file="$MURPHY_HOME/.update.lock"
 keep_backups=5
+log_lines=1000
 health_timeout="${MURPHY_UPDATE_HEALTH_TIMEOUT:-120}"
 health_interval="${MURPHY_UPDATE_HEALTH_INTERVAL:-5}"
 image_base="murphy-server"
 
+# État de la fenêtre sensible (arrêt du conteneur → relance) : remplis au fil
+# de l'exécution, lus par les gestionnaires d'erreur et d'interruption.
+backup_dir=""
+previous=""
+new_commit=""
+compose_file=""
+
 log() {
   printf '%s %s\n' "$(date '+%F %T%z')" "$*" >>"$log_file"
+  # Le journal raconte les changements et les erreurs ; on borne sa taille.
+  if [ "$(wc -l <"$log_file")" -gt 1200 ]; then
+    tail -n "$log_lines" "$log_file" >"${log_file:?}.tmp" && mv "${log_file:?}.tmp" "$log_file"
+  fi
 }
 
+# Le compose.yaml du clone, ou celui d'un commit plus ancien pendant un retour
+# arrière (variable compose_file remplie par rollback).
 compose() {
-  docker compose -f "$src/deploy/compose.yaml" "$@"
+  docker compose -f "${compose_file:-$src/deploy/compose.yaml}" "$@"
 }
 
 # Attend que le conteneur murphy réponde au contrôle de santé.
@@ -74,28 +94,92 @@ prune_backups() {
   done
 }
 
-rollback() {
-  local backup_dir="$1" previous="$2"
-  log "le serveur n'est pas devenu healthy : retour arrière"
-  compose stop murphy
-  if [ -d "$backup_dir/data" ]; then
-    # Copie d'abord à côté, échange ensuite : si la copie échoue, data/ reste en place.
+# Ne garde que les images des deux derniers commits ; jamais autre image.
+cleanup_images() {
+  local tag
+  while IFS= read -r tag; do
+    if [ "$tag" != "$image_base:$new_commit" ] && [ "$tag" != "$image_base:$previous" ]; then
+      docker image rm "$tag" >/dev/null 2>&1 || true
+    fi
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null |
+    grep -E "^$image_base:" || true)
+}
+
+# Remplace data/ par une sauvegarde, copie à côté puis échange : si la copie
+# échoue, data/ reste en place.
+restore_data() {
+  local from="$1"
+  if [ -d "$from/data" ]; then
     rm -rf "${MURPHY_HOME:?}/data.tmp"
-    cp -a "$backup_dir/data" "$MURPHY_HOME/data.tmp"
+    cp -a "$from/data" "$MURPHY_HOME/data.tmp"
     rm -rf "${MURPHY_HOME:?}/data"
     mv "$MURPHY_HOME/data.tmp" "$MURPHY_HOME/data"
   fi
-  if [ -n "$previous" ]; then
-    MURPHY_IMAGE="$previous" compose up -d murphy
+}
+
+# Le compose.yaml tel qu'il était au commit donné, pour relancer un retour
+# arrière avec la configuration de son époque.
+compose_file_for() {
+  local commit="$1"
+  if git -C "$src" cat-file -e "$commit:deploy/compose.yaml" 2>/dev/null; then
+    git -C "$src" show "$commit:deploy/compose.yaml" >"$MURPHY_HOME/.compose-retour.yaml"
+    printf '%s' "$MURPHY_HOME/.compose-retour.yaml"
+  else
+    # Commit d'avant deploy/ : le compose.yaml courant fera l'affaire.
+    printf '%s' "$src/deploy/compose.yaml"
+  fi
+}
+
+# Commit raté : noté, il ne sera retenté qu'après un nouveau commit sur dev ;
+# les sauvegardes tournent aussi après un échec, pour ne pas remplir le disque.
+record_failure() {
+  printf '%s\n' "$1" >"$failed_file"
+  log "mise à jour en échec : commit $1, retenté seulement après un nouveau commit sur dev"
+  prune_backups
+}
+
+# Fenêtre sensible (conteneur arrêté) : une erreur ou un signal (systemd coupe
+# le service en fin de délai) remet les données en place et relance le
+# conteneur au lieu de laisser le serveur éteint.
+recover() {
+  trap - ERR TERM INT
+  log "mise à jour interrompue ou en échec : remise en état"
+  if [ -n "$backup_dir" ]; then
+    restore_data "$backup_dir"
+  fi
+  MURPHY_IMAGE="${previous:-$new_commit}" compose up -d --no-build murphy || true
+  exit 1
+}
+
+rollback() {
+  # La remise en état doit aller au bout même si systemd tape : quelques
+  # secondes au plus, puis le conteneur est relancé.
+  trap - ERR
+  trap '' TERM INT
+  log "le serveur n'est pas devenu healthy : retour arrière"
+  compose stop murphy || true
+  restore_data "$1" || log "échec de la restauration des données : voir $1"
+  if [ -n "$2" ]; then
+    compose_file="$(compose_file_for "$2")"
+    MURPHY_IMAGE="$2" compose up -d --no-build murphy
     if wait_healthy; then
-      log "retour arrière terminé : image $image_base:$previous en place, données restaurées depuis $backup_dir"
+      log "retour arrière terminé : image $image_base:$2 en place, données restaurées depuis $1"
     else
       log "retour arrière : le serveur n'est toujours pas healthy, à voir sur place"
     fi
   else
-    # Première mise à jour : pas d'image précédente vers laquelle revenir.
-    log "aucune image précédente connue : le conteneur avec la nouvelle image reste en place"
+    # Première mise à jour : pas d'image précédente ; on relance la nouvelle
+    # image avec les données d'avant la mise à jour, plutôt que de laisser le
+    # serveur éteint.
+    log "aucune image précédente connue : relance du conteneur avec la nouvelle image et les données d'avant la mise à jour"
+    MURPHY_IMAGE="$new_commit" compose up -d --no-build murphy
+    if wait_healthy; then
+      log "conteneur relancé, le serveur répond à nouveau"
+    else
+      log "le conteneur relancé ne répond toujours pas, à voir sur place"
+    fi
   fi
+  rm -f "${MURPHY_HOME:?}/.compose-retour.yaml"
 }
 
 main() {
@@ -118,69 +202,82 @@ main() {
     return 1
   fi
 
-  # La comparaison se fait avec le dernier commit déployé avec succès, pas avec
-  # l'emplacement du clone : un clone neuf comme un échec de construction
-  # doivent déclencher une mise à jour, pas un « rien à faire ».
   if ! git -C "$src" fetch origin dev; then
     log "fetch a échoué : origin/dev injoignable, nouvel essai au prochain passage"
     echo "murphy-update : fetch a échoué (origin/dev injoignable)" >&2
     return 1
   fi
-  local new_commit
-  new_commit="$(git -C "$src" rev-parse origin/dev)"
+  # La comparaison se fait avec le dernier commit déployé avec succès, pas avec
+  # l'emplacement du clone : un clone neuf comme un échec de construction
+  # doivent déclencher une mise à jour, pas un « rien à faire ».
+  new_commit="$(git -C "$src" rev-parse FETCH_HEAD)"
+  if [ -f "$failed_file" ] && [ "$(head -n 1 "$failed_file")" = "$new_commit" ]; then
+    # Déjà tenté et jamais healthy : le journal raconte déjà l'échec, on
+    # retentera au prochain commit sur dev.
+    return 0
+  fi
   local deployed=""
   if [ -f "$state_file" ]; then
     deployed="$(head -n 1 "$state_file")"
+    previous="$deployed"
   fi
   if [ "$new_commit" = "$deployed" ]; then
-    log "origin/dev déjà déployé ($new_commit) : rien à faire"
+    # Passage sans rien à faire : pas de ligne au journal (toutes les 5 min).
     return 0
   fi
   log "début : ${deployed:-première installation} → $new_commit"
 
-  git -C "$src" switch --detach "$new_commit"
-
-  local previous=""
-  if [ -f "$state_file" ]; then
-    previous="$(head -n 1 "$state_file")"
+  if ! git -C "$src" switch --detach "$new_commit"; then
+    log "échec du passage sur $new_commit dans le clone"
+    echo "murphy-update : échec du passage sur $new_commit" >&2
+    return 1
   fi
 
   # Construction : en cas d'échec, le serveur en place continue.
-  if ! docker build -f apps/server/Dockerfile -t "$image_base:$new_commit" "$src"; then
+  if ! docker build -f "$src/apps/server/Dockerfile" -t "$image_base:$new_commit" "$src"; then
     log "échec de la construction de l'image $image_base:$new_commit : le serveur en place continue"
     return 1
   fi
   log "image $image_base:$new_commit construite"
 
-  # Sauvegarde des données, conteneur arrêté quelques secondes. Pendant cette
-  # fenêtre, tout échec relance le conteneur avec l'image connue : le serveur
-  # ne doit pas rester arrêté à cause d'une sauvegarde manquée.
-  relaunch_on_backup_failure() {
-    log "échec pendant l'arrêt ou la sauvegarde : relance du conteneur"
-    MURPHY_IMAGE="${previous:-$new_commit}" compose up -d murphy || true
-    exit 1
-  }
-  trap relaunch_on_backup_failure ERR
-  compose stop murphy
-  local stamp backup_dir
+  # Sauvegarde des données, conteneur arrêté quelques secondes. La copie passe
+  # par .partial, renommé seulement quand elle est complète : une sauvegarde
+  # interrompue n'est jamais comptée ni restaurée.
+  local stamp partial
   stamp="$(date +%Y%m%d-%H%M%S)"
-  backup_dir="$backups_dir/$stamp-$new_commit"
-  mkdir -p "$backup_dir"
+  backup_dir="$backups_dir/$stamp-${deployed:-$new_commit}"
+  partial="$backups_dir/.partial"
+  trap recover ERR TERM INT
+  compose stop murphy
+  # Un .partial laissé par un passage interrompu peut porter des droits
+  # copiés de data/ : on les rouvre avant de le retirer.
+  chmod -R u+rwX "$partial" 2>/dev/null || true
+  rm -rf "$partial"
+  mkdir -p "$backups_dir" "$partial"
   if [ -d "$MURPHY_HOME/data" ]; then
-    cp -a "$MURPHY_HOME/data" "$backup_dir/data"
+    cp -a "$MURPHY_HOME/data" "$partial/data"
     log "données sauvegardées dans $backup_dir"
   else
     log "pas encore de données à sauvegarder (premier lancement)"
   fi
-  trap - ERR
+  mv "$partial" "$backup_dir"
 
-  MURPHY_IMAGE="$new_commit" compose up -d murphy
+  if ! MURPHY_IMAGE="$new_commit" compose up -d --no-build murphy; then
+    rollback "$backup_dir" "$previous"
+    record_failure "$new_commit"
+    return 1
+  fi
+  # Le conteneur tourne : plus de remise en état à prévoir en cas de signal.
+  trap - ERR TERM INT
   if wait_healthy; then
     printf '%s\n' "$new_commit" >"$state_file"
+    rm -f "$failed_file"
     log "mise à jour réussie : commit $new_commit en place (image $image_base:$new_commit)"
     prune_backups
+    cleanup_images
   else
     rollback "$backup_dir" "$previous"
+    record_failure "$new_commit"
     return 1
   fi
 }
