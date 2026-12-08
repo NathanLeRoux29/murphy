@@ -5,6 +5,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 
 import {
   calendarEdit,
+  carriedEndDate,
   frenchDateLong,
   frenchTime,
   MAX_EVENT_TITLE_LENGTH,
@@ -76,6 +77,9 @@ const PROBLEM_TEXTS = {
   end: 'La fin doit être après le début.',
 } as const;
 
+/** What a breakdown (`503 unavailable`) says, in the issue's own words. */
+const UNAVAILABLE_TEXT = 'Google Agenda ne répond pas. Réessaie dans un instant.';
+
 /** The length of an event, in minutes, when the panel offers it as one of its lengths. */
 function durationOf(form: CalendarForm): Duration | null {
   if (form.allDay) return null;
@@ -113,7 +117,9 @@ export function CalendarEditPanel({
   const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
 
   const resolved = resolvedForm(form, endMode, duration);
-  const edit = calendarEdit(card, args, before, resolved);
+  /** What « Enregistrer » sends, end day carried with the start day: the fields show exactly it. */
+  const shown: CalendarForm = { ...resolved, endDate: carriedEndDate(before, resolved) };
+  const edit = calendarEdit(card, args, before, shown);
 
   function change(next: Partial<CalendarForm>) {
     setForm((current) => ({ ...current, ...next }));
@@ -133,8 +139,13 @@ export function CalendarEditPanel({
       if (outcome.ok) {
         onClose();
         announcePolitely('Proposition modifiée');
+        return outcome;
       }
-      return outcome;
+      // A breakdown the server answers `unavailable`: said in the issue's own words, whatever
+      // wording the server carries — the owner reads the same sentence each time.
+      return outcome.status === 503
+        ? { ok: false, message: UNAVAILABLE_TEXT }
+        : { ok: false, message: outcome.message };
     });
   }
 
@@ -167,13 +178,13 @@ export function CalendarEditPanel({
       >
         <Text style={styles.fieldText}>{frenchDateLong(form.date)}</Text>
       </Pressable>
-      {(form.allDay || form.endDate !== form.date) && (
+      {shown.endDate !== shown.date && (
         <>
           <Text style={styles.label}>Fin</Text>
           <Pressable
             testID="action-edit-enddate"
             accessibilityRole="button"
-            accessibilityLabel={`Fin : ${frenchDateLong(form.endDate)}`}
+            accessibilityLabel={`Fin : ${frenchDateLong(shown.endDate)}`}
             accessibilityState={{ disabled: busy }}
             disabled={busy}
             style={[sheetStyles.input, styles.field]}
@@ -181,7 +192,7 @@ export function CalendarEditPanel({
               setPicker('enddate');
             }}
           >
-            <Text style={styles.fieldText}>{frenchDateLong(form.endDate)}</Text>
+            <Text style={styles.fieldText}>{frenchDateLong(shown.endDate)}</Text>
           </Pressable>
         </>
       )}
@@ -193,7 +204,19 @@ export function CalendarEditPanel({
         disabled={busy}
         style={styles.switchRow}
         onPress={() => {
-          change({ allDay: !form.allDay });
+          // An event that ended at the very next midnight (23 h → 0 h) is one evening: whole
+          // day, it takes the start's day alone, not two.
+          const next = !form.allDay;
+          if (
+            next &&
+            !form.allDay &&
+            form.endDate === dayShifted(form.date, 1) &&
+            form.end === '00:00'
+          ) {
+            change({ allDay: true, endDate: form.date });
+          } else {
+            change({ allDay: next });
+          }
         }}
       >
         <Text style={styles.switchText}>Toute la journée</Text>
@@ -395,7 +418,16 @@ export function CalendarEditPanel({
             if (picker === 'date') change({ date: dayOf(date) });
             else if (picker === 'enddate') change({ endDate: dayOf(date) });
             else if (picker === 'start') change({ start: timeOf(date) });
-            else change({ end: timeOf(date) });
+            else {
+              const time = timeOf(date);
+              // An end hour that follows the start on the same day needs no other day: an event
+              // that ended at the next midnight comes back to the start's day.
+              if (form.endDate !== form.date && time > form.start) {
+                change({ end: time, endDate: form.date });
+              } else {
+                change({ end: time });
+              }
+            }
           }}
           onDismiss={() => {
             setPicker(null);

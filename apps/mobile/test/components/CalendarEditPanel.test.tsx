@@ -14,46 +14,17 @@ import { ActionCards } from '../../src/components/ActionCards';
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
 import { ACTION_ID, CALENDAR_REF, calendarAction, OTHER_CALENDAR_REF } from '../fakeServer';
 
-// Le sélecteur de date et d'heure est un module natif : une doublure le remplace, qui répond ce
-// que le téléphone donnerait (le 9 décembre pour une date, l'heure de `mockGivenTime`). Le nom
-// préfixé `mock` est ce que babel-jest autorise à traverser la fabrique du `jest.mock`.
-let mockGivenTime = new Date(2026, 11, 8, 16, 30, 0, 0);
+// Le sélecteur de date et d'heure est un module natif : une doublure le remplace (voir le
+// fichier partagé), qui répond ce que le téléphone donnerait.
+import { mockGivenTime } from '../mockDateTimePicker';
+
 jest.mock('@react-native-community/datetimepicker', () => {
-  const { View, Pressable } = jest.requireActual<typeof import('react-native')>('react-native');
-  function MockPicker({
-    testID,
-    mode,
-    onValueChange,
-    onDismiss,
-  }: {
-    testID: string;
-    mode: 'date' | 'time';
-    onValueChange: (event: unknown, date: Date) => void;
-    onDismiss: () => void;
-  }) {
-    const given = mode === 'date' ? new Date(2026, 11, 9, 12, 0, 0, 0) : mockGivenTime;
-    return (
-      <View testID={testID} accessibilityLabel={`picker ${mode}`}>
-        <Pressable
-          testID={`${testID}-set`}
-          onPress={() => {
-            onValueChange({ nativeEvent: { timestamp: 0, utcOffset: 0 } }, given);
-          }}
-        />
-        <Pressable
-          testID={`${testID}-dismiss`}
-          onPress={() => {
-            onDismiss();
-          }}
-        />
-      </View>
-    );
-  }
-  return { __esModule: true, default: MockPicker };
+  const { MockDateTimePicker } =
+    jest.requireActual<typeof import('../mockDateTimePicker')>('../mockDateTimePicker');
+  return { __esModule: true, default: MockDateTimePicker };
 });
 
-const UNAVAILABLE =
-  'Google Agenda ne répond pas. Ta proposition est gardée, réessaie dans un instant.';
+const UNAVAILABLE = 'Google Agenda ne répond pas. Réessaie dans un instant.';
 
 function fakeHandlers(outcome: ActionOutcome = { ok: true }) {
   return {
@@ -278,7 +249,7 @@ describe('le panneau « Modifier » de l’agenda', () => {
 
   it('la durée qui franchit minuit porte la fin au lendemain', async () => {
     const handlers = await openEdit();
-    mockGivenTime = new Date(2026, 11, 8, 23, 30, 0, 0);
+    mockGivenTime.current = new Date(2026, 11, 8, 23, 30, 0, 0);
 
     // Le début passe à 23 h 30, la durée de 1 h finit à 0 h 30 le lendemain : la date de fin
     // apparaît, portée au 9 décembre.
@@ -295,6 +266,83 @@ describe('le panneau « Modifier » de l’agenda', () => {
     expect(handlers.edit).toHaveBeenCalledWith(
       ACTION_ID,
       expect.objectContaining({ start: '2026-12-08T23:30', end: '2026-12-09T00:30' }) as unknown,
+    );
+  });
+
+  it('la date déplacée porte la fin avec elle : le champ Fin reste caché et l’envoi suit', async () => {
+    const handlers = await openEdit();
+
+    // La doublure donne le 9 décembre : l'événement d'un jour passe au 9, sa fin avec lui.
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.queryByTestId('action-edit-enddate')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-09T14:30', end: '2026-12-09T15:30' }) as unknown,
+    );
+  });
+
+  it('le début ramené en arrière après une durée qui passait minuit : la fin redevient du même jour', async () => {
+    const handlers = await openEdit();
+
+    // Le début passe à 23 h 30, la durée de 1 h finit à 0 h 30 le 9 : la date de fin apparaît.
+    mockGivenTime.current = new Date(2026, 11, 8, 23, 30, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-start'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    await fireEvent.press(screen.getByTestId('action-edit-duration-60'));
+    expect(screen.getByTestId('action-edit-enddate')).toBeOnTheScreen();
+
+    // Le début repasse à 10 h : la durée de 1 h finit à 11 h le même jour, la date de fin s'en va.
+    mockGivenTime.current = new Date(2026, 11, 8, 10, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-start'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.queryByTestId('action-edit-enddate')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08T10:00', end: '2026-12-08T11:00' }) as unknown,
+    );
+  });
+
+  it('l’heure de fin seule, sur un événement qui finissait le lendemain : la fin revient au jour du début', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const night = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T23:00', end: '2026-12-09T00:30' },
+        },
+      },
+    });
+    const handlers = await openEdit(night);
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mercredi 9 décembre');
+
+    mockGivenTime.current = new Date(2026, 11, 8, 23, 45, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-end'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    // 23 h 45 suit 23 h 0 le même jour : la fin ne parle plus du lendemain.
+    expect(screen.queryByTestId('action-edit-enddate')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08T23:00', end: '2026-12-08T23:45' }) as unknown,
     );
   });
 
@@ -358,6 +406,36 @@ describe('le panneau « Modifier » de l’agenda', () => {
     await fireEvent.press(screen.getByTestId('action-edit-cancel'));
     expect(screen.queryByTestId('action-edit')).toBeNull();
     expect(handlers.edit).not.toHaveBeenCalled();
+  });
+
+  it('la bascule « Toute la journée » depuis un événement qui finit à minuit pile : un seul jour', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte.');
+    const evening = calendarAction({
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-08T23:00', end: '2026-12-09T00:00' },
+        },
+      },
+    });
+    const handlers = await openEdit(evening);
+    expect(screen.getByTestId('action-edit-enddate')).toHaveTextContent('mercredi 9 décembre');
+
+    await fireEvent.press(screen.getByTestId('action-edit-allday'));
+
+    // Une soirée de 23 h à 0 h devient une journée entière d'un seul jour, pas deux.
+    expect(screen.queryByTestId('action-edit-enddate')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08', end: '2026-12-08', allDay: true }) as unknown,
+    );
   });
 
   it('le compteur suit le titre, 120 au plus', async () => {

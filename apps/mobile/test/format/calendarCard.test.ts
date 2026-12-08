@@ -65,6 +65,24 @@ describe('heures et dates en français', () => {
     );
   });
 
+  it('un événement horaire sur plusieurs jours porte ses deux jours, à l’œil et à voix haute', () => {
+    expect(slotShort({ start: '2026-12-11T18:00', end: '2026-12-13T20:00', allDay: false })).toBe(
+      'du ven. 11 déc. 18 h au dim. 13 déc. 20 h',
+    );
+    expect(slotLong({ start: '2026-12-11T18:00', end: '2026-12-13T20:00', allDay: false })).toBe(
+      'du vendredi 11 décembre 18 h au dimanche 13 décembre 20 h',
+    );
+  });
+
+  it('un événement qui finit à minuit pile le lendemain reste sur un seul jour', () => {
+    expect(slotShort({ start: '2026-12-11T23:00', end: '2026-12-12T00:00', allDay: false })).toBe(
+      'ven. 11 déc. · 23 h–0 h',
+    );
+    expect(slotLong({ start: '2026-12-11T23:00', end: '2026-12-12T00:00', allDay: false })).toBe(
+      'vendredi 11 décembre, de 23 h à 0 h',
+    );
+  });
+
   it('dit le chevauchement en toutes lettres, un ou plusieurs', () => {
     const one: CalendarCard['overlaps'] = {
       count: 1,
@@ -215,14 +233,16 @@ describe('les échecs par motif', () => {
     });
   });
 
-  it('plus là : la carte se réduit à une ligne grise, au titre barré', () => {
+  it('plus là : la carte se réduit à une ligne grise, au titre barré, sans mot hors maquette', () => {
     const content = actionContent(calendarAction({ state: 'failed', failure: 'gone' }));
     expect(content.line).toEqual({
       mark: '⊘',
-      lead: 'Événement introuvable',
+      lead: 'Cet événement n’est plus dans ton agenda',
       label:
-        'Événement introuvable : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
+        'Cet événement n’est plus dans ton agenda : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
     });
+    expect(content.lineStruck).toBe(true);
+    expect(content.lineGrey).toBe(true);
     expect(content.announcement).toBe('Cet événement n’est plus dans ton agenda');
   });
 

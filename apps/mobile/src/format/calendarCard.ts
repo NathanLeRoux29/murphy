@@ -94,6 +94,22 @@ interface Slot {
   allDay: boolean;
 }
 
+/** The day after a day, `YYYY-MM-DD`. */
+function nextDay(day: string): string {
+  return new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Whether a timed event ends at the very midnight that follows its start (23 h → 0 h): it reads
+ * as one evening, on the start's day alone.
+ */
+function endsAtNextMidnight(event: Slot): boolean {
+  return (
+    nextDay(event.start.slice(0, 10)) === event.end.slice(0, 10) &&
+    event.end.slice(11, 16) === '00:00'
+  );
+}
+
 /** The slot for the eye: « mar. 8 déc. · 14 h 30–15 h 30 », « mar. 8 déc. · toute la journée ». */
 export function slotShort(event: Slot): string {
   if (event.allDay) {
@@ -101,7 +117,10 @@ export function slotShort(event: Slot): string {
       ? `${frenchDateShort(event.start)} · toute la journée`
       : `du ${frenchDateShort(event.start)} au ${frenchDateShort(event.end)} · toute la journée`;
   }
-  return `${frenchDateShort(event.start)} · ${frenchRange(event)}`;
+  if (event.start.slice(0, 10) === event.end.slice(0, 10) || endsAtNextMidnight(event)) {
+    return `${frenchDateShort(event.start)} · ${frenchRange(event)}`;
+  }
+  return `du ${frenchDateShort(event.start)} ${frenchTime(event.start)} au ${frenchDateShort(event.end)} ${frenchTime(event.end)}`;
 }
 
 /** The slot for screen readers: « mardi 8 décembre, de 14 h 30 à 15 h 30 ». */
@@ -112,7 +131,10 @@ export function slotLong(event: Slot): string {
       ? `${day}, toute la journée`
       : `du ${frenchDateLong(event.start)} au ${frenchDateLong(event.end)}, toute la journée`;
   }
-  return `${day}, de ${frenchTime(event.start)} à ${frenchTime(event.end)}`;
+  if (event.start.slice(0, 10) === event.end.slice(0, 10) || endsAtNextMidnight(event)) {
+    return `${day}, de ${frenchTime(event.start)} à ${frenchTime(event.end)}`;
+  }
+  return `du ${frenchDateLong(event.start)} ${frenchTime(event.start)} au ${frenchDateLong(event.end)} ${frenchTime(event.end)}`;
 }
 
 /** What the card says of the events the period crosses, written out, never color alone. */
@@ -245,8 +267,8 @@ export function calendarContent(action: Action, card: CalendarCard): ActionConte
   };
   const goneLine: FoldedLine = {
     mark: '⊘',
-    lead: 'Événement introuvable',
-    label: lineLabel(card, 'Événement introuvable'),
+    lead: FAILURES.gone.announcement,
+    label: lineLabel(card, FAILURES.gone.announcement),
   };
   const failure = action.failure === undefined ? undefined : FAILURES[action.failure];
   const gone = action.state === 'failed' && action.failure === 'gone';
@@ -291,6 +313,8 @@ export function calendarContent(action: Action, card: CalendarCard): ActionConte
     editable: card.operation !== 'delete' && card.writableCalendars !== undefined,
     /** The title is struck out once the event is gone from the agenda: deleted, gone, cancelled. */
     lineStruck: calendarStruck(action, card),
+    /** A grey line, no green mark of success: a failed action that folded. */
+    lineGrey: gone,
   };
 }
 
@@ -366,6 +390,16 @@ export function calendarForm(card: CalendarCard): CalendarForm | null {
 export type CalendarProblem = 'title' | 'titleLength' | 'end';
 
 /**
+ * The end day the panel shows and « Enregistrer » sends: moving the start day carries the end day
+ * with it, when the end stood on the start's day — a one-day event moved elsewhere stays one day,
+ * a span keeps its own end. The panel derives what it displays from this very function, so that
+ * the field never shows another end than the one that will be sent.
+ */
+export function carriedEndDate(before: CalendarForm, form: CalendarForm): string {
+  return form.endDate === before.date && form.date !== before.date ? form.date : form.endDate;
+}
+
+/**
  * The arguments « Enregistrer » sends: the form, trimmed, over the arguments of the action (its
  * part kept, its portée with them); whether they change anything from the form read `before`,
  * whether the server may take them, and what blocks them. A creation names the calendar it goes
@@ -381,10 +415,7 @@ export function calendarEdit(
   form: CalendarForm,
 ): { args: ActionArgs; changed: boolean; valid: boolean; problem: CalendarProblem | null } {
   const title = form.title.trim();
-  // Moving the start day carries the end day with it, when the end stood on the start's day:
-  // a one-day event moved elsewhere stays one day, a span keeps its own end.
-  const endDate =
-    form.endDate === before.date && form.date !== before.date ? form.date : form.endDate;
+  const endDate = carriedEndDate(before, form);
   const start = form.allDay ? form.date : `${form.date}T${form.start}`;
   const end = form.allDay ? endDate : `${endDate}T${form.end}`;
   const location = form.location.trim();
