@@ -696,8 +696,22 @@ describe('CALCULATE_INSTRUCTIONS', () => {
     expect(CALCULATE_INSTRUCTIONS).toContain('simplifie-la et reformule-la');
   });
 
-  it('send the currency rates to the web search, the tool knows none', () => {
-    expect(CALCULATE_INSTRUCTIONS).toContain('taux de change');
+  it('teach the currency conversions at the daily rate of the ECB, and to cite its date', () => {
+    const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) => line.includes('Devises'));
+    expect(rule).toContain('120 USD to EUR');
+    expect(rule).toContain('Banque centrale européenne');
+    expect(rule).toContain('rateDate');
+    // A stale answer is the last known rate: the model says so, it does not stay silent on it.
+    expect(rule).toContain('stale');
+    expect(rule).toContain('derniers taux connus');
+    // With no rate at all, the tool says so: the model relays it, or falls back to the web
+    // search, instead of reading the refusal as a typo.
+    expect(rule).toContain('taux sont indisponibles');
+    expect(rule).toContain('cherche un taux sur le web');
+    // A currency the table does not know is another case, while the rates are there: the
+    // currency is not in the list of the ECB, which the model says.
+    expect(rule).toContain('unknown symbol');
+    expect(rule).toContain('liste de la BCE');
   });
 
   it('tell the model to reword a refused expression, not to insist', () => {

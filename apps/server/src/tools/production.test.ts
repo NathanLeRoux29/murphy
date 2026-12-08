@@ -4,6 +4,7 @@ import { fakePageReader } from '../../test/fakePageReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
+import type { CurrencyRatesService, RatesOutcome } from './currencyRates.js';
 import { createProductionTools } from './production.js';
 
 const fetchStub = vi.fn();
@@ -98,5 +99,27 @@ describe('createProductionTools', () => {
       value: { number: 3 },
     });
     expect(pages.urls).toHaveLength(3);
+  });
+
+  it('runs the currency conversions of calculate on the rates it is given', async () => {
+    const outcome: RatesOutcome = {
+      ok: true,
+      stale: false,
+      rates: { date: '2026-12-04', rates: { EUR: '1', USD: '1.25' } },
+    };
+    const rates: CurrencyRatesService = { rates: () => Promise.resolve(outcome) };
+    const tools = createProductionTools({ rates }).all();
+    const calculate = tools.find((tool) => tool.name === 'calculate');
+    expect(await calculate?.execute({ expression: '120 USD to EUR' }, toolContext())).toMatchObject(
+      { ok: true, value: { result: '96 EUR', rateDate: '2026-12-04' } },
+    );
+  });
+
+  it('refuses a currency conversion when no rates are given, like an unknown symbol', async () => {
+    const tools = createProductionTools({}).all();
+    const calculate = tools.find((tool) => tool.name === 'calculate');
+    const result = await calculate?.execute({ expression: '120 USD to EUR' }, toolContext());
+    expect(result).toMatchObject({ ok: false });
+    expect(result !== undefined && !result.ok ? result.error : '').toMatch(/unknown symbol "USD"/);
   });
 });

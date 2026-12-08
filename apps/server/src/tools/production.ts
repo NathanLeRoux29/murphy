@@ -1,6 +1,7 @@
 import { storedSourceUrls } from '../db/storedSources.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
 import { createCalculateTool } from './calculate.js';
+import type { CurrencyRatesService } from './currencyRates.js';
 import { createCalendarEventsTool } from './calendarEvents.js';
 import {
   createCalendarCreateTool,
@@ -19,12 +20,14 @@ import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
 /**
  * The services Murphy's tools run on. Without `web`, there is no web search nor page read at all;
  * without `issues` (the repository's, on GitHub), no `report_issue`; without `calendar` (the
- * owner's Google Calendar), neither `calendar_events` nor the three writes of the agenda.
+ * owner's Google Calendar), neither `calendar_events` nor the three writes of the agenda; without
+ * `rates` (the daily file of the ECB), `calculate` knows no currency.
  */
 export interface ToolServices {
   web?: WebSearchServices | undefined;
   issues?: IssueTracker | undefined;
   calendar?: WritableCalendarClient | undefined;
+  rates?: CurrencyRatesService | undefined;
 }
 
 /**
@@ -33,10 +36,15 @@ export interface ToolServices {
  * search (`WEB_SEARCH_INSTRUCTIONS`). The calculation, the search in the earlier conversations and
  * the memory are always there: they run on nothing but themselves and the database.
  */
-export function createProductionTools({ web, issues, calendar }: ToolServices): ToolRegistry {
+export function createProductionTools({
+  web,
+  issues,
+  calendar,
+  rates,
+}: ToolServices): ToolRegistry {
   return createToolRegistry([
     createDateTimeTool(),
-    createCalculateTool(),
+    createCalculateTool({ ...(rates === undefined ? {} : { rates }) }),
     createSearchConversationsTool(),
     createMemoryTool(),
     ...(calendar === undefined

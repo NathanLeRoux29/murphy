@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { toolContext } from '../../test/toolContext.js';
 import { CALCULATE_TOOL_NAME, createCalculateTool } from './calculate.js';
+import {
+  createCurrencyRatesService,
+  type CurrencyRatesService,
+  type RatesOutcome,
+} from './currencyRates.js';
 import { createToolRegistry, toSdkTools, type ToolResult } from './registry.js';
 
 const CONTEXT = toolContext();
@@ -384,6 +389,198 @@ describe('the expression the tool refuses', () => {
       expect(spawns).toBeGreaterThan(after);
     },
   );
+});
+
+/**
+ * The daily file the fake ECB serves the currency tests: rates chosen so the conversions come out
+ * on plain numbers, and one that repeats, dated. The quotes are single, as in the real file.
+ */
+const RATES_FILE = `<?xml version="1.0" encoding="UTF-8"?>
+<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/21/2005">
+<Cube>
+<Cube time='2026-12-04'>
+<Cube currency='USD' rate='1.25'/>
+<Cube currency='JPY' rate='150'/>
+<Cube currency='GBP' rate='0.5'/>
+<Cube currency='SEK' rate='3'/>
+</Cube>
+</Cube>
+</gesmes:Envelope>`;
+
+/** The rates of the fake ECB, fresh, or the last known ones when `stale` says so. */
+function ratesServiceOf(outcome: RatesOutcome): CurrencyRatesService {
+  return { rates: () => Promise.resolve(outcome) };
+}
+
+/** A rates service that counts its calls: what « the rates are not consulted » means. */
+function countingRates(outcome: RatesOutcome): {
+  service: CurrencyRatesService;
+  calls: () => number;
+} {
+  let calls = 0;
+  return {
+    service: {
+      rates: () => {
+        calls += 1;
+        return Promise.resolve(outcome);
+      },
+    },
+    calls: () => calls,
+  };
+}
+
+/** The rates of the fake ECB, read from its file. */
+function freshRates(): CurrencyRatesService {
+  return createCurrencyRatesService({ read: () => Promise.resolve(RATES_FILE) });
+}
+
+const FRESH: RatesOutcome = {
+  ok: true,
+  stale: false,
+  rates: { date: '2026-12-04', rates: { EUR: '1', USD: '1.25', JPY: '150', GBP: '0.5', SEK: '3' } },
+};
+
+/** Runs one expression through a tool wired to `rates`, and gives the whole value or error. */
+async function calculatedWithRates(
+  expression: string,
+  rates: CurrencyRatesService,
+): Promise<
+  | { ok: true; value: { result: string; rateDate: string; stale?: true } }
+  | { ok: false; error: string }
+> {
+  const tool = createCalculateTool({ rates });
+  const parameters = tool.parameters.safeParse({ expression });
+  if (!parameters.success) return { ok: false, error: 'Invalid arguments: expression' };
+  const result: ToolResult = await tool.execute(parameters.data, CONTEXT);
+  return result.ok
+    ? { ok: true, value: result.value as { result: string; rateDate: string; stale?: true } }
+    : { ok: false, error: result.error };
+}
+
+describe('the currency conversions', () => {
+  it('converts a currency into another at the rate of the file, and gives its date', async () => {
+    await expect(calculatedWithRates('120 USD to EUR', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '96 EUR', rateDate: '2026-12-04' },
+    });
+    await expect(calculatedWithRates('120 USD to JPY', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '14400 JPY', rateDate: '2026-12-04' },
+    });
+    await expect(calculatedWithRates('3.5 EUR to USD', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '4.375 USD', rateDate: '2026-12-04' },
+    });
+    await expect(calculatedWithRates('10 GBP to USD', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '25 USD', rateDate: '2026-12-04' },
+    });
+  });
+
+  it('accepts an expression as the amount, and the French decimal comma', async () => {
+    await expect(calculatedWithRates('3 * 40 USD to EUR', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '96 EUR', rateDate: '2026-12-04' },
+    });
+    await expect(calculatedWithRates('1200,50 USD to EUR', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '960.4 EUR', rateDate: '2026-12-04' },
+    });
+  });
+
+  it('accepts the codes however they are cased, and « in » for « to »', async () => {
+    await expect(calculatedWithRates('120 usd to eur', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '96 EUR', rateDate: '2026-12-04' },
+    });
+    await expect(calculatedWithRates('120 USD in EUR', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '96 EUR', rateDate: '2026-12-04' },
+    });
+  });
+
+  it('answers a division that repeats, cut at fifteen significant digits', async () => {
+    await expect(calculatedWithRates('1 SEK to USD', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '0.416666666666667 USD', rateDate: '2026-12-04' },
+    });
+  });
+
+  it('says when the rates are the last known ones, and still converts with them', async () => {
+    const stale: RatesOutcome = { ...FRESH, stale: true };
+    await expect(calculatedWithRates('120 USD to EUR', ratesServiceOf(stale))).resolves.toEqual({
+      ok: true,
+      value: { result: '96 EUR', rateDate: '2026-12-04', stale: true },
+    });
+  });
+
+  it('answers a clear error for an unknown currency, without anything internal', async () => {
+    const refused = await calculatedWithRates('120 XDX to EUR', freshRates());
+    expect(refused).toMatchObject({ ok: false });
+    const { error } = refused as { error: string };
+    expect(error).toMatch(/unknown symbol "XDX"/);
+    expect(error).not.toMatch(/\n/);
+    expect(error).not.toMatch(/rate|Bank|ecb/i);
+  });
+
+  it('answers a clear error when no rate is known at all, without anything internal', async () => {
+    const refused = await calculatedWithRates('120 USD to EUR', ratesServiceOf({ ok: false }));
+    expect(refused).toMatchObject({ ok: false });
+    const { error } = refused as { error: string };
+    expect(error).toMatch(/^Currency rates are unavailable/);
+    expect(error).not.toMatch(/\n/);
+  });
+
+  it('does not consult the rates for a conversion of plain units', async () => {
+    const { service, calls } = countingRates(FRESH);
+    await expect(calculatedWithRates('10 bar to psi', service)).resolves.toEqual({
+      ok: true,
+      value: { result: '145.037737738703 psi' },
+    });
+    await expect(calculatedWithRates('10 kip to lbf', service)).resolves.toEqual({
+      ok: true,
+      value: { result: '10000 lbf' },
+    });
+    expect(calls()).toBe(0);
+  });
+
+  it('refuses an amount that is not a plain number, and says so', async () => {
+    // A unit glued to the amount, a complex result, parentheses that do not balance: none of
+    // them means anything once a rate is applied.
+    const withUnit = await calculatedWithRates('5 km USD to EUR', freshRates());
+    expect(withUnit).toMatchObject({ ok: false });
+    expect(withUnit.ok ? '' : withUnit.error).toMatch(/plain number/);
+    const complex = await calculatedWithRates('sqrt(-1) USD to EUR', freshRates());
+    expect(complex).toMatchObject({ ok: false });
+    expect(complex.ok ? '' : complex.error).toMatch(/plain number/);
+    const unbalanced = await calculatedWithRates('1) + (2 USD to EUR', freshRates());
+    expect(unbalanced).toMatchObject({ ok: false });
+    expect(unbalanced.ok ? '' : unbalanced.error).toMatch(/^Invalid expression/);
+    // The plain amounts still convert.
+    await expect(calculatedWithRates('120 USD to EUR', freshRates())).resolves.toMatchObject({
+      ok: true,
+      value: { result: '96 EUR', rateDate: '2026-12-04' },
+    });
+  });
+
+  it('still converts the plain units when the rates are wired', async () => {
+    await expect(calculatedWithRates('10 bar to kPa', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '1000 kPa' },
+    });
+    await expect(calculatedWithRates('2 min to s', freshRates())).resolves.toEqual({
+      ok: true,
+      value: { result: '120 s' },
+    });
+  });
+
+  it('lets the tool without any rates service refuse a currency like an unknown symbol', async () => {
+    const tool = createCalculateTool();
+    const parameters = tool.parameters.safeParse({ expression: '120 USD to EUR' });
+    const result: ToolResult = await tool.execute(parameters.data ?? {}, CONTEXT);
+    expect(result).toMatchObject({ ok: false });
+    expect(result.ok ? '' : result.error).toMatch(/unknown symbol "USD"/);
+  });
 });
 
 describe('the name the server instructions point to', () => {

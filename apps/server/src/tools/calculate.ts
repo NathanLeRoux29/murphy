@@ -4,6 +4,7 @@ import { object, string } from 'zod';
 
 import type { ToolDefinition, ToolWording } from './registry.js';
 import { buildWorkerSource } from './calculateWorker.js';
+import type { CurrencyRatesService } from './currencyRates.js';
 
 /** The tool's name, as the model calls it: the system instructions follow whether it is offered. */
 export const CALCULATE_TOOL_NAME = 'calculate';
@@ -118,6 +119,27 @@ const SHADOWED_UNITS: readonly (readonly [RegExp, string])[] = [
 
 /** The resolved path of mathjs, as the worker requires it, whatever the working directory. */
 const mathjsPath = createRequire(import.meta.url).resolve('mathjs');
+
+/**
+ * A currency conversion the model wrote: an amount, then the source code and the target one. The
+ * codes are read however they are cased, and only ones the rates table knows are currencies —
+ * anything else (a unit of three letters, say) goes to the sandbox as any expression would.
+ */
+const CURRENCY_CONVERSION = /^(.+?)\s+([A-Za-z]{3})\s+(?:to|in)\s+([A-Za-z]{3})\s*$/;
+
+/** A real number without a unit, as the worker formats one: the only thing a rate converts. */
+const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+/**
+ * The message when no rate is known at all and the codes are no units of the sandbox: the bank
+ * is the problem, not the expression. A word of its own, instead of the refusal of an unknown
+ * symbol, which would read like a typo.
+ */
+const RATES_UNAVAILABLE =
+  'Currency rates are unavailable right now: say so, or search the web for a rate and calculate with it.';
+
+/** The message when the amount before the codes is not a plain number: no unit, no complex. */
+const PLAIN_AMOUNT_ONLY = 'The amount to convert must be a plain number: write 120 USD to EUR.';
 
 /**
  * One worker thread and its queue. The worker holds the whole sandbox; a call that does not
@@ -246,6 +268,19 @@ function createEvaluator(
 /** The evaluator every tool shares: one worker for the whole server. */
 let sharedEvaluator: ReturnType<typeof createEvaluator> | undefined;
 
+/**
+ * Whether a code of a conversion is a unit of the sandbox, read as the model wrote it: `1 code`
+ * evaluates for a unit, and is refused for anything else (a currency, a word the model left
+ * in). The sandbox itself is the only list of units, and it is case-sensitive where the
+ * currencies are not.
+ */
+async function unitCodeOf(
+  evaluator: ReturnType<typeof createEvaluator>,
+  code: string,
+): Promise<boolean> {
+  return (await evaluator.evaluate(`1 ${code}`)).ok;
+}
+
 /** The wordings of the bubble: the tool says the same thing whatever it computes (issue #271). */
 const WORDINGS: readonly ToolWording[] = [
   () => ({ running: 'calcule', done: 'a calculé', failed: "n'a pas pu calculer" }),
@@ -261,6 +296,12 @@ export interface CalculateOptions {
   extraWorkerSetup?: string;
   /** Called each time the evaluator builds a worker: how a test counts the boots. */
   onSpawn?: () => void;
+  /**
+   * Where the currency rates come from: the daily file of the ECB in production, read at most
+   * once a day and kept in memory; a fake in the tests, which never reach the network. Without
+   * it, no currency is known and the conversions are refused like any unknown symbol.
+   */
+  rates?: CurrencyRatesService;
 }
 
 /**
@@ -291,9 +332,11 @@ export function createCalculateTool(options: CalculateOptions = {}): ToolDefinit
       'percentages (150 + 10% is 165), functions, and unit conversions with `to` (3.5 mi to km, ' +
       '180 °F to °C). Use it whenever a numeric result matters, instead of computing it ' +
       'yourself. Write decimals with a comma outside functions (3,5), and with a dot inside ' +
-      'them, separating the arguments with a semicolon (round(3.14159; 2)). It knows no currency ' +
-      'exchange rate: search the web for one, then calculate with it. Nothing is kept between ' +
-      'calls: one single-line expression per call.',
+      'them, separating the arguments with a semicolon (round(3.14159; 2)). It converts ' +
+      'currencies too, written as their 3-letter code (120 USD to EUR), at the daily rate of ' +
+      'the European Central Bank: the answer gives rateDate, the date of the rate, and stale ' +
+      'when the bank could not be reached and these are the last known rates. Nothing is kept ' +
+      'between calls: one single-line expression per call.',
     parameters: object({
       expression: string().trim().min(1).max(MAX_EXPRESSION_LENGTH),
     }),
@@ -308,6 +351,62 @@ export function createCalculateTool(options: CalculateOptions = {}): ToolDefinit
           return { ok: false, error: error.message };
         }
         throw error;
+      }
+      const ratesService = options.rates;
+      if (ratesService !== undefined) {
+        const conversion = CURRENCY_CONVERSION.exec(converted);
+        if (conversion !== null) {
+          const amount = conversion[1] ?? '';
+          const from = conversion[2] ?? '';
+          const to = conversion[3] ?? '';
+          // Probed as written: the units of the sandbox are case-sensitive, the currencies are
+          // not. Two units (`10 bar to psi`) are a conversion of the sandbox alone: the rates
+          // are not even consulted.
+          const [unitFrom, unitTo] = await Promise.all([
+            unitCodeOf(evaluator, from),
+            unitCodeOf(evaluator, to),
+          ]);
+          if (!(unitFrom && unitTo)) {
+            const rates = await ratesService.rates();
+            if (rates.ok) {
+              const rateFrom = rates.rates.rates[from.toUpperCase()];
+              const rateTo = rates.rates.rates[to.toUpperCase()];
+              // Only known codes are currencies: anything else (a word the model left in, a
+              // currency the bank does not publish) goes to the sandbox, which answers its own
+              // refusal or converts the units it knows there.
+              if (rateFrom !== undefined && rateTo !== undefined) {
+                // The amount is evaluated first, alone: a rate means something only on a plain
+                // number, without a unit and without a complex part, and its evaluation refuses
+                // an amount whose parentheses do not balance.
+                const amountReply = await evaluator.evaluate(amount);
+                if (!amountReply.ok) return { ok: false, error: amountReply.error };
+                if (!PLAIN_NUMBER.test(amountReply.result)) {
+                  return { ok: false, error: PLAIN_AMOUNT_ONLY };
+                }
+                // The conversion itself stays in the sandbox: the exact numbers and the
+                // formatting of every other result are the same here. The rates travel inside
+                // the expression, as plain numbers the parser of the file already validated:
+                // they were read in the main thread, and the sandbox evaluates the arithmetic
+                // as for any expression.
+                const reply = await evaluator.evaluate(
+                  `${amountReply.result} / ${rateFrom} * ${rateTo}`,
+                );
+                if (!reply.ok) return { ok: false, error: reply.error };
+                return {
+                  ok: true,
+                  value: {
+                    result: `${reply.result} ${to.toUpperCase()}`,
+                    rateDate: rates.rates.date,
+                    ...(rates.stale ? { stale: true } : {}),
+                  },
+                };
+              }
+            } else {
+              // No rate at all, and at least one code is no unit: the rates are the problem.
+              return { ok: false, error: RATES_UNAVAILABLE };
+            }
+          }
+        }
       }
       const reply = await evaluator.evaluate(converted);
       return reply.ok

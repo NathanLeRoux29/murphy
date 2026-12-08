@@ -8,6 +8,11 @@ import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
+import {
+  createCurrencyRatesService,
+  createEcbRatesReader,
+  type CurrencyRatesService,
+} from './tools/currencyRates.js';
 import { createProductionTools } from './tools/production.js';
 import { createToolRegistry, type ToolDefinition } from './tools/registry.js';
 import { createSearxngClient } from './tools/searxng.js';
@@ -35,11 +40,13 @@ export interface StartOptions {
    * turn web search on whatever `SEARXNG_URL` says), the address of GitHub's API (a fake GitHub;
    * `report_issue` still needs `GITHUB_TOKEN` and `GITHUB_REPO`), the addresses of Google's OAuth
    * endpoints and calendar API (a fake Google; the calendar still needs `GOOGLE_CLIENT_ID` and
-   * `GOOGLE_CLIENT_SECRET`), tools offered besides those of production (the test write tool of the
-   * end-to-end server), and the app's default options.
+   * `GOOGLE_CLIENT_SECRET`), the daily rates of the ECB (a fake bank; the real one is the
+   * default), tools offered besides those of production (the test write tool of the end-to-end
+   * server), and the app's default options.
    */
   llm?: LlmClient;
   web?: WebSearchServices;
+  rates?: CurrencyRatesService;
   githubApiUrl?: string;
   googleOAuthUrl?: string;
   googleApiUrl?: string;
@@ -108,6 +115,7 @@ export async function startServer(
           web: webSearchServices(config, options.web, log),
           issues: repositoryIssues(config, options.githubApiUrl),
           calendar,
+          rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
         }).all(),
         ...(options.extraTools ?? []),
       ]),

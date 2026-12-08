@@ -22,6 +22,7 @@ import { createDb, MigrationsError } from './db/client.js';
 import { CALENDAR_SCOPE } from './google/oauth.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import type { LlmClient } from './llm/client.js';
+import type { CurrencyRatesService } from './tools/currencyRates.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import { ActiveReplies } from './stream/reply.js';
 import { runServer, startServer, startupFailureMessage, type RunningServer } from './start.js';
@@ -77,6 +78,7 @@ describe('startServer', { timeout: 20_000 }, () => {
       llm?: LlmClient;
       options?: Partial<AppOptions>;
       web?: WebSearchServices;
+      rates?: CurrencyRatesService;
       githubApiUrl?: string;
       googleOAuthUrl?: string;
       googleApiUrl?: string;
@@ -428,6 +430,25 @@ describe('startServer', { timeout: 20_000 }, () => {
         value: { sources: [] },
       });
       expect(searxng.paths).toEqual(['/search']);
+    });
+
+    it('converts the currencies of calculate on the rates it is given', async () => {
+      const { llm, inputs } = recordingLlm();
+      const rates: CurrencyRatesService = {
+        rates: () =>
+          Promise.resolve({
+            ok: true,
+            stale: false,
+            rates: { date: '2026-12-04', rates: { EUR: '1', USD: '1.25' } },
+          }),
+      };
+      await chat(await start({}, { llm, rates }));
+
+      const { tool, context } = toolOf(inputs[0], 'calculate');
+      expect(await tool.execute({ expression: '120 USD to EUR' }, context)).toMatchObject({
+        ok: true,
+        value: { result: '96 EUR', rateDate: '2026-12-04' },
+      });
     });
   });
 
