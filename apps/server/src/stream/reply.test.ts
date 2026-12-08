@@ -17,6 +17,7 @@ import { createTestWriteTool, TEST_WRITE_TOOL_NAME } from '../../test/testWriteT
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { LlmError, type LlmChunk, type LlmClient } from '../llm/client.js';
 import {
+  CALCULATE_INSTRUCTIONS,
   CALENDAR_INSTRUCTIONS,
   CALENDAR_UNAVAILABLE,
   CONVERSATION_SEARCH_INSTRUCTIONS,
@@ -627,7 +628,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -639,7 +640,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -649,7 +650,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -662,7 +663,7 @@ describe('streamAssistantReply', () => {
 
     const card = memoryCardSection([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -781,7 +782,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -792,7 +793,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
     );
   });
 
@@ -806,7 +807,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALENDAR_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${CALENDAR_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 

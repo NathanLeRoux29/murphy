@@ -37,6 +37,7 @@ import { createDb } from '../db/client.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import {
+  CALCULATE_INSTRUCTIONS,
   CONVERSATION_SEARCH_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
@@ -800,7 +801,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = request?.body as { messages: { role: string; content: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -857,7 +858,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -875,7 +876,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
 
     // The change during the reply is accepted and does not abort it: the reply
@@ -891,7 +892,7 @@ describe('POST /conversations/:id/messages', () => {
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
     expect(next.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 });
@@ -944,11 +945,75 @@ describe("Murphy's tools", () => {
     expect(question).not.toHaveProperty('activity');
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
+      'calculate',
       'search_conversations',
       'memory',
     ]);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(JSON.parse(result?.content as string)).toMatchObject({ ok: true });
+  });
+
+  it('lets Murphy calculate exactly what it would get wrong by itself, from the French notation', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [{ name: 'calculate', arguments: '{"expression":"3,5 mi to km"}' }],
+      },
+      { kind: 'stream', chunks: ['Cela fait ', '5,632704 km.'] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+
+    expectCompleted(events);
+    // The bubble says the same thing whatever the calculation: « Murphy calcule ».
+    expect(events.filter((event) => event.type.startsWith('tool-'))).toEqual([
+      {
+        type: 'tool-start',
+        toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+        tool: 'calculate',
+        label: 'calcule',
+      },
+      {
+        type: 'tool-result',
+        toolCallId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+        tool: 'calculate',
+        label: 'a calculé',
+        state: 'done',
+      },
+    ]);
+    const [, answer] = server.db.messages.list(id);
+    expect(answer).toMatchObject({
+      content: 'Cela fait 5,632704 km.',
+      status: 'complete',
+      activity: [{ tool: 'calculate', label: 'a calculé', state: 'done' }],
+    });
+    const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
+    expect(JSON.parse(result?.content as string)).toMatchObject({
+      ok: true,
+      value: { result: '5.632704 km' },
+    });
+  });
+
+  it('words an invalid calculation as a refusal, not as a breakdown', async () => {
+    const server = await startTestServer();
+    server.fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'calculate', arguments: '{"expression":"1 +"}' }] },
+      { kind: 'stream', chunks: ["Je n'arrive pas à calculer cela."] },
+    );
+    const { id } = server.db.conversations.create();
+
+    const events = await readSse(await send(server, id, QUESTION));
+
+    expectCompleted(events);
+    // Not `state: 'failed'`: a refusal is the tool that answers, not a service that broke down.
+    const [toolResult] = events.filter((event) => event.type === 'tool-result');
+    expect(toolResult).toMatchObject({ tool: 'calculate', state: 'done' });
+    const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
+    const parsed = JSON.parse(result?.content as string) as { ok: boolean; error?: string };
+    expect(parsed).toMatchObject({ ok: false });
+    expect(parsed.error ?? '').toMatch(/^Invalid expression/);
   });
 
   it('shows a tool whose service broke down as failed, in the stream and read back', async () => {
@@ -1132,6 +1197,7 @@ describe("Murphy's tools", () => {
     });
     expect(streamedBody(server, 0).tools?.map((tool) => tool.function.name)).toEqual([
       'datetime',
+      'calculate',
       'search_conversations',
       'memory',
       'web_search',
@@ -1298,7 +1364,7 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
@@ -1319,7 +1385,7 @@ describe("Murphy's tools", () => {
     expect(messages.filter((message) => message.role === 'system')).toEqual([
       {
         role: 'system',
-        content: `${DEFAULT_PERSONALITY}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+        content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       },
     ]);
   });
