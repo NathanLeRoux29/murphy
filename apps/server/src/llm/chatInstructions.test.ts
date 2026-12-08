@@ -667,21 +667,31 @@ describe('CALCULATE_INSTRUCTIONS', () => {
     expect(rule).toContain('au lieu de calculer de tête');
   });
 
-  it('teach the French notation: the decimal comma, the semicolon between arguments', () => {
-    for (const part of ['3,5', 'point-virgule', 'round(3,14159; 2)']) {
+  it('teach the French notation: the decimal comma outside functions, the semicolon and the dot inside them', () => {
+    for (const part of ['3,5', 'points-virgules', 'round(3.14159; 2)', 'hors des fonctions']) {
       expect(CALCULATE_INSTRUCTIONS).toContain(part);
     }
   });
 
-  it('teach the percentage, as a hundredth', () => {
+  it('teach the percentage the way a calculator reads it', () => {
     const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) => line.includes('%'));
-    expect(rule).toContain('20/100');
+    expect(rule).toContain('150 + 10% » vaut 165');
+    expect(rule).toContain('20% * 250');
   });
 
-  it('teach the unit conversions, in English units, with `to`', () => {
+  it('teach the unit conversions, with the degree signs and `to`', () => {
     const rule = CALCULATE_INSTRUCTIONS.split('\n').find((line) => line.includes('to km'));
     expect(rule).toContain('to');
-    expect(rule).toContain('degF');
+    expect(rule).toContain('180 °F to °C');
+  });
+
+  it('keep the expression to one single line', () => {
+    expect(CALCULATE_INSTRUCTIONS).toContain('sur une seule ligne');
+  });
+
+  it('say only common calculation functions are known, and a refusal is reworded', () => {
+    expect(CALCULATE_INSTRUCTIONS).toContain('fonctions de calcul courantes');
+    expect(CALCULATE_INSTRUCTIONS).toContain('simplifie-la et reformule-la');
   });
 
   it('send the currency rates to the web search, the tool knows none', () => {

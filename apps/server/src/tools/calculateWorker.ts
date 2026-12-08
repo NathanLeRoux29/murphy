@@ -1,0 +1,155 @@
+/**
+ * The source of the worker thread that evaluates the expressions of `calculate`. The whole
+ * sandbox of mathjs lives in the worker, built from a string so that the built server needs no
+ * worker file: the instance of mathjs is never reachable from the main thread, and a worker that
+ * misbehaves is terminated and replaced whole.
+ */
+
+/**
+ * The operators the model may use: the four operations and their unary forms, powers, the
+ * percentage (natively, `150 + 10%` is 165) and the modulo, and the unit conversions.
+ */
+const ALLOWED_OPERATORS = ['+', '-', '*', '/', '^', '%', 'to', 'in'];
+
+/**
+ * The functions the model may call: arithmetic, powers and roots, trigonometry and its
+ * inverses, logarithms and exponentials, the roundings, and the few that answer « the smallest,
+ * the largest, the average ». Everything else — the random, the primality tests, the bitwise
+ * operations, the combinatories, the symbolic algebra, the builders of structures — is refused.
+ */
+const ALLOWED_FUNCTIONS = [
+  'abs',
+  'sqrt',
+  'cbrt',
+  'nthRoot',
+  'pow',
+  'exp',
+  'log',
+  'log10',
+  'log2',
+  'sin',
+  'cos',
+  'tan',
+  'asin',
+  'acos',
+  'atan',
+  'atan2',
+  'sinh',
+  'cosh',
+  'tanh',
+  'asinh',
+  'acosh',
+  'atanh',
+  'round',
+  'floor',
+  'ceil',
+  'fix',
+  'min',
+  'max',
+  'sum',
+  'mean',
+  'median',
+  'mod',
+];
+
+/** The named constants the model may read, besides every unit name (`Unit.isValuelessUnit`). */
+const ALLOWED_SYMBOLS = ['pi', 'e', 'tau', 'phi', 'i', 'true', 'false'];
+
+/** The result the tool shows, in characters: anything longer is of no use to a reply. */
+const MAX_RESULT_LENGTH = 500;
+
+/** The source of the worker, as it runs: CommonJS, on the resolved path of mathjs. */
+export function buildWorkerSource({
+  mathjsPath,
+  extraSetup = '',
+}: {
+  mathjsPath: string;
+  extraSetup?: string;
+}): string {
+  return `
+const { create, all } = require(${JSON.stringify(mathjsPath)});
+const math = create(all, { number: 'BigNumber', precision: 32 });
+const ALLOWED_OPERATORS = new Set(${JSON.stringify(ALLOWED_OPERATORS)});
+const ALLOWED_FUNCTIONS = new Set(${JSON.stringify(ALLOWED_FUNCTIONS)});
+const ALLOWED_SYMBOLS = new Set(${JSON.stringify(ALLOWED_SYMBOLS)});
+const MAX_RESULT_LENGTH = ${String(MAX_RESULT_LENGTH)};
+const FORBIDDEN = 'This expression uses a forbidden function.';
+
+/** Thrown by the check below: the model must reword the expression, not insist. */
+class ForbiddenExpressionError extends Error {}
+
+/** Thrown by the check below for a name the sandbox does not know: a typo, most likely. */
+class UnknownSymbolError extends Error {}
+
+/**
+ * Walks the tree and refuses everything outside the lists above. Default deny: an unknown kind
+ * of node (an assignment, a function definition, a range, an object) is refused, so nothing can
+ * change the state of the instance from one call to the next.
+ */
+function check(node) {
+  switch (node.type) {
+    case 'ConstantNode':
+      return;
+    case 'ParenthesisNode':
+      check(node.content);
+      return;
+    case 'OperatorNode':
+      if (!ALLOWED_OPERATORS.has(node.op)) throw new ForbiddenExpressionError();
+      if (node.fn && typeof node.fn === 'object') check(node.fn);
+      (node.args ?? []).forEach(check);
+      return;
+    case 'FunctionNode': {
+      const name = typeof node.fn === 'string' ? node.fn : node.fn && node.fn.name;
+      if (typeof name !== 'string' || !ALLOWED_FUNCTIONS.has(name)) {
+        throw new ForbiddenExpressionError();
+      }
+      (node.args ?? []).forEach(check);
+      return;
+    }
+    case 'SymbolNode':
+      if (!ALLOWED_SYMBOLS.has(node.name) && !math.Unit.isValuelessUnit(node.name)) {
+        throw new UnknownSymbolError('Invalid expression: unknown symbol "' + node.name + '".');
+      }
+      return;
+    case 'ArrayNode':
+      node.items.forEach(check);
+      return;
+    default:
+      throw new ForbiddenExpressionError();
+  }
+}
+
+/** One short line of the reason an expression failed: what the model adapts to, never a stack. */
+function shortReason(error) {
+  return String(error && error.message ? error.message : error).split('\\n')[0].slice(0, 120);
+}
+
+const { parentPort } = require('node:worker_threads');
+// The main thread waits for this before it sends anything: loading mathjs is not part of the
+// evaluation deadline.
+parentPort.postMessage({ ready: true });
+parentPort.on('message', ({ expression }) => {
+  try {
+    const tree = math.parse(expression);
+    check(tree);
+    const value = tree.evaluate();
+    const formatted = math.format(value, {
+      notation: 'auto',
+      lowerExp: -7,
+      upperExp: 21,
+      precision: 15,
+    });
+    if (formatted.length > MAX_RESULT_LENGTH) throw new Error('Result too large to show.');
+    parentPort.postMessage({ ok: true, result: formatted });
+  } catch (error) {
+    if (error instanceof ForbiddenExpressionError) {
+      parentPort.postMessage({ ok: false, error: FORBIDDEN });
+    } else if (error instanceof UnknownSymbolError) {
+      parentPort.postMessage({ ok: false, error: error.message });
+    } else {
+      parentPort.postMessage({ ok: false, error: 'Invalid expression: ' + shortReason(error) });
+    }
+  }
+});
+${extraSetup}`;
+}
