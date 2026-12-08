@@ -2,6 +2,49 @@ import { GREETING_PERIODS } from '@murphy/shared';
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core';
 
+/**
+ * A list of the owner (« Courses »), named by the owner. The name is unique without its case nor
+ * its accents: `name_key` holds it lowercased and diacritics-free, while `name` keeps what the
+ * owner typed. Gone with its items (`list_items`), which go with it.
+ */
+export const lists = sqliteTable('lists', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  /** The name lowercased and without its accents: the uniqueness of the names is this one. */
+  nameKey: text('name_key').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+/**
+ * An item of a list (« Du lait »), to do or checked. The to-do ones stand in `position` order,
+ * the position of a new one or of one unchecked again being just past the last; the checked ones
+ * stand in `checked_at` order, the most recently checked first. A position is unique within the
+ * list and never reused: the order is the only thing that reads it.
+ */
+export const listItems = sqliteTable(
+  'list_items',
+  {
+    id: text('id').primaryKey(),
+    listId: text('list_id')
+      .notNull()
+      .references(() => lists.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    checked: integer('checked', { mode: 'boolean' }).notNull().default(false),
+    position: integer('position').notNull(),
+    /** When the item was checked, `null` while it is still to do. */
+    checkedAt: integer('checked_at'),
+  },
+  (table) => [
+    unique('list_items_list_id_position_unique').on(table.listId, table.position),
+    index('list_items_list_id_idx').on(table.listId),
+    check(
+      'list_items_checked_at_check',
+      sql`(${table.checked} = 1 AND ${table.checkedAt} IS NOT NULL) OR (${table.checked} = 0 AND ${table.checkedAt} IS NULL)`,
+    ),
+  ],
+);
+
 export const conversations = sqliteTable(
   'conversations',
   {

@@ -6,6 +6,7 @@ export * from './citations';
 export * from './clientInfo';
 export * from './display';
 export * from './greetings';
+export * from './lists';
 export * from './memory';
 export * from './personality';
 export * from './photos';
