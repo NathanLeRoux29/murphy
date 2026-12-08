@@ -342,14 +342,21 @@ function asGoogleEvent(event: FakeEvent, zone: string, etag: string): Record<str
     etag,
     status: event.status ?? 'confirmed',
     ...(event.summary === undefined ? {} : { summary: event.summary }),
-    start:
-      event.date === undefined
-        ? { dateTime: zonedIso(event.starts ?? new Date(0), zone) }
-        : { date: event.date },
-    end:
-      event.endDate === undefined
-        ? { dateTime: zonedIso(event.ends ?? new Date(0), zone) }
-        : { date: event.endDate },
+    ...(event.status === 'cancelled' &&
+    event.starts === undefined &&
+    event.ends === undefined &&
+    event.date === undefined
+      ? {}
+      : {
+          start:
+            event.date === undefined
+              ? { dateTime: zonedIso(event.starts ?? new Date(0), zone) }
+              : { date: event.date },
+          end:
+            event.endDate === undefined
+              ? { dateTime: zonedIso(event.ends ?? new Date(0), zone) }
+              : { date: event.endDate },
+        }),
     ...(event.location === undefined ? {} : { location: event.location }),
     ...(event.description === undefined ? {} : { description: event.description }),
     ...(event.recurrence === undefined ? {} : { recurrence: event.recurrence }),
@@ -816,13 +823,13 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       if (master === undefined) return [404, { error: { code: 404 } }];
       // The stamp of an instance identifier is a UTC instant, as the expansion writes it.
       const starts = new Date(Date.parse(`${wall}Z`));
+      // As Google sometimes answers, the cancelled occurrence carries its original start alone,
+      // without any time of its own.
       const made: FakeEvent = {
         calendarId,
         id: eventId,
         status: 'cancelled',
         ...(master.summary === undefined ? {} : { summary: master.summary }),
-        starts,
-        ends: new Date(starts.getTime() + 3_600_000),
         recurringEventId: master.id ?? '',
         originalStarts: starts,
       };
@@ -876,14 +883,26 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     const timeMin = instantOf(url.searchParams.get('timeMin'));
     const timeMax = instantOf(url.searchParams.get('timeMax'));
     const showDeleted = url.searchParams.get('showDeleted') === 'true';
-    console.log(
-      'DBG master ' +
-        String(master?.id) +
-        ' ' +
-        JSON.stringify(master?.recurrence) +
-        ' zone=' +
-        zone,
-    );
+    const page = (() => {
+      const asked = Number(url.searchParams.get('maxResults') ?? '250');
+      return Number.isInteger(asked) && asked > 0
+        ? Math.min(asked, fake.eventsPageSize)
+        : fake.eventsPageSize;
+    })();
+    const offset = Number(url.searchParams.get('pageToken') ?? '0');
+    /** The answer of a listing: a page of the items, the next page named when one remains. */
+    const answerOf = (all: unknown[]): [number, unknown] => {
+      const items = all.slice(offset, offset + page);
+      const nextOffset = offset + items.length;
+      return [
+        200,
+        {
+          kind: 'calendar#events',
+          items,
+          ...(nextOffset < all.length ? { nextPageToken: String(nextOffset) } : {}),
+        },
+      ];
+    };
     if (master?.recurrence !== undefined) {
       // The rule is expanded, the way Google does: COUNT, UNTIL, EXDATE, RDATE, and the
       // exceptions of the series, the deleted ones when `showDeleted` asks them.
@@ -896,16 +915,15 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
         showDeleted,
         zone,
       );
-      console.log('DBG items ' + String(items.length));
-      return [200, { kind: 'calendar#events', items }];
+      return answerOf(items);
     }
-    const items = fake.events
+    const all = fake.events
       .filter((event) => event.calendarId === calendarId && event.recurringEventId === seriesId)
       .filter((event) => withinWindow(event, timeMin, timeMax, zone))
       .filter((event) => showDeleted || event.status !== 'cancelled')
       .sort((left, right) => startKey(left, zone).localeCompare(startKey(right, zone)))
       .map((event) => asGoogleEvent(event, zone, etagOf(event)));
-    return [200, { kind: 'calendar#events', items }];
+    return answerOf(all);
   }
 
   /** The instant of an RFC 3339 parameter; `undefined` when absent or unreadable. */

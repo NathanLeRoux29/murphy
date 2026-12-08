@@ -210,6 +210,7 @@ class StubCalendar implements WritableCalendarClient {
     if (patch.summary !== undefined) changed.summary = patch.summary;
     if (patch.start !== undefined) changed.start = withoutNulls(patch.start);
     if (patch.end !== undefined) changed.end = withoutNulls(patch.end);
+    if (patch.recurrence !== undefined) changed.recurrence = [...patch.recurrence];
     if (patch.location !== undefined) {
       if (patch.location === '') delete changed.location;
       else changed.location = patch.location;
@@ -269,7 +270,7 @@ class StubCalendar implements WritableCalendarClient {
     calendarId: string,
     eventId: string,
     window: { timeMin?: string; timeMax?: string; showDeleted?: boolean },
-  ): Promise<CalendarEvent[]> {
+  ): Promise<{ events: CalendarEvent[]; more: boolean }> {
     this.writes.push({
       method: 'instances',
       calendarId,
@@ -297,28 +298,26 @@ class StubCalendar implements WritableCalendarClient {
       const exceptions = [...this.events.values()].filter(
         (candidate) => candidate.recurringEventId === seriesId,
       );
-      return Promise.resolve(
-        expandSeries(
-          master,
-          exceptions,
-          { timeMin, timeMax },
-          window.showDeleted === true,
-          this.zone,
-        ),
+      const expanded = expandSeries(
+        master,
+        exceptions,
+        { timeMin, timeMax },
+        window.showDeleted === true,
+        this.zone,
       );
+      return Promise.resolve({ events: expanded.slice(0, 730), more: expanded.length > 730 });
     }
-    return Promise.resolve(
-      [...this.events.values()].filter((candidate) => {
-        if (candidate.recurringEventId !== eventId) return false;
-        // As Google does, the window holds: only the occurrences the bounds hold.
-        const start = candidate.start.dateTime ?? candidate.start.date;
-        if (start === undefined) return false;
-        const at = Date.parse(start);
-        if (timeMin !== undefined && at < timeMin) return false;
-        if (timeMax !== undefined && at > timeMax) return false;
-        return window.showDeleted === true || candidate.status !== 'cancelled';
-      }),
-    );
+    const events = [...this.events.values()].filter((candidate) => {
+      if (candidate.recurringEventId !== eventId) return false;
+      // As Google does, the window holds: only the occurrences the bounds hold.
+      const start = candidate.start.dateTime ?? candidate.start.date;
+      if (start === undefined) return false;
+      const at = Date.parse(start);
+      if (timeMin !== undefined && at < timeMin) return false;
+      if (timeMax !== undefined && at > timeMax) return false;
+      return window.showDeleted === true || candidate.status !== 'cancelled';
+    });
+    return Promise.resolve({ events, more: false });
   }
 }
 
@@ -846,10 +845,14 @@ describe('the calendar_update_event tool, the card', () => {
       scope: 'one',
     });
     const google = targetArgs(args);
+    // The cut and its zone are frozen too, whatever the scope: a later « following » would
+    // build on them.
     expect(google.series).toEqual({
       id: 'serie-atelier',
       etag: '"7"',
       recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'],
+      cut: '2026-12-08T14:00',
+      zone: 'Europe/Paris',
     });
     // No overlap with itself: the whole series is left out of the candidates.
     expect(cardOf(proposal)).not.toHaveProperty('overlaps');
@@ -1135,7 +1138,8 @@ describe('the calendar_update_event tool, the run', () => {
       value: { label: 'Événement modifié', url: expect.any(String) as unknown },
     });
     const methods = calendar.writes.map(({ method }) => method);
-    expect(methods).toEqual(['instances', 'patch', 'insert']);
+    // The proposal read the series once, frozen; the run reads it and carries the two writes out.
+    expect(methods).toEqual(['instances', 'instances', 'patch', 'insert']);
     // The series is cut just before the occurrence, its own version protecting it.
     expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
       eventId: 'serie-atelier',
@@ -1200,7 +1204,11 @@ describe('the calendar_update_event tool, the run', () => {
 
     expect(result).toMatchObject({ ok: true, value: { label: 'Événement modifié' } });
     // Nothing was written: the occurrences of the series listed, then the new one read back.
-    expect(calendar.writes.map(({ method }) => method)).toEqual(['instances', 'insert']);
+    expect(calendar.writes.map(({ method }) => method)).toEqual([
+      'instances',
+      'instances',
+      'insert',
+    ]);
   });
 });
 
@@ -1585,7 +1593,8 @@ describe('the tools of the calendar, the cases seen again', () => {
           failure: 'disconnected',
         },
       );
-      expect(calendar.writes).toEqual([]);
+      // The proposal read the series once (the cut frozen); the run read it again and stopped.
+      expect(calendar.writes.map(({ method }) => method)).toEqual(['instances']);
     });
 
     it('says the change is in place when the move alone is refused, with no reason to reopen', async () => {
@@ -1696,14 +1705,16 @@ describe('the tools of the calendar, a series continued in Google', () => {
     });
   }
 
-  /** The model's arguments to carry the occurrence of the fixed day over on all the following. */
-  const FOLLOWING_ARGS = {
-    calendar: PERSO,
-    eventId: 'serie-atelier_20261201T130000Z',
-    scope: 'following' as const,
-    start: '2026-12-01T16:00',
-    end: '2026-12-01T17:00',
-  };
+  /** The model's arguments to carry one occurrence over on all the following. */
+  function followingArgs(day: string): Record<string, unknown> {
+    return {
+      calendar: PERSO,
+      eventId: `serie-atelier_${day.replaceAll('-', '')}T130000Z`,
+      scope: 'following',
+      start: `${day}T16:00`,
+      end: `${day}T17:00`,
+    };
+  }
 
   function setup(recurrence: string[], ...occurrences: CalendarEvent[]): StubCalendar {
     const calendar = targetCalendar().put(master(recurrence));
@@ -1716,7 +1727,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
     // stands on December 29.
     const calendar = setup(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], occurrence('2026-12-01'));
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
       eventId: 'serie-atelier',
@@ -1731,7 +1742,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
       '0123456789ab4cde8f0123456789abcd',
       {},
     );
-    expect(kept.map(({ start }) => start.dateTime)).toEqual([
+    expect(kept.events.map(({ start }) => start.dateTime)).toEqual([
       '2026-12-01T15:00:00.000Z',
       '2026-12-08T15:00:00.000Z',
       '2026-12-15T15:00:00.000Z',
@@ -1749,7 +1760,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
       occurrence('2026-11-03', { status: 'cancelled' }),
     );
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
       body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261229T225959Z'] },
@@ -1762,7 +1773,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
       occurrence('2026-12-01'),
     );
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
       body: {
@@ -1783,7 +1794,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
       occurrence('2026-12-01'),
     );
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
       body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261229T225959Z'] },
@@ -1793,7 +1804,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
   it('leaves a series without end without any bound', async () => {
     const calendar = setup(['RRULE:FREQ=WEEKLY;BYDAY=TU'], occurrence('2026-12-01'));
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
       body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'] },
@@ -1811,7 +1822,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
       }),
     );
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
       body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261201T125959Z'] },
@@ -1867,7 +1878,11 @@ describe('the tools of the calendar, a series continued in Google', () => {
       '0123456789ab4cde8f0123456789abcd',
       {},
     );
-    expect(kept.map(({ start }) => start.date)).toEqual(['2026-12-08', '2026-12-09', '2026-12-10']);
+    expect(kept.events.map(({ start }) => start.date)).toEqual([
+      '2026-12-08',
+      '2026-12-09',
+      '2026-12-10',
+    ]);
   });
 
   it('moves the RDATE entries from the cut on to the new series, in both their forms, without any duplicate', async () => {
@@ -1880,7 +1895,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
       occurrence('2026-12-01'),
     );
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
     expect(calendar.writes.find(({ method }) => method === 'patch')).toMatchObject({
       body: {
@@ -1905,7 +1920,7 @@ describe('the tools of the calendar, a series continued in Google', () => {
   it('rebuilds the very same new series when a first attempt was cut short between the writes', async () => {
     const calendar = setup(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], occurrence('2026-12-01'));
     const tool = createCalendarUpdateTool({ calendar });
-    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
     // The series is cut, and the answer of the creation is lost: the action fails.
     calendar.scripted.push(undefined, undefined, 'throw-outage');
     expect(await tool.execute(args as never, toolContext({ actionId: ACTION_ID }))).toMatchObject({
@@ -1936,5 +1951,289 @@ describe('the tools of the calendar, a series continued in Google', () => {
       'Supprimer « Absence » du mardi 8 décembre au jeudi 10 décembre, toute la journée ' +
         '(agenda Perso).',
     );
+  });
+});
+
+describe('the tools of the calendar, a series continued, the cases seen again', () => {
+  /** The master of the fixed series: the Tuesdays of 14 h, from October 27 on. */
+  function master(recurrence: string[], overrides: Partial<CalendarEvent> = {}): CalendarEvent {
+    return event({
+      id: 'serie-atelier',
+      etag: '"7"',
+      summary: 'Atelier',
+      start: { dateTime: '2026-10-27T14:00:00+01:00' },
+      end: { dateTime: '2026-10-27T15:00:00+01:00' },
+      recurrence,
+      ...overrides,
+    });
+  }
+
+  /** An occurrence of the series, as the instances read them: the hour the rule gave it. */
+  function occurrence(day: string, overrides: Partial<CalendarEvent> = {}): CalendarEvent {
+    return event({
+      id: `serie-atelier_${day.replaceAll('-', '')}T130000Z`,
+      summary: 'Atelier',
+      start: { dateTime: `${day}T14:00:00+01:00` },
+      end: { dateTime: `${day}T15:00:00+01:00` },
+      recurringEventId: 'serie-atelier',
+      originalStartTime: { dateTime: `${day}T14:00:00+01:00` },
+      ...overrides,
+    });
+  }
+
+  /** The model's arguments to carry one occurrence over on all the following. */
+  function followingArgs(day: string): Record<string, unknown> {
+    return {
+      calendar: PERSO,
+      eventId: `serie-atelier_${day.replaceAll('-', '')}T130000Z`,
+      scope: 'following',
+      start: `${day}T16:00`,
+      end: `${day}T17:00`,
+    };
+  }
+
+  function setup(recurrence: string[], ...occurrences: CalendarEvent[]): StubCalendar {
+    const calendar = targetCalendar().put(master(recurrence));
+    for (const one of occurrences) calendar.put(one);
+    return calendar;
+  }
+
+  /** The patch on the series, and the creation of the new one, of a run. */
+  function writesOf(calendar: StubCalendar): { cut?: unknown; made?: unknown } {
+    return {
+      cut: calendar.writes.find(({ method }) => method === 'patch')?.body,
+      made: calendar.writes.find(({ method }) => method === 'insert')?.body,
+    };
+  }
+
+  it('reads the occurrences from the occurrence on, the deleted ones in, and bounds a COUNT of four hundred', async () => {
+    // Four hundred days from October 27: the action acts on the fifth (October 31), the last
+    // one stands on November 30 of the next year. The read starts at the occurrence, or a
+    // bound read from the whole series could fall before it.
+    const calendar = setup(['RRULE:FREQ=DAILY;COUNT=400'], occurrence('2026-10-31'));
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, followingArgs('2026-10-31')));
+    const reads = calendar.writes.filter(({ method }) => method === 'instances');
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.window).toMatchObject({
+      timeMin: '2026-10-31T12:59:59.000Z',
+      showDeleted: true,
+    });
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    const { cut, made } = writesOf(calendar);
+    expect(cut).toMatchObject({
+      recurrence: ['RRULE:FREQ=DAILY;UNTIL=20261031T125959Z'],
+    });
+    expect(made).toMatchObject({
+      recurrence: ['RRULE:FREQ=DAILY;UNTIL=20271130T225959Z'],
+    });
+  });
+
+  it('refuses a series the read cannot bound whole', async () => {
+    // More occurrences than the read follows (730 over two years): nothing is proposed, rather
+    // than a series cut short of its end.
+    const calendar = setup(['RRULE:FREQ=DAILY;COUNT=8000'], occurrence('2026-12-01'));
+    const tool = createCalendarUpdateTool({ calendar });
+    const refused = await propose(tool, followingArgs('2026-12-01'));
+    expect(refused).toMatchObject({ ok: false });
+    expect(refused.error ?? '').toContain('730');
+    expect((refused.error ?? '').length).toBeGreaterThan(0);
+  });
+
+  it('excludes the occurrences cancelled from the cut on from the new series', async () => {
+    // The second Tuesday after the occurrence was deleted, « only this one »: a cancelled
+    // exception, without any EXDATE. The new series excludes it, and the deleted hour stays
+    // free.
+    const calendar = setup(
+      ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'],
+      occurrence('2026-12-01'),
+      occurrence('2026-12-08', { status: 'cancelled' }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    const { made } = writesOf(calendar);
+    expect(made).toMatchObject({
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261229T225959Z', 'EXDATE:20261208T150000Z'],
+    });
+    // The new series really skips it, the way Google would expand it.
+    const kept = await calendar.instances(
+      'perso@exemple.test',
+      '0123456789ab4cde8f0123456789abcd',
+      {},
+    );
+    expect(kept.events.map(({ start }) => start.dateTime)).toEqual([
+      '2026-12-01T15:00:00.000Z',
+      '2026-12-15T15:00:00.000Z',
+      '2026-12-22T15:00:00.000Z',
+      '2026-12-29T15:00:00.000Z',
+    ]);
+  });
+
+  it('bounds the series even when its last occurrence was the one cancelled', async () => {
+    // The last Tuesday (December 29) was deleted: the COUNT counted it, the bound stays on its
+    // day, and its EXDATE keeps it from coming back.
+    const calendar = setup(
+      ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'],
+      occurrence('2026-12-01'),
+      occurrence('2026-12-29', { status: 'cancelled' }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    const { made } = writesOf(calendar);
+    expect(made).toMatchObject({
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261229T225959Z', 'EXDATE:20261229T150000Z'],
+    });
+    const kept = await calendar.instances(
+      'perso@exemple.test',
+      '0123456789ab4cde8f0123456789abcd',
+      {},
+    );
+    expect(kept.events.map(({ start }) => start.dateTime)).toEqual([
+      '2026-12-01T15:00:00.000Z',
+      '2026-12-08T15:00:00.000Z',
+      '2026-12-15T15:00:00.000Z',
+      '2026-12-22T15:00:00.000Z',
+    ]);
+  });
+
+  it('says on the card that the occurrences changed apart take the schedule of the series back', async () => {
+    // The occurrence of December 15 was moved to 18 h: the new series brings its slot back at
+    // the schedule of the series, and the card says so before the owner decides.
+    const calendar = setup(
+      ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'],
+      occurrence('2026-12-01'),
+      occurrence('2026-12-15', {
+        start: { dateTime: '2026-12-15T18:00:00+01:00' },
+        end: { dateTime: '2026-12-15T19:00:00+01:00' },
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { proposal } = okOf(await propose(tool, followingArgs('2026-12-01')));
+    expect((proposal as { detail: string }).detail).toContain(
+      'Les occurrences modifiées à part après cette date reprendront l’horaire de la série.',
+    );
+    // A series without any occurrence changed apart says nothing of it.
+    const plain = setup(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], occurrence('2026-12-01'));
+    const plainTool = createCalendarUpdateTool({ calendar: plain });
+    const plainProposal = okOf(await propose(plainTool, followingArgs('2026-12-01'))).proposal;
+    expect((plainProposal as { detail: string }).detail).not.toContain('reprendront');
+  });
+
+  it('leaves the whole of the series standing: the old one, the new one, nothing twice, nothing lost', async () => {
+    const calendar = setup(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], occurrence('2026-12-01'));
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, followingArgs('2026-12-01')));
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    const old = await calendar.instances('perso@exemple.test', 'serie-atelier', {
+      showDeleted: true,
+    });
+    const made = await calendar.instances(
+      'perso@exemple.test',
+      '0123456789ab4cde8f0123456789abcd',
+      {},
+    );
+    // The ten occurrences of the rule: five the old series keeps, five the new one brings, at
+    // the new hour, and not one twice.
+    expect(old.events.map(({ start }) => start.dateTime)).toEqual([
+      '2026-10-27T13:00:00.000Z',
+      '2026-11-03T13:00:00.000Z',
+      '2026-11-10T13:00:00.000Z',
+      '2026-11-17T13:00:00.000Z',
+      '2026-11-24T13:00:00.000Z',
+    ]);
+    expect(made.events.map(({ start }) => start.dateTime)).toEqual([
+      '2026-12-01T15:00:00.000Z',
+      '2026-12-08T15:00:00.000Z',
+      '2026-12-15T15:00:00.000Z',
+      '2026-12-22T15:00:00.000Z',
+      '2026-12-29T15:00:00.000Z',
+    ]);
+  });
+
+  it('reads the series in its own time zone, the one its master carries', async () => {
+    // The series lives in New York: its cut and its bound follow its own wall times, not the
+    // ones of the calendar the card is written in.
+    const calendar = targetCalendar().put(
+      master(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], {
+        start: { dateTime: '2026-10-27T14:00:00', timeZone: 'America/New_York' },
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261201T190000Z',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00', timeZone: 'America/New_York' },
+        end: { dateTime: '2026-12-01T15:00:00', timeZone: 'America/New_York' },
+        recurringEventId: 'serie-atelier',
+        originalStartTime: { dateTime: '2026-12-01T14:00:00', timeZone: 'America/New_York' },
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(
+      await propose(tool, {
+        calendar: PERSO,
+        eventId: 'serie-atelier_20261201T190000Z',
+        scope: 'following',
+        start: '2026-12-01T16:00',
+        end: '2026-12-01T17:00',
+      }),
+    );
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    const { cut } = writesOf(calendar);
+    // 14 h in New York is 19 h UTC in December: the cut stands one second before it.
+    expect(cut).toMatchObject({
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261201T185959Z'],
+    });
+  });
+
+  it('refuses a series whose COUNT it cannot bound, instead of guessing', async () => {
+    const calendar = setup(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'], occurrence('2026-12-01'));
+    (calendar as { instances: WritableCalendarClient['instances'] }).instances = () =>
+      Promise.resolve({ events: [], more: false });
+    const tool = createCalendarUpdateTool({ calendar });
+    const refused = await propose(tool, followingArgs('2026-12-01'));
+    expect(refused).toMatchObject({ ok: false });
+    expect(refused.error ?? '').toContain('last occurrence');
+  });
+
+  it('stops when the caller gives up: the action is never said done', async () => {
+    const calendar = targetCalendar();
+    (calendar as { patchEvent: WritableCalendarClient['patchEvent'] }).patchEvent = (
+      _calendarId: string,
+      _eventId: string,
+      _patch: unknown,
+      _guard: unknown,
+      signal: AbortSignal,
+    ) =>
+      new Promise<never>((_resolve, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            reject(new GoogleError('unavailable'));
+          },
+          { once: true },
+        );
+      });
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, UPDATE_ARGS));
+    const controller = new AbortController();
+    const run = tool.execute(
+      args as never,
+      toolContext({ actionId: ACTION_ID, signal: controller.signal }),
+    );
+    controller.abort(new Error('Le client est parti.'));
+    // The run never ends done: it rejects, and the action the route carries out stays
+    // interrupted, never said done.
+    await expect(run).rejects.toThrow();
+  });
+
+  it('lets an error that is not Google’s speak for itself, instead of calling Google down', async () => {
+    const calendar = targetCalendar();
+    (calendar as { getEvent: WritableCalendarClient['getEvent'] }).getEvent = () =>
+      Promise.reject(new Error('The stub broke.'));
+    const tool = createCalendarUpdateTool({ calendar });
+    await expect(propose(tool, UPDATE_ARGS)).rejects.toThrow('The stub broke.');
   });
 });

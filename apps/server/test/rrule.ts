@@ -94,7 +94,24 @@ function weekdayOffsets(byday: string): Map<string, number> {
   return offsets;
 }
 
-/** The instant an occurrence stands at, from the base one and the rank of the period. */
+/** The day shifted of whole days, on the calendar (`2026-03-29` stays `2026-03-29` shifted). */
+function shiftedDay(day: string, delta: number): string {
+  const [year, month, date] = day.split('-').map(Number);
+  const shifted = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (date ?? 1) + delta));
+  return shifted.toISOString().slice(0, 10);
+}
+
+/** The Monday of the week a day stands in. */
+function mondayOf(day: string): string {
+  const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
+  return shiftedDay(day, -((weekday + 6) % 7));
+}
+
+/**
+ * The instant an occurrence stands at, from the base one and the rank of the period. The wall
+ * time is kept as it stands (Google keeps the hour local when the clocks change): the days move,
+ * the hour of the day does not.
+ */
 function slotInstant(
   base: number,
   allDay: boolean,
@@ -104,21 +121,35 @@ function slotInstant(
   zone: string,
   weekday: number | undefined,
 ): number {
-  const at = new Date(base);
-  if (freq === 'DAILY') at.setUTCDate(at.getUTCDate() + rank * interval);
-  else if (freq === 'WEEKLY') {
-    if (weekday === undefined) at.setUTCDate(at.getUTCDate() + rank * interval * 7);
-    else {
-      // The weekday the rule names, in the week `rank` intervals after the base's own week.
-      const monday = new Date(base);
-      monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
-      monday.setUTCDate(monday.getUTCDate() + rank * interval * 7 + weekday);
-      return allDay ? monday.getTime() : instantOfWall(zonedWall(monday, zone), zone);
-    }
-  } else if (freq === 'MONTHLY') at.setUTCMonth(at.getUTCMonth() + rank * interval);
-  else if (freq === 'YEARLY') at.setUTCFullYear(at.getUTCFullYear() + rank * interval);
-  else return Number.NaN;
-  return allDay ? Date.parse(dayOf(at.getTime())) : at.getTime();
+  if (allDay) {
+    const at = new Date(base);
+    if (freq === 'DAILY') at.setUTCDate(at.getUTCDate() + rank * interval);
+    else if (freq === 'WEEKLY') {
+      if (weekday === undefined) at.setUTCDate(at.getUTCDate() + rank * interval * 7);
+      else {
+        const day = dayOf(base);
+        return Date.parse(`${shiftedDay(mondayOf(day), rank * interval * 7 + weekday)}T00:00:00Z`);
+      }
+    } else if (freq === 'MONTHLY') at.setUTCMonth(at.getUTCMonth() + rank * interval);
+    else if (freq === 'YEARLY') at.setUTCFullYear(at.getUTCFullYear() + rank * interval);
+    else return Number.NaN;
+    return Date.parse(dayOf(at.getTime()));
+  }
+  const wall = zonedWall(new Date(base), zone);
+  const [day, time] = wall.split('T');
+  if (day === undefined || time === undefined) return Number.NaN;
+  const at =
+    weekday === undefined
+      ? `${shiftedDay(day, (freq === 'WEEKLY' ? 7 : freq === 'DAILY' ? 1 : 0) * interval * rank)}T${time}`
+      : `${shiftedDay(mondayOf(day), rank * interval * 7 + weekday)}T${time}`;
+  if (freq !== 'DAILY' && freq !== 'WEEKLY') {
+    const months = (freq === 'MONTHLY' ? interval : freq === 'YEARLY' ? 12 * interval : 0) * rank;
+    if (months === 0 && freq !== 'DAILY' && freq !== 'WEEKLY') return Number.NaN;
+    const [year, month, date] = at.slice(0, 10).split('-').map(Number);
+    const moved = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1 + months, date ?? 1));
+    return instantOfWall(`${moved.toISOString().slice(0, 10)}T${time}`, zone);
+  }
+  return instantOfWall(at, zone);
 }
 
 export interface SeriesWindow {

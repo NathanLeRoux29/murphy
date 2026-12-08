@@ -36,7 +36,7 @@ describe('createProductionTools', () => {
       patchEvent: () => Promise.reject(new Error('unused')),
       deleteEvent: () => Promise.resolve(),
       moveEvent: () => Promise.reject(new Error('unused')),
-      instances: () => Promise.resolve([]),
+      instances: () => Promise.resolve({ events: [], more: false }),
     };
     const names = createProductionTools({ calendar })
       .all()

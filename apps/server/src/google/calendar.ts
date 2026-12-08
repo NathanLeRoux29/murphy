@@ -61,8 +61,8 @@ export interface CalendarEvent {
   etag: string;
   status: 'confirmed' | 'tentative' | 'cancelled';
   summary?: string;
-  start: { date?: string; dateTime?: string };
-  end: { date?: string; dateTime?: string };
+  start: { date?: string; dateTime?: string; timeZone?: string };
+  end: { date?: string; dateTime?: string; timeZone?: string };
   location?: string;
   description?: string;
   /** The recurrence rules of a series; none on an instance, which carries `recurringEventId`. */
@@ -71,7 +71,7 @@ export interface CalendarEvent {
    * Set on the instances of a recurring event: the start the rule gives them, even when the
    * occurrence was moved elsewhere (`start` then differs).
    */
-  originalStartTime?: { date?: string; dateTime?: string };
+  originalStartTime?: { date?: string; dateTime?: string; timeZone?: string };
   /** The owner's seat at the event, when Google gave one (an invitation). */
   self?: { organizer: boolean; responseStatus: string };
   /** Set on the instances of a recurring event: the id of the series. */
@@ -218,15 +218,19 @@ export interface WritableCalendarClient extends CalendarClient {
   ): Promise<CalendarEvent>;
   /**
    * The occurrences of a recurring event over `window`, sorted by start, each carrying the id of
-   * its series.
+   * its series, its pages followed; `more` says when the answer was cut at 730 occurrences
+   * while pages remained.
    */
   instances(
     calendarId: string,
     eventId: string,
     window: InstancesWindow,
     signal: AbortSignal,
-  ): Promise<CalendarEvent[]>;
+  ): Promise<{ events: CalendarEvent[]; more: boolean }>;
 }
+
+/** How many occurrences a read of the occurrences of a series follows, at most. */
+const INSTANCE_MAX = 730;
 
 const calendarSchema = object({
   id: string().min(1),
@@ -243,7 +247,11 @@ const listSchema = object({
   nextPageToken: string().optional(),
 });
 
-const startSchema = object({ date: string().optional(), dateTime: string().optional() });
+const startSchema = object({
+  date: string().optional(),
+  dateTime: string().optional(),
+  timeZone: string().optional(),
+});
 
 /** An event as the reads and writes of the API answer it, read tolerantly. */
 const fullEventSchema = object({
@@ -315,10 +323,41 @@ function readEvent(raw: unknown): EventInfo | undefined {
     originalStartTime,
     attendees,
   } = parsed.data;
-  if (start === undefined || (start.date === undefined && start.dateTime === undefined)) {
+  // An occurrence cancelled may come without its times, the original start it carries alone:
+  // it stands for them, so that the cancelled occurrence is never lost.
+  const timesOf = (
+    given:
+      | { date?: string | undefined; dateTime?: string | undefined; timeZone?: string | undefined }
+      | undefined,
+    fallback: { date?: string | undefined; dateTime?: string | undefined } | undefined,
+  ): { date?: string | undefined; dateTime?: string | undefined } | undefined => {
+    if (given !== undefined && (given.date !== undefined || given.dateTime !== undefined)) {
+      return given;
+    }
+    if (parsed.data.status !== 'cancelled' || fallback === undefined) return undefined;
+    return {
+      ...(fallback.date === undefined ? {} : { date: fallback.date }),
+      ...(fallback.dateTime === undefined ? {} : { dateTime: fallback.dateTime }),
+    };
+  };
+  const originalTimes: { date?: string; dateTime?: string } | undefined =
+    originalStartTime === undefined
+      ? undefined
+      : {
+          ...(originalStartTime.date === undefined ? {} : { date: originalStartTime.date }),
+          ...(originalStartTime.dateTime === undefined
+            ? {}
+            : { dateTime: originalStartTime.dateTime }),
+        };
+  const keptStart = timesOf(start, originalTimes);
+  const keptEnd = timesOf(end, originalTimes);
+  if (
+    keptStart === undefined ||
+    (keptStart.date === undefined && keptStart.dateTime === undefined)
+  ) {
     return undefined;
   }
-  if (end === undefined || (end.date === undefined && end.dateTime === undefined)) {
+  if (keptEnd === undefined || (keptEnd.date === undefined && keptEnd.dateTime === undefined)) {
     return undefined;
   }
   const self = attendees?.find((attendee) => attendee.self === true);
@@ -333,8 +372,8 @@ function readEvent(raw: unknown): EventInfo | undefined {
     id,
     status: status ?? 'confirmed',
     ...(title === undefined ? {} : { summary: title }),
-    start: pair(start),
-    end: pair(end),
+    start: pair(keptStart),
+    end: pair(keptEnd),
     ...(place === undefined ? {} : { location: place }),
     ...(text === undefined ? {} : { description: text }),
     ...(transparency === undefined ? {} : { transparency }),
@@ -390,10 +429,41 @@ function readFullEvent(raw: unknown): CalendarEvent | undefined {
     attendees,
     originalStartTime,
   } = parsed.data;
-  if (start === undefined || (start.date === undefined && start.dateTime === undefined)) {
+  // An occurrence cancelled may come without its times, the original start it carries alone:
+  // it stands for them, so that the cancelled occurrence is never lost.
+  const timesOf = (
+    given:
+      | { date?: string | undefined; dateTime?: string | undefined; timeZone?: string | undefined }
+      | undefined,
+    fallback: { date?: string | undefined; dateTime?: string | undefined } | undefined,
+  ): { date?: string | undefined; dateTime?: string | undefined } | undefined => {
+    if (given !== undefined && (given.date !== undefined || given.dateTime !== undefined)) {
+      return given;
+    }
+    if (parsed.data.status !== 'cancelled' || fallback === undefined) return undefined;
+    return {
+      ...(fallback.date === undefined ? {} : { date: fallback.date }),
+      ...(fallback.dateTime === undefined ? {} : { dateTime: fallback.dateTime }),
+    };
+  };
+  const originalTimes: { date?: string; dateTime?: string } | undefined =
+    originalStartTime === undefined
+      ? undefined
+      : {
+          ...(originalStartTime.date === undefined ? {} : { date: originalStartTime.date }),
+          ...(originalStartTime.dateTime === undefined
+            ? {}
+            : { dateTime: originalStartTime.dateTime }),
+        };
+  const keptStart = timesOf(start, originalTimes);
+  const keptEnd = timesOf(end, originalTimes);
+  if (
+    keptStart === undefined ||
+    (keptStart.date === undefined && keptStart.dateTime === undefined)
+  ) {
     return undefined;
   }
-  if (end === undefined || (end.date === undefined && end.dateTime === undefined)) {
+  if (keptEnd === undefined || (keptEnd.date === undefined && keptEnd.dateTime === undefined)) {
     return undefined;
   }
   const pair = (given: { date?: string | undefined; dateTime?: string | undefined }) => ({
@@ -405,8 +475,8 @@ function readFullEvent(raw: unknown): CalendarEvent | undefined {
     etag,
     status: status ?? 'confirmed',
     ...(summary === undefined ? {} : { summary }),
-    start: pair(start),
-    end: pair(end),
+    start: pair(keptStart),
+    end: pair(keptEnd),
     ...(location === undefined ? {} : { location }),
     ...(description === undefined ? {} : { description }),
     ...(recurrence === undefined ? {} : { recurrence }),
@@ -629,16 +699,28 @@ export function createCalendarClient({
     },
 
     async instances(calendarId, eventId, { timeMin, timeMax, showDeleted }, signal) {
-      const query = new URLSearchParams({ maxResults: String(MAX_EVENTS) });
-      if (timeMin !== undefined) query.set('timeMin', timeMin);
-      if (timeMax !== undefined) query.set('timeMax', timeMax);
-      if (showDeleted === true) query.set('showDeleted', 'true');
-      const answer = await call(
-        { url: `${eventUrl(calendarId, eventId)}/instances?${query.toString()}` },
-        listSchema,
-        signal,
-      );
-      return answer.items.flatMap((raw) => readFullEvent(raw) ?? []);
+      const events: CalendarEvent[] = [];
+      let pageToken: string | undefined;
+      for (;;) {
+        const query = new URLSearchParams({ maxResults: String(MAX_EVENTS) });
+        if (timeMin !== undefined) query.set('timeMin', timeMin);
+        if (timeMax !== undefined) query.set('timeMax', timeMax);
+        if (showDeleted === true) query.set('showDeleted', 'true');
+        if (pageToken !== undefined) query.set('pageToken', pageToken);
+        const answer = await call(
+          { url: `${eventUrl(calendarId, eventId)}/instances?${query.toString()}` },
+          listSchema,
+          signal,
+        );
+        events.push(...answer.items.flatMap((raw) => readFullEvent(raw) ?? []));
+        if (answer.nextPageToken === undefined || events.length >= INSTANCE_MAX) {
+          return {
+            events: events.slice(0, INSTANCE_MAX),
+            more: answer.nextPageToken !== undefined,
+          };
+        }
+        pageToken = answer.nextPageToken;
+      }
     },
   };
 }

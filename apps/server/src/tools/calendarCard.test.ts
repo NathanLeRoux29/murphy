@@ -262,6 +262,68 @@ describe('the card helpers', () => {
       expect(ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], CUT_OPTIONS)).toEqual([
         'RRULE:FREQ=DAILY;UNTIL=20261208T225959Z',
       ]);
+      // The same, all-day and in a zone west of UTC: the day of the occurrence, not the one an
+      // instant would give.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], {
+          cutInstant: Date.parse('2027-01-12T17:00:00Z'),
+          zone: 'America/New_York',
+          allDay: true,
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20270112']);
+    });
+
+    it('bounds an all-day series by the day of the last original occurrence, whatever the zone', () => {
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=5'], {
+          cutInstant: Date.parse('2027-01-12T17:00:00Z'),
+          zone: 'America/New_York',
+          allDay: true,
+          lastOriginal: '2027-01-15',
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20270115']);
+      // The same, for a timed series in a zone west of UTC: the end of the day is the one of
+      // the zone.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=5'], {
+          cutInstant: Date.parse('2027-01-12T17:00:00Z'),
+          zone: 'America/New_York',
+          allDay: false,
+          lastOriginal: '2027-01-15T14:00',
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20270116T045959Z']);
+    });
+
+    it('splits an all-day series by its days, an RDATE of the cut day going to the new one', () => {
+      const options = {
+        cutInstant: Date.parse('2027-01-12T17:00:00Z'),
+        zone: 'America/New_York',
+        allDay: true,
+      };
+      // The cut stands on January 12: the old series keeps the RDATE of the 5th, the new one
+      // takes the ones of the 12th and the 13th, by day and not by instant.
+      expect(
+        withUntil(['RRULE:FREQ=DAILY', 'RDATE;VALUE=DATE:20270105,20270112,20270113'], options),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20270111', 'RDATE;VALUE=DATE:20270105']);
+      expect(
+        ruleForNewSeries(
+          ['RRULE:FREQ=DAILY', 'RDATE;VALUE=DATE:20270105,20270112,20270113'],
+          options,
+        ),
+      ).toEqual(['RRULE:FREQ=DAILY', 'RDATE;VALUE=DATE:20270112,20270113']);
+      // The same for the EXDATE lines.
+      expect(
+        withUntil(['RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20270105,20270112,20270113'], options),
+      ).toEqual([
+        'RRULE:FREQ=DAILY;UNTIL=20270111',
+        'EXDATE;VALUE=DATE:20270105,20270112,20270113',
+      ]);
+      expect(
+        ruleForNewSeries(
+          ['RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20270105,20270112,20270113'],
+          options,
+        ),
+      ).toEqual(['RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20270112,20270113']);
     });
 
     it('keeps only the EXDATE and RDATE entries from the cut on, in both their forms', () => {

@@ -708,12 +708,14 @@ describe('the writes of the calendar client', () => {
     const instances = await client.instances(PRIMARY, created.id, {}, signal);
     // Three occurrences: the rule brought December 1, 2 and 3, the EXDATE took the 2nd out, the
     // RDATE added the 5th.
-    expect(instances.map(({ start }) => start.dateTime)).toEqual([
+    expect(instances.events.map(({ start }) => start.dateTime)).toEqual([
       '2026-12-01T09:00:00.000Z',
       '2026-12-03T09:00:00.000Z',
       '2026-12-05T09:00:00.000Z',
     ]);
-    expect(instances.every(({ recurringEventId }) => recurringEventId === created.id)).toBe(true);
+    expect(instances.events.every(({ recurringEventId }) => recurringEventId === created.id)).toBe(
+      true,
+    );
   });
 
   it('answers the instances the UNTIL of a cut leaves, and the deleted ones when asked', async () => {
@@ -731,9 +733,13 @@ describe('the writes of the calendar client', () => {
     // The second occurrence is deleted, « only this one ».
     await client.deleteEvent(PRIMARY, `${id}_20261202T090000Z`, {}, signal);
     const kept = await client.instances(PRIMARY, id, {}, signal);
-    expect(kept.map(({ status }) => status)).toEqual(['confirmed', 'confirmed', 'confirmed']);
+    expect(kept.events.map(({ status }) => status)).toEqual([
+      'confirmed',
+      'confirmed',
+      'confirmed',
+    ]);
     const every = await client.instances(PRIMARY, id, { showDeleted: true }, signal);
-    expect(every.map(({ status }) => status)).toEqual([
+    expect(every.events.map(({ status }) => status)).toEqual([
       'confirmed',
       'cancelled',
       'confirmed',
@@ -749,10 +755,11 @@ describe('the writes of the calendar client', () => {
       signal,
     );
     const after = await client.instances(PRIMARY, id, { showDeleted: true }, signal);
-    // The deleted one shows the exception it became, the rule's own occurrences in UTC.
-    expect(after.map(({ start }) => start.dateTime)).toEqual([
+    // The deleted one came without any time of its own: the start the rule gave it stands for
+    // it, and it is never lost.
+    expect(after.events.map(({ start }) => start.dateTime)).toEqual([
       '2026-12-01T09:00:00.000Z',
-      '2026-12-02T10:00:00+01:00',
+      '2026-12-02T09:00:00.000Z',
       '2026-12-03T09:00:00.000Z',
     ]);
   });
@@ -772,6 +779,124 @@ describe('the writes of the calendar client', () => {
     // The fake applied it, as Google would: the series now ends there.
     const after = await client.getEvent(PRIMARY, 'serie-atelier', signal);
     expect(after?.recurrence).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20260115T125959Z']);
+  });
+
+  it('cuts a series of ten at its sixth, and the instances follow', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Atelier de série',
+        start: { dateTime: '2026-10-27T14:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-10-27T15:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10'],
+      },
+      signal,
+    );
+    const id = created.id;
+    // The cut stands just before the sixth occurrence (December 1).
+    const before = await client.getEvent(PRIMARY, id, signal);
+    await client.patchEvent(
+      PRIMARY,
+      id,
+      { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261201T125959Z'] },
+      { ifMatch: before?.etag ?? '' },
+      signal,
+    );
+    const after = await client.instances(PRIMARY, id, {}, signal);
+    expect(after.events.map(({ start }) => start.dateTime)).toEqual([
+      '2026-10-27T13:00:00.000Z',
+      '2026-11-03T13:00:00.000Z',
+      '2026-11-10T13:00:00.000Z',
+      '2026-11-17T13:00:00.000Z',
+      '2026-11-24T13:00:00.000Z',
+    ]);
+  });
+
+  it('counts an RDATE at an hour the rule brings once, not twice', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Série avec un ajout',
+        start: { dateTime: '2026-12-01T10:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-12-01T11:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU', 'RDATE;TZID=Europe/Paris:20261208T100000'],
+      },
+      signal,
+    );
+    const after = await client.instances(
+      PRIMARY,
+      created.id,
+      { timeMax: '2027-01-01T00:00:00Z' },
+      signal,
+    );
+    // December 8 is a Tuesday the rule already brings: the RDATE adds nothing twice.
+    expect(after.events.map(({ start }) => start.dateTime)).toEqual([
+      '2026-12-01T09:00:00.000Z',
+      '2026-12-08T09:00:00.000Z',
+      '2026-12-15T09:00:00.000Z',
+      '2026-12-22T09:00:00.000Z',
+      '2026-12-29T09:00:00.000Z',
+    ]);
+  });
+
+  it('follows the pages of four hundred occurrences, and says when a read is cut at 730', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Longue série',
+        start: { dateTime: '2026-01-05T10:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-01-05T11:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=DAILY;COUNT=400'],
+      },
+      signal,
+    );
+    const whole = await client.instances(PRIMARY, created.id, {}, signal);
+    expect(whole.events).toHaveLength(400);
+    expect(whole.more).toBe(false);
+    // From the three hundredth on, one page is enough and the last occurrence is the true one.
+    const tail = await client.instances(
+      PRIMARY,
+      created.id,
+      { timeMin: '2026-11-30T08:59:59Z' },
+      signal,
+    );
+    expect(tail.events).toHaveLength(71);
+    expect(tail.events.at(-1)?.start.dateTime).toBe('2027-02-08T09:00:00.000Z');
+    // More occurrences than the cap: the read says so, rather than letting a bound be computed.
+    const endless = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Série sans fin longue',
+        start: { dateTime: '2026-01-05T10:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-01-05T11:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=DAILY'],
+      },
+      signal,
+    );
+    const cut = await client.instances(PRIMARY, endless.id, {}, signal);
+    expect(cut.events).toHaveLength(730);
+    expect(cut.more).toBe(true);
+  });
+
+  it('keeps the hour local when the clocks change, as Google does', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Série à travers l’heure d’été',
+        start: { dateTime: '2026-03-27T09:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-03-27T10:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=DAILY;COUNT=4'],
+      },
+      signal,
+    );
+    const after = await client.instances(PRIMARY, created.id, {}, signal);
+    // The clocks change in the night of March 28 to 29: nine o'clock stays nine o'clock.
+    expect(after.events.map(({ start }) => start.dateTime)).toEqual([
+      '2026-03-27T08:00:00.000Z',
+      '2026-03-28T08:00:00.000Z',
+      '2026-03-29T07:00:00.000Z',
+      '2026-03-30T07:00:00.000Z',
+    ]);
   });
 
   it('deletes an event with its version, then answers 410, as 404 for one it never held', async () => {
@@ -870,13 +995,13 @@ describe('the writes of the calendar client', () => {
       },
       signal,
     );
-    expect(instances.map(({ id }) => id)).toEqual([
+    expect(instances.events.map(({ id }) => id)).toEqual([
       'serie-reunion_20260112T100000Z',
       'serie-reunion_20260119T100000Z',
     ]);
-    expect(instances.every(({ recurringEventId }) => recurringEventId === 'serie-reunion')).toBe(
-      true,
-    );
+    expect(
+      instances.events.every(({ recurringEventId }) => recurringEventId === 'serie-reunion'),
+    ).toBe(true);
   });
 
   it('refuses a redirect on a write too, and sends it nothing', async () => {
