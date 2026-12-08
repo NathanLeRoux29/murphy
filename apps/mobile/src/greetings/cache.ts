@@ -1,4 +1,4 @@
-import { greetingSchema, type Greeting } from '@murphy/shared';
+import { greetingSchema, type Greeting, type GreetingPeriod } from '@murphy/shared';
 import * as SecureStore from 'expo-secure-store';
 import { z } from 'zod';
 
@@ -12,8 +12,9 @@ import { z } from 'zod';
 export const GREETINGS_CACHE_KEY = 'murphy.greetings';
 
 /**
- * The storage's own limit for one value, in bytes: the cache stays well under it (fifteen short
- * phrases), and a server that answered more keeps as many phrases as fit, rather than nothing.
+ * The storage's own limit for one value, in bytes. An ordinary batch fits with room to spare; a
+ * server that answered more keeps one phrase per moment at least, the extra dropped fairly
+ * (round after round, from the fullest moment), rather than nothing.
  */
 const MAX_CACHE_BYTES = 2048;
 
@@ -30,25 +31,63 @@ export interface CachedGreetings {
   greetings: Greeting[];
 }
 
+/** The short keys of the stored form, one per period of the server's schema. */
+const PERIOD_OF_KEY = {
+  m: 'morning',
+  i: 'midday',
+  a: 'afternoon',
+  e: 'evening',
+  x: 'night',
+} as const satisfies Record<string, GreetingPeriod>;
+
+type CacheKey = keyof typeof PERIOD_OF_KEY;
+
+const KEY_OF_PERIOD: Record<GreetingPeriod, CacheKey> = {
+  morning: 'm',
+  midday: 'i',
+  afternoon: 'a',
+  evening: 'e',
+  night: 'x',
+};
+
+/** One stored phrase: its title, then its second line. */
+const phraseSchema = z.tuple([z.string(), z.string()]);
+
 /**
- * What a cached value must look like: a day and the server's greeting list. Anything else — an
- * older app's leftovers, a hand-edited value — counts as an empty cache.
+ * What a stored value must look like: the day, then the phrases of each moment as `title,
+ * subtitle` pairs. Anything else — an older app's leftovers, a hand-edited value — counts as an
+ * empty cache; the phrases themselves are checked once back in the server's shape.
  */
+const compactSchema = z.object({
+  d: z.string().min(1),
+  m: z.array(phraseSchema),
+  i: z.array(phraseSchema),
+  a: z.array(phraseSchema),
+  e: z.array(phraseSchema),
+  x: z.array(phraseSchema),
+});
+
+/** What the phrases must still be once back in the server's shape. */
 const cachedGreetingsSchema = z.object({
   date: z.string().min(1),
   greetings: z.array(greetingSchema),
 });
 
+/** The stored pairs of a moment, back as the server sent them. */
+function expand(key: CacheKey, phrases: readonly [string, string][]): Greeting[] {
+  const period = PERIOD_OF_KEY[key];
+  return phrases.map(([title, subtitle]) => ({ period, title, subtitle }));
+}
+
 /**
- * The size of `value` in bytes, over-estimated on purpose: a character beyond ASCII counts 3
- * bytes (2 in UTF-8, 3 for a few rare ones), one beyond the basic plane 4. The cache is trimmed
- * on this count, so a real value can only be smaller than the one kept.
+ * The exact size of `value` in bytes, as UTF-8 counts it: 1 byte to 127, 2 to 2047 (the accented
+ * letters), 3 to 65 535 (the French punctuation `’` and `…`), 4 beyond.
  */
 function utf8BytesOf(value: string): number {
   let bytes = 0;
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
-    bytes += code > 0xffff ? 4 : code > 0x7f ? 3 : 1;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
   }
   return bytes;
 }
@@ -72,29 +111,36 @@ export function loadCachedGreetings(): CachedGreetings | null {
   } catch {
     return null;
   }
-  const cached = cachedGreetingsSchema.safeParse(parsed);
+  const compact = compactSchema.safeParse(parsed);
+  if (!compact.success) return null;
+  const greetings = (Object.keys(PERIOD_OF_KEY) as CacheKey[]).flatMap((key) =>
+    expand(key, compact.data[key]),
+  );
+  const cached = cachedGreetingsSchema.safeParse({ date: compact.data.d, greetings });
   return cached.success ? cached.data : null;
 }
 
 /**
- * Writes the greetings of a day to the cache, to be drawn at the next visit of the screen. A
- * batch too long for the storage keeps its first phrases, the ones a too-long value would drop
- * are few: a phrase fits in about 150 bytes, the limit in a dozen of them.
+ * Writes the greetings of a day to the cache, to be drawn at the next visit of the screen. The
+ * stored form is compact — the day, then `title, subtitle` pairs per moment — so that an ordinary
+ * batch fits whole. A batch too long for the storage loses its extra phrases fairly, one at a
+ * time from the fullest moment, and never empties one: every moment keeps at least one phrase.
  */
 export async function saveCachedGreetings(cached: CachedGreetings): Promise<void> {
-  let kept = 0;
-  let value = '';
-  while (kept <= cached.greetings.length) {
-    const candidate = JSON.stringify({
-      date: cached.date,
-      greetings: cached.greetings.slice(0, kept),
-    });
-    if (utf8BytesOf(candidate) > MAX_CACHE_BYTES) break;
-    value = candidate;
-    kept += 1;
+  const groups: Record<CacheKey, [string, string][]> = { m: [], i: [], a: [], e: [], x: [] };
+  for (const greeting of cached.greetings) {
+    groups[KEY_OF_PERIOD[greeting.period]].push([greeting.title, greeting.subtitle]);
   }
-  // A phrase fits in far less than the limit: at least one is always kept. `value` holds the
-  // longest list that fits — `kept - 1` phrases — or nothing at all if even the empty cache
-  // could not be written, which cannot happen at this size.
+  const serialize = (): string => JSON.stringify({ d: cached.date, ...groups });
+  let value = serialize();
+  while (utf8BytesOf(value) > MAX_CACHE_BYTES) {
+    const fullest = (Object.keys(PERIOD_OF_KEY) as CacheKey[]).reduce((a, b) =>
+      groups[b].length > groups[a].length ? b : a,
+    );
+    // Never empty a moment: below one phrase each, the cache stays as it is.
+    if (groups[fullest].length <= 1) break;
+    groups[fullest].pop();
+    value = serialize();
+  }
   await SecureStore.setItemAsync(GREETINGS_CACHE_KEY, value, OPTIONS);
 }

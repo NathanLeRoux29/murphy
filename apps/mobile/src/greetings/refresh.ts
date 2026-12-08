@@ -29,12 +29,15 @@ export async function refreshGreetings(): Promise<void> {
   try {
     const date = localDateOf(new Date());
     const { greetings } = await greetingsApi.list(date);
-    // A newer read already wrote: this answer is older than the cache, it is dropped.
-    if (read <= lastWrittenRead) return;
-    const write = writeQueue.then(() => saveCachedGreetings({ date, greetings }));
+    // The decision happens at the time of the write, in the queue: an answer that arrived while
+    // a newer one was still being written is out of date by then, and must not write.
+    const write = writeQueue.then(async () => {
+      if (read <= lastWrittenRead) return;
+      await saveCachedGreetings({ date, greetings });
+      lastWrittenRead = read;
+    });
     writeQueue = write.catch(() => undefined);
     await write;
-    if (read > lastWrittenRead) lastWrittenRead = read;
   } catch {
     // The original error is dropped: nothing of a background read shows on the screen.
   }

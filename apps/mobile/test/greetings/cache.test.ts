@@ -36,7 +36,8 @@ describe('cache local des phrases personnalisées', () => {
     await saveCachedGreetings(CACHED);
 
     expect(secureStoreData.has(GREETINGS_CACHE_KEY)).toBe(true);
-    expect(loadCachedGreetings()).toEqual(CACHED);
+    expect(loadCachedGreetings()?.date).toBe(CACHED.date);
+    expect(loadCachedGreetings()?.greetings).toEqual(CACHED.greetings);
   });
 
   it('ne rend rien quand le cache est vide', () => {
@@ -52,12 +53,14 @@ describe('cache local des phrases personnalisées', () => {
 
   it.each([
     ['pas un objet', '"texte seul"'],
-    ['date absente', '{"greetings":[]}'],
-    ['phrases absentes', '{"date":"2026-12-08"}'],
-    ['phrase illisible', '{"date":"2026-12-08","greetings":[{"period":"midi","title":42}]}'],
+    ['jour absent', '{"m":[],"i":[],"a":[],"e":[],"x":[]}'],
+    ['groupes absents', '{"d":"2026-12-08"}'],
+    ['groupe pas une liste', '{"d":"2026-12-08","m":"liste","i":[],"a":[],"e":[],"x":[]}'],
+    ['phrase illisible', '{"d":"2026-12-08","m":[[42,"x"]],"i":[],"a":[],"e":[],"x":[]}'],
+    ['paire incomplète', '{"d":"2026-12-08","m":[["titre seul"]],"i":[],"a":[],"e":[],"x":[]}'],
     [
-      'période inconnue',
-      '{"date":"2026-12-08","greetings":[{"period":"soir","title":"a","subtitle":"b"}]}',
+      'phrase trop longue',
+      `{"d":"2026-12-08","m":[["${'é'.repeat(46)}","x"]],"i":[],"a":[],"e":[],"x":[]}`,
     ],
   ])('ne rend rien quand le stockage contient %s', (content) => {
     secureStoreData.set(GREETINGS_CACHE_KEY, content);
@@ -79,32 +82,47 @@ describe('cache local des phrases personnalisées', () => {
   });
 
   describe('taille du cache', () => {
-    /** A cache that cannot fit as is: a hundred valid phrases, at the shared schema's limits. */
-    function hugeCache(): CachedGreetings {
+    /** The longest phrases the shared schema allows, with the accents of French. */
+    function longestPhrases(): CachedGreetings {
+      const title = 'éàîç’…'.repeat(7); // 42 caractères, sous la limite des 45
+      const subtitle = 'éàîç’…'.repeat(14).slice(0, 80); // 80 caractères exactement
       return {
         date: '2026-12-08',
-        greetings: Array.from({ length: 100 }, (_, index) => ({
-          period: 'morning' as const,
-          title: `Phrase ${String(index)} ${'éàîç'.repeat(8)}`, // 42 caractères, dont des accents
-          subtitle: '… et une sous-question, avec des accents et une fin suspensive…',
-        })),
+        greetings: (['morning', 'midday', 'afternoon', 'evening', 'night'] as const).flatMap(
+          (period) => [1, 2, 3].map(() => ({ period, title, subtitle })),
+        ),
       };
     }
 
-    it('garde moins de phrases plutôt que rien au-delà de 2048 octets', async () => {
-      const huge = hugeCache();
-
-      await saveCachedGreetings(huge);
+    it('un lot ordinaire est gardé en entier', async () => {
+      const greetings = Array.from({ length: 15 }, (_, index) => ({
+        period: 'morning' as const,
+        title: `Phrase ${String(index)} pour ce matin`,
+        subtitle: 'De quoi veux-tu parler ?',
+      }));
+      await saveCachedGreetings({ date: '2026-12-08', greetings });
 
       const stored = secureStoreData.get(GREETINGS_CACHE_KEY);
-      expect(stored).toBeDefined();
+      expect(new TextEncoder().encode(stored ?? '').length).toBeLessThanOrEqual(2048);
+      expect(loadCachedGreetings()?.greetings).toEqual(greetings);
+    });
+
+    it('un lot aux longueurs maximales est coupé équitablement, jamais un moment en entier', async () => {
+      const longest = longestPhrases();
+
+      await saveCachedGreetings(longest);
+
+      const stored = secureStoreData.get(GREETINGS_CACHE_KEY);
       expect(new TextEncoder().encode(stored ?? '').length).toBeLessThanOrEqual(2048);
       const loaded = loadCachedGreetings();
-      expect(loaded?.date).toBe(huge.date);
-      expect(loaded?.greetings.length).toBeGreaterThanOrEqual(1);
-      expect(loaded?.greetings.length).toBeLessThan(huge.greetings.length);
-      // Les premières phrases restent, les dernières cèdent la place.
-      expect(loaded?.greetings[0]).toEqual(huge.greetings[0]);
+      expect(loaded?.date).toBe(longest.date);
+      expect(loaded?.greetings.length).toBeLessThan(longest.greetings.length);
+      for (const period of ['morning', 'midday', 'afternoon', 'evening', 'night'] as const) {
+        // Chaque moment garde au moins une phrase : aucune période ne disparaît du tirage.
+        expect(
+          loaded?.greetings.filter((greeting) => greeting.period === period).length,
+        ).toBeGreaterThanOrEqual(1);
+      }
     });
 
     it('garde toutes les phrases quand elles tiennent sous la limite', async () => {

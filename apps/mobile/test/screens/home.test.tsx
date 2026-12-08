@@ -10,8 +10,10 @@ import {
 } from 'expo-router/testing-library';
 
 import { fetch as appFetch } from '../../src/api/fetch';
+import type { Greeting } from '@murphy/shared';
+
 import { localDateOf, momentOf, pickGreeting } from '../../src/format/greetings';
-import { GREETINGS_CACHE_KEY, loadCachedGreetings } from '../../src/greetings/cache';
+import { loadCachedGreetings, saveCachedGreetings } from '../../src/greetings/cache';
 import { refreshGreetings } from '../../src/greetings/refresh';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
@@ -32,7 +34,7 @@ import {
   type Request,
 } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
-import { TEST_SETTINGS, resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
+import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
 jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
@@ -1027,18 +1029,19 @@ describe('phrases d’accueil personnalisées', () => {
   const PRE_REGISTERED = 'Bonsoir ! Ta journée s’est bien passée ?';
 
   /** Stores `greetings` in the phone's cache, `daysAgo` days back (0 = today). */
-  function seedCache(
+  async function seedCache(
     daysAgo: number,
     greetings: readonly { period: string; title: string }[],
-  ): void {
+  ): Promise<void> {
     const day = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
-    secureStoreData.set(
-      GREETINGS_CACHE_KEY,
-      JSON.stringify({
-        date: localDateOf(day),
-        greetings: greetings.map((greeting) => ({ ...greeting, subtitle: 'On y va ?' })),
-      }),
-    );
+    await saveCachedGreetings({
+      date: localDateOf(day),
+      greetings: greetings.map((greeting) => ({
+        ...greeting,
+        subtitle: 'On y va ?',
+        period: greeting.period as Greeting['period'],
+      })),
+    });
   }
 
   /** The personalized phrase of every period, so the moment of the day changes nothing. */
@@ -1069,7 +1072,7 @@ describe('phrases d’accueil personnalisées', () => {
   }
 
   it('tire une phrase personnalisée du cache du jour, et la montre', async () => {
-    seedCache(0, personalizedOfEveryPeriod());
+    await seedCache(0, personalizedOfEveryPeriod());
     const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.9);
     try {
       await visitAgain();
@@ -1087,7 +1090,7 @@ describe('phrases d’accueil personnalisées', () => {
   });
 
   it('ignore le cache d’hier : le tirage ne porte que sur les préenregistrées', async () => {
-    seedCache(1, personalizedOfEveryPeriod());
+    await seedCache(1, personalizedOfEveryPeriod());
     draw(PRE_REGISTERED);
 
     await visitAgain();
@@ -1098,7 +1101,7 @@ describe('phrases d’accueil personnalisées', () => {
   });
 
   it('la nuit, la mascotte reste en dodo, même pour une phrase personnalisée', async () => {
-    seedCache(0, personalizedOfEveryPeriod());
+    await seedCache(0, personalizedOfEveryPeriod());
     momentOfMock.mockImplementation(() => 'night');
     const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.9);
     try {
@@ -1135,7 +1138,7 @@ describe('phrases d’accueil personnalisées', () => {
 
     it('lit les phrases du serveur et met le cache à jour, sans changer la phrase affichée', async () => {
       // Cache d'hier : le premier tirage ne peut prendre qu'une préenregistrée.
-      seedCache(1, personalizedOfEveryPeriod());
+      await seedCache(1, personalizedOfEveryPeriod());
       const answered = {
         greetings: personalizedOfEveryPeriod().map((greeting) => ({
           ...greeting,
@@ -1166,7 +1169,7 @@ describe('phrases d’accueil personnalisées', () => {
 
     it('serveur injoignable pendant la mise à jour : rien ne change à l’écran, ni de bandeau', async () => {
       // Cache d'hier : le premier tirage ne peut prendre qu'une préenregistrée.
-      seedCache(1, personalizedOfEveryPeriod());
+      await seedCache(1, personalizedOfEveryPeriod());
       const before = JSON.stringify(loadCachedGreetings());
       const shown = await visitAndShown(
         (request) =>

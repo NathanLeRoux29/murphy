@@ -1,9 +1,15 @@
+import type { Greeting } from '@murphy/shared';
+
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
-import { GREETINGS_CACHE_KEY, loadCachedGreetings } from '../../src/greetings/cache';
+import {
+  loadCachedGreetings,
+  saveCachedGreetings,
+  type CachedGreetings,
+} from '../../src/greetings/cache';
 import { localDateOf } from '../../src/format/greetings';
 import { refreshGreetings } from '../../src/greetings/refresh';
-import { secureStoreData, resetSecureStore, seedSettings } from '../secureStore';
+import { resetSecureStore, seedSettings } from '../secureStore';
 
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
 jest.mock(
@@ -54,10 +60,10 @@ describe('mise à jour des phrases en tâche de fond', () => {
   });
 
   it('remplace le cache d’un jour précédent', async () => {
-    secureStoreData.set(
-      GREETINGS_CACHE_KEY,
-      JSON.stringify({ date: '2026-12-07', greetings: [greeting('morning', 'Hier.')] }),
-    );
+    await saveCachedGreetings({
+      date: '2026-12-07',
+      greetings: [greeting('morning', 'Hier.') as Greeting],
+    });
     fetchMock.mockResolvedValue(json({ greetings: [greeting('morning', "Aujourd'hui.")] }));
 
     await refreshGreetings();
@@ -67,10 +73,10 @@ describe('mise à jour des phrases en tâche de fond', () => {
   });
 
   it('hors ligne, ne change rien et ne plante pas', async () => {
-    secureStoreData.set(
-      GREETINGS_CACHE_KEY,
-      JSON.stringify({ date: '2026-12-07', greetings: [greeting('morning', 'Hier.')] }),
-    );
+    await saveCachedGreetings({
+      date: '2026-12-07',
+      greetings: [greeting('morning', 'Hier.') as Greeting],
+    });
     fetchMock.mockRejectedValue(new Error('réseau coupé'));
 
     await expect(refreshGreetings()).resolves.toBeUndefined();
@@ -89,8 +95,11 @@ describe('mise à jour des phrases en tâche de fond', () => {
   });
 
   it('réponse illisible, le cache du jour reste en place et rien ne plante', async () => {
-    const kept = { date: localDateOf(new Date()), greetings: [greeting('morning', 'Salut Sam !')] };
-    secureStoreData.set(GREETINGS_CACHE_KEY, JSON.stringify(kept));
+    const kept: CachedGreetings = {
+      date: localDateOf(new Date()),
+      greetings: [greeting('morning', 'Salut Sam !') as Greeting],
+    };
+    await saveCachedGreetings(kept);
     fetchMock.mockResolvedValue(json({ greetings: 'beaucoup' }));
 
     await expect(refreshGreetings()).resolves.toBeUndefined();
@@ -99,8 +108,11 @@ describe('mise à jour des phrases en tâche de fond', () => {
   });
 
   it('le serveur refuse la date, le cache du jour reste en place', async () => {
-    const kept = { date: localDateOf(new Date()), greetings: [greeting('morning', 'Salut Sam !')] };
-    secureStoreData.set(GREETINGS_CACHE_KEY, JSON.stringify(kept));
+    const kept: CachedGreetings = {
+      date: localDateOf(new Date()),
+      greetings: [greeting('morning', 'Salut Sam !') as Greeting],
+    };
+    await saveCachedGreetings(kept);
     fetchMock.mockResolvedValue(
       json(
         {
@@ -165,5 +177,37 @@ describe('mise à jour des phrases en tâche de fond', () => {
     await slow;
     // La plus récente des deux lectures est celle qui finit : elle gagne.
     expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Lente.')]);
+  });
+
+  it('la récente répond, puis l’ancienne pendant son écriture : la récente reste', async () => {
+    let answerSlow: (() => void) | undefined;
+    let answerFast: (() => void) | undefined;
+    fetchMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerSlow = () => {
+              resolve(json({ greetings: [greeting('morning', 'Ancienne.')] }));
+            };
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerFast = () => {
+              resolve(json({ greetings: [greeting('morning', 'Récente.')] }));
+            };
+          }),
+      );
+
+    const slow = refreshGreetings();
+    const fast = refreshGreetings();
+    // La récente répond, puis l'ancienne tout de suite après : aucune des deux écritures n'a
+    // encore eu le temps de finir, la décision doit se prendre dans la file, à l'heure de l'écriture.
+    answerFast?.();
+    answerSlow?.();
+    await Promise.all([slow, fast]);
+
+    expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Récente.')]);
   });
 });
