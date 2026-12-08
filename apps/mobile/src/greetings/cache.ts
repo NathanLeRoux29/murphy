@@ -11,6 +11,17 @@ import { z } from 'zod';
 
 export const GREETINGS_CACHE_KEY = 'murphy.greetings';
 
+/**
+ * The storage's own limit for one value, in bytes: the cache stays well under it (fifteen short
+ * phrases), and a server that answered more keeps as many phrases as fit, rather than nothing.
+ */
+const MAX_CACHE_BYTES = 2048;
+
+/** Same storage options as the settings (`settings/storage.ts`): this phone only. */
+const OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
 /** The greetings of one day: the day asked of the server, and what it answered. */
 export interface CachedGreetings {
   /** The day the greetings were prepared for, `AAAA-MM-JJ`. */
@@ -29,13 +40,27 @@ const cachedGreetingsSchema = z.object({
 });
 
 /**
+ * The size of `value` in bytes, over-estimated on purpose: a character beyond ASCII counts 3
+ * bytes (2 in UTF-8, 3 for a few rare ones), one beyond the basic plane 4. The cache is trimmed
+ * on this count, so a real value can only be smaller than the one kept.
+ */
+function utf8BytesOf(value: string): number {
+  let bytes = 0;
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    bytes += code > 0xffff ? 4 : code > 0x7f ? 3 : 1;
+  }
+  return bytes;
+}
+
+/**
  * The cached greetings, or `null` when there is nothing (or nothing readable). The read is
  * synchronous, like the settings': the draw happens at once, without a loading state.
  */
 export function loadCachedGreetings(): CachedGreetings | null {
   let value: unknown;
   try {
-    value = SecureStore.getItem(GREETINGS_CACHE_KEY);
+    value = SecureStore.getItem(GREETINGS_CACHE_KEY, OPTIONS);
   } catch {
     // The original error is dropped: an unreadable cache is an empty one.
     return null;
@@ -51,7 +76,25 @@ export function loadCachedGreetings(): CachedGreetings | null {
   return cached.success ? cached.data : null;
 }
 
-/** Writes the greetings of a day to the cache, to be drawn at the next visit of the screen. */
+/**
+ * Writes the greetings of a day to the cache, to be drawn at the next visit of the screen. A
+ * batch too long for the storage keeps its first phrases, the ones a too-long value would drop
+ * are few: a phrase fits in about 150 bytes, the limit in a dozen of them.
+ */
 export async function saveCachedGreetings(cached: CachedGreetings): Promise<void> {
-  await SecureStore.setItemAsync(GREETINGS_CACHE_KEY, JSON.stringify(cached));
+  let kept = 0;
+  let value = '';
+  while (kept <= cached.greetings.length) {
+    const candidate = JSON.stringify({
+      date: cached.date,
+      greetings: cached.greetings.slice(0, kept),
+    });
+    if (utf8BytesOf(candidate) > MAX_CACHE_BYTES) break;
+    value = candidate;
+    kept += 1;
+  }
+  // A phrase fits in far less than the limit: at least one is always kept. `value` holds the
+  // longest list that fits — `kept - 1` phrases — or nothing at all if even the empty cache
+  // could not be written, which cannot happen at this size.
+  await SecureStore.setItemAsync(GREETINGS_CACHE_KEY, value, OPTIONS);
 }

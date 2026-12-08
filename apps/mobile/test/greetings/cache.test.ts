@@ -77,4 +77,42 @@ describe('cache local des phrases personnalisées', () => {
       expect(greetingSchema.safeParse(greeting).success).toBe(true);
     }
   });
+
+  describe('taille du cache', () => {
+    /** A cache that cannot fit as is: a hundred valid phrases, at the shared schema's limits. */
+    function hugeCache(): CachedGreetings {
+      return {
+        date: '2026-12-08',
+        greetings: Array.from({ length: 100 }, (_, index) => ({
+          period: 'morning' as const,
+          title: `Phrase ${String(index)} ${'éàîç'.repeat(8)}`, // 42 caractères, dont des accents
+          subtitle: '… et une sous-question, avec des accents et une fin suspensive…',
+        })),
+      };
+    }
+
+    it('garde moins de phrases plutôt que rien au-delà de 2048 octets', async () => {
+      const huge = hugeCache();
+
+      await saveCachedGreetings(huge);
+
+      const stored = secureStoreData.get(GREETINGS_CACHE_KEY);
+      expect(stored).toBeDefined();
+      expect(new TextEncoder().encode(stored ?? '').length).toBeLessThanOrEqual(2048);
+      const loaded = loadCachedGreetings();
+      expect(loaded?.date).toBe(huge.date);
+      expect(loaded?.greetings.length).toBeGreaterThanOrEqual(1);
+      expect(loaded?.greetings.length).toBeLessThan(huge.greetings.length);
+      // Les premières phrases restent, les dernières cèdent la place.
+      expect(loaded?.greetings[0]).toEqual(huge.greetings[0]);
+    });
+
+    it('garde toutes les phrases quand elles tiennent sous la limite', async () => {
+      await saveCachedGreetings(CACHED);
+
+      const stored = secureStoreData.get(GREETINGS_CACHE_KEY);
+      expect(new TextEncoder().encode(stored ?? '').length).toBeLessThanOrEqual(2048);
+      expect(loadCachedGreetings()).toEqual(CACHED);
+    });
+  });
 });

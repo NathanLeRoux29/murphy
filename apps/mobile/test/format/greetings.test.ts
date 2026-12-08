@@ -159,6 +159,12 @@ describe('tirage de la phrase', () => {
     expect(pickGreeting({ now, random: () => 0.999999, personalized })).toBe(personalized[0]);
     // Le tirage reste borné par la liste mêlée, pas par celle du moment seul.
     expect(expectedPool).toContain(pickGreeting({ now, random: () => 0.9, personalized }));
+    // Le poids ×2 se voit au milieu de la liste : au-delà des 4 préenregistrées (4/6, 5/6), le
+    // tirage tombe sur la personnalisée. Entrée une seule fois, ces hasards donneraient les
+    // dernières préenregistrées (la liste n'aurait que 5 places).
+    expect(pickGreeting({ now, random: () => 4 / 6, personalized })).toBe(personalized[0]);
+    expect(pickGreeting({ now, random: () => 5 / 6, personalized })).toBe(personalized[0]);
+    expect(pool[3]).not.toBe(personalized[0]);
   });
 
   it('mêle les phrases personnalisées à celles du week-end, comme au reste', () => {
@@ -265,13 +271,17 @@ describe('phrases personnalisées du cache', () => {
       expect(localDateOf(new Date(2026, 0, 1, 0, 0))).toBe('2026-01-01');
     });
 
-    it('ignore un cache dont la date ne dit pas le même jour que maintenant', () => {
+    it('ignore les phrases d’un cache daté d’un autre jour que le tirage', () => {
       const now = new Date(2026, 11, 8, 9, 30);
-      const cached: CachedGreetings = { date: '2026-12-08', greetings: [] };
+      const cached: CachedGreetings = {
+        date: '2026-12-07',
+        greetings: [shared('morning', 'Salut Sam ! Prêt pour la muscu de ce soir ?', 'On y va ?')],
+      };
 
-      // Le filtre compare la date du cache à la date locale du tirage : deux jours, deux textes.
+      // Le filtre compare la date du cache à la date locale du tirage : hier, ce n'est pas
+      // aujourd'hui, les phrases du cache ne sont pas tirées.
       expect(personalizedOf(cached, now)).toEqual([]);
-      expect(localDateOf(now)).toBe(cached.date);
+      expect(personalizedOf({ ...cached, date: localDateOf(now) }, now)).not.toEqual([]);
     });
   });
 });

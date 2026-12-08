@@ -116,10 +116,11 @@ function drawWelcome(): Welcome {
  * « Nouvelle discussion » (spec §3.3): the mascot, a greeting phrase (the introduction « Salut,
  * moi c'est Murphy. » until the first conversation exists), « De quoi veux-tu parler ? » and the
  * input bar. The phrase is drawn once per visit: it does not change while the screen is in view,
- * and a new draw happens on each return. Opening it calls nothing on the server: the conversation
- * is created only by the first send, which then sends the message through the message store and
- * opens the conversation. The menu keeps this screen mounted: a draft stays until it is sent, and
- * so does a message not sent, with « Réessayer ».
+ * and a new draw happens on each return. Opening it creates no conversation: the conversation is
+ * created only by the first send, which then sends the message through the message store and
+ * opens the conversation. The one server call is the background read of the personalized phrases
+ * (`refreshGreetings`), for the next visit only. The menu keeps this screen mounted: a draft
+ * stays until it is sent, and so does a message not sent, with « Réessayer ».
  */
 export default function NewConversationScreen() {
   const insets = useSafeAreaInsets();

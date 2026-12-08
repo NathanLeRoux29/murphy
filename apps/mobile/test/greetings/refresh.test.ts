@@ -88,15 +88,19 @@ describe('mise à jour des phrases en tâche de fond', () => {
     expect(loadCachedGreetings()).toBeNull();
   });
 
-  it('réponse illisible, rien n’est mis en cache et rien ne plante', async () => {
+  it('réponse illisible, le cache du jour reste en place et rien ne plante', async () => {
+    const kept = { date: localDateOf(new Date()), greetings: [greeting('morning', 'Salut Sam !')] };
+    secureStoreData.set(GREETINGS_CACHE_KEY, JSON.stringify(kept));
     fetchMock.mockResolvedValue(json({ greetings: 'beaucoup' }));
 
     await expect(refreshGreetings()).resolves.toBeUndefined();
 
-    expect(loadCachedGreetings()).toBeNull();
+    expect(loadCachedGreetings()).toEqual(kept);
   });
 
-  it('le serveur refuse la date, rien n’est mis en cache', async () => {
+  it('le serveur refuse la date, le cache du jour reste en place', async () => {
+    const kept = { date: localDateOf(new Date()), greetings: [greeting('morning', 'Salut Sam !')] };
+    secureStoreData.set(GREETINGS_CACHE_KEY, JSON.stringify(kept));
     fetchMock.mockResolvedValue(
       json(
         {
@@ -111,6 +115,55 @@ describe('mise à jour des phrases en tâche de fond', () => {
 
     await expect(refreshGreetings()).resolves.toBeUndefined();
 
-    expect(loadCachedGreetings()).toBeNull();
+    expect(loadCachedGreetings()).toEqual(kept);
+  });
+
+  it('deux lectures qui se chevauchent : la réponse de la plus récente gagne', async () => {
+    let answerFirst: (() => void) | undefined;
+    fetchMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            // La première lecture attend : la plus récente répond avant elle.
+            answerFirst = () => {
+              resolve(json({ greetings: [greeting('morning', 'Lente.')] }));
+            };
+          }),
+      )
+      .mockResolvedValueOnce(json({ greetings: [greeting('morning', 'Rapide.')] }));
+
+    const slow = refreshGreetings();
+    const fast = refreshGreetings();
+    await fast;
+    expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Rapide.')]);
+
+    answerFirst?.();
+    await slow;
+    // La réponse plus ancienne n'a pas repris la main sur le cache.
+    expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Rapide.')]);
+  });
+
+  it('deux lectures qui se chevauchent dans l’autre sens : la dernière finie garde le cache', async () => {
+    let answerSecond: (() => void) | undefined;
+    fetchMock
+      .mockResolvedValueOnce(json({ greetings: [greeting('morning', 'Rapide.')] }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerSecond = () => {
+              resolve(json({ greetings: [greeting('morning', 'Lente.')] }));
+            };
+          }),
+      );
+
+    const fast = refreshGreetings();
+    const slow = refreshGreetings();
+    await fast;
+    expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Rapide.')]);
+
+    answerSecond?.();
+    await slow;
+    // La plus récente des deux lectures est celle qui finit : elle gagne.
+    expect(loadCachedGreetings()?.greetings).toEqual([greeting('morning', 'Lente.')]);
   });
 });

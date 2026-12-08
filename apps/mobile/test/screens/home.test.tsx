@@ -1023,7 +1023,8 @@ describe('phrases d’accueil personnalisées', () => {
     subtitle: 'On y va ?',
   };
   const personalizedTitle = PERSONALIZED.title;
-  const GREETING_A = 'Bonsoir ! Ta journée s’est bien passée ?';
+  /** A pre-registered phrase, for the tests that fix what the draw shows. */
+  const PRE_REGISTERED = 'Bonsoir ! Ta journée s’est bien passée ?';
 
   /** Stores `greetings` in the phone's cache, `daysAgo` days back (0 = today). */
   function seedCache(
@@ -1087,11 +1088,11 @@ describe('phrases d’accueil personnalisées', () => {
 
   it('ignore le cache d’hier : le tirage ne porte que sur les préenregistrées', async () => {
     seedCache(1, personalizedOfEveryPeriod());
-    draw(GREETING_A);
+    draw(PRE_REGISTERED);
 
     await visitAgain();
 
-    expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+    expect(screen.getByTestId('home-greeting')).toHaveTextContent(PRE_REGISTERED);
     const [drawn] = pickGreetingMock.mock.calls.at(-1) ?? [];
     expect(drawn?.personalized).toEqual([]);
   });
@@ -1115,37 +1116,64 @@ describe('phrases d’accueil personnalisées', () => {
       refreshGreetingsMock.mockImplementation(actualRefresh.refreshGreetings);
     });
 
+    /**
+     * Opens the screen with the true draw, the dice fixed at `random`, and gives the phrase shown
+     * at once. With a yesterday's cache the first draw can only pick a pre-registered phrase: a
+     * second draw after today's phrases arrive would show the personalized one instead.
+     */
+    async function visitAndShown(override: Override, random: number): Promise<string> {
+      const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(random);
+      try {
+        await visitAgain(override);
+        const { children } = screen.getByTestId('home-greeting').props as { children: string };
+        expect(children).not.toBe(personalizedTitle);
+        return children;
+      } finally {
+        randomSpy.mockRestore();
+      }
+    }
+
     it('lit les phrases du serveur et met le cache à jour, sans changer la phrase affichée', async () => {
-      seedCache(0, personalizedOfEveryPeriod());
-      draw(GREETING_A);
+      // Cache d'hier : le premier tirage ne peut prendre qu'une préenregistrée.
+      seedCache(1, personalizedOfEveryPeriod());
       const answered = {
-        greetings: [
-          { period: 'morning', title: 'Alors, Lisbonne ?', subtitle: 'On regarde les vols ?' },
-        ],
+        greetings: personalizedOfEveryPeriod().map((greeting) => ({
+          ...greeting,
+          title: 'Alors, Lisbonne ?',
+          subtitle: 'On regarde les vols ?',
+        })),
       };
-      await visitAgain((request) =>
-        request.method === 'GET' && request.path.startsWith('/greetings')
-          ? json(answered)
-          : undefined,
+      const shown = await visitAndShown(
+        (request) =>
+          request.method === 'GET' && request.path.startsWith('/greetings')
+            ? json(answered)
+            : undefined,
+        0.9,
       );
 
-      expect(screen.getByTestId('home-greeting')).toBeOnTheScreen();
-      const before = screen.getByTestId('home-greeting').children;
       await waitFor(() => {
         expect(loadCachedGreetings()?.greetings).toEqual(answered.greetings);
       });
-      expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
-      expect(screen.getByTestId('home-greeting').children).toEqual(before);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // La phrase affichée est celle du premier tirage, et il n'y a pas eu de second tirage :
+      // les phrases du jour, arrivées entre-temps, attendent la prochaine ouverture.
+      expect(screen.getByTestId('home-greeting')).toHaveTextContent(shown);
+      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
     });
 
     it('serveur injoignable pendant la mise à jour : rien ne change à l’écran, ni de bandeau', async () => {
-      seedCache(0, personalizedOfEveryPeriod());
-      draw(GREETING_A);
+      // Cache d'hier : le premier tirage ne peut prendre qu'une préenregistrée.
+      seedCache(1, personalizedOfEveryPeriod());
       const before = JSON.stringify(loadCachedGreetings());
-      await visitAgain((request) =>
-        request.method === 'GET' && request.path.startsWith('/greetings')
-          ? Promise.reject(new TypeError('Network request failed'))
-          : undefined,
+      const shown = await visitAndShown(
+        (request) =>
+          request.method === 'GET' && request.path.startsWith('/greetings')
+            ? Promise.reject(new TypeError('Network request failed'))
+            : undefined,
+        0.9,
       );
 
       await waitFor(() => {
@@ -1158,7 +1186,8 @@ describe('phrases d’accueil personnalisées', () => {
         await Promise.resolve();
       });
 
-      expect(screen.getByTestId('home-greeting')).toHaveTextContent(GREETING_A);
+      expect(screen.getByTestId('home-greeting')).toHaveTextContent(shown);
+      expect(pickGreetingMock).toHaveBeenCalledTimes(1);
       expect(screen.queryByText('Murphy fait dodo')).toBeNull();
       expect(JSON.stringify(loadCachedGreetings())).toBe(before);
     });
