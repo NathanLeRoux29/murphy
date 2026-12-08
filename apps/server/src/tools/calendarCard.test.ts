@@ -326,7 +326,9 @@ describe('the card helpers', () => {
       ).toEqual(['RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20270112,20270113']);
     });
 
-    it('keeps only the EXDATE and RDATE entries from the cut on, in both their forms', () => {
+    it('keeps only the RDATE entries from the cut on, and re-anchors the EXDATE ones at the hour the new series gives them', () => {
+      // The occurrences the new series brings stand at 16 h: an exclusion the rule carried at
+      // 14 h excludes the slot of its day at that hour, told in UTC.
       expect(
         ruleForNewSeries(
           [
@@ -335,11 +337,11 @@ describe('the card helpers', () => {
             'RDATE:20261201,20270105',
             'RDATE;TZID=Europe/Paris:20261202T140000,20270106T140000',
           ],
-          CUT_OPTIONS,
+          { ...CUT_OPTIONS, slotTime: '16:00' },
         ),
       ).toEqual([
         'RRULE:FREQ=WEEKLY;BYDAY=TU',
-        'EXDATE;TZID=Europe/Paris:20261215T140000',
+        'EXDATE:20261215T150000Z',
         'RDATE:20270105',
         'RDATE;TZID=Europe/Paris:20270106T140000',
       ]);
@@ -347,6 +349,56 @@ describe('the card helpers', () => {
       expect(
         ruleForNewSeries(['RDATE:unedate', 'EXDATE:unedate', 'RRULE:FREQ=DAILY'], CUT_OPTIONS),
       ).toEqual(['RDATE:unedate', 'EXDATE:unedate', 'RRULE:FREQ=DAILY']);
+    });
+
+    it('shifts the EXDATE entries and the bound of the last occurrence by the days the move counts', () => {
+      // The series was carried a day later: an exclusion follows its day, and the last
+      // occurrence the COUNT bounded stands a day later too.
+      expect(
+        ruleForNewSeries(
+          ['RRULE:FREQ=DAILY;COUNT=10', 'EXDATE;TZID=Europe/Paris:20261215T140000'],
+          { ...CUT_OPTIONS, slotTime: '16:00', dayShift: 1 },
+        ),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261208T225959Z', 'EXDATE:20261216T150000Z']);
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=5'], {
+          ...CUT_OPTIONS,
+          lastOriginal: '2026-12-29T14:00',
+          dayShift: 1,
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261230T225959Z']);
+      // Carried a day earlier, the same the other way.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=5'], {
+          ...CUT_OPTIONS,
+          lastOriginal: '2026-12-29T14:00',
+          dayShift: -1,
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261228T225959Z']);
+    });
+
+    it('merges the cancelled occurrences into the exclusions of the new series, each told once', () => {
+      const options = {
+        cutInstant: Date.parse('2027-01-12T17:00:00Z'),
+        zone: 'America/New_York',
+        allDay: true,
+      };
+      // The occurrence cancelled on the 13th is already an EXDATE of the rule: one exclusion,
+      // not two.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20270105,20270112,20270113'], {
+          ...options,
+          cancelled: ['2027-01-13'],
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20270112,20270113']);
+      // Timed, the cancelled ones stand at the hour the new series gives them.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU', 'EXDATE;VALUE=DATE:20261210'], {
+          ...CUT_OPTIONS,
+          cancelled: ['2026-12-15T14:00'],
+          slotTime: '16:00',
+        }),
+      ).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TU', 'EXDATE:20261210T150000Z,20261215T150000Z']);
     });
   });
 

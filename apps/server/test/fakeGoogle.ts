@@ -52,6 +52,8 @@ interface FakeEvent {
   /** Timed: the instants; the fake renders them in the time zone the request asks. */
   starts?: Date;
   ends?: Date;
+  /** The time zone the event gave its times, as Google keeps and answers it. */
+  timeZone?: string;
   location?: string;
   description?: string;
   /** The rules of a series, on the event that holds them; the fake then hides it from the listings. */
@@ -337,6 +339,8 @@ function withinWindow(
 
 /** The event as the API answer holds it: its times rendered in `zone`, its version with it. */
 function asGoogleEvent(event: FakeEvent, zone: string, etag: string): Record<string, unknown> {
+  // The zone the event itself gave its times in wins: Google answers the times in it.
+  const own = event.timeZone ?? zone;
   return {
     id: event.id,
     etag,
@@ -350,11 +354,17 @@ function asGoogleEvent(event: FakeEvent, zone: string, etag: string): Record<str
       : {
           start:
             event.date === undefined
-              ? { dateTime: zonedIso(event.starts ?? new Date(0), zone) }
+              ? {
+                  dateTime: zonedIso(event.starts ?? new Date(0), own),
+                  ...(event.timeZone === undefined ? {} : { timeZone: event.timeZone }),
+                }
               : { date: event.date },
           end:
             event.endDate === undefined
-              ? { dateTime: zonedIso(event.ends ?? new Date(0), zone) }
+              ? {
+                  dateTime: zonedIso(event.ends ?? new Date(0), own),
+                  ...(event.timeZone === undefined ? {} : { timeZone: event.timeZone }),
+                }
               : { date: event.endDate },
         }),
     ...(event.location === undefined ? {} : { location: event.location }),
@@ -678,7 +688,9 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
   }
 
   /** The start of a created event: its date, or its wall time read in the zone it gives. */
-  function startOf(given: Record<string, unknown>): Pick<FakeEvent, 'date' | 'starts'> {
+  function startOf(
+    given: Record<string, unknown>,
+  ): Pick<FakeEvent, 'date' | 'starts' | 'timeZone'> {
     const start =
       typeof given['start'] === 'object' && given['start'] !== null
         ? (given['start'] as Record<string, unknown>)
@@ -686,11 +698,14 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     if (typeof start['date'] === 'string') return { date: start['date'] };
     if (typeof start['dateTime'] !== 'string') return {};
     const zone = typeof start['timeZone'] === 'string' ? start['timeZone'] : calendarZone();
-    return { starts: new Date(instantOfWall(start['dateTime'], zone)) };
+    return {
+      starts: new Date(instantOfWall(start['dateTime'], zone)),
+      ...(typeof start['timeZone'] === 'string' ? { timeZone: start['timeZone'] } : {}),
+    };
   }
 
   /** The end of a created event, the same way: its date, or its wall time in its zone. */
-  function endOf(given: Record<string, unknown>): Pick<FakeEvent, 'endDate' | 'ends'> {
+  function endOf(given: Record<string, unknown>): Pick<FakeEvent, 'endDate' | 'ends' | 'timeZone'> {
     const end =
       typeof given['end'] === 'object' && given['end'] !== null
         ? (given['end'] as Record<string, unknown>)
@@ -698,7 +713,10 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     if (typeof end['date'] === 'string') return { endDate: end['date'] };
     if (typeof end['dateTime'] !== 'string') return {};
     const zone = typeof end['timeZone'] === 'string' ? end['timeZone'] : calendarZone();
-    return { ends: new Date(instantOfWall(end['dateTime'], zone)) };
+    return {
+      ends: new Date(instantOfWall(end['dateTime'], zone)),
+      ...(typeof end['timeZone'] === 'string' ? { timeZone: end['timeZone'] } : {}),
+    };
   }
 
   /** The zone of the calendar itself, for a time given without one: the primary's. */
@@ -905,15 +923,19 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     };
     if (master?.recurrence !== undefined) {
       // The rule is expanded, the way Google does: COUNT, UNTIL, EXDATE, RDATE, and the
-      // exceptions of the series, the deleted ones when `showDeleted` asks them.
+      // exceptions of the series, the deleted ones when `showDeleted` asks them. The series is
+      // expanded in the zone it gives its own times in.
+      const seriesZone = master.timeZone ?? zone;
       const items = expandSeries(
-        asGoogleEvent(master, zone, etagOf(master)) as never,
+        asGoogleEvent(master, seriesZone, etagOf(master)) as never,
         fake.events
           .filter((event) => event.calendarId === calendarId && event.recurringEventId === seriesId)
-          .map((event) => asGoogleEvent(event, zone, etagOf(event)) as never),
+          .map(
+            (event) => asGoogleEvent(event, event.timeZone ?? seriesZone, etagOf(event)) as never,
+          ),
         { timeMin, timeMax },
         showDeleted,
-        zone,
+        seriesZone,
       );
       return answerOf(items);
     }
@@ -922,7 +944,7 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       .filter((event) => withinWindow(event, timeMin, timeMax, zone))
       .filter((event) => showDeleted || event.status !== 'cancelled')
       .sort((left, right) => startKey(left, zone).localeCompare(startKey(right, zone)))
-      .map((event) => asGoogleEvent(event, zone, etagOf(event)));
+      .map((event) => asGoogleEvent(event, event.timeZone ?? zone, etagOf(event)));
     return answerOf(all);
   }
 

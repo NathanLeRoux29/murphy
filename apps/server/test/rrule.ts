@@ -256,7 +256,12 @@ export function expandSeries(
     (window.timeMin === undefined || at >= window.timeMin) &&
     (window.timeMax === undefined || at <= window.timeMax);
   const occurrence = (slot: number, source: CalendarEvent | undefined): CalendarEvent => {
-    const start = allDay ? { date: dayOf(slot) } : { dateTime: new Date(slot).toISOString() };
+    // The zone the series gives its times in, as Google repeats it on each occurrence.
+    const zone = master.start.timeZone;
+    const timed = { ...(zone === undefined ? {} : { timeZone: zone }) };
+    const start = allDay
+      ? { date: dayOf(slot) }
+      : { dateTime: new Date(slot).toISOString(), ...timed };
     const values =
       source ??
       ({
@@ -269,13 +274,13 @@ export function expandSeries(
       recurringEventId: master.id,
       originalStartTime: allDay
         ? { date: dayOf(slot) }
-        : { dateTime: new Date(slot).toISOString() },
+        : { dateTime: new Date(slot).toISOString(), ...timed },
       start: source?.start ?? start,
       end:
         source?.end ??
         (allDay
           ? { date: dayOf(slot + duration) }
-          : { dateTime: new Date(slot + duration).toISOString() }),
+          : { dateTime: new Date(slot + duration).toISOString(), ...timed }),
     } as CalendarEvent;
   };
   for (const slot of [...slots, ...added].sort((left, right) => left - right)) {

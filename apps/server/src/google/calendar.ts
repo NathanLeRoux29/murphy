@@ -112,6 +112,8 @@ interface InstancesWindow {
   timeMax?: string;
   /** The occurrences deleted (`cancelled`) come along when true, as Google answers them. */
   showDeleted?: boolean;
+  /** The first page alone: enough for a read that only asks what the series still holds. */
+  firstPageOnly?: boolean;
 }
 
 /**
@@ -364,9 +366,14 @@ function readEvent(raw: unknown): EventInfo | undefined {
   const title = filled(summary);
   const place = filled(location);
   const text = filled(description);
-  const pair = (given: { date?: string | undefined; dateTime?: string | undefined }) => ({
+  const pair = (given: {
+    date?: string | undefined;
+    dateTime?: string | undefined;
+    timeZone?: string | undefined;
+  }) => ({
     ...(given.date === undefined ? {} : { date: given.date }),
     ...(given.dateTime === undefined ? {} : { dateTime: given.dateTime }),
+    ...(given.timeZone === undefined ? {} : { timeZone: given.timeZone }),
   });
   return {
     id,
@@ -466,9 +473,14 @@ function readFullEvent(raw: unknown): CalendarEvent | undefined {
   if (keptEnd === undefined || (keptEnd.date === undefined && keptEnd.dateTime === undefined)) {
     return undefined;
   }
-  const pair = (given: { date?: string | undefined; dateTime?: string | undefined }) => ({
+  const pair = (given: {
+    date?: string | undefined;
+    dateTime?: string | undefined;
+    timeZone?: string | undefined;
+  }) => ({
     ...(given.date === undefined ? {} : { date: given.date }),
     ...(given.dateTime === undefined ? {} : { dateTime: given.dateTime }),
+    ...(given.timeZone === undefined ? {} : { timeZone: given.timeZone }),
   });
   return {
     id,
@@ -698,7 +710,7 @@ export function createCalendarClient({
       );
     },
 
-    async instances(calendarId, eventId, { timeMin, timeMax, showDeleted }, signal) {
+    async instances(calendarId, eventId, { timeMin, timeMax, showDeleted, firstPageOnly }, signal) {
       const events: CalendarEvent[] = [];
       let pageToken: string | undefined;
       for (;;) {
@@ -713,10 +725,19 @@ export function createCalendarClient({
           signal,
         );
         events.push(...answer.items.flatMap((raw) => readFullEvent(raw) ?? []));
-        if (answer.nextPageToken === undefined || events.length >= INSTANCE_MAX) {
+        if (firstPageOnly === true) {
           return {
             events: events.slice(0, INSTANCE_MAX),
             more: answer.nextPageToken !== undefined,
+          };
+        }
+        if (answer.nextPageToken === undefined || events.length >= INSTANCE_MAX) {
+          // The page may have held the end of the series without a page after it, past the cap:
+          // what was read tells it too, not the name of the next page alone.
+          const read = events.length;
+          return {
+            events: events.slice(0, INSTANCE_MAX),
+            more: answer.nextPageToken !== undefined || read > INSTANCE_MAX,
           };
         }
         pageToken = answer.nextPageToken;

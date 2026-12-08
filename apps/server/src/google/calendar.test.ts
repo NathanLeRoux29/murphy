@@ -878,6 +878,51 @@ describe('the writes of the calendar client', () => {
     expect(cut.more).toBe(true);
   });
 
+  it('says more when a COUNT series holds more occurrences than the cap reads, pages gone through', async () => {
+    // Between 731 and 750 occurrences, the last page holds the end of the series without a page
+    // after it: the cap of 730 cut it all the same, and the read must say so.
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Série longue juste au-delà',
+        start: { dateTime: '2026-01-05T10:00', timeZone: 'Europe/Paris' },
+        end: { dateTime: '2026-01-05T11:00', timeZone: 'Europe/Paris' },
+        recurrence: ['RRULE:FREQ=DAILY;COUNT=732'],
+      },
+      signal,
+    );
+    const cut = await client.instances(PRIMARY, created.id, {}, signal);
+    expect(cut.events).toHaveLength(730);
+    expect(cut.more).toBe(true);
+  });
+
+  it('keeps the time zone an event gives its times, the series and its instances alike', async () => {
+    const created = await client.insertEvent(
+      PRIMARY,
+      {
+        summary: 'Série de New York',
+        start: { dateTime: '2026-01-05T09:00', timeZone: 'America/New_York' },
+        end: { dateTime: '2026-01-05T10:00', timeZone: 'America/New_York' },
+        recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3'],
+      },
+      signal,
+    );
+    const read = await client.getEvent(PRIMARY, created.id, signal);
+    expect(read?.start).toEqual({
+      dateTime: '2026-01-05T09:00:00-05:00',
+      timeZone: 'America/New_York',
+    });
+    expect(read?.end).toEqual({
+      dateTime: '2026-01-05T10:00:00-05:00',
+      timeZone: 'America/New_York',
+    });
+    const instances = await client.instances(PRIMARY, created.id, {}, signal);
+    expect(instances.events[0]?.start).toEqual({
+      dateTime: expect.any(String) as unknown,
+      timeZone: 'America/New_York',
+    });
+  });
+
   it('keeps the hour local when the clocks change, as Google does', async () => {
     const created = await client.insertEvent(
       PRIMARY,
