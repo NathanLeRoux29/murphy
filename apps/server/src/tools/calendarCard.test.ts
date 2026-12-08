@@ -7,6 +7,7 @@ import {
   frenchTime,
   instantOfStamp,
   overlapsLine,
+  overlapsOf,
   periodOf,
   resultLink,
   writableCalendarsOf,
@@ -14,6 +15,7 @@ import {
   type CalendarSnapshot,
 } from './calendarCard.js';
 import { withUntil, ruleForNewSeries, untilValue } from './calendarWrite.js';
+import { GoogleError } from '../google/http.js';
 
 /** A snapshot with two writable calendars and one read-only, as the tools hold it. */
 const SNAPSHOT: CalendarSnapshot = {
@@ -203,23 +205,82 @@ describe('the card helpers', () => {
   });
 
   describe('ruleForNewSeries, the rules of the series the action starts', () => {
-    it('drops the UNTIL of a cut, and turns a COUNT into what remains', () => {
-      expect(ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU'], undefined)).toEqual([
+    // The cut stands at the occurrence of the fixed day, 14 h in Paris.
+    const CUT = Date.parse('2026-12-08T13:00:00Z');
+    const CUT_OPTIONS = { cutInstant: CUT, zone: 'Europe/Paris', allDay: false };
+
+    it('keeps the rules of the old series, its UNTIL included: the series stays as long', () => {
+      expect(ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU'], CUT_OPTIONS)).toEqual([
         'RRULE:FREQ=WEEKLY;BYDAY=TU',
       ]);
+      expect(ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20260331'], CUT_OPTIONS)).toEqual([
+        'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20260331',
+      ]);
       expect(
-        ruleForNewSeries(['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261208T125959Z'], undefined),
-      ).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TU']);
-      expect(ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], 4)).toEqual([
-        'RRULE:FREQ=DAILY;COUNT=4',
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10;UNTIL=20260331'], {
+          ...CUT_OPTIONS,
+          remainingCount: 4,
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;COUNT=4;UNTIL=20260331']);
+    });
+
+    it('turns a COUNT into what remains, when the count can be trusted', () => {
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], { ...CUT_OPTIONS, remainingCount: 4 }),
+      ).toEqual(['RRULE:FREQ=DAILY;COUNT=4']);
+    });
+
+    it('replaces a COUNT it cannot trust with the UNTIL of the last original occurrence', () => {
+      // The occurrences deleted never show in the instances: the count they would give lies.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=10'], {
+          ...CUT_OPTIONS,
+          lastInstant: Date.parse('2027-01-05T13:00:00Z'),
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20270105T130000Z']);
+      // A COUNT that comes to nothing (everything went before the cut) is never kept as zero:
+      // the new series would hold its first occurrence alone, bounded by the last one.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=3'], {
+          ...CUT_OPTIONS,
+          remainingCount: 0,
+          lastInstant: Date.parse('2026-12-15T13:00:00Z'),
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261215T130000Z']);
+      // An all-day series takes a date alone, the last day itself.
+      expect(
+        ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=3'], {
+          ...CUT_OPTIONS,
+          allDay: true,
+          lastInstant: Date.parse('2026-12-15T12:00:00Z'),
+        }),
+      ).toEqual(['RRULE:FREQ=DAILY;UNTIL=20261215']);
+      // Nothing is known of the end: the new series holds the occurrence acted on, alone.
+      expect(ruleForNewSeries(['RRULE:FREQ=DAILY;COUNT=3'], CUT_OPTIONS)).toEqual([
+        'RRULE:FREQ=DAILY;UNTIL=20261208T130000Z',
       ]);
     });
 
-    it('keeps the other lines, and never brings a COUNT back below one', () => {
-      expect(ruleForNewSeries(['RDATE:20270105T140000', 'RRULE:FREQ=DAILY;COUNT=3'], 0)).toEqual([
-        'RDATE:20270105T140000',
-        'RRULE:FREQ=DAILY;COUNT=0',
-      ]);
+    it('keeps the RDATE entries the cut leaves to the new series, and leaves the ones before', () => {
+      expect(
+        ruleForNewSeries(['RDATE:20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU'], CUT_OPTIONS),
+      ).toEqual(['RDATE:20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU']);
+      expect(
+        ruleForNewSeries(['RDATE:20261201T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU'], CUT_OPTIONS),
+      ).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TU']);
+      expect(
+        ruleForNewSeries(
+          ['RDATE;TZID=Europe/Paris:20261201T140000,20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU'],
+          CUT_OPTIONS,
+        ),
+      ).toEqual(['RDATE;TZID=Europe/Paris:20270105T140000', 'RRULE:FREQ=WEEKLY;BYDAY=TU']);
+      // An entry in UTC keeps its form; an unparseable one is kept, so that nothing is lost.
+      expect(
+        ruleForNewSeries(
+          ['RDATE:20270105T130000Z', 'RDATE:unedate', 'RRULE:FREQ=DAILY'],
+          CUT_OPTIONS,
+        ),
+      ).toEqual(['RDATE:20270105T130000Z', 'RDATE:unedate', 'RRULE:FREQ=DAILY']);
     });
   });
 
@@ -228,5 +289,50 @@ describe('the card helpers', () => {
       expect(untilValue(Date.parse('2026-12-08T13:00:00Z'), false)).toBe('20261208T125959Z');
       expect(untilValue(Date.parse('2026-12-08T12:00:00Z'), true)).toBe('20261207');
     });
+  });
+});
+
+describe('overlapsOf, the reads of every calendar', () => {
+  const SNAPSHOT: CalendarSnapshot = {
+    timeZone: 'Europe/Paris',
+    calendars: [
+      {
+        ref: 'cal-aaaa1111',
+        id: 'perso@exemple.test',
+        name: 'Perso',
+        color: null,
+        primary: true,
+        writable: true,
+        timeZone: 'Europe/Paris',
+      },
+      {
+        ref: 'cal-bbbb2222',
+        id: 'famille@group.calendar.exemple.test',
+        name: 'Famille',
+        color: null,
+        primary: false,
+        writable: true,
+        timeZone: 'Europe/Paris',
+      },
+    ],
+  };
+
+  it('says the agenda is disconnected when every calendar says so, not Google down', async () => {
+    const calendar = {
+      listCalendars: () => Promise.resolve([]),
+      listEvents: () => Promise.reject(new GoogleError('disconnected')),
+    };
+    await expect(
+      overlapsOf(
+        calendar,
+        SNAPSHOT,
+        '2026-12-08T14:00',
+        '2026-12-08T15:00',
+        false,
+        'Europe/Paris',
+        {},
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ reason: 'disconnected' });
   });
 });

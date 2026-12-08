@@ -195,6 +195,10 @@ describe('calendarCardSchema', () => {
     ],
     ['a scope that is not one of the two', { ...deleteCard, scope: 'series' }],
     [
+      'the calendar of the event without its reference',
+      { ...createCard, event: { ...timedEvent, calendar: { name: 'Perso', primary: true } } },
+    ],
+    [
       'a writable calendar without its reference',
       { ...createCard, writableCalendars: [{ name: 'Perso' }] },
     ],

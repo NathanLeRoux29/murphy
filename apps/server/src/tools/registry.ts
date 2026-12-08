@@ -295,9 +295,11 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
 }
 
 /**
- * The result as the model gets it: without the outage flag, which is for the bubble only, and
- * without the address of a result, which is for the app alone — the address of an event of
- * Google Agenda holds the identifier of the calendar inside it.
+ * The result as the model gets it: without the outage flag, which is for the bubble only, and,
+ * for a tool that says so (`urlForAppOnly`), without the address of a result, which is for the
+ * app alone — the address of an event of Google Agenda carries the identifier of the calendar
+ * inside it. The address of a page `read_page` read, or of an issue `report_issue` opened, says
+ * nothing private: the model keeps it, and may name it to the owner.
  */
 function forModel(definition: ToolDefinition, result: ToolResult): JSONValue {
   if (!result.ok) return { ok: false, error: result.error };

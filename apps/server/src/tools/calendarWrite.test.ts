@@ -262,17 +262,20 @@ class StubCalendar implements WritableCalendarClient {
   instances(
     calendarId: string,
     eventId: string,
-    window: { timeMin?: string },
+    window: { timeMin?: string; timeMax?: string },
   ): Promise<CalendarEvent[]> {
     this.writes.push({ method: 'instances', calendarId, eventId, window });
     const timeMin = window.timeMin === undefined ? undefined : Date.parse(window.timeMin);
+    const timeMax = window.timeMax === undefined ? undefined : Date.parse(window.timeMax);
     return Promise.resolve(
       [...this.events.values()].filter((candidate) => {
         if (candidate.recurringEventId !== eventId) return false;
-        // As Google does, the window holds: only the occurrences from `timeMin` on.
-        if (timeMin === undefined) return true;
+        // As Google does, the window holds: only the occurrences the bounds hold.
         const start = candidate.start.dateTime ?? candidate.start.date;
-        return start !== undefined && Date.parse(start) >= timeMin;
+        if (start === undefined) return false;
+        const at = Date.parse(start);
+        if (timeMin !== undefined && at < timeMin) return false;
+        return !(timeMax !== undefined && at > timeMax);
       }),
     );
   }
@@ -1352,7 +1355,11 @@ describe('the tools of the calendar, the cases seen again', () => {
 
     it('refuses a changeable title with hidden characters', async () => {
       const tool = createCalendarUpdateTool({ calendar: targetCalendar() });
-      await expect(propose(tool, { ...UPDATE_ARGS, title: 'Garagiste‮' })).rejects.toThrow();
+      await expect(propose(tool, { ...UPDATE_ARGS, title: 'Garagiste\u202E' })).rejects.toThrow(
+        /hidden/,
+      );
+      // An event always keeps a title: an empty one is refused, not a clearing.
+      await expect(propose(tool, { ...UPDATE_ARGS, title: '' })).rejects.toThrow(/visible/);
     });
 
     it('refuses to move one occurrence of a series to another calendar', async () => {
@@ -1409,8 +1416,10 @@ describe('the tools of the calendar, the cases seen again', () => {
           allDay: true,
         }),
       );
-      expect((proposal as { detail: string }).detail).toContain(
-        'toute la journée, du mardi 8 décembre au jeudi 10 décembre',
+      // The period is said once, not twice on the same line.
+      expect((proposal as { detail: string }).detail).toBe(
+        'Créer « Absence » du mardi 8 décembre au jeudi 10 décembre, toute la journée ' +
+          '(agenda Perso).',
       );
     });
   });
@@ -1648,5 +1657,178 @@ describe('the tools of the calendar, the cases seen again', () => {
       // The timer of the deadline is cleared, whatever the way the run ended.
       expect(timers.pending()).toBe(0);
     });
+  });
+});
+
+describe('the tools of the calendar, the rules of a series continued', () => {
+  /** Overrides one method of the stub, typed as the client has it. */
+  function override<K extends keyof WritableCalendarClient>(
+    calendar: StubCalendar,
+    method: K,
+    given: WritableCalendarClient[K],
+  ): void {
+    (calendar as unknown as Record<string, unknown>)[method] = given;
+  }
+
+  /** The series of the fixed Tuesdays, its occurrences (the first one included, as Google lists
+   * them), with the recurrence the master carries. */
+  function seriesCalendar(recurrence: string[]): StubCalendar {
+    const calendar = targetCalendar();
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261201T130000Z',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier',
+        etag: '"7"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-01T14:00:00+01:00' },
+        end: { dateTime: '2026-12-01T15:00:00+01:00' },
+        recurrence,
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261208T130000Z',
+        etag: '"8"',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261215T130000Z',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-15T14:00:00+01:00' },
+        end: { dateTime: '2026-12-15T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    return calendar;
+  }
+
+  const FOLLOWING_ARGS = {
+    calendar: PERSO,
+    eventId: 'serie-atelier_20261208T130000Z',
+    scope: 'following' as const,
+    start: '2026-12-08T16:00',
+    end: '2026-12-08T17:00',
+  };
+
+  it('counts the occurrences gone to give the new series its COUNT', async () => {
+    const calendar = seriesCalendar(['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=3']);
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    // Three occurrences, one gone before the cut: the new series keeps two, the one acted on
+    // and the one after it.
+    expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
+      body: { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=2'] },
+    });
+  });
+
+  it('bounds the new series by the last original occurrence when the count cannot be trusted', async () => {
+    // The EXDATE says an occurrence was taken out of the series: the instances never showed it,
+    // and a count they give would lie. The last occurrence the series still has bounds it.
+    const calendar = seriesCalendar([
+      'RRULE:FREQ=DAILY;COUNT=10',
+      'EXDATE;TZID=Europe/Paris:20261202T140000',
+    ]);
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261209T130000Z',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-09T14:00:00+01:00' },
+        end: { dateTime: '2026-12-09T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    calendar.put(
+      event({
+        id: 'serie-atelier_20261210T130000Z',
+        summary: 'Atelier',
+        start: { dateTime: '2026-12-10T14:00:00+01:00' },
+        end: { dateTime: '2026-12-10T15:00:00+01:00' },
+        recurringEventId: 'serie-atelier',
+      }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, FOLLOWING_ARGS));
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    expect(calendar.writes.find(({ method }) => method === 'insert')).toMatchObject({
+      body: {
+        recurrence: [
+          'RRULE:FREQ=DAILY;UNTIL=20261215T130000Z',
+          'EXDATE;TZID=Europe/Paris:20261202T140000',
+        ],
+      },
+    });
+  });
+
+  it('stops when the caller gives up: the action is never said done', async () => {
+    const calendar = targetCalendar();
+    override(
+      calendar,
+      'patchEvent',
+      (
+        _calendarId: string,
+        _eventId: string,
+        _patch: unknown,
+        _guard: unknown,
+        signal: AbortSignal,
+      ) =>
+        new Promise<never>((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(new GoogleError('unavailable'));
+            },
+            { once: true },
+          );
+        }),
+    );
+    const tool = createCalendarUpdateTool({ calendar });
+    const { args } = okOf(await propose(tool, UPDATE_ARGS));
+    const controller = new AbortController();
+    const run = tool.execute(
+      args as never,
+      toolContext({ actionId: ACTION_ID, signal: controller.signal }),
+    );
+    controller.abort(new Error('Le client est parti.'));
+    // The run never ends done: it rejects, and the action the route carries out stays
+    // interrupted, never said done (the overridden patch records nothing itself).
+    await expect(run).rejects.toThrow();
+  });
+
+  it('lets an error that is not Google’s speak for itself, instead of calling Google down', async () => {
+    const calendar = targetCalendar();
+    override(calendar, 'getEvent', () => Promise.reject(new Error('The stub broke.')));
+    const tool = createCalendarUpdateTool({ calendar });
+    await expect(propose(tool, UPDATE_ARGS)).rejects.toThrow('The stub broke.');
+  });
+
+  it('says the last day of an all-day event it deletes', async () => {
+    const calendar = new StubCalendar().put(
+      event({
+        id: 'evt-journee',
+        summary: 'Absence',
+        start: { date: '2026-12-08' },
+        end: { date: '2026-12-11' },
+      }),
+    );
+    const tool = createCalendarDeleteTool({ calendar });
+    const { proposal } = okOf(await propose(tool, { calendar: PERSO, eventId: 'evt-journee' }));
+    expect((proposal as { detail: string }).detail).toBe(
+      'Supprimer « Absence » le mardi 8 décembre, toute la journée du mardi 8 décembre au ' +
+        'jeudi 10 décembre (agenda Perso).',
+    );
   });
 });

@@ -272,7 +272,12 @@ export async function overlapsOf(
     ({ error }) => error instanceof GoogleError && error.status !== 404 && error.status !== 403,
   );
   if (snapshot.calendars.length > 0 && broken.length === snapshot.calendars.length) {
-    throw new GoogleError('unavailable');
+    // Every calendar answered the same: the connection is lost when they all say so.
+    throw new GoogleError(
+      broken.every(({ error }) => error instanceof GoogleError && error.reason === 'disconnected')
+        ? 'disconnected'
+        : 'unavailable',
+    );
   }
   const found: { title: string; start: string; end: string; at: number }[] = [];
   for (const { entry, events } of answers) {

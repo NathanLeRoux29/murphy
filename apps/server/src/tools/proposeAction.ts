@@ -133,6 +133,18 @@ export function withServerArgs(
 export const ACTION_PROPOSED =
   'Proposed to the owner: nothing is done yet. The owner confirms, edits or cancels it on a card ' +
   'under your reply. Never say it is done; a later message tells you what became of it.';
+export const BAD_PROPOSAL =
+  'Not proposed: the card the tool built does not hold together. Nothing was done. Tell the ' +
+  'owner, and propose the action again if it still makes sense.';
+const BAD_PROPOSAL_FOR_OWNER = "La carte de l'action n'a pas pu être construite.";
+
+/** The proposal as the schema holds it: a tool that builds one the schema refuses is refused. */
+function parseProposal(proposal: unknown): ActionProposal {
+  const parsed = actionProposalSchema.safeParse(proposal);
+  if (!parsed.success) throw new ProposalRefusal(BAD_PROPOSAL, BAD_PROPOSAL_FOR_OWNER);
+  return parsed.data;
+}
+
 export const ONE_ACTION_PER_REPLY =
   'Not proposed: a reply proposes one action at most, and this one already did. What became of ' +
   'it, as it stands now, follows: tell the owner, never as done unless its state is done, and ' +
@@ -166,7 +178,7 @@ export async function buildProposal(
 ): Promise<ActionProposal> {
   if (definition.proposal === undefined) throw new Error(`No proposal: ${definition.name}`);
   return underDeadline(context, async (scoped) =>
-    actionProposalSchema.parse(await definition.proposal?.(args, scoped)),
+    parseProposal(await definition.proposal?.(args, scoped)),
   );
 }
 
@@ -201,7 +213,7 @@ export async function reviewProposal(
         : definition.parameters.parse(withServerArgs(definition, modelArgs, collected));
     return {
       args,
-      proposal: actionProposalSchema.parse(await definition.proposal?.(args, scoped)),
+      proposal: parseProposal(await definition.proposal?.(args, scoped)),
     };
   });
 }
@@ -275,7 +287,7 @@ export async function proposeAction(
           : definition.parameters.parse(withServerArgs(definition, modelArgs, collected));
       return {
         args,
-        proposal: actionProposalSchema.parse(await definition.proposal?.(args, scoped)),
+        proposal: parseProposal(await definition.proposal?.(args, scoped)),
       };
     }));
   } catch (error) {

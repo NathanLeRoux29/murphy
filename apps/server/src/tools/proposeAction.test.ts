@@ -8,6 +8,8 @@ import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
 import {
   ACTION_PROPOSED,
+  BAD_PROPOSAL,
+  buildProposal,
   ACTION_UNAVAILABLE,
   ONE_ACTION_PER_REPLY,
   PROPOSAL_TIMEOUT_MS,
@@ -150,6 +152,27 @@ describe('a write tool called by the model', () => {
       expect(proposed).toHaveLength(1);
     },
   );
+
+  it('refuses, at the building alone, a card the schema refuses', async () => {
+    const broken = {
+      ...createTestWriteTool(),
+      proposal: () => ({ title: 42 }),
+    } as unknown as ToolDefinition;
+    await expect(
+      buildProposal(broken, NOTE, toolContext({ db, conversationId })),
+    ).rejects.toBeInstanceOf(ProposalRefusal);
+  });
+
+  it('refuses a card the schema refuses, with a fixed message, instead of breaking down', async () => {
+    const broken = {
+      ...createTestWriteTool(),
+      proposal: () => ({ title: 42 }),
+    } as unknown as ToolDefinition;
+    const result = await call(NOTE, broken);
+    expect(result).toEqual({ ok: false, error: BAD_PROPOSAL });
+    // Nothing was proposed, nothing was saved.
+    expect(db.actions.byMessage(conversationId).get(messageId) ?? []).toHaveLength(0);
+  });
 
   it('proposes nothing on arguments the schema rejects', async () => {
     const result = await call({ title: '', body: 'Lait.' });
@@ -444,8 +467,17 @@ describe('a write tool called by the model', () => {
     expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
   });
 
+  it('refuses a card the app cannot display, with the refusal of a card that does not hold', async () => {
+    const definition = {
+      ...createTestWriteTool(),
+      proposal: () => ({ title: '', detail: 'x' }),
+    } as unknown as ToolDefinition;
+    const result = await call(NOTE, definition);
+    expect(result).toEqual({ ok: false, error: BAD_PROPOSAL });
+    expect(db.actions.byMessage(conversationId).size).toBe(0);
+  });
+
   it.each([
-    ['a card the app cannot display', { proposal: () => ({ title: '', detail: 'x' }) }],
     [
       'a card that throws',
       {
