@@ -1,12 +1,19 @@
-import type { Action } from '@murphy/shared';
+import type { Action, CalendarCard } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { actionContent, issueForm, type ActionContent } from '../format/actionCard';
+import {
+  calendarCard,
+  calendarForm,
+  calendarStruck,
+  doneText,
+  REVIEW_NOTE,
+} from '../format/calendarCard';
 import { openWebLink } from '../format/links';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii } from '../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import {
   ActionBody,
   ActionCard,
@@ -17,6 +24,8 @@ import {
 } from './ActionCard';
 import { announcePolitely } from './announcePolitely';
 import { BottomSheet, SheetAction } from './BottomSheet';
+import { CalendarCardBody } from './CalendarCardBody';
+import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
 
 const NOT_SENDING: Readonly<Record<string, ActionDecision>> = {};
@@ -84,6 +93,7 @@ const ended = (state: Action['state']) => state === 'done' || state === 'cancell
 
 function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const content = actionContent(action);
+  const calendar = calendarCard(action);
   const [failure, setFailure] = useState<CardFailure | null>(null);
   const error =
     failure !== null &&
@@ -109,13 +119,35 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
     }
   }
   const [panel, setPanel] = useState<'detail' | 'edit' | null>(null);
+  /** A choice of scope being sent: one at a time, the card waits for the server. */
+  const [changing, setChanging] = useState(false);
+  /** The card was reviewed (« Revoir »): the note of the rereading, until it changes again. */
+  const [reviewed, setReviewed] = useState(false);
   // A confirmation being sent shows as running, before the server says so.
   const shown = sending === 'confirm' ? 'running' : action.state;
   useResultAnnouncement(shown, shown === action.state ? content.announcement : null);
 
   async function send(decision: ActionDecision): Promise<void> {
     setFailure(null);
-    keep(await (decision === 'confirm' ? handlers.confirm(action.id) : handlers.cancel(action.id)));
+    const outcome = await (decision === 'confirm'
+      ? handlers.confirm(action.id)
+      : decision === 'cancel'
+        ? handlers.cancel(action.id)
+        : handlers.review(action.id));
+    keep(outcome);
+    if (decision === 'review' && outcome.ok) {
+      setReviewed(true);
+      announcePolitely('Proposition revue avec la version actuelle');
+    }
+  }
+
+  /** « Seulement celui-ci » / « Tous les suivants »: sent as an edit of the arguments. */
+  async function chooseScope(scope: 'one' | 'following'): Promise<void> {
+    if (changing) return;
+    setChanging(true);
+    setFailure(null);
+    keep(await handlers.edit(action.id, { ...action.args, scope }));
+    setChanging(false);
   }
 
   // Closed by the owner: the failure the panel showed goes with it.
@@ -140,8 +172,9 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
           testID="action-line"
           mark={line.mark}
           lead={line.lead}
-          title={action.proposal.title}
+          title={content.lineTitle ?? action.proposal.title}
           cancelled={action.state === 'cancelled'}
+          struck={content.lineStruck}
           label={line.label}
           onPress={() => {
             setPanel('detail');
@@ -163,16 +196,32 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
       : null;
   // Only a pending action is edited: a failed one's result is not confirmed (the server answers
   // 409), and its retry keeps « Réessayer ».
-  const form = action.state === 'pending' ? issueForm(action) : null;
-  const editing = panel === 'edit' && form !== null && sending === undefined;
+  const calendarFormOrNull =
+    action.state === 'pending' && calendar !== null ? calendarForm(calendar) : null;
+  const issueFormOrNull =
+    action.state === 'pending' && calendar === null ? issueForm(action) : null;
+  const editing =
+    panel === 'edit' &&
+    (calendarFormOrNull !== null || issueFormOrNull !== null) &&
+    sending === undefined;
+  // « L'événement a changé depuis la proposition. » is not retried: « Revoir » rereads the
+  // service, and the card comes back to wait, with what Google holds now as the « before ».
+  const changed = action.state === 'failed' && action.failure === 'changed';
   const buttons: CardButton[] = [
-    {
-      label: action.state === 'failed' ? 'Réessayer' : content.confirmLabel,
-      kind: 'primary',
-      testID: 'action-card-confirm',
-      onPress: () => void send('confirm'),
-    },
-    ...(form !== null && content.editable
+    changed
+      ? {
+          label: 'Revoir',
+          kind: 'primary',
+          testID: 'action-card-review',
+          onPress: () => void send('review'),
+        }
+      : {
+          label: action.state === 'failed' ? 'Réessayer' : content.confirmLabel,
+          kind: calendar?.operation === 'delete' ? 'danger' : 'primary',
+          testID: 'action-card-confirm',
+          onPress: () => void send('confirm'),
+        },
+    ...((calendarFormOrNull !== null || issueFormOrNull !== null) && content.editable
       ? [
           {
             label: 'Modifier',
@@ -199,20 +248,111 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
         testID="action-card"
         heading={content.heading}
         headerLabel={content.headerLabel}
-        title={action.proposal.title}
-        labels={content.labels}
-        detail={action.proposal.detail}
-        notice={running ? null : content.notice}
+        {...(calendar === null
+          ? {
+              title: action.proposal.title,
+              labels: content.labels,
+              detail: action.proposal.detail,
+            }
+          : {
+              body: (
+                <CalendarCardBody
+                  testID="action-card"
+                  card={calendar}
+                  title={cardTitle(action, calendar)}
+                  struck={calendarStruck(action, calendar)}
+                  titleHidden
+                />
+              ),
+              extra:
+                calendar.scope !== undefined && action.state === 'pending' ? (
+                  <ScopeChoice
+                    testID="action-card"
+                    current={action.args['scope'] === 'following' ? 'following' : 'one'}
+                    disabled={running || sending !== undefined || changing}
+                    onChoose={(next) => void chooseScope(next)}
+                  />
+                ) : null,
+            })}
+        notice={running ? null : reviewed && shown === 'pending' ? REVIEW_NOTE : content.notice}
         status={status}
         // While the panel is open, it shows the failure itself: said once.
         error={editing ? null : error}
         buttons={buttons}
-        disabled={running || sending !== undefined}
+        disabled={running || sending !== undefined || changing}
+        danger={calendar?.operation === 'delete'}
       />
-      {editing && (
-        <IssueEditPanel form={form} args={action.args} onSave={saveEdit} onClose={closePanel} />
+      {editing && calendarFormOrNull !== null && calendar !== null && (
+        <CalendarEditPanel
+          card={calendar}
+          form={calendarFormOrNull}
+          args={action.args}
+          onSave={saveEdit}
+          onClose={closePanel}
+        />
+      )}
+      {editing && issueFormOrNull !== null && (
+        <IssueEditPanel
+          form={issueFormOrNull}
+          args={action.args}
+          onSave={saveEdit}
+          onClose={closePanel}
+        />
       )}
     </>
+  );
+}
+
+/** The title a card of the agenda shows: the event's, or the question a deletion asks. */
+function cardTitle(action: Action, card: CalendarCard): string {
+  return card.operation === 'delete' ? action.proposal.title : (card.event.title ?? '(sans titre)');
+}
+
+/** What an event that repeats adds to its card: the choice of what the action acts on. */
+function ScopeChoice({
+  testID,
+  current,
+  disabled,
+  onChoose,
+}: {
+  testID: string;
+  current: 'one' | 'following';
+  disabled: boolean;
+  onChoose: (scope: 'one' | 'following') => void;
+}) {
+  const SCOPES = [
+    { scope: 'one', label: 'Seulement celui-ci' },
+    { scope: 'following', label: 'Tous les suivants' },
+  ] as const;
+  return (
+    <View>
+      <Text style={styles.scopeLabel}>Quels événements</Text>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Quels événements"
+        style={styles.scopeRow}
+      >
+        {SCOPES.map(({ scope, label }) => {
+          const checked = current === scope;
+          return (
+            <Pressable
+              key={scope}
+              testID={`${testID}-scope-${scope}`}
+              accessibilityRole="radio"
+              accessibilityLabel={label}
+              accessibilityState={{ checked, disabled }}
+              disabled={disabled}
+              style={[styles.scope, checked && styles.scopeChecked]}
+              onPress={() => {
+                onChoose(scope);
+              }}
+            >
+              <Text style={[styles.scopeText, checked && styles.scopeTextChecked]}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
@@ -228,20 +368,35 @@ interface ActionDetailPanelProps {
  */
 function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps) {
   const cancelled = action.state === 'cancelled';
+  const card = calendarCard(action);
+  const gone = action.state === 'failed' && action.failure === 'gone';
   const url = action.result?.url;
   return (
     <BottomSheet testID="action-detail" title={content.heading} onClose={onClose}>
-      <ActionBody
-        testID="action-detail"
-        title={action.proposal.title}
-        struck={cancelled}
-        labels={content.labels}
-        detail={action.proposal.detail}
-      />
+      {card === null ? (
+        <ActionBody
+          testID="action-detail"
+          title={action.proposal.title}
+          struck={cancelled}
+          labels={content.labels}
+          detail={action.proposal.detail}
+        />
+      ) : (
+        <CalendarCardBody
+          testID="action-detail"
+          card={card}
+          title={cardTitle(action, card)}
+          struck={calendarStruck(action, card)}
+        />
+      )}
       {cancelled ? (
         <Text style={styles.cancelled}>{content.cancelledText}</Text>
+      ) : gone ? (
+        <Text style={styles.cancelled}>{content.failedText}</Text>
       ) : (
-        <Text style={styles.done}>{`✓ ${content.line?.lead ?? ''}`}</Text>
+        <Text
+          style={styles.done}
+        >{`✓ ${card === null ? (content.line?.lead ?? '') : doneText(card)}`}</Text>
       )}
       {url?.startsWith('https://') === true && (
         <Pressable
@@ -277,4 +432,27 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryButton,
   },
   linkText: { color: colors.onPrimaryButton, fontFamily: fontFamily.bold, fontSize: fontSize.body },
+  scopeLabel: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
+  scopeRow: { flexDirection: 'row', gap: spacing[1] + 2 },
+  scope: {
+    flex: 1,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    paddingHorizontal: spacing[2],
+  },
+  scopeChecked: { borderColor: colors.accentDim, backgroundColor: colors.accentDim },
+  scopeText: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
+  scopeTextChecked: { color: colors.accent },
 });

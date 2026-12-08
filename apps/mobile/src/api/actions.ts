@@ -17,8 +17,12 @@ export const ACTION_TIMEOUT_MS = 30_000;
 export interface ActionClient {
   /** New arguments, while the action is `pending` only: the server rebuilds its card. */
   editAction(id: string, args: ActionArgs): Promise<Action>;
-  /** `confirm` carries the action out and waits for its end (`done` or `failed`); `cancel` drops it. */
-  decideAction(id: string, decision: 'confirm' | 'cancel'): Promise<Action>;
+  /**
+   * `confirm` carries the action out and waits for its end (`done` or `failed`); `cancel` drops
+   * it; `review` rereads the service and rebuilds the card of a `failed` action whose target
+   * changed elsewhere, which goes back to `pending`.
+   */
+  decideAction(id: string, decision: 'confirm' | 'cancel' | 'review'): Promise<Action>;
 }
 
 /** `/actions/:id`, with the id encoded: it is appended to the server address as is. */

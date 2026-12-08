@@ -45,6 +45,8 @@ export interface ActionContent {
   confirmLabel: string;
   runningText: string;
   failedText: string;
+  /** What screen readers are told when the action reaches its failure. */
+  failedAnnouncement: string;
   /** The link to the result, once done. */
   linkLabel: string;
   /** The same link for screen readers: without the arrow, which is for the eye. */
@@ -178,6 +180,7 @@ export function actionContent(action: Action): ActionContent {
     confirmLabel: words.confirmLabel,
     runningText: words.runningText,
     failedText: words.failedText,
+    failedAnnouncement: words.failedAnnouncement,
     linkLabel: words.linkLabel,
     linkSpokenLabel: withoutArrow(words.linkLabel),
     cancelledText: words.cancelledText,

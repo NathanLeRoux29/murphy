@@ -1,0 +1,467 @@
+import type { ActionArgs, CalendarCard } from '@murphy/shared';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
+
+import {
+  calendarEdit,
+  frenchDateLong,
+  frenchTime,
+  MAX_EVENT_TITLE_LENGTH,
+  type CalendarForm,
+} from '../format/calendarCard';
+import type { ActionOutcome } from '../state/actionCard';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { announcePolitely } from './announcePolitely';
+import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
+import { HIDDEN } from './common';
+import { CountedField } from './CountedField';
+import { useSender } from './useSender';
+
+/**
+ * The panel « Modifier » of a card of the agenda (mockup of the 2026-12-05, part 5): the title
+ * with its counter, the date, « Toute la journée » — a switch that hides the hours —, the start,
+ * the end or a length (30 min, 1 h, 1 h 30, 2 h), the place, the calendar among the ones the
+ * card says are writable, the description. No reminder: the event keeps the defaults of the
+ * calendar. The date and the hours open the phone's own pickers
+ * (`@react-native-community/datetimepicker`, a native module: a new APK). The times are those
+ * the card holds, in the zone the server gave — the phone's zone never touches them. «
+ * Enregistrer » sends the arguments (`PATCH /actions/:id`); the card comes back from the server
+ * with its overlaps computed again. Modal, at the top for the keyboard: the system's back closes
+ * it without changing anything, except while the server is answering.
+ */
+
+/** A wall time or day as the phone's pickers read it: the components as they stand, locally. */
+function wallDate(day: string, hour = 12, minute = 0): Date {
+  return new Date(
+    Number(day.slice(0, 4)),
+    Number(day.slice(5, 7)) - 1,
+    Number(day.slice(8, 10)),
+    hour,
+    minute,
+    0,
+    0,
+  );
+}
+
+/** The day a picker gave back, `YYYY-MM-DD`, its components read where they were written. */
+function dayOf(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const year = String(date.getFullYear());
+  return `${year}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The hour a picker gave back, `HH:MM`, read the same way. */
+function timeOf(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** The lengths the panel offers, in minutes, as the mockup names them. */
+const DURATIONS = [
+  { minutes: 30, label: '30 min' },
+  { minutes: 60, label: '1 h' },
+  { minutes: 90, label: '1 h 30' },
+  { minutes: 120, label: '2 h' },
+] as const;
+
+type Duration = (typeof DURATIONS)[number]['minutes'];
+
+/** How the end is given: at an hour, or by how long the event lasts. */
+type EndMode = 'end' | 'dur';
+
+const PROBLEM_TEXTS = {
+  title: 'Le titre ne peut pas être vide.',
+  end: 'La fin doit être après le début.',
+} as const;
+
+/** The length of an event, in minutes, when the panel offers it as one of its lengths. */
+function durationOf(form: CalendarForm): Duration | null {
+  if (form.allDay) return null;
+  const from = Number(form.start.slice(0, 2)) * 60 + Number(form.start.slice(3, 5));
+  const to = Number(form.end.slice(0, 2)) * 60 + Number(form.end.slice(3, 5));
+  const length = to - from;
+  return DURATIONS.some(({ minutes }) => minutes === length) ? (length as Duration) : null;
+}
+
+export interface CalendarEditPanelProps {
+  /** The card the panel edits: its operation, and the calendars it may propose. */
+  card: CalendarCard;
+  /** What the card says now (`calendarForm`): where the panel starts. */
+  form: CalendarForm;
+  /** All the arguments of the action: the ones the panel does not edit are sent back as they are. */
+  args: ActionArgs;
+  /** Sends the new arguments: the card shows what the server gives back. */
+  onSave: (args: ActionArgs) => Promise<ActionOutcome>;
+  onClose: () => void;
+}
+
+export function CalendarEditPanel({
+  card,
+  form: before,
+  args,
+  onSave,
+  onClose,
+}: CalendarEditPanelProps) {
+  const [form, setForm] = useState<CalendarForm>(before);
+  /** How the end is given, and the length it stands for when by how long. */
+  const [endMode, setEndMode] = useState<EndMode>('end');
+  const [duration, setDuration] = useState<Duration>(durationOf(before) ?? 60);
+  /** The picker shown, `null` for none: one at a time. */
+  const [picker, setPicker] = useState<'date' | 'start' | 'end' | null>(null);
+  const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
+
+  const end = endMode === 'dur' ? shift(form.start, duration) : form.end;
+  const edit = calendarEdit(card, args, before, { ...form, end });
+
+  function change(next: Partial<CalendarForm>) {
+    setForm((current) => ({ ...current, ...next }));
+    setError(null);
+  }
+
+  function switchEndMode(mode: EndMode) {
+    setEndMode(mode);
+    // Coming back to the hour, the field takes what the length gave: never a stale value.
+    if (mode === 'end') change({ end: shift(form.start, duration) });
+  }
+
+  function save() {
+    if (!edit.changed || !edit.valid) return;
+    void send(async () => {
+      const outcome = await onSave(edit.args);
+      if (outcome.ok) {
+        onClose();
+        announcePolitely('Proposition modifiée');
+      }
+      return outcome;
+    });
+  }
+
+  return (
+    <BottomSheet testID="action-edit" title="Modifier l’événement" atTop onClose={close}>
+      <CountedField
+        testID="action-edit-title"
+        counterTestID="action-edit-count"
+        label="Titre"
+        value={form.title}
+        max={MAX_EVENT_TITLE_LENGTH}
+        editable={!busy}
+        returnKeyType="done"
+        onChange={(title) => {
+          change({ title });
+        }}
+        onSubmit={() => undefined}
+      />
+      <Text style={styles.label}>Date</Text>
+      <Pressable
+        testID="action-edit-date"
+        accessibilityRole="button"
+        accessibilityLabel={`Date : ${frenchDateLong(form.date)}`}
+        accessibilityState={{ disabled: busy }}
+        disabled={busy}
+        style={[sheetStyles.input, styles.field]}
+        onPress={() => {
+          setPicker('date');
+        }}
+      >
+        <Text style={styles.fieldText}>{frenchDateLong(form.date)}</Text>
+      </Pressable>
+      <Pressable
+        testID="action-edit-allday"
+        accessibilityRole="switch"
+        accessibilityLabel="Toute la journée"
+        accessibilityState={{ checked: form.allDay, disabled: busy }}
+        disabled={busy}
+        style={styles.switchRow}
+        onPress={() => {
+          change({ allDay: !form.allDay });
+        }}
+      >
+        <Text style={styles.switchText}>Toute la journée</Text>
+        <View style={[styles.knob, form.allDay && styles.knobOn]}>
+          <View style={[styles.knobDot, form.allDay && styles.knobDotOn]} />
+        </View>
+      </Pressable>
+      {!form.allDay && (
+        <>
+          <Text style={styles.label}>Début</Text>
+          <Pressable
+            testID="action-edit-start"
+            accessibilityRole="button"
+            accessibilityLabel={`Début : ${frenchTime(`${form.date}T${form.start}`)}`}
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            style={[sheetStyles.input, styles.field]}
+            onPress={() => {
+              setPicker('start');
+            }}
+          >
+            <Text style={styles.fieldText}>{frenchTime(`${form.date}T${form.start}`)}</Text>
+          </Pressable>
+          <View style={styles.endModes}>
+            {(
+              [
+                ['end', 'Heure de fin'],
+                ['dur', 'Durée'],
+              ] as const
+            ).map(([mode, label]) => (
+              <Pressable
+                key={mode}
+                testID={`action-edit-endmode-${mode}`}
+                accessibilityRole="radio"
+                accessibilityLabel={label}
+                accessibilityState={{ checked: endMode === mode, disabled: busy }}
+                disabled={busy}
+                style={[styles.endMode, endMode === mode && styles.choiceChecked]}
+                onPress={() => {
+                  switchEndMode(mode);
+                }}
+              >
+                <Text style={[styles.choiceText, endMode === mode && styles.choiceTextChecked]}>
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          {endMode === 'end' ? (
+            <>
+              <Text style={styles.label}>Heure de fin</Text>
+              <Pressable
+                testID="action-edit-end"
+                accessibilityRole="button"
+                accessibilityLabel={`Heure de fin : ${frenchTime(`${form.date}T${form.end}`)}`}
+                accessibilityState={{ disabled: busy }}
+                disabled={busy}
+                style={[sheetStyles.input, styles.field]}
+                onPress={() => {
+                  setPicker('end');
+                }}
+              >
+                <Text style={styles.fieldText}>{frenchTime(`${form.date}T${form.end}`)}</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Text style={styles.label}>Durée</Text>
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Durée"
+                style={styles.durations}
+              >
+                {DURATIONS.map(({ minutes, label }) => (
+                  <Pressable
+                    key={minutes}
+                    testID={`action-edit-duration-${String(minutes)}`}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    accessibilityState={{ checked: duration === minutes, disabled: busy }}
+                    disabled={busy}
+                    style={[styles.duration, duration === minutes && styles.choiceChecked]}
+                    onPress={() => {
+                      setDuration(minutes);
+                      setError(null);
+                    }}
+                  >
+                    <Text
+                      style={[styles.choiceText, duration === minutes && styles.choiceTextChecked]}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
+        </>
+      )}
+      <Text style={styles.label}>Lieu</Text>
+      <TextInput
+        testID="action-edit-location"
+        accessibilityLabel="Lieu"
+        style={sheetStyles.input}
+        value={form.location}
+        onChangeText={(location) => {
+          change({ location });
+        }}
+        editable={!busy}
+        returnKeyType="done"
+        placeholder="Facultatif"
+        placeholderTextColor={colors.textSecondary}
+      />
+      <Text style={styles.label}>Agenda</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Agenda" style={styles.calendars}>
+        {(card.writableCalendars ?? []).map((calendar) => {
+          const checked = form.calendar === calendar.ref;
+          return (
+            <Pressable
+              key={calendar.ref}
+              testID={`action-edit-calendar-${calendar.ref}`}
+              accessibilityRole="radio"
+              accessibilityLabel={calendar.name}
+              accessibilityState={{ checked, disabled: busy }}
+              disabled={busy}
+              style={[styles.calendar, checked && styles.choiceChecked]}
+              onPress={() => {
+                change({ calendar: calendar.ref });
+              }}
+            >
+              <View {...HIDDEN}>
+                <View
+                  style={[
+                    styles.calendarDot,
+                    { backgroundColor: calendar.color ?? colors.textSecondary },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.choiceText, checked && styles.choiceTextChecked]}>
+                {calendar.name}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={styles.hint}>Les agendas en lecture seule ne sont pas dans la liste.</Text>
+      <Text style={styles.label}>Description</Text>
+      <TextInput
+        testID="action-edit-description"
+        accessibilityLabel="Description"
+        style={[sheetStyles.input, styles.description]}
+        value={form.description}
+        onChangeText={(description) => {
+          change({ description });
+        }}
+        editable={!busy}
+        multiline
+        textAlignVertical="top"
+        placeholder="Facultatif"
+        placeholderTextColor={colors.textSecondary}
+      />
+      <SheetError
+        testID="action-edit-error"
+        message={
+          error ?? (!edit.valid && edit.problem !== null ? PROBLEM_TEXTS[edit.problem] : null)
+        }
+      />
+      <View style={sheetStyles.choices}>
+        <SheetAction testID="action-edit-cancel" label="Annuler" disabled={busy} onPress={close} />
+        <SheetAction
+          testID="action-edit-save"
+          label="Enregistrer"
+          busy={busy}
+          disabled={!edit.changed || !edit.valid}
+          onPress={save}
+        />
+      </View>
+      {picker !== null && (
+        <DateTimePicker
+          testID="action-edit-picker"
+          value={
+            picker === 'date'
+              ? wallDate(form.date)
+              : picker === 'end'
+                ? wallDate(form.date, Number(form.end.slice(0, 2)), Number(form.end.slice(3, 5)))
+                : wallDate(
+                    form.date,
+                    Number(form.start.slice(0, 2)),
+                    Number(form.start.slice(3, 5)),
+                  )
+          }
+          mode={picker === 'date' ? 'date' : 'time'}
+          is24Hour
+          onValueChange={(_event, date) => {
+            setPicker(null);
+            if (picker === 'date') change({ date: dayOf(date) });
+            else if (picker === 'start') change({ start: timeOf(date) });
+            else change({ end: timeOf(date) });
+          }}
+          onDismiss={() => {
+            setPicker(null);
+          }}
+        />
+      )}
+    </BottomSheet>
+  );
+}
+
+/** The hour carried by a length: « 14:30 » plus 90 min gives « 16:00 », the same day. */
+function shift(start: string, minutes: number): string {
+  const at = Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5)) + minutes;
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${pad(Math.floor(at / 60) % 24)}:${pad(at % 60)}`;
+}
+
+const styles = StyleSheet.create({
+  label: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
+  field: { justifyContent: 'center' },
+  fieldText: {
+    color: colors.text,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.body,
+  },
+  switchRow: {
+    minHeight: MIN_TOUCH,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  switchText: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.body },
+  knob: {
+    width: 40,
+    height: 24,
+    borderRadius: 999,
+    backgroundColor: colors.borderStrong,
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  knobOn: { backgroundColor: colors.accentDim },
+  knobDot: { width: 18, height: 18, borderRadius: 9, backgroundColor: colors.textSecondary },
+  knobDotOn: { backgroundColor: colors.accent },
+  endModes: { flexDirection: 'row', gap: spacing[1] + 2 },
+  durations: { flexDirection: 'row', gap: spacing[1] + 2 },
+  calendars: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[1] + 2 },
+  duration: {
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: spacing[3],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+  },
+  calendar: {
+    minHeight: MIN_TOUCH,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    paddingHorizontal: spacing[3],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+  },
+  calendarDot: { width: 10, height: 10, borderRadius: 3 },
+  endMode: {
+    flex: 1,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+  },
+  choiceChecked: { borderColor: colors.accentDim, backgroundColor: colors.accentDim },
+  choiceText: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
+  choiceTextChecked: { color: colors.accent },
+  hint: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  description: { minHeight: 88, paddingVertical: spacing[2] },
+});

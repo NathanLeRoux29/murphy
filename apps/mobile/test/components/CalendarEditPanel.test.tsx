@@ -1,0 +1,347 @@
+import type { Action } from '@murphy/shared';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import type { ReactNode } from 'react';
+import {
+  AccessibilityInfo,
+  StyleSheet,
+  TextInput,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import { ActionCards } from '../../src/components/ActionCards';
+import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
+import { ACTION_ID, CALENDAR_REF, calendarAction, OTHER_CALENDAR_REF } from '../fakeServer';
+
+// Le sélecteur de date et d'heure est un module natif : une doublure le remplace, qui répond ce
+// que le téléphone donnerait (le 9 décembre pour une date, 16 h 30 pour une heure).
+jest.mock('@react-native-community/datetimepicker', () => {
+  const { View, Pressable } = jest.requireActual<typeof import('react-native')>('react-native');
+  function MockPicker({
+    testID,
+    mode,
+    onValueChange,
+    onDismiss,
+  }: {
+    testID: string;
+    mode: 'date' | 'time';
+    onValueChange: (event: unknown, date: Date) => void;
+    onDismiss: () => void;
+  }) {
+    const given =
+      mode === 'date' ? new Date(2026, 11, 9, 12, 0, 0, 0) : new Date(2026, 11, 8, 16, 30, 0, 0);
+    return (
+      <View testID={testID} accessibilityLabel={`picker ${mode}`}>
+        <Pressable
+          testID={`${testID}-set`}
+          onPress={() => {
+            onValueChange({ nativeEvent: { timestamp: 0, utcOffset: 0 } }, given);
+          }}
+        />
+        <Pressable
+          testID={`${testID}-dismiss`}
+          onPress={() => {
+            onDismiss();
+          }}
+        />
+      </View>
+    );
+  }
+  return { __esModule: true, default: MockPicker };
+});
+
+const UNAVAILABLE =
+  'Google Agenda ne répond pas. Ta proposition est gardée, réessaie dans un instant.';
+
+function fakeHandlers(outcome: ActionOutcome = { ok: true }) {
+  return {
+    confirm: jest.fn<Promise<ActionOutcome>, [string]>(() => Promise.resolve(outcome)),
+    cancel: jest.fn<Promise<ActionOutcome>, [string]>(() => Promise.resolve(outcome)),
+    edit: jest.fn<Promise<ActionOutcome>, Parameters<ActionCardHandlers['edit']>>(() =>
+      Promise.resolve(outcome),
+    ),
+    review: jest.fn<Promise<ActionOutcome>, [string]>(() => Promise.resolve(outcome)),
+  };
+}
+
+/** A phone with a status bar and a gesture bar: the panels need their sizes. */
+function Phone({ children }: { children: ReactNode }) {
+  return (
+    <SafeAreaProvider
+      initialMetrics={{
+        frame: { x: 0, y: 0, width: 320, height: 640 },
+        insets: { top: 24, bottom: 16, left: 0, right: 0 },
+      }}
+    >
+      {children}
+    </SafeAreaProvider>
+  );
+}
+
+function flatStyle(element: { props: Record<string, unknown> }): ViewStyle & TextStyle {
+  return StyleSheet.flatten(element.props['style'] as ViewStyle & TextStyle) ?? {};
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+const announcePolitely = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+beforeEach(() => {
+  announcePolitely.mockClear();
+});
+
+async function openEdit(action: Action = calendarAction(), handlers = fakeHandlers()) {
+  await render(<ActionCards actions={[action]} handlers={handlers} />, { wrapper: Phone });
+  await fireEvent.press(screen.getByRole('button', { name: 'Modifier' }));
+  return handlers;
+}
+
+function picker() {
+  return screen.getByTestId('action-edit-picker');
+}
+
+describe('le panneau « Modifier » de l’agenda', () => {
+  it('reprend le titre avec son compteur, la date, les heures, le lieu, l’agenda, la description', async () => {
+    await openEdit();
+
+    const panel = screen.getByTestId('action-edit-sheet');
+    expect(within(panel).getByText('Modifier l’événement')).toBeOnTheScreen();
+    expect(screen.getByTestId('action-edit-title').props['value']).toBe(
+      'Garagiste : révision de la voiture',
+    );
+    expect(screen.getByTestId('action-edit-count')).toHaveTextContent('34 / 120');
+    expect(screen.getByTestId('action-edit-date')).toHaveTextContent('mardi 8 décembre');
+    expect(screen.getByTestId('action-edit-start')).toHaveTextContent('14 h 30');
+    expect(screen.getByTestId('action-edit-end')).toHaveTextContent('15 h 30');
+    expect(screen.getByTestId('action-edit-location').props['value']).toBe('Garage du centre');
+    expect(
+      screen.getByTestId(`action-edit-calendar-${CALENDAR_REF}`).props['accessibilityState'],
+    ).toMatchObject({ checked: true });
+    expect(screen.getByTestId('action-edit-description').props['value']).toBe('');
+    // Pas de rappel : rien ne le mentionne.
+    expect(within(panel).queryByText(/rappel/i)).toBeNull();
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('la liste des agendas est celle de la carte, et dit ce qu’elle laisse de côté', async () => {
+    await openEdit();
+
+    expect(
+      screen.getByTestId(`action-edit-calendar-${CALENDAR_REF}`).props['accessibilityLabel'],
+    ).toBe('Perso');
+    expect(
+      screen.getByTestId(`action-edit-calendar-${OTHER_CALENDAR_REF}`).props['accessibilityLabel'],
+    ).toBe('Famille');
+    expect(
+      screen.getByText('Les agendas en lecture seule ne sont pas dans la liste.'),
+    ).toBeOnTheScreen();
+  });
+
+  it('« Toute la journée » cache les heures, et se dit activé ou désactivé', async () => {
+    await openEdit();
+
+    const allDay = screen.getByTestId('action-edit-allday');
+    expect(allDay.props['accessibilityRole']).toBe('switch');
+    expect(allDay.props['accessibilityState']).toMatchObject({ checked: false });
+    expect(screen.getByTestId('action-edit-start')).toBeOnTheScreen();
+
+    await fireEvent.press(allDay);
+
+    expect(allDay.props['accessibilityState']).toMatchObject({ checked: true });
+    expect(screen.queryByTestId('action-edit-start')).toBeNull();
+    expect(screen.queryByTestId('action-edit-end')).toBeNull();
+
+    await fireEvent.press(allDay);
+    expect(screen.getByTestId('action-edit-start')).toBeOnTheScreen();
+  });
+
+  it('la date et les heures ouvrent les sélecteurs du téléphone, qui répondent', async () => {
+    const handlers = await openEdit();
+
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    expect(picker()).toBeOnTheScreen();
+    expect(picker().props['accessibilityLabel']).toBe('picker date');
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.getByTestId('action-edit-date')).toHaveTextContent('mercredi 9 décembre');
+    expect(screen.queryByTestId('action-edit-picker')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('action-edit-start'));
+    expect(picker().props['accessibilityLabel']).toBe('picker time');
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-start')).toHaveTextContent('16 h 30');
+
+    // Le sélecteur refermé sans choisir ne change rien.
+    await fireEvent.press(screen.getByTestId('action-edit-end'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-dismiss'));
+    expect(screen.getByTestId('action-edit-end')).toHaveTextContent('15 h 30');
+
+    // Le début choisi à 16 h 30, la fin se donne par la durée : 1 h de plus.
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(ACTION_ID, {
+      title: 'Garagiste : révision de la voiture',
+      start: '2026-12-09T16:30',
+      end: '2026-12-09T17:30',
+      allDay: false,
+      location: 'Garage du centre',
+      description: '',
+      calendar: CALENDAR_REF,
+    });
+  });
+
+  it('la durée : 30 min, 1 h, 1 h 30, 2 h, et la fin se calcule du début choisi', async () => {
+    const handlers = await openEdit();
+
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    expect(screen.queryByTestId('action-edit-end')).toBeNull();
+    expect(screen.getByTestId('action-edit-duration-60').props['accessibilityState']).toMatchObject(
+      {
+        checked: true,
+      },
+    );
+
+    await fireEvent.press(screen.getByTestId('action-edit-duration-120'));
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-end'));
+    // Revenue à l'heure de fin, le champ prend ce que la durée donnait.
+    expect(screen.getByTestId('action-edit-end')).toHaveTextContent('16 h 30');
+
+    await fireEvent.press(screen.getByTestId('action-edit-endmode-dur'));
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-08T14:30', end: '2026-12-08T16:30' }) as unknown,
+    );
+  });
+
+  it('un titre vide bloque « Enregistrer », et le dit', async () => {
+    await openEdit();
+
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), '   ');
+
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
+      'Le titre ne peut pas être vide.',
+    );
+  });
+
+  it('une fin qui ne suit pas le début : le message de la maquette', async () => {
+    await openEdit();
+
+    // Le doublure donne 16 h 30 : on avance d'abord le début à 17 h.
+    await fireEvent.press(screen.getByTestId('action-edit-start'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
+      'La fin doit être après le début.',
+    );
+  });
+
+  it('« Enregistrer » envoie les arguments, le panneau se ferme et la carte attend toujours', async () => {
+    const handlers = await openEdit();
+
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ start: '2026-12-09T14:30', end: '2026-12-09T15:30' }) as unknown,
+    );
+    expect(screen.queryByTestId('action-edit')).toBeNull();
+    expect(announcePolitely).toHaveBeenCalledWith('Proposition modifiée', { queue: true });
+    expect(screen.getByRole('button', { name: 'Créer' })).toBeEnabled();
+  });
+
+  it('un 503 `unavailable` du serveur : son message, le panneau reste ouvert', async () => {
+    const handlers = await openEdit(
+      calendarAction(),
+      fakeHandlers({ ok: false, message: UNAVAILABLE }),
+    );
+
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+
+    expect(handlers.edit).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(UNAVAILABLE);
+    expect(screen.getByTestId('action-edit')).toBeOnTheScreen();
+    // Dit une fois : par le panneau, pas aussi par la carte derrière lui.
+    expect(screen.queryByTestId('action-card-error')).toBeNull();
+  });
+
+  it('le retour système et « Annuler » le ferment sans rien changer', async () => {
+    const handlers = await openEdit();
+
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+    await fireEvent(screen.getByTestId('action-edit'), 'requestClose');
+    expect(screen.queryByTestId('action-edit')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Modifier' }));
+    expect(screen.getByTestId('action-edit-date')).toHaveTextContent('mardi 8 décembre');
+    await fireEvent.press(screen.getByTestId('action-edit-cancel'));
+    expect(screen.queryByTestId('action-edit')).toBeNull();
+    expect(handlers.edit).not.toHaveBeenCalled();
+  });
+
+  it('le compteur suit le titre, 120 au plus', async () => {
+    await openEdit();
+
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), 'a'.repeat(121));
+    expect(screen.getByTestId('action-edit-count')).toHaveTextContent('121 / 120');
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('rien à enregistrer quand le panneau n’a rien changé', async () => {
+    const handlers = await openEdit();
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+    expect(flatStyle(screen.getByTestId('action-edit-save')).opacity).toBe(0.4);
+    expect(handlers.edit).not.toHaveBeenCalled();
+  });
+
+  it('une suppression n’ouvre pas de panneau : pas de « Modifier »', async () => {
+    await render(<ActionCards actions={[recurringDeletion()]} handlers={fakeHandlers()} />, {
+      wrapper: Phone,
+    });
+    expect(screen.queryByRole('button', { name: 'Modifier' })).toBeNull();
+  });
+});
+
+function recurringDeletion(): Action {
+  const action = calendarAction({ tool: 'calendar_delete_event' });
+  const card = action.proposal.calendar;
+  if (card === undefined) throw new Error('Aucune carte.');
+  return {
+    ...action,
+    proposal: {
+      ...action.proposal,
+      title: 'Supprimer « Garagiste : révision de la voiture » ?',
+      calendar: { ...card, operation: 'delete', writableCalendars: undefined },
+    },
+  };
+}
+
+// « Suivant » sur le titre referme le clavier : le champ suivant est un bouton, pas un champ.
+describe('le titre du panneau', () => {
+  it('se soumet sans ouvrir le sélecteur', async () => {
+    await openEdit();
+    const inputs = (TextInput as unknown as { prototype: { focus: () => void } }).prototype;
+    const focus = jest.spyOn(inputs, 'focus');
+    await fireEvent(screen.getByTestId('action-edit-title'), 'submitEditing');
+    expect(focus).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('action-edit-picker')).toBeNull();
+    focus.mockRestore();
+  });
+});

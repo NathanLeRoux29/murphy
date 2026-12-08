@@ -1,6 +1,7 @@
 import type { Action, ActionArgs, CalendarCard, CalendarCardEvent } from '@murphy/shared';
 
 import type { ActionContent, FoldedLine } from './actionCard';
+import { countedLength } from './textLength';
 
 /**
  * What the cards of the calendar write to the owner's Google Agenda read, in French written by
@@ -187,9 +188,12 @@ const GENERIC_FAILURE = {
 } as const;
 
 /** What the card of a modification cut short after the cut adds, on the flag the server sends. */
-export const HALF_DONE_NOTE =
+const HALF_DONE_NOTE =
   'La série est déjà coupée dans Google Agenda : réessaie pour créer la suite, sinon les ' +
   'prochaines occurrences manqueront.';
+
+/** What the card says once « Revoir » reread the service: it waits again, on what Google holds. */
+export const REVIEW_NOTE = 'Revue avec la version actuelle de Google Agenda.';
 
 /** The event the action acts on: the one after the action, the one it was, for a deletion. */
 function shownEvent(card: CalendarCard): CalendarCardEvent {
@@ -285,9 +289,28 @@ export function calendarContent(action: Action, card: CalendarCard): ActionConte
     announcement,
     /** The panel edits a creation or a change, on the calendars the card says are writable. */
     editable: card.operation !== 'delete' && card.writableCalendars !== undefined,
-    /** The title is struck out on a folded line once the event is gone from the agenda. */
-    lineStruck: gone || (action.state === 'done' && card.operation === 'delete'),
+    /** The title is struck out once the event is gone from the agenda: deleted, gone, cancelled. */
+    lineStruck: calendarStruck(action, card),
   };
+}
+
+/**
+ * Whether the title of the card reads struck out: the event is no longer in the agenda, because
+ * it was deleted, or because it is gone. A cancelled deletion leaves the title standing.
+ */
+export function calendarStruck(action: Action, card: CalendarCard): boolean {
+  return (
+    (action.state === 'failed' && action.failure === 'gone') ||
+    (action.state === 'cancelled' && card.operation !== 'delete') ||
+    (action.state === 'done' && card.operation === 'delete')
+  );
+}
+
+/** What the detail of a decided card says of the write: « Créé dans Perso », « Modifié ». */
+export function doneText(card: CalendarCard): string {
+  if (card.operation === 'delete') return 'Supprimé';
+  if (card.operation === 'update') return 'Modifié';
+  return `Créé dans ${card.event.calendar.name}`;
 }
 
 /** The form the panel « Modifier » edits, from the event as the action leaves it. */
@@ -355,7 +378,11 @@ export function calendarEdit(
   const location = form.location.trim();
   const description = form.description.trim();
   const problem: CalendarProblem | null =
-    title === '' ? 'title' : !form.allDay && form.end <= form.start ? 'end' : null;
+    title === '' || countedLength(title) > MAX_EVENT_TITLE_LENGTH
+      ? 'title'
+      : !form.allDay && form.end <= form.start
+        ? 'end'
+        : null;
   const edit =
     card.operation === 'update' ? { moveTo: form.calendar } : { calendar: form.calendar };
   const next: ActionArgs = {

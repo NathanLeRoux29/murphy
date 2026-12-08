@@ -2,6 +2,8 @@ import type { Action, CalendarCard } from '@murphy/shared';
 
 import {
   calendarCard,
+  calendarStruck,
+  doneText,
   calendarEdit,
   calendarForm,
   frenchDateLong,
@@ -245,6 +247,33 @@ describe('les échecs par motif', () => {
     // Rien à ajouter sur une carte en attente, ni sans drapeau.
     expect(actionContent(calendarUpdateAction()).notice).toBeNull();
     expect(actionContent({ ...half, halfDone: undefined }).notice).toBeNull();
+  });
+});
+
+describe('le détail d’une carte décidée', () => {
+  it('dit ce que l’écriture a laissé, et quand le titre se lit barré', () => {
+    const created = cardOf(createdEvent());
+    expect(doneText(created)).toBe('Créé dans Perso');
+    expect(doneText(cardOf(calendarUpdateAction()))).toBe('Modifié');
+    expect(doneText(cardOf(calendarDeleteAction()))).toBe('Supprimé');
+
+    expect(calendarStruck(createdEvent(), created)).toBe(false);
+    expect(
+      calendarStruck(calendarDeleteAction({ state: 'done' }), cardOf(calendarDeleteAction())),
+    ).toBe(true);
+    expect(calendarStruck(calendarAction({ state: 'cancelled' }), cardOf(calendarAction()))).toBe(
+      true,
+    );
+    // Une suppression annulée : l'événement est toujours dans l'agenda, rien n'est barré.
+    expect(
+      calendarStruck(calendarDeleteAction({ state: 'cancelled' }), cardOf(calendarDeleteAction())),
+    ).toBe(false);
+    expect(
+      calendarStruck(
+        calendarAction({ state: 'failed', failure: 'gone' }),
+        cardOf(calendarAction()),
+      ),
+    ).toBe(true);
   });
 });
 

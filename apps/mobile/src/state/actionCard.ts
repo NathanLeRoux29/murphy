@@ -24,6 +24,8 @@ export interface ActionCardHandlers {
   cancel(id: string): Promise<ActionOutcome>;
   /** New arguments for a `pending` action: the server rebuilds its card, still `pending`. */
   edit(id: string, args: ActionArgs): Promise<ActionOutcome>;
+  /** Rereads the service of a `failed` action whose target changed elsewhere: « Revoir ». */
+  review(id: string): Promise<ActionOutcome>;
 }
 
 /** What the handlers change in the message store. */
@@ -79,6 +81,7 @@ export function createActionCardHandlers(
     confirm: (id) => decide(id, 'confirm'),
     cancel: (id) => decide(id, 'cancel'),
     edit: (id, args) => attempt(id, () => client.editAction(id, args)),
+    review: (id) => decide(id, 'review'),
   };
 }
 

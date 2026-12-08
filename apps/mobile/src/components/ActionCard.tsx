@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
@@ -84,8 +84,8 @@ export function ActionBody({
   );
 }
 
-/** The look of a button of the card: the main one is white. */
-type CardButtonKind = 'primary' | 'secondary' | 'quiet';
+/** The look of a button of the card: the main one is white, a deletion's is a discreet red. */
+type CardButtonKind = 'primary' | 'secondary' | 'quiet' | 'danger';
 
 export interface CardButton {
   label: string;
@@ -100,13 +100,18 @@ export interface CardStatus {
   tone: 'busy' | 'failed';
 }
 
-export interface ActionCardProps extends Omit<ActionBodyProps, 'struck' | 'titleHidden'> {
+export interface ActionCardProps {
+  testID: string;
   heading: string;
   /**
    * What screen readers say of the heading, the name of the card: Android ignores the name of a
    * region, not a heading's.
    */
   headerLabel: string;
+  /** What the body shows: the server's title, unless `body` draws the rows of an agenda. */
+  title?: string;
+  labels?: readonly CardLabel[];
+  detail?: string;
   /** A reminder before deciding, or `null`. */
   notice: string | null;
   status: CardStatus | null;
@@ -115,6 +120,15 @@ export interface ActionCardProps extends Omit<ActionBodyProps, 'struck' | 'title
   buttons: readonly CardButton[];
   /** Waiting for the server: every button is off. */
   disabled: boolean;
+  /**
+   * The body drawn instead of `ActionBody`: the rows of a card of the agenda
+   * (`CalendarCardBody`), which says its own things.
+   */
+  body?: ReactNode;
+  /** What stands between the body and the reminder: the overlaps, the choice of a scope. */
+  extra?: ReactNode;
+  /** A deletion: a discreet red border, and its heading icon with it. */
+  danger?: boolean;
 }
 
 /**
@@ -136,9 +150,12 @@ export function ActionCard({
   error,
   buttons,
   disabled,
+  body,
+  extra,
+  danger = false,
 }: ActionCardProps) {
   return (
-    <View testID={testID} style={styles.card}>
+    <View testID={testID} style={[styles.card, danger && styles.dangerCard]}>
       <View
         accessible
         accessibilityRole="header"
@@ -147,13 +164,29 @@ export function ActionCard({
       >
         <View {...HIDDEN}>
           <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24">
-            <Circle cx={12} cy={12} r={9} fill="none" stroke={colors.accent} strokeWidth={2} />
-            <Circle cx={12} cy={12} r={2} fill={colors.accent} />
+            <Circle
+              cx={12}
+              cy={12}
+              r={9}
+              fill="none"
+              stroke={danger ? colors.danger : colors.accent}
+              strokeWidth={2}
+            />
+            <Circle cx={12} cy={12} r={2} fill={danger ? colors.danger : colors.accent} />
           </Svg>
         </View>
         <Text style={styles.headingText}>{heading}</Text>
       </View>
-      <ActionBody testID={testID} title={title} titleHidden labels={labels} detail={detail} />
+      {body ?? (
+        <ActionBody
+          testID={testID}
+          title={title ?? ''}
+          titleHidden
+          labels={labels ?? []}
+          detail={detail ?? ''}
+        />
+      )}
+      {extra}
       {notice !== null && <Text style={styles.notice}>{notice}</Text>}
       {status !== null && (
         <View testID={`${testID}-status`} accessible style={styles.status}>
@@ -213,6 +246,11 @@ export interface FoldedActionLineProps {
   title: string;
   /** A cancelled action: grey, its title struck out. */
   cancelled: boolean;
+  /**
+   * The title struck out in grey all the same: an event the agenda no longer holds, deleted or
+   * gone. `undefined` follows `cancelled`; a `false` keeps a cancelled deletion's title standing.
+   */
+  struck?: boolean | undefined;
   /** What screen readers say of the line. */
   label: string;
   onPress: () => void;
@@ -228,6 +266,7 @@ export function FoldedActionLine({
   lead,
   title,
   cancelled,
+  struck,
   label,
   onPress,
 }: FoldedActionLineProps) {
@@ -243,7 +282,10 @@ export function FoldedActionLine({
         {mark}
       </Text>
       <Text style={styles.lead}>{lead}</Text>
-      <Text style={[styles.lineTitle, cancelled && commonStyles.struck]} numberOfLines={1}>
+      <Text
+        style={[styles.lineTitle, (struck ?? cancelled) && commonStyles.struck]}
+        numberOfLines={1}
+      >
         {`· ${title}`}
       </Text>
       <Text style={styles.chevron} {...HIDDEN}>
@@ -265,6 +307,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.card,
     backgroundColor: colors.surface,
   },
+  /** A deletion: a discreet red border, the mockup's. */
+  dangerCard: { borderColor: colors.dangerBorder },
   heading: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
   headingText: {
     color: colors.textSecondary,
@@ -344,10 +388,18 @@ const BUTTON_STYLES = StyleSheet.create({
   primary: { flexGrow: 1, backgroundColor: colors.primaryButton },
   secondary: { borderWidth: 1, borderColor: colors.borderStrong },
   quiet: {},
+  /** A deletion: its main button is a discreet red, on the red the card already carries. */
+  danger: {
+    flexGrow: 1,
+    backgroundColor: colors.dangerBackground,
+    borderWidth: 1,
+    borderColor: colors.dangerBorderSoft,
+  },
 });
 
 const BUTTON_TEXT_STYLES = StyleSheet.create({
   primary: { color: colors.onPrimaryButton },
   secondary: { color: colors.textStrong },
   quiet: { color: colors.textSecondary },
+  danger: { color: colors.dangerSoft },
 });
