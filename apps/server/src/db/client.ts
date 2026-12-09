@@ -10,6 +10,12 @@ import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
 import { createListStore, type ListStore } from './lists';
 import { createMemoryStore, type MemoryStore } from './memory';
+import {
+  createReminderStore,
+  createTimerStore,
+  type ReminderStore,
+  type TimerStore,
+} from './reminders';
 import { createMessageStore, type MessageStore } from './messages';
 import { createPhotoStore, type PhotoStore } from './photos';
 import * as schema from './schema';
@@ -22,6 +28,9 @@ export interface Db {
   messages: MessageStore;
   /** The memory card, and what Murphy did to it during each reply. */
   memory: MemoryStore;
+  /** The reminders Murphy keeps for the owner, and the timers he launched. */
+  reminders: ReminderStore;
+  timers: TimerStore;
   /** The actions Murphy proposed to the owner, one at most per reply. */
   actions: ActionStore;
   /** The photos the owner sent; their files are the caller's (see `photos/files.ts`). */
@@ -115,6 +124,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     afterErase();
   });
   const actions = createActionStore(db, now, newId);
+  const reminders = createReminderStore(db, now, newId);
+  const timers = createTimerStore(db, now, newId);
   const photos = createPhotoStore(db, now, newId);
   const messages = createMessageStore(db, now, newId, { memory, actions, photos });
   // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server,
@@ -128,6 +139,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     messages,
     memory,
     actions,
+    reminders,
+    timers,
     photos,
     settings: createSettingStore(db),
     googleConnection: createGoogleConnectionStore(db, now, afterErase),
