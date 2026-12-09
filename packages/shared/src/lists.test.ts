@@ -47,7 +47,7 @@ describe('cleanListText', () => {
   });
 
   it('composes once the hidden characters are gone, even one between a letter and its accent', () => {
-    expect(cleanListText('Cafe​́')).toBe('Café');
+    expect(cleanListText('Cafe\u200B\u0301')).toBe('Caf\u00E9');
   });
 
   it('does not cut: the caller refuses beyond the limit', () => {
