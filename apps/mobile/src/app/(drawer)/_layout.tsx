@@ -135,6 +135,7 @@ export default function DrawerLayout() {
     >
       <Drawer.Screen name="index" />
       <Drawer.Screen name="c/[id]" />
+      <Drawer.Screen name="lists" />
     </Drawer>
   );
 }

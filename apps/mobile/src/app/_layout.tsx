@@ -146,6 +146,15 @@ export default function RootLayout() {
               unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
             }}
           />
+          <Stack.Screen
+            name="lists/[id]"
+            options={{
+              // La page dessine elle-même son en-tête (le nom de la liste, relu à chaque rendu,
+              // et le bouton « Menu de la liste »), comme les écrans du menu de côté : sous la
+              // barre d'état, pas de second bandeau natif.
+              headerShown: false,
+            }}
+          />
         </Stack>
       </ThemeProvider>
     );

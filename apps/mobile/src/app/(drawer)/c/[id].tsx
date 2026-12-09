@@ -9,6 +9,7 @@ import { BackButton } from '../../../components/BackButton';
 import { Composer } from '../../../components/Composer';
 import { MenuButton } from '../../../components/MenuButton';
 import { MessageList } from '../../../components/MessageList';
+import { ToolsMenu } from '../../../components/ToolsDrawer';
 import { uuidParam } from '../../../navigation/params';
 import type { LocalPhoto } from '../../../photos/files';
 import { useKeyboardShown } from '../../../components/useKeyboardShown';
@@ -150,6 +151,7 @@ export default function ChatScreen() {
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
           {title}
         </Text>
+        <ToolsMenu />
       </View>
 
       <View style={styles.list}>

@@ -24,6 +24,7 @@ import {
   type FakeStream,
 } from './fakeServer';
 import { memoryCard } from './memoryFixtures';
+import { item, list, listsServer, stateOf, type ListsState } from './listsFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from './secureStore';
 
@@ -149,6 +150,32 @@ interface Server {
 
 async function open(route: string): Promise<void> {
   await renderRouter('./src/app', { initialUrl: route });
+}
+
+const COURSES = list(1, 'Courses');
+
+/** Courses : Lait à faire, Tomates cochée ; la lecture des conversations reste servie. */
+function listsState(): ListsState {
+  return stateOf(
+    [COURSES],
+    [
+      item(10, COURSES.id, 'Lait'),
+      item(14, COURSES.id, 'Tomates', true, '2026-12-08T11:00:00.000Z'),
+    ],
+  );
+}
+
+/** Serves the conversations' reads, then hands the rest to the lists' fake server. */
+function startListServer(): void {
+  listsServer((handler) => {
+    serve(fetchMock, TEST_SETTINGS.serverUrl, (request) => {
+      if (request.method === 'GET' && request.path === '/conversations')
+        return json({ conversations: [conversation(CONVERSATION_ID)] });
+      if (request.method === 'GET' && request.path.endsWith('/messages'))
+        return json({ messages: [] });
+      return handler(request);
+    });
+  }, listsState());
 }
 
 /** Sends `text`, then returns the server stream to feed. */
@@ -373,6 +400,54 @@ describe('aucun signe ni emoji rendu comme icône (#273)', () => {
     await screen.findByText('Une recette de crêpes ?');
     await fireEvent.press(screen.getByRole('button', { name: 'Ajouter une photo' }));
     await within(screen.getByTestId('add-photo-sheet')).findByText('Choisir dans la galerie');
+    expectNoIconSign();
+  });
+
+  it('tiroir des outils : le panneau et son entrée Listes', async () => {
+    startListServer();
+    await open('/');
+    await waitFor(() => {
+      expect(useConversationStore.getState().loaded).toBe(true);
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Ouvrir les outils' }));
+    await within(screen.getByTestId('tools-drawer-panel')).findByText('Listes');
+
+    expectNoIconSign();
+    await fireEvent.press(screen.getByLabelText('Fermer les outils'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
+  });
+
+  it('page Listes : les lignes, le « + » et le panneau de création', async () => {
+    startListServer();
+    await open('/lists');
+    await screen.findByText('Courses');
+    expectNoIconSign();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Nouvelle liste' }));
+    await screen.findByTestId('lists-new-panel');
+    expectNoIconSign();
+  });
+
+  it('page d’une liste : le champ d’ajout, les cases et les cochés', async () => {
+    startListServer();
+    await open(`/lists/${COURSES.id}`);
+    await screen.findByTestId('list-content');
+    expectNoIconSign();
+
+    // Le panneau d'un élément : « Modifier » et « Supprimer ».
+    await fireEvent(screen.getByRole('checkbox', { name: 'Lait' }), 'longPress');
+    await screen.findByTestId('list-item-panel');
+    expectNoIconSign();
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Fermer le panneau', includeHiddenElements: true }),
+    );
+
+    // Le menu de la liste : « Renommer » et « Supprimer ».
+    await fireEvent.press(screen.getByRole('button', { name: 'Menu de la liste' }));
+    await screen.findByTestId('list-menu-panel');
     expectNoIconSign();
   });
 });

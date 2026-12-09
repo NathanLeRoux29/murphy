@@ -424,7 +424,79 @@
       "photos",
       "agenda"
     ],
-    "apps/mobile/src/components/Icon.tsx": ["*"]
+    "apps/mobile/src/components/Icon.tsx": ["*"],
+    "apps/mobile/src/app/(drawer)/lists.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda"
+    ],
+    "apps/mobile/src/app/lists/[id].tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda"
+    ],
+    "apps/mobile/src/components/ListNamePanel.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda"
+    ],
+    "apps/mobile/src/components/ListItemPanel.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda"
+    ],
+    "apps/mobile/src/components/ListMenuPanel.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda"
+    ],
+    "apps/mobile/src/components/ToolsDrawer.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne"
+    ],
+    "apps/mobile/src/format/lists.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne"
+    ]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",

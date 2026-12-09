@@ -224,7 +224,8 @@ describe('formes, espacements et typographie', () => {
   });
 
   it('propose des tailles pour la légende, le corps et le titre', () => {
-    expect(fontSize).toEqual({ caption: 13, body: 16, title: 22 });
+    // Le « heading » des barres du haut des maquettes s'ajoute à l'échelle.
+    expect(fontSize).toEqual({ caption: 13, body: 16, heading: 20, title: 22 });
   });
 });
 
