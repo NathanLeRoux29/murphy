@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextOccurrence } from './occurrences';
+import { minutesOfDay, nextOccurrence, onOccurrence } from './occurrences';
 
 /** `Date.UTC` of a Paris (or other zone) wall time, for the expected values, written by hand. */
 const utc = (year: number, month: number, day: number, hour = 0, minute = 0): number =>
@@ -311,5 +311,60 @@ describe('nextOccurrence, guarded', () => {
     });
     expect(next).toBe(utc(2026, 6, 16, 6, 0));
     expect(Date.now() - start).toBeLessThan(1_000);
+  });
+});
+
+describe('minutesOfDay', () => {
+  it('reads the local hour of the day, in the zone asked', () => {
+    // 2026-12-07T17:30Z is 18:30 in Paris in winter, 07:30 the next day in Kiritimati (+14).
+    expect(minutesOfDay(utc(2026, 12, 7, 17, 30), 'Europe/Paris')).toBe(18 * 60 + 30);
+    expect(minutesOfDay(utc(2026, 12, 7, 17, 30), 'Pacific/Kiritimati')).toBe(7 * 60 + 30);
+    // Summer time: 2026-06-15T13:00Z is 15:00 in Paris.
+    expect(minutesOfDay(utc(2026, 6, 15, 13, 0), 'Europe/Paris')).toBe(15 * 60);
+  });
+});
+
+describe('onOccurrence', () => {
+  // 2026-12-07T17:30Z is Monday 18:30 in Paris.
+  const monday = utc(2026, 12, 7, 17, 30);
+
+  it('says yes any day for one that does not repeat, or repeats daily', () => {
+    expect(onOccurrence(monday, { kind: 'none' }, 'Europe/Paris')).toBe(true);
+    expect(onOccurrence(monday, { kind: 'daily' }, 'Europe/Paris')).toBe(true);
+  });
+
+  it('says yes on the days of the week asked, and only on them', () => {
+    expect(onOccurrence(monday, { kind: 'weekly', weekdays: [1, 3] }, 'Europe/Paris')).toBe(true);
+    expect(onOccurrence(monday, { kind: 'weekly', weekdays: [2] }, 'Europe/Paris')).toBe(false);
+  });
+
+  it('says yes on the day of the month, the last day when the month has no room for it', () => {
+    // The 31st of February 2027 is the 28th; the 31st of January 2026 is the 31st.
+    expect(
+      onOccurrence(utc(2027, 2, 28, 22, 0), { kind: 'monthly', monthDay: 31 }, 'Europe/Paris'),
+    ).toBe(true);
+    expect(
+      onOccurrence(utc(2027, 2, 27, 22, 0), { kind: 'monthly', monthDay: 31 }, 'Europe/Paris'),
+    ).toBe(false);
+    expect(
+      onOccurrence(utc(2026, 1, 31, 22, 0), { kind: 'monthly', monthDay: 31 }, 'Europe/Paris'),
+    ).toBe(true);
+  });
+});
+
+describe('nextOccurrence, guarded', () => {
+  it('refuses an hour of the series that no day holds, and the ones outside the day', () => {
+    const dueAt = utc(2026, 12, 14, 7, 0);
+    for (const anchorMinutes of [24 * 60, -1, 0.5]) {
+      expect(() =>
+        nextOccurrence({
+          dueAt,
+          now: 0,
+          anchorMinutes,
+          repeat: { kind: 'daily' },
+          timeZone: 'Europe/Paris',
+        }),
+      ).toThrow();
+    }
   });
 });

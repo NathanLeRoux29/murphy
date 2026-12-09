@@ -55,11 +55,14 @@ function formatterOf(zone: string): Intl.DateTimeFormat {
 function zonedWall(instant: number, zone: string): Wall {
   const parts = formatterOf(zone).formatToParts(new Date(instant));
   const part = (type: Intl.DateTimeFormatPartTypes): number => {
+    /* v8 ignore start -- a valid zone always gives every part back; the guard keeps a damaged
+       formatter from reading nonsense as a date. */
     const value = parts.find((candidate) => candidate.type === type)?.value ?? '';
     const parsed = Number(value);
     if (value === '' || Number.isNaN(parsed)) {
       throw new Error(`Heure illisible dans le fuseau ${zone}.`);
     }
+    /* v8 ignore stop */
     return parsed;
   };
   return {
@@ -120,6 +123,8 @@ function wallInstant(wall: Wall, zone: string): number {
     else high = middle;
   }
   const firstWall = zonedWall(high, zone);
+  /* v8 ignore start -- no zone of the modern database has a change of clock that runs over
+     midnight; the guard keeps an exotic one from reading a wrong day. */
   if (
     firstWall.day !== wall.day ||
     firstWall.month !== wall.month ||
@@ -128,6 +133,7 @@ function wallInstant(wall: Wall, zone: string): number {
     // The gap runs over midnight: the safest valid instant is the first one past the change.
     return high;
   }
+  /* v8 ignore stop */
   const gapEndMs = (firstWall.hour * 60 + firstWall.minute) * 60_000;
   const gapStartMs = gapEndMs - (after - before) * 60_000;
   return high + (naive - midnight - gapStartMs);
@@ -225,6 +231,7 @@ export function nextOccurrence({
         const instant = atSeriesHour(addDays(ref, days));
         if (instant > reference) return instant;
       }
+      // v8 ignore next -- a daily day always comes back within a day.
       break;
     }
     case 'weekly': {
@@ -234,6 +241,7 @@ export function nextOccurrence({
         const instant = atSeriesHour(day);
         if (instant > reference) return instant;
       }
+      // v8 ignore next -- a day of the week asked always comes back within seven days.
       break;
     }
     case 'monthly': {
@@ -245,10 +253,12 @@ export function nextOccurrence({
         const instant = atSeriesHour({ year, month: monthOfYear, day, hour: 0, minute: 0 });
         if (instant > reference) return instant;
       }
+      // v8 ignore next -- a day of the month always comes back within thirteen months.
       break;
     }
   }
   // Unreachable: a daily day always comes back, a weekly day within the next seven, a monthly
   // one within the next twelve months. The guard keeps a bad rule from looping forever.
+  // v8 ignore next 2 -- the guard itself, for a rule the loops could not satisfy.
   throw new Error('Prochaine occurrence introuvable.');
 }
