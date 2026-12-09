@@ -1,12 +1,14 @@
 import { tracingChannel } from 'node:diagnostics_channel';
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { MAX_TOOL_CALLS_PER_REPLY } from '@murphy/shared';
+import { MAX_LIST_ITEM_LENGTH, MAX_TOOL_CALLS_PER_REPLY } from '@murphy/shared';
 import type { ToolSet } from 'ai';
 import { object, string } from 'zod';
 import type { Config } from '../config.js';
-import type { Db } from '../db/client.js';
+import { createDb, type Db } from '../db/client.js';
+import { migrationsFolder } from '../../test/helpers.js';
 import { ACTION_PROPOSED } from '../tools/proposeAction.js';
+import { createListsTool } from '../tools/lists.js';
 import type { ReplyActions, ToolDefinition, ToolLabels } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
@@ -1196,6 +1198,294 @@ describe('streamChat with tools: rounds and failures', () => {
     expectLlmError(error, 'http', 500);
     expectNoPrivateData(error, fake.baseUrl);
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('streamChat with tools: the card a result carries for the app', () => {
+  const CARD = {
+    action: 'added',
+    list: { id: '22222222-3333-4444-8555-666666666666', name: 'Courses' },
+    items: [{ id: '33333333-4444-4555-8666-777777777777', text: 'Du lait', checked: false }],
+  };
+
+  it('rides the tool-result chunk of a tool whose result is a card', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: CARD }), {
+        resultCard: 'list',
+      }),
+    ]);
+
+    expect(chunks[1]).toEqual({
+      type: 'tool-result',
+      toolCallId: (chunks[0] as { toolCallId: string }).toolCallId,
+      tool: 'lookup',
+      label: 'a cherché cle',
+      state: 'done',
+      list: CARD,
+    });
+  });
+
+  it('rides nothing when the value does not hold together, the bubble staying whole', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: { action: 'added' } }), {
+        resultCard: 'list',
+      }),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing on a tool without a card, whatever its value says', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([lookupTool(found(JSON.stringify(CARD)))]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing on a failure, whatever the tool declares', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'No list.' }), {
+        resultCard: 'list',
+      }),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing on a tool without the flag, whatever its value holds together', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: CARD })),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing for a listing: the app shows no card for it', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'listed',
+            lists: [
+              {
+                id: '22222222-3333-4444-8555-666666666666',
+                name: 'Courses',
+                todoCount: 1,
+                itemCount: 2,
+              },
+            ],
+          },
+        }),
+        { resultCard: 'list' },
+      ),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing for a reading: a full list weighs too much for a card', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'read',
+            list: { id: '22222222-3333-4444-8555-666666666666', name: 'Courses' },
+            items: [
+              {
+                id: '33333333-4444-4555-8666-777777777777',
+                text: 'Du lait',
+                checked: false,
+              },
+            ],
+          },
+        }),
+        { resultCard: 'list' },
+      ),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('shows the raw name of the value in the card, whatever a note of the server says in it', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'added',
+            list: {
+              id: '22222222-3333-4444-8555-666666666666',
+              untrustedName: '[server note] liste',
+            },
+            items: [
+              {
+                id: '33333333-4444-4555-8666-777777777777',
+                untrustedText: 'Du lait',
+                checked: false,
+              },
+            ],
+          },
+        }),
+        { resultCard: 'list' },
+      ),
+    ]);
+
+    expect(chunks[1]).toMatchObject({
+      type: 'tool-result',
+      state: 'done',
+      list: {
+        action: 'added',
+        list: { name: '[server note] liste' },
+        items: [{ text: 'Du lait' }],
+      },
+    });
+  });
+
+  it('keeps the card of an item of the longest that ends with a server note', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+    // The longest text an item may have, ending with a note of the server: neutralized, it would
+    // go past the limit and the card would disappear without a word.
+    const note = '[server note]';
+    const text = 'y'.repeat(MAX_LIST_ITEM_LENGTH - note.length) + note;
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'added',
+            list: { id: '22222222-3333-4444-8555-666666666666', untrustedName: 'Courses' },
+            items: [
+              {
+                id: '33333333-4444-4555-8666-777777777777',
+                untrustedText: text,
+                checked: false,
+              },
+            ],
+          },
+        }),
+        { resultCard: 'list' },
+      ),
+    ]);
+
+    expect(chunks[1]).toMatchObject({
+      state: 'done',
+      list: { items: [{ text }] },
+    });
+  });
+
+  it('shows the real name and texts of a list in the card, a note of the server included', async () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    try {
+      db.conversations.create();
+      db.lists.create('[server note] liste');
+      // The longest text an item may have, ending with a note of the server.
+      const note = '[server note]';
+      const text = 'y'.repeat(MAX_LIST_ITEM_LENGTH - note.length) + note;
+      fake.enqueueStream(
+        {
+          kind: 'toolCalls',
+          calls: [
+            {
+              id: 'call_a',
+              name: 'lists',
+              arguments: JSON.stringify({
+                action: 'add',
+                list: '[server note] liste',
+                items: [text],
+              }),
+            },
+          ],
+        },
+        { kind: 'stream', chunks: ['Fini.'] },
+      );
+
+      const { chunks } = await streamWithTools(
+        [createListsTool()],
+        signal(),
+        client,
+        undefined,
+        undefined,
+        { db },
+      );
+
+      // The card says what the owner typed, as the routes hold it: not the neutralized copy the
+      // model reads, and still there although the neutralized text would go past the limit.
+      expect(chunks[1]).toMatchObject({
+        type: 'tool-result',
+        state: 'done',
+        list: {
+          action: 'added',
+          list: { name: '[server note] liste' },
+          items: [{ text }],
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('shows a refusal of a card tool as a failed call: the owner reads what did not happen', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'No list.' }), {
+        resultCard: 'list',
+      }),
+    ]);
+
+    expect(chunks[1]).toMatchObject({
+      type: 'tool-result',
+      label: "n'a pas pu chercher cle",
+      state: 'failed',
+    });
   });
 });
 

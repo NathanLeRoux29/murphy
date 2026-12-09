@@ -8,7 +8,7 @@ import {
 import type { JSONValue } from 'ai';
 
 import { ActionError, shownAction } from '../db/actions.js';
-import { toldAction, withoutServerNotes } from '../llm/history.js';
+import { neutralized, toldAction } from '../llm/history.js';
 import { systemTimers, type Timers } from '../timers.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
@@ -254,22 +254,6 @@ function checkedNote(note: JSONValue, name: string): JSONValue {
     marked[key] = neutralized(value as JSONValue);
   }
   return marked;
-}
-
-/** The text of the note as the model reads it: nothing of a service may instruct it. */
-function neutralized(value: JSONValue): JSONValue {
-  if (typeof value === 'string') return withoutServerNotes(value);
-  if (Array.isArray(value)) return value.map((item) => neutralized(item as JSONValue));
-  if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(
-      // The keys reach the model as text too: cleaned, like the values.
-      Object.entries(value).map(([key, item]) => [
-        withoutServerNotes(key),
-        neutralized(item as JSONValue),
-      ]),
-    );
-  }
-  return value;
 }
 
 /**
