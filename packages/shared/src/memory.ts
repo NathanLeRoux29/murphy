@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readEach } from './lists';
+import { readEach } from './readEach';
 import { isVisibleText } from './text';
 
 /** The most facts the memory card holds: Murphy reads the whole card with every message. */
