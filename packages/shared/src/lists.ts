@@ -59,9 +59,10 @@ const listFields = {
 /** A list of the owner, as the routes answer it (its items come apart). */
 export const listSchema = z.object(listFields);
 
-/** A list as the listing of the lists shows it, with its items still to do. */
+/** A list as the listing of the lists shows it, with its counts of items still to do and in all. */
 export const listSummarySchema = listSchema.extend({
   todoCount: z.int().min(0),
+  itemCount: z.int().min(0),
 });
 
 /** An item of a list: to do (`checkedAt` null) or checked, when it was checked. */

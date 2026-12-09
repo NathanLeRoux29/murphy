@@ -120,9 +120,12 @@ describe('the schemas of the routes', () => {
     checkedAt: null,
   };
 
-  it('reads a list summary, with its count of items still to do', () => {
-    expect(listSummarySchema.parse({ ...list, todoCount: 2 })).toEqual({ ...list, todoCount: 2 });
-    expect(listSummarySchema.safeParse({ ...list, todoCount: -1 }).success).toBe(false);
+  it('reads a list summary, with its counts of items still to do and in total', () => {
+    const summary = { ...list, todoCount: 2, itemCount: 5 };
+    expect(listSummarySchema.parse(summary)).toEqual(summary);
+    expect(listSummarySchema.safeParse({ ...summary, todoCount: -1 }).success).toBe(false);
+    expect(listSummarySchema.safeParse({ ...summary, itemCount: -1 }).success).toBe(false);
+    expect(listSummarySchema.safeParse({ ...list, todoCount: 2 }).success).toBe(false);
     expect(listSummarySchema.safeParse(list).success).toBe(false);
   });
 
@@ -146,9 +149,9 @@ describe('the schemas of the routes', () => {
   });
 
   it('reads the answer of the listing of the lists', () => {
-    expect(listsListResponseSchema.parse({ lists: [{ ...list, todoCount: 0 }] })).toEqual({
-      lists: [{ ...list, todoCount: 0 }],
-    });
+    expect(
+      listsListResponseSchema.parse({ lists: [{ ...list, todoCount: 0, itemCount: 0 }] }),
+    ).toEqual({ lists: [{ ...list, todoCount: 0, itemCount: 0 }] });
   });
 
   it('reads the body of a creation or a rename', () => {

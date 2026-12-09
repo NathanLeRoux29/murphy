@@ -69,8 +69,8 @@ describe('lists routes', () => {
       const response = await app.inject({ method: 'GET', url: '/lists', headers: authHeaders });
       const { lists } = listsListResponseSchema.parse(response.json());
       expect(lists.map((list) => list.name)).toEqual(['Courses', 'À faire']);
-      expect(lists[0]).toMatchObject({ todoCount: 1 });
-      expect(lists[1]).toMatchObject({ todoCount: 0 });
+      expect(lists[0]).toMatchObject({ todoCount: 1, itemCount: 2 });
+      expect(lists[1]).toMatchObject({ todoCount: 0, itemCount: 0 });
     });
   });
 

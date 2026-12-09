@@ -96,7 +96,7 @@ function toItem(row: ItemRow): ListItem {
 }
 
 export interface ListStore {
-  /** Every list, the most recently touched first, with its count of items still to do. */
+  /** Every list, the most recently touched first, with its counts of items to do and in all. */
   list(): ListSummary[];
   /** A list, its to-do items in order, then its checked ones; `undefined` when there is none. */
   get(id: string): { list: List; items: ListItem[] } | undefined;
@@ -230,7 +230,19 @@ export function createListStore(
           .all()
           .map(({ listId, todo }) => [listId, todo]),
       );
-      return rows.map((row) => ({ ...toList(row), todoCount: todo.get(row.id) ?? 0 }));
+      const total = new Map(
+        db
+          .select({ listId: listItems.listId, total: count() })
+          .from(listItems)
+          .groupBy(listItems.listId)
+          .all()
+          .map(({ listId, total }) => [listId, total]),
+      );
+      return rows.map((row) => ({
+        ...toList(row),
+        todoCount: todo.get(row.id) ?? 0,
+        itemCount: total.get(row.id) ?? 0,
+      }));
     },
     get(id) {
       const row = findList(id);

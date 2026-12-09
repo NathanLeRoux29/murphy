@@ -77,8 +77,8 @@ describe('ListStore', () => {
       // Touching a list raises it: an item added moves the list to the front.
       db.lists.addItems(first.id, ['Du lait']);
       expect(db.lists.list().map((list) => list.id)).toEqual([first.id, second.id]);
-      expect(db.lists.list()[0]).toMatchObject({ name: 'Courses', todoCount: 1 });
-      expect(db.lists.list()[1]).toMatchObject({ name: 'À faire', todoCount: 0 });
+      expect(db.lists.list()[0]).toMatchObject({ name: 'Courses', todoCount: 1, itemCount: 1 });
+      expect(db.lists.list()[1]).toMatchObject({ name: 'À faire', todoCount: 0, itemCount: 0 });
     });
 
     it.each([
@@ -218,6 +218,16 @@ describe('ListStore', () => {
   });
 
   describe('items checked and unchecked', () => {
+    it('tells an empty list from one where everything is checked', () => {
+      const { id, items } = seedList('Courses', ['Du lait', 'Pain']);
+      db.lists.setItemChecked(id, nth(items, 0).id, true);
+      db.lists.setItemChecked(id, nth(items, 1).id, true);
+      expect(db.lists.list()[0]).toMatchObject({ todoCount: 0, itemCount: 2 });
+      db.lists.create('Vide');
+      expect(db.lists.list()[0]).toMatchObject({ todoCount: 0, itemCount: 0 });
+      expect(db.lists.list()[1]).toMatchObject({ todoCount: 0, itemCount: 2 });
+    });
+
     it('checks an item: it leaves the to-do for the checked ones, its date kept', () => {
       const { id, items } = seedList('Courses', ['Du lait', 'Pain']);
       const checked = db.lists.setItemChecked(id, nth(items, 0).id, true);
