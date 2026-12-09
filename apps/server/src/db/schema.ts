@@ -13,7 +13,7 @@ import {
 /**
  * A list of the owner (« Courses »), named by the owner. The name is unique without its case nor
  * its accents: `name_key` holds it lowercased and diacritics-free, while `name` keeps what the
- * owner typed. Gone with its items (`list_items`), which go with it.
+ * owner typed. Removing the list removes its items (`list_items`) with it.
  */
 export const lists = sqliteTable(
   'lists',
@@ -29,10 +29,10 @@ export const lists = sqliteTable(
 );
 
 /**
- * An item of a list (« Du lait »), to do or checked. The to-do ones stand in `position` order,
- * the position of a new one or of one unchecked again being just past the last; the checked ones
- * stand in `checked_at` order, the most recently checked first. A position is unique within the
- * list and never reused: the order is the only thing that reads it.
+ * An item of a list (« Du lait »), to do or checked. Every write that moves an item gives it the
+ * position just past the last one of the list: the to-do ones stand in `position` order, and so do
+ * the checked ones, the most recently checked first (checking raises the position). A position is
+ * unique within the list, and the order is the only thing that reads it.
  */
 export const listItems = sqliteTable(
   'list_items',

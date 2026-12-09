@@ -3,8 +3,9 @@ import {
   MAX_LIST_ITEM_LENGTH,
   MAX_LIST_ITEMS_PER_LIST,
   MAX_LIST_NAME_LENGTH,
-  cleanListText,
+  listItemTextSchema,
   listNameKey,
+  listNameSchema,
   type List,
   type ListItem,
   type ListSummary,
@@ -51,29 +52,18 @@ export const LIST_ITEM_NOT_FOUND = 'Élément introuvable.';
 type ListRow = typeof lists.$inferSelect;
 type ItemRow = typeof listItems.$inferSelect;
 
-/** How many code points a text holds (an emoji counts for 1, even though JavaScript sees 2). */
-function points(text: string): number {
-  return Array.from(text).length;
-}
-
-/** The name of a list, cleaned and checked: format, then length, in code points. */
+/** The name of a list, cleaned and checked once, by the shared schema. */
 function checkedName(name: string): string {
-  const cleaned = cleanListText(name);
-  const length = points(cleaned);
-  if (length < 1 || length > MAX_LIST_NAME_LENGTH) {
-    throw new ListError('invalid_name', INVALID_LIST_NAME);
-  }
-  return cleaned;
+  const parsed = listNameSchema.safeParse(name);
+  if (!parsed.success) throw new ListError('invalid_name', INVALID_LIST_NAME);
+  return parsed.data;
 }
 
-/** The text of an item, cleaned and checked: format, then length, in code points. */
+/** The text of an item, cleaned and checked once, by the shared schema. */
 function checkedText(text: string): string {
-  const cleaned = cleanListText(text);
-  const length = points(cleaned);
-  if (length < 1 || length > MAX_LIST_ITEM_LENGTH) {
-    throw new ListError('invalid_text', INVALID_ITEM_TEXT);
-  }
-  return cleaned;
+  const parsed = listItemTextSchema.safeParse(text);
+  if (!parsed.success) throw new ListError('invalid_text', INVALID_ITEM_TEXT);
+  return parsed.data;
 }
 
 function toList(row: ListRow): List {
@@ -294,7 +284,7 @@ export function createListStore(
     },
     addItems(id, texts) {
       const checked = texts.map(checkedText);
-      const added = db.transaction(() => {
+      return db.transaction(() => {
         const list = requireList(id);
         const total = itemCount(list.id);
         if (total + checked.length > MAX_LIST_ITEMS_PER_LIST) {
@@ -303,26 +293,24 @@ export function createListStore(
             checked.length === 1 ? LIST_ITEMS_FULL : LIST_ITEMS_OVERFLOW,
           );
         }
-        let position = nextPosition(list.id) - 1;
-        const rows = checked.map((text) => {
-          position += 1;
-          return db
+        const start = nextPosition(list.id);
+        const rows = checked.map((text, index) =>
+          db
             .insert(listItems)
             .values({
               id: newId(),
               listId: list.id,
               text,
               checked: false,
-              position,
+              position: start + index,
               checkedAt: null,
             })
             .returning()
-            .get();
-        });
+            .get(),
+        );
         touch(list.id);
         return rows.map(toItem);
       });
-      return added;
     },
     setItemText(listId, itemId, text) {
       const checked = checkedText(text);
