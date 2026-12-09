@@ -41,10 +41,10 @@ export class ListError extends Error {
 
 export const INVALID_LIST_NAME = `Le nom doit contenir entre 1 et ${String(MAX_LIST_NAME_LENGTH)} caractères.`;
 export const INVALID_ITEM_TEXT = `L'élément doit contenir entre 1 et ${String(MAX_LIST_ITEM_LENGTH)} caractères.`;
-export const LIST_NAME_TAKEN = 'Une liste porte déjà ce nom.';
-export const LISTS_FULL = `Tu as ${String(MAX_LISTS)} listes : supprime d'abord une liste.`;
-export const LIST_ITEMS_FULL = `Cette liste est pleine (${String(MAX_LIST_ITEMS_PER_LIST)} éléments) : supprime d'abord des éléments.`;
-export const LIST_ITEMS_OVERFLOW = `Cet ajout dépasserait la limite de ${String(MAX_LIST_ITEMS_PER_LIST)} éléments par liste : rien n'est ajouté.`;
+const LIST_NAME_TAKEN = 'Une liste porte déjà ce nom.';
+const LISTS_FULL = `Tu as ${String(MAX_LISTS)} listes : supprime d'abord une liste.`;
+const LIST_ITEMS_FULL = `Cette liste est pleine (${String(MAX_LIST_ITEMS_PER_LIST)} éléments) : supprime d'abord des éléments.`;
+const LIST_ITEMS_OVERFLOW = `Cet ajout dépasserait la limite de ${String(MAX_LIST_ITEMS_PER_LIST)} éléments par liste : rien n'est ajouté.`;
 export const LIST_NOT_FOUND = 'Liste introuvable.';
 export const LIST_ITEM_NOT_FOUND = 'Élément introuvable.';
 
