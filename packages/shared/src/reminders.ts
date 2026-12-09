@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readEach } from './lists';
+import { readEach } from './readEach';
 import { isVisibleText } from './text';
 
 /**

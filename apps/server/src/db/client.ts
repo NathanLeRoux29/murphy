@@ -8,6 +8,7 @@ import { createActionStore, type ActionStore } from './actions';
 import { createConversationStore, type ConversationStore } from './conversations';
 import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
+import { createListStore, type ListStore } from './lists';
 import { createMemoryStore, type MemoryStore } from './memory';
 import {
   createReminderStore,
@@ -39,6 +40,8 @@ export interface Db {
   googleConnection: GoogleConnectionStore;
   /** The greeting batches Murphy prepared, two days at most. */
   greetings: GreetingStore;
+  /** The lists of the owner, and their items. */
+  lists: ListStore;
   /** The clock every store was built on: the one a service reads, never a second clock. */
   now(): number;
   /**
@@ -142,6 +145,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     settings: createSettingStore(db),
     googleConnection: createGoogleConnectionStore(db, now, afterErase),
     greetings,
+    lists: createListStore(db, now, newId, afterErase),
     now,
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),
