@@ -5,12 +5,14 @@ import {
   MAX_LIST_NAME_LENGTH,
   MAX_LISTS,
   listNameKey,
+  type List,
+  type ListItem,
   type ListSummary,
 } from '@murphy/shared';
 import type { JSONValue } from 'ai';
 import { z } from 'zod';
 
-import { ListError } from '../db/lists.js';
+import { ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
 import { absentIfBlank } from './blankArgument.js';
 import type { ToolContext, ToolDefinition, ToolLabels, ToolWording } from './registry.js';
 
@@ -23,6 +25,8 @@ export const LIST_UNKNOWN =
   'names it gives; a list is found whatever the case or the accents of its name. Never create a ' +
   'list on your own: create one only when the owner asks for a new list.';
 const LIST_GONE = 'The list is no longer there: nothing was done.';
+const ITEM_NAMED_TWICE =
+  'Name the item one way: by its exact text or by its id, not both: nothing was done.';
 export const NAME_TAKEN =
   'A list already holds that name, whatever the case or the accents of it: nothing was done. ' +
   'Read the lists with action list.';
@@ -38,6 +42,9 @@ export const LIST_ITEM_AMBIGUOUS =
 const LIST_FULL =
   `That list holds ${String(MAX_LIST_ITEMS_PER_LIST)} items, all a list holds: nothing was ` +
   'added. Tell the owner they may remove some first.';
+const LIST_OVERFLOW =
+  `Adding these would go past the ${String(MAX_LIST_ITEMS_PER_LIST)} items a list holds: ` +
+  'nothing was added. Tell the owner they may remove some first.';
 const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} characters: nothing was done.`;
 const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters: nothing was done.`;
 
@@ -128,7 +135,8 @@ function refusalOf(error: ListError): { ok: false; error: string } {
     case 'lists_full':
       return refusal(LISTS_FULL);
     case 'items_full':
-      return refusal(LIST_FULL);
+      // The store tells an overflowing batch apart from a full list, by its own message.
+      return refusal(error.message === LIST_ITEMS_OVERFLOW ? LIST_OVERFLOW : LIST_FULL);
     case 'list_not_found':
       return refusal(LIST_GONE);
     case 'item_not_found':
@@ -187,6 +195,19 @@ function aimOf(
   name: string,
 ): { id: string; name: string } | { refusal: string } {
   return listByName(db, name) ?? { refusal: LIST_UNKNOWN };
+}
+
+/** The detail of the list its name names, or the refusal that tells the model why there is none. */
+function detailOf(
+  db: ToolContext['db'],
+  name: string,
+): { read: { list: List; items: ListItem[] } } | { refusal: string } {
+  const aim = aimOf(db, name);
+  if ('refusal' in aim) return aim;
+  const read = db.lists.get(aim.id);
+  // The two reads happen in one synchronous run: a list found by the first is there for the
+  // second; only the type leaves the case open, and it answers as no list of that name.
+  return read === undefined ? { refusal: LIST_UNKNOWN } : { read };
 }
 
 /** The item of a list its text names, or its identifier; the matches when the text is ambiguous. */
@@ -276,16 +297,18 @@ function act(
         },
       };
     case 'read': {
-      const aim = aimOf(db, action.list);
+      const aim = detailOf(db, action.list);
       if ('refusal' in aim) return { ok: false, error: aim.refusal };
-      const read = db.lists.get(aim.id);
-      if (read === undefined) return { ok: false, error: LIST_GONE };
       return {
         ok: true,
         value: {
           action: 'read',
-          list: { id: read.list.id, untrustedName: read.list.name },
-          items: read.items.map(({ id, text, checked }) => ({ id, untrustedText: text, checked })),
+          list: { id: aim.read.list.id, untrustedName: aim.read.list.name },
+          items: aim.read.items.map(({ id, text, checked }) => ({
+            id,
+            untrustedText: text,
+            checked,
+          })),
         },
       };
     }
@@ -321,31 +344,37 @@ function act(
     case 'check':
     case 'uncheck':
     case 'remove': {
-      const aim = aimOf(db, action.list);
+      if (action.itemText !== undefined && action.itemId !== undefined) {
+        return refusal(ITEM_NAMED_TWICE);
+      }
+      const aim = detailOf(db, action.list);
       if ('refusal' in aim) return { ok: false, error: aim.refusal };
-      const read = db.lists.get(aim.id);
-      if (read === undefined) return { ok: false, error: LIST_GONE };
-      const found = itemOf(read.items, action);
+      const found = itemOf(aim.read.items, action);
       if (found === undefined) return { ok: false, error: LIST_ITEM_UNKNOWN };
       if ('matches' in found) return { ok: false, error: LIST_ITEM_AMBIGUOUS };
       if (action.action === 'remove') {
-        const removed = db.lists.removeItem(aim.id, found.id);
-        if (!removed) return { ok: false, error: LIST_ITEM_UNKNOWN };
+        // The item stood in the list one statement ago, in the same synchronous run: the removal
+        // cannot miss, the type of the store leaving the case open.
+        db.lists.removeItem(aim.read.list.id, found.id);
         return {
           ok: true,
           value: {
             action: 'removed_item',
-            list: { id: aim.id, untrustedName: aim.name },
+            list: { id: aim.read.list.id, untrustedName: aim.read.list.name },
             items: [{ id: found.id, untrustedText: found.text }],
           },
         };
       }
-      const checked = db.lists.setItemChecked(aim.id, found.id, action.action === 'check');
+      const checked = db.lists.setItemChecked(
+        aim.read.list.id,
+        found.id,
+        action.action === 'check',
+      );
       return {
         ok: true,
         value: {
           action: action.action === 'check' ? 'checked' : 'unchecked',
-          list: { id: aim.id, untrustedName: aim.name },
+          list: { id: aim.read.list.id, untrustedName: aim.read.list.name },
           items: [{ id: checked.id, untrustedText: checked.text, checked: checked.checked }],
         },
       };

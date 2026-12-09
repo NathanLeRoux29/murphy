@@ -328,6 +328,23 @@ describe('createListsTool: adding items', () => {
     expect(db.lists.get(db.lists.list()[0]?.id ?? '')?.items).toHaveLength(MAX_LIST_ITEMS_PER_LIST);
   });
 
+  it('tells an addition that would overflow apart from a list already full', async () => {
+    seedList(
+      'Courses',
+      Array.from({ length: MAX_LIST_ITEMS_PER_LIST - 1 }, () => 'x'),
+    );
+    const error = await refusal({
+      action: 'add',
+      list: 'Courses',
+      items: ['Du lait', '6 œufs'],
+    });
+    expect(error).toContain('Adding these');
+    expect(error).toContain(String(MAX_LIST_ITEMS_PER_LIST));
+    expect(db.lists.get(db.lists.list()[0]?.id ?? '')?.items).toHaveLength(
+      MAX_LIST_ITEMS_PER_LIST - 1,
+    );
+  });
+
   it('refuses an item too long, and adds none of the batch', async () => {
     seedList('Courses');
     await refusal({
@@ -393,6 +410,15 @@ describe('createListsTool: checking, unchecking and removing an item', () => {
     expect(await refusal({ action: 'check', list: 'Courses', itemText: 'lait' })).toBe(
       LIST_ITEM_AMBIGUOUS,
     );
+    expect(db.lists.get(id)?.items.every(({ checked }) => !checked)).toBe(true);
+  });
+
+  it('refuses an item named both by its text and by its id, and changes nothing', async () => {
+    const id = seed();
+    const item = db.lists.get(id)?.items[0];
+    expect(
+      await refusal({ action: 'check', list: 'Courses', itemText: 'Du lait', itemId: item?.id }),
+    ).toContain('one way');
     expect(db.lists.get(id)?.items.every(({ checked }) => !checked)).toBe(true);
   });
 
