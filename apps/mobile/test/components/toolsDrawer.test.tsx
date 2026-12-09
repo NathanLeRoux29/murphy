@@ -47,6 +47,42 @@ function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
 }
 
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children?: (HostNode | string)[] | null;
+}
+
+/** The rendered host node carrying this testID. */
+function hostNode(testId: string): HostNode {
+  const pending: unknown[] = [screen.toJSON()];
+  while (pending.length > 0) {
+    const node = pending.shift();
+    if (Array.isArray(node)) {
+      pending.push(...(node as unknown[]));
+      continue;
+    }
+    if (node === null || typeof node !== 'object') continue;
+    const host = node as HostNode;
+    if (host.props['testID'] === testId) return host;
+    pending.push(...(host.children ?? []));
+  }
+  throw new Error(`Aucun élément ${testId} dans l’arbre rendu`);
+}
+
+/** The first accessibility label of the subtree, in reading order. */
+function firstLabel(node: HostNode): string | undefined {
+  const label = node.props['accessibilityLabel'];
+  if (typeof label === 'string') return label;
+  for (const child of node.children ?? []) {
+    if (typeof child === 'object') {
+      const found = firstLabel(child);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
 interface Setup {
   readLists: () => Promise<ListSummary[]>;
   onOpenLists: () => void;
@@ -304,6 +340,29 @@ describe('le bouton des outils dans les écrans de discussion', () => {
     await openApp('/');
 
     expect(screen.getByLabelText('Ouvrir les outils')).toBeOnTheScreen();
+  });
+
+  it('l’en-tête de l’accueil pousse le bouton des outils à droite', async () => {
+    await openApp('/');
+
+    // Comme sur la discussion : le bouton ferme la marche, à l'opposé du menu de côté.
+    const header = hostNode('home-header');
+    expect(StyleSheet.flatten(header.props['style'] as StyleProp<ViewStyle>)).toMatchObject({
+      justifyContent: 'space-between',
+    });
+    const children = (header.children ?? []).filter(
+      (child): child is HostNode => typeof child === 'object',
+    );
+    expect(firstLabel(children[children.length - 1])).toBe('Ouvrir les outils');
+  });
+
+  it('l’en-tête de la discussion aussi finit par le bouton des outils', async () => {
+    await openApp(`/c/${CONVERSATION_ID}`);
+
+    const children = (hostNode('chat-header').children ?? []).filter(
+      (child): child is HostNode => typeof child === 'object',
+    );
+    expect(firstLabel(children[children.length - 1])).toBe('Ouvrir les outils');
   });
 
   it('la discussion porte le bouton des outils', async () => {

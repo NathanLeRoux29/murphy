@@ -264,7 +264,7 @@ export default function NewConversationScreen() {
 
   return (
     <KeyboardAvoidingView testID="home-screen" behavior="padding" style={styles.screen}>
-      <View style={[styles.header, { paddingTop: insets.top }]}>
+      <View testID="home-header" style={[styles.header, { paddingTop: insets.top }]}>
         <MenuButton />
         <ToolsMenu />
       </View>
@@ -340,7 +340,13 @@ export default function NewConversationScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  header: { flexDirection: 'row', paddingLeft: spacing[1], paddingRight: spacing[1] },
+  // Le menu de côté à gauche, les outils à droite : chacun ferme sa marche.
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingLeft: spacing[1],
+    paddingRight: spacing[1],
+  },
   welcome: {
     flex: 1,
     alignItems: 'center',

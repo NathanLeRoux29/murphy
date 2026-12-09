@@ -1,5 +1,5 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   KeyboardAvoidingView,
@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ListDetailResponse, ListItem } from '@murphy/shared';
 
@@ -57,11 +58,17 @@ function isItemAction(name: string): 'modify' | 'delete' | undefined {
 export default function ListScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const id = params.id;
+  const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [itemRequest, setItemRequest] = useState<ItemRequest | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Les éléments dont la requête est en cours : un nouvel appui sur l'un d'eux n'envoie rien,
+  // et un échec ne remet en cause que lui, jamais les changements réussis entre-temps.
+  const busyItems = useRef(new Set<string>());
+  // Set at once: a second press in the same frame, before the field is emptied, does nothing.
+  const adding = useRef(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -84,7 +91,9 @@ export default function ListScreen() {
   /** Adds what the field holds, at the end of the to-do items; a failure keeps the text. */
   async function add(): Promise<void> {
     const value = text.trim();
-    if (value === '') return;
+    if (value === '' || adding.current) return;
+    adding.current = true;
+    setError(null);
     const outcome = await attemptListChange(async () => {
       const added = await listsApi.addItems(id, [value]);
       setLoad((current) =>
@@ -92,14 +101,19 @@ export default function ListScreen() {
       );
       AccessibilityInfo.announceForAccessibility(`Ajouté : ${added[0]?.text ?? value}`);
     });
-    if (outcome.ok) setText('');
+    adding.current = false;
+    // Ce qui a été tapé pendant la requête reste : seul le texte envoyé s'efface.
+    if (outcome.ok) setText((current) => (current === value ? '' : current));
     else setError(outcome.message);
   }
 
-  /** Checks or unchecks `item` at once, and puts everything back if the server refused. */
+  /** Checks or unchecks `item` at once; if the server refused, only `item` goes back. */
   async function toggle(item: ListItem): Promise<void> {
+    if (busyItems.current.has(item.id)) return;
+    busyItems.current.add(item.id);
     setError(null);
-    const before = load.stage === 'ready' ? load.items : null;
+    // Sa place d'avant le cochage, pour la reprendre telle quelle si le serveur refuse.
+    const place = load.stage === 'ready' ? load.items.findIndex((i) => i.id === item.id) : -1;
     setLoad((current) => {
       if (current.stage !== 'ready') return current;
       const items = current.items;
@@ -122,11 +136,16 @@ export default function ListScreen() {
           : current,
       );
     });
+    busyItems.current.delete(item.id);
     if (!outcome.ok) {
-      // L'élément reprend sa place d'avant le cochage : rien ne bouge sans le serveur.
-      setLoad((current) =>
-        current.stage === 'ready' && before !== null ? { ...current, items: before } : current,
-      );
+      // L'élément seul reprend exactement sa place d'avant le cochage : un changement réussi
+      // entre-temps (un autre cochage, un ajout) reste, lui, en place.
+      setLoad((current) => {
+        if (current.stage !== 'ready' || place < 0) return current;
+        const items = current.items.filter((i) => i.id !== item.id);
+        const at = Math.min(place, items.length);
+        return { ...current, items: [...items.slice(0, at), item, ...items.slice(at)] };
+      });
       setError(outcome.message);
     }
   }
@@ -203,7 +222,7 @@ export default function ListScreen() {
     <>
       <Stack.Screen options={{ headerShown: false }} />
       <KeyboardAvoidingView testID="list-screen" behavior="padding" style={styles.screen}>
-        <View style={styles.header}>
+        <View testID="list-header" style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
           <BackButton
             label="Retour aux listes"
             onPress={() => {
@@ -240,7 +259,7 @@ export default function ListScreen() {
           <ScrollView
             testID="list-content"
             style={styles.body}
-            contentContainerStyle={styles.content}
+            contentContainerStyle={[styles.content, { paddingBottom: insets.bottom }]}
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.addField}>
@@ -364,7 +383,8 @@ function ItemRow({
 }) {
   return (
     <Pressable
-      testID={`list-item-${item.text}`}
+      // L'identifiant plutôt que le texte : deux éléments peuvent porter le même texte.
+      testID={`list-item-${item.id}`}
       accessibilityRole="checkbox"
       accessibilityLabel={item.text}
       accessibilityState={{ checked: item.checked }}
@@ -400,7 +420,6 @@ const styles = StyleSheet.create({
     gap: spacing[1],
     paddingLeft: spacing[1],
     paddingRight: spacing[2],
-    paddingTop: spacing[2],
     paddingBottom: spacing[2],
     borderBottomWidth: 1,
     borderBottomColor: colors.border,

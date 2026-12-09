@@ -1,11 +1,13 @@
+import { act } from 'react';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { MIN_TOUCH } from '../../src/theme';
+import { MIN_TOUCH, spacing } from '../../src/theme';
 import { serve } from '../fakeServer';
-import { item, list, listsServer, stateOf, type ListsState } from '../listsFixtures';
+import { item, itemId, list, listsServer, stateOf, type ListsState } from '../listsFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
@@ -14,6 +16,12 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un téléphone avec une barre d'état et une barre de gestes : les marges doivent être appliquées.
+const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
@@ -71,8 +79,13 @@ function checkbox(name: string) {
   return screen.getByRole('checkbox', { name });
 }
 
-function toDoRow(name: string) {
-  return screen.getByTestId(`list-item-${name}`);
+function toDoRow(n: number) {
+  return screen.getByTestId(`list-item-${itemId(n)}`);
+}
+
+/** The testID of a row, by its fixture number: the rows carry the item's id, not its text. */
+function rowId(n: number): string {
+  return `list-item-${itemId(n)}`;
 }
 
 async function press(name: string | RegExp): Promise<void> {
@@ -153,7 +166,7 @@ describe('écran d’une liste', () => {
     await press('Ajouter');
 
     await waitFor(() => {
-      expect(toDoRow('Sucre')).toBeOnTheScreen();
+      expect(screen.getByRole('checkbox', { name: 'Sucre' })).toBeOnTheScreen();
     });
     expect(screen.getByTestId('list-add-field').props['value']).toBe('');
     expect(
@@ -191,7 +204,7 @@ describe('écran d’une liste', () => {
       'Cette liste est pleine (300 éléments) : supprime d’abord des éléments.',
     );
     expect(screen.getByTestId('list-add-field').props['value']).toBe('Sucre');
-    expect(screen.queryByTestId('list-item-Sucre')).toBeNull();
+    expect(screen.queryByTestId(rowId(99))).toBeNull();
   });
 
   it('cocher fait descendre l’élément parmi les cochés, barré, et l’annonce', async () => {
@@ -252,9 +265,9 @@ describe('écran d’une liste', () => {
     await press('Vider les cochés');
 
     await waitFor(() => {
-      expect(screen.queryByTestId('list-item-Café')).toBeNull();
+      expect(screen.queryByTestId(rowId(15))).toBeNull();
     });
-    expect(screen.queryByTestId('list-item-Tomates')).toBeNull();
+    expect(screen.queryByTestId(rowId(14))).toBeNull();
     expect(screen.queryByText('Cochés (2)')).toBeNull();
     expect(
       requests.filter((r) => r.method === 'DELETE' && r.path === `/lists/${COURSES.id}/checked`),
@@ -271,13 +284,13 @@ describe('écran d’une liste', () => {
     await press('Vider les cochés');
 
     await screen.findByTestId('list-error');
-    expect(screen.getByTestId('list-item-Café')).toBeOnTheScreen();
+    expect(screen.getByTestId(rowId(15))).toBeOnTheScreen();
   });
 
   it('l’appui long sur un élément ouvre « Modifier » et « Supprimer »', async () => {
     await openScreen();
 
-    await fireEvent(toDoRow('Lait'), 'longPress');
+    await fireEvent(toDoRow(10), 'longPress');
 
     expect(screen.getByTestId('list-item-panel')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Modifier' })).toBeOnTheScreen();
@@ -287,7 +300,7 @@ describe('écran d’une liste', () => {
   it('les actions d’accessibilité tiennent lieu d’appui long', async () => {
     await openScreen();
 
-    await fireEvent(toDoRow('Lait'), 'accessibilityAction', {
+    await fireEvent(toDoRow(10), 'accessibilityAction', {
       nativeEvent: { actionName: 'modify' },
     });
 
@@ -296,14 +309,14 @@ describe('écran d’une liste', () => {
 
   it('« Modifier » change le texte de l’élément', async () => {
     const requests = await openScreen();
-    await fireEvent(toDoRow('Lait'), 'longPress');
+    await fireEvent(toDoRow(10), 'longPress');
     await press('Modifier');
 
     await fireEvent.changeText(screen.getByTestId('list-item-text'), 'Lait demi-écrémé');
     await press('Enregistrer');
 
     await waitFor(() => {
-      expect(screen.getByTestId('list-item-Lait demi-écrémé')).toBeOnTheScreen();
+      expect(screen.getByTestId(rowId(10))).toBeOnTheScreen();
     });
     expect(
       requests.filter(
@@ -315,12 +328,12 @@ describe('écran d’une liste', () => {
 
   it('« Supprimer » retire l’élément', async () => {
     const requests = await openScreen();
-    await fireEvent(toDoRow('Lait'), 'longPress');
+    await fireEvent(toDoRow(10), 'longPress');
 
     await press('Supprimer');
 
     await waitFor(() => {
-      expect(screen.queryByTestId('list-item-Lait')).toBeNull();
+      expect(screen.queryByTestId(rowId(10))).toBeNull();
     });
     expect(
       requests.filter((r) => r.method === 'DELETE' && /\/items\/[^/]+$/.test(r.path)),
@@ -333,7 +346,7 @@ describe('écran d’une liste', () => {
         ? new Response(null, { status: 500 })
         : undefined,
     );
-    await fireEvent(toDoRow('Lait'), 'longPress');
+    await fireEvent(toDoRow(10), 'longPress');
 
     await press('Supprimer');
 
@@ -341,7 +354,7 @@ describe('écran d’une liste', () => {
     expect(
       await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.'),
     ).toBeOnTheScreen();
-    expect(screen.getByTestId('list-item-Lait')).toBeOnTheScreen();
+    expect(screen.getByTestId(rowId(10))).toBeOnTheScreen();
   });
 
   it('le menu de la liste ouvre « Renommer » et « Supprimer »', async () => {
@@ -433,11 +446,164 @@ describe('écran d’une liste', () => {
     expect(checkbox('Tomates').props['accessibilityState']).toMatchObject({ checked: true });
   });
 
+  it('laisse la place à la barre d’état sur l’en-tête, et à la barre de gestes sous le défilement', async () => {
+    await openScreen();
+
+    // L'en-tête descend sous la barre d'état, comme celui de la discussion.
+    expect(screen.getByTestId('list-header')).toHaveStyle({ paddingTop: INSETS.top + spacing[2] });
+    // Le bas du défilement ne colle pas à la barre de gestes.
+    const content = StyleSheet.flatten(
+      screen.getByTestId('list-content').props['contentContainerStyle'] as StyleProp<ViewStyle>,
+    );
+    expect(content).toMatchObject({ paddingBottom: INSETS.bottom });
+  });
+
+  it('un ajout réussi après un échec efface le message (sonde P1)', async () => {
+    let fail = true;
+    await openScreen(initialState(), (request) =>
+      fail && request.method === 'POST' && request.path.endsWith('/items')
+        ? json({ error: { code: 'conflict', message: 'Pleine.' } }, 409)
+        : undefined,
+    );
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await screen.findByTestId('list-error');
+
+    fail = false;
+    await press('Ajouter');
+
+    await screen.findByRole('checkbox', { name: 'Sucre' });
+    expect(screen.queryByTestId('list-error')).toBeNull();
+  });
+
+  it('deux appuis rapides sur « Ajouter » envoient un seul ajout (sonde P2)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'POST' && first
+        ? ((first = false), gate.then(() => json({ items: [item(99, COURSES.id, 'Sucre')] }, 201)))
+        : undefined,
+    );
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await press('Ajouter');
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    expect(calls(requests, 'POST', /\/items$/)).toBe(1);
+  });
+
+  it('un échec lent sur un élément n’annule pas le cochage réussi d’un autre (sonde P3)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openScreen(initialState(), (request) =>
+      request.method === 'PATCH' &&
+      request.path.includes('/items/') &&
+      request.path.endsWith('/checked') &&
+      (request.body as { checked: boolean }).checked &&
+      request.path.includes(itemId(10))
+        ? gate.then(() => new Response(null, { status: 500 }))
+        : undefined,
+    );
+
+    // « Lait » reste en attente ; « Lessive », elle, réussit pendant ce temps.
+    await toggle('Lait');
+    await toggle('Lessive');
+    await waitFor(() => {
+      expect(checkbox('Lessive').props['accessibilityState']).toMatchObject({ checked: true });
+    });
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    // L'échec de « Lait » est dit, mais « Lessive » reste cochée.
+    await screen.findByTestId('list-error');
+    expect(checkbox('Lessive').props['accessibilityState']).toMatchObject({ checked: true });
+  });
+
+  it('le texte tapé pendant un ajout en cours n’est pas effacé (sonde P4)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openScreen(initialState(), (request) =>
+      request.method === 'POST'
+        ? gate.then(() => json({ items: [item(99, COURSES.id, 'Sucre')] }, 201))
+        : undefined,
+    );
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Farine');
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await screen.findByTestId(rowId(99));
+    expect(screen.getByTestId('list-add-field').props['value']).toBe('Farine');
+  });
+
+  it('un échec de cochage n’annule pas un ajout réussi entre-temps (sonde P5)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openScreen(initialState(), (request) =>
+      request.method === 'PATCH' ? gate.then(() => new Response(null, { status: 500 })) : undefined,
+    );
+
+    await toggle('Lait');
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await screen.findByRole('checkbox', { name: 'Sucre' });
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await screen.findByTestId('list-error');
+    expect(screen.getByRole('checkbox', { name: 'Sucre' })).toBeOnTheScreen();
+  });
+
+  it('un second appui sur un élément en attente n’envoie rien de plus', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'PATCH' && request.path.endsWith('/checked')
+        ? gate.then(() => new Response(null, { status: 500 }))
+        : undefined,
+    );
+
+    await toggle('Lait');
+    await toggle('Lait');
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    expect(calls(requests, 'PATCH', /\/checked$/)).toBe(1);
+  });
+
   it('donne aux éléments, au champ et aux boutons des cibles d’au moins 44 px', async () => {
     await openScreen();
 
-    for (const name of ['Lait', 'Tomates']) {
-      expect(toDoRow(name)).toHaveStyle({ minHeight: MIN_TOUCH });
+    for (const n of [10, 14]) {
+      expect(toDoRow(n)).toHaveStyle({ minHeight: MIN_TOUCH });
     }
     expect(screen.getByTestId('list-add-field')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveStyle({ minWidth: MIN_TOUCH });

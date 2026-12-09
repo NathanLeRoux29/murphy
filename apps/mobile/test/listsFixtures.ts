@@ -9,6 +9,11 @@ function id(n: number): string {
   return `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
 }
 
+/** The id of the fixture item `n`: the rows of a list carry it, not the item's text. */
+export function itemId(n: number): string {
+  return id(n);
+}
+
 export function list(n: number, name: string, updated = '2026-12-08T10:00:00.000Z'): List {
   return { id: id(n), name, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: updated };
 }
