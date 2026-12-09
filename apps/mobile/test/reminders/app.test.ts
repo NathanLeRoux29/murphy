@@ -602,6 +602,73 @@ describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', 
     await flush();
   });
 
+  it('la tâche attend la réponse du serveur, pas seulement un chronomètre', async () => {
+    jest.useFakeTimers();
+    // Le serveur met cinq secondes à répondre : bien moins que le délai maximal, mais pas une
+    // microtâche — la tâche doit attendre la synchronisation jusqu'à la réponse, pas rendre la
+    // main aussitôt.
+    let lue = false;
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    try {
+      serve(async ({ url }) => {
+        if (new URL(url).pathname.endsWith('/snooze')) {
+          return Promise.resolve(json(reportée));
+        }
+        if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+        if (new URL(url).pathname === '/reminders') {
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          lue = true;
+          return json({ reminders: [reportée] });
+        }
+        throw new Error(`route inattendue : ${url}`);
+      });
+      const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+      const done = executor?.({
+        data: {
+          actionIdentifier: 'snooze10',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: {
+                dataString: JSON.stringify({
+                  murphy: 'reminder',
+                  reminderId: REMINDER_ID,
+                  dueAt: OCCURRENCE,
+                }),
+              },
+            },
+          },
+        },
+        executionInfo: {},
+      });
+      let rendu = false;
+      void done?.then(() => {
+        rendu = true;
+      });
+      // Laisse la chaîne de la tâche descendre jusqu'à la course de la synchronisation, pour que
+      // le temporisateur du délai maximal soit posé (les microtâches ne sont pas factices).
+      for (let index = 0; index < 50; index += 1) await Promise.resolve();
+      // Le serveur n'a toujours pas répondu : la tâche ne rend pas la main pour autant.
+      jest.advanceTimersByTime(1_000);
+      for (let index = 0; index < 50; index += 1) await Promise.resolve();
+      expect(rendu).toBe(false);
+      expect(lue).toBe(false);
+      // La réponse arrive (5 s) : la synchronisation finit, puis la tâche rend la main.
+      jest.advanceTimersByTime(4_000);
+      await done;
+      expect(rendu).toBe(true);
+      expect(lue).toBe(true);
+      expect(seen.map(pathOf)).toEqual([
+        `/reminders/${REMINDER_ID}/snooze`,
+        '/reminders',
+        '/timers',
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+    await flush();
+  });
+
   it('la tâche ignore un `dataString` illisible, sans planter', async () => {
     const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
     const result = await executor?.({
