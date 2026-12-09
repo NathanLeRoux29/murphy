@@ -100,6 +100,7 @@ describe('icônes de l’appli', () => {
         'android-icon-background.png',
         'android-icon-monochrome.png',
         'splash-icon.png',
+        'notification-icon.png',
       ]) {
         expectSamePixels(PNG.sync.read(readFileSync(path.join(outDir, file))), readPng(file));
       }
@@ -142,6 +143,24 @@ describe('icônes de l’appli', () => {
     expectTransparent(iconPixel(png, 50, 55));
     // Sans les joues : là où elles se posent, il n'y a que la bulle, et pas de trou.
     expectColor(iconPixel(png, 25, 50), [0xff, 0xff, 0xff]);
+  });
+
+  it('notification-icon.png : silhouette blanche sur fond transparent, à la taille des petites icônes', () => {
+    // L'icône de la barre d'état d'Android doit être blanche sur transparent : Android la colore
+    // et la découpe lui-même. 96 px, la taille de la densité la plus haute (24 dp à xxxhdpi).
+    const png = readPng('notification-icon.png');
+    expect([png.width, png.height]).toEqual([96, 96]);
+    expectTransparent(pixelAt(png, 2, 2));
+    // Le centre de la bulle est blanc, les yeux sont évidés (transparents) : le glyphe entier,
+    // sans la marge de zone sûre de l'icône adaptative.
+    const unit = png.width / 88;
+    const at = (gx: number, gy: number) =>
+      pixelAt(png, Math.round(gx * unit), Math.round(gy * unit));
+    expectColor(at(44, 26), [0xff, 0xff, 0xff]);
+    expectTransparent(at(32, 32));
+    expectTransparent(at(44, 50));
+    // La queue de la bulle est là, en bas à gauche.
+    expectColor(at(24, 74), [0xff, 0xff, 0xff]);
   });
 
   it('splash-icon.png : mascotte seule sur fond transparent', () => {

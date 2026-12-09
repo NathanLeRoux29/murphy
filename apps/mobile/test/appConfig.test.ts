@@ -62,6 +62,24 @@ describe('app.json', () => {
     ]);
   });
 
+  it('déclare expo-notifications : la petite icône des notifications est la mascotte', () => {
+    // La silhouette blanche de la mascotte (notification-icon.png), cadrée sur le glyphe.
+    expect(expo.plugins).toContainEqual([
+      'expo-notifications',
+      { icon: './assets/images/notification-icon.png' },
+    ]);
+  });
+
+  it('demande sur Android l’affichage des notifications et les alarmes exactes', () => {
+    // POST_NOTIFICATIONS est demandé à la première création d'un rappel ; USE_EXACT_ALARM est
+    // accordé à l'installation, pour qu'un rappel sonne à sa minute (le greffon d'expo-notifications
+    // programme alors en alarme exacte) — rien à demander à part pour l'appli elle-même.
+    expect(expo.android.permissions).toEqual([
+      'android.permission.POST_NOTIFICATIONS',
+      'android.permission.USE_EXACT_ALARM',
+    ]);
+  });
+
   it('ne demande sur Android aucun accès large au stockage : le sélecteur de photos s’en passe', () => {
     // expo-image-picker et expo-file-system déclarent la lecture et l'écriture du stockage
     // (Android 12 et avant) : le sélecteur de photos du système et le fournisseur de fichiers de
