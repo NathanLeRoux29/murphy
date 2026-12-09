@@ -425,7 +425,7 @@
       "agenda"
     ],
     "apps/mobile/src/components/Icon.tsx": ["*"],
-    "apps/mobile/src/app/lists.tsx": [
+    "apps/mobile/src/app/(drawer)/lists.tsx": [
       "discussion",
       "sources",
       "recherche",

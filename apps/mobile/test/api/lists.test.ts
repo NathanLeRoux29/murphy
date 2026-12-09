@@ -238,8 +238,11 @@ describe.each(routes)('$name', (route) => {
 });
 
 describe('attemptListChange', () => {
-  it('rend ok quand le serveur a accepté', async () => {
-    await expect(attemptListChange(() => Promise.resolve())).resolves.toEqual({ ok: true });
+  it('rend ok avec la réponse du serveur quand il a accepté', async () => {
+    await expect(attemptListChange(() => Promise.resolve('la liste'))).resolves.toEqual({
+      ok: true,
+      value: 'la liste',
+    });
   });
 
   it('rend le message français de l’échec, serveur ou réseau', async () => {
@@ -253,12 +256,22 @@ describe('attemptListChange', () => {
         }),
       ),
     );
-    expect(server).toEqual({ ok: false, message: 'Une liste porte déjà ce nom.' });
+    expect(server).toEqual({
+      ok: false,
+      message: 'Une liste porte déjà ce nom.',
+      failure: {
+        kind: 'server',
+        status: 409,
+        code: 'conflict',
+        message: 'Une liste porte déjà ce nom.',
+      },
+    });
 
     const offline = await attemptListChange(() => Promise.reject(new Error('coupé')));
     expect(offline).toEqual({
       ok: false,
       message: 'Murphy fait dodo : impossible de joindre le serveur.',
+      failure: { kind: 'offline' },
     });
   });
 });
