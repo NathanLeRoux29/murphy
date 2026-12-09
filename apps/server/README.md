@@ -205,11 +205,11 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `GET`    | `/reminders`                        | Les rappels actifs, le prochain à sonner d'abord : `{ "reminders": [...] }` (voir [Rappels et minuteurs](#rappels-et-minuteurs)) | `200`                                |
 | `GET`    | `/reminders/past`                   | Les rappels faits ou annulés, le plus récemment dû d'abord : `{ "reminders": [...] }`                                            | `200`                                |
 | `POST`   | `/reminders`                        | Crée un rappel : corps `{ "text", "dueAt", "timeZone"?, "repeat"? }`                                                             | `201`, le rappel                     |
-| `PATCH`  | `/reminders/:id`                    | Modifie un rappel actif : corps `{ "text"?", "dueAt"?, "timeZone"?, "repeat"? }`                                                 | `200`, le rappel                     |
-| `POST`   | `/reminders/:id/done`               | « Fait » sur un rappel, sans corps                                                                                               | `200`, le rappel                     |
+| `PATCH`  | `/reminders/:id`                    | Modifie un rappel actif : corps `{ "text"?, "dueAt"?, "timeZone"?, "repeat"? }`                                                  | `200`, le rappel                     |
+| `POST`   | `/reminders/:id/done`               | « Fait » sur un rappel : corps `{ "dueAt" }` (l'occurrence acquittée — à envoyer ; sans corps, l'ancien comportement s'applique) | `200`, le rappel                     |
 | `POST`   | `/reminders/:id/snooze`             | Reporte un rappel : corps `{ "minutes": 10 }` ou `{ "minutes": 60 }`                                                             | `200`, le rappel                     |
 | `POST`   | `/reminders/:id/cancel`             | Annule un rappel actif, sans corps                                                                                               | `200`, le rappel                     |
-| `GET`    | `/timers`                           | Les minuteurs non annulés, le prochain à sonner d'abord : `{ "timers": [...] }`                                                  | `200`                                |
+| `GET`    | `/timers`                           | Les minuteurs en cours et ceux terminés depuis moins d'une heure, le prochain à sonner d'abord : `{ "timers": [...] }`           | `200`                                |
 | `POST`   | `/timers`                           | Lance un minuteur : corps `{ "label"?, "durationMs" }`                                                                           | `201`, le minuteur                   |
 | `POST`   | `/timers/:id/cancel`                | Arrête un minuteur en cours, sans corps                                                                                          | `200`, le minuteur                   |
 | `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                                               | `200`, l'action                      |
@@ -1174,13 +1174,13 @@ Un **rappel** a la forme `{ "id", "text", "dueAt", "timeZone", "repeat", "status
 - **changement d'heure.** Une heure que le changement supprime (02:30 la nuit où Paris passe à l'heure d'été) est reportée après le trou, à la même place dans l'heure perdue : 02:30 sonne 03:30 ce jour-là, comme Google lit les siennes. Une heure qui existe deux fois (02:30 la nuit où Paris revient à l'heure d'hiver) prend la **première**, encore à l'heure d'été ;
 - **mensuel.** Le 29, le 30 ou le 31 tombe le **dernier jour** des mois qui n'en ont pas : le 31 de chaque mois sonne le 28 (ou 29) février, puis de nouveau le 31 mars ;
 - **retard.** Un rappel répété dont l'heure est passée sans action avance à sa **prochaine occurrence future** quand on le lit : une seule sonnerie de rattrapage, jamais les occurrences manquées à la file ;
-- **« Fait ».** Sur un rappel simple, `POST /reminders/:id/done` passe le statut à `done`. Sur un rappel répété, il avance le `dueAt` à l'occurrence suivante et le rappel reste `active` ; fait **avant** l'heure, il saute l'occurrence à venir (pas de nouvelle sonnerie ce jour-là). `doneAt` dit quand il a été fait pour la dernière fois ;
-- **report.** `POST /reminders/:id/snooze` met le rappel en attente **à partir de maintenant** (`{ "minutes": 10 }` ou `{ "minutes": 60 }`, horloge du serveur). La répétition suit la nouvelle heure : un rappel quotidien de 08:00 reporté à 08:10 sonnera ensuite chaque jour à 08:10. Un rappel simple garde son statut `active` ;
-- **création en retard.** Un rappel répété créé avec une heure déjà passée est posé d'emblée sur sa prochaine occurrence ; un rappel simple garde l'heure donnée, même passée (l'appli le montre alors parmi les passés), jusqu'à « Fait » ou « Annuler ».
+- **« Fait ».** Sur un rappel simple, `POST /reminders/:id/done` passe le statut à `done`. Sur un rappel répété, il avance le `dueAt` à l'occurrence suivante et le rappel reste `active`. Le corps `{ "dueAt": "..." }` dit **quelle occurrence est acquittée** — celle que l'appli a lue en sonnant : c'est le cas à envoyer. Si elle est déjà derrière (une lecture a fait avancer le rappel entre la sonnerie et le « Fait », ou le même « Fait » est envoyé deux fois), seul `doneAt` est mis à jour : la prochaine sonnerie ne saute pas. Sans corps, l'ancien comportement s'applique (avance depuis l'instant lu) : il peut alors sauter une occurrence, d'où le corps à envoyer. Fait **avant** l'heure avec l'occurrence à venir, il saute cette occurrence (pas de nouvelle sonnerie ce jour-là). `doneAt` dit quand il a été fait pour la dernière fois ;
+- **report.** `POST /reminders/:id/snooze` met la **prochaine sonnerie** en attente à partir de maintenant (`{ "minutes": 10 }` ou `{ "minutes": 60 }`, horloge du serveur). La série ne bouge pas : un rappel quotidien de 08:00 reporté à 08:10 sonne à 08:10, puis le lendemain à 08:00 — l'heure de la série est gardée à part. Un rappel simple garde son statut `active` ;
+- **création.** Un rappel répété créé avec une heure déjà passée est posé d'emblée sur sa prochaine occurrence ; créé à une heure qui ne suit pas sa règle (un mardi pour un lundi et mercredi, le 3 pour un mensuel du 15), il est calé sur la **première occurrence conforme**, à l'heure demandée. Un rappel simple garde l'heure donnée, même passée (l'appli le montre alors parmi les passés), jusqu'à « Fait » ou « Annuler ».
 
 `GET /reminders` liste les rappels `active`, le prochain à sonner d'abord — et, au passage, fait avancer les répétés en retard. `GET /reminders/past` liste les `done` et `cancelled`, le plus récemment dû d'abord.
 
-`PATCH /reminders/:id` change le texte, l'instant, le fuseau ou la répétition d'un rappel **actif** (les autres répondent `409`) ; un répété déplacé dans le passé est remis sur sa prochaine occurrence. `POST /reminders/:id/cancel` annule un rappel actif : il sort de la liste active et rejoint les passés, sans être supprimé.
+`PATCH /reminders/:id` change le texte, l'instant, le fuseau ou la répétition d'un rappel **actif** (les autres répondent `409`) ; un répété déplacé dans le passé est remis sur sa prochaine occurrence, et à chaque changement de `repeat` ou de `dueAt` il est calé sur la première occurrence conforme à la règle, à l'heure demandée. `POST /reminders/:id/cancel` annule un rappel actif : il sort de la liste active et rejoint les passés, sans être supprimé.
 
 **Limites.** 200 rappels actifs au plus (`409` au-delà) ; le texte suit la règle ci-dessus (`400` sinon). Un rappel créé ou modifié avec un fuseau qu'Intl ne connaît pas est refusé (`400`).
 
@@ -1189,8 +1189,8 @@ Un **rappel** a la forme `{ "id", "text", "dueAt", "timeZone", "repeat", "status
 Un **minuteur** a la forme `{ "id", "label", "endsAt", "status" }` : `label` est son libellé facultatif (même règle que le texte d'un rappel, `null` quand il n'y en a pas), `endsAt` l'instant où il sonne, `status` `running`, `done` ou `cancelled`.
 
 - `POST /timers` le lance : `durationMs` va de **1 000 ms (1 s) à 86 400 000 ms (24 h)**, l'`endsAt` étant compté à partir de maintenant (horloge du serveur). 20 minuteurs en cours au plus (`409` au-delà) ; un minuteur dont le délai est passé libère sa place.
-- Un minuteur dont `endsAt` est passé est **lu `done`** : la lecture l'écrit ainsi, et il refuse alors d'être arrêté (`409`). Il reste dans la liste jusqu'à ce qu'on l'annule.
-- `GET /timers` liste les minuteurs non annulés, le prochain à sonner d'abord ; `POST /timers/:id/cancel` arrête un minuteur en cours.
+- Un minuteur dont `endsAt` est passé est **lu `done`** : la lecture l'écrit ainsi, et il refuse alors d'être arrêté (`409`). `POST /timers/:id/cancel` sur un minuteur dont `endsAt` est passé le marque `done` et répond `409`, même sans lecture préalable.
+- `GET /timers` liste les minuteurs **en cours** et ceux **terminés depuis moins d'une heure** (l'appli affiche « terminé » pendant ce délai), le prochain à sonner d'abord ; `POST /timers/:id/cancel` arrête un minuteur en cours.
 
 ### Exemples avec `curl`
 
@@ -1203,8 +1203,9 @@ curl -s -X POST "$MURPHY_URL/reminders" \
   -H 'Content-Type: application/json' \
   -d '{ "text": "Sortir les poubelles", "dueAt": "2026-12-14T07:00:00.000Z", "timeZone": "Europe/Paris", "repeat": { "kind": "weekly", "weekdays": [1] } }'
 
-# « Fait », reporter de dix minutes, annuler
-curl -s -X POST "$MURPHY_URL/reminders/<id>/done" -H "Authorization: Bearer $ACCESS_TOKEN"
+# « Fait » (avec l'occurrence lue en sonnant), reporter de dix minutes, annuler
+curl -s -X POST "$MURPHY_URL/reminders/<id>/done" -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' -d '{ "dueAt": "2026-12-14T07:00:00.000Z" }'
 curl -s -X POST "$MURPHY_URL/reminders/<id>/snooze" -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' -d '{ "minutes": 10 }'
 curl -s -X POST "$MURPHY_URL/reminders/<id>/cancel" -H "Authorization: Bearer $ACCESS_TOKEN"
