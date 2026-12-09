@@ -3,7 +3,7 @@ import { actionSchema, isKnownActionState } from './actions';
 import { displayTextSchema, toolNameSchema } from './display';
 import { isKnownMemoryEventKind, memoryEventSchema } from './memory';
 import { isVisibleText } from './text';
-import { listToolResultSchema, type ListToolResult } from './lists';
+import { listToolResultSchema } from './lists';
 
 const streamErrorCodeSchema = z.enum([
   'llm_error',
@@ -63,10 +63,11 @@ const toolResultEventSchema = z.object({
   state: toolResultStateSchema.optional(),
   /**
    * The structured result of an action of Murphy on the lists (`listToolResultSchema`), for the
-   * small card the app shows in the conversation; absent from an older server, and from a tool
-   * without such a result.
+   * small card the app shows in the conversation; absent from an older server, from a tool
+   * without such a result, and read as absent from a card this version cannot read — one a
+   * newer server sends, say. The bubble survives it.
    */
-  list: listToolResultSchema.optional(),
+  list: listToolResultSchema.optional().catch(undefined),
 });
 
 /** Murphy proposed an action: the card, waiting for the owner (`pending`). */
@@ -228,7 +229,6 @@ export type Source = z.infer<typeof sourceSchema>;
 export type ConversationSource = z.infer<typeof conversationSourceSchema>;
 export type ReplySource = z.infer<typeof replySourceSchema>;
 export type ToolResultState = z.infer<typeof toolResultStateSchema>;
-export type { ListToolResult };
 export type StreamEvent = z.infer<typeof streamEventSchema>;
 
 const KNOWN_TYPES: ReadonlySet<unknown> = new Set(

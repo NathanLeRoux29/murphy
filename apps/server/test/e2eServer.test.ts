@@ -1202,7 +1202,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       state: 'done',
       list: {
         action: 'added',
-        list: { id: list.id, untrustedName: 'Courses' },
+        list: { id: list.id, name: 'Courses' },
         items: expect.any(Array) as unknown,
       },
     });

@@ -1202,10 +1202,8 @@ describe('streamChat with tools: rounds and failures', () => {
 describe('streamChat with tools: the card a result carries for the app', () => {
   const CARD = {
     action: 'added',
-    list: { id: '22222222-3333-4444-8555-666666666666', untrustedName: 'Courses' },
-    items: [
-      { id: '33333333-4444-4555-8666-777777777777', untrustedText: 'Du lait', checked: false },
-    ],
+    list: { id: '22222222-3333-4444-8555-666666666666', name: 'Courses' },
+    items: [{ id: '33333333-4444-4555-8666-777777777777', text: 'Du lait', checked: false }],
   };
 
   it('rides the tool-result chunk of a tool whose result is a card', async () => {
@@ -1216,7 +1214,7 @@ describe('streamChat with tools: the card a result carries for the app', () => {
 
     const { chunks } = await streamWithTools([
       lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: CARD }), {
-        resultCard: true,
+        resultCard: 'list',
       }),
     ]);
 
@@ -1238,7 +1236,7 @@ describe('streamChat with tools: the card a result carries for the app', () => {
 
     const { chunks } = await streamWithTools([
       lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: { action: 'added' } }), {
-        resultCard: true,
+        resultCard: 'list',
       }),
     ]);
 
@@ -1264,11 +1262,85 @@ describe('streamChat with tools: the card a result carries for the app', () => {
 
     const { chunks } = await streamWithTools([
       lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'No list.' }), {
-        resultCard: true,
+        resultCard: 'list',
       }),
     ]);
 
     expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing on a tool without the flag, whatever its value holds together', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: CARD })),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing for a listing: the app shows no card for it', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: { action: 'listed', lists: [{ id: '2', untrustedName: 'Courses' }] },
+        }),
+        { resultCard: 'list' },
+      ),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing for a reading: a full list weighs too much for a card', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'read',
+            list: { id: '2', untrustedName: 'Courses' },
+            items: [],
+          },
+        }),
+        { resultCard: 'list' },
+      ),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('shows a refusal of a card tool as a failed call: the owner reads what did not happen', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'No list.' }), {
+        resultCard: 'list',
+      }),
+    ]);
+
+    expect(chunks[1]).toMatchObject({
+      type: 'tool-result',
+      label: "n'a pas pu chercher cle",
+      state: 'failed',
+    });
   });
 });
 

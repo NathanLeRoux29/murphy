@@ -3,7 +3,7 @@ import {
   MAX_LIST_ITEMS_PER_LIST,
   MAX_LIST_NAME_LENGTH,
   MAX_LISTS,
-  type ListToolResult,
+  type ListModelResult,
 } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -56,10 +56,10 @@ function run(args: unknown, toolContext: ToolContext = context()): Promise<unkno
 }
 
 /** The result of a call that must succeed, as the model and the card read it. */
-async function ok(args: unknown, toolContext: ToolContext = context()): Promise<ListToolResult> {
+async function ok(args: unknown, toolContext: ToolContext = context()): Promise<ListModelResult> {
   const result = (await run(args, toolContext)) as {
     ok: boolean;
-    value: ListToolResult;
+    value: ListModelResult;
     error?: string;
   };
   if (!result.ok) throw new Error(`Refused: ${String(result.error)}`);

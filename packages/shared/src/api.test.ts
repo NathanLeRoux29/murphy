@@ -142,11 +142,11 @@ describe('message activity', () => {
     }
   });
 
-  it('keeps the card of an action on the lists with the bubble, and reads an older one without it', () => {
+  it('keeps the card of an action on the lists with the bubble, and drops one it cannot read', () => {
     const card = {
       action: 'added',
-      list: { id: ID, untrustedName: 'Courses' },
-      items: [{ id: OTHER_ID, untrustedText: 'Du lait', checked: false }],
+      list: { id: ID, name: 'Courses' },
+      items: [{ id: OTHER_ID, text: 'Du lait', checked: false }],
     };
     const entry = {
       tool: 'lists',
@@ -158,9 +158,19 @@ describe('message activity', () => {
     expect(messageActivitySchema.parse([{ label: 'a', state: 'done' }])).toEqual([
       { label: 'a', state: 'done' },
     ]);
-    expect(() => messageActivitySchema.parse([{ ...entry, list: { action: 'added' } }])).toThrow(
-      ZodError,
-    );
+    // An action a newer server would send, or one this step stopped showing: the bubble stays,
+    // the card goes.
+    const withoutCard = {
+      tool: 'lists',
+      label: 'a ajouté des éléments à « Courses »',
+      state: 'done',
+    };
+    expect(
+      messageActivitySchema.parse([{ ...entry, list: { action: 'shared', lists: [] } }]),
+    ).toEqual([withoutCard]);
+    expect(messageActivitySchema.parse([{ ...entry, list: { action: 'added' } }])).toEqual([
+      withoutCard,
+    ]);
   });
 
   it('rejects a message whose activity is malformed', () => {

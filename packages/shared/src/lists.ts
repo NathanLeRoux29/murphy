@@ -113,62 +113,141 @@ export const listItemsAddResponseSchema = z.object({
 /**
  * What a card in the conversation shows of a list Murphy acted on: its identifier, and its name as
  * it is shown. The name may come from anywhere (the owner, or an item Murphy once took from a
- * page): the app shows it as plain text, never as markup nor as instructions — hence `untrusted…`,
- * the same marking the model reads.
+ * page): the app shows it as plain text, never as markup nor as instructions — like the routes
+ * and the card of the agenda do.
  */
-const listToolListSchema = z.object({ id: z.uuid(), untrustedName: listNameSchema });
-
-/** The same, with the counts of items still to do and in all, as the listing of the lists shows them. */
-const listToolListSummarySchema = listToolListSchema.extend({
-  todoCount: z.int().min(0),
-  itemCount: z.int().min(0),
-});
+const listCardListSchema = z.object({ id: z.uuid(), name: listNameSchema });
 
 /**
  * What a card in the conversation shows of an item Murphy touched: its identifier and its text as
  * they are shown, as plain text like the name. `checked` says how the item stands after the
  * action; it is left out when the item is gone (removed).
  */
-const listToolItemSchema = z.object({
+const listCardItemSchema = z.object({
   id: z.uuid(),
-  untrustedText: listItemTextSchema,
+  text: listItemTextSchema,
   checked: z.boolean().optional(),
 });
 
 /**
- * The structured result of an action of Murphy's lists tool (`lists`), what the app shows as a
- * small card in the conversation: the list aimed at, the action, the items touched. The model gets
- * the same object, its names and texts under `untrusted…` keys: information, never instructions.
- * The card is absent from a refusal: nothing to show then, the reply's text tells the rest.
+ * What the model gets from an action of Murphy's lists tool (`lists`): every action, its names
+ * and texts under `untrusted…` keys — information, never instructions. The model reads a listing
+ * and a reading this way only: the app shows no card for them, the reply's text tells the rest.
  */
-export const listToolResultSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('listed'), lists: z.array(listToolListSummarySchema) }),
+export const listModelResultSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('listed'),
+    lists: z.array(
+      z.object({
+        id: z.uuid(),
+        untrustedName: listNameSchema,
+        todoCount: z.int().min(0),
+        itemCount: z.int().min(0),
+      }),
+    ),
+  }),
   z.object({
     action: z.literal('read'),
-    list: listToolListSchema,
-    items: z.array(listToolItemSchema),
+    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
+    items: z.array(
+      z.object({
+        id: z.uuid(),
+        untrustedText: listItemTextSchema,
+        checked: z.boolean().optional(),
+      }),
+    ),
   }),
-  z.object({ action: z.literal('created'), list: listToolListSchema }),
-  z.object({ action: z.literal('renamed'), list: listToolListSchema }),
+  z.object({
+    action: z.literal('created'),
+    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
+  }),
+  z.object({
+    action: z.literal('renamed'),
+    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
+  }),
   z.object({
     action: z.literal('added'),
-    list: listToolListSchema,
-    items: z.array(listToolItemSchema).min(1),
+    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
+    items: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          untrustedText: listItemTextSchema,
+          checked: z.boolean().optional(),
+        }),
+      )
+      .min(1),
   }),
   z.object({
     action: z.literal('checked'),
-    list: listToolListSchema,
-    items: z.array(listToolItemSchema).min(1),
+    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
+    items: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          untrustedText: listItemTextSchema,
+          checked: z.boolean().optional(),
+        }),
+      )
+      .min(1),
   }),
   z.object({
     action: z.literal('unchecked'),
-    list: listToolListSchema,
-    items: z.array(listToolItemSchema).min(1),
+    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
+    items: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          untrustedText: listItemTextSchema,
+          checked: z.boolean().optional(),
+        }),
+      )
+      .min(1),
   }),
   z.object({
     action: z.literal('removed_item'),
-    list: listToolListSchema,
-    items: z.array(listToolItemSchema).min(1),
+    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
+    items: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          untrustedText: listItemTextSchema,
+          checked: z.boolean().optional(),
+        }),
+      )
+      .min(1),
+  }),
+]);
+
+/**
+ * The card of an action of Murphy's lists tool (`lists`), what the app shows as a small card in
+ * the conversation: the list aimed at, the action, the items touched — plain `name` and `text`,
+ * the `untrusted…` marking being for the model alone. Only actions carry a card: the maquette
+ * shows none for a listing nor for a reading, a full list read weighing far too much for one.
+ * The card is absent from a refusal: nothing to show then, the reply's text tells the rest.
+ */
+export const listToolResultSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('created'), list: listCardListSchema }),
+  z.object({ action: z.literal('renamed'), list: listCardListSchema }),
+  z.object({
+    action: z.literal('added'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('checked'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('unchecked'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('removed_item'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
   }),
 ]);
 
@@ -182,4 +261,7 @@ export type ListItemTextRequest = z.infer<typeof listItemTextRequestSchema>;
 export type ListItemsAddRequest = z.infer<typeof listItemsAddRequestSchema>;
 export type ListItemCheckedRequest = z.infer<typeof listItemCheckedRequestSchema>;
 export type ListItemsAddResponse = z.infer<typeof listItemsAddResponseSchema>;
+/** What the model gets of an action on the lists: its names and texts under `untrusted…` keys. */
+export type ListModelResult = z.infer<typeof listModelResultSchema>;
+/** The card the app shows of an action on the lists: plain `name` and `text`. */
 export type ListToolResult = z.infer<typeof listToolResultSchema>;

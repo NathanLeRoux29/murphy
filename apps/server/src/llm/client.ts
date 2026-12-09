@@ -261,8 +261,8 @@ interface ToolRun {
   tool: string;
   /** The wording the call got: the same from its start to its result. */
   labels: ToolLabels;
-  /** Whether the success `value` of the tool is a structured card for the app. */
-  resultCard: boolean;
+  /** The kind of structured card the success `value` of the tool carries, when it carries one. */
+  resultCard: 'list' | undefined;
 }
 
 /**
@@ -295,7 +295,7 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
         toolCallId: randomUUID(),
         tool: definition.name,
         labels,
-        resultCard: definition.resultCard === true,
+        resultCard: definition.resultCard,
       };
       runs.set(part.toolCallId, run);
       const { toolCallId, tool } = run;
@@ -304,10 +304,17 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
     end(part: StreamPart<'tool-result' | 'tool-error'>): LlmChunk | undefined {
       const run = runs.get(part.toolCallId);
       if (run === undefined) return undefined;
-      // Only a breakdown of the service fails the bubble: a refusal of the tool is done. Defensive:
+      // Only a breakdown of the service fails the bubble of a plain tool: a refusal of the tool
+      // is done, the reply's text tells it. A tool whose result is a card fails on a refusal
+      // too: the card would have told the owner what was done, so its absence is a failure —
+      // « n'a pas pu ajouter des éléments… », not « a ajouté… » without a card. Defensive:
       // `toSdkTools` turns every failure, a throwing schema included, into a result, so an error
       // part for a call that ran would be a failure of the SDK itself.
-      const failed = part.type === 'tool-error' || isOutage(part.output as ToolResult);
+      const result = part.output as ToolResult | undefined;
+      const failed =
+        part.type === 'tool-error' ||
+        isOutage(result) ||
+        (run.resultCard !== undefined && result?.ok !== true);
       const state: ToolResultState = failed ? 'failed' : 'done';
       const { toolCallId, tool } = run;
       const list = part.type === 'tool-result' ? cardOf(run, part.output) : undefined;
@@ -326,13 +333,31 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
 /**
  * The structured result a success `value` carries, for the app's card, of a tool that says its
  * result is one: taken only when it holds together, so that a faulty value keeps the bubble whole.
+ * The `untrusted…` keys the model reads are the card's plain ones: the marking is for the model,
+ * the app shows the same data under `name` and `text`, like the routes do.
  */
 function cardOf(run: ToolRun, output: unknown): ListToolResult | undefined {
-  if (!run.resultCard) return undefined;
+  if (run.resultCard === undefined) return undefined;
   const result = output as ToolResult | undefined;
   if (!result?.ok) return undefined;
-  const parsed = listToolResultSchema.safeParse(result.value);
+  const parsed = listToolResultSchema.safeParse(withoutUntrustedKeys(result.value));
   return parsed.success ? parsed.data : undefined;
+}
+
+/** The value with every `untrusted…` key renamed to the plain one the app reads (`untrustedName` → `name`). */
+function withoutUntrustedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutUntrustedKeys);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key.startsWith('untrusted')
+          ? key.slice('untrusted'.length).replace(/^./, (first) => first.toLowerCase())
+          : key,
+        withoutUntrustedKeys(item),
+      ]),
+    );
+  }
+  return value;
 }
 
 function isOutage(result: ToolResult): boolean {

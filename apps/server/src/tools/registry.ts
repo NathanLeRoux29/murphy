@@ -179,12 +179,13 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    */
   urlForAppOnly?: boolean;
   /**
-   * `true` for a tool whose success `value` is a structured result the app shows as a small card
-   * in the conversation (`listToolResultSchema` for the lists): it rides the `tool-result` event
-   * and the bubble it is kept with, and the model gets it as is, its names and texts under
-   * `untrusted…` keys. A value that does not hold together rides nothing: the bubble stays whole.
+   * The kind of structured result the success `value` carries for the app: `'list'` for the
+   * lists (`listToolResultSchema`). It rides the `tool-result` event and the bubble it is kept
+   * with, and the model gets it as is, its names and texts under `untrusted…` keys. A value that
+   * does not hold together rides nothing: the bubble stays whole, and a refusal of the tool
+   * shows as a failure. Ready for the kinds the next cards bring.
    */
-  resultCard?: true;
+  resultCard?: 'list';
   /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must

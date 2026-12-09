@@ -117,10 +117,8 @@ describe('ReplyActivity', () => {
     const activity = new ReplyActivity();
     const card = {
       action: 'added' as const,
-      list: { id: '22222222-3333-4444-8555-666666666666', untrustedName: 'Courses' },
-      items: [
-        { id: '33333333-4444-4555-8666-777777777777', untrustedText: 'Du lait', checked: false },
-      ],
+      list: { id: '22222222-3333-4444-8555-666666666666', name: 'Courses' },
+      items: [{ id: '33333333-4444-4555-8666-777777777777', text: 'Du lait', checked: false }],
     };
     activity.start(A, 'lists', 'ajoute des éléments à « Courses »');
     activity.finish(A, 'a ajouté des éléments à « Courses »', 'done', card);

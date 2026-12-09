@@ -276,7 +276,7 @@ const TOOL_CALL_ID = '11111111-2222-4333-8444-555555555555';
 /** The card of an action of Murphy on the lists, as a tool-result event carries it. */
 const LIST_ID = '22222222-3333-4444-8555-666666666666';
 const ITEM_ID = '33333333-4444-4555-8666-777777777777';
-const ITEM = { id: ITEM_ID, untrustedText: 'Du lait', checked: false };
+const ITEM = { id: ITEM_ID, text: 'Du lait', checked: false };
 const ACTION_ID = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 /** An action Murphy proposed, waiting for the owner. */
 const ACTION = {
@@ -348,7 +348,7 @@ describe('decodeStreamEvent', () => {
       toolCallId: TOOL_CALL_ID,
       label: 'a ajouté des éléments à « Courses »',
       state: 'done',
-      list: { action: 'added', list: { id: LIST_ID, untrustedName: 'Courses' }, items: [ITEM] },
+      list: { action: 'added', list: { id: LIST_ID, name: 'Courses' }, items: [ITEM] },
     },
     {
       type: 'tool-start',
@@ -553,7 +553,7 @@ describe('decodeStreamEvent', () => {
     expect(event).toEqual({ type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a fini' });
   });
 
-  it('rejects a tool-result whose card of lists is malformed', () => {
+  it('ignores the card of a tool-result it cannot read, the bubble staying', () => {
     const data = JSON.stringify({
       type: 'tool-result',
       toolCallId: TOOL_CALL_ID,
@@ -561,7 +561,12 @@ describe('decodeStreamEvent', () => {
       state: 'done',
       list: { action: 'added' },
     });
-    expect(() => decodeStreamEvent(`data: ${data}\n\n`)).toThrow(ZodError);
+    expect(decodeStreamEvent(`data: ${data}\n\n`)).toEqual({
+      type: 'tool-result',
+      toolCallId: TOOL_CALL_ID,
+      label: 'a fini',
+      state: 'done',
+    });
   });
 
   it.each(['', 'a b', 'x'.repeat(65), 'été', 42])(
