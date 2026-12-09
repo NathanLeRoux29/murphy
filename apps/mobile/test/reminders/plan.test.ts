@@ -364,3 +364,29 @@ describe('la clé d’une notification déjà programmée, relue des données', 
     expect(scheduledKeyOf({ murphy: 'timer', timerId: 42 })).toBeUndefined();
   });
 });
+
+describe('le plafond des notifications programmées', () => {
+  const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+
+  it('garde au plus 400 notifications, les plus proches de toutes les séries', () => {
+    // Vingt rappels quotidiens à 08:00 à Paris sur trente jours : 600 occurrences en tout.
+    const reminders = Array.from({ length: 20 }, (_, index) =>
+      reminderOf({
+        id: `11111111-1111-4111-8111-1111111111${String(index).padStart(2, '0')}`,
+        repeat: { kind: 'daily' },
+        seriesTime: '08:00',
+        dueAt: '2026-12-07T07:00:00.000Z',
+      }),
+    );
+    const desired = desiredNotifications(reminders, [], NOW);
+    expect(desired).toHaveLength(400);
+    // La fenêtre est la plus proche : demain sonne pour chaque rappel.
+    const deDemain = desired.filter((one) =>
+      wallTime(one.date, 'Europe/Paris').startsWith('08/12/2026'),
+    );
+    expect(deDemain).toHaveLength(20);
+    // La plus lointaine gardée est la 400e dans l'ordre du temps.
+    const [premièrePerdue] = desired.slice(-1);
+    expect(premièrePerdue?.date).toBeLessThan(NOW + 30 * 24 * 60 * 60 * 1000);
+  });
+});

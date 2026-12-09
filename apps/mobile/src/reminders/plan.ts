@@ -13,6 +13,13 @@ import { reminderNotificationContent, timerNotificationContent } from './texts';
 /** The reminders and timers ring for the next thirty days, completed at each synchronisation. */
 const PLANNING_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * The most notifications the phone carries at once: Android gives an app about 500 alarms, and a
+ * full file would push the next rings out. The window is the closest ones; it advances at each
+ * synchronisation, since the horizon moves with `now`.
+ */
+const SCHEDULED_LIMIT = 400;
+
 /** The identifiers of the two channels the app creates (the names shown are « Rappels » and « Minuteurs »). */
 export const REMINDERS_CHANNEL = 'rappels';
 export const TIMERS_CHANNEL = 'minuteurs';
@@ -160,7 +167,10 @@ export function desiredNotifications(
   timers: readonly Timer[],
   now: number,
 ): DesiredNotification[] {
-  return [...desiredReminders(reminders, now), ...desiredTimers(timers, now)];
+  const all = [...desiredReminders(reminders, now), ...desiredTimers(timers, now)];
+  if (all.length <= SCHEDULED_LIMIT) return all;
+  // Les plus proches d'abord : la fenêtre avance à chaque synchronisation.
+  return all.sort((left, right) => left.date - right.date).slice(0, SCHEDULED_LIMIT);
 }
 
 /** What a synchronisation does: the notifications to add, and the keys of those to cancel. */
