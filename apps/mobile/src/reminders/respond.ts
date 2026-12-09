@@ -1,4 +1,7 @@
+import * as ExpoNotifications from 'expo-notifications';
+
 import {
+  capQueue,
   mergeAction,
   parseQueue,
   replayActions,
@@ -14,6 +17,9 @@ import {
  * notification, so a foreign notification is left alone.
  */
 
+/** The name of the background task that answers the buttons while the app is dead. */
+export const RESPONSE_TASK = 'murphy-reminders-response';
+
 /** What the handling of one touch needs: open the page, act, close the notification. */
 export interface RespondDeps {
   /** Opens the Rappels page (`/reminders`). */
@@ -22,6 +28,12 @@ export interface RespondDeps {
   act(action: QueuedAction, meta?: { title?: string }): Promise<void>;
   /** Closes the notification that was touched. */
   dismiss(notificationId: string): Promise<void>;
+  /**
+   * The memory of the responses already handled, persisted on the phone: the same response can
+   * come twice (through the listener, then out of the remembered initial response) and must act
+   * only once. Absent in the unit tests that do not need it.
+   */
+  seen?: QueueStorage;
 }
 
 /** The shape of a response the app reads: the subset of `expo-notifications`' one. */
@@ -96,11 +108,48 @@ export async function respondToData(
   return 'ignored';
 }
 
+/** The keys of the responses already handled, kept at most this many. */
+const SEEN_LIMIT = 50;
+
+/** The keys of the responses already handled, read loosely: anything unreadable reads as none. */
+function seenKeys(storage: QueueStorage): string[] {
+  const value = storage.get();
+  if (typeof value !== 'string') return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return [];
+  }
+  return Array.isArray(parsed)
+    ? parsed.filter((key): key is string => typeof key === 'string')
+    : [];
+}
+
+/** Remembers one handled response, the oldest forgotten beyond the limit. */
+async function rememberResponse(storage: QueueStorage, key: string): Promise<void> {
+  const keys = seenKeys(storage);
+  keys.push(key);
+  await storage.set(JSON.stringify(keys.slice(-SEEN_LIMIT)));
+}
+
+/** The key of one response: the notification's identifier and the action pressed. */
+function responseKey(response: ResponseLike): string {
+  return `${response.notification.request.identifier}#${response.actionIdentifier ?? ''}`;
+}
+
 /** Handles one response of `expo-notifications`, with the notification's own identifier. */
-export function respondToResponse(
+export async function respondToResponse(
   response: ResponseLike,
   deps: RespondDeps,
 ): Promise<'opened' | 'acted' | 'ignored'> {
+  // Une même réponse peut arriver deux fois (l'écouteur, puis la réponse initiale sortie de la
+  // mémoire d'expo-notifications) : elle n'agit qu'une fois.
+  const key = responseKey(response);
+  if (deps.seen !== undefined) {
+    if (seenKeys(deps.seen).includes(key)) return 'ignored';
+    await rememberResponse(deps.seen, key);
+  }
   return respondToData(
     response.notification.request.content.data,
     response.actionIdentifier,
@@ -108,6 +157,51 @@ export function respondToResponse(
     response.notification.request.identifier,
     response.notification.request.content.title ?? undefined,
   );
+}
+
+/**
+ * The touch on a notification that the background task received, read loosely: `undefined` for
+ * anything that is not a press on one of the app's buttons — the touch on the *body* opens the
+ * app, and is answered by the initial response instead.
+ *
+ * Android hands the task a bundle serialised by `NotificationSerializer.toBundle`: for a local
+ * notification, the data are a JSON text under `content.dataString`, and there is no
+ * `content.data` object (only the listener's route converts it). The task therefore reads
+ * `dataString` itself; an unreadable text makes the response ignored, never a crash.
+ */
+export function responseOfTask(payload: unknown): ResponseLike | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const { actionIdentifier, notification } = payload as {
+    actionIdentifier?: unknown;
+    notification?: unknown;
+  };
+  if (typeof actionIdentifier !== 'string') return undefined;
+  if (notification === null || typeof notification !== 'object') return undefined;
+  const request = (notification as { request?: unknown }).request;
+  if (request === null || typeof request !== 'object') return undefined;
+  const content = (request as { content?: unknown }).content;
+  if (content === null || typeof content !== 'object') return undefined;
+  // Le toucher du corps ouvre l'appli : la réponse initiale le traite, la tâche passe.
+  if (actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER) return undefined;
+  const { data, dataString } = content as { data?: unknown; dataString?: unknown };
+  let read = data;
+  if (read === undefined && typeof dataString === 'string') {
+    try {
+      read = JSON.parse(dataString);
+    } catch {
+      return undefined;
+    }
+  }
+  const readRequest = request as ResponseLike['notification']['request'];
+  return {
+    actionIdentifier,
+    notification: {
+      request: {
+        ...readRequest,
+        content: { ...readRequest.content, data: read },
+      },
+    },
+  };
 }
 
 /**
@@ -128,13 +222,19 @@ export async function act(
     ) => Promise<void>;
   },
 ): Promise<void> {
-  const merged = mergeAction(parseQueue(deps.queueStorage), action);
-  const remaining = await replayActions(merged, deps.send);
-  if (action.kind === 'reminder-snooze' && remaining.includes(action)) {
+  const now = deps.now ?? (() => Date.now());
+  // La date de la presse accompagne l'action : une action gardée en file plus de sept jours
+  // sera abandonnée par le rejeu, au lieu d'y revenir à chaque synchronisation.
+  const stamped: QueuedAction = { ...action, queuedAt: now() };
+  const merged = mergeAction(parseQueue(deps.queueStorage), stamped);
+  const remaining = await replayActions(merged, deps.send, now);
+  if (stamped.kind === 'reminder-snooze' && remaining.includes(stamped)) {
     await deps.offlineSnooze?.(
-      { reminderId: action.reminderId, minutes: action.minutes },
-      (deps.now ?? (() => Date.now()))() + action.minutes * 60_000,
+      { reminderId: stamped.reminderId, minutes: stamped.minutes },
+      now() + stamped.minutes * 60_000,
     );
   }
-  await stringifyQueue(deps.queueStorage, remaining);
+  // Le plafond tient aussi ici : une longue série de presses hors ligne ne dépasse pas 50
+  // entre deux synchronisations.
+  await stringifyQueue(deps.queueStorage, capQueue(remaining));
 }

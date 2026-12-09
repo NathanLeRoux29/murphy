@@ -2,6 +2,7 @@ import {
   act,
   respondToData,
   respondToResponse,
+  responseOfTask,
   type RespondDeps,
 } from '../../src/reminders/respond';
 import { parseQueue, type QueuedAction, type QueueStorage } from '../../src/reminders/queue';
@@ -117,6 +118,41 @@ describe('toucher une notification de minuteur', () => {
   });
 });
 
+describe('la réponse lue depuis la tâche d’arrière-plan', () => {
+  // La vraie forme du paquet natif (`NotificationSerializer.toBundle`) : pour une notification
+  // locale, Android passe les données en JSON texte (`dataString`), sans objet `data`.
+  const payloadOf = (content: Record<string, unknown>, actionIdentifier = 'stop') => ({
+    actionIdentifier,
+    notification: { request: { identifier: NOTIFICATION_ID, content } },
+  });
+
+  it('lit les données de `dataString` quand `data` manque', () => {
+    const response = responseOfTask(payloadOf({ dataString: JSON.stringify(reminderData) }));
+    expect(response?.notification.request.content.data).toEqual(reminderData);
+    expect(response?.actionIdentifier).toBe('stop');
+    expect(response?.notification.request.identifier).toBe(NOTIFICATION_ID);
+  });
+
+  it('garde un objet `data` présent, et ne touche pas au reste du contenu', () => {
+    const response = responseOfTask(payloadOf({ data: reminderData, title: 'Le titre' }));
+    expect(response?.notification.request.content.data).toEqual(reminderData);
+    expect(response?.notification.request.content.title).toBe('Le titre');
+  });
+
+  it('renvoie `undefined` pour un `dataString` illisible, un corps étranger ou un paquet vide', () => {
+    expect(responseOfTask(payloadOf({ dataString: 'pas du json' }))).toBeUndefined();
+    expect(
+      responseOfTask(payloadOf({ dataString: JSON.stringify({ autre: 'chose' }) })),
+    ).toBeDefined();
+    expect(
+      responseOfTask(payloadOf({}, 'expo.modules.notifications.actions.DEFAULT')),
+    ).toBeUndefined();
+    expect(responseOfTask(null)).toBeUndefined();
+    expect(responseOfTask({ data: {} })).toBeUndefined();
+    expect(responseOfTask({ actionIdentifier: 'stop', notification: {} })).toBeUndefined();
+  });
+});
+
 describe('la réponse lue depuis la notification', () => {
   it('lit l’identifiant de l’action et les données du contenu', async () => {
     const built = deps();
@@ -164,9 +200,15 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     const sent: QueuedAction[] = [];
     await act(
       { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
-      { queueStorage: storageBox, send: (action) => (sent.push(action), Promise.resolve(true)) },
+      {
+        queueStorage: storageBox,
+        send: (action) => (sent.push(action), Promise.resolve(true)),
+        now: () => 0,
+      },
     );
-    expect(sent).toEqual([{ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE }]);
+    expect(sent).toEqual([
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE, queuedAt: 0 },
+    ]);
     expect(parseQueue(storageBox)).toEqual([]);
   });
 
@@ -174,9 +216,12 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     const storageBox = storage();
     await act(
       { kind: 'timer-cancel', timerId: TIMER_ID },
-      { queueStorage: storageBox, send: () => Promise.resolve(false) },
+      { queueStorage: storageBox, send: () => Promise.resolve(false), now: () => 0 },
     );
-    expect(parseQueue(storageBox)).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
+    // L'action porte la date de sa presse : le rejeu saura l'abandonner après 7 jours.
+    expect(parseQueue(storageBox)).toEqual([
+      { kind: 'timer-cancel', timerId: TIMER_ID, queuedAt: 0 },
+    ]);
   });
 
   it('un report que le serveur n’a pas pu prendre programme une sonnerie de secours à maintenant + 10 min', async () => {
@@ -200,7 +245,13 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     ]);
     // L'action reste en file : la synchronisation suivante la rejouera.
     expect(parseQueue(storageBox)).toEqual([
-      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        kind: 'reminder-snooze',
+        reminderId: REMINDER_ID,
+        minutes: 10,
+        dueAt: OCCURRENCE,
+        queuedAt: NOW,
+      },
     ]);
   });
 
@@ -221,6 +272,25 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
       },
     );
     expect(standIns).toEqual([Date.parse('2026-12-07T11:00:00.000Z')]);
+  });
+
+  it('la file écrite reste plafonnée à 50 actions, même entre deux synchronisations', async () => {
+    const storageBox = storage();
+    // 50 actions déjà en file, serveur injoignable : la 51ᵉ presse la plus ancienne dehors.
+    const plein: QueuedAction[] = Array.from({ length: 50 }, (_, index) => ({
+      kind: 'timer-cancel',
+      timerId: `timer-${String(index)}`,
+    }));
+    await storageBox.set(JSON.stringify(plein));
+    await act(
+      { kind: 'timer-cancel', timerId: 'timer-nouveau' },
+      { queueStorage: storageBox, send: () => Promise.resolve(false) },
+    );
+    const restée = parseQueue(storageBox);
+    expect(restée).toHaveLength(50);
+    const ids = restée.map((action) => (action.kind === 'timer-cancel' ? action.timerId : ''));
+    expect(ids[0]).toBe('timer-1');
+    expect(ids.at(-1)).toBe('timer-nouveau');
   });
 
   it('l’envoi réussi ne programme pas de secours, et un « Fait » hors ligne non plus', async () => {

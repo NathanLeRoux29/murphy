@@ -76,6 +76,11 @@ function queuedDone(dueAt: string): string {
   return JSON.stringify([{ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt }]);
 }
 
+/** Laisse les microtâches de la demande (que la synchronisation n'attend plus) se dérouler. */
+async function drain(): Promise<void> {
+  for (let index = 0; index < 20; index += 1) await Promise.resolve();
+}
+
 describe('la synchronisation', () => {
   it('rejoue la file d’abord, puis lit le serveur et programme le rappel', async () => {
     const built = build();
@@ -275,6 +280,69 @@ describe('l’autorisation des notifications', () => {
     expect(built.seen).not.toContain('request');
   });
 
+  it('« Plus tard » pose aussi la marque : l’explication ne revient pas à chaque retour', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          built.seen.push('request');
+          return Promise.resolve({ granted: false, status: 'denied', canAskAgain: true });
+        },
+      },
+      explain: () => {
+        built.seen.push('explain');
+        return Promise.resolve(false);
+      },
+    });
+    await syncReminders(built.deps);
+    await drain();
+    expect(built.seen).not.toContain('request');
+    // La marque est posée dès le « Plus tard » : la synchronisation suivante ne rouvre ni la
+    // phrase d'appli ni la boîte du système. Le bouton de la page Rappels redemande, lui.
+    expect(built.marks.get()).toBe('true');
+    await syncReminders(built.deps);
+    await drain();
+    expect(built.seen.filter((one) => one === 'explain')).toHaveLength(1);
+    expect(built.seen.filter((one) => one === 'request')).toHaveLength(0);
+  });
+
+  it('l’alerte et la boîte du système ne retiennent pas les actions pressées', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          built.seen.push('request');
+          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+        },
+      },
+    });
+    let releaseExplain!: (answer: boolean) => void;
+    const dialog = new Promise<boolean>((resolve) => {
+      releaseExplain = resolve;
+    });
+    built.deps.explain = () => dialog;
+    const runner = createReminderSync(built.deps);
+    const sync = runner.sync();
+    // La demande est en cours : la phrase d'appli attend l'utilisateur.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(built.seen).toContain('unknown/redemandable');
+    // Un bouton pressé pendant la boîte ouverte n'attend pas la réponse.
+    const pressed = runner.locked(() =>
+      act(
+        { kind: 'timer-cancel', timerId: '22222222-2222-4222-8222-222222222222' },
+        { queueStorage: built.queue, send: () => Promise.resolve(true) },
+      ),
+    );
+    await pressed;
+    expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([]);
+    releaseExplain(true);
+    await sync;
+    await drain();
+    expect(built.seen).toContain('request');
+  });
+
   it('n’est plus demandée une fois la marque posée', async () => {
     const built = build({
       permissions: {
@@ -385,37 +453,97 @@ describe('l’autorisation des alarmes exactes, Android', () => {
   function undetermined(
     seen: string[],
     exactAlarm: { granted: boolean; canAskAgain: boolean },
-  ): Partial<SyncDeps> {
+  ): { overrides: Partial<SyncDeps>; exactRequests: () => number } {
+    let exactRequests = 0;
     return {
-      permissions: {
-        getPermissionsAsync: () =>
-          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
-        requestPermissionsAsync: () => {
-          seen.push('request');
-          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+      overrides: {
+        permissions: {
+          getPermissionsAsync: () =>
+            Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+          requestPermissionsAsync: () => {
+            seen.push('request');
+            return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+          },
+        },
+        exactAlarm: {
+          getPermissionsAsync: () =>
+            Promise.resolve({
+              granted: exactAlarm.granted,
+              status: 'denied',
+              canAskAgain: exactAlarm.canAskAgain,
+            }),
+          requestPermissionsAsync: () => {
+            exactRequests += 1;
+            return Promise.resolve({
+              granted: exactAlarm.granted,
+              status: 'denied',
+              canAskAgain: exactAlarm.canAskAgain,
+            });
+          },
         },
       },
-      exactAlarm: {
-        getPermissionsAsync: () =>
-          Promise.resolve({
-            granted: exactAlarm.granted,
-            status: 'denied',
-            canAskAgain: exactAlarm.canAskAgain,
-          }),
-        requestPermissionsAsync: () =>
-          Promise.resolve({
-            granted: exactAlarm.granted,
-            status: 'denied',
-            canAskAgain: exactAlarm.canAskAgain,
-          }),
-      },
+      exactRequests: () => exactRequests,
     };
   }
 
-  it('est demandée après la réponse des notifications, et le refus n’empêche pas de programmer', async () => {
+  it('ne sont pas demandées par une synchronisation : la page Rappels mène la demande', async () => {
     const built = build();
-    const deps = { ...undetermined(built.seen, { granted: false, canAskAgain: true }) };
-    await syncReminders({ ...built.deps, ...deps });
+    const { overrides, exactRequests } = undetermined(built.seen, {
+      granted: false,
+      canAskAgain: true,
+    });
+    await syncReminders({ ...built.deps, ...overrides });
+    // L'état est lu pour la page, mais la boîte du système n'est pas ouverte au démarrage :
+    // elle ne l'est que depuis la page des réglages des notifications.
+    expect(built.seen).toEqual([
+      'unknown/redemandable',
+      'explain',
+      'request',
+      'granted/redemandable',
+      'alarme:unknown',
+    ]);
+    expect(exactRequests()).toBe(0);
+    // Le rappel est programmé malgré l'état des alarmes exactes.
+    expect(built.scheduleCalls).toHaveLength(1);
+  });
+
+  it('des notifications refusées : les alarmes exactes ne sont jamais demandées', async () => {
+    const built = build();
+    let notificationRequests = 0;
+    const { overrides, exactRequests } = undetermined(built.seen, {
+      granted: false,
+      canAskAgain: true,
+    });
+    await syncReminders({
+      ...built.deps,
+      ...overrides,
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({
+            granted: false,
+            status: notificationRequests === 0 ? 'undetermined' : 'denied',
+            canAskAgain: true,
+          }),
+        requestPermissionsAsync: () => {
+          notificationRequests += 1;
+          return Promise.resolve({ granted: false, status: 'denied', canAskAgain: true });
+        },
+      },
+    });
+    // Un seul passage par la boîte des notifications ; jamais celle des alarmes exactes.
+    expect(notificationRequests).toBe(1);
+    expect(exactRequests()).toBe(0);
+    expect(built.seen).toContain('alarme:unknown');
+  });
+
+  it('la demande explicite de la page ouvre celle des alarmes exactes, notifications accordées', async () => {
+    const built = build();
+    const { overrides, exactRequests } = undetermined(built.seen, {
+      granted: false,
+      canAskAgain: true,
+    });
+    await askReminderPermissions({ ...built.deps, ...overrides }, { explicit: true });
+    expect(exactRequests()).toBe(1);
     expect(built.seen).toEqual([
       'unknown/redemandable',
       'explain',
@@ -423,16 +551,44 @@ describe('l’autorisation des alarmes exactes, Android', () => {
       'granted/redemandable',
       'alarme:refused',
     ]);
-    // Le rappel est programmé malgré le refus : les horaires seront approximatifs.
-    expect(built.scheduleCalls).toHaveLength(1);
+  });
+
+  it('la demande explicite ne demande pas les alarmes exactes quand les notifications restent refusées', async () => {
+    const built = build();
+    const { overrides, exactRequests } = undetermined(built.seen, {
+      granted: false,
+      canAskAgain: true,
+    });
+    await askReminderPermissions(
+      {
+        ...built.deps,
+        ...overrides,
+        permissions: {
+          getPermissionsAsync: () =>
+            Promise.resolve({ granted: false, status: 'denied', canAskAgain: true }),
+          requestPermissionsAsync: () =>
+            Promise.resolve({ granted: false, status: 'denied', canAskAgain: true }),
+        },
+      },
+      { explicit: true },
+    );
+    expect(exactRequests()).toBe(0);
+    // La demande des notifications suit son cours (phrase, boîte, refus), sans toucher aux
+    // alarmes exactes.
+    expect(built.seen).toEqual([
+      'denied/redemandable',
+      'explain',
+      'denied/redemandable',
+      'alarme:unknown',
+    ]);
   });
 
   it('accordée sans demande quand Android l’accorde d’emblée', async () => {
     const built = build();
-    const deps = undetermined(built.seen, { granted: false, canAskAgain: true });
+    const { overrides } = undetermined(built.seen, { granted: false, canAskAgain: true });
     await syncReminders({
       ...built.deps,
-      ...deps,
+      ...overrides,
       exactAlarm: {
         getPermissionsAsync: () =>
           Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
@@ -451,8 +607,8 @@ describe('l’autorisation des alarmes exactes, Android', () => {
 
   it('ne peut plus être demandée : dite refusée, jamais rouverte par une synchronisation', async () => {
     const built = build();
-    const deps = undetermined(built.seen, { granted: false, canAskAgain: false });
-    await syncReminders({ ...built.deps, ...deps });
+    const { overrides } = undetermined(built.seen, { granted: false, canAskAgain: false });
+    await syncReminders({ ...built.deps, ...overrides });
     expect(built.seen).toEqual([
       'unknown/redemandable',
       'explain',
@@ -460,7 +616,7 @@ describe('l’autorisation des alarmes exactes, Android', () => {
       'granted/redemandable',
       'alarme:refused',
     ]);
-    await syncReminders({ ...built.deps, ...deps });
+    await syncReminders({ ...built.deps, ...overrides });
     // La seconde synchronisation lit l'état sans rien rouvrir : la marque est posée, et
     // l'alarme exacte ne peut plus être demandée.
     expect(built.seen).toEqual([
@@ -524,6 +680,114 @@ describe('les synchronisations concurrentes', () => {
     expect(built.scheduleCalls).toHaveLength(1);
   });
 
+  it('une synchronisation demandée pendant une action attend la fin de l’action', async () => {
+    const built = build();
+    built.queue.value = queuedDone('2026-12-06T17:30:00.000Z');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const order: string[] = [];
+    // L'action pressée est suspendue sur le serveur.
+    built.deps.reminders.doneReminder = () => {
+      order.push('rejeu:done');
+      return gate.then(() => Promise.resolve(sampleReminder));
+    };
+    built.deps.reminders.listReminders = () => {
+      order.push('lecture:rappels');
+      return Promise.resolve([sampleReminder]);
+    };
+    const runner = createReminderSync(built.deps);
+    const pressed = runner.locked(() =>
+      act(
+        {
+          kind: 'reminder-snooze',
+          reminderId: REMINDER_ID,
+          minutes: 10,
+          dueAt: '2026-12-08T17:30:00.000Z',
+        },
+        {
+          queueStorage: built.queue,
+          send: async () => {
+            order.push('envoi:début');
+            await gate;
+            order.push('envoi:fin');
+            return false;
+          },
+        },
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sync = runner.sync();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // La synchronisation attend l'action : rien ne part pendant son envoi.
+    expect(order).toEqual(['envoi:début']);
+    release();
+    await Promise.all([pressed, sync]);
+    // L'action a rejoué sa file fusionnée (le « Fait » en attente et le report), puis la
+    // synchronisation a rejoué la file et lu le serveur — jamais en même temps.
+    expect(order).toEqual([
+      'envoi:début',
+      'envoi:fin',
+      'envoi:début',
+      'envoi:fin',
+      'rejeu:done',
+      'lecture:rappels',
+    ]);
+  });
+
+  it('une action pressée pendant une autre attend son tour : la file ne perd rien', async () => {
+    const built = build();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sends: string[] = [];
+    const runner = createReminderSync(built.deps);
+    // La première action est suspendue sur le serveur ; la seconde est pressée pendant.
+    const first = runner.locked(() =>
+      act(
+        { kind: 'timer-cancel', timerId: '22222222-2222-4222-8222-222222222222' },
+        {
+          queueStorage: built.queue,
+          send: async () => {
+            sends.push('arrêt-1:2222');
+            await gate;
+            return false;
+          },
+          now: () => NOW,
+        },
+      ),
+    );
+    const second = runner.locked(() =>
+      act(
+        { kind: 'timer-cancel', timerId: '33333333-3333-4333-8333-333333333333' },
+        {
+          queueStorage: built.queue,
+          send: (action) => {
+            // Le minuteur arrêté se lit dans le libellé : l'action est typée `QueuedAction`.
+            const id = action.kind === 'timer-cancel' ? action.timerId.slice(0, 4) : '?';
+            sends.push(`arrêt-2:${id}`);
+            return Promise.resolve(false);
+          },
+          now: () => NOW,
+        },
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // La seconde attend : rien d'autre n'est envoyé pendant que la première est en vol.
+    expect(sends).toEqual(['arrêt-1:2222']);
+    release();
+    await Promise.all([first, second]);
+    // Les deux actions sont dans la file : la seconde n'a pas écrasé la première. La seconde a
+    // rejoué la file qu'elle a trouvée (l'action de la première), puis la sienne.
+    expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([
+      { kind: 'timer-cancel', timerId: '22222222-2222-4222-8222-222222222222', queuedAt: NOW },
+      { kind: 'timer-cancel', timerId: '33333333-3333-4333-8333-333333333333', queuedAt: NOW },
+    ]);
+    expect(sends).toEqual(['arrêt-1:2222', 'arrêt-2:2222', 'arrêt-2:3333']);
+  });
+
   it('une action pressée pendant un rejeu reste dans la file', async () => {
     const built = build();
     built.queue.value = queuedDone('2026-12-06T17:30:00.000Z');
@@ -544,7 +808,11 @@ describe('les synchronisations concurrentes', () => {
           minutes: 10,
           dueAt: '2026-12-08T17:30:00.000Z',
         },
-        { queueStorage: built.queue, send: () => Promise.resolve(false) },
+        {
+          queueStorage: built.queue,
+          send: () => Promise.resolve(false),
+          now: () => NOW,
+        },
       ),
     );
     release();
@@ -556,6 +824,7 @@ describe('les synchronisations concurrentes', () => {
         reminderId: REMINDER_ID,
         minutes: 10,
         dueAt: '2026-12-08T17:30:00.000Z',
+        queuedAt: NOW,
       },
     ]);
   });

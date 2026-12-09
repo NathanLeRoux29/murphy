@@ -7,11 +7,19 @@ import { z } from 'zod';
  * replayed action already taken answers the same result instead of applying twice.
  */
 
-/** One action pressed on a notification, waiting to be sent to the server. */
+/** One action pressed on a notification, waiting to be sent to the server. `queuedAt` is the
+ * moment it was pressed, set when it enters the file: it dates the expiry below. Actions of a
+ * file written by an older version of the app carry none, and never expire. */
 export type QueuedAction =
-  | { kind: 'reminder-done'; reminderId: string; dueAt: string }
-  | { kind: 'reminder-snooze'; reminderId: string; minutes: 10 | 60; dueAt: string }
-  | { kind: 'timer-cancel'; timerId: string };
+  | { kind: 'reminder-done'; reminderId: string; dueAt: string; queuedAt?: number | undefined }
+  | {
+      kind: 'reminder-snooze';
+      reminderId: string;
+      minutes: 10 | 60;
+      dueAt: string;
+      queuedAt?: number | undefined;
+    }
+  | { kind: 'timer-cancel'; timerId: string; queuedAt?: number | undefined };
 
 /** How the queue is kept on the phone: the settings' storage (`settings/storage.ts`). */
 export interface QueueStorage {
@@ -21,14 +29,24 @@ export interface QueueStorage {
 
 /** What a stored queue may look like: anything else reads as an empty one. */
 const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('reminder-done'), reminderId: z.string(), dueAt: z.string() }),
+  z.object({
+    kind: z.literal('reminder-done'),
+    reminderId: z.string(),
+    dueAt: z.string(),
+    queuedAt: z.number().optional(),
+  }),
   z.object({
     kind: z.literal('reminder-snooze'),
     reminderId: z.string(),
     minutes: z.union([z.literal(10), z.literal(60)]),
     dueAt: z.string(),
+    queuedAt: z.number().optional(),
   }),
-  z.object({ kind: z.literal('timer-cancel'), timerId: z.string() }),
+  z.object({
+    kind: z.literal('timer-cancel'),
+    timerId: z.string(),
+    queuedAt: z.number().optional(),
+  }),
 ]);
 
 const storedQueueSchema = z.array(storedActionSchema);
@@ -63,16 +81,28 @@ export function mergeAction(queue: readonly QueuedAction[], action: QueuedAction
 }
 
 /**
+ * An action kept queued longer than this is abandoned: a 401 would otherwise replay it at every
+ * synchronisation, up to 50 requests each time, for an occurrence that is long past anyway. The
+ * count starts when the action was pressed (`queuedAt`); an action without one — a file written
+ * by an older version of the app — is kept.
+ */
+const QUEUE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
  * Sends every queued action to the server, in order, and gives back the ones that stayed: those
- * the server refused (out of reach) wait for the next synchronisation. A failure of the sender
- * itself is caught: the action stays queued, the replay goes on with the next one.
+ * the server refused (out of reach) wait for the next synchronisation, and those queued for more
+ * than seven days are abandoned without being sent. A failure of the sender itself is caught:
+ * the action stays queued, the replay goes on with the next one.
  */
 export async function replayActions(
   queue: readonly QueuedAction[],
   send: (action: QueuedAction) => Promise<boolean>,
+  now: () => number = () => Date.now(),
 ): Promise<QueuedAction[]> {
+  const horizon = now() - QUEUE_TTL_MS;
   const remaining: QueuedAction[] = [];
   for (const action of queue) {
+    if (typeof action.queuedAt === 'number' && action.queuedAt < horizon) continue;
     let sent: boolean;
     try {
       sent = await send(action);

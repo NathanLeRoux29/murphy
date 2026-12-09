@@ -1,13 +1,12 @@
 import * as ExpoNotifications from 'expo-notifications';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
-import * as TaskManager from 'expo-task-manager';
 import { Alert, AppState, Platform } from 'react-native';
 
 import { remindersApi } from '../api';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
-import { act, respondToResponse, type RespondDeps, type ResponseLike } from './respond';
+import { act, RESPONSE_TASK, respondToResponse, type RespondDeps } from './respond';
 import {
   askReminderPermissions,
   createReminderSync,
@@ -26,6 +25,7 @@ import { offlineSnoozeContent, permissionExplanation } from './texts';
 
 const QUEUE_KEY = 'murphy.reminders.queue';
 const ASKED_KEY = 'murphy.reminders.asked';
+const SEEN_KEY = 'murphy.reminders.seen';
 
 /** Same storage options as the settings (`settings/storage.ts`): this phone only. */
 const OPTIONS: SecureStore.SecureStoreOptions = {
@@ -53,6 +53,16 @@ function secureStorage(key: string): {
 /** The real module, read through the subset the app uses. */
 const notifications = ExpoNotifications as unknown as NotificationsModule;
 const permissions = ExpoNotifications as unknown as PermissionModule;
+
+/**
+ * The exact alarms are their own permission of `expo-notifications` (`SCHEDULE_EXACT_ALARM`), not
+ * the notifications' one: wired to the dedicated functions, since asking the notifications'
+ * module again would reopen its dialog.
+ */
+const exactAlarm: PermissionModule = {
+  getPermissionsAsync: () => ExpoNotifications.getExactAlarmPermissionsAsync(),
+  requestPermissionsAsync: () => ExpoNotifications.requestExactAlarmPermissionsAsync(),
+};
 
 /** Everything one synchronisation needs, wired to the real app. */
 const baseDeps: SyncDeps = {
@@ -90,10 +100,17 @@ const baseDeps: SyncDeps = {
   onExactAlarm: setRemindersExactAlarm,
 };
 
-/** The ask the Rappels page leads: the app's own word, then the system's dialogs. */
-/** Les alarmes exactes ne se demandent que sur Android ; ailleurs, elles sont d'emblée accordées. */
-const syncDeps: SyncDeps =
-  Platform.OS === 'android' ? { ...baseDeps, exactAlarm: permissions } : baseDeps;
+/**
+ * The dependencies of the synchronisation, by platform: the exact alarms exist on Android only —
+ * elsewhere they are granted from the start, and `expo-notifications` does not even expose the
+ * question. Read as a function so the tests can wire each platform.
+ */
+export function remindersSyncDeps(platform: string): SyncDeps {
+  return platform === 'android' ? { ...baseDeps, exactAlarm } : baseDeps;
+}
+
+/** The app's own wiring of the synchronisation. */
+const syncDeps: SyncDeps = remindersSyncDeps(Platform.OS);
 
 export function askRemindersPermission(): Promise<void> {
   return askReminderPermissions(syncDeps, { explicit: true });
@@ -142,6 +159,8 @@ export function respondDeps(): RespondDeps {
     openPage: () => {
       router.push('/reminders');
     },
+    // Une même réponse n'agit qu'une fois, même sortie deux fois d'expo-notifications.
+    seen: secureStorage(SEEN_KEY),
     act: async (action, meta) => {
       await runner.locked(() =>
         act(action, {
@@ -159,36 +178,11 @@ export function respondDeps(): RespondDeps {
 }
 
 /**
- * The task of the buttons when the app is dead: Android triggers it headless, and the bundle runs
- * from the top — so the task is defined at module load (`TaskManager.defineTask` below), then
- * registered at start-up. It reads what it needs from the app's own wiring; the touch on the
- * *body* of a notification opens the app instead and is answered by the initial response.
+ * The task of the buttons when the app is dead is defined in `reminders/task.ts`, the first
+ * module the entry point loads: a launch without a screen evaluates nothing else. `startReminders`
+ * registers it (`registerTaskAsync` below); the touch on the *body* of a notification opens the
+ * app instead and is answered by the initial response.
  */
-const RESPONSE_TASK = 'murphy-reminders-response';
-
-/** Whether the payload of the task is a touch on a notification, read loosely. */
-function responseOfTask(payload: unknown): ResponseLike | undefined {
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const { actionIdentifier, notification } = payload as Partial<ResponseLike>;
-  if (typeof actionIdentifier !== 'string') return undefined;
-  if (notification == null) return undefined;
-  if (typeof notification.request !== 'object') return undefined;
-  // Le toucher du corps ouvre l'appli : la réponse initiale le traite, la tâche passe.
-  if (actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER) return undefined;
-  return payload as ResponseLike;
-}
-
-async function handleResponseTask(payload: unknown): Promise<number> {
-  const response = responseOfTask((payload as { data?: unknown } | null)?.data);
-  if (response === undefined) return ExpoNotifications.BackgroundNotificationTaskResult.NoData;
-  await respondToResponse(response, respondDeps()).catch(() => {
-    // Comme partout : une touche dont l'action a échoué reste en file, rien à dire ici.
-  });
-  return ExpoNotifications.BackgroundNotificationTaskResult.NewData;
-}
-
-TaskManager.defineTask(RESPONSE_TASK, (body) => handleResponseTask(body));
-
 let started = false;
 
 /**

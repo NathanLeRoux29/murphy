@@ -37,6 +37,8 @@ const memory = {
   responses: [] as unknown[],
   registeredTasks: [] as string[],
   clearedLastResponse: false,
+  exactAlarmGets: 0,
+  exactAlarmRequests: 0,
   nextId: 1,
 };
 
@@ -50,6 +52,8 @@ export function resetExpoNotifications(): void {
   memory.responses.length = 0;
   memory.registeredTasks.length = 0;
   memory.clearedLastResponse = false;
+  memory.exactAlarmGets = 0;
+  memory.exactAlarmRequests = 0;
   memory.nextId = 1;
 }
 
@@ -81,6 +85,16 @@ export const mockExpoNotifications = {
     Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
   requestPermissionsAsync: () =>
     Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+  // Les alarmes exactes, permission à part sur Android : la doublure enregistre ce que l'appli
+  // en lit et en demande, pour que les tests vérifient le câblage du module réel.
+  getExactAlarmPermissionsAsync: () => {
+    memory.exactAlarmGets += 1;
+    return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+  },
+  requestExactAlarmPermissionsAsync: () => {
+    memory.exactAlarmRequests += 1;
+    return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+  },
   scheduleNotificationAsync: (request: { content: unknown; trigger: unknown }) => {
     const id = `scheduled-${String(memory.nextId)}`;
     memory.nextId += 1;
@@ -133,6 +147,8 @@ export const {
   setNotificationHandler,
   getPermissionsAsync,
   requestPermissionsAsync,
+  getExactAlarmPermissionsAsync,
+  requestExactAlarmPermissionsAsync,
   scheduleNotificationAsync,
   cancelScheduledNotificationAsync,
   getAllScheduledNotificationsAsync,

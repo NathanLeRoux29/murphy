@@ -105,10 +105,11 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<bool
   };
 }
 
-/** Sends every queued action to the server; the out-of-reach ones stay queued, at most 50. */
+/** Sends every queued action to the server; the out-of-reach ones stay queued, at most 50, and
+ * the ones queued for more than seven days are abandoned. */
 async function replayQueue(deps: SyncDeps): Promise<void> {
   const queue = parseQueue(deps.queueStorage);
-  const remaining = capQueue(await replayActions(queue, senderOf(deps)));
+  const remaining = capQueue(await replayActions(queue, senderOf(deps), () => deps.now()));
   if (remaining.length !== queue.length) await stringifyQueue(deps.queueStorage, remaining);
 }
 
@@ -116,23 +117,57 @@ async function replayQueue(deps: SyncDeps): Promise<void> {
  * Asks the notification permission when it is time: something rings, no answer was ever given
  * (or the ask is explicit, from the Rappels page), and the app is in the foreground — never from
  * a synchronisation run in the background. The app's own word comes first; the mark is set after
- * the answer, never before. Answers whether the ask happened (the exact alarms follow it).
+ * the answer, never before — and also on a « Plus tard » : otherwise the explanation would come
+ * back at every return to the foreground, while the Rappels page's button still asks again.
+ * Answers whether the ask happened.
  */
-async function askPermissionOnce(
+async function askPermissionFlow(
   deps: SyncDeps,
   somethingRings: boolean,
   explicit = false,
 ): Promise<boolean> {
   const status = await deps.permissions.getPermissionsAsync();
   deps.onPermission(permissionStateOf(status), status.canAskAgain);
-  if (status.granted || !status.canAskAgain) return false;
-  if (!(explicit || (somethingRings && deps.isForeground()))) return false;
-  if (!explicit && deps.markStorage.get() !== null) return false;
-  if (!(await deps.explain())) return false;
-  const answer = await deps.permissions.requestPermissionsAsync();
-  await deps.markStorage.set('true');
-  deps.onPermission(permissionStateOf(answer), answer.canAskAgain);
-  return true;
+  let granted = status.granted;
+  let asked = false;
+  if (!granted && status.canAskAgain) {
+    const dueNow = explicit || (somethingRings && deps.isForeground());
+    const alreadyAsked = !explicit && deps.markStorage.get() !== null;
+    if (dueNow && !alreadyAsked && (await deps.explain())) {
+      const answer = await deps.permissions.requestPermissionsAsync();
+      granted = answer.granted;
+      asked = true;
+      deps.onPermission(permissionStateOf(answer), answer.canAskAgain);
+    }
+    if (dueNow && !alreadyAsked) await deps.markStorage.set('true');
+  }
+  // Les alarmes exactes sont lues pour la page, mais demandées seulement par la demande
+  // explicite de la page des réglages des notifications — jamais au démarrage : leur boîte
+  // ouvre les paramètres du système. Et seulement quand les notifications sont accordées :
+  // sinon, la demande rouvrirait la boîte des notifications elle-même.
+  await askExactAlarm(deps, explicit && granted);
+  return asked;
+}
+
+/** The ask under way, by dependencies: a second ask waits for the first one's answer, or gives up. */
+const pendingAsks = new WeakMap<SyncDeps, Promise<boolean>>();
+
+/**
+ * The one ask at a time, shared by the synchronisations and the Rappels page: while the app's
+ * word or the system's dialog is on screen, a second ask changes nothing and answers `false`.
+ */
+export function askPermissions(
+  deps: SyncDeps,
+  somethingRings: boolean,
+  explicit = false,
+): Promise<boolean> {
+  const pending = pendingAsks.get(deps);
+  if (pending !== undefined) return pending.then(() => false);
+  const run = askPermissionFlow(deps, somethingRings, explicit).finally(() => {
+    pendingAsks.delete(deps);
+  });
+  pendingAsks.set(deps, run);
+  return run;
 }
 
 /**
@@ -165,14 +200,14 @@ async function askExactAlarm(deps: SyncDeps, mayAsk: boolean): Promise<void> {
 
 /**
  * The ask the Rappels page leads: the notification permission, redemandable by an explicit
- * touch, then the exact alarms when Android asks for them.
+ * touch, then the exact alarms — only when the notifications stand granted, since their own
+ * dialog opens the system's settings.
  */
 export async function askReminderPermissions(
   deps: SyncDeps,
   options: { explicit?: boolean } = {},
 ): Promise<void> {
-  const asked = await askPermissionOnce(deps, true, options.explicit === true);
-  await askExactAlarm(deps, asked || options.explicit === true);
+  await askPermissions(deps, true, options.explicit === true);
 }
 
 /** What the synchronisation aligns, when the server could be read. */
@@ -193,8 +228,10 @@ async function readPlan(deps: SyncDeps): Promise<DesiredNotification[] | undefin
 export async function syncReminders(deps: SyncDeps): Promise<void> {
   await replayQueue(deps);
   const desired = await readPlan(deps);
-  const asked = await askPermissionOnce(deps, desired !== undefined && desired.length > 0);
-  await askExactAlarm(deps, asked);
+  // The ask is not awaited: the app's word and the system's dialog wait for the user, the
+  // synchronisation does not — a button pressed while a dialog is open must not wait for the
+  // answer. `askPermissions` never opens two asks at once.
+  void askPermissions(deps, desired !== undefined && desired.length > 0);
   if (desired === undefined) return;
   await applyPlan(deps, await planFromPhone(deps, desired));
 }
@@ -228,7 +265,9 @@ export function createReminderSync(deps: SyncDeps): ReminderSync {
     }
     state.running = true;
     state.rerunAsked = false;
-    const done = (async () => {
+    // La course elle-même attend la fin de la chaîne : une action pressée (ou une course
+    // précédente) n'est jamais chevauchée par une synchronisation.
+    const done = tail.then(async () => {
       try {
         await syncReminders(deps);
         while (rerunAsked()) {
@@ -238,7 +277,7 @@ export function createReminderSync(deps: SyncDeps): ReminderSync {
       } finally {
         state.running = false;
       }
-    })();
+    });
     tail = done.then(
       () => undefined,
       () => undefined,

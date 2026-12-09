@@ -125,6 +125,77 @@ describe('le rejeu de la file', () => {
   });
 });
 
+describe('la péremption de la file', () => {
+  const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+  const JOUR = 24 * 60 * 60 * 1000;
+
+  it('abandonne une action en file depuis plus de 7 jours, sans la renvoyer au serveur', async () => {
+    const vieille: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+      queuedAt: NOW - 8 * JOUR,
+    };
+    const fraîche: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: OTHER_ID,
+      dueAt: OCCURRENCE,
+      queuedAt: NOW - 1_000,
+    };
+    const sent: QueuedAction[] = [];
+    const restée = await replayActions(
+      [vieille, fraîche],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve(false);
+      },
+      () => NOW,
+    );
+    // La vieille n'a pas été renvoyée : elle est abandonnée, pas gardée pour toujours.
+    expect(sent).toEqual([fraîche]);
+    expect(restée).toEqual([fraîche]);
+  });
+
+  it('garde une action exactement à la limite des 7 jours', async () => {
+    const limite: QueuedAction = {
+      kind: 'timer-cancel',
+      timerId: TIMER_ID,
+      queuedAt: NOW - 7 * JOUR,
+    };
+    const sent: QueuedAction[] = [];
+    const restée = await replayActions(
+      [limite],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve(false);
+      },
+      () => NOW,
+    );
+    expect(sent).toEqual([limite]);
+    expect(restée).toEqual([limite]);
+  });
+
+  it('garde une action sans horodatage : file écrite par une version précédente de l’appli', async () => {
+    const ancienne: QueuedAction = {
+      kind: 'reminder-snooze',
+      reminderId: REMINDER_ID,
+      minutes: 10,
+      dueAt: OCCURRENCE,
+    };
+    const sent: QueuedAction[] = [];
+    const restée = await replayActions(
+      [ancienne],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve(false);
+      },
+      () => NOW,
+    );
+    expect(sent).toEqual([ancienne]);
+    expect(restée).toEqual([ancienne]);
+  });
+});
+
 describe('le plafond de la file', () => {
   it('garde au plus 50 actions : les plus anciennes partent les premières', () => {
     const fiftyOne = Array.from({ length: 51 }, (_, index) =>

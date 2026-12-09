@@ -1,16 +1,25 @@
 import * as ExpoNotifications from 'expo-notifications';
+import { router } from 'expo-router';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { expoNotificationsMemory, resetExpoNotifications } from '../expoNotificationsStandIn';
 import { expoTaskManagerMemory } from '../expoTaskManagerStandIn';
 
+// La tâche des boutons est définie au chargement de l'entrée de l'appli (`index.ts` la charge
+// avant le routeur) : le module de la tâche est chargé ici, comme le ferait le point d'entrée.
+import '../../src/reminders/task';
+
 import {
   handleInitialResponse,
+  remindersSyncDeps,
   respondDeps,
   startReminders,
   syncAppReminders,
 } from '../../src/reminders/app';
 import { respondToResponse } from '../../src/reminders/respond';
+import { useSettingsStore } from '../../src/settings/store';
 import { AppState } from 'react-native';
-import { resetSecureStore, secureStoreData } from '../secureStore';
+import { resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
 
 /**
  * L'appli reliée au vrai client et au vrai stockage : le module `expo-notifications` est la
@@ -72,9 +81,18 @@ function offline(): void {
 jest.mock('../../src/api', () => {
   const { createRemindersClient } =
     jest.requireActual<typeof import('../../src/api/reminders')>('../../src/api/reminders');
+  const { useSettingsStore } = jest.requireActual<typeof import('../../src/settings/store')>(
+    '../../src/settings/store',
+  );
   return {
     remindersApi: createRemindersClient({
-      getSettings: () => ({ serverUrl: 'http://h:3000', accessToken: 'code-secret-de-test-0123' }),
+      // Comme le vrai client : les réglages viennent du store, lus à chaque demande. Le store
+      // n'est pas chargé, la demande est crue hors ligne — c'est ce que la tâche doit éviter.
+      getSettings: () => {
+        const { settings } = useSettingsStore.getState();
+        if (settings == null) throw new Error('Réglages absents.');
+        return settings;
+      },
       fetch: (input, init = {}) => mockRoute({ url: input as string, init }),
       timers: { setTimeout: () => 1, clearTimeout: () => undefined },
     }),
@@ -86,11 +104,17 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+
 beforeEach(() => {
   resetExpoNotifications();
   resetSecureStore();
   seen.length = 0;
   offline();
+  (router.push as jest.Mock).mockClear();
+  // Les réglages, comme au démarrage de l'appli : le layout racine les charge.
+  seedSettings();
+  useSettingsStore.getState().load();
 });
 
 /** Le chemin d'un appel, sans l'adresse du serveur. */
@@ -122,6 +146,8 @@ describe('le démarrage des rappels', () => {
     expect(expoNotificationsMemory.responses.some((one) => 'listener' in (one as object))).toBe(
       true,
     );
+    // La tâche des boutons est enregistrée : Android la déclenche même quand l'appli est tuée.
+    expect(expoNotificationsMemory.registeredTasks).toContain('murphy-reminders-response');
     responseListener = (
       expoNotificationsMemory.responses.find((one) => 'listener' in (one as object)) as {
         listener: (response: unknown) => void;
@@ -264,6 +290,22 @@ describe('la synchronisation avalée par l’appli', () => {
   });
 });
 
+describe('le câblage des alarmes exactes', () => {
+  it('sur Android, passe par les fonctions d’alarme exacte du module, pas par celles des notifications', async () => {
+    const deps = remindersSyncDeps('android');
+    await deps.exactAlarm?.getPermissionsAsync();
+    await deps.exactAlarm?.requestPermissionsAsync();
+    // Les fonctions dédiées des alarmes exactes, pas un second passage par la boîte des
+    // notifications.
+    expect(expoNotificationsMemory.exactAlarmGets).toBe(1);
+    expect(expoNotificationsMemory.exactAlarmRequests).toBe(1);
+  });
+
+  it('hors Android, aucune question d’alarme exacte : elles sont d’emblée accordées', () => {
+    expect(remindersSyncDeps('ios').exactAlarm).toBeUndefined();
+  });
+});
+
 describe('les touches sur les notifications, via les dépendances de réponse', () => {
   it('« Arrêter » envoie l’arrêt du minuteur et referme la notification', async () => {
     serve(({ url }) => {
@@ -300,9 +342,63 @@ describe('les touches sur les notifications, via les dépendances de réponse', 
   });
 });
 
+describe('une même réponse n’est traitée qu’une fois', () => {
+  it('vue par l’écouteur puis par la réponse initiale : l’action n’est envoyée qu’une fois', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const listener = responseListener;
+    if (listener === undefined) throw new Error('écouteur manquant');
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+    const response = {
+      actionIdentifier: 'stop',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    };
+    listener(response);
+    await flush();
+    expect(seen.filter((call) => pathOf(call) === `/timers/${TIMER_ID}/cancel`)).toHaveLength(1);
+    // La même réponse ressort par la réponse initiale (mémoire d'expo-notifications au
+    // démarrage) : elle n'est pas traitée une seconde fois.
+    const spy = jest
+      .spyOn(ExpoNotifications, 'getLastNotificationResponse')
+      .mockReturnValue(response as never);
+    try {
+      handleInitialResponse();
+      await flush();
+      expect(seen.filter((call) => pathOf(call) === `/timers/${TIMER_ID}/cancel`)).toHaveLength(1);
+      expect(
+        expoNotificationsMemory.responses.filter(
+          (one) => (one as { dismissed?: string }).dismissed === 'scheduled-1',
+        ),
+      ).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', () => {
-  it('est définie au niveau du module', () => {
+  it('est définie au simple chargement de l’entrée de l’appli', () => {
     expect(expoTaskManagerMemory.tasks.has('murphy-reminders-response')).toBe(true);
+  });
+
+  it('l’entrée charge la tâche avant le routeur, pour les lancements sans écran', () => {
+    const entry = readFileSync(join(__dirname, '..', '..', 'index.ts'), 'utf8');
+    const taskFirst = entry.indexOf('./src/reminders/task');
+    const router = entry.indexOf('expo-router/entry');
+    expect(taskFirst).toBeGreaterThanOrEqual(0);
+    expect(router).toBeGreaterThan(taskFirst);
   });
 
   it('la tâche traite « Arrêter » d’un minuteur, et referme la notification', async () => {
@@ -316,13 +412,15 @@ describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', 
       throw new Error(`route inattendue : ${url}`);
     });
     const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    // La vraie forme du paquet natif (`NotificationSerializer.toBundle`) : pour une notification
+    // locale, les données arrivent en JSON texte dans `dataString`, sans objet `data`.
     await executor?.({
       data: {
         actionIdentifier: 'stop',
         notification: {
           request: {
             identifier: 'scheduled-1',
-            content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+            content: { dataString: JSON.stringify({ murphy: 'timer', timerId: TIMER_ID }) },
           },
         },
       },
@@ -332,7 +430,53 @@ describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', 
     expect(expoNotificationsMemory.responses).toContainEqual({ dismissed: 'scheduled-1' });
   });
 
-  it('la tâche laisse le toucher du corps à la réponse initiale, pour ne pas traiter deux fois', async () => {
+  it('la tâche charge les réglages elle-même : l’action part même sans qu’aucun écran les ait chargés', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    // Appli tuée : aucun écran n'a encore chargé les réglages, le store est vide.
+    useSettingsStore.setState({ settings: undefined });
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'stop',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: { dataString: JSON.stringify({ murphy: 'timer', timerId: TIMER_ID }) },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    // L'action n'est pas restée en file : la tâche a chargé les réglages avant d'agir.
+    expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
+    expect(JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]')).toEqual([]);
+  });
+
+  it('la tâche ignore un `dataString` illisible, sans planter', async () => {
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    const result = await executor?.({
+      data: {
+        actionIdentifier: 'stop',
+        notification: {
+          request: { identifier: 'scheduled-1', content: { dataString: 'pas du json' } },
+        },
+      },
+      executionInfo: {},
+    });
+    expect(seen).toEqual([]);
+    expect(expoNotificationsMemory.responses).not.toContainEqual({ dismissed: 'scheduled-1' });
+    expect(result).toBe(ExpoNotifications.BackgroundNotificationTaskResult.NoData);
+  });
+
+  it('la tâche laisse le toucher du corps à la réponse initiale : rien n’est traité deux fois', async () => {
     const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
     await executor?.({
       data: {
@@ -340,13 +484,35 @@ describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', 
         notification: {
           request: {
             identifier: 'scheduled-1',
-            content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+            content: { dataString: JSON.stringify({ murphy: 'timer', timerId: TIMER_ID }) },
           },
         },
       },
       executionInfo: {},
     });
+    // Rien n'est traité par la tâche : pas d'action envoyée, pas de fermeture, pas de page.
     expect(seen).toEqual([]);
+    expect(expoNotificationsMemory.responses).toEqual([]);
+    expect(router.push).not.toHaveBeenCalled();
+    // Le toucher du corps est la réponse initiale : l'appli ouvre la page Rappels, une fois.
+    const spy = jest.spyOn(ExpoNotifications, 'getLastNotificationResponse').mockReturnValue({
+      actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    } as never);
+    try {
+      handleInitialResponse();
+      await flush();
+      expect(router.push).toHaveBeenCalledTimes(1);
+      expect(router.push).toHaveBeenCalledWith('/reminders');
+      expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('l’écouteur ne sert qu’au premier plan : en arrière-plan, il ne traite pas la touche', async () => {
