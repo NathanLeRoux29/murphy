@@ -236,8 +236,9 @@ export async function syncReminders(deps: SyncDeps): Promise<void> {
   const desired = await readPlan(deps);
   // The ask is not awaited: the app's word and the system's dialog wait for the user, the
   // synchronisation does not — a button pressed while a dialog is open must not wait for the
-  // answer. `askPermissions` never opens two asks at once.
-  void askPermissions(deps, desired !== undefined && desired.length > 0);
+  // answer. `askPermissions` never opens two asks at once. A failure of the ask itself is
+  // swallowed: the synchronisation is done, the next one will read the permission again.
+  void askPermissions(deps, desired !== undefined && desired.length > 0).catch(() => undefined);
   if (desired === undefined) return;
   await applyPlan(deps, await planFromPhone(deps, desired));
 }

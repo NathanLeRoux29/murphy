@@ -342,6 +342,30 @@ describe('l’autorisation des notifications', () => {
     expect(built.seen).toContain('request');
   });
 
+  it('une lecture d’autorisation qui échoue ne laisse aucune promesse rejetée sans fin', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () => Promise.reject(new Error('panne de la lecture')),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+      },
+    });
+    const unhandled = jest.fn();
+    const listener = (): void => {
+      unhandled();
+    };
+    process.on('unhandledRejection', listener);
+    try {
+      // La synchronisation ne lève pas, et continue : le rappel est programmé quand même.
+      await expect(syncReminders(built.deps)).resolves.toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(built.scheduleCalls).toHaveLength(1);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  });
+
   it('n’est plus demandée une fois la marque posée', async () => {
     const built = build({
       permissions: {
