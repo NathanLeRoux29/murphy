@@ -1,12 +1,13 @@
 import * as ExpoNotifications from 'expo-notifications';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
+import * as TaskManager from 'expo-task-manager';
 import { Alert, AppState, Platform } from 'react-native';
 
 import { remindersApi } from '../api';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
-import { act, respondToResponse, type RespondDeps } from './respond';
+import { act, respondToResponse, type RespondDeps, type ResponseLike } from './respond';
 import {
   askReminderPermissions,
   createReminderSync,
@@ -157,6 +158,37 @@ export function respondDeps(): RespondDeps {
   };
 }
 
+/**
+ * The task of the buttons when the app is dead: Android triggers it headless, and the bundle runs
+ * from the top — so the task is defined at module load (`TaskManager.defineTask` below), then
+ * registered at start-up. It reads what it needs from the app's own wiring; the touch on the
+ * *body* of a notification opens the app instead and is answered by the initial response.
+ */
+const RESPONSE_TASK = 'murphy-reminders-response';
+
+/** Whether the payload of the task is a touch on a notification, read loosely. */
+function responseOfTask(payload: unknown): ResponseLike | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const { actionIdentifier, notification } = payload as Partial<ResponseLike>;
+  if (typeof actionIdentifier !== 'string') return undefined;
+  if (notification == null) return undefined;
+  if (typeof notification.request !== 'object') return undefined;
+  // Le toucher du corps ouvre l'appli : la réponse initiale le traite, la tâche passe.
+  if (actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER) return undefined;
+  return payload as ResponseLike;
+}
+
+export async function handleResponseTask(payload: unknown): Promise<number> {
+  const response = responseOfTask((payload as { data?: unknown } | null)?.data);
+  if (response === undefined) return ExpoNotifications.BackgroundNotificationTaskResult.NoData;
+  await respondToResponse(response, respondDeps()).catch(() => {
+    // Comme partout : une touche dont l'action a échoué reste en file, rien à dire ici.
+  });
+  return ExpoNotifications.BackgroundNotificationTaskResult.NewData;
+}
+
+TaskManager.defineTask(RESPONSE_TASK, (body) => handleResponseTask(body));
+
 let started = false;
 
 /**
@@ -178,7 +210,10 @@ export function startReminders(): void {
         shouldSetBadge: false,
       }),
   });
+  void ExpoNotifications.registerTaskAsync(RESPONSE_TASK);
+  // The listener only serves the foreground: in the background or dead, the task above acts.
   ExpoNotifications.addNotificationResponseReceivedListener((response) => {
+    if (AppState.currentState !== 'active') return;
     void respondToResponse(response, respondDeps()).catch(() => {
       // A touch whose action failed stays queued: nothing to answer to the user here.
     });
@@ -205,4 +240,6 @@ export function handleInitialResponse(): void {
   void respondToResponse(response, respondDeps()).catch(() => {
     // Like the listener: nothing to answer to the user here.
   });
+  // Answered once: the remembered response is cleared, so nothing reads it again.
+  ExpoNotifications.clearLastNotificationResponse();
 }

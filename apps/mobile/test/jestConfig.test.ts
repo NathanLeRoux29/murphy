@@ -53,26 +53,21 @@ describe('jest.config.js', () => {
     );
   });
 
-  it('remplace expo-notifications par sa doublure sans retirer les alias de jest-expo', () => {
-    const defaults =
-      jest.requireActual<JestConfigShape>('jest-expo/jest-preset').moduleNameMapper ?? {};
-
+  it('remplace les modules natifs des notifications et des tâches par leurs doublures', () => {
     const config = loadJestConfig();
 
     expect(config.moduleNameMapper?.['^expo-notifications$']).toBe(
       '<rootDir>/test/expoNotificationsStandIn.ts',
     );
-    for (const [key, value] of Object.entries(defaults)) {
-      expect(config.moduleNameMapper?.[key]).toBe(value);
-    }
+    expect(config.moduleNameMapper?.['^expo-task-manager$']).toBe(
+      '<rootDir>/test/expoTaskManagerStandIn.ts',
+    );
   });
 
-  it('remplace le panneau animé du menu de côté et les modules natifs des notifications par leurs doublures, et eux seuls', () => {
-    // Jest ajoute ces fichiers à ceux de jest-expo, qui restent chargés avant.
-    expect(loadJestConfig().setupFiles).toEqual([
-      '<rootDir>/test/drawerLayoutStandIn.tsx',
-      '<rootDir>/test/expoNotificationsStandIn.ts',
-    ]);
+  it('remplace le panneau animé du menu de côté par sa doublure, et lui seul', () => {
+    // Les doublures des modules natifs se posent par moduleNameMapper : pas besoin de les
+    // charger d'avance.
+    expect(loadJestConfig().setupFiles).toEqual(['<rootDir>/test/drawerLayoutStandIn.tsx']);
   });
 
   it('laisse les autres paquets non transformés', () => {

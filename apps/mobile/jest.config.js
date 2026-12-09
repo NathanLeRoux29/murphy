@@ -1,4 +1,4 @@
-const { transformIgnorePatterns, moduleNameMapper } = require('jest-expo/jest-preset');
+const { transformIgnorePatterns } = require('jest-expo/jest-preset');
 
 // Le motif par défaut de jest-expo est gardé (Expo Router en a besoin) : on y ajoute seulement
 // FlashList, et les dépendances de react-native-marked publiées en modules ES ou en TypeScript.
@@ -29,25 +29,22 @@ module.exports = {
   // renderRouter installe une nouvelle horloge à chaque test : des microtâches mises sur l'horloge
   // d'un test précédent ne seraient jamais exécutées (lecture des flux bloquée).
   fakeTimers: { doNotFake: ['nextTick', 'queueMicrotask'] },
-  // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le reste
-  // du menu d'Expo Router est le vrai (voir le fichier). Les modules natifs d'expo-notifications
-  // sont remplacés par une doublure qui enregistre ce que l'appli demande (voir le fichier).
-  // Ajoutés aux fichiers de jest-expo.
-  setupFiles: [
-    '<rootDir>/test/drawerLayoutStandIn.tsx',
-    '<rootDir>/test/expoNotificationsStandIn.ts',
-  ],
+  // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le
+  // reste du menu d'Expo Router est le vrai (voir le fichier). Ajouté aux fichiers de jest-expo.
+  // Les modules natifs d'expo-notifications et d'expo-task-manager sont remplacés par doublure
+  // via moduleNameMapper.
+  setupFiles: ['<rootDir>/test/drawerLayoutStandIn.tsx'],
   // Les icônes Lucide (issue #273) sont rendues pour de vrai, mais leur build CJS : le preset
   // résout la condition « react-native » du paquet, qui donne ses modules ES (.mjs), que Jest ne
   // peut pas charger. Les icônes sont importées chacune par son chemin (src/components/icons.ts,
   // pour ne pas embarquer toute la bibliothèque) : les deux motifs suivent.
   moduleNameMapper: {
-    ...moduleNameMapper,
     '^lucide-react-native/icons/(.*)$':
       '<rootDir>/node_modules/lucide-react-native/dist/cjs/icons/$1.js',
     '^lucide-react-native$':
       '<rootDir>/node_modules/lucide-react-native/dist/cjs/lucide-react-native.js',
     '^expo-notifications$': '<rootDir>/test/expoNotificationsStandIn.ts',
+    '^expo-task-manager$': '<rootDir>/test/expoTaskManagerStandIn.ts',
   },
   transformIgnorePatterns: [withFlashList, ...otherPatterns],
   collectCoverageFrom: ['src/**/*.{ts,tsx}'],

@@ -13,6 +13,8 @@
  */
 
 export const AndroidImportance = { DEFAULT: 5, HIGH: 6, MAX: 7 } as const;
+export const BackgroundNotificationTaskResult = { NewData: 0, NoData: 1, Failed: 2 } as const;
+export const DEFAULT_ACTION_IDENTIFIER = 'expo.modules.notifications.actions.DEFAULT';
 export const AndroidAudioUsage = { ALARM: 4, NOTIFICATION: 5 } as const;
 export const AndroidAudioContentType = { SONIFICATION: 4 } as const;
 export const SchedulableTriggerInputTypes = {
@@ -33,6 +35,8 @@ const memory = {
   scheduled: new Map<string, { content: unknown; trigger: unknown }>(),
   handler: null as unknown,
   responses: [] as unknown[],
+  registeredTasks: [] as string[],
+  clearedLastResponse: false,
   nextId: 1,
 };
 
@@ -44,6 +48,8 @@ export function resetExpoNotifications(): void {
   memory.scheduled.clear();
   memory.handler = null;
   memory.responses.length = 0;
+  memory.registeredTasks.length = 0;
+  memory.clearedLastResponse = false;
   memory.nextId = 1;
 }
 
@@ -96,6 +102,13 @@ export const mockExpoNotifications = {
     memory.responses.push({ dismissed: id });
     return Promise.resolve();
   },
+  registerTaskAsync: (taskName: string) => {
+    memory.registeredTasks.push(taskName);
+    return Promise.resolve(null);
+  },
+  clearLastNotificationResponse: () => {
+    memory.clearedLastResponse = true;
+  },
   addNotificationResponseReceivedListener: (listener: (response: unknown) => void) => {
     memory.responses.push({ listener });
     return { remove: () => undefined };
@@ -124,6 +137,8 @@ export const {
   cancelScheduledNotificationAsync,
   getAllScheduledNotificationsAsync,
   dismissNotificationAsync,
+  registerTaskAsync,
+  clearLastNotificationResponse,
   addNotificationResponseReceivedListener,
   addNotificationsReceivedListener,
   getLastNotificationResponse,

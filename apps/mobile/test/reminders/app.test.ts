@@ -1,5 +1,6 @@
 import * as ExpoNotifications from 'expo-notifications';
 import { expoNotificationsMemory, resetExpoNotifications } from '../expoNotificationsStandIn';
+import { expoTaskManagerMemory } from '../expoTaskManagerStandIn';
 
 import {
   handleInitialResponse,
@@ -8,6 +9,7 @@ import {
   syncAppReminders,
 } from '../../src/reminders/app';
 import { respondToResponse } from '../../src/reminders/respond';
+import { AppState } from 'react-native';
 import { resetSecureStore, secureStoreData } from '../secureStore';
 
 /**
@@ -103,6 +105,10 @@ async function flush(): Promise<void> {
   }
 }
 
+// L'écouteur des touches est posé une seule fois par lancement : il est capté au démarrage pour
+// les tests suivants (la mémoire de la doublure est vidée entre deux tests).
+let responseListener: ((response: unknown) => void) | undefined;
+
 describe('le démarrage des rappels', () => {
   it('crée les canaux et les catégories, et écoute les touches', async () => {
     startReminders();
@@ -116,6 +122,11 @@ describe('le démarrage des rappels', () => {
     expect(expoNotificationsMemory.responses.some((one) => 'listener' in (one as object))).toBe(
       true,
     );
+    responseListener = (
+      expoNotificationsMemory.responses.find((one) => 'listener' in (one as object)) as {
+        listener: (response: unknown) => void;
+      }
+    ).listener;
     // Le démarrage est unique : un second appel ne redemande rien.
     startReminders();
     expect(expoNotificationsMemory.channels.size).toBeLessThanOrEqual(3);
@@ -284,5 +295,95 @@ describe('les touches sur les notifications, via les dépendances de réponse', 
     // L'arrêt est envoyé, la notification refermée, puis la synchronisation suit.
     expect(seen.map(pathOf)).toEqual([`/timers/${TIMER_ID}/cancel`, '/reminders', '/timers']);
     expect(dismissed).toEqual(['scheduled-1']);
+  });
+});
+
+describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', () => {
+  it('est définie au niveau du module', () => {
+    expect(expoTaskManagerMemory.tasks.has('murphy-reminders-response')).toBe(true);
+  });
+
+  it('la tâche traite « Arrêter » d’un minuteur, et referme la notification', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'stop',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
+    expect(expoNotificationsMemory.responses).toContainEqual({ dismissed: 'scheduled-1' });
+  });
+
+  it('la tâche laisse le toucher du corps à la réponse initiale, pour ne pas traiter deux fois', async () => {
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    expect(seen).toEqual([]);
+  });
+
+  it('l’écouteur ne sert qu’au premier plan : en arrière-plan, il ne traite pas la touche', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const listener = responseListener;
+    if (listener === undefined) throw new Error('écouteur manquant');
+    // En arrière-plan : la tâche s'en charge, l'écouteur ne fait rien.
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'background' });
+    listener({
+      actionIdentifier: 'stop',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    });
+    await flush();
+    expect(seen).toEqual([]);
+    // Au premier plan : l'écouteur traite la touche.
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+    listener({
+      actionIdentifier: 'stop',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    });
+    await flush();
+    expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
   });
 });
