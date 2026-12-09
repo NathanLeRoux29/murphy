@@ -3,7 +3,10 @@ import {
   listItemCheckedRequestSchema,
   listItemTextRequestSchema,
   listItemsAddRequestSchema,
+  MAX_LIST_ITEMS_PER_LIST,
+  type List,
   type ListDetailResponse,
+  type ListItem,
   type ListItemsAddResponse,
   type ListsListResponse,
 } from '@murphy/shared';
@@ -14,6 +17,7 @@ import {
   INVALID_LIST_NAME,
   ListError,
   LIST_ITEM_NOT_FOUND,
+  LIST_ITEMS_OVERFLOW,
   LIST_NOT_FOUND,
 } from '../db/lists.js';
 import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
@@ -53,6 +57,15 @@ function write<T>(fn: () => T): T {
   }
 }
 
+/**
+ * More items in one body than a list can hold: refused with the overflow message of the store,
+ * before the schema, whose own refusal would speak of the length of a text.
+ */
+function tooManyItems(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null || !('items' in body)) return false;
+  return Array.isArray(body.items) && body.items.length > MAX_LIST_ITEMS_PER_LIST;
+}
+
 /** The name of the body, validated with the shared schema (the store checks it again). */
 function bodyName(body: unknown): string {
   const parsed = listNameRequestSchema.safeParse(body);
@@ -72,7 +85,7 @@ function ids(params: unknown): { id: string; itemId: string } {
 export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }, done) => {
   app.get('/lists', (): ListsListResponse => ({ lists: db.lists.list() }));
 
-  app.post('/lists', (request, reply) => {
+  app.post('/lists', (request, reply): List => {
     const list = write(() => db.lists.create(bodyName(request.body)));
     void reply.code(201);
     return list;
@@ -85,7 +98,7 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
     return read;
   });
 
-  app.patch('/lists/:id', (request) => {
+  app.patch('/lists/:id', (request): List => {
     const id = parseId(request.params, INVALID_LIST_ID);
     return write(() => db.lists.rename(id, bodyName(request.body)));
   });
@@ -98,6 +111,7 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
 
   app.post('/lists/:id/items', (request, reply): ListItemsAddResponse => {
     const id = parseId(request.params, INVALID_LIST_ID);
+    if (tooManyItems(request.body)) throw conflict(LIST_ITEMS_OVERFLOW);
     const parsed = listItemsAddRequestSchema.safeParse(request.body);
     if (!parsed.success) throw invalidRequest(INVALID_ITEM_TEXT);
     const items = write(() => db.lists.addItems(id, parsed.data.items));
@@ -105,14 +119,14 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
     return { items };
   });
 
-  app.patch('/lists/:id/items/:itemId', (request) => {
+  app.patch('/lists/:id/items/:itemId', (request): ListItem => {
     const { id, itemId } = ids(request.params);
     const parsed = listItemTextRequestSchema.safeParse(request.body);
     if (!parsed.success) throw invalidRequest(INVALID_ITEM_TEXT);
     return write(() => db.lists.setItemText(id, itemId, parsed.data.text));
   });
 
-  app.patch('/lists/:id/items/:itemId/checked', (request) => {
+  app.patch('/lists/:id/items/:itemId/checked', (request): ListItem => {
     const { id, itemId } = ids(request.params);
     const parsed = listItemCheckedRequestSchema.safeParse(request.body);
     if (!parsed.success) throw invalidRequest(INVALID_CHECKED);

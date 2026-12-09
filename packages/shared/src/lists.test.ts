@@ -46,6 +46,10 @@ describe('cleanListText', () => {
     expect(listNameSchema.parse(decomposed)).toBe('É'.repeat(25));
   });
 
+  it('composes once the hidden characters are gone, even one between a letter and its accent', () => {
+    expect(cleanListText('Cafe​́')).toBe('Café');
+  });
+
   it('does not cut: the caller refuses beyond the limit', () => {
     expect(cleanListText(`  ${'x'.repeat(41)}  `)).toBe('x'.repeat(41));
   });

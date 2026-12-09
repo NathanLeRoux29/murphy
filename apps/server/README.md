@@ -1167,27 +1167,27 @@ Un **élément** a la forme `{ "id", "listId", "text", "checked", "checkedAt" }`
 
 - **Nom** : de 1 à 40 caractères, après le nettoyage ci-dessous. Il est unique **sans tenir compte de la casse ni des accents** : « Épicerie », « épicerie » et « EPICERIE » sont la même liste. Le nom affiché garde la casse et les accents saisis.
 - **Texte d'un élément** : de 1 à 120 caractères, après le même nettoyage.
-- **Nettoyage** : les caractères invisibles partent, les blancs invisibles et les sauts de ligne deviennent des espaces, les espaces sont réduites à une et les bords sont rognés, et le texte est ramené à sa forme composée NFC avant de compter. Un nom ou un texte vide après nettoyage est refusé. Les longueurs se comptent en points de code Unicode.
+- **Nettoyage** : les caractères invisibles partent, les blancs invisibles (le blanc braille, les blancs coréens), les sauts de ligne et les caractères de contrôle deviennent des espaces, les espaces sont réduites à une et les bords sont rognés ; enfin le texte est ramené à sa forme composée NFC, avant de compter. Un nom ou un texte vide après nettoyage est refusé. Les longueurs se comptent en points de code Unicode.
 - **Plafonds** : **50 listes** au plus, et **300 éléments par liste**. Un ajout de plusieurs éléments qui dépasserait le plafond est refusé **en entier** : rien n'est ajouté.
 - **Ordre** : un élément ajouté va **à la fin des à faire**. Cocher le fait descendre parmi les cochés, qui se lisent **du plus récemment coché au plus ancien** ; le décocher le remet **à la fin des à faire**. La position n'est jamais montrée : elle ne sert qu'à l'ordre.
 - **`updatedAt`** de la liste avance à chaque changement qui la touche : renommage, ajout, cochage, décochage, changement de texte, suppression d'un élément ou des cochés. `GET /lists` rend les listes de la plus récemment touchée à la plus ancienne.
 
-Toutes derrière le code d'accès, comme le reste ; `:id` désigne une liste, `:itemId` un élément. Les éléments ajoutés reviennent dans l'ordre du corps. Lire une liste (`GET /lists/:id`) rend ses éléments d'un seul tenant : les à faire d'abord, dans l'ordre, puis les cochés.
+Les routes des listes (voir [Routes](#routes)) sont toutes derrière le code d'accès, comme le reste ; `:id` désigne une liste, `:itemId` un élément. Les éléments ajoutés reviennent dans l'ordre du corps. Lire une liste (`GET /lists/:id`) rend ses éléments d'un seul tenant : les à faire d'abord, dans l'ordre, puis les cochés.
 
 ### Erreurs des listes
 
-| Statut | `code`            | Message                                                                          | Quand                                                                                            |
-| ------ | ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `400`  | `invalid_request` | `Identifiant de liste invalide.` ou `Identifiant d'élément invalide.`            | `:id` ou `:itemId` n'est pas un UUID. Vérifié avant le corps.                                    |
-| `400`  | `invalid_request` | `Le nom doit contenir entre 1 et 40 caractères.`                                 | Corps absent, `name` absent, vide, trop long, ou qui n'est pas du texte                          |
-| `400`  | `invalid_request` | `L'élément doit contenir entre 1 et 120 caractères.`                             | Corps d'ajout sans `items` texte, vide, ou avec un texte invalide ; texte de changement invalide |
-| `400`  | `invalid_request` | `La case à cocher doit être vraie ou fausse.`                                    | Corps de cochage sans `checked` booléen                                                          |
-| `404`  | `not_found`       | `Liste introuvable.`                                                             | Aucune liste avec cet identifiant                                                                |
-| `404`  | `not_found`       | `Élément introuvable.`                                                           | Aucun élément avec cet identifiant dans cette liste                                              |
-| `409`  | `conflict`        | `Une liste porte déjà ce nom.`                                                   | Création ou renommage vers un nom pris, sans casse ni accents                                    |
-| `409`  | `conflict`        | `Tu as 50 listes : supprime d'abord une liste.`                                  | Création d'une 51ᵉ liste                                                                         |
-| `409`  | `conflict`        | `Cette liste est pleine (300 éléments) : supprime d'abord des éléments.`         | Ajout d'un élément dans une liste de 300                                                         |
-| `409`  | `conflict`        | `Cet ajout dépasserait la limite de 300 éléments par liste : rien n'est ajouté.` | Ajout de plusieurs éléments qui dépasserait le plafond : rien n'est ajouté                       |
+| Statut | `code`            | Message                                                                          | Quand                                                                                                   |
+| ------ | ----------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de liste invalide.` ou `Identifiant d'élément invalide.`            | `:id` ou `:itemId` n'est pas un UUID. Vérifié avant le corps.                                           |
+| `400`  | `invalid_request` | `Le nom doit contenir entre 1 et 40 caractères.`                                 | Corps absent, `name` absent, vide, trop long, ou qui n'est pas du texte                                 |
+| `400`  | `invalid_request` | `L'élément doit contenir entre 1 et 120 caractères.`                             | Corps d'ajout sans `items` texte, vide, ou avec un texte invalide ; texte de changement invalide        |
+| `400`  | `invalid_request` | `La case à cocher doit être vraie ou fausse.`                                    | Corps de cochage sans `checked` booléen                                                                 |
+| `404`  | `not_found`       | `Liste introuvable.`                                                             | Aucune liste avec cet identifiant                                                                       |
+| `404`  | `not_found`       | `Élément introuvable.`                                                           | Aucun élément avec cet identifiant dans cette liste                                                     |
+| `409`  | `conflict`        | `Une liste porte déjà ce nom.`                                                   | Création ou renommage vers un nom pris, sans casse ni accents                                           |
+| `409`  | `conflict`        | `Tu as 50 listes : supprime d'abord une liste.`                                  | Création d'une 51ᵉ liste                                                                                |
+| `409`  | `conflict`        | `Cette liste est pleine (300 éléments) : supprime d'abord des éléments.`         | Ajout d'un élément dans une liste de 300                                                                |
+| `409`  | `conflict`        | `Cet ajout dépasserait la limite de 300 éléments par liste : rien n'est ajouté.` | Ajout de plusieurs éléments qui dépasserait le plafond, ou de plus de 300 d'un coup : rien n'est ajouté |
 
 ### Ce qui reste, ce qui part
 

@@ -19,14 +19,16 @@ const SPACING = /[\p{Cc}\p{Z}]+/gu;
 /**
  * One line of visible text, as a list name or an item must be: controls and separators become
  * spaces, and so do the blank fillers; the other hidden characters are removed
- * (`withoutHiddenCharacters`); the spaces are collapsed and the edges trimmed. Empty or beyond
- * the limit after this is the caller's to refuse.
+ * (`withoutHiddenCharacters`); the spaces are collapsed and the edges trimmed; last, the text is
+ * composed to NFC, so that a letter and its accent split by a hidden character count as one.
+ * Empty or beyond the limit after this is the caller's to refuse.
  */
 export function cleanListText(value: string): string {
-  return withoutHiddenCharacters(value.normalize('NFC').replace(SPACING, ' '))
+  return withoutHiddenCharacters(value.replace(SPACING, ' '))
     .replace(SPACING, ' ')
     .replace(/ +/gu, ' ')
-    .trim();
+    .trim()
+    .normalize('NFC');
 }
 
 /** A name of list, or a text of item: cleaned, one line, 1 to `max` code points. */

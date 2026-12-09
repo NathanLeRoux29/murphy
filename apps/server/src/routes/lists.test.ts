@@ -283,14 +283,7 @@ describe('lists routes', () => {
     it('refuses a body without a text (400)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');
-      const beyond = Array.from({ length: MAX_LIST_ITEMS_PER_LIST + 1 }, () => 'x');
-      for (const payload of [
-        {},
-        { items: [] },
-        { items: [''] },
-        { items: 'lait' },
-        { items: beyond },
-      ]) {
+      for (const payload of [{}, { items: [] }, { items: [''] }, { items: 'lait' }]) {
         const response = await app.inject({
           method: 'POST',
           url: `/lists/${list.id}/items`,
@@ -318,6 +311,20 @@ describe('lists routes', () => {
       expect(response.statusCode).toBe(409);
       expectError(response.json(), 'conflict', ITEMS_OVERFLOW);
       expect(db.lists.get(list.id)?.items).toHaveLength(MAX_LIST_ITEMS_PER_LIST - 1);
+    });
+
+    it('refuses more items in one body than a list holds, with the overflow message (409)', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      const response = await app.inject({
+        method: 'POST',
+        url: `/lists/${list.id}/items`,
+        headers: authHeaders,
+        payload: { items: Array.from({ length: MAX_LIST_ITEMS_PER_LIST + 1 }, () => 'x') },
+      });
+      expect(response.statusCode).toBe(409);
+      expectError(response.json(), 'conflict', ITEMS_OVERFLOW);
+      expect(db.lists.get(list.id)?.items).toHaveLength(0);
     });
 
     it('refuses an addition into a full list (409)', async () => {
@@ -676,12 +683,14 @@ describe('lists routes', () => {
         headers: authHeaders,
         payload: { checked: true },
       });
+      const checkedAgain = await updatedAt();
+      expect(checkedAgain).toBeGreaterThan(removed);
       await app.inject({
         method: 'DELETE',
         url: `/lists/${list.id}/checked`,
         headers: authHeaders,
       });
-      expect(await updatedAt()).toBeGreaterThan(removed);
+      expect(await updatedAt()).toBeGreaterThan(checkedAgain);
     });
   });
 

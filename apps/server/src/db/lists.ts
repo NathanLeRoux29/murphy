@@ -45,7 +45,7 @@ export const INVALID_ITEM_TEXT = `L'élément doit contenir entre 1 et ${String(
 const LIST_NAME_TAKEN = 'Une liste porte déjà ce nom.';
 const LISTS_FULL = `Tu as ${String(MAX_LISTS)} listes : supprime d'abord une liste.`;
 const LIST_ITEMS_FULL = `Cette liste est pleine (${String(MAX_LIST_ITEMS_PER_LIST)} éléments) : supprime d'abord des éléments.`;
-const LIST_ITEMS_OVERFLOW = `Cet ajout dépasserait la limite de ${String(MAX_LIST_ITEMS_PER_LIST)} éléments par liste : rien n'est ajouté.`;
+export const LIST_ITEMS_OVERFLOW = `Cet ajout dépasserait la limite de ${String(MAX_LIST_ITEMS_PER_LIST)} éléments par liste : rien n'est ajouté.`;
 export const LIST_NOT_FOUND = 'Liste introuvable.';
 export const LIST_ITEM_NOT_FOUND = 'Élément introuvable.';
 
