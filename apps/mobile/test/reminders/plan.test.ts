@@ -223,8 +223,11 @@ describe('les occurrences d’un rappel répété, les 30 prochains jours', () =
       [],
       NOW,
     );
+    // Exactement 30 sonneries : la première est le dueAt (07:00 UTC), puis une par jour,
+    // la dernière tombant avant l'horizon du jour 30.
+    expect(desired.length).toBe(30);
     expect(desired[desired.length - 1]?.date).toBeLessThanOrEqual(HORIZON);
-    expect(desired.length).toBeGreaterThanOrEqual(29);
+    expect(desired[desired.length - 1]?.date).toBeGreaterThan(HORIZON - 24 * 60 * 60 * 1000);
   });
 });
 

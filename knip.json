@@ -8,12 +8,7 @@
       "project": ["src/**/*.ts"]
     },
     "apps/mobile": {
-      "ignoreDependencies": [
-        "react-native-drawer-layout",
-        // Résolu par le mapper de moduleNameMapper du preset de jest-expo (react-native-vector-icons),
-        // pas par l'appli elle-même : knip lit le résultat du calcul, preset inclus.
-        "@expo/vector-icons"
-      ]
+      "ignoreDependencies": ["react-native-drawer-layout"]
     },
     "apps/server": {
       // mathjs n'est appelé que depuis la chaîne qui construit le worker de calculate :

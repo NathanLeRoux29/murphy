@@ -88,7 +88,7 @@ export async function replayActions(
  * The most actions the queue holds: beyond that, the oldest leave first — the queue stays
  * bounded on a phone that stays offline for a long time, at the cost of the oldest presses.
  */
-export const QUEUE_LIMIT = 50;
+const QUEUE_LIMIT = 50;
 
 /** Keeps at most the last `QUEUE_LIMIT` actions: the oldest ones leave first. */
 export function capQueue(queue: readonly QueuedAction[]): QueuedAction[] {

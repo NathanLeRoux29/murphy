@@ -28,5 +28,13 @@ export const TaskManager = {
   isTaskDefined: (taskName: string): boolean => memory.tasks.has(taskName),
 };
 
+/** The real module exports `defineTask` at the first level: `import * as TaskManager` reads it there. */
+export const defineTask: typeof TaskManager.defineTask = (name, executor) => {
+  TaskManager.defineTask(name, executor);
+};
+export const isTaskDefined: typeof TaskManager.isTaskDefined = (name) => {
+  return TaskManager.isTaskDefined(name);
+};
+
 /** The memory of the stand-in, for the tests that read or invoke what the app defined. */
 export const expoTaskManagerMemory = memory;

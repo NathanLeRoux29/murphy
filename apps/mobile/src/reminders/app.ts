@@ -178,7 +178,7 @@ function responseOfTask(payload: unknown): ResponseLike | undefined {
   return payload as ResponseLike;
 }
 
-export async function handleResponseTask(payload: unknown): Promise<number> {
+async function handleResponseTask(payload: unknown): Promise<number> {
   const response = responseOfTask((payload as { data?: unknown } | null)?.data);
   if (response === undefined) return ExpoNotifications.BackgroundNotificationTaskResult.NoData;
   await respondToResponse(response, respondDeps()).catch(() => {

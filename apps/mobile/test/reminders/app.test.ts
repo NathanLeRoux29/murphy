@@ -233,6 +233,8 @@ describe('la réponse initiale, appli ouverte par une notification', () => {
     await flush();
     // L'arrêt, puis la synchronisation qu'il déclenche.
     expect(seen.map(pathOf)).toEqual([`/timers/${TIMER_ID}/cancel`, '/reminders', '/timers']);
+    // Traité une fois : la réponse mémorisée est effacée après coup.
+    expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
   });
 
   it('sans réponse en mémoire, ne fait rien', () => {

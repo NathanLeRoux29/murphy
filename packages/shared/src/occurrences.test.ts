@@ -300,6 +300,21 @@ describe('nextOccurrence, guarded', () => {
     expect(() => after(utc(2026, 12, 14, 7, 0), { kind: 'none' })).toThrow();
   });
 
+  it('refuses an hour of the series that no day holds, and the ones outside the day', () => {
+    const dueAt = utc(2026, 12, 14, 7, 0);
+    for (const anchorMinutes of [24 * 60, -1, 0.5]) {
+      expect(() =>
+        nextOccurrence({
+          dueAt,
+          now: 0,
+          anchorMinutes,
+          repeat: { kind: 'daily' },
+          timeZone: 'Europe/Paris',
+        }),
+      ).toThrow();
+    }
+  });
+
   it('catches up over years without looping for long', () => {
     const start = Date.now();
     const next = nextOccurrence({
@@ -349,22 +364,5 @@ describe('onOccurrence', () => {
     expect(
       onOccurrence(utc(2026, 1, 31, 22, 0), { kind: 'monthly', monthDay: 31 }, 'Europe/Paris'),
     ).toBe(true);
-  });
-});
-
-describe('nextOccurrence, guarded', () => {
-  it('refuses an hour of the series that no day holds, and the ones outside the day', () => {
-    const dueAt = utc(2026, 12, 14, 7, 0);
-    for (const anchorMinutes of [24 * 60, -1, 0.5]) {
-      expect(() =>
-        nextOccurrence({
-          dueAt,
-          now: 0,
-          anchorMinutes,
-          repeat: { kind: 'daily' },
-          timeZone: 'Europe/Paris',
-        }),
-      ).toThrow();
-    }
   });
 });
