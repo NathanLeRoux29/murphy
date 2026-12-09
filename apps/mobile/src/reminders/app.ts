@@ -147,17 +147,19 @@ async function awaitedSync(ms: number): Promise<void> {
 /**
  * The stand-in of a report pressed while the server was out of reach: a notification rings at
  * `ringsAt`, carrying the reminder's identity so the next synchronisation replaces it with the
- * occurrence the server holds.
+ * occurrence the server holds. Gives back how to cancel it: a report the server refuses for good
+ * (a reminder gone, a conflict) must not leave a stand-in behind.
  */
 async function scheduleSnoozeStandIn(
   standIn: { reminderId: string; minutes: 10 | 60 },
   ringsAt: number,
   title?: string,
-): Promise<void> {
+): Promise<() => Promise<void>> {
   const dueAt = new Date(ringsAt).toISOString();
   const content = snoozeStandInContent(title, ringsAt);
+  const identifier = reminderKey(standIn.reminderId, dueAt, content.title, content.body);
   await notifications.scheduleNotificationAsync({
-    identifier: reminderKey(standIn.reminderId, dueAt, content.title, content.body),
+    identifier,
     content: {
       title: content.title,
       body: content.body,
@@ -176,6 +178,7 @@ async function scheduleSnoozeStandIn(
       channelId: REMINDERS_CHANNEL,
     },
   });
+  return () => notifications.cancelScheduledNotificationAsync(identifier);
 }
 
 /** What a touch on a notification does, wired to the real app. */

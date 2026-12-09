@@ -116,6 +116,18 @@ describe('le rejeu de la file', () => {
     ]);
   });
 
+  it('quitte la file pour une action que le serveur refuse pour de bon (« gone »), comme un succès', async () => {
+    const sent: QueuedAction[] = [];
+    const remaining = await replayActions([snooze(10)], (action) => {
+      sent.push(action);
+      return Promise.resolve('gone');
+    });
+    // L'action est abandonnée sans être renvoyée : elle ne reviendra pas à la synchronisation
+    // suivante.
+    expect(sent).toEqual([snooze(10)]);
+    expect(remaining).toEqual([]);
+  });
+
   it('garde les actions quand le serveur est injoignable, sans dater de refus', async () => {
     const remaining = await replayActions([snooze(10), snooze(60)], () =>
       Promise.resolve('unreachable'),

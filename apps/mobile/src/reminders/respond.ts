@@ -225,9 +225,10 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
  * even while the send hangs, the synchronisation will replay it. A report then gets its local
  * stand-in right away: a notification rings at now + the report's minutes, so the ring exists
  * even if the app dies before the synchronisation could program the occurrence the server holds;
- * the next synchronisation replaces it. Only the pressed action is then sent — the replay of the
- * rest of the queue belongs to the synchronisation, and an app that is dying has no use for the
- * extra sends.
+ * the next synchronisation replaces it — unless the server answered that the reminder is gone or
+ * in conflict, in which case the stand-in is cancelled: it would ring for a reminder that no
+ * longer exists. Only the pressed action is then sent — the replay of the rest of the queue
+ * belongs to the synchronisation, and an app that is dying has no use for the extra sends.
  */
 export async function act(
   action: QueuedAction,
@@ -235,10 +236,11 @@ export async function act(
     queueStorage: QueueStorage;
     send: (queued: QueuedAction) => Promise<SendOutcome>;
     now?: () => number;
+    /** Schedules the stand-in, and gives back how to cancel it. */
     snoozeStandIn?: (
       standIn: { reminderId: string; minutes: 10 | 60 },
       ringsAt: number,
-    ) => Promise<void>;
+    ) => Promise<() => Promise<void>>;
   },
 ): Promise<void> {
   const now = deps.now ?? (() => Date.now());
@@ -249,8 +251,9 @@ export async function act(
   // entre deux synchronisations.
   const queue = capQueue(mergeAction(parseQueue(deps.queueStorage), stamped));
   await saveQueue(deps.queueStorage, queue);
+  let cancelStandIn: (() => Promise<void>) | undefined;
   if (stamped.kind === 'reminder-snooze') {
-    await deps.snoozeStandIn?.(
+    cancelStandIn = await deps.snoozeStandIn?.(
       { reminderId: stamped.reminderId, minutes: stamped.minutes },
       now() + stamped.minutes * 60_000,
     );
@@ -261,12 +264,14 @@ export async function act(
   } catch {
     outcome = 'unreachable';
   }
-  if (outcome === 'done') {
-    // Le serveur a pris l'action : elle quitte la file que la presse venait d'écrire.
+  if (outcome === 'done' || outcome === 'gone') {
+    // Le serveur a pris l'action, ou ne la prendra jamais (rappel disparu, conflit) : elle
+    // quitte la file que la presse venait d'écrire.
     await saveQueue(
       deps.queueStorage,
       queue.filter((one) => one !== stamped),
     );
+    if (outcome === 'gone') await cancelStandIn?.();
   } else if (outcome === 'refused') {
     // Premier refus du serveur pour cette action : le délai des sept jours part de là.
     await saveQueue(

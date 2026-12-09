@@ -99,13 +99,16 @@ export function mergeAction(queue: readonly QueuedAction[], action: QueuedAction
 
 /**
  * What a send did, as the replay reads it: `done` — the server took the action, or will never
- * take it (a reminder gone, a request it cannot accept, a conflicting state — the action is then
- * abandoned), so it leaves the queue; `refused` — the server answered without taking it (a
- * refused access code, too many requests, a failure of its own, an unreadable answer), so the
- * action waits, and the seven-day count runs from the first such answer; `unreachable` — the
- * server said nothing (out of reach), the action waits and the count does not run.
+ * take it because the request itself cannot be accepted (an occurrence it rejects, for instance
+ * — the action is then abandoned), so it leaves the queue; `gone` — the server answered that its
+ * object is gone or in conflict (a reminder deleted, a conflicting state — the action is
+ * abandoned too, but it must not ring a stand-in), so it leaves the queue as well; `refused` —
+ * the server answered without taking it (a refused access code, too many requests, a failure of
+ * its own, an unreadable answer), so the action waits, and the seven-day count runs from the
+ * first such answer; `unreachable` — the server said nothing (out of reach), the action waits
+ * and the count does not run.
  */
-export type SendOutcome = 'done' | 'refused' | 'unreachable';
+export type SendOutcome = 'done' | 'gone' | 'refused' | 'unreachable';
 
 /**
  * An action the server refused is abandoned after this long: a 401 would otherwise replay it at
@@ -137,7 +140,7 @@ export async function replayActions(
     } catch {
       outcome = 'unreachable';
     }
-    if (outcome === 'done') continue;
+    if (outcome === 'done' || outcome === 'gone') continue;
     remaining.push(
       outcome === 'refused' && action.refusedAt === undefined
         ? { ...action, refusedAt: now() }

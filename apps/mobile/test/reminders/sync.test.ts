@@ -3,6 +3,7 @@ import { act } from '../../src/reminders/respond';
 import {
   askReminderPermissions,
   createReminderSync,
+  senderOf,
   syncReminders,
   type SyncDeps,
 } from '../../src/reminders/sync';
@@ -255,6 +256,38 @@ describe('la synchronisation', () => {
     built.deps.reminders.listReminders = () => Promise.reject(new ApiError({ kind: 'offline' }));
     await expect(syncReminders(built.deps)).resolves.toBeUndefined();
     expect(built.scheduleCalls).toEqual([]);
+  });
+});
+
+describe('la sortie de l’émetteur', () => {
+  const OCCURRENCE = '2026-12-06T17:30:00.000Z';
+  const report = {
+    kind: 'reminder-snooze' as const,
+    reminderId: REMINDER_ID,
+    minutes: 10 as const,
+    dueAt: OCCURRENCE,
+  };
+
+  it.each([
+    ['rappel disparu (404)', 404, 'not_found'],
+    ['conflit (409)', 409, 'conflict'],
+  ] as const)(
+    '%s : sortie « gone », l’action quitte la file sans sonnerie de secours',
+    async (_nom, status, code) => {
+      const built = build();
+      built.deps.reminders.snoozeReminder = () =>
+        Promise.reject(new ApiError({ kind: 'server', status, code, message: 'Non.' }));
+      await expect(senderOf(built.deps)(report)).resolves.toBe('gone');
+    },
+  );
+
+  it('demande invalide (400) : sortie « done », comme une action prise', async () => {
+    const built = build();
+    built.deps.reminders.snoozeReminder = () =>
+      Promise.reject(
+        new ApiError({ kind: 'server', status: 400, code: 'invalid_request', message: 'Passée.' }),
+      );
+    await expect(senderOf(built.deps)(report)).resolves.toBe('done');
   });
 });
 

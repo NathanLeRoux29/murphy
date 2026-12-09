@@ -283,7 +283,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
         now: () => NOW,
         snoozeStandIn: (standIn, ringsAt) => {
           standIns.push({ reminderId: standIn.reminderId, minutes: standIn.minutes, ringsAt });
-          return Promise.resolve();
+          return Promise.resolve(() => Promise.resolve());
         },
       },
     );
@@ -314,7 +314,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
         now: () => NOW,
         snoozeStandIn: (_standIn, ringsAt) => {
           standIns.push(ringsAt);
-          return Promise.resolve();
+          return Promise.resolve(() => Promise.resolve());
         },
       },
     );
@@ -354,7 +354,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
         now: () => NOW,
         snoozeStandIn: (standIn, ringsAt) => {
           standIns.push({ reminderId: standIn.reminderId, minutes: standIn.minutes, ringsAt });
-          return Promise.resolve();
+          return Promise.resolve(() => Promise.resolve());
         },
       },
     );
@@ -393,7 +393,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
         now: () => NOW,
         snoozeStandIn: () => {
           events.push('secours');
-          return Promise.resolve();
+          return Promise.resolve(() => Promise.resolve());
         },
       },
     );
@@ -462,6 +462,29 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     ]);
   });
 
+  it('un report refusé pour de bon quitte la file, et sa secours est annulée', async () => {
+    // Le rappel a disparu côté serveur (404) ou l'état est en conflit (409) : la secours
+    // sonnerait pour un rappel qui n'existe plus si la synchronisation suivante échouait.
+    const storageBox = storage();
+    const annulées: string[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('gone'),
+        now: () => 0,
+        snoozeStandIn: () =>
+          Promise.resolve(() => {
+            annulées.push('secours');
+            return Promise.resolve();
+          }),
+      },
+    );
+    expect(annulées).toEqual(['secours']);
+    // L'action quitte la file comme une action prise : elle ne sera pas renvoyée.
+    expect(parseQueue(storageBox)).toEqual([]);
+  });
+
   it('un « Fait » ne programme pas de secours, pris ou non par le serveur', async () => {
     const storageBox = storage();
     let calls = 0;
@@ -473,7 +496,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
         now: () => 0,
         snoozeStandIn: () => {
           calls += 1;
-          return Promise.resolve();
+          return Promise.resolve(() => Promise.resolve());
         },
       },
     );
@@ -485,7 +508,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
         now: () => 0,
         snoozeStandIn: () => {
           calls += 1;
-          return Promise.resolve();
+          return Promise.resolve(() => Promise.resolve());
         },
       },
     );
