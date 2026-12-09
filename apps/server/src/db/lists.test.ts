@@ -124,6 +124,12 @@ describe('ListStore', () => {
       }
     });
 
+    it('reads a name with an invisible character as the list it names', () => {
+      const created = db.lists.create('Cour\u200Bses');
+      expect(created.name).toBe('Courses');
+      expect(refusal(() => db.lists.create('Courses'))).toBe('name_taken');
+    });
+
     it('refuses a list beyond the ceiling, nothing created', () => {
       for (let index = 0; index < MAX_LISTS; index += 1) {
         db.lists.create(`Liste ${String(index)}`);
@@ -254,7 +260,8 @@ describe('ListStore', () => {
       const { id, items } = seedList('Courses', ['Du lait', 'Pain']);
       const checked = db.lists.setItemChecked(id, nth(items, 0).id, true);
       expect(checked.checked).toBe(true);
-      expect(checked.checkedAt).not.toBeNull();
+      // The clock moved once for the creation, once for the addition, once for the check.
+      expect(Date.parse(checked.checkedAt ?? '')).toBe(1_030);
       const detail = db.lists.get(id);
       if (detail === undefined) throw new Error('No list.');
       expect(detail.items.map((item) => item.text)).toEqual(['Pain', 'Du lait']);
@@ -438,6 +445,25 @@ describe('ListStore', () => {
       listDb.lists.addItems(list.id, [marker]);
       listDb.lists.remove(list.id);
       expect(stored(file, marker)).toBe(false);
+      listDb.close();
+    });
+
+    it('leaves no trace of a rewritten item, a renamed list and the emptied checked ones', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const listDb = createDb(file, { migrationsFolder });
+      const list = listDb.lists.create('Courses');
+      const [rewritten, checked] = listDb.lists.addItems(list.id, [
+        'Ancien texte zqxjkv',
+        'À cocher zqxjkv',
+      ]);
+      if (rewritten === undefined || checked === undefined) throw new Error('No item.');
+      listDb.lists.setItemText(list.id, rewritten.id, 'Nouveau texte');
+      expect(stored(file, 'Ancien texte zqxjkv')).toBe(false);
+      listDb.lists.setItemChecked(list.id, checked.id, true);
+      listDb.lists.clearChecked(list.id);
+      expect(stored(file, 'À cocher zqxjkv')).toBe(false);
+      listDb.lists.rename(list.id, 'Épicerie zqxjkv');
+      expect(stored(file, 'Courses')).toBe(false);
       listDb.close();
     });
   });

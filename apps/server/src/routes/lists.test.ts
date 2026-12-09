@@ -161,7 +161,7 @@ describe('lists routes', () => {
       expect(read.name).toBe(list.name);
       expect(read.createdAt).toBe(list.createdAt);
       // Adding and checking items moved the list: its updatedAt is later.
-      expect(Date.parse(read.updatedAt)).toBeGreaterThanOrEqual(Date.parse(list.updatedAt));
+      expect(Date.parse(read.updatedAt)).toBeGreaterThan(Date.parse(list.updatedAt));
       expect(readItems.map((item) => item.text)).toEqual(['Beurre', 'Du lait', 'Pain']);
       expect(readItems.map((item) => item.checked)).toEqual([false, true, true]);
     });
@@ -348,9 +348,22 @@ describe('lists routes', () => {
       expect(response.statusCode).toBe(404);
       expectError(response.json(), 'not_found', LIST_NOT_FOUND);
     });
+
+    it('cleans the invisible characters of the texts it adds (201)', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      const response = await app.inject({
+        method: 'POST',
+        url: `/lists/${list.id}/items`,
+        headers: authHeaders,
+        payload: { items: ['du\u200Blait\n'] },
+      });
+      expect(response.statusCode).toBe(201);
+      expect(listItemsAddResponseSchema.parse(response.json()).items[0]?.text).toBe('dulait');
+    });
   });
 
-  describe('PATCH /lists/:listId/items/:itemId', () => {
+  describe('PATCH /lists/:id/items/:itemId', () => {
     it('changes the text of an item (200), its state kept', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');
@@ -392,9 +405,30 @@ describe('lists routes', () => {
       expect(unknown.statusCode).toBe(404);
       expectError(unknown.json(), 'not_found', ITEM_NOT_FOUND);
     });
+
+    it('refuses a bad identifier of item (400), then an unknown list (404)', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      const bad = await app.inject({
+        method: 'PATCH',
+        url: `/lists/${list.id}/items/not-a-uuid`,
+        headers: authHeaders,
+        payload: { text: 'X' },
+      });
+      expect(bad.statusCode).toBe(400);
+      expectError(bad.json(), 'invalid_request', "Identifiant d'élément invalide.");
+      const unknown = await app.inject({
+        method: 'PATCH',
+        url: `/lists/${UNKNOWN_ID}/items/${UNKNOWN_ID}`,
+        headers: authHeaders,
+        payload: { text: 'X' },
+      });
+      expect(unknown.statusCode).toBe(404);
+      expectError(unknown.json(), 'not_found', LIST_NOT_FOUND);
+    });
   });
 
-  describe('PATCH /lists/:listId/items/:itemId/checked', () => {
+  describe('PATCH /lists/:id/items/:itemId/checked', () => {
     it('checks an item (200), then unchecks it at the end of the to-do ones', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');
@@ -456,10 +490,18 @@ describe('lists routes', () => {
       });
       expect(unknown.statusCode).toBe(404);
       expectError(unknown.json(), 'not_found', ITEM_NOT_FOUND);
+      const unknownList = await app.inject({
+        method: 'PATCH',
+        url: `/lists/${UNKNOWN_ID}/items/${UNKNOWN_ID}/checked`,
+        headers: authHeaders,
+        payload: { checked: true },
+      });
+      expect(unknownList.statusCode).toBe(404);
+      expectError(unknownList.json(), 'not_found', LIST_NOT_FOUND);
     });
   });
 
-  describe('DELETE /lists/:listId/items/:itemId', () => {
+  describe('DELETE /lists/:id/items/:itemId', () => {
     it('removes an item (204)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');
@@ -474,7 +516,7 @@ describe('lists routes', () => {
       expect(db.lists.get(list.id)?.items.map((item) => item.text)).toEqual(['Pain']);
     });
 
-    it('refuses an unknown item (404)', async () => {
+    it('refuses an unknown item (404), an unknown list (404), an item of another list (404)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');
       const response = await app.inject({
@@ -484,10 +526,33 @@ describe('lists routes', () => {
       });
       expect(response.statusCode).toBe(404);
       expectError(response.json(), 'not_found', ITEM_NOT_FOUND);
+      const unknownList = await app.inject({
+        method: 'DELETE',
+        url: `/lists/${UNKNOWN_ID}/items/${UNKNOWN_ID}`,
+        headers: authHeaders,
+      });
+      expect(unknownList.statusCode).toBe(404);
+      expectError(unknownList.json(), 'not_found', LIST_NOT_FOUND);
+    });
+
+    it('refuses an item of another list, and leaves it in place (404)', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const here = db.lists.create('Courses');
+      const there = db.lists.create('À faire');
+      const [secret] = db.lists.addItems(there.id, ['Secret zqxjkv']);
+      if (secret === undefined) throw new Error('No item.');
+      const response = await app.inject({
+        method: 'DELETE',
+        url: `/lists/${here.id}/items/${secret.id}`,
+        headers: authHeaders,
+      });
+      expect(response.statusCode).toBe(404);
+      expectError(response.json(), 'not_found', ITEM_NOT_FOUND);
+      expect(db.lists.get(there.id)?.items.map((item) => item.text)).toEqual(['Secret zqxjkv']);
     });
   });
 
-  describe('DELETE /lists/:listId/checked', () => {
+  describe('DELETE /lists/:id/checked', () => {
     it('empties the checked ones (204), the to-do ones untouched', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');
@@ -520,18 +585,134 @@ describe('lists routes', () => {
     });
   });
 
+  describe('an item of another list, asked from the wrong one', () => {
+    it('gives 404 on a change of text, a check and leaves it in place', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const here = db.lists.create('Courses');
+      const there = db.lists.create('À faire');
+      const [secret] = db.lists.addItems(there.id, ['Du lait secret']);
+      if (secret === undefined) throw new Error('No item.');
+      const base = `/lists/${here.id}/items/${secret.id}`;
+      const text = await app.inject({
+        method: 'PATCH',
+        url: base,
+        headers: authHeaders,
+        payload: { text: 'X' },
+      });
+      expect(text.statusCode).toBe(404);
+      expectError(text.json(), 'not_found', ITEM_NOT_FOUND);
+      const checked = await app.inject({
+        method: 'PATCH',
+        url: `${base}/checked`,
+        headers: authHeaders,
+        payload: { checked: true },
+      });
+      expect(checked.statusCode).toBe(404);
+      expect(db.lists.get(there.id)?.items).toMatchObject([
+        { text: 'Du lait secret', checked: false },
+      ]);
+    });
+  });
+
+  describe('the updatedAt of the list', () => {
+    it('advances on a check, an uncheck, a change of text, a removal and emptying the checked ones', async () => {
+      let clock = 1_000;
+      const { app, db, authHeaders } = await buildTestApp({
+        dbOptions: { now: () => (clock += 10) },
+      });
+      const list = db.lists.create('Courses');
+      const added = db.lists.addItems(list.id, ['Du lait', 'Pain']);
+      const first = added[0];
+      const second = added[1];
+      if (first === undefined || second === undefined) throw new Error('No item.');
+      const updatedAt = async (): Promise<number> => {
+        const response = await app.inject({
+          method: 'GET',
+          url: `/lists/${list.id}`,
+          headers: authHeaders,
+        });
+        return Date.parse(listDetailResponseSchema.parse(response.json()).list.updatedAt);
+      };
+      const start = await updatedAt();
+
+      await app.inject({
+        method: 'PATCH',
+        url: `/lists/${list.id}/items/${first.id}/checked`,
+        headers: authHeaders,
+        payload: { checked: true },
+      });
+      const checked = await updatedAt();
+      expect(checked).toBeGreaterThan(start);
+
+      await app.inject({
+        method: 'PATCH',
+        url: `/lists/${list.id}/items/${first.id}/checked`,
+        headers: authHeaders,
+        payload: { checked: false },
+      });
+      expect(await updatedAt()).toBeGreaterThan(checked);
+
+      const afterUncheck = await updatedAt();
+      await app.inject({
+        method: 'PATCH',
+        url: `/lists/${list.id}/items/${first.id}`,
+        headers: authHeaders,
+        payload: { text: 'Lait demi-écrémé' },
+      });
+      const changed = await updatedAt();
+      expect(changed).toBeGreaterThan(afterUncheck);
+
+      await app.inject({
+        method: 'DELETE',
+        url: `/lists/${list.id}/items/${second.id}`,
+        headers: authHeaders,
+      });
+      const removed = await updatedAt();
+      expect(removed).toBeGreaterThan(changed);
+
+      await app.inject({
+        method: 'PATCH',
+        url: `/lists/${list.id}/items/${first.id}/checked`,
+        headers: authHeaders,
+        payload: { checked: true },
+      });
+      await app.inject({
+        method: 'DELETE',
+        url: `/lists/${list.id}/checked`,
+        headers: authHeaders,
+      });
+      expect(await updatedAt()).toBeGreaterThan(removed);
+    });
+  });
+
   it('keeps nothing of the contents in the logs', async () => {
     const lines: string[] = [];
     const { app, authHeaders } = await buildTestApp({
       logLevel: 'info',
       loggerStream: { write: (line) => void lines.push(line) },
     });
-    await app.inject({
+    const created = await app.inject({
       method: 'POST',
       url: '/lists',
       headers: authHeaders,
       payload: { name: 'Courses secrètes zqxjkv' },
     });
-    expect(lines.join('\n')).not.toContain('Courses secrètes');
+    const list: { id: string } = created.json();
+    await app.inject({
+      method: 'POST',
+      url: `/lists/${list.id}/items`,
+      headers: authHeaders,
+      payload: { items: ['Du lait secret zqxjkv'] },
+    });
+    // The same name, without case nor accents: a refusal, whose message must stay out too.
+    const taken = await app.inject({
+      method: 'POST',
+      url: '/lists',
+      headers: authHeaders,
+      payload: { name: 'courses secrètes zqxjkv' },
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join('\n')).not.toContain('zqxjkv');
   });
 });
