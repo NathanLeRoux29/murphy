@@ -457,6 +457,44 @@ describe('la demande explicite, depuis la page Rappels', () => {
     expect(built.seen).toContain('granted/redemandable');
   });
 
+  it('attend la fin d’une demande lancée par la synchronisation, puis lance la sienne', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          built.seen.push('request');
+          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+        },
+      },
+    });
+    let releaseExplain!: (answer: boolean) => void;
+    const dialog = new Promise<boolean>((resolve) => {
+      releaseExplain = resolve;
+    });
+    let explainCalls = 0;
+    built.deps.explain = () => {
+      explainCalls += 1;
+      built.seen.push('explain');
+      // La première demande attend l'utilisateur ; la seconde passe tout de suite.
+      return explainCalls === 1 ? dialog : Promise.resolve(true);
+    };
+    const sync = syncReminders(built.deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // La demande de la synchronisation est ouverte sur la phrase de l'appli.
+    expect(built.seen).toContain('explain');
+    const explicit = askReminderPermissions(built.deps, { explicit: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Elle n'ouvre pas la sienne par-dessus : elle attend la fin de la première.
+    expect(explainCalls).toBe(1);
+    releaseExplain(true);
+    await explicit;
+    await drain();
+    // La demande explicite a bien lancé la sienne après coup : une seconde boîte du système.
+    expect(built.seen.filter((one) => one === 'request')).toHaveLength(2);
+    await sync;
+  });
+
   it('ne redemande pas quand le système ne le permet plus', async () => {
     const built = build({
       permissions: {

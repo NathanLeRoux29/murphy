@@ -156,9 +156,20 @@ async function askPermissionFlow(
 /** The ask under way, by dependencies: a second ask waits for the first one's answer, or gives up. */
 const pendingAsks = new WeakMap<SyncDeps, Promise<boolean>>();
 
+/** Opens one ask and remembers it as the one in flight, by dependencies. */
+function openAsk(deps: SyncDeps, somethingRings: boolean, explicit: boolean): Promise<boolean> {
+  const run = askPermissionFlow(deps, somethingRings, explicit).finally(() => {
+    pendingAsks.delete(deps);
+  });
+  pendingAsks.set(deps, run);
+  return run;
+}
+
 /**
  * The one ask at a time, shared by the synchronisations and the Rappels page: while the app's
- * word or the system's dialog is on screen, a second ask changes nothing and answers `false`.
+ * word or the system's dialog is on screen, a second ask changes nothing and answers `false` —
+ * unless it is explicit (the page's button), in which case it waits for the one in flight and
+ * then opens its own, so a touch on « Redemander » is never lost behind an open dialog.
  */
 function askPermissions(
   deps: SyncDeps,
@@ -166,12 +177,17 @@ function askPermissions(
   explicit = false,
 ): Promise<boolean> {
   const pending = pendingAsks.get(deps);
-  if (pending !== undefined) return pending.then(() => false);
-  const run = askPermissionFlow(deps, somethingRings, explicit).finally(() => {
-    pendingAsks.delete(deps);
-  });
-  pendingAsks.set(deps, run);
-  return run;
+  if (pending !== undefined) {
+    if (!explicit) return pending.catch(() => undefined).then(() => false);
+    return pending
+      .catch(() => undefined)
+      .then(() => {
+        // Une autre demande a pu s'ouvrir entre-temps : elle passe devant, la nôtre s'efface.
+        if (pendingAsks.get(deps) !== undefined) return false;
+        return openAsk(deps, somethingRings, explicit);
+      });
+  }
+  return openAsk(deps, somethingRings, explicit);
 }
 
 /**
