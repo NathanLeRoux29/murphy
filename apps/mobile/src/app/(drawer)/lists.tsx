@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -31,16 +31,21 @@ export default function ListsScreen() {
   const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [creating, setCreating] = useState(false);
+  // Les lectures en cours : « Réessayer » ne relance rien pendant qu'une lecture répond encore.
+  const pendingReads = useRef(0);
 
   /** Reads the lists; also what « Réessayer » does after a failed read. */
   const read = useCallback(() => {
     let current = true;
+    pendingReads.current += 1;
     listsApi
       .listLists()
       .then((lists) => {
+        pendingReads.current -= 1;
         if (current) setLoad({ stage: 'ready', lists });
       })
       .catch((error: unknown) => {
+        pendingReads.current -= 1;
         // Nothing stale is kept from an earlier read: the failure is said instead.
         if (current) {
           setLoad({ stage: 'failed', message: failureMessage(failureOf(error)) });
@@ -53,10 +58,19 @@ export default function ListsScreen() {
 
   useFocusEffect(read);
 
+  /** « Réessayer » : the old message is cleared and the loading comes back; while a read is
+      still answering, one more press sends nothing. */
+  function retry(): void {
+    if (pendingReads.current > 0) return;
+    setLoad({ stage: 'loading' });
+    read();
+  }
+
   /**
    * A list was created: its row goes in at once (the creation's answer says so), with nothing to
    * do yet, then the page is read again to take the server's order and counts. A failed re-read
-   * keeps the row: the list exists.
+   * keeps the row: the list exists. The row goes first, like the server's own order (the most
+   * recently touched first): the creation must not jump from the bottom to the top at the re-read.
    */
   function created(list: List): void {
     setCreating(false);
@@ -65,7 +79,7 @@ export default function ListsScreen() {
       current.stage === 'ready'
         ? {
             ...current,
-            lists: [...current.lists, { ...list, todoCount: 0, itemCount: 0 }],
+            lists: [{ ...list, todoCount: 0, itemCount: 0 }, ...current.lists],
           }
         : current,
     );
@@ -107,7 +121,7 @@ export default function ListsScreen() {
               accessibilityRole="button"
               accessibilityLabel="Réessayer"
               style={styles.retryButton}
-              onPress={read}
+              onPress={retry}
             >
               <Text style={styles.retryText}>Réessayer</Text>
             </Pressable>

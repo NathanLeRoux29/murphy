@@ -7,7 +7,7 @@ import { MAX_LIST_ITEM_LENGTH } from '@murphy/shared';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, fontFamily, MIN_TOUCH, spacing } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH, radii, spacing } from '../../src/theme';
 import { serve } from '../fakeServer';
 import { item, itemId, list, listsServer, stateOf, type ListsState } from '../listsFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -117,10 +117,10 @@ function hostNode(testId: string): HostNode {
   throw new Error(`Aucun élément ${testId} dans l’arbre rendu`);
 }
 
-/** The titles of the native header configurations still in the rendered tree. */
-function nativeHeaderTitles(): string[] {
+/** The native header configurations still in the rendered tree, with their visibility. */
+function nativeHeaders(): { title: unknown; hidden: unknown }[] {
   const pending: unknown[] = [screen.toJSON()];
-  const titles: string[] = [];
+  const headers: { title: unknown; hidden: unknown }[] = [];
   while (pending.length > 0) {
     const node = pending.shift();
     if (Array.isArray(node)) {
@@ -129,12 +129,12 @@ function nativeHeaderTitles(): string[] {
     }
     if (node === null || typeof node !== 'object') continue;
     const host = node as { type: string; props: Record<string, unknown>; children?: unknown[] };
-    if (host.type === 'RNSScreenStackHeaderConfig' && typeof host.props['title'] === 'string') {
-      titles.push(host.props['title']);
+    if (host.type === 'RNSScreenStackHeaderConfig') {
+      headers.push({ title: host.props['title'], hidden: host.props['hidden'] });
     }
     pending.push(...(host.children ?? []));
   }
-  return titles;
+  return headers;
 }
 
 async function press(name: string | RegExp): Promise<void> {
@@ -221,6 +221,18 @@ describe('écran d’une liste', () => {
     expect(
       requests.filter((r) => r.method === 'POST' && r.path === `/lists/${COURSES.id}/items`),
     ).toHaveLength(1);
+  });
+
+  it('vide aussi le champ quand le clavier a laissé une espace finale (sonde P6)', async () => {
+    await openScreen();
+
+    // La suggestion du clavier Android ajoute une espace après le mot : « Sucre » saisi ainsi
+    // doit partir du champ quand même, sans quoi un second appui créerait un doublon.
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre ');
+    await press('Ajouter');
+
+    await screen.findByRole('checkbox', { name: 'Sucre' });
+    expect(screen.getByTestId('list-add-field').props['value']).toBe('');
   });
 
   it('un champ vide n’envoie rien', async () => {
@@ -413,6 +425,115 @@ describe('écran d’une liste', () => {
       await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.'),
     ).toBeOnTheScreen();
     expect(screen.getByTestId(rowId(10))).toBeOnTheScreen();
+  });
+
+  it('supprimer un élément déjà disparu ferme le panneau et relit la liste (sonde P7)', async () => {
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'DELETE' && request.path.includes(itemId(10))
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined,
+    );
+    const readsBefore = calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+    await fireEvent(toDoRow(10), 'longPress');
+    await screen.findByTestId('list-item-panel');
+
+    await press('Supprimer');
+
+    // Déjà supprimé ailleurs : autant considérer la suppression faite. Le panneau se ferme,
+    // la liste est relue, et aucun message d'échec ne s'affiche.
+    await waitFor(() => {
+      expect(screen.queryByTestId('list-item-panel')).toBeNull();
+    });
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
+    });
+    expect(screen.queryByTestId('list-error')).toBeNull();
+  });
+
+  it('modifier un élément disparu ferme le panneau, relit la liste et le dit', async () => {
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'PATCH' &&
+      /\/items\/[^/]+$/.test(request.path) &&
+      !request.path.endsWith('/checked')
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined,
+    );
+    const readsBefore = calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+    await fireEvent(toDoRow(10), 'longPress');
+    await press('Modifier');
+
+    await fireEvent.changeText(screen.getByTestId('list-item-text'), 'Lait demi-écrémé');
+    await press('Enregistrer');
+
+    // Le panneau se ferme, la liste est relue, et l'écran dit ce qui s'est passé.
+    await waitFor(() => {
+      expect(screen.queryByTestId('list-item-panel')).toBeNull();
+    });
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
+    });
+    expect(await screen.findByTestId('list-error')).toHaveTextContent('Élément introuvable.');
+    expect(announce).toHaveBeenCalledWith('Élément introuvable.');
+  });
+
+  it('une relecture périmée ne recouvre pas la plus récente', async () => {
+    let releaseStale!: () => void;
+    const stale = new Promise<void>((resolve) => {
+      releaseStale = resolve;
+    });
+    let releaseFresh!: () => void;
+    const fresh = new Promise<void>((resolve) => {
+      releaseFresh = resolve;
+    });
+    let reads = 0;
+    await openScreen(initialState(), (request) => {
+      if (
+        request.method === 'PATCH' &&
+        request.path.includes(itemId(10)) &&
+        request.path.endsWith('/checked')
+      ) {
+        return json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404);
+      }
+      if (request.method === 'GET' && request.path === `/lists/${COURSES.id}`) {
+        reads += 1;
+        // La première relecture répond avec « Lait » encore là (elle a commencé plus tôt) ;
+        // la seconde, plus récente, répond sans lui.
+        if (reads === 2) {
+          return stale.then(() => json({ list: COURSES, items: [...initialState().items] }));
+        }
+        if (reads === 3) {
+          return fresh.then(() =>
+            json({
+              list: COURSES,
+              items: initialState().items.filter((i) => i.id !== itemId(10)),
+            }),
+          );
+        }
+        return undefined;
+      }
+      return undefined;
+    });
+
+    await toggle('Lait');
+    await toggle('Lait');
+
+    // La relecture la plus récente arrive : « Lait » n'y est plus.
+    await act(async () => {
+      releaseFresh();
+      await fresh;
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('checkbox', { name: 'Lait' })).toBeNull();
+    });
+    // La première relecture, périmée, arrive après : elle ne doit rien réécrire.
+    await act(async () => {
+      releaseStale();
+      await stale;
+    });
+    expect(screen.queryByRole('checkbox', { name: 'Lait' })).toBeNull();
   });
 
   it('le menu de la liste ouvre « Renommer » et « Supprimer »', async () => {
@@ -660,8 +781,10 @@ describe('écran d’une liste', () => {
   it('n’a pas d’en-tête natif qui porterait « Liste »', async () => {
     await openScreen();
 
-    // Le titre porte par l'écran : la pile native ne dessine rien au-dessus.
-    expect(nativeHeaderTitles()).toEqual(expect.not.arrayContaining(['Liste']));
+    // Le titre porte par l'écran : la pile native ne dessine rien au-dessus. La configuration
+    // morte de la route reste dans l'arbre, mais cachée — `hidden` ne vaut faux que quand un
+    // bandeau natif s'affiche vraiment (avec le titre de la route, « lists/[id] »).
+    expect(nativeHeaders().every((header) => header.hidden === true)).toBe(true);
   });
 
   it('montre le titre en 20 gras, comme dans la maquette', async () => {
@@ -704,6 +827,18 @@ describe('écran d’une liste', () => {
     );
   });
 
+  it('dessine le « + » et le champ dans le même cadre, comme dans la maquette', async () => {
+    await openScreen();
+
+    // La bordure entoure l'ensemble (le « + » dedans), pas le champ seul.
+    expect(flatStyle(screen.getByTestId('list-add'))).toMatchObject({
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      borderRadius: radii.control,
+    });
+    expect(flatStyle(screen.getByTestId('list-add-field')).borderWidth).toBeUndefined();
+  });
+
   it('borne le champ d’ajout à la longueur d’un élément', async () => {
     await openScreen();
 
@@ -721,7 +856,10 @@ describe('écran d’une liste', () => {
     expect(requests).toHaveLength(0);
   });
 
-  it('un cochage d’élément disparu relit la liste au lieu de dire une erreur', async () => {
+  it('un cochage d’élément disparu relit la liste et l’annonce', async () => {
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
     const requests = await openScreen(initialState(), (request) =>
       request.method === 'PATCH' &&
       request.path.includes(itemId(10)) &&
@@ -733,12 +871,13 @@ describe('écran d’une liste', () => {
 
     await toggle('Lait');
 
-    // La lecture est repartie, et « Lait » est revenu, sans message d'échec.
+    // La lecture est repartie, et « Lait », effacé à la relecture, est annoncé au lecteur
+    // d'écran : il disparaît sans autre explication.
     await waitFor(() => {
       expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
     });
     await waitFor(() => {
-      expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: false });
+      expect(announce).toHaveBeenCalledWith('Élément introuvable.');
     });
     expect(screen.queryByTestId('list-error')).toBeNull();
   });
@@ -796,6 +935,46 @@ describe('écran d’une liste', () => {
 
     await screen.findByTestId('list-content');
     expect(screen.queryByTestId('list-failed')).toBeNull();
+  });
+
+  it('« Réessayer » efface l’ancien message, remontre le chargement, et n’envoie pas deux lectures', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const requests = await openScreen(
+      initialState(),
+      (request) => {
+        if (request.method === 'GET' && request.path === `/lists/${COURSES.id}`) {
+          reads += 1;
+          if (reads === 1) return new Response(null, { status: 500 });
+          return gate.then(() => new Response(null, { status: 500 }));
+        }
+        return undefined;
+      },
+      'list-failed',
+    );
+    const retryButton = screen.getByRole('button', { name: 'Réessayer' });
+
+    await fireEvent.press(retryButton);
+
+    // L'ancien message s'efface : l'écran repart du chargement, le bouton disparaît.
+    expect(screen.queryByTestId('list-failed')).toBeNull();
+    expect(screen.getByText('Chargement…')).toBeOnTheScreen();
+
+    // Un second appui pendant la lecture ne relance rien.
+    await fireEvent.press(retryButton);
+    expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(2);
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    // L'essai échoue encore : le message revient, et toujours deux lectures seulement.
+    await screen.findByTestId('list-failed');
+    expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(2);
   });
 
   it('masque le menu de la liste tant que la lecture n’a pas réussi', async () => {

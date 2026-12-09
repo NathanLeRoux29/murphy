@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   KeyboardAvoidingView,
@@ -40,6 +40,9 @@ interface ItemRequest {
 /** What the screen says when no well-formed list id came with the address. */
 const NO_LIST = 'Liste introuvable.';
 
+/** What the screen says when the aimed item is gone (modified, checked or removed elsewhere). */
+const GONE_ITEM = 'Élément introuvable.';
+
 /** The actions screen readers offer on an item, besides its long press. */
 const ITEM_ACTIONS = [
   { name: 'modify', label: 'Modifier' },
@@ -74,6 +77,11 @@ export default function ListScreen() {
   const busyItems = useRef(new Set<string>());
   // Set at once: a second press in the same frame, before the field is emptied, does nothing.
   const adding = useRef(false);
+  // Les lectures en cours : « Réessayer » ne relance rien pendant qu'une lecture répond encore.
+  const pendingReads = useRef(0);
+  // La relecture lancée hors du focus (élément disparu) : annulée à la fermeture de l'écran,
+  // et recouverte par la suivante, pour ne rien écrire de périmé dans un écran démonté.
+  const cancelPendingRead = useRef<(() => void) | null>(null);
 
   const read = useCallback((): (() => void) => {
     let current = true;
@@ -83,12 +91,15 @@ export default function ListScreen() {
         current = false;
       };
     }
+    pendingReads.current += 1;
     listsApi
       .getList(id)
       .then((detail) => {
+        pendingReads.current -= 1;
         if (current) setLoad({ stage: 'ready', list: detail.list, items: detail.items });
       })
       .catch((failure: unknown) => {
+        pendingReads.current -= 1;
         // Nothing stale is kept from an earlier read: the failure is said instead.
         if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(failure)) });
       });
@@ -98,6 +109,28 @@ export default function ListScreen() {
   }, [id]);
 
   useFocusEffect(read);
+
+  useEffect(
+    () => () => {
+      cancelPendingRead.current?.();
+    },
+    [],
+  );
+
+  /** Reads the list again: a re-read still on its way is cancelled, and this one is registered
+      to be cancelled at the screen's closing. */
+  function reread(): void {
+    cancelPendingRead.current?.();
+    cancelPendingRead.current = read();
+  }
+
+  /** « Réessayer » : the old message is cleared and the loading comes back; while a read is
+      still answering, one more press sends nothing. */
+  function retry(): void {
+    if (pendingReads.current > 0) return;
+    setLoad({ stage: 'loading' });
+    reread();
+  }
 
   /** Whether a failure says the element (or the list) is gone: the list is read again. */
   function isGone(outcome: ListOutcome): boolean {
@@ -111,6 +144,9 @@ export default function ListScreen() {
     if (value === '' || adding.current) return;
     adding.current = true;
     setError(null);
+    // Le texte brut du champ au moment de l'envoi : le clavier d'Android glisse une espace
+    // après le mot suggéré, et seule cette version exacte doit s'effacer après l'ajout.
+    const sent = text;
     const outcome = await attemptListChange(async () => {
       const added = await listsApi.addItems(id, [value]);
       setLoad((current) =>
@@ -121,11 +157,11 @@ export default function ListScreen() {
     adding.current = false;
     // Ce qui a été tapé pendant la requête reste : seul le texte envoyé s'efface.
     if (outcome.ok) {
-      setText((current) => (current === value ? '' : current));
+      setText((current) => (current === sent ? '' : current));
     } else if (isGone(outcome)) {
       // La liste a disparu : l'écran se met au jour du serveur plutôt que de raconter le passé.
       setError(null);
-      read();
+      reread();
     } else setError(outcome.message);
   }
 
@@ -164,9 +200,11 @@ export default function ListScreen() {
     });
     busyItems.current.delete(item.id);
     if (isGone(outcome)) {
-      // L'élément (ou la liste) a disparu : la lecture repart, sans message d'échec.
+      // L'élément (ou la liste) a disparu : la lecture repart sans message d'échec, et sa
+      // disparition est dite au lecteur d'écran, qui le verrait partir sans un mot.
+      AccessibilityInfo.announceForAccessibility(GONE_ITEM);
       setError(null);
-      read();
+      reread();
       return;
     }
     if (!outcome.ok) {
@@ -197,7 +235,7 @@ export default function ListScreen() {
     });
     if (isGone(outcome)) {
       setError(null);
-      read();
+      reread();
     } else if (!outcome.ok) setError(outcome.message);
   }
 
@@ -216,8 +254,12 @@ export default function ListScreen() {
       AccessibilityInfo.announceForAccessibility(`Modifié : ${saved.text}`);
     }).then((outcome) => {
       if (isGone(outcome)) {
-        setError(null);
-        read();
+        // L'élément a disparu (modifié ou supprimé ailleurs) : le panneau se ferme, la liste
+        // est relue, et l'écran dit ce qui s'est passé au lieu de laisser un panneau mort.
+        setItemRequest(null);
+        setError(GONE_ITEM);
+        AccessibilityInfo.announceForAccessibility(GONE_ITEM);
+        reread();
       }
       return outcome;
     });
@@ -238,8 +280,11 @@ export default function ListScreen() {
       AccessibilityInfo.announceForAccessibility(`Supprimé : ${item.text}`);
     }).then((outcome) => {
       if (isGone(outcome)) {
+        // Déjà supprimé ailleurs : autant considérer la suppression faite, comme pour la
+        // liste entière. Le panneau se ferme, la liste est relue, sans message d'échec.
+        setItemRequest(null);
         setError(null);
-        read();
+        reread();
       }
       return outcome;
     });
@@ -281,169 +326,162 @@ export default function ListScreen() {
   return (
     // L'en-tête est dessiné par l'écran : le titre est le nom de la liste, relu à chaque rendu,
     // et le bouton « Menu de la liste » l'accompagne, comme dans la maquette.
-    <>
-      <KeyboardAvoidingView testID="list-screen" behavior="padding" style={styles.screen}>
-        <View testID="list-header" style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
-          <BackButton
-            label="Retour aux listes"
+    <KeyboardAvoidingView testID="list-screen" behavior="padding" style={styles.screen}>
+      <View testID="list-header" style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
+        <BackButton
+          label="Retour aux listes"
+          onPress={() => {
+            router.back();
+          }}
+        />
+        <Text testID="list-title" accessibilityRole="header" numberOfLines={1} style={styles.title}>
+          {load.stage === 'ready' ? load.list.name : 'Liste'}
+        </Text>
+        {ready && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Menu de la liste"
+            style={styles.menuButton}
             onPress={() => {
-              router.back();
+              setMenuOpen(true);
             }}
-          />
-          <Text
-            testID="list-title"
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={styles.title}
           >
-            {load.stage === 'ready' ? load.list.name : 'Liste'}
+            <Icon icon={EllipsisVertical} size={iconSize.header} color={colors.textStrong} />
+          </Pressable>
+        )}
+      </View>
+
+      {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
+      {load.stage === 'failed' && (
+        <>
+          <Text testID="list-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
+            {load.message}
           </Text>
-          {ready && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Réessayer"
+            style={styles.retryButton}
+            onPress={retry}
+          >
+            <Text style={styles.retryText}>Réessayer</Text>
+          </Pressable>
+        </>
+      )}
+      {ready && (
+        <ScrollView
+          testID="list-content"
+          style={styles.body}
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom }]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View testID="list-add" style={styles.addField}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Menu de la liste"
-              style={styles.menuButton}
+              accessibilityLabel="Ajouter"
+              style={styles.addButton}
               onPress={() => {
-                setMenuOpen(true);
+                void add();
               }}
             >
-              <Icon icon={EllipsisVertical} size={iconSize.header} color={colors.textStrong} />
-            </Pressable>
-          )}
-        </View>
-
-        {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
-        {load.stage === 'failed' && (
-          <>
-            <Text testID="list-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
-              {load.message}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Réessayer"
-              style={styles.retryButton}
-              onPress={read}
-            >
-              <Text style={styles.retryText}>Réessayer</Text>
-            </Pressable>
-          </>
-        )}
-        {ready && (
-          <ScrollView
-            testID="list-content"
-            style={styles.body}
-            contentContainerStyle={[styles.content, { paddingBottom: insets.bottom }]}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View testID="list-add" style={styles.addField}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Ajouter"
-                style={styles.addButton}
-                onPress={() => {
-                  void add();
-                }}
-              >
-                <Icon
-                  icon={Plus}
-                  size={iconSize.medium}
-                  color={colors.accent}
-                  testID="list-add-icon"
-                />
-              </Pressable>
-              <TextInput
-                testID="list-add-field"
-                accessibilityLabel="Ajouter un élément"
-                style={styles.addFieldInput}
-                value={text}
-                onChangeText={setText}
-                onSubmitEditing={() => {
-                  void add();
-                }}
-                returnKeyType="done"
-                maxLength={MAX_LIST_ITEM_LENGTH}
-                placeholder="Ajouter un élément"
-                placeholderTextColor={colors.textSecondary}
+              <Icon
+                icon={Plus}
+                size={iconSize.medium}
+                color={colors.accent}
+                testID="list-add-icon"
               />
-            </View>
-            {error !== null && (
-              <Text testID="list-error" accessibilityLiveRegion="polite" style={styles.errorText}>
-                {error}
-              </Text>
-            )}
-            <View>
-              {toDo.map((item) => (
-                <ItemRow
-                  key={item.id}
-                  item={item}
-                  onToggle={(target) => {
-                    void toggle(target);
+            </Pressable>
+            <TextInput
+              testID="list-add-field"
+              accessibilityLabel="Ajouter un élément"
+              style={styles.addFieldInput}
+              value={text}
+              onChangeText={setText}
+              onSubmitEditing={() => {
+                void add();
+              }}
+              returnKeyType="done"
+              maxLength={MAX_LIST_ITEM_LENGTH}
+              placeholder="Ajouter un élément"
+              placeholderTextColor={colors.textSecondary}
+            />
+          </View>
+          {error !== null && (
+            <Text testID="list-error" accessibilityLiveRegion="polite" style={styles.errorText}>
+              {error}
+            </Text>
+          )}
+          <View>
+            {toDo.map((item) => (
+              <ItemRow
+                key={item.id}
+                item={item}
+                onToggle={(target) => {
+                  void toggle(target);
+                }}
+                onOpen={setItemRequest}
+              />
+            ))}
+          </View>
+          {checked.length > 0 && (
+            <>
+              <View style={styles.checkedHead}>
+                <Text style={styles.checkedTitle}>{`Cochés (${String(checked.length)})`}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Vider les cochés"
+                  style={styles.clearButton}
+                  onPress={() => {
+                    void clearChecked();
                   }}
-                  onOpen={setItemRequest}
-                />
-              ))}
-            </View>
-            {checked.length > 0 && (
-              <>
-                <View style={styles.checkedHead}>
-                  <Text style={styles.checkedTitle}>{`Cochés (${String(checked.length)})`}</Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Vider les cochés"
-                    style={styles.clearButton}
-                    onPress={() => {
-                      void clearChecked();
+                >
+                  <Text style={styles.clearText}>Vider les cochés</Text>
+                </Pressable>
+              </View>
+              <View>
+                {checked.map((item) => (
+                  <ItemRow
+                    key={item.id}
+                    item={item}
+                    onToggle={(target) => {
+                      void toggle(target);
                     }}
-                  >
-                    <Text style={styles.clearText}>Vider les cochés</Text>
-                  </Pressable>
-                </View>
-                <View>
-                  {checked.map((item) => (
-                    <ItemRow
-                      key={item.id}
-                      item={item}
-                      onToggle={(target) => {
-                        void toggle(target);
-                      }}
-                      onOpen={setItemRequest}
-                    />
-                  ))}
-                </View>
-              </>
-            )}
-          </ScrollView>
-        )}
-        {itemRequest !== null && load.stage === 'ready' && (
-          <ListItemPanel
-            item={itemRequest.item}
-            initialStep={
-              itemRequest.step === 'modify'
-                ? 'rename'
-                : itemRequest.step === 'delete'
-                  ? 'actions'
-                  : null
-            }
-            save={(value) => saveItem(itemRequest.item, value)}
-            remove={() => deleteItem(itemRequest.item)}
-            onClose={() => {
-              setItemRequest(null);
-            }}
-          />
-        )}
-        {menuOpen && load.stage === 'ready' && (
-          <ListMenuPanel
-            list={load.list}
-            itemCount={load.items.length}
-            rename={renameList}
-            remove={deleteList}
-            onClose={() => {
-              setMenuOpen(false);
-            }}
-          />
-        )}
-      </KeyboardAvoidingView>
-    </>
+                    onOpen={setItemRequest}
+                  />
+                ))}
+              </View>
+            </>
+          )}
+        </ScrollView>
+      )}
+      {itemRequest !== null && load.stage === 'ready' && (
+        <ListItemPanel
+          item={itemRequest.item}
+          initialStep={
+            itemRequest.step === 'modify'
+              ? 'rename'
+              : itemRequest.step === 'delete'
+                ? 'actions'
+                : null
+          }
+          save={(value) => saveItem(itemRequest.item, value)}
+          remove={() => deleteItem(itemRequest.item)}
+          onClose={() => {
+            setItemRequest(null);
+          }}
+        />
+      )}
+      {menuOpen && load.stage === 'ready' && (
+        <ListMenuPanel
+          list={load.list}
+          itemCount={load.items.length}
+          rename={renameList}
+          remove={deleteList}
+          onClose={() => {
+            setMenuOpen(false);
+          }}
+        />
+      )}
+    </KeyboardAvoidingView>
   );
 }
 
@@ -543,18 +581,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[4],
   },
   retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  // Un seul cadre autour du « + » et du champ, comme dans la maquette.
   addField: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[2],
+    paddingLeft: spacing[2],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
   },
   addFieldInput: {
     flex: 1,
     minHeight: MIN_TOUCH,
-    paddingHorizontal: spacing[3],
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.control,
+    paddingRight: spacing[3],
     color: colors.text,
     fontFamily: fontFamily.regular,
     fontSize: fontSize.body,

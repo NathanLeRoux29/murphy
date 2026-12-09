@@ -5,7 +5,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH, spacing } from '../../src/theme';
 import { serve } from '../fakeServer';
 import { item, list, listsServer, stateOf, type ListsState } from '../listsFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -16,6 +16,12 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un téléphone avec une barre d'état et une barre de gestes : les marges doivent être appliquées.
+const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
@@ -114,6 +120,24 @@ describe('écran Listes', () => {
     }
     // Le groupe du menu porte une configuration morte (« (drawer) ») : jamais « Listes ».
     expect(titles).toEqual(expect.not.arrayContaining(['Listes']));
+  });
+
+  it('laisse la place à la barre d’état sur l’en-tête', async () => {
+    await openScreen();
+
+    // L'en-tête descend sous la barre d'état, comme celui de la page d'une liste.
+    expect(screen.getByTestId('lists-header')).toHaveStyle({
+      paddingTop: INSETS.top + spacing[2],
+    });
+  });
+
+  it('montre le titre en 20 gras, comme dans la maquette', async () => {
+    await openScreen();
+
+    expect(flatStyle(screen.getByTestId('lists-title'))).toMatchObject({
+      fontSize: 20,
+      fontFamily: fontFamily.bold,
+    });
   });
 
   it('ouvre le menu de côté depuis son ☰', async () => {
@@ -220,6 +244,64 @@ describe('écran Listes', () => {
     // La relecture a échoué : la ligne créée par la réponse du serveur reste en place.
     await screen.findByText('Épicerie');
     expect(screen.getAllByTestId('lists-row')).toHaveLength(4);
+  });
+
+  it('insère la liste créée en tête, comme le tri du serveur', async () => {
+    await openScreen();
+
+    await press('Nouvelle liste');
+    await fireEvent.changeText(screen.getByTestId('lists-new-name'), 'Épicerie');
+    await fireEvent.press(screen.getByRole('button', { name: 'Créer' }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('lists-new-panel')).toBeNull();
+    });
+    // Le serveur trie de la plus récemment touchée à la plus ancienne : la création ne doit
+    // pas sauter de place à la relecture.
+    await screen.findByText('Épicerie');
+    expect(screen.getAllByTestId('lists-row')[0]?.props['accessibilityLabel']).toBe(
+      'Épicerie, vide',
+    );
+  });
+
+  it('« Réessayer » efface l’ancien message, remontre le chargement, et n’envoie pas deux lectures', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const requests = await openScreen(
+      initialState(),
+      (request) => {
+        if (request.method === 'GET' && request.path === '/lists') {
+          reads += 1;
+          if (reads === 1) return new Response(null, { status: 500 });
+          return gate.then(() => new Response(null, { status: 500 }));
+        }
+        return undefined;
+      },
+      'lists-failed',
+    );
+    const retryButton = screen.getByRole('button', { name: 'Réessayer' });
+
+    await fireEvent.press(retryButton);
+
+    // L'ancien message s'efface : l'écran repart du chargement, le bouton disparaît.
+    expect(screen.queryByTestId('lists-failed')).toBeNull();
+    expect(screen.getByText('Chargement…')).toBeOnTheScreen();
+
+    // Un second appui pendant la lecture ne relance rien.
+    await fireEvent.press(retryButton);
+    expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists')).toHaveLength(2);
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    // L'essai échoue encore : le message revient, et toujours deux lectures seulement.
+    await screen.findByTestId('lists-failed');
+    expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists')).toHaveLength(2);
   });
 
   it('ouvre la liste pressée', async () => {

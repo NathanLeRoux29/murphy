@@ -1,7 +1,7 @@
 import type { ListSummary } from '@murphy/shared';
 import { render } from '@testing-library/react-native';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import {
   dragCloses,
@@ -12,7 +12,7 @@ import {
 } from '../../src/components/ToolsDrawer';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, MIN_TOUCH, radii } from '../../src/theme';
 import { CONVERSATION_ID, json } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
@@ -120,6 +120,38 @@ function entry() {
   return screen.getByRole('button', { name: /^Listes/ });
 }
 
+/**
+ * Replays a drag of `dx` px on the panel: the handlers mapped by PanResponder rebuild the
+ * gesture from the touch history carried by the events, so we hand them one — a single touch
+ * sliding from x = 100 to x = 100 + dx.
+ */
+function dragPanel(dx: number): void {
+  const panelNode = panel();
+  const history = (previousPageX: number, currentPageX: number, stamp: number) => ({
+    touchBank: [
+      {
+        touchActive: true,
+        identifier: 1,
+        startTimeStamp: 0,
+        currentTimeStamp: stamp,
+        previousPageX,
+        currentPageX,
+        previousPageY: 0,
+        currentPageY: 0,
+      },
+    ],
+    numberActiveTouches: 1,
+    indexOfSingleActiveTouch: 0,
+    mostRecentTimeStamp: stamp,
+  });
+  const grant = panelNode.props['onResponderGrant'] as (event: unknown) => boolean;
+  grant({ touchHistory: history(100, 100, 10) });
+  const move = panelNode.props['onResponderMove'] as (event: unknown) => void;
+  move({ touchHistory: history(100, 100 + dx, 20) });
+  const release = panelNode.props['onResponderRelease'] as (event: unknown) => void;
+  release({});
+}
+
 describe('le menu des outils', () => {
   it('s’ouvre par son bouton, sur un tiroir intitulé « Outils »', async () => {
     await setup();
@@ -175,6 +207,43 @@ describe('le menu des outils', () => {
       const style = StyleSheet.flatten(panel().props['style'] as StyleProp<ViewStyle>) ?? {};
       expect(style.transform).toEqual([{ translateX: 0 }]);
     });
+  });
+
+  it('affiche le panneau à droite, ses coins arrondis vers l’écran', async () => {
+    await setup();
+    await openDrawer();
+
+    // Le panneau est le premier enfant (ordre de lecture), et le voile le pousse à droite :
+    // `column-reverse` pour le panneau du bas, `row-reverse` ici.
+    expect(flatStyle(screen.getByTestId('tools-drawer-veil'))).toMatchObject({
+      flexDirection: 'row-reverse',
+    });
+    // Les coins arrondis sont du côté de l'écran, le bord droit colle au bord du téléphone.
+    expect(flatStyle(panel())).toMatchObject({
+      borderTopLeftRadius: radii.drawer,
+      borderBottomLeftRadius: radii.drawer,
+    });
+  });
+
+  it('commence son glissement hors écran, à droite, avant d’arriver à sa place', async () => {
+    // La valeur de départ, captée à la création des valeurs animées : les images de l'animation
+    // ne sont pas rejouables ici, la valeur initiale seule est sûre.
+    const real = Animated.Value;
+    const started: number[] = [];
+    const spy = jest.spyOn(Animated, 'Value').mockImplementation((value: number) => {
+      started.push(value);
+      return new real(value);
+    });
+    try {
+      await setup();
+      await openDrawer();
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Le panneau part de la largeur du tiroir (hors écran, à droite), pas de sa place :
+    // sinon il « glisse » depuis le milieu de l'écran.
+    expect(started).toContain(TOOLS_DRAWER_WIDTH);
   });
 
   it('lit le panneau avant la zone « Fermer »', async () => {
@@ -267,6 +336,27 @@ describe('le menu des outils', () => {
     });
   });
 
+  it('se ferme en fondu après un glissement franc, comme les autres fermetures', async () => {
+    const timing = jest.spyOn(Animated, 'timing');
+    await setup();
+    await openDrawer();
+
+    // Le voile est la valeur animée qui a fondu vers 1 à l'ouverture.
+    const openings = timing.mock.calls.filter(([, config]) => config.toValue === 1);
+    expect(openings).not.toHaveLength(0);
+    const veil = openings[0]?.[0];
+
+    // Un glissement franc vers la droite : la fermeture fond le voile, comme la croix ou
+    // le toucher à côté, au lieu de fermer d'un coup sec.
+    dragPanel(200);
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
+    expect(
+      timing.mock.calls.some(([value, config]) => value === veil && config.toValue === 0),
+    ).toBe(true);
+  });
+
   it('suit le doigt du glissement, et se ferme quand le glissement va assez loin', async () => {
     await setup();
     await openDrawer();
@@ -345,17 +435,17 @@ describe('les gestionnaires du glissement', () => {
     expect(calls.value).toBe(0);
   });
 
-  it('ferme le tiroir quand le glissement va assez loin à droite', () => {
+  it('confie la fermeture au tiroir quand le glissement va assez loin à droite', () => {
     const { motion, calls } = fakeMotion();
     const onClose = jest.fn();
     const h = handlers(motion, onClose);
 
     h.onPanResponderRelease({}, { dx: 200, dy: 2 });
 
-    expect(calls.gone).toEqual([TOOLS_DRAWER_WIDTH]);
     expect(onClose).toHaveBeenCalledTimes(1);
-    // Prêt pour la prochaine ouverture : le panneau revient à sa place.
-    expect(calls.value).toBe(0);
+    // C'est le tiroir qui anime sa sortie (voile fondu, panneau repoussé) : les gestionnaires
+    // ne glissent rien eux-mêmes.
+    expect(calls.gone).toEqual([]);
   });
 
   it('reste ouvert, et revient en place, quand le glissement ne va pas assez loin', () => {

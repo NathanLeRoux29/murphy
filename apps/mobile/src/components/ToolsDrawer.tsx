@@ -48,10 +48,14 @@ export interface DragMotion {
   go: (x: number, done?: () => void) => void;
 }
 
-/** The drag handlers of the panel, handed to `PanResponder` in the app and driven by hand in the tests. */
+/**
+ * The drag handlers of the panel, handed to `PanResponder` in the app and driven by hand in the
+ * tests. When a drag closes, the panel itself animates its way out (`onDraggedClose`): the
+ * handlers only decide, they do not slide anything.
+ */
 export function toolsDragHandlers(
   motion: DragMotion,
-  onClose: () => void,
+  onDraggedClose: () => void,
 ): {
   onMoveShouldSetPanResponder: (event: unknown, gesture: { dx: number; dy: number }) => boolean;
   onPanResponderMove: (event: unknown, gesture: { dx: number }) => void;
@@ -66,10 +70,7 @@ export function toolsDragHandlers(
     },
     onPanResponderRelease: (_event, gesture) => {
       if (dragCloses(gesture.dx, gesture.dy, TOOLS_DRAWER_WIDTH)) {
-        motion.go(TOOLS_DRAWER_WIDTH, () => {
-          onClose();
-          motion.setValue(0);
-        });
+        onDraggedClose();
       } else {
         motion.go(0);
       }
@@ -177,7 +178,7 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
   const [count, setCount] = useState<Count>({ stage: 'loading' });
   const [motion] = useState(animatedMotion);
   const [veil] = useState(() => new Animated.Value(0));
-  const [responder] = useState(() => PanResponder.create(toolsDragHandlers(motion, onClose)));
+  const [responder] = useState(() => PanResponder.create(toolsDragHandlers(motion, closeAnimated)));
   const closing = useRef(false);
 
   // À l'ouverture : le voile fond, et le panneau glisse depuis la droite jusqu'à sa place.
@@ -318,7 +319,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  veil: { flex: 1, flexDirection: 'row', backgroundColor: colors.backdrop },
+  // Le panneau d'abord dans l'ordre de lecture, mais posé à droite : `row-reverse`, comme
+  // `column-reverse` pose le panneau du bas (`BottomSheet`).
+  veil: { flex: 1, flexDirection: 'row-reverse', backgroundColor: colors.backdrop },
   backdrop: { flex: 1 },
   panel: {
     width: TOOLS_DRAWER_WIDTH,
