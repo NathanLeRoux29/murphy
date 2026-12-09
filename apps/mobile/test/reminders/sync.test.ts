@@ -216,7 +216,7 @@ describe('l’autorisation des notifications', () => {
   it('est dite accordée à qui suit l’état', async () => {
     const built = build();
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['granted/redemandable', 'alarme:unknown']);
+    expect(built.seen).toEqual(['granted/redemandable']);
   });
 
   it('est demandée quand rien n’a encore été répondu et qu’un rappel attend', async () => {
@@ -237,7 +237,6 @@ describe('l’autorisation des notifications', () => {
       'explain',
       'request',
       'granted/redemandable',
-      'alarme:unknown',
     ]);
     expect(built.marks.value).toContain('true');
   });
@@ -276,7 +275,7 @@ describe('l’autorisation des notifications', () => {
       },
     });
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['unknown/redemandable', 'explain', 'alarme:unknown']);
+    expect(built.seen).toEqual(['unknown/redemandable', 'explain']);
     expect(built.seen).not.toContain('request');
   });
 
@@ -354,7 +353,7 @@ describe('l’autorisation des notifications', () => {
     });
     built.marks.value = 'true';
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['unknown/redemandable', 'alarme:unknown']);
+    expect(built.seen).toEqual(['unknown/redemandable']);
   });
 
   it('un refus définitif n’est plus demandé et est dit à qui suit l’état', async () => {
@@ -367,7 +366,7 @@ describe('l’autorisation des notifications', () => {
       },
     });
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['denied', 'alarme:unknown']);
+    expect(built.seen).toEqual(['denied']);
   });
 
   it('un refus provisoire passe à « denied » dès la réponse du système, même redemandable', async () => {
@@ -397,7 +396,7 @@ describe('l’autorisation des notifications', () => {
     });
     await syncReminders(built.deps);
     // L'état est lu, mais rien n'est demandé : aucun rappel ne l'exige encore.
-    expect(built.seen).toEqual(['unknown/redemandable', 'alarme:unknown']);
+    expect(built.seen).toEqual(['unknown/redemandable']);
   });
 
   it('n’est jamais demandée depuis une synchronisation en arrière-plan', async () => {
@@ -411,7 +410,7 @@ describe('l’autorisation des notifications', () => {
       isForeground: () => false,
     });
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['unknown/redemandable', 'alarme:unknown']);
+    expect(built.seen).toEqual(['unknown/redemandable']);
     expect(built.seen).not.toContain('request');
   });
 });
@@ -444,7 +443,7 @@ describe('la demande explicite, depuis la page Rappels', () => {
       },
     });
     await askReminderPermissions(built.deps, { explicit: true });
-    expect(built.seen).toEqual(['denied', 'alarme:unknown']);
+    expect(built.seen).toEqual(['denied']);
   });
 });
 
@@ -500,7 +499,7 @@ describe('l’autorisation des alarmes exactes, Android', () => {
       'explain',
       'request',
       'granted/redemandable',
-      'alarme:unknown',
+      'alarme:askable',
     ]);
     expect(exactRequests()).toBe(0);
     // Le rappel est programmé malgré l'état des alarmes exactes.
@@ -533,7 +532,8 @@ describe('l’autorisation des alarmes exactes, Android', () => {
     // Un seul passage par la boîte des notifications ; jamais celle des alarmes exactes.
     expect(notificationRequests).toBe(1);
     expect(exactRequests()).toBe(0);
-    expect(built.seen).toContain('alarme:unknown');
+    // La question reste possible : la page la mène, la synchronisation la dit « askable ».
+    expect(built.seen).toContain('alarme:askable');
   });
 
   it('la demande explicite de la page ouvre celle des alarmes exactes, notifications accordées', async () => {
@@ -579,7 +579,7 @@ describe('l’autorisation des alarmes exactes, Android', () => {
       'denied/redemandable',
       'explain',
       'denied/redemandable',
-      'alarme:unknown',
+      'alarme:askable',
     ]);
   });
 

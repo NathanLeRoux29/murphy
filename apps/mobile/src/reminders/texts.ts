@@ -64,3 +64,12 @@ export const permissionExplanation =
 /** The page's note when the exact alarms were refused: the rings keep their hour on most phones. */
 export const exactAlarmRefusedNote =
   'Sans alarme exacte, les rappels peuvent sonner avec un peu de retard.';
+
+/**
+ * The page's line and button when the notifications stand granted but nothing has yet asked for
+ * the exact alarms (Android 14 refuses them by default): the timers may ring late without them.
+ * Hors maquette : textes à valider par le propriétaire.
+ */
+export const exactAlarmAskNote =
+  'Les minuteurs peuvent sonner en retard sans l’autorisation des alarmes exactes.';
+export const exactAlarmAskButton = 'Autoriser les alarmes exactes';

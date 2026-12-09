@@ -16,7 +16,9 @@ import {
   startReminders,
   syncAppReminders,
 } from '../../src/reminders/app';
+import { askReminderPermissions } from '../../src/reminders/sync';
 import { respondToResponse } from '../../src/reminders/respond';
+import { useRemindersPermission } from '../../src/reminders/state';
 import { useSettingsStore } from '../../src/settings/store';
 import { AppState } from 'react-native';
 import { resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
@@ -303,6 +305,24 @@ describe('le câblage des alarmes exactes', () => {
 
   it('hors Android, aucune question d’alarme exacte : elles sont d’emblée accordées', () => {
     expect(remindersSyncDeps('ios').exactAlarm).toBeUndefined();
+  });
+
+  it('la demande explicite, notifications accordées, demande les alarmes exactes et dit l’état', async () => {
+    // Android 14 : les notifications passent, les alarmes exactes sont refusées par défaut mais
+    // la question reste possible — le bouton de la page Rappels la mène.
+    jest
+      .spyOn(ExpoNotifications, 'getPermissionsAsync')
+      .mockResolvedValue({ granted: true, status: 'granted', canAskAgain: true } as never);
+    jest
+      .spyOn(ExpoNotifications, 'getExactAlarmPermissionsAsync')
+      .mockResolvedValue({ granted: false, status: 'denied', canAskAgain: true } as never);
+    const exactRequest = jest
+      .spyOn(ExpoNotifications, 'requestExactAlarmPermissionsAsync')
+      .mockResolvedValue({ granted: true, status: 'granted', canAskAgain: true } as never);
+    await askReminderPermissions(remindersSyncDeps('android'), { explicit: true });
+    expect(exactRequest).toHaveBeenCalledTimes(1);
+    // La réponse de la demande est dite à qui suit l'état : la page retire sa ligne.
+    expect(useRemindersPermission.getState().exactAlarm).toBe('granted');
   });
 });
 

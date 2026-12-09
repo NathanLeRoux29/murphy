@@ -1,6 +1,6 @@
 import { askRemindersPermission } from '../reminders/app';
 import { useRemindersPermission } from '../reminders/state';
-import { exactAlarmRefusedNote } from '../reminders/texts';
+import { exactAlarmAskButton, exactAlarmAskNote, exactAlarmRefusedNote } from '../reminders/texts';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -46,6 +46,20 @@ export default function RemindersScreen() {
       ) : (
         <Text style={styles.hint}>Les rappels s’afficheront ici.</Text>
       )}
+      {permission === 'granted' && exactAlarm === 'askable' ? (
+        <View>
+          <Text style={styles.exactAlarmNote}>{exactAlarmAskNote}</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              void askRemindersPermission();
+            }}
+            style={styles.settingsButton}
+          >
+            <Text style={styles.settingsButtonText}>{exactAlarmAskButton}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {exactAlarm === 'refused' ? (
         <Text style={styles.exactAlarmNote}>{exactAlarmRefusedNote}</Text>
       ) : null}

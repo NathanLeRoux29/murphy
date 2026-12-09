@@ -29,8 +29,12 @@ export interface PermissionModule {
 /** The permission's state, as the Rappels page shows it. */
 export type PermissionState = 'unknown' | 'granted' | 'denied';
 
-/** The exact alarms' state, as the Rappels page shows it (`unknown` without Android's question). */
-export type ExactAlarmState = 'unknown' | 'granted' | 'refused';
+/**
+ * The exact alarms' state, as the Rappels page shows it: `unknown` without Android's question,
+ * `askable` when Android could still be asked but nothing has yet (their dialog is refused by
+ * default from Android 14, so the page leads the ask instead of waiting for one).
+ */
+export type ExactAlarmState = 'unknown' | 'askable' | 'granted' | 'refused';
 
 export interface SyncDeps {
   reminders: RemindersClient;
@@ -178,7 +182,8 @@ function askPermissions(
 async function askExactAlarm(deps: SyncDeps, mayAsk: boolean): Promise<void> {
   const module = deps.exactAlarm;
   if (module === undefined) {
-    deps.onExactAlarm('unknown');
+    // Sans question sur cette plateforme (hors Android), la page n'est pas concernée : la
+    // synchronisation n'a rien à y dire, et ne doit pas effacer ce qu'une lecture a dit.
     return;
   }
   const status = await module.getPermissionsAsync();
@@ -191,7 +196,8 @@ async function askExactAlarm(deps: SyncDeps, mayAsk: boolean): Promise<void> {
     return;
   }
   if (!mayAsk) {
-    deps.onExactAlarm('unknown');
+    // La question reste possible : la page Rappels la mène, avec son bouton dédié.
+    deps.onExactAlarm('askable');
     return;
   }
   const answer = await module.requestPermissionsAsync();

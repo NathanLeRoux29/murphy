@@ -3,6 +3,7 @@ import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-li
 import { Alert, Linking } from 'react-native';
 
 import { setRemindersExactAlarm, useRemindersPermission } from '../../src/reminders/state';
+import * as remindersApp from '../../src/reminders/app';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { resetSecureStore, seedSettings } from '../secureStore';
 
@@ -28,6 +29,18 @@ afterEach(() => {
 });
 
 describe('l’écran Rappels, minimal jusqu’à l’issue #282', () => {
+  /**
+   * Ouvre la page après que la synchronisation du montage a relu l'autorisation : poser l'état
+   * du store avant aurait été écrasé par sa lecture (et, sous Jest, la plateforme est `ios`, la
+   * synchronisation ne lit jamais les alarmes exactes elle-même).
+   */
+  async function openRemindersPage(): Promise<void> {
+    await renderRouter('./src/app', { initialUrl: '/reminders' });
+    await waitFor(() => {
+      expect(useRemindersPermission.getState().state).toBe('granted');
+    });
+  }
+
   it('montre que les rappels s’afficheront ici', async () => {
     await renderRouter('./src/app', { initialUrl: '/reminders' });
     expect(screen.getByText('Les rappels s’afficheront ici.')).toBeOnTheScreen();
@@ -79,6 +92,66 @@ describe('l’écran Rappels, minimal jusqu’à l’issue #282', () => {
         screen.getByText('Sans alarme exacte, les rappels peuvent sonner avec un peu de retard.'),
       ).toBeOnTheScreen();
     });
+  });
+
+  it('propose d’autoriser les alarmes exactes quand les notifications passent mais rien ne les a demandées', async () => {
+    await openRemindersPage();
+    // Android 14 refuse les alarmes exactes par défaut, mais la question reste possible : la
+    // synchronisation lit cet état (`askable`), la page le dit et mène la demande.
+    useRemindersPermission.getState().update('granted', true);
+    setRemindersExactAlarm('askable');
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Les minuteurs peuvent sonner en retard sans l’autorisation des alarmes exactes.',
+        ),
+      ).toBeOnTheScreen();
+    });
+    expect(screen.getByText('Autoriser les alarmes exactes')).toBeOnTheScreen();
+  });
+
+  it('le bouton des alarmes exactes lance la demande, et la ligne disparaît une fois accordée', async () => {
+    await openRemindersPage();
+    useRemindersPermission.getState().update('granted', true);
+    setRemindersExactAlarm('askable');
+    // Sous Jest la plateforme n'est pas Android : la demande des alarmes exactes est vérifiée
+    // au câblage, dans les tests de l'appli. Ici, le bouton lance la demande explicite.
+    const ask = jest.spyOn(remindersApp, 'askRemindersPermission');
+    await waitFor(() => {
+      expect(screen.getByText('Autoriser les alarmes exactes')).toBeOnTheScreen();
+    });
+    await fireEvent.press(screen.getByText('Autoriser les alarmes exactes'));
+    await waitFor(() => {
+      expect(ask).toHaveBeenCalled();
+    });
+    // La demande ouvre les paramètres d'Android : au retour au premier plan, la synchronisation
+    // relit l'état — ici, accordé, la ligne et le bouton disparaissent.
+    setRemindersExactAlarm('granted');
+    await waitFor(() => {
+      expect(screen.queryByText('Autoriser les alarmes exactes')).not.toBeOnTheScreen();
+    });
+  });
+
+  it('ne propose pas les alarmes exactes hors du cas qui l’exige', async () => {
+    await openRemindersPage();
+    // La doublure répond accordées : aucune ligne, aucun bouton.
+    expect(screen.queryByText('Autoriser les alarmes exactes')).not.toBeOnTheScreen();
+    // Des notifications refusées : le bloc du refus seulement, pas la ligne des alarmes.
+    useRemindersPermission.getState().update('denied', true);
+    setRemindersExactAlarm('askable');
+    await waitFor(() => {
+      expect(screen.getByText('Les notifications sont bloquées')).toBeOnTheScreen();
+    });
+    expect(screen.queryByText('Autoriser les alarmes exactes')).not.toBeOnTheScreen();
+    // Refusées pour de bon : la note des heures qui glissent, sans bouton de demande.
+    useRemindersPermission.getState().update('granted', true);
+    setRemindersExactAlarm('refused');
+    await waitFor(() => {
+      expect(
+        screen.getByText('Sans alarme exacte, les rappels peuvent sonner avec un peu de retard.'),
+      ).toBeOnTheScreen();
+    });
+    expect(screen.queryByText('Autoriser les alarmes exactes')).not.toBeOnTheScreen();
   });
 
   it('ouvre les paramètres quand le bouton le demande', async () => {
