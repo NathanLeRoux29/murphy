@@ -237,6 +237,12 @@ export const reminders = sqliteTable(
     text: text('text').notNull(),
     /** The instant of the next ring, in milliseconds since the epoch. */
     dueAt: integer('due_at').notNull(),
+    /**
+     * The local time of day the series rings at, in minutes since midnight, read in `timeZone`:
+     * the anchor of a repeating reminder. A report moves `dueAt` alone, and the catch-up reads
+     * the next occurrence from the anchor, so the hour of the series never drifts.
+     */
+    anchorMinutes: integer('anchor_minutes').notNull(),
     timeZone: text('time_zone').notNull(),
     repeat: text('repeat').notNull(),
     status: text('status', { enum: ['active', 'done', 'cancelled'] }).notNull(),

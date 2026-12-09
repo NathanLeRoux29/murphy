@@ -174,6 +174,26 @@ describe('ReminderStore', () => {
       expect(reminder.dueAt).toBe('2026-12-10T06:00:00.000Z');
       expect(reminder.status).toBe('active');
     });
+
+    it('sets the first ring of a repeating one on the first occurrence of its rule', () => {
+      // Mondays and Wednesdays at 08:00, created with a Tuesday: it rings on the Wednesday. The
+      // 15th of every month, created with the 3rd: it rings on the 15th.
+      at(dueAt('2026-12-01', 8));
+      const weekly = db.reminders.create({
+        text: 'Semaine',
+        dueAt: dueAt('2026-12-15', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'weekly', weekdays: [1, 3] },
+      });
+      expect(weekly.dueAt).toBe('2026-12-16T06:00:00.000Z');
+      const monthly = db.reminders.create({
+        text: 'Mois',
+        dueAt: dueAt('2026-12-03', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'monthly', monthDay: 15 },
+      });
+      expect(monthly.dueAt).toBe('2026-12-15T06:00:00.000Z');
+    });
   });
 
   describe('list and listPast', () => {
@@ -229,6 +249,25 @@ describe('ReminderStore', () => {
       at(dueAt('2026-12-17', 8));
       expect(db.reminders.list()[0]?.dueAt).toBe('2026-12-14T06:00:00.000Z');
     });
+
+    it('orders the list by the next rings, after the catch-up moved a late one', () => {
+      // A daily 07:00 in Paris, one day behind, and a simple reminder of today 11:00: the simple
+      // one rings first, although the daily one was due before the catch-up moved it.
+      db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-13', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      db.reminders.create({
+        text: 'Simple',
+        dueAt: dueAt('2026-12-14', 11),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      at(dueAt('2026-12-14', 8));
+      expect(db.reminders.list().map((reminder) => reminder.text)).toEqual(['Simple', 'Quotidien']);
+    });
   });
 
   describe('update', () => {
@@ -262,6 +301,22 @@ describe('ReminderStore', () => {
       at(dueAt('2026-12-22', 8));
       const updated = db.reminders.update(reminder.id, { dueAt: dueAt('2026-12-14', 7) });
       expect(updated.dueAt).toBe('2026-12-23T06:00:00.000Z');
+    });
+
+    it('realigns a repeating reminder whose repetition changes, at the hour it had', () => {
+      // The 15th of every month at 08:00, whose repetition becomes the 1st: it rings on January
+      // 1st, at 08:00, not on the 15th any more.
+      const reminder = db.reminders.create({
+        text: 'Mois',
+        dueAt: dueAt('2026-12-15', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'monthly', monthDay: 15 },
+      });
+      at(dueAt('2026-12-10', 9));
+      const updated = db.reminders.update(reminder.id, {
+        repeat: { kind: 'monthly', monthDay: 1 },
+      });
+      expect(updated.dueAt).toBe('2027-01-01T06:00:00.000Z');
     });
 
     it('refuses an unknown time zone and an unknown reminder', () => {
@@ -370,9 +425,9 @@ describe('ReminderStore', () => {
       expect(reminder.status).toBe('active');
     });
 
-    it('carries the repetition from the snoozed time: the series follows the new hour', () => {
+    it('moves only the next ring: the series keeps its hour', () => {
       // A daily reminder of 07:00, snoozed at 08:00 by ten minutes: it rings at 08:10, and the
-      // next occurrence follows from there, the day after at 08:10.
+      // series is back the day after at 07:00 — the report does not move the series' hour.
       const reminder = db.reminders.create({
         text: 'Quotidien',
         dueAt: dueAt('2026-12-14', 7),
@@ -382,7 +437,7 @@ describe('ReminderStore', () => {
       at(dueAt('2026-12-14', 8));
       const snoozed = db.reminders.snooze(reminder.id, 10);
       expect(snoozed.dueAt).toBe('2026-12-14T07:10:00.000Z');
-      expect(db.reminders.markDone(reminder.id).dueAt).toBe('2026-12-15T07:10:00.000Z');
+      expect(db.reminders.markDone(reminder.id).dueAt).toBe('2026-12-15T06:00:00.000Z');
     });
 
     it('refuses a reminder done or cancelled, and an unknown one', () => {
@@ -395,6 +450,41 @@ describe('ReminderStore', () => {
       db.reminders.markDone(reminder.id);
       expect(refusal(() => db.reminders.snooze(reminder.id, 10))).toBe('conflict');
       expect(refusal(() => db.reminders.snooze(UNKNOWN_ID, 10))).toBe('not_found');
+    });
+  });
+
+  describe('the hour of the series', () => {
+    it('comes back to it the day after the hour the change of clock removes', () => {
+      // A daily 02:30 in Paris, due on March 28th: it rings 03:30 on the 29th (the missing hour
+      // carried after the gap), then 02:30 again on the 30th, on summer time.
+      at(Date.parse('2026-03-28T01:00:00.000Z'));
+      const reminder = db.reminders.create({
+        text: 'Nuit',
+        dueAt: Date.parse('2026-03-28T01:30:00.000Z'),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(Date.parse('2026-03-29T00:30:00.000Z'));
+      expect(db.reminders.get(reminder.id)?.dueAt).toBe('2026-03-29T01:30:00.000Z');
+      at(Date.parse('2026-03-29T03:00:00.000Z'));
+      expect(db.reminders.get(reminder.id)?.dueAt).toBe('2026-03-30T00:30:00.000Z');
+    });
+
+    it('comes back to it the month after the hour the change of clock removes', () => {
+      // A monthly 29 at 02:30 in Paris, created on February 27th: it rings February 28th (the
+      // month has no 29th), then 03:30 on March 29th, and 02:30 again on April 29th.
+      at(Date.parse('2026-02-27T01:00:00.000Z'));
+      const reminder = db.reminders.create({
+        text: 'Mensuel',
+        dueAt: Date.parse('2026-02-27T01:30:00.000Z'),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'monthly', monthDay: 29 },
+      });
+      expect(reminder.dueAt).toBe('2026-02-28T01:30:00.000Z');
+      at(Date.parse('2026-03-29T00:00:00.000Z'));
+      expect(db.reminders.get(reminder.id)?.dueAt).toBe('2026-03-29T01:30:00.000Z');
+      at(Date.parse('2026-03-29T03:00:00.000Z'));
+      expect(db.reminders.get(reminder.id)?.dueAt).toBe('2026-04-29T00:30:00.000Z');
     });
   });
 

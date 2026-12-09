@@ -5,8 +5,9 @@ import type { ReminderRepeat } from '@murphy/shared';
  * the reminder: every instant comes in, every instant goes out, and the only clock is the one the
  * caller passed. The rules, the same for every kind of repetition:
  *
- * - the hour of the day is the one the reminder was created with, read in its time zone; the days
- *   move, the hour does not (as Google keeps the hour of a recurring event);
+ * - the hour of the day is the one the series was created with, carried by `anchorMinutes` and
+ *   read in its time zone; the days move, the hour does not (as Google keeps the hour of a
+ *   recurring event), and a report that puts the next ring off does not move it;
  * - an hour the change of clock removes (02:30 the night Paris moves forward) is carried after
  *   the gap, the way Google reads its own: 02:30 reads 03:30 that day;
  * - an hour the change of clock repeats (02:30 the night Paris moves back) takes the first of the
@@ -26,8 +27,9 @@ interface Wall {
   minute: number;
 }
 
-/** How far from a wall time the offsets of both its sides are read: no change of clock is wider. */
-const HALF_DAY_MS = 6 * 60 * 60 * 1_000;
+/** How far from the estimated instant the offsets of both its sides are read: no change of clock
+ * of the modern zones is wider. */
+const OFFSET_PROBE_MS = 6 * 60 * 60 * 1_000;
 
 /** The wall formatters, one per zone, built once: a catch-up may call them many times. */
 const wallFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -94,8 +96,12 @@ function sameWall(left: Wall, right: Wall): boolean {
 function wallInstant(wall: Wall, zone: string): number {
   const naive = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
   const midnight = Date.UTC(wall.year, wall.month - 1, wall.day);
-  const before = offsetMinutes(naive - HALF_DAY_MS, zone);
-  const after = offsetMinutes(naive + HALF_DAY_MS, zone);
+  // The instant is estimated first, with the offset read at the wall time taken as UTC: the
+  // estimate stands within a change of clock of the instant, and the offsets of both its sides
+  // are read around it, which reads the far zones right as well.
+  const estimate = naive - offsetMinutes(naive, zone) * 60_000;
+  const before = offsetMinutes(estimate - OFFSET_PROBE_MS, zone);
+  const after = offsetMinutes(estimate + OFFSET_PROBE_MS, zone);
   const matches: number[] = [];
   for (const offset of before === after ? [before] : [before, after]) {
     const candidate = naive - offset * 60_000;
@@ -106,8 +112,8 @@ function wallInstant(wall: Wall, zone: string): number {
   // to the minute (the changes of clock of the modern zones fall on a whole minute, and the wall
   // itself reads to the minute), then the wall time asked is carried past it, by what it stood
   // into the gap: 02:30 in a 02:00→03:00 gap reads 03:30.
-  let low = naive - HALF_DAY_MS;
-  let high = naive + HALF_DAY_MS;
+  let low = estimate - OFFSET_PROBE_MS;
+  let high = estimate + OFFSET_PROBE_MS;
   while (high - low > 60_000) {
     const middle = Math.round((low + high) / 2 / 60_000) * 60_000;
     if (offsetMinutes(middle, zone) === before) low = middle;
@@ -152,33 +158,71 @@ function daysInMonth(year: number, month: number): number {
 }
 
 export interface OccurrenceInput {
-  /** The instant of the current occurrence: its wall time in `timeZone` carries the series' hour. */
+  /** The instant of the current occurrence. */
   dueAt: number;
   /** The instant the next occurrence must be strictly after: `now`, or the done occurrence. */
   now: number;
+  /** The local time of day the series rings at, in minutes since midnight, read in `timeZone`:
+   * the anchor a report must not move. */
+  anchorMinutes: number;
   repeat: ReminderRepeat;
   timeZone: string;
+}
+
+/** The local time of day of an instant in `zone`, in minutes since midnight: the anchor a new
+ * series carries, and the one a moved instant renews. */
+export function minutesOfDay(instant: number, zone: string): number {
+  const wall = zonedWall(instant, zone);
+  return wall.hour * 60 + wall.minute;
+}
+
+/**
+ * Whether the wall time of `instant` in `zone` already stands on an occurrence of `repeat`: any
+ * day for a daily one, one of the days asked for a weekly one, the day of the month — the last
+ * day of the month when it has no room — for a monthly one.
+ */
+export function onOccurrence(instant: number, repeat: ReminderRepeat, zone: string): boolean {
+  const wall = zonedWall(instant, zone);
+  switch (repeat.kind) {
+    case 'none':
+    case 'daily':
+      return true;
+    case 'weekly':
+      return repeat.weekdays.includes(weekdayOf(wall));
+    case 'monthly':
+      return wall.day === Math.min(repeat.monthDay, daysInMonth(wall.year, wall.month));
+  }
 }
 
 /**
  * The next occurrence of a repeating reminder, strictly after the later of `dueAt` and `now`:
  * after `now` when the reminder is late (one ring, the missed ones are not made up), after
- * `dueAt` when « Fait » comes early. The wall time of `dueAt` in `timeZone` is the hour of the
- * day the series keeps.
+ * `dueAt` when « Fait » comes early. The hour of the day is the series' one, `anchorMinutes`.
  */
-export function nextOccurrence({ dueAt, now, repeat, timeZone }: OccurrenceInput): number {
+export function nextOccurrence({
+  dueAt,
+  now,
+  anchorMinutes,
+  repeat,
+  timeZone,
+}: OccurrenceInput): number {
   if (repeat.kind === 'none') {
     throw new Error('A reminder that does not repeat has no next occurrence.');
   }
+  if (!Number.isInteger(anchorMinutes) || anchorMinutes < 0 || anchorMinutes > 24 * 60 - 1) {
+    throw new Error('Heure de la série illisible.');
+  }
   const reference = Math.max(dueAt, now);
-  const base = zonedWall(dueAt, timeZone);
   const ref = zonedWall(reference, timeZone);
-  const atBaseHour = (day: Wall): number =>
-    wallInstant({ ...day, hour: base.hour, minute: base.minute }, timeZone);
+  const atSeriesHour = (day: Wall): number =>
+    wallInstant(
+      { ...day, hour: Math.floor(anchorMinutes / 60), minute: anchorMinutes % 60 },
+      timeZone,
+    );
   switch (repeat.kind) {
     case 'daily': {
       for (let days = 0; days <= 1; days += 1) {
-        const instant = atBaseHour(addDays(ref, days));
+        const instant = atSeriesHour(addDays(ref, days));
         if (instant > reference) return instant;
       }
       break;
@@ -187,7 +231,7 @@ export function nextOccurrence({ dueAt, now, repeat, timeZone }: OccurrenceInput
       for (let days = 0; days < 8; days += 1) {
         const day = addDays(ref, days);
         if (!repeat.weekdays.includes(weekdayOf(day))) continue;
-        const instant = atBaseHour(day);
+        const instant = atSeriesHour(day);
         if (instant > reference) return instant;
       }
       break;
@@ -198,7 +242,7 @@ export function nextOccurrence({ dueAt, now, repeat, timeZone }: OccurrenceInput
         const year = ref.year + Math.floor((month - 1) / 12);
         const monthOfYear = ((month - 1) % 12) + 1;
         const day = Math.min(repeat.monthDay, daysInMonth(year, monthOfYear));
-        const instant = atBaseHour({ year, month: monthOfYear, day, hour: 0, minute: 0 });
+        const instant = atSeriesHour({ year, month: monthOfYear, day, hour: 0, minute: 0 });
         if (instant > reference) return instant;
       }
       break;

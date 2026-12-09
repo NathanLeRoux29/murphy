@@ -12,7 +12,7 @@ import {
   type Timer,
 } from '@murphy/shared';
 import { and, asc, desc, eq, lte, ne, sql } from 'drizzle-orm';
-import { nextOccurrence } from '../reminders/occurrences';
+import { minutesOfDay, nextOccurrence, onOccurrence } from '../reminders/occurrences';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
 import { reminders, timers } from './schema';
@@ -150,7 +150,7 @@ export interface ReminderStore {
    * active, `doneAt` telling when it was last done.
    */
   markDone(id: string): Reminder;
-  /** Puts an active reminder off, from now: its repetition follows the new instant. */
+  /** Puts the next ring of an active reminder off, from now: the hour of the series stays. */
   snooze(id: string, minutes: 10 | 60): Reminder;
   /** Cancels an active reminder, which both lists leave. */
   cancel(id: string): Reminder;
@@ -190,7 +190,8 @@ export function createReminderStore(
 
   /**
    * A repeating reminder whose time has gone by moves to its next occurrence, once: the missed
-   * ones are never made up. A simple reminder stays where it is, until « Fait » or « Annuler ».
+   * ones are never made up, and the hour of the series, the anchor, is kept. A simple reminder
+   * stays where it is, until « Fait » or « Annuler ».
    */
   function advance(row: ReminderRow, reminder: Reminder): Reminder {
     if (reminder.status !== 'active' || reminder.repeat.kind === 'none' || row.dueAt > now()) {
@@ -199,6 +200,7 @@ export function createReminderStore(
     const next = nextOccurrence({
       dueAt: row.dueAt,
       now: now(),
+      anchorMinutes: row.anchorMinutes,
       repeat: reminder.repeat,
       timeZone: row.timeZone,
     });
@@ -215,10 +217,15 @@ export function createReminderStore(
           .where(eq(reminders.status, 'active'))
           .orderBy(asc(reminders.dueAt), asc(reminders.createdAt))
           .all();
-        return rows.flatMap((row) => {
-          const reminder = toReminder(row);
-          return reminder === undefined ? [] : [advance(row, reminder)];
-        });
+        // The SQL orders by the instant as it was stored: a late repeating one the catch-up
+        // moves to the next morning would come before a simple one of today. Ordered again,
+        // once every next ring is known.
+        return rows
+          .flatMap((row) => {
+            const reminder = toReminder(row);
+            return reminder === undefined ? [] : [advance(row, reminder)];
+          })
+          .sort((left, right) => Date.parse(left.dueAt) - Date.parse(right.dueAt));
       });
     },
     listPast() {
@@ -247,14 +254,28 @@ export function createReminderStore(
       if (!isValidTimeZone(input.timeZone)) throw new ReminderError('invalid_zone', INVALID_ZONE);
       return db.transaction(() => {
         let dueAtMs = dueAt;
-        if (repeat.kind !== 'none' && dueAtMs <= now()) {
-          // Created late: the first ring is the next occurrence, never a burst of missed ones.
-          dueAtMs = nextOccurrence({
-            dueAt: dueAtMs,
-            now: now(),
-            repeat,
-            timeZone: input.timeZone,
-          });
+        // The hour of the series is the one asked for, and a repeating one stands on its rule:
+        // a Monday-and-Wednesday asked for a Tuesday rings on the Wednesday, at the hour asked.
+        const anchorMinutes = minutesOfDay(dueAtMs, input.timeZone);
+        if (repeat.kind !== 'none') {
+          if (dueAtMs <= now()) {
+            // Created late: the first ring is the next occurrence, never a burst of missed ones.
+            dueAtMs = nextOccurrence({
+              dueAt: dueAtMs,
+              now: now(),
+              anchorMinutes,
+              repeat,
+              timeZone: input.timeZone,
+            });
+          } else if (!onOccurrence(dueAtMs, repeat, input.timeZone)) {
+            dueAtMs = nextOccurrence({
+              dueAt: dueAtMs,
+              now: dueAtMs,
+              anchorMinutes,
+              repeat,
+              timeZone: input.timeZone,
+            });
+          }
         }
         if (countActive() >= MAX_ACTIVE_REMINDERS) throw new ReminderError('full', REMINDERS_FULL);
         const timestamp = now();
@@ -264,6 +285,7 @@ export function createReminderStore(
             id: newId(),
             text,
             dueAt: dueAtMs,
+            anchorMinutes,
             timeZone: input.timeZone,
             repeat: JSON.stringify(repeat),
             status: 'active',
@@ -290,19 +312,40 @@ export function createReminderStore(
         if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
         if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
         const nextRepeat = repeat ?? current.repeat;
+        const timeZone = change.timeZone ?? row.timeZone;
         let dueAtMs = dueAt ?? row.dueAt;
-        if (nextRepeat.kind !== 'none' && dueAtMs <= now()) {
-          dueAtMs = nextOccurrence({
-            dueAt: dueAtMs,
-            now: now(),
-            repeat: nextRepeat,
-            timeZone: change.timeZone ?? row.timeZone,
-          });
+        // An instant moved carries the hour of the series with it; a repetition changed keeps it.
+        const anchorMinutes =
+          dueAt === undefined ? row.anchorMinutes : minutesOfDay(dueAt, timeZone);
+        if (nextRepeat.kind !== 'none') {
+          if (dueAtMs <= now()) {
+            dueAtMs = nextOccurrence({
+              dueAt: dueAtMs,
+              now: now(),
+              anchorMinutes,
+              repeat: nextRepeat,
+              timeZone,
+            });
+          } else if (
+            (dueAt !== undefined || repeat !== undefined) &&
+            !onOccurrence(dueAtMs, nextRepeat, timeZone)
+          ) {
+            // The instant asked for, or the repetition now in force, stands off the rule: the
+            // ring moves to the first occurrence of the rule, at the hour of the series.
+            dueAtMs = nextOccurrence({
+              dueAt: dueAtMs,
+              now: dueAtMs,
+              anchorMinutes,
+              repeat: nextRepeat,
+              timeZone,
+            });
+          }
         }
         return requireReminder(
           writeRow(id, {
             ...(text === undefined ? {} : { text }),
             dueAt: dueAtMs,
+            anchorMinutes,
             ...(change.timeZone === undefined ? {} : { timeZone: change.timeZone }),
             repeat: JSON.stringify(nextRepeat),
           }),
@@ -322,6 +365,7 @@ export function createReminderStore(
         const next = nextOccurrence({
           dueAt: row.dueAt,
           now: doneAt,
+          anchorMinutes: row.anchorMinutes,
           repeat: current.repeat,
           timeZone: row.timeZone,
         });
@@ -334,7 +378,8 @@ export function createReminderStore(
         const current = toReminder(row);
         if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
         if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
-        // From now, with the injected clock: the repetition follows the new instant.
+        // From now, with the injected clock: only the next ring moves, the anchor — the hour of
+        // the series — stays where it was.
         return requireReminder(writeRow(id, { dueAt: now() + minutes * 60_000 }));
       });
     },
