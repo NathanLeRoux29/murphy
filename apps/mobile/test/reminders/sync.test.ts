@@ -13,6 +13,7 @@ import {
   fakeReminders,
   memoryStorage,
   sampleReminder,
+  sampleTimer,
   type FakeReminders,
   type MemoryStorage,
 } from './fakes';
@@ -22,7 +23,11 @@ const REMINDER_ID = sampleReminder.id;
 const NOW = Date.parse('2026-12-07T10:00:00.000Z');
 
 interface Built {
-  scheduleCalls: { content: unknown; trigger: unknown }[];
+  scheduleCalls: {
+    identifier?: string | undefined;
+    content: unknown;
+    trigger: unknown;
+  }[];
   calls: { method: string; path: string; body: unknown }[];
   queue: QueueStorage & MemoryStorage;
   marks: QueueStorage & MemoryStorage;
@@ -256,6 +261,44 @@ describe('la synchronisation', () => {
     built.deps.reminders.listReminders = () => Promise.reject(new ApiError({ kind: 'offline' }));
     await expect(syncReminders(built.deps)).resolves.toBeUndefined();
     expect(built.scheduleCalls).toEqual([]);
+  });
+});
+
+describe('le mode d’alarme du minuteur, dans sa clé', () => {
+  it('les alarmes exactes accordées après coup : le minuteur est reprogrammé en exact', async () => {
+    let accordées = false;
+    const built = build({
+      exactAlarm: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: accordées, status: 'denied', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          accordées = true;
+          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+        },
+      },
+    });
+    built.deps.reminders.listTimers = () => Promise.resolve([sampleTimer]);
+    await syncReminders(built.deps);
+    // Sans l'autorisation, le minuteur est programmé sans le mode exact : le système dégrade
+    // sa sonnerie, qui peut glisser.
+    const première = built.scheduleCalls.find(
+      (one) => one.identifier === `timer:2:${sampleTimer.id}`,
+    );
+    expect(
+      ((première?.content as { data?: unknown }).data as Record<string, unknown>)['x'],
+    ).toBeUndefined();
+    // L'autorisation est accordée entre deux : la clé du minuteur change, la synchronisation
+    // suivante le reprogramme, et sa sonnerie redevient exacte.
+    built.scheduleCalls.length = 0;
+    accordées = true;
+    await syncReminders(built.deps);
+    const reprogrammé = built.scheduleCalls.find(
+      (one) => one.identifier === `timer:2x:${sampleTimer.id}`,
+    );
+    expect(reprogrammé).toBeDefined();
+    expect(
+      ((reprogrammé?.content as { data?: unknown }).data as Record<string, unknown>)['x'],
+    ).toBe('1');
   });
 });
 

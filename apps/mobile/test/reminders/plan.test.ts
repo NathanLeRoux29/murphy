@@ -108,6 +108,17 @@ describe('les notifications souhaitées', () => {
       v: '2',
     });
   });
+
+  it('programme un minuteur en alarme exacte : sa clé et ses données portent le mode', () => {
+    const desired = desiredNotifications([], [timerOf()], NOW, true);
+    expect(desired[0]?.key).toBe(timerKey('22222222-2222-4222-8222-222222222222', true));
+    expect(desired[0]?.data).toEqual({
+      murphy: 'timer',
+      timerId: '22222222-2222-4222-8222-222222222222',
+      v: '2',
+      x: '1',
+    });
+  });
 });
 
 describe('les occurrences d’un rappel répété, les 30 prochains jours', () => {
@@ -364,6 +375,17 @@ describe('la clé d’une notification déjà programmée, relue des données', 
     expect(
       scheduledKeyOf({ murphy: 'timer', timerId: '22222222-2222-4222-8222-222222222222' }),
     ).toBe('timer:22222222-2222-4222-8222-222222222222');
+  });
+
+  it('relit la clé d’un minuteur exact, marqué dans les données', () => {
+    expect(
+      scheduledKeyOf({
+        murphy: 'timer',
+        timerId: '22222222-2222-4222-8222-222222222222',
+        v: '2',
+        x: '1',
+      }),
+    ).toBe(timerKey('22222222-2222-4222-8222-222222222222', true));
   });
 
   it('ignore ce qui ne vient pas de l’appli', () => {

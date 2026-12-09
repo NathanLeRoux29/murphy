@@ -259,14 +259,30 @@ export async function askReminderPermissions(
   await askPermissions(deps, true, options.explicit === true);
 }
 
+/**
+ * Whether the exact alarms stand granted: the timers' key carries the alarm's mode, so a
+ * permission granted after the scheduling reschedules them and their ring stops slipping.
+ * Nothing to read outside Android — granted. A read that fails says not granted: the timers keep
+ * their key, the next synchronisation will see.
+ */
+async function exactAlarmsGranted(deps: SyncDeps): Promise<boolean> {
+  if (deps.exactAlarm === undefined) return true;
+  try {
+    return (await deps.exactAlarm.getPermissionsAsync()).granted;
+  } catch {
+    return false;
+  }
+}
+
 /** What the synchronisation aligns, when the server could be read. */
 async function readPlan(deps: SyncDeps): Promise<DesiredNotification[] | undefined> {
+  const exactTimers = await exactAlarmsGranted(deps);
   try {
     const [reminders, timers] = await Promise.all([
       deps.reminders.listReminders(),
       deps.reminders.listTimers(),
     ]);
-    return desiredNotifications(reminders, timers, deps.now());
+    return desiredNotifications(reminders, timers, deps.now(), exactTimers);
   } catch {
     // Out of reach or unreadable: the phone keeps what it has, the next synchronisation will see.
     return undefined;

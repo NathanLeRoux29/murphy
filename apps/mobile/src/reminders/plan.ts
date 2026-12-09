@@ -59,10 +59,14 @@ export function reminderKey(
 /**
  * The stable key of a timer's notification, versioned: the first versions scheduled the timers on
  * the old channel, whose sound cannot change — a new version replaces them at the first
- * synchronisation.
+ * synchronisation. The key also carries the alarm's mode: exact — scheduled while the exact
+ * alarms stand granted, marked `x` in the data — or not. A permission granted after the
+ * scheduling changes the key, so the synchronisation reschedules the timer: the native side
+ * degrades a ring to best effort while the permission is missing, and only a new scheduling
+ * makes it exact again.
  */
-export function timerKey(timerId: string): string {
-  return `timer:2:${timerId}`;
+export function timerKey(timerId: string, exact = false): string {
+  return exact ? `timer:2x:${timerId}` : `timer:2:${timerId}`;
 }
 
 /**
@@ -73,7 +77,7 @@ export function timerKey(timerId: string): string {
  */
 export function scheduledKeyOf(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
-  const { murphy, reminderId, dueAt, title, body, timerId, v } = data as Record<string, unknown>;
+  const { murphy, reminderId, dueAt, title, body, timerId, v, x } = data as Record<string, unknown>;
   if (murphy === 'reminder') {
     if (typeof reminderId !== 'string' || typeof dueAt !== 'string') return undefined;
     return typeof title === 'string' && typeof body === 'string'
@@ -83,8 +87,10 @@ export function scheduledKeyOf(data: unknown): string | undefined {
   if (murphy === 'timer') {
     if (typeof timerId !== 'string') return undefined;
     // L'ancienne version (sans version dans les données) sonnait sur l'ancien canal : sa clé
-    // l'identifie, la synchronisation la remplacera.
-    return v === '2' ? timerKey(timerId) : `timer:${timerId}`;
+    // l'identifie, la synchronisation la remplacera. Le mode d'alarme, marqué « x » quand il
+    // est exact, fait partie de la clé : une autorisation accordée après coup reprogramme.
+    if (v !== '2') return `timer:${timerId}`;
+    return x === '1' ? timerKey(timerId, true) : timerKey(timerId, false);
   }
   return undefined;
 }
@@ -157,30 +163,39 @@ function desiredReminders(reminders: readonly Reminder[], now: number): DesiredN
   );
 }
 
-/** The timers' notifications: one per running timer that has not ended yet. */
-function desiredTimers(timers: readonly Timer[], now: number): DesiredNotification[] {
+/** The timers' notifications: one per running timer that has not ended yet. The alarm's mode
+ * follows the exact alarms' permission: exact while it stands granted, best effort otherwise. */
+function desiredTimers(
+  timers: readonly Timer[],
+  now: number,
+  exact: boolean,
+): DesiredNotification[] {
   return timers
     .filter((timer) => timer.status === 'running' && Date.parse(timer.endsAt) > now)
     .map((timer) => {
       const content = timerNotificationContent(timer);
       return {
-        key: timerKey(timer.id),
+        key: timerKey(timer.id, exact),
         date: Date.parse(timer.endsAt),
         channelId: TIMERS_CHANNEL,
         title: content.title,
         body: content.body,
-        data: { murphy: 'timer', timerId: timer.id, v: '2' },
+        data: exact
+          ? { murphy: 'timer', timerId: timer.id, v: '2', x: '1' }
+          : { murphy: 'timer', timerId: timer.id, v: '2' },
       };
     });
 }
 
-/** Everything the phone should carry, from what the server holds and the instant of the read. */
+/** Everything the phone should carry, from what the server holds and the instant of the read.
+ * The timers' alarm mode comes in: exact while the exact alarms stand granted. */
 export function desiredNotifications(
   reminders: readonly Reminder[],
   timers: readonly Timer[],
   now: number,
+  exactTimers = false,
 ): DesiredNotification[] {
-  const all = [...desiredReminders(reminders, now), ...desiredTimers(timers, now)];
+  const all = [...desiredReminders(reminders, now), ...desiredTimers(timers, now, exactTimers)];
   if (all.length <= SCHEDULED_LIMIT) return all;
   // Les plus proches d'abord : la fenêtre avance à chaque synchronisation.
   return all.sort((left, right) => left.date - right.date).slice(0, SCHEDULED_LIMIT);
