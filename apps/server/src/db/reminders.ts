@@ -3,6 +3,7 @@ import {
   MAX_REMINDER_TEXT_LENGTH,
   MAX_RUNNING_TIMERS,
   MAX_TIMER_DURATION_MS,
+  MAX_TIMER_LABEL_LENGTH,
   MIN_TIMER_DURATION_MS,
   reminderRepeatSchema,
   reminderSchema,
@@ -12,7 +13,7 @@ import {
   type ReminderRepeat,
   type Timer,
 } from '@murphy/shared';
-import { and, asc, desc, eq, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lte, ne, or, sql } from 'drizzle-orm';
 import { minutesOfDay, nextOccurrence, onOccurrence } from '../reminders/occurrences';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
@@ -39,7 +40,7 @@ export class ReminderError extends Error {
 
 /** Why a reminder's text is refused, for the owner: the rule of the memory's facts. */
 const INVALID_REMINDER_TEXT = `Le texte doit tenir sur une ligne, entre 1 et ${String(MAX_REMINDER_TEXT_LENGTH)} caractères.`;
-const INVALID_TIMER_LABEL = `Le libellé doit tenir sur une ligne, entre 1 et 120 caractères.`;
+const INVALID_TIMER_LABEL = `Le libellé doit tenir sur une ligne, entre 1 et ${String(MAX_TIMER_LABEL_LENGTH)} caractères.`;
 const INVALID_TIMER_DURATION = 'Le minuteur dure d’une seconde à vingt-quatre heures.';
 const INVALID_ZONE = 'Fuseau horaire inconnu.';
 const REMINDERS_FULL = `Tu as déjà ${String(MAX_ACTIVE_REMINDERS)} rappels actifs. Termine ou annule d’abord un rappel.`;
@@ -406,8 +407,14 @@ export function createReminderStore(
   };
 }
 
+/** How long a timer done stays listed after it rang: the app shows « terminé » while it is fresh. */
+const TIMER_GRACE_MS = 60 * 60 * 1_000;
+
 export interface TimerStore {
-  /** The timers not cancelled, the next to end first; one whose end has passed is read `done`. */
+  /**
+   * The timers still running, and those done for less than an hour, the next to end first; a
+   * cancelled one, and a done one whose hour of grace has passed, stay out.
+   */
   list(): Timer[];
   get(id: string): Timer | undefined;
   /** A timer, from its label and how long it runs; refused once the running ones are at the cap. */
@@ -442,7 +449,12 @@ export function createTimerStore(
         return db
           .select()
           .from(timers)
-          .where(ne(timers.status, 'cancelled'))
+          .where(
+            and(
+              ne(timers.status, 'cancelled'),
+              or(eq(timers.status, 'running'), gt(timers.endsAt, now() - TIMER_GRACE_MS)),
+            ),
+          )
           .orderBy(asc(timers.endsAt), asc(timers.createdAt))
           .all()
           .flatMap((row) => {
@@ -511,6 +523,15 @@ export function createTimerStore(
         const row = requireRow(id);
         if (row.status === 'done') throw new ReminderError('conflict', TIMER_DONE);
         if (row.status === 'cancelled') throw new ReminderError('conflict', TIMER_CANCELLED);
+        if (row.endsAt <= now()) {
+          // The end passed while nobody read the timer: it is written done, and refused like
+          // the others that are over.
+          db.update(timers)
+            .set({ status: 'done', updatedAt: now() })
+            .where(eq(timers.id, id))
+            .run();
+          throw new ReminderError('conflict', TIMER_DONE);
+        }
         const [written] = db
           .update(timers)
           .set({ status: 'cancelled', updatedAt: now() })

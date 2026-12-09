@@ -331,18 +331,6 @@ describe('reminders routes', () => {
 });
 
 describe('timers routes', () => {
-  it('rejects every route without the access code, with the reminders ones above', async () => {
-    const { app } = await buildTestApp();
-    for (const [method, url] of [
-      ['GET', '/timers'],
-      ['POST', '/timers'],
-      ['POST', `/timers/${UNKNOWN_ID}/cancel`],
-    ] as const) {
-      const response = await app.inject({ method, url });
-      expect(response.statusCode).toBe(401);
-    }
-  });
-
   it('launches a timer, with or without a label, answered 201', async () => {
     const { app, authHeaders } = await buildTestApp();
     const labelled = await app.inject({

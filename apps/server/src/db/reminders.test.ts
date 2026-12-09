@@ -641,12 +641,29 @@ describe('TimerStore', () => {
       db.timers.cancel(timer.id);
       expect(db.timers.list()).toEqual([]);
     });
+
+    it('lists the timers done for less than an hour, and hides the older ones', () => {
+      const ended = createTimer({ durationMs: 60_000 });
+      at(1_000 + 60_000 + 60 * 60 * 1_000 - 1);
+      expect(db.timers.list().map((timer) => timer.id)).toEqual([ended.id]);
+      at(1_000 + 60_000 + 60 * 60 * 1_000);
+      expect(db.timers.list()).toEqual([]);
+    });
   });
 
   describe('cancel', () => {
     it('cancels a running timer', () => {
       const timer = createTimer();
       expect(db.timers.cancel(timer.id).status).toBe('cancelled');
+    });
+
+    it('refuses a timer whose end has passed, and writes it done', () => {
+      // No reading came between the end and the cancel: the cancel writes the timer done, and
+      // refuses it like the others that are over.
+      const timer = createTimer({ durationMs: 60_000 });
+      at(1_000 + 120_000);
+      expect(refusal(() => db.timers.cancel(timer.id))).toBe('conflict');
+      expect(db.timers.get(timer.id)?.status).toBe('done');
     });
 
     it('refuses a timer already done or cancelled, and an unknown one', () => {
