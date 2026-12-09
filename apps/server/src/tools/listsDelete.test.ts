@@ -170,6 +170,18 @@ describe('lists_delete', () => {
       expect(proposed).toEqual([]);
       expect(action()).toBeUndefined();
     });
+
+    it('proposes nothing when several lists meet the name once the article is dropped, naming them', async () => {
+      seedList('Courses', ['Du lait']);
+      seedList('Les courses', ['Du pain']);
+      const result = (await call({ list: 'mes courses' })) as { ok: boolean; error: string };
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain('Several lists');
+      expect(result.error).toContain('"Courses"');
+      expect(result.error).toContain('"Les courses"');
+      expect(proposed).toEqual([]);
+      expect(action()).toBeUndefined();
+    });
   });
 
   describe('once confirmed', () => {
@@ -238,6 +250,35 @@ describe('lists_delete', () => {
       const result = await run(saved?.args);
       expect(result).toMatchObject({ ok: false, failure: 'changed' });
       expect(db.lists.get(id)?.items).toHaveLength(1);
+    });
+
+    it('deletes nothing of a list one item of which was swapped for another since the card', async () => {
+      const id = seedList('Courses', ['Du lait', '6 œufs']);
+      await call({ list: 'Courses' });
+      db.lists.removeItem(id, db.lists.get(id)?.items[0]?.id ?? '');
+      db.lists.addItems(id, ['Du beurre']);
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toMatchObject({ ok: false, failure: 'changed' });
+      expect(db.lists.get(id)?.items.map(({ text }) => text)).toEqual(['6 œufs', 'Du beurre']);
+    });
+
+    it('deletes a list whose items the base holds in another order than their sorted ids', async () => {
+      const id = seedList('Courses');
+      // Random ids: items are added one at a time until their order in the list is not the
+      // sorted one, which two items already give half of the time.
+      const ids = (): string[] => db.lists.get(id)?.items.map((item) => item.id) ?? [];
+      for (let added = 0; added < 12 && ids().join() === [...ids()].sort().join(); added += 1) {
+        db.lists.addItems(id, [`Élément ${String(added)}`]);
+      }
+      expect(ids().join()).not.toBe([...ids()].sort().join());
+      await call({ list: 'Courses' });
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
+      expect(db.lists.list()).toEqual([]);
     });
 
     it('deletes nothing of the new list a deleted one gave its name back to', async () => {

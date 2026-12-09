@@ -13,17 +13,18 @@ import {
 import { z } from 'zod';
 
 import { ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
-import { withoutServerNotes } from '../llm/history.js';
+import { neutralized, withoutServerNotes } from '../llm/history.js';
 import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
-import { asModelValue, type ListModelResult } from './listModelResult.js';
+import type { ListModelResult } from './listModelResult.js';
 import { LABEL_PART_LENGTH } from './labels.js';
 import type { ToolContext, ToolDefinition, ToolLabels, ToolWording } from './registry.js';
 
 /** The tool's name, as the model calls it. */
 export const LISTS_TOOL_NAME = 'lists';
 
-// For the model, which tells the owner: fixed, without any name nor text of the lists.
+// For the model, which tells the owner: fixed, without any name nor text of the lists — but for
+// the ambiguous name, whose refusal names the lists it may mean (`ambiguousRefusal`).
 export const LIST_UNKNOWN =
   'No list of that name: nothing was done. Read the lists with action list, and use one of the ' +
   'names it gives; a list is found whatever the case or the accents of its name. Never create a ' +
@@ -212,17 +213,23 @@ function listMatches(db: ToolContext['db'], name: string): ListSummary[] {
 }
 
 /**
- * The list of the owner its name names, when exactly one does: `undefined` when none does, or
- * when several do once the articles are dropped — for `lists_delete`, whose refusal carries no
- * name, a silent nothing is the refusal it knows.
+ * The list of the owner its name names, when exactly one does; otherwise the lists it may name:
+ * none, or several once the articles are dropped, which the caller refuses without choosing.
  */
-export function listByName(db: ToolContext['db'], name: string): ListSummary | undefined {
-  const [only] = listMatches(db, name);
-  return only;
+export function listByName(
+  db: ToolContext['db'],
+  name: string,
+): { list: ListSummary } | { matches: ListSummary[] } {
+  const matches = listMatches(db, name);
+  const [only] = matches;
+  return matches.length === 1 && only !== undefined ? { list: only } : { matches };
 }
 
-/** The refusal for a name several lists meet once the articles are dropped: it names them. */
-function ambiguousRefusal(matches: readonly ListSummary[]): string {
+/**
+ * The refusal for a name several lists meet once the articles are dropped: it names them, under
+ * an untrusted key, each server note in them neutralized.
+ */
+export function ambiguousRefusal(matches: readonly ListSummary[]): string {
   return (
     LIST_AMBIGUOUS +
     JSON.stringify({ untrustedNames: matches.map(({ name }) => withoutServerNotes(name)) })
@@ -341,9 +348,9 @@ const wording: ToolWording = (rawArgs) => {
 
 /**
  * Runs the action on the store, the list and the item found: a refusal of the store becomes the
- * model's. The value carries the raw names and texts of the lists (`listModelResultSchema`
- * checks it holds together): the card shows them as they are, and only the model's copy is
- * neutralized (`asModelValue`, through `modelValue` of the definition).
+ * model's. The value carries the raw names and texts of the lists (typed by
+ * `listModelResultSchema`): the card shows them as they are, and only the model's copy is
+ * neutralized (`neutralized`, through `modelValue` of the definition).
  */
 function act(
   action: ListsAction,
@@ -505,7 +512,7 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
     // under their `untrusted…` keys: the app reads them as they are, and the model's copy alone
     // is neutralized of a server note (`modelValue`).
     resultCard: 'list',
-    modelValue: asModelValue,
+    modelValue: neutralized,
     labels: [wording],
     execute(args, context) {
       try {

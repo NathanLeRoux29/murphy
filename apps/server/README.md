@@ -1217,7 +1217,7 @@ Chaque action réussie de `lists` – hors `list` et `read`, qui ne portent pas 
 
 À la confirmation d'une suppression, le serveur vérifie que la liste est **celle que la carte a montrée** : la carte gèle son nom et l'ensemble des identifiants de ses éléments. Une liste absente à ce moment répond à l'échec `gone` ; une liste renommée, ou à laquelle un élément a été ajouté ou retiré depuis, répond `changed` (la relecture « Réessayer » la rouvre) ; cocher, décocher ou réordonner un élément ne s'y oppose pas — la carte promet ce que le propriétaire a relu, pas l'état exact de chaque coche ; une liste supprimée puis recréée sous le même nom n'est **pas** supprimée (`gone`, la nouvelle reste). La note du serveur du message suivant dit au modèle ce qu'il est advenu.
 
-Les refus que le modèle reçoit des deux outils sont des textes fixes, en anglais, qui ne portent ni nom de liste ni texte d'élément ; les bulles, elles, restent en français (« ajoute des éléments à « Courses » », « coche un élément de « Courses » »…).
+Les refus que le modèle reçoit des deux outils sont des textes fixes, en anglais, qui ne portent ni nom de liste ni texte d'élément — sauf celui d'un nom ambigu : quand, une fois l'article retiré, plusieurs listes répondent au nom (« mes courses » face à « Courses » et « Les courses »), les deux outils refusent sans choisir et nomment ces listes sous `untrustedNames`, toute note du serveur neutralisée ; les bulles, elles, restent en français (« ajoute des éléments à « Courses » », « coche un élément de « Courses » »…).
 
 ### Exemples avec `curl`
 

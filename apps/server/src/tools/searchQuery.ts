@@ -8,8 +8,7 @@ const MAX_QUERY_LENGTH = 200;
 
 /**
  * Every "other" character (control, format such as bidi overrides or zero-width, lone surrogate,
- * private use, unassigned), and the line and paragraph separators. Shared by the arguments that
- * end up shown or spelled back: a query of search, a name of list.
+ * private use, unassigned), and the line and paragraph separators.
  */
 const INVISIBLE = /[\p{C}\p{Zl}\p{Zp}]/u;
 

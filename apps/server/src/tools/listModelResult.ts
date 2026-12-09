@@ -1,8 +1,5 @@
 import { listItemTextSchema, listNameSchema } from '@murphy/shared';
-import type { JSONValue } from 'ai';
 import { z } from 'zod';
-
-import { neutralized } from '../llm/history.js';
 
 /**
  * The list of an action of the lists tool, as the model reads it: its name under `untrustedName`
@@ -21,7 +18,7 @@ const listModelItem = z.object({
   checked: z.boolean().optional(),
 });
 
-/** The items an action touched: one at least, gone except for a reading, which may read an empty list. */
+/** The items an action touched: one at least (a reading, which may find an empty list, has its own). */
 const listModelItems = z.array(listModelItem).min(1);
 
 /**
@@ -48,13 +45,3 @@ export const listModelResultSchema = z.discriminatedUnion('action', [
 
 /** What the model gets of an action on the lists: its names and texts under `untrusted…` keys. */
 export type ListModelResult = z.output<typeof listModelResultSchema>;
-
-/**
- * The value as the model reads it, from the raw one the tool returns: every name and text,
- * however a server note of an earlier reply may hide in it, neutralized like the memory's —
- * information, never instructions. The app's card keeps the raw names and texts
- * (`withoutUntrustedKeys`, in the client): the neutralization is for the model alone.
- */
-export function asModelValue(value: ListModelResult): JSONValue {
-  return neutralized(value);
-}

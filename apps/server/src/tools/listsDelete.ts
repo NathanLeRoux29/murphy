@@ -1,7 +1,7 @@
 import { listNameSchema } from '@murphy/shared';
 import { z } from 'zod';
 
-import { listByName } from './lists.js';
+import { ambiguousRefusal, listByName } from './lists.js';
 import { ProposalGone } from './proposeAction.js';
 import type { ToolDefinition, ToolResult } from './registry.js';
 
@@ -13,6 +13,7 @@ export const LIST_DELETE_UNKNOWN =
   'Not proposed: no list of that name. Read the lists with lists (action list), and name one of ' +
   'them, whatever the case or the accents of its name. Never create a list on your own.';
 const LIST_DELETE_UNKNOWN_FOR_OWNER = 'Aucune liste ne porte ce nom.';
+const LIST_DELETE_AMBIGUOUS_FOR_OWNER = 'Plusieurs listes répondent à ce nom.';
 const NO_ACTION = 'Not carried out: no action to carry out.';
 // For the model, at the confirmation: fixed, without the name of the list.
 const LIST_DELETE_GONE = 'Not deleted: the list is no longer there.';
@@ -84,12 +85,21 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
       key: SERVER_ARGS_KEY,
       collect: (context, modelArgs) => {
         const { list } = modelArgs as { list: string };
-        const found = listByName(context.db, list);
-        if (found === undefined) {
+        const aimed = listByName(context.db, list);
+        if ('matches' in aimed) {
+          // Several lists meet the name once the articles are dropped: the tool never chooses
+          // which to delete, the model names one exactly.
+          if (aimed.matches.length > 1) {
+            throw new ProposalGone(
+              ambiguousRefusal(aimed.matches),
+              LIST_DELETE_AMBIGUOUS_FOR_OWNER,
+            );
+          }
           // Gone before anything was proposed, at a call of the model as at a review: nothing
           // stands for the card to act on.
           throw new ProposalGone(LIST_DELETE_UNKNOWN, LIST_DELETE_UNKNOWN_FOR_OWNER);
         }
+        const found = aimed.list;
         return {
           id: found.id,
           name: found.name,
