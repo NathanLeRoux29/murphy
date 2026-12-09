@@ -156,7 +156,7 @@ const pendingAsks = new WeakMap<SyncDeps, Promise<boolean>>();
  * The one ask at a time, shared by the synchronisations and the Rappels page: while the app's
  * word or the system's dialog is on screen, a second ask changes nothing and answers `false`.
  */
-export function askPermissions(
+function askPermissions(
   deps: SyncDeps,
   somethingRings: boolean,
   explicit = false,
