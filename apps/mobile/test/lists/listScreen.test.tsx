@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { MAX_LIST_ITEM_LENGTH } from '@murphy/shared';
 
@@ -258,6 +258,9 @@ describe('écran d’une liste', () => {
 
   it('cocher fait descendre l’élément parmi les cochés, barré, et l’annonce', async () => {
     const requests = await openScreen();
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
 
     await toggle('Lait');
 
@@ -267,6 +270,12 @@ describe('écran d’une liste', () => {
     // Premier parmi les cochés, juste après les à faire.
     const rows = screen.getAllByTestId(/^list-item-/);
     expect(rows[3]?.props['accessibilityLabel']).toBe('Lait');
+    // Le texte barré, comme dans la maquette.
+    expect(flatStyle(screen.getByText('Lait'))).toMatchObject({
+      textDecorationLine: 'line-through',
+    });
+    // L'état est dit au lecteur d'écran, comme pour les autres changements.
+    expect(announce).toHaveBeenCalledWith('Lait coché');
     expect(calls(requests, 'PATCH', new RegExp(`/lists/${COURSES.id}/items/[^/]+/checked$`))).toBe(
       1,
     );
@@ -767,6 +776,26 @@ describe('écran d’une liste', () => {
       expect(screen).toHavePathname('/lists');
     });
     expect(calls(requests, 'DELETE', new RegExp(`/lists/${COURSES.id}$`))).toBe(1);
+  });
+
+  it('après un échec de lecture, propose « Réessayer »', async () => {
+    let fail = true;
+    await openScreen(
+      initialState(),
+      (request) =>
+        fail && request.method === 'GET' && request.path === `/lists/${COURSES.id}`
+          ? new Response(null, { status: 500 })
+          : undefined,
+      'list-failed',
+    );
+
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeOnTheScreen();
+
+    fail = false;
+    await press('Réessayer');
+
+    await screen.findByTestId('list-content');
+    expect(screen.queryByTestId('list-failed')).toBeNull();
   });
 
   it('masque le menu de la liste tant que la lecture n’a pas réussi', async () => {

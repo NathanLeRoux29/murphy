@@ -158,6 +158,9 @@ export default function ListScreen() {
           ? { ...current, items: current.items.map((i) => (i.id === saved.id ? saved : i)) }
           : current,
       );
+      AccessibilityInfo.announceForAccessibility(
+        saved.checked ? `${saved.text} coché` : `${saved.text} décoché`,
+      );
     });
     busyItems.current.delete(item.id);
     if (isGone(outcome)) {
@@ -311,9 +314,19 @@ export default function ListScreen() {
 
         {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
         {load.stage === 'failed' && (
-          <Text testID="list-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
-            {load.message}
-          </Text>
+          <>
+            <Text testID="list-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
+              {load.message}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Réessayer"
+              style={styles.retryButton}
+              onPress={read}
+            >
+              <Text style={styles.retryText}>Réessayer</Text>
+            </Pressable>
+          </>
         )}
         {ready && (
           <ScrollView
@@ -519,6 +532,17 @@ const styles = StyleSheet.create({
     padding: spacing[4],
   },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
+  retryButton: {
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    alignSelf: 'flex-start',
+    paddingHorizontal: spacing[4],
+  },
+  retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   addField: {
     flexDirection: 'row',
     alignItems: 'center',
