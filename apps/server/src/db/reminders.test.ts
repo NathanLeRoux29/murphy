@@ -107,7 +107,7 @@ describe('ReminderStore', () => {
       expect(
         refusal(() =>
           db.reminders.create({
-            text: 'invisi​ble',
+            text: 'invisi\u200bble',
             dueAt: due,
             timeZone: 'Europe/Paris',
             repeat: { kind: 'none' },
@@ -482,7 +482,7 @@ describe('TimerStore', () => {
     it('refuses a duration out of bounds, and a label with a hidden character', () => {
       expect(refusal(() => createTimer({ durationMs: 999 }))).toBe('invalid');
       expect(refusal(() => createTimer({ durationMs: 24 * 60 * 60 * 1_000 + 1 }))).toBe('invalid');
-      expect(refusal(() => createTimer({ label: 'invisi​ble' }))).toBe('invalid');
+      expect(refusal(() => createTimer({ label: 'invisi\u200bble' }))).toBe('invalid');
     });
 
     it('refuses the timer beyond the cap of running timers, and counts the ended ones no more', () => {

@@ -64,7 +64,7 @@ describe('reminderSchema', () => {
 
   it('refuses a text with a line break or a hidden character, like the memory', () => {
     expect(reminderSchema.safeParse(reminder({ text: 'deux\nlignes' })).success).toBe(false);
-    expect(reminderSchema.safeParse(reminder({ text: 'invisi​ble' })).success).toBe(false);
+    expect(reminderSchema.safeParse(reminder({ text: 'invisi\u200bble' })).success).toBe(false);
   });
 
   it('refuses a text beyond 120 code points', () => {
@@ -180,9 +180,9 @@ describe('createTimerRequestSchema', () => {
       createTimerRequestSchema.safeParse({ durationMs: MAX_TIMER_DURATION_MS + 1 }).success,
     ).toBe(false);
     expect(createTimerRequestSchema.safeParse({ durationMs: 1.5 }).success).toBe(false);
-    expect(createTimerRequestSchema.safeParse({ label: 'a​b', durationMs: 60_000 }).success).toBe(
-      false,
-    );
+    expect(
+      createTimerRequestSchema.safeParse({ label: 'a\u200bb', durationMs: 60_000 }).success,
+    ).toBe(false);
   });
 });
 
