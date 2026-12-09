@@ -128,7 +128,12 @@ describe('lists_delete', () => {
       expect(saved?.state).toBe('pending');
       expect(saved?.args).toEqual({
         list: 'idées cadeaux',
-        target: { id, name: 'Idées cadeaux', itemCount: 2 },
+        target: {
+          id,
+          name: 'Idées cadeaux',
+          itemCount: 2,
+          updatedAt: expect.any(String) as unknown,
+        },
       });
       expect(saved?.proposal).toEqual({
         title: 'Supprimer la liste « Idées cadeaux » ?',
@@ -161,10 +166,9 @@ describe('lists_delete', () => {
   });
 
   describe('once confirmed', () => {
-    it('removes the list and its items, whatever the name it carries now', async () => {
-      const id = seedList('Idées cadeaux', ['Un livre']);
+    it('removes the list it was proposed for, standing as the card showed it', async () => {
+      seedList('Idées cadeaux', ['Un livre']);
       await call({ list: 'Idées cadeaux' });
-      db.lists.rename(id, 'Cadeaux');
       const saved = action();
 
       const result = await run(saved?.args);
@@ -172,14 +176,46 @@ describe('lists_delete', () => {
       expect(db.lists.list()).toEqual([]);
     });
 
-    it('answers done on a list deleted before the confirmation: that was asked', async () => {
-      const id = seedList('Idées cadeaux');
+    it('deletes nothing of a list that changed since the card, and says so', async () => {
+      const id = seedList('Courses', ['Du lait']);
+      await call({ list: 'Courses' });
+      // Entre-temps, la liste a pris un autre nom et quarante éléments de plus.
+      db.lists.rename(id, 'Travail');
+      db.lists.addItems(
+        id,
+        Array.from({ length: 40 }, (unused, index) => `Élément ${String(index)}`),
+      );
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toMatchObject({ ok: false, failure: 'changed' });
+      const kept = db.lists.get(id);
+      expect(kept?.list.name).toBe('Travail');
+      expect(kept?.items).toHaveLength(41);
+    });
+
+    it('deletes nothing of the new list a deleted one gave its name back to', async () => {
+      seedList('Courses', ['Du lait']);
+      await call({ list: 'Courses' });
+      db.lists.remove(db.lists.list()[0]?.id ?? '');
+      const again = db.lists.create('Courses');
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toMatchObject({ ok: false, failure: 'gone' });
+      expect(db.lists.list()).toEqual([
+        expect.objectContaining({ id: again.id, name: 'Courses', itemCount: 0 }) as unknown,
+      ]);
+    });
+
+    it('says the list is gone when it was deleted before the confirmation', async () => {
+      const id = seedList('Idées cadeaux', ['Un livre']);
       await call({ list: 'Idées cadeaux' });
       db.lists.remove(id);
       const saved = action();
 
       const result = await run(saved?.args);
-      expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
+      expect(result).toMatchObject({ ok: false, failure: 'gone' });
       expect(db.lists.list()).toEqual([]);
     });
 

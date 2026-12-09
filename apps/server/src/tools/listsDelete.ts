@@ -2,7 +2,7 @@ import { listNameSchema } from '@murphy/shared';
 import { z } from 'zod';
 
 import { listByName } from './lists.js';
-import { ProposalRefusal } from './proposeAction.js';
+import { ProposalGone } from './proposeAction.js';
 import type { ToolDefinition, ToolResult } from './registry.js';
 
 /** The tool's name, as the model calls it. */
@@ -13,21 +13,26 @@ export const LIST_DELETE_UNKNOWN =
   'Not proposed: no list of that name. Read the lists with lists (action list), and name one of ' +
   'them, whatever the case or the accents of its name. Never create a list on your own.';
 const LIST_DELETE_UNKNOWN_FOR_OWNER = 'Aucune liste ne porte ce nom.';
-const LIST_DELETE_AMBIGUOUS_FOR_MODEL =
-  'Not proposed: several lists stand under that name. This should not happen; ask the owner to ' +
-  'rename one of them.';
-const LIST_DELETE_AMBIGUOUS_FOR_OWNER =
-  'Plusieurs listes portent ce nom : renomme d’abord l’une d’elles.';
 const NO_ACTION = 'Not carried out: no action to carry out.';
+// For the model, at the confirmation: fixed, without the name of the list.
+const LIST_DELETE_GONE = 'Not deleted: the list is no longer there.';
+const LIST_DELETE_CHANGED =
+  'Not deleted: the list changed since it was proposed. Read it with lists, and propose its ' +
+  'deletion again.';
 
 /** The key the server arguments live under: the model never sends it. */
 const SERVER_ARGS_KEY = 'target';
 
-/** The list the deletion acts on, frozen at the proposal: its id, its name, its items. */
+/**
+ * The list the deletion acts on, frozen at the proposal: its identifier, its name as the card
+ * showed it, its number of items and its version — what the confirmation checks the list
+ * against, so that it deletes what the owner read, never what the list became.
+ */
 const targetSchema = z.object({
   id: z.uuid(),
   name: listNameSchema,
   itemCount: z.number().int().min(0),
+  updatedAt: z.iso.datetime(),
 });
 
 const deleteParameters = z.object({
@@ -58,9 +63,9 @@ function deleteDetail(target: Target): string {
 
 /**
  * The tool that proposes to delete a whole list of the owner, its items with it. A `write` tool:
- * the call of the model only proposes it; confirmed, the list is removed. Nothing to read from a
- * service, the list being local; and the deletion is idempotent — a list already gone at the
- * confirmation answers done, for that was asked.
+ * the call of the model only proposes it; confirmed, the list is removed — the very one the card
+ * showed, checked against the version and the shape it was frozen with. Nothing to read from a
+ * service, the list being local.
  */
 export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters> {
   const definition: ToolDefinition<typeof deleteParameters> = {
@@ -78,19 +83,16 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
       collect: (context, modelArgs) => {
         const { list } = modelArgs as { list: string };
         const found = listByName(context.db, list);
-        if (found === 'ambiguous') {
-          throw new ProposalRefusal(
-            LIST_DELETE_AMBIGUOUS_FOR_MODEL,
-            LIST_DELETE_AMBIGUOUS_FOR_OWNER,
-          );
-        }
         if (found === undefined) {
-          throw new ProposalRefusal(LIST_DELETE_UNKNOWN, LIST_DELETE_UNKNOWN_FOR_OWNER);
+          // Gone before anything was proposed, at a call of the model as at a review: nothing
+          // stands for the card to act on.
+          throw new ProposalGone(LIST_DELETE_UNKNOWN, LIST_DELETE_UNKNOWN_FOR_OWNER);
         }
         return {
           id: found.id,
           name: found.name,
-          itemCount: context.db.lists.get(found.id)?.items.length ?? 0,
+          itemCount: found.itemCount,
+          updatedAt: found.updatedAt,
         };
       },
     },
@@ -108,7 +110,21 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
       if (actionId === undefined) return Promise.resolve({ ok: false, error: NO_ACTION });
       const target = args.target;
       if (target === undefined) return Promise.resolve({ ok: false, error: NO_ACTION });
-      // Gone before the confirmation, whatever brought it there: that was asked, nothing is left.
+      const read = context.db.lists.get(target.id);
+      // Gone between the proposal and the confirmation, whatever brought it there: the list the
+      // card showed is no longer the one to delete.
+      if (read === undefined) {
+        return Promise.resolve({ ok: false, error: LIST_DELETE_GONE, failure: 'gone' });
+      }
+      // Renamed, or its items changed since the card: the owner read another list. `updatedAt`
+      // moves on every change of the list; the name and the count say what the card showed.
+      if (
+        read.list.updatedAt !== target.updatedAt ||
+        read.list.name !== target.name ||
+        read.items.length !== target.itemCount
+      ) {
+        return Promise.resolve({ ok: false, error: LIST_DELETE_CHANGED, failure: 'changed' });
+      }
       context.db.lists.remove(target.id);
       return Promise.resolve({ ok: true, value: { label: 'Liste supprimée' } });
     },

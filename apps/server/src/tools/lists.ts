@@ -4,6 +4,7 @@ import {
   MAX_LIST_NAME_LENGTH,
   MAX_LISTS,
   listNameKey,
+  type ListSummary,
 } from '@murphy/shared';
 import type { JSONValue } from 'ai';
 import { z } from 'zod';
@@ -38,9 +39,6 @@ const LIST_FULL =
   'added. Tell the owner they may remove some first.';
 const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} characters: nothing was done.`;
 const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters: nothing was done.`;
-const AMBIGUOUS_LIST_KEY =
-  'Several lists stand under that name: nothing was done. This should not happen; ask the owner ' +
-  'to rename one of them.';
 
 /**
  * One flat object rather than a union: some providers refuse a JSON Schema whose root is not an
@@ -138,19 +136,13 @@ function refusalOf(error: ListError): { ok: false; error: string } {
 }
 
 /**
- * The list of the owner its name names, whatever the case or the accents of it. `undefined` when
- * none does; `'ambiguous'` when two would, which the unique index of the names forbids — the
- * callers say so in their own words rather than picking one.
+ * The list of the owner its name names, whatever the case or the accents of it, with what the
+ * listing of the lists says of it. `undefined` when none does: two lists cannot share a name,
+ * the base holding the names unique without case nor accents.
  */
-export function listByName(
-  db: ToolContext['db'],
-  name: string,
-): { id: string; name: string } | 'ambiguous' | undefined {
+export function listByName(db: ToolContext['db'], name: string): ListSummary | undefined {
   const key = listNameKey(name);
-  const found = db.lists.list().filter((list) => listNameKey(list.name) === key);
-  if (found.length > 1) return 'ambiguous';
-  const list = found[0];
-  return list === undefined ? undefined : { id: list.id, name: list.name };
+  return db.lists.list().find((list) => listNameKey(list.name) === key);
 }
 
 /** The list aimed at by its name, or the refusal that tells the model why there is none. */
@@ -158,11 +150,7 @@ function aimOf(
   db: ToolContext['db'],
   name: string,
 ): { id: string; name: string } | { refusal: string } {
-  // Two lists under one key cannot stand, the names being unique in the base: a clear error
-  // rather than a silent pick, should the impossible happen.
-  const list = listByName(db, name);
-  if (list === 'ambiguous') return { refusal: AMBIGUOUS_LIST_KEY };
-  return list ?? { refusal: LIST_UNKNOWN };
+  return listByName(db, name) ?? { refusal: LIST_UNKNOWN };
 }
 
 /** The item of a list its text names, or its identifier; the matches when the text is ambiguous. */
