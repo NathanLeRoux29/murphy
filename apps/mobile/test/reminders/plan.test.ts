@@ -53,7 +53,12 @@ describe('les notifications souhaitées', () => {
   it('programme un rappel simple à son dueAt futur', () => {
     const desired = desiredNotifications([reminderOf()], [], NOW);
     expect(desired.map((one) => one.key)).toEqual([
-      reminderKey('11111111-1111-4111-8111-111111111111', '2026-12-07T17:30:00.000Z'),
+      reminderKey(
+        '11111111-1111-4111-8111-111111111111',
+        '2026-12-07T17:30:00.000Z',
+        'Appeler le garage',
+        'Rappel de 18:30',
+      ),
     ]);
     expect(desired[0]?.date).toBe(Date.parse('2026-12-07T17:30:00.000Z'));
     expect(desired[0]?.channelId).toBe('rappels');
@@ -84,12 +89,14 @@ describe('les notifications souhaitées', () => {
     ).toEqual([]);
   });
 
-  it('porte le texte et l’occurrence dans les données, pour les boutons', () => {
+  it('porte le texte et l’occurrence dans les données, pour les boutons et la clé', () => {
     const desired = desiredNotifications([reminderOf()], [], NOW);
     expect(desired[0]?.data).toEqual({
       murphy: 'reminder',
       reminderId: '11111111-1111-4111-8111-111111111111',
       dueAt: '2026-12-07T17:30:00.000Z',
+      title: 'Appeler le garage',
+      body: 'Rappel de 18:30',
     });
   });
 
@@ -227,6 +234,20 @@ describe('le plan de synchronisation', () => {
     return desired.map((one) => one.key);
   }
 
+  it('reprogramme un rappel dont le texte a changé : la nouvelle clé remplace l’ancienne', () => {
+    const ancien = reminderOf({ text: 'Appeler le garage' });
+    const nouveau = reminderOf({ text: 'Appeler le garage pour le rendez-vous' });
+    const plan = planNotifications(desiredNotifications([nouveau], [], NOW), [
+      reminderKey(ancien.id, ancien.dueAt, 'Appeler le garage', 'Rappel de 18:30'),
+    ]);
+    // Le texte est dans la clé : l'ancienne notification part, la nouvelle vient avec son texte.
+    expect(plan.add).toHaveLength(1);
+    expect(plan.add[0]?.title).toBe('Appeler le garage pour le rendez-vous');
+    expect(plan.cancel).toEqual([
+      reminderKey(ancien.id, ancien.dueAt, 'Appeler le garage', 'Rappel de 18:30'),
+    ]);
+  });
+
   it('garde ce qui est déjà programmé, ajoute ce qui manque, retire ce qui a disparu', () => {
     const kept = desiredNotifications([reminderOf()], [], NOW);
     const wished = desiredNotifications(
@@ -239,7 +260,12 @@ describe('le plan de synchronisation', () => {
       timerKey('22222222-2222-4222-8222-222222222222'),
     ]);
     expect(keysOf(plan.add)).toEqual([
-      reminderKey('33333333-3333-4333-8333-333333333333', '2026-12-07T17:30:00.000Z'),
+      reminderKey(
+        '33333333-3333-4333-8333-333333333333',
+        '2026-12-07T17:30:00.000Z',
+        'Appeler le garage',
+        'Rappel de 18:30',
+      ),
     ]);
     expect(plan.cancel).toEqual([timerKey('22222222-2222-4222-8222-222222222222')]);
   });
@@ -251,20 +277,40 @@ describe('le plan de synchronisation', () => {
       NOW,
     );
     const plan = planNotifications(wished, [
-      reminderKey('11111111-1111-4111-8111-111111111111', '2026-12-07T17:30:00.000Z'),
+      reminderKey(
+        '11111111-1111-4111-8111-111111111111',
+        '2026-12-07T17:30:00.000Z',
+        'Appeler le garage',
+        'Rappel de 18:30',
+      ),
     ]);
     expect(keysOf(plan.add)).toEqual([
-      reminderKey('11111111-1111-4111-8111-111111111111', '2026-12-07T18:40:00.000Z'),
+      reminderKey(
+        '11111111-1111-4111-8111-111111111111',
+        '2026-12-07T18:40:00.000Z',
+        'Appeler le garage',
+        'Rappel de 19:40',
+      ),
     ]);
     expect(plan.cancel).toEqual([
-      reminderKey('11111111-1111-4111-8111-111111111111', '2026-12-07T17:30:00.000Z'),
+      reminderKey(
+        '11111111-1111-4111-8111-111111111111',
+        '2026-12-07T17:30:00.000Z',
+        'Appeler le garage',
+        'Rappel de 18:30',
+      ),
     ]);
   });
 
   it('ne propose rien quand tout est déjà en place', () => {
     const wished = desiredNotifications([reminderOf()], [timerOf()], NOW);
     const plan = planNotifications(wished, [
-      reminderKey('11111111-1111-4111-8111-111111111111', '2026-12-07T17:30:00.000Z'),
+      reminderKey(
+        '11111111-1111-4111-8111-111111111111',
+        '2026-12-07T17:30:00.000Z',
+        'Appeler le garage',
+        'Rappel de 18:30',
+      ),
       timerKey('22222222-2222-4222-8222-222222222222'),
     ]);
     expect(plan.add).toEqual([]);
@@ -273,7 +319,26 @@ describe('le plan de synchronisation', () => {
 });
 
 describe('la clé d’une notification déjà programmée, relue des données', () => {
-  it('relit la clé d’une occurrence de rappel', () => {
+  it('relit la clé d’une occurrence de rappel, avec l’empreinte de son texte', () => {
+    expect(
+      scheduledKeyOf({
+        murphy: 'reminder',
+        reminderId: '11111111-1111-4111-8111-111111111111',
+        dueAt: '2026-12-07T17:30:00.000Z',
+        title: 'Appeler le garage',
+        body: 'Rappel de 18:30',
+      }),
+    ).toBe(
+      reminderKey(
+        '11111111-1111-4111-8111-111111111111',
+        '2026-12-07T17:30:00.000Z',
+        'Appeler le garage',
+        'Rappel de 18:30',
+      ),
+    );
+  });
+
+  it('relit la clé d’une notification d’avant l’empreinte : la synchronisation la remplacera', () => {
     expect(
       scheduledKeyOf({
         murphy: 'reminder',

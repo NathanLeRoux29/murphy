@@ -17,9 +17,30 @@ const PLANNING_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
 export const REMINDERS_CHANNEL = 'rappels';
 export const TIMERS_CHANNEL = 'minuteurs';
 
+/**
+ * The fingerprint of a notification's text, in its key: a reminder whose text was edited on the
+ * server gets a different key, so the old notification is cancelled and the new text scheduled.
+ */
+function contentHash(title: string, body: string): string {
+  let hash = 5381;
+  for (const character of `${title}\n${body}`) {
+    const code = character.codePointAt(0) ?? 0;
+    hash = (hash * 33) ^ code;
+    hash &= 0xffff_ffff;
+  }
+  return (hash >>> 0).toString(36);
+}
+
 /** The stable key of one occurrence of a reminder: the identity a synchronisation aligns on. */
-export function reminderKey(reminderId: string, dueAt: string): string {
-  return `reminder:${reminderId}:${dueAt}`;
+export function reminderKey(
+  reminderId: string,
+  dueAt: string,
+  title?: string,
+  body?: string,
+): string {
+  const fingerprint =
+    typeof title === 'string' && typeof body === 'string' ? `:${contentHash(title, body)}` : '';
+  return `reminder:${reminderId}:${dueAt}${fingerprint}`;
 }
 
 /** The stable key of a timer's notification. */
@@ -30,15 +51,17 @@ export function timerKey(timerId: string): string {
 /**
  * The stable key of a notification already scheduled on the phone, read back from the data the
  * app itself put there: `undefined` for a notification of another origin, which a synchronisation
- * must never touch, and for damaged data.
+ * must never touch, and for damaged data. An old notification without the text's fingerprint
+ * still reads: its key does not match a wanted one, so the synchronisation replaces it.
  */
 export function scheduledKeyOf(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
-  const { murphy, reminderId, dueAt, timerId } = data as Record<string, unknown>;
+  const { murphy, reminderId, dueAt, title, body, timerId } = data as Record<string, unknown>;
   if (murphy === 'reminder') {
-    return typeof reminderId === 'string' && typeof dueAt === 'string'
-      ? reminderKey(reminderId, dueAt)
-      : undefined;
+    if (typeof reminderId !== 'string' || typeof dueAt !== 'string') return undefined;
+    return typeof title === 'string' && typeof body === 'string'
+      ? reminderKey(reminderId, dueAt, title, body)
+      : reminderKey(reminderId, dueAt);
   }
   if (murphy === 'timer') {
     return typeof timerId === 'string' ? timerKey(timerId) : undefined;
@@ -97,12 +120,18 @@ function desiredReminders(reminders: readonly Reminder[], now: number): DesiredN
       const dueAt = new Date(occurrence).toISOString();
       const content = reminderNotificationContent(reminder, occurrence);
       return {
-        key: reminderKey(reminder.id, dueAt),
+        key: reminderKey(reminder.id, dueAt, content.title, content.body),
         date: occurrence,
         channelId: REMINDERS_CHANNEL,
         title: content.title,
         body: content.body,
-        data: { murphy: 'reminder', reminderId: reminder.id, dueAt },
+        data: {
+          murphy: 'reminder',
+          reminderId: reminder.id,
+          dueAt,
+          title: content.title,
+          body: content.body,
+        },
       };
     }),
   );
