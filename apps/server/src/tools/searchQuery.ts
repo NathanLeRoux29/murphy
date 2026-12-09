@@ -11,7 +11,7 @@ const MAX_QUERY_LENGTH = 200;
  * private use, unassigned), and the line and paragraph separators. Shared by the arguments that
  * end up shown or spelled back: a query of search, a name of list.
  */
-export const INVISIBLE = /[\p{C}\p{Zl}\p{Zp}]/u;
+const INVISIBLE = /[\p{C}\p{Zl}\p{Zp}]/u;
 
 /**
  * The arguments of a search tool (`web_search`, `search_conversations`): one line of visible text,

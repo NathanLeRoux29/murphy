@@ -187,6 +187,14 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    */
   resultCard?: 'list';
   /**
+   * The success `value` as the model reads it, when it must differ from what the app keeps of the
+   * same call: the lists return the raw names and texts of the lists, the card shows them as they
+   * are (`withoutUntrustedKeys`, in the client), and only the model's copy is neutralized of a
+   * server note, its texts under `untrusted…` keys. Optional: the value rides to the model as it
+   * is.
+   */
+  modelValue?(value: JSONValue): JSONValue;
+  /**
    * A failure returns `{ ok: false }` with a short message: the model gets it and adapts. The
    * `value` must be JSON-serializable (the SDK converts it for the model), and the message must
    * stay free of the owner's data: it goes back to the model, never to a log. `outage` marks a
@@ -313,18 +321,22 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
  */
 function forModel(definition: ToolDefinition, result: ToolResult): JSONValue {
   if (!result.ok) return { ok: false, error: result.error };
+  // A tool whose value the model must not read as the app does converts it first: the lists hand
+  // their names and texts over under `untrusted…` keys, neutralized of a server note.
+  const value =
+    definition.modelValue === undefined ? result.value : definition.modelValue(result.value);
   if (
     definition.urlForAppOnly === true &&
-    typeof result.value === 'object' &&
-    result.value !== null &&
-    !Array.isArray(result.value) &&
-    'url' in result.value
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'url' in value
   ) {
-    const withoutUrl = { ...(result.value as Record<string, JSONValue>) };
+    const withoutUrl = { ...(value as Record<string, JSONValue>) };
     delete withoutUrl['url'];
     return { ok: true, value: withoutUrl };
   }
-  return result;
+  return { ok: true, value };
 }
 
 const INTERRUPTED: ToolResult = Object.freeze({ ok: false, error: 'Interrupted' });

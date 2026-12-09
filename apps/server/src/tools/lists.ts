@@ -5,19 +5,19 @@ import {
   MAX_LIST_NAME_LENGTH,
   MAX_LISTS,
   listNameKey,
+  listNameSchema,
   type List,
   type ListItem,
   type ListSummary,
 } from '@murphy/shared';
-import type { JSONValue } from 'ai';
 import { z } from 'zod';
 
 import { ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
 import { withoutServerNotes } from '../llm/history.js';
 import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
+import { asModelValue, type ListModelResult } from './listModelResult.js';
 import { LABEL_PART_LENGTH } from './labels.js';
-import { INVISIBLE } from './searchQuery.js';
 import type { ToolContext, ToolDefinition, ToolLabels, ToolWording } from './registry.js';
 
 /** The tool's name, as the model calls it. */
@@ -31,6 +31,9 @@ export const LIST_UNKNOWN =
 const LIST_GONE = 'The list is no longer there: nothing was done.';
 const ITEM_NAMED_TWICE =
   'Name the item one way: by its exact text or by its id, not both: nothing was done.';
+const LIST_AMBIGUOUS =
+  'Several lists of the owner match that name once the leading article or possessive of French ' +
+  'is dropped from it: nothing was done. Name the one you mean exactly, as the listing spells it: ';
 export const NAME_TAKEN =
   'A list already holds that name, whatever the case or the accents of it: nothing was done. ' +
   'Read the lists with action list.';
@@ -54,19 +57,13 @@ const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters
 
 /**
  * A name of list the model sends (`list`, or `name` of a rename): one line of visible text, as
- * the bubbles show it — the same refusal of the hidden characters as a query of search, and the
- * length of a name of list. A refinement, not a regex: a regex would reach the JSON Schema as a
- * `pattern` some providers reject.
+ * the routes keep it — cleaned like they clean a name (`cleanListText`), so that a hidden
+ * character of the model's own never reaches a name, and valid as `listNameSchema` validates
+ * one: not empty once cleaned, `MAX_LIST_NAME_LENGTH` code points at most once composed. No
+ * refusal of the hidden characters here, as a query of search refuses them: the cleaning takes
+ * them out, and the joiners an emoji needs stay.
  */
-const listNameArgumentSchema = z.preprocess(
-  absentIfBlank,
-  z
-    .string()
-    .trim()
-    .max(MAX_LIST_NAME_LENGTH)
-    .refine((name) => !INVISIBLE.test(name))
-    .nullish(),
-);
+const listNameArgumentSchema = z.preprocess(absentIfBlank, listNameSchema.nullish());
 
 /**
  * One flat object rather than a union: some providers refuse a JSON Schema whose root is not an
@@ -177,10 +174,13 @@ const LEADING_ARTICLES = [
 
 /**
  * The key of a name without the article or the possessive of French it begins with, when it
- * carries one; `undefined` when it does not, or when nothing is left.
+ * carries one; `undefined` when it does not, or when nothing is left. Both apostrophes stand
+ * for « l' »: the straight one a keyboard types, and the typographic one (U+2019) a text may
+ * carry.
  */
 function withoutLeadingArticle(key: string): string | undefined {
-  const withoutL = key.startsWith("l'") ? key.slice("l'".length).trim() : '';
+  const withoutL =
+    key.startsWith("l'") || key.startsWith('l’') ? key.slice("l'".length).trim() : '';
   if (withoutL !== '') return withoutL;
   for (const article of LEADING_ARTICLES) {
     const rest = key.startsWith(`${article} `) ? key.slice(article.length + 1).trim() : '';
@@ -190,19 +190,43 @@ function withoutLeadingArticle(key: string): string | undefined {
 }
 
 /**
- * The list of the owner its name names, whatever the case or the accents of it, with what the
- * listing of the lists says of it. `undefined` when none does: two lists cannot share a name,
- * the base holding the names unique without case nor accents. Once nothing matches, a leading
- * article or possessive of French is dropped — « les courses » finds « Courses » — but a list
- * really named with one answers to its exact name, tried first.
+ * The lists of the owner the name may name, whatever the case or the accents of it, with what
+ * the listing of the lists says of them. The one its exact name names first: two lists cannot
+ * share a name, the base holding the names unique without case nor accents, and a list really
+ * named with an article answers to its exact name (« Les Misérables »). Once nothing matches, a
+ * leading article or possessive of French is dropped from the name — « les courses » aims at
+ * « Courses » — and the lists are then compared by their names without their own: « mes courses »
+ * may meet both « Courses » and « Les courses », and choosing for the model is not the tool's to
+ * do. One match at most, then, or several for the caller to refuse as ambiguous.
  */
-export function listByName(db: ToolContext['db'], name: string): ListSummary | undefined {
+function listMatches(db: ToolContext['db'], name: string): ListSummary[] {
   const key = listNameKey(cleanListText(name));
   const lists = db.lists.list();
   const exact = lists.find((list) => listNameKey(list.name) === key);
-  if (exact !== undefined) return exact;
+  if (exact !== undefined) return [exact];
   const bare = withoutLeadingArticle(key);
-  return bare === undefined ? undefined : lists.find((list) => listNameKey(list.name) === bare);
+  if (bare === undefined) return [];
+  return lists.filter(
+    (list) => (withoutLeadingArticle(listNameKey(list.name)) ?? listNameKey(list.name)) === bare,
+  );
+}
+
+/**
+ * The list of the owner its name names, when exactly one does: `undefined` when none does, or
+ * when several do once the articles are dropped — for `lists_delete`, whose refusal carries no
+ * name, a silent nothing is the refusal it knows.
+ */
+export function listByName(db: ToolContext['db'], name: string): ListSummary | undefined {
+  const [only] = listMatches(db, name);
+  return only;
+}
+
+/** The refusal for a name several lists meet once the articles are dropped: it names them. */
+function ambiguousRefusal(matches: readonly ListSummary[]): string {
+  return (
+    LIST_AMBIGUOUS +
+    JSON.stringify({ untrustedNames: matches.map(({ name }) => withoutServerNotes(name)) })
+  );
 }
 
 /** The list aimed at by its name, or the refusal that tells the model why there is none. */
@@ -210,7 +234,13 @@ function aimOf(
   db: ToolContext['db'],
   name: string,
 ): { id: string; name: string } | { refusal: string } {
-  return listByName(db, name) ?? { refusal: LIST_UNKNOWN };
+  const matches = listMatches(db, name);
+  if (matches.length === 1) {
+    const [only] = matches;
+    if (only !== undefined) return { id: only.id, name: only.name };
+  }
+  if (matches.length > 1) return { refusal: ambiguousRefusal(matches) };
+  return { refusal: LIST_UNKNOWN };
 }
 
 /** The detail of the list its name names, or the refusal that tells the model why there is none. */
@@ -234,7 +264,9 @@ function itemOf(
   if (item.itemId !== undefined) {
     return items.find((candidate) => candidate.id === item.itemId);
   }
-  const key = listNameKey(item.itemText ?? '');
+  // Cleaned like `listByName` cleans a name: a hidden character of the model's own must not
+  // stand between the text it sends and the item it aims at.
+  const key = listNameKey(cleanListText(item.itemText ?? ''));
   const matches = items.filter((candidate) => listNameKey(candidate.text) === key);
   if (matches.length === 1) return matches[0];
   return matches.length === 0 ? undefined : { matches };
@@ -307,11 +339,16 @@ const wording: ToolWording = (rawArgs) => {
   }
 };
 
-/** Runs the action on the store, the list and the item found: a refusal of the store becomes the model's. */
+/**
+ * Runs the action on the store, the list and the item found: a refusal of the store becomes the
+ * model's. The value carries the raw names and texts of the lists (`listModelResultSchema`
+ * checks it holds together): the card shows them as they are, and only the model's copy is
+ * neutralized (`asModelValue`, through `modelValue` of the definition).
+ */
 function act(
   action: ListsAction,
   { db }: ToolContext,
-): { ok: true; value: JSONValue } | { ok: false; error: string } {
+): { ok: true; value: ListModelResult } | { ok: false; error: string } {
   switch (action.action) {
     case 'list':
       return {
@@ -320,7 +357,7 @@ function act(
           action: 'listed',
           lists: db.lists.list().map(({ id, name, todoCount, itemCount }) => ({
             id,
-            untrustedName: withoutServerNotes(name),
+            untrustedName: name,
             todoCount,
             itemCount,
           })),
@@ -335,11 +372,11 @@ function act(
           action: 'read',
           list: {
             id: aim.read.list.id,
-            untrustedName: withoutServerNotes(aim.read.list.name),
+            untrustedName: aim.read.list.name,
           },
           items: aim.read.items.map(({ id, text, checked }) => ({
             id,
-            untrustedText: withoutServerNotes(text),
+            untrustedText: text,
             checked,
           })),
         },
@@ -351,7 +388,7 @@ function act(
         ok: true,
         value: {
           action: 'created',
-          list: { id: created.id, untrustedName: withoutServerNotes(created.name) },
+          list: { id: created.id, untrustedName: created.name },
         },
       };
     }
@@ -363,7 +400,7 @@ function act(
         ok: true,
         value: {
           action: 'renamed',
-          list: { id: renamed.id, untrustedName: withoutServerNotes(renamed.name) },
+          list: { id: renamed.id, untrustedName: renamed.name },
         },
       };
     }
@@ -375,10 +412,10 @@ function act(
         ok: true,
         value: {
           action: 'added',
-          list: { id: aim.id, untrustedName: withoutServerNotes(aim.name) },
+          list: { id: aim.id, untrustedName: aim.name },
           items: added.map(({ id, text, checked }) => ({
             id,
-            untrustedText: withoutServerNotes(text),
+            untrustedText: text,
             checked,
           })),
         },
@@ -405,9 +442,9 @@ function act(
             action: 'removed_item',
             list: {
               id: aim.read.list.id,
-              untrustedName: withoutServerNotes(aim.read.list.name),
+              untrustedName: aim.read.list.name,
             },
-            items: [{ id: found.id, untrustedText: withoutServerNotes(found.text) }],
+            items: [{ id: found.id, untrustedText: found.text }],
           },
         };
       }
@@ -422,12 +459,12 @@ function act(
           action: action.action === 'check' ? 'checked' : 'unchecked',
           list: {
             id: aim.read.list.id,
-            untrustedName: withoutServerNotes(aim.read.list.name),
+            untrustedName: aim.read.list.name,
           },
           items: [
             {
               id: checked.id,
-              untrustedText: withoutServerNotes(checked.text),
+              untrustedText: checked.text,
               checked: checked.checked,
             },
           ],
@@ -464,8 +501,11 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       'lists_delete instead: the owner confirms it.',
     parameters: listsParameters,
     kind: 'read',
-    // The result is the card the app shows in the conversation, its texts under untrusted keys.
+    // The result carries the card the app shows in the conversation, its names and texts raw
+    // under their `untrusted…` keys: the app reads them as they are, and the model's copy alone
+    // is neutralized of a server note (`modelValue`).
     resultCard: 'list',
+    modelValue: asModelValue,
     labels: [wording],
     execute(args, context) {
       try {

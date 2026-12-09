@@ -114,7 +114,9 @@ export const listItemsAddResponseSchema = z.object({
  * What a card in the conversation shows of a list Murphy acted on: its identifier, and its name as
  * it is shown. The name may come from anywhere (the owner, or an item Murphy once took from a
  * page): the app shows it as plain text, never as markup nor as instructions — like the routes
- * and the card of the agenda do.
+ * and the card of the agenda do. What the model reads of the same action (`listModelResultSchema`)
+ * stands beside the tool, on the server: its names and texts under `untrusted…` keys, neutralized
+ * of a server note, a shape the app never sees.
  */
 const listCardListSchema = z.object({ id: z.uuid(), name: listNameSchema });
 
@@ -128,96 +130,6 @@ const listCardItemSchema = z.object({
   text: listItemTextSchema,
   checked: z.boolean().optional(),
 });
-
-/**
- * What the model gets from an action of Murphy's lists tool (`lists`): every action, its names
- * and texts under `untrusted…` keys — information, never instructions. The model reads a listing
- * and a reading this way only: the app shows no card for them, the reply's text tells the rest.
- */
-export const listModelResultSchema = z.discriminatedUnion('action', [
-  z.object({
-    action: z.literal('listed'),
-    lists: z.array(
-      z.object({
-        id: z.uuid(),
-        untrustedName: listNameSchema,
-        todoCount: z.int().min(0),
-        itemCount: z.int().min(0),
-      }),
-    ),
-  }),
-  z.object({
-    action: z.literal('read'),
-    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
-    items: z.array(
-      z.object({
-        id: z.uuid(),
-        untrustedText: listItemTextSchema,
-        checked: z.boolean().optional(),
-      }),
-    ),
-  }),
-  z.object({
-    action: z.literal('created'),
-    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
-  }),
-  z.object({
-    action: z.literal('renamed'),
-    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
-  }),
-  z.object({
-    action: z.literal('added'),
-    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
-    items: z
-      .array(
-        z.object({
-          id: z.uuid(),
-          untrustedText: listItemTextSchema,
-          checked: z.boolean().optional(),
-        }),
-      )
-      .min(1),
-  }),
-  z.object({
-    action: z.literal('checked'),
-    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
-    items: z
-      .array(
-        z.object({
-          id: z.uuid(),
-          untrustedText: listItemTextSchema,
-          checked: z.boolean().optional(),
-        }),
-      )
-      .min(1),
-  }),
-  z.object({
-    action: z.literal('unchecked'),
-    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
-    items: z
-      .array(
-        z.object({
-          id: z.uuid(),
-          untrustedText: listItemTextSchema,
-          checked: z.boolean().optional(),
-        }),
-      )
-      .min(1),
-  }),
-  z.object({
-    action: z.literal('removed_item'),
-    list: z.object({ id: z.uuid(), untrustedName: listNameSchema }),
-    items: z
-      .array(
-        z.object({
-          id: z.uuid(),
-          untrustedText: listItemTextSchema,
-          checked: z.boolean().optional(),
-        }),
-      )
-      .min(1),
-  }),
-]);
 
 /**
  * The card of an action of Murphy's lists tool (`lists`), what the app shows as a small card in
@@ -261,7 +173,5 @@ export type ListItemTextRequest = z.infer<typeof listItemTextRequestSchema>;
 export type ListItemsAddRequest = z.infer<typeof listItemsAddRequestSchema>;
 export type ListItemCheckedRequest = z.infer<typeof listItemCheckedRequestSchema>;
 export type ListItemsAddResponse = z.infer<typeof listItemsAddResponseSchema>;
-/** What the model gets of an action on the lists: its names and texts under `untrusted…` keys. */
-export type ListModelResult = z.infer<typeof listModelResultSchema>;
 /** The card the app shows of an action on the lists: plain `name` and `text`. */
 export type ListToolResult = z.infer<typeof listToolResultSchema>;
