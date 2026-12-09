@@ -1,11 +1,13 @@
 import { act } from 'react';
-import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+
+import { MAX_LIST_ITEM_LENGTH } from '@murphy/shared';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { MIN_TOUCH, spacing } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH, spacing } from '../../src/theme';
 import { serve } from '../fakeServer';
 import { item, itemId, list, listsServer, stateOf, type ListsState } from '../listsFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -86,6 +88,53 @@ function toDoRow(n: number) {
 /** The testID of a row, by its fixture number: the rows carry the item's id, not its text. */
 function rowId(n: number): string {
   return `list-item-${itemId(n)}`;
+}
+
+function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
+  return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
+}
+
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children?: (HostNode | string)[] | null;
+}
+
+/** The rendered host node carrying this testID. */
+function hostNode(testId: string): HostNode {
+  const pending: unknown[] = [screen.toJSON()];
+  while (pending.length > 0) {
+    const node = pending.shift();
+    if (Array.isArray(node)) {
+      pending.push(...(node as unknown[]));
+      continue;
+    }
+    if (node === null || typeof node !== 'object') continue;
+    const host = node as HostNode;
+    if (host.props['testID'] === testId) return host;
+    pending.push(...(host.children ?? []));
+  }
+  throw new Error(`Aucun élément ${testId} dans l’arbre rendu`);
+}
+
+/** The titles of the native header configurations still in the rendered tree. */
+function nativeHeaderTitles(): string[] {
+  const pending: unknown[] = [screen.toJSON()];
+  const titles: string[] = [];
+  while (pending.length > 0) {
+    const node = pending.shift();
+    if (Array.isArray(node)) {
+      pending.push(...(node as unknown[]));
+      continue;
+    }
+    if (node === null || typeof node !== 'object') continue;
+    const host = node as { type: string; props: Record<string, unknown>; children?: unknown[] };
+    if (host.type === 'RNSScreenStackHeaderConfig' && typeof host.props['title'] === 'string') {
+      titles.push(host.props['title']);
+    }
+    pending.push(...(host.children ?? []));
+  }
+  return titles;
 }
 
 async function press(name: string | RegExp): Promise<void> {
@@ -597,6 +646,156 @@ describe('écran d’une liste', () => {
     });
 
     expect(calls(requests, 'PATCH', /\/checked$/)).toBe(1);
+  });
+
+  it('n’a pas d’en-tête natif qui porterait « Liste »', async () => {
+    await openScreen();
+
+    // Le titre porte par l'écran : la pile native ne dessine rien au-dessus.
+    expect(nativeHeaderTitles()).toEqual(expect.not.arrayContaining(['Liste']));
+  });
+
+  it('montre le titre en 20 gras, comme dans la maquette', async () => {
+    await openScreen();
+
+    expect(flatStyle(screen.getByTestId('list-title'))).toMatchObject({
+      fontSize: 20,
+      fontFamily: fontFamily.bold,
+    });
+  });
+
+  it('peint la case cochée à l’accent, avec une coche foncée', async () => {
+    await openScreen();
+
+    await toggle('Lait');
+    await waitFor(() => {
+      expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
+    });
+
+    const box = screen.getByTestId(`list-box-${itemId(10)}`);
+    expect(box).toHaveStyle({ backgroundColor: colors.accent });
+    const check = screen.getByTestId(`list-box-check-${itemId(10)}`, {
+      includeHiddenElements: true,
+    });
+    expect(check).toHaveProp('stroke', colors.onPrimaryButton);
+  });
+
+  it('met le « + » d’ajout à gauche du champ, comme dans la maquette', async () => {
+    await openScreen();
+
+    const children = (hostNode('list-add').children ?? []).filter(
+      (child): child is HostNode => typeof child === 'object',
+    );
+    expect(children[0]?.props['accessibilityLabel']).toBe('Ajouter');
+    expect(within(screen.getByTestId('list-add')).getByTestId('list-add-field')).toBeOnTheScreen();
+    // Le « + » est peint à l'accent, comme celui de « Nouvelle liste ».
+    expect(screen.getByTestId('list-add-icon', { includeHiddenElements: true })).toHaveProp(
+      'stroke',
+      colors.accent,
+    );
+  });
+
+  it('borne le champ d’ajout à la longueur d’un élément', async () => {
+    await openScreen();
+
+    expect(screen.getByTestId('list-add-field')).toHaveProp('maxLength', MAX_LIST_ITEM_LENGTH);
+  });
+
+  it('dit « Liste introuvable » pour un identifiant qui n’en est pas un, sans requête', async () => {
+    let requests!: ReturnType<typeof serve>;
+    listsServer((handler) => {
+      requests = serve(fetchMock, BASE, handler);
+    }, initialState());
+    await renderRouter('./src/app', { initialUrl: '/lists/pas-un-identifiant' });
+
+    expect(await screen.findByTestId('list-failed')).toBeOnTheScreen();
+    expect(requests).toHaveLength(0);
+  });
+
+  it('un cochage d’élément disparu relit la liste au lieu de dire une erreur', async () => {
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'PATCH' &&
+      request.path.includes(itemId(10)) &&
+      request.path.endsWith('/checked')
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined,
+    );
+    const readsBefore = calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+
+    await toggle('Lait');
+
+    // La lecture est repartie, et « Lait » est revenu, sans message d'échec.
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
+    });
+    await waitFor(() => {
+      expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: false });
+    });
+    expect(screen.queryByTestId('list-error')).toBeNull();
+  });
+
+  it('supprimer une liste déjà supprimée ramène aux listes', async () => {
+    let requests!: ReturnType<typeof serve>;
+    listsServer(
+      (handler) => {
+        requests = serve(fetchMock, BASE, handler);
+      },
+      initialState(),
+      (request) =>
+        request.method === 'DELETE' && request.path === `/lists/${COURSES.id}`
+          ? new Response(
+              JSON.stringify({ error: { code: 'not_found', message: 'Liste introuvable.' } }),
+              {
+                status: 404,
+                headers: { 'content-type': 'application/json; charset=utf-8' },
+              },
+            )
+          : undefined,
+    );
+    await renderRouter('./src/app', { initialUrl: '/lists' });
+    await screen.findByTestId('lists-content');
+    await fireEvent.press(screen.getByRole('button', { name: /^Courses,/ }));
+    await screen.findByTestId('list-content');
+
+    await press('Menu de la liste');
+    await press('Supprimer');
+    expect(await screen.findByText(/Cette liste et ses éléments seront effacés/)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Supprimer' }));
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/lists');
+    });
+    expect(calls(requests, 'DELETE', new RegExp(`/lists/${COURSES.id}$`))).toBe(1);
+  });
+
+  it('masque le menu de la liste tant que la lecture n’a pas réussi', async () => {
+    await openScreen(initialState(), () => new Response(null, { status: 500 }), 'list-failed');
+
+    expect(screen.queryByLabelText('Menu de la liste')).toBeNull();
+  });
+
+  it('« Modifier » est désactivé pendant une suppression en cours', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openScreen(initialState(), (request) =>
+      request.method === 'DELETE' && request.path.includes('/items/')
+        ? gate.then(() => new Response(null, { status: 500 }))
+        : undefined,
+    );
+    await fireEvent(toDoRow(10), 'longPress');
+
+    await press('Supprimer');
+
+    expect(
+      screen.getByRole('button', { name: 'Modifier' }).props['accessibilityState'],
+    ).toMatchObject({ disabled: true });
+    await act(async () => {
+      release();
+      await gate;
+    });
   });
 
   it('donne aux éléments, au champ et aux boutons des cibles d’au moins 44 px', async () => {

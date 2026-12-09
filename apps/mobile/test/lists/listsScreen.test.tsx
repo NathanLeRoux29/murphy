@@ -108,7 +108,7 @@ describe('écran Listes', () => {
       if (node === null || typeof node !== 'object') continue;
       const host = node as { type: string; props: Record<string, unknown>; children?: unknown[] };
       if (host.type === 'RNSScreenStackHeaderConfig' && typeof host.props['title'] === 'string') {
-        titles.push(host.props.title);
+        titles.push(host.props['title']);
       }
       pending.push(...(host.children ?? []));
     }

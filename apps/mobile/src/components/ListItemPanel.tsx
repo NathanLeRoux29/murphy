@@ -61,6 +61,8 @@ function Panel({ item, initialStep = null, save, remove, onClose }: PanelProps) 
         <>
           <SheetAction
             label="Modifier"
+            // Une suppression en cours : plus de modification tant que le serveur répond.
+            disabled={busy}
             onPress={() => {
               setStep('rename');
               setError(null);

@@ -1,4 +1,4 @@
-import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -12,10 +12,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { ListDetailResponse, ListItem } from '@murphy/shared';
+import { MAX_LIST_ITEM_LENGTH, type ListDetailResponse, type ListItem } from '@murphy/shared';
 
 import { listsApi } from '../../api';
 import { attemptListChange, type ListOutcome } from '../../api/lists';
+import { uuidParam } from '../../navigation/params';
 import { failureMessage, failureOf } from '../../api/errors';
 import { BackButton } from '../../components/BackButton';
 import { Check, EllipsisVertical, Plus } from '../../components/icons';
@@ -35,6 +36,9 @@ interface ItemRequest {
   item: ListItem;
   step: 'modify' | 'delete' | null;
 }
+
+/** What the screen says when no well-formed list id came with the address. */
+const NO_LIST = 'Liste introuvable.';
 
 /** The actions screen readers offer on an item, besides its long press. */
 const ITEM_ACTIONS = [
@@ -57,7 +61,8 @@ function isItemAction(name: string): 'modify' | 'delete' | undefined {
  */
 export default function ListScreen() {
   const params = useLocalSearchParams<{ id: string }>();
-  const id = params.id;
+  // Un identifiant qui n'en est pas un (lien tronqué…) : la liste ne peut pas exister.
+  const id = uuidParam(params.id);
   const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [error, setError] = useState<string | null>(null);
@@ -70,26 +75,38 @@ export default function ListScreen() {
   // Set at once: a second press in the same frame, before the field is emptied, does nothing.
   const adding = useRef(false);
 
-  useFocusEffect(
-    useCallback(() => {
-      let current = true;
-      listsApi
-        .getList(id)
-        .then((detail) => {
-          if (current) setLoad({ stage: 'ready', list: detail.list, items: detail.items });
-        })
-        .catch((failure: unknown) => {
-          // Nothing stale is kept from an earlier read: the failure is said instead.
-          if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(failure)) });
-        });
+  const read = useCallback((): (() => void) => {
+    let current = true;
+    if (id === undefined) {
+      setLoad({ stage: 'failed', message: NO_LIST });
       return () => {
         current = false;
       };
-    }, [id]),
-  );
+    }
+    listsApi
+      .getList(id)
+      .then((detail) => {
+        if (current) setLoad({ stage: 'ready', list: detail.list, items: detail.items });
+      })
+      .catch((failure: unknown) => {
+        // Nothing stale is kept from an earlier read: the failure is said instead.
+        if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(failure)) });
+      });
+    return () => {
+      current = false;
+    };
+  }, [id]);
+
+  useFocusEffect(read);
+
+  /** Whether a failure says the element (or the list) is gone: the list is read again. */
+  function isGone(outcome: ListOutcome): boolean {
+    return !outcome.ok && outcome.failure.kind === 'server' && outcome.failure.code === 'not_found';
+  }
 
   /** Adds what the field holds, at the end of the to-do items; a failure keeps the text. */
   async function add(): Promise<void> {
+    if (id === undefined) return;
     const value = text.trim();
     if (value === '' || adding.current) return;
     adding.current = true;
@@ -103,12 +120,18 @@ export default function ListScreen() {
     });
     adding.current = false;
     // Ce qui a été tapé pendant la requête reste : seul le texte envoyé s'efface.
-    if (outcome.ok) setText((current) => (current === value ? '' : current));
-    else setError(outcome.message);
+    if (outcome.ok) {
+      setText((current) => (current === value ? '' : current));
+    } else if (isGone(outcome)) {
+      // La liste a disparu : l'écran se met au jour du serveur plutôt que de raconter le passé.
+      setError(null);
+      read();
+    } else setError(outcome.message);
   }
 
   /** Checks or unchecks `item` at once; if the server refused, only `item` goes back. */
   async function toggle(item: ListItem): Promise<void> {
+    if (id === undefined) return;
     if (busyItems.current.has(item.id)) return;
     busyItems.current.add(item.id);
     setError(null);
@@ -137,6 +160,12 @@ export default function ListScreen() {
       );
     });
     busyItems.current.delete(item.id);
+    if (isGone(outcome)) {
+      // L'élément (ou la liste) a disparu : la lecture repart, sans message d'échec.
+      setError(null);
+      read();
+      return;
+    }
     if (!outcome.ok) {
       // L'élément seul reprend exactement sa place d'avant le cochage : un changement réussi
       // entre-temps (un autre cochage, un ajout) reste, lui, en place.
@@ -152,6 +181,7 @@ export default function ListScreen() {
 
   /** Removes the checked items; a failure keeps them, with the message. */
   async function clearChecked(): Promise<void> {
+    if (id === undefined) return;
     setError(null);
     const outcome = await attemptListChange(async () => {
       await listsApi.clearChecked(id);
@@ -162,11 +192,16 @@ export default function ListScreen() {
       );
       AccessibilityInfo.announceForAccessibility('Cochés vidés');
     });
-    if (!outcome.ok) setError(outcome.message);
+    if (isGone(outcome)) {
+      setError(null);
+      read();
+    } else if (!outcome.ok) setError(outcome.message);
   }
 
   /** Changes the text of `item`; the panel shows the failure, if any. */
   function saveItem(item: ListItem, text: string): Promise<ListOutcome> {
+    if (id === undefined)
+      return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
     return attemptListChange(async () => {
       const saved = await listsApi.setItemText(id, item.id, text);
       setLoad((current) =>
@@ -176,11 +211,19 @@ export default function ListScreen() {
       );
       setItemRequest(null);
       AccessibilityInfo.announceForAccessibility(`Modifié : ${saved.text}`);
+    }).then((outcome) => {
+      if (isGone(outcome)) {
+        setError(null);
+        read();
+      }
+      return outcome;
     });
   }
 
   /** Removes `item`; the panel shows the failure, if any. */
   function deleteItem(item: ListItem): Promise<ListOutcome> {
+    if (id === undefined)
+      return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
     return attemptListChange(async () => {
       await listsApi.deleteItem(id, item.id);
       setLoad((current) =>
@@ -190,11 +233,19 @@ export default function ListScreen() {
       );
       setItemRequest(null);
       AccessibilityInfo.announceForAccessibility(`Supprimé : ${item.text}`);
+    }).then((outcome) => {
+      if (isGone(outcome)) {
+        setError(null);
+        read();
+      }
+      return outcome;
     });
   }
 
   /** Renames the list; the menu shows the failure, if any. */
   function renameList(name: string): Promise<ListOutcome> {
+    if (id === undefined)
+      return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
     return attemptListChange(async () => {
       const renamed = await listsApi.renameList(id, name);
       setLoad((current) => (current.stage === 'ready' ? { ...current, list: renamed } : current));
@@ -205,8 +256,16 @@ export default function ListScreen() {
 
   /** Deletes the list, and goes back to the lists; the menu shows the failure, if any. */
   function deleteList(): Promise<ListOutcome> {
+    if (id === undefined)
+      return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
     return attemptListChange(async () => {
-      await listsApi.deleteList(id);
+      try {
+        await listsApi.deleteList(id);
+      } catch (error) {
+        const failure = failureOf(error);
+        // Déjà supprimée ailleurs : autant la considérer partie, et revenir aux listes.
+        if (!(failure.kind === 'server' && failure.code === 'not_found')) throw error;
+      }
       setMenuOpen(false);
       router.back();
     });
@@ -217,10 +276,9 @@ export default function ListScreen() {
   const checked = ready ? load.items.filter((item) => item.checked) : [];
 
   return (
-    // L'en-tête est dessiné par l'écran : le titre est le nom de la liste, relit à chaque rendu,
+    // L'en-tête est dessiné par l'écran : le titre est le nom de la liste, relu à chaque rendu,
     // et le bouton « Menu de la liste » l'accompagne, comme dans la maquette.
     <>
-      <Stack.Screen options={{ headerShown: false }} />
       <KeyboardAvoidingView testID="list-screen" behavior="padding" style={styles.screen}>
         <View testID="list-header" style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
           <BackButton
@@ -237,16 +295,18 @@ export default function ListScreen() {
           >
             {load.stage === 'ready' ? load.list.name : 'Liste'}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Menu de la liste"
-            style={styles.menuButton}
-            onPress={() => {
-              setMenuOpen(true);
-            }}
-          >
-            <Icon icon={EllipsisVertical} size={iconSize.header} color={colors.textStrong} />
-          </Pressable>
+          {ready && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Menu de la liste"
+              style={styles.menuButton}
+              onPress={() => {
+                setMenuOpen(true);
+              }}
+            >
+              <Icon icon={EllipsisVertical} size={iconSize.header} color={colors.textStrong} />
+            </Pressable>
+          )}
         </View>
 
         {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
@@ -262,7 +322,22 @@ export default function ListScreen() {
             contentContainerStyle={[styles.content, { paddingBottom: insets.bottom }]}
             keyboardShouldPersistTaps="handled"
           >
-            <View style={styles.addField}>
+            <View testID="list-add" style={styles.addField}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Ajouter"
+                style={styles.addButton}
+                onPress={() => {
+                  void add();
+                }}
+              >
+                <Icon
+                  icon={Plus}
+                  size={iconSize.medium}
+                  color={colors.accent}
+                  testID="list-add-icon"
+                />
+              </Pressable>
               <TextInput
                 testID="list-add-field"
                 accessibilityLabel="Ajouter un élément"
@@ -273,19 +348,10 @@ export default function ListScreen() {
                   void add();
                 }}
                 returnKeyType="done"
+                maxLength={MAX_LIST_ITEM_LENGTH}
                 placeholder="Ajouter un élément"
                 placeholderTextColor={colors.textSecondary}
               />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Ajouter"
-                style={styles.addButton}
-                onPress={() => {
-                  void add();
-                }}
-              >
-                <Icon icon={Plus} size={iconSize.medium} color={colors.textStrong} />
-              </Pressable>
             </View>
             {error !== null && (
               <Text testID="list-error" accessibilityLiveRegion="polite" style={styles.errorText}>
@@ -402,8 +468,15 @@ function ItemRow({
         onOpen({ item, step: null });
       }}
     >
-      <View style={[styles.box, item.checked && styles.boxOn]}>
-        {item.checked && <Icon icon={Check} size={iconSize.small} color={colors.textStrong} />}
+      <View testID={`list-box-${item.id}`} style={[styles.box, item.checked && styles.boxOn]}>
+        {item.checked && (
+          <Icon
+            icon={Check}
+            size={iconSize.small}
+            color={colors.onPrimaryButton}
+            testID={`list-box-check-${item.id}`}
+          />
+        )}
       </View>
       <Text numberOfLines={2} style={[styles.itemText, item.checked && styles.itemTextChecked]}>
         {item.text}
@@ -427,8 +500,9 @@ const styles = StyleSheet.create({
   title: {
     flex: 1,
     color: colors.textStrong,
-    fontFamily: fontFamily.semiBold,
-    fontSize: fontSize.body,
+    // La barre du haut des maquettes : 20 px, gras.
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.heading,
   },
   menuButton: {
     minWidth: MIN_TOUCH,
@@ -466,9 +540,6 @@ const styles = StyleSheet.create({
     minHeight: MIN_TOUCH,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.control,
   },
   item: {
     minHeight: MIN_TOUCH,
@@ -487,7 +558,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  boxOn: { borderColor: colors.accent },
+  // Case cochée de la maquette : fond accent, et la coche en foncé dessus.
+  boxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
   itemText: {
     flexShrink: 1,
     color: colors.text,
