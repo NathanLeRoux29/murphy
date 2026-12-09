@@ -166,7 +166,7 @@ export function respondDeps(): RespondDeps {
         act(action, {
           queueStorage: syncDeps.queueStorage,
           send: senderOf(syncDeps),
-          offlineSnooze: (standIn, ringsAt) => scheduleSnoozeStandIn(standIn, ringsAt, meta?.title),
+          snoozeStandIn: (standIn, ringsAt) => scheduleSnoozeStandIn(standIn, ringsAt, meta?.title),
         }),
       );
       // L'action est prise en compte (envoyée, en file, ou de secours sonnée) : la

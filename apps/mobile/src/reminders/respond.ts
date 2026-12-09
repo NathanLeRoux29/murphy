@@ -8,6 +8,7 @@ import {
   stringifyQueue,
   type QueuedAction,
   type QueueStorage,
+  type SendOutcome,
 } from './queue';
 
 /**
@@ -222,29 +223,30 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
 /**
  * Sends an action pressed on a notification right away, and queues it when the server is out of
  * reach: the queue is merged (the last action wins), replayed, and what stays is saved. A report
- * the server could not take gets a local stand-in: a notification rings at now + the report's
- * minutes, and the next synchronisation replaces it with the occurrence the server holds.
+ * — taken by the server or not — gets a local stand-in right away: a notification rings at now +
+ * the report's minutes, so the ring exists even if the app dies before the synchronisation could
+ * program the occurrence the server holds; the next synchronisation replaces it.
  */
 export async function act(
   action: QueuedAction,
   deps: {
     queueStorage: QueueStorage;
-    send: (queued: QueuedAction) => Promise<boolean>;
+    send: (queued: QueuedAction) => Promise<SendOutcome>;
     now?: () => number;
-    offlineSnooze?: (
+    snoozeStandIn?: (
       standIn: { reminderId: string; minutes: 10 | 60 },
       ringsAt: number,
     ) => Promise<void>;
   },
 ): Promise<void> {
   const now = deps.now ?? (() => Date.now());
-  // La date de la presse accompagne l'action : une action gardée en file plus de sept jours
-  // sera abandonnée par le rejeu, au lieu d'y revenir à chaque synchronisation.
+  // La date de la presse accompagne l'action : le rejeu saura la dater (et le serveur, la
+  // rejouer à l'identique).
   const stamped: QueuedAction = { ...action, queuedAt: now() };
   const merged = mergeAction(parseQueue(deps.queueStorage), stamped);
   const remaining = await replayActions(merged, deps.send, now);
-  if (stamped.kind === 'reminder-snooze' && remaining.includes(stamped)) {
-    await deps.offlineSnooze?.(
+  if (stamped.kind === 'reminder-snooze') {
+    await deps.snoozeStandIn?.(
       { reminderId: stamped.reminderId, minutes: stamped.minutes },
       now() + stamped.minutes * 60_000,
     );

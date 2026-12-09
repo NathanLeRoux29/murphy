@@ -8,18 +8,32 @@ import { z } from 'zod';
  */
 
 /** One action pressed on a notification, waiting to be sent to the server. `queuedAt` is the
- * moment it was pressed, set when it enters the file: it dates the expiry below. Actions of a
- * file written by an older version of the app carry none, and never expire. */
+ * moment it was pressed, set when it enters the file. `refusedAt` is the moment the server first
+ * answered without taking the action — never set by an out-of-reach try: the seven-day expiry
+ * below counts from it, so an action the server never refused stays queued. Actions of a file
+ * written by an older version of the app carry none of these, and never expire. */
 export type QueuedAction =
-  | { kind: 'reminder-done'; reminderId: string; dueAt: string; queuedAt?: number | undefined }
+  | {
+      kind: 'reminder-done';
+      reminderId: string;
+      dueAt: string;
+      queuedAt?: number | undefined;
+      refusedAt?: number | undefined;
+    }
   | {
       kind: 'reminder-snooze';
       reminderId: string;
       minutes: 10 | 60;
       dueAt: string;
       queuedAt?: number | undefined;
+      refusedAt?: number | undefined;
     }
-  | { kind: 'timer-cancel'; timerId: string; queuedAt?: number | undefined };
+  | {
+      kind: 'timer-cancel';
+      timerId: string;
+      queuedAt?: number | undefined;
+      refusedAt?: number | undefined;
+    };
 
 /** How the queue is kept on the phone: the settings' storage (`settings/storage.ts`). */
 export interface QueueStorage {
@@ -34,6 +48,7 @@ const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind',
     reminderId: z.string(),
     dueAt: z.string(),
     queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
   }),
   z.object({
     kind: z.literal('reminder-snooze'),
@@ -41,11 +56,13 @@ const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind',
     minutes: z.union([z.literal(10), z.literal(60)]),
     dueAt: z.string(),
     queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
   }),
   z.object({
     kind: z.literal('timer-cancel'),
     timerId: z.string(),
     queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
   }),
 ]);
 
@@ -81,35 +98,51 @@ export function mergeAction(queue: readonly QueuedAction[], action: QueuedAction
 }
 
 /**
- * An action kept queued longer than this is abandoned: a 401 would otherwise replay it at every
- * synchronisation, up to 50 requests each time, for an occurrence that is long past anyway. The
- * count starts when the action was pressed (`queuedAt`); an action without one — a file written
- * by an older version of the app — is kept.
+ * What a send did, as the replay reads it: `done` — the server took the action, or will never
+ * take it (a reminder gone, a request it cannot accept, a conflicting state — the action is then
+ * abandoned), so it leaves the queue; `refused` — the server answered without taking it (a
+ * refused access code, too many requests, a failure of its own, an unreadable answer), so the
+ * action waits, and the seven-day count runs from the first such answer; `unreachable` — the
+ * server said nothing (out of reach), the action waits and the count does not run.
+ */
+export type SendOutcome = 'done' | 'refused' | 'unreachable';
+
+/**
+ * An action the server refused is abandoned after this long: a 401 would otherwise replay it at
+ * every synchronisation, up to 50 requests each time, for an occurrence that is long past
+ * anyway. The count starts at the server's first answer that is not « out of reach »
+ * (`refusedAt`); an action the server never refused stays queued, under the queue's cap.
  */
 const QUEUE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Sends every queued action to the server, in order, and gives back the ones that stayed: those
- * the server refused (out of reach) wait for the next synchronisation, and those queued for more
- * than seven days are abandoned without being sent. A failure of the sender itself is caught:
- * the action stays queued, the replay goes on with the next one.
+ * the server answered without taking wait for the next synchronisation — dated by the first
+ * refusal, and abandoned without being sent once the count passes seven days — and those the
+ * server never answered stay undated. A failure of the sender itself is caught: the action
+ * stays queued, the replay goes on with the next one.
  */
 export async function replayActions(
   queue: readonly QueuedAction[],
-  send: (action: QueuedAction) => Promise<boolean>,
+  send: (action: QueuedAction) => Promise<SendOutcome>,
   now: () => number = () => Date.now(),
 ): Promise<QueuedAction[]> {
   const horizon = now() - QUEUE_TTL_MS;
   const remaining: QueuedAction[] = [];
   for (const action of queue) {
-    if (typeof action.queuedAt === 'number' && action.queuedAt < horizon) continue;
-    let sent: boolean;
+    if (typeof action.refusedAt === 'number' && action.refusedAt < horizon) continue;
+    let outcome: SendOutcome;
     try {
-      sent = await send(action);
+      outcome = await send(action);
     } catch {
-      sent = false;
+      outcome = 'unreachable';
     }
-    if (!sent) remaining.push(action);
+    if (outcome === 'done') continue;
+    remaining.push(
+      outcome === 'refused' && action.refusedAt === undefined
+        ? { ...action, refusedAt: now() }
+        : action,
+    );
   }
   return remaining;
 }

@@ -10,6 +10,7 @@ import {
   stringifyQueue,
   type QueuedAction,
   type QueueStorage,
+  type SendOutcome,
 } from './queue';
 
 /**
@@ -90,11 +91,12 @@ function permissionStateOf(answer: {
 }
 
 /**
- * The sender of the queued actions: `true` once the server took the action or will never take
+ * The sender of the queued actions: `done` once the server took the action or will never take
  * it (a reminder gone, a request it cannot accept, a conflicting state — the action is then
- * abandoned), `false` when it could not be taken and may be later (the action waits).
+ * abandoned), `refused` when it answered without taking it (the action waits, and the seven-day
+ * count runs), `unreachable` when it said nothing (the action waits, the count does not run).
  */
-export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<boolean> {
+export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<SendOutcome> {
   return async (action) => {
     try {
       if (action.kind === 'reminder-done')
@@ -102,19 +104,27 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<bool
       else if (action.kind === 'reminder-snooze') {
         await deps.reminders.snoozeReminder(action.reminderId, action.minutes, action.dueAt);
       } else await deps.reminders.cancelTimer(action.timerId);
-      return true;
+      return 'done';
     } catch (error) {
-      return isRefusedForGood(error);
+      if (isRefusedForGood(error)) return 'done';
+      // Le délai des sept jours ne court que quand le serveur a parlé : « hors ligne » (panne de
+      // réseau, ou panne du serveur lui-même — le client les lit de la même façon) ne date rien,
+      // pas plus qu'une erreur qui n'est même pas une réponse de l'API.
+      const unreachable = !(error instanceof ApiError) || error.failure.kind === 'offline';
+      return unreachable ? 'unreachable' : 'refused';
     }
   };
 }
 
-/** Sends every queued action to the server; the out-of-reach ones stay queued, at most 50, and
- * the ones queued for more than seven days are abandoned. */
+/** Sends every queued action to the server; the ones the server answered without taking stay
+ * queued — dated by their first refusal — and those refused for more than seven days are
+ * abandoned. The file is rewritten whenever its content changed, even at equal length: the
+ * date of a first refusal must survive until the next synchronisation. */
 async function replayQueue(deps: SyncDeps): Promise<void> {
   const queue = parseQueue(deps.queueStorage);
   const remaining = capQueue(await replayActions(queue, senderOf(deps), () => deps.now()));
-  if (remaining.length !== queue.length) await stringifyQueue(deps.queueStorage, remaining);
+  const stored = JSON.stringify(remaining);
+  if (stored !== deps.queueStorage.get()) await stringifyQueue(deps.queueStorage, remaining);
 }
 
 /**

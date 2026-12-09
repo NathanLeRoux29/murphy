@@ -249,7 +249,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
       { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
       {
         queueStorage: storageBox,
-        send: (action) => (sent.push(action), Promise.resolve(true)),
+        send: (action) => (sent.push(action), Promise.resolve('done')),
         now: () => 0,
       },
     );
@@ -263,7 +263,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     const storageBox = storage();
     await act(
       { kind: 'timer-cancel', timerId: TIMER_ID },
-      { queueStorage: storageBox, send: () => Promise.resolve(false), now: () => 0 },
+      { queueStorage: storageBox, send: () => Promise.resolve('unreachable'), now: () => 0 },
     );
     // L'action porte la date de sa presse : le rejeu saura l'abandonner après 7 jours.
     expect(parseQueue(storageBox)).toEqual([
@@ -279,9 +279,9 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
       { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
       {
         queueStorage: storageBox,
-        send: () => Promise.resolve(false),
+        send: () => Promise.resolve('unreachable'),
         now: () => NOW,
-        offlineSnooze: (standIn, ringsAt) => {
+        snoozeStandIn: (standIn, ringsAt) => {
           standIns.push({ reminderId: standIn.reminderId, minutes: standIn.minutes, ringsAt });
           return Promise.resolve();
         },
@@ -310,9 +310,9 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
       { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 60, dueAt: OCCURRENCE },
       {
         queueStorage: storageBox,
-        send: () => Promise.resolve(false),
+        send: () => Promise.resolve('unreachable'),
         now: () => NOW,
-        offlineSnooze: (_standIn, ringsAt) => {
+        snoozeStandIn: (_standIn, ringsAt) => {
           standIns.push(ringsAt);
           return Promise.resolve();
         },
@@ -331,7 +331,7 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     await storageBox.set(JSON.stringify(plein));
     await act(
       { kind: 'timer-cancel', timerId: 'timer-nouveau' },
-      { queueStorage: storageBox, send: () => Promise.resolve(false) },
+      { queueStorage: storageBox, send: () => Promise.resolve('unreachable') },
     );
     const restée = parseQueue(storageBox);
     expect(restée).toHaveLength(50);
@@ -340,16 +340,41 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     expect(ids.at(-1)).toBe('timer-nouveau');
   });
 
-  it('l’envoi réussi ne programme pas de secours, et un « Fait » hors ligne non plus', async () => {
+  it('un report pris par le serveur programme quand même la sonnerie de secours', async () => {
+    // Le serveur a pris le report, mais la synchronisation qui programmera la nouvelle
+    // occurrence peut être coupée (appli tuée) : la sonnerie de secours existe dès la presse.
+    const storageBox = storage();
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const standIns: { reminderId: string; minutes: number; ringsAt: number }[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('done'),
+        now: () => NOW,
+        snoozeStandIn: (standIn, ringsAt) => {
+          standIns.push({ reminderId: standIn.reminderId, minutes: standIn.minutes, ringsAt });
+          return Promise.resolve();
+        },
+      },
+    );
+    expect(standIns).toEqual([
+      { reminderId: REMINDER_ID, minutes: 10, ringsAt: Date.parse('2026-12-07T10:10:00.000Z') },
+    ]);
+    // Rien en file : le serveur a pris l'action.
+    expect(parseQueue(storageBox)).toEqual([]);
+  });
+
+  it('un « Fait » ne programme pas de secours, pris ou non par le serveur', async () => {
     const storageBox = storage();
     let calls = 0;
     await act(
       { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
       {
         queueStorage: storageBox,
-        send: () => Promise.resolve(true),
+        send: () => Promise.resolve('done'),
         now: () => 0,
-        offlineSnooze: () => {
+        snoozeStandIn: () => {
           calls += 1;
           return Promise.resolve();
         },
@@ -359,9 +384,9 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
       { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
       {
         queueStorage: storage(),
-        send: () => Promise.resolve(false),
+        send: () => Promise.resolve('unreachable'),
         now: () => 0,
-        offlineSnooze: () => {
+        snoozeStandIn: () => {
           calls += 1;
           return Promise.resolve();
         },

@@ -106,6 +106,31 @@ describe('la synchronisation', () => {
     ]);
   });
 
+  it('un refus du serveur date l’action : l’abandon des sept jours part de là, pas de la presse', async () => {
+    const built = build();
+    built.queue.value = JSON.stringify([
+      {
+        kind: 'reminder-done',
+        reminderId: REMINDER_ID,
+        dueAt: '2026-12-06T17:30:00.000Z',
+        queuedAt: NOW - 8 * 24 * 60 * 60 * 1000,
+      },
+    ]);
+    built.deps.reminders.doneReminder = () =>
+      Promise.reject(new ApiError({ kind: 'unauthorized' }));
+    await syncReminders(built.deps);
+    // Pressée il y a huit jours mais jamais refusée : elle reste, datée du premier refus.
+    expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([
+      {
+        kind: 'reminder-done',
+        reminderId: REMINDER_ID,
+        dueAt: '2026-12-06T17:30:00.000Z',
+        queuedAt: NOW - 8 * 24 * 60 * 60 * 1000,
+        refusedAt: NOW,
+      },
+    ]);
+  });
+
   it.each([
     [
       'rappel disparu (404)',
@@ -149,7 +174,7 @@ describe('la synchronisation', () => {
   );
 
   it.each([
-    ['code d’accès refusé (401)', new ApiError({ kind: 'unauthorized' })],
+    ['code d’accès refusé (401)', new ApiError({ kind: 'unauthorized' }), true],
     [
       'trop de demandes (429)',
       new ApiError({
@@ -158,6 +183,7 @@ describe('la synchronisation', () => {
         code: 'rate_limited',
         message: 'Trop de demandes.',
       }),
+      true,
     ],
     [
       'panne du serveur (500)',
@@ -167,18 +193,30 @@ describe('la synchronisation', () => {
         code: 'internal',
         message: 'Panne.',
       }),
+      true,
     ],
-    ['réponse illisible', new ApiError({ kind: 'invalid-response' })],
-    ['serveur injoignable', new ApiError({ kind: 'offline' })],
+    ['réponse illisible', new ApiError({ kind: 'invalid-response' }), true],
+    ['serveur injoignable', new ApiError({ kind: 'offline' }), false],
   ])(
     'garde une action que le serveur n’a pas pu prendre, même définitivement : %s',
-    async (_nom, erreur) => {
+    async (_nom, erreur, leServeurAParlé) => {
       const built = build();
       built.queue.value = queuedDone('2026-12-06T17:30:00.000Z');
       built.deps.reminders.doneReminder = () => Promise.reject(erreur);
       await syncReminders(built.deps);
+      // Quand le serveur a parlé sans prendre l'action, le premier refus date l'action : le
+      // délai des sept jours part de là. Injoignable, il ne dit rien : pas de date. (La panne
+      // 500 arrive ici en erreur « serveur » ; le vrai client la lit « hors ligne », donc non
+      // datée — c'est la règle sur l'erreur reçue que ce test épingle.)
       expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([
-        { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: '2026-12-06T17:30:00.000Z' },
+        leServeurAParlé
+          ? {
+              kind: 'reminder-done',
+              reminderId: REMINDER_ID,
+              dueAt: '2026-12-06T17:30:00.000Z',
+              refusedAt: NOW,
+            }
+          : { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: '2026-12-06T17:30:00.000Z' },
       ]);
     },
   );
@@ -331,7 +369,7 @@ describe('l’autorisation des notifications', () => {
     const pressed = runner.locked(() =>
       act(
         { kind: 'timer-cancel', timerId: '22222222-2222-4222-8222-222222222222' },
-        { queueStorage: built.queue, send: () => Promise.resolve(true) },
+        { queueStorage: built.queue, send: () => Promise.resolve('done') },
       ),
     );
     await pressed;
@@ -774,7 +812,7 @@ describe('les synchronisations concurrentes', () => {
             order.push('envoi:début');
             await gate;
             order.push('envoi:fin');
-            return false;
+            return 'unreachable';
           },
         },
       ),
@@ -815,7 +853,7 @@ describe('les synchronisations concurrentes', () => {
           send: async () => {
             sends.push('arrêt-1:2222');
             await gate;
-            return false;
+            return 'unreachable';
           },
           now: () => NOW,
         },
@@ -830,7 +868,7 @@ describe('les synchronisations concurrentes', () => {
             // Le minuteur arrêté se lit dans le libellé : l'action est typée `QueuedAction`.
             const id = action.kind === 'timer-cancel' ? action.timerId.slice(0, 4) : '?';
             sends.push(`arrêt-2:${id}`);
-            return Promise.resolve(false);
+            return Promise.resolve('unreachable');
           },
           now: () => NOW,
         },
@@ -872,7 +910,7 @@ describe('les synchronisations concurrentes', () => {
         },
         {
           queueStorage: built.queue,
-          send: () => Promise.resolve(false),
+          send: () => Promise.resolve('unreachable'),
           now: () => NOW,
         },
       ),
