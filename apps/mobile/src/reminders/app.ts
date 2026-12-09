@@ -15,7 +15,7 @@ import {
   type SyncDeps,
 } from './sync';
 import { setRemindersExactAlarm, setRemindersPermission } from './state';
-import { offlineSnoozeContent, permissionExplanation } from './texts';
+import { snoozeStandInContent, permissionExplanation } from './texts';
 
 /**
  * The app's own wiring of the reminders' notifications: the real module of `expo-notifications`,
@@ -155,7 +155,7 @@ async function scheduleSnoozeStandIn(
   title?: string,
 ): Promise<void> {
   const dueAt = new Date(ringsAt).toISOString();
-  const content = offlineSnoozeContent(title, ringsAt);
+  const content = snoozeStandInContent(title, ringsAt);
   await notifications.scheduleNotificationAsync({
     identifier: reminderKey(standIn.reminderId, dueAt, content.title, content.body),
     content: {

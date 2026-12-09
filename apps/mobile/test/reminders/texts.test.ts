@@ -2,7 +2,7 @@ import {
   timerNotificationContent,
   reminderNotificationContent,
   clockTime,
-  offlineSnoozeContent,
+  snoozeStandInContent,
 } from '../../src/reminders/texts';
 import type { Reminder, Timer } from '@murphy/shared';
 
@@ -78,7 +78,7 @@ describe('le contenu de la notification d’un minuteur', () => {
 
 describe('la sonnerie de secours d’un report', () => {
   it('garde le titre du rappel et annonce l’heure de la nouvelle sonnerie', () => {
-    const content = offlineSnoozeContent(
+    const content = snoozeStandInContent(
       'Appeler le garage',
       Date.parse('2026-12-07T10:10:00.000Z'),
     );
@@ -90,7 +90,7 @@ describe('la sonnerie de secours d’un report', () => {
   });
 
   it('sans titre connu, reste lisible', () => {
-    const content = offlineSnoozeContent(undefined, Date.parse('2026-12-07T10:10:00.000Z'));
+    const content = snoozeStandInContent(undefined, Date.parse('2026-12-07T10:10:00.000Z'));
     expect(content.title).toBe('Rappel');
   });
 });

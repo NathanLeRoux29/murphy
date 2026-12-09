@@ -45,7 +45,7 @@ export function timerNotificationContent(timer: Timer) {
  * synchronisation cut by a dead app) or pressed while the server was out of reach: the text
  * says neither.
  */
-export function offlineSnoozeContent(
+export function snoozeStandInContent(
   title: string | undefined,
   ringsAt: number,
 ): { title: string; body: string } {
