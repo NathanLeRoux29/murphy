@@ -522,7 +522,9 @@ describe('pastille des sources', () => {
         fontSize: 13,
       });
       const chevron = () => screen.getByTestId('sources-chevron', { includeHiddenElements: true });
-      expect(flat(chevron())).toMatchObject({ color: colors.textSecondary });
+      // Le chevron est une icône Lucide, dans l'enveloppe que la rotation retourne.
+      const icon = () => (chevron().props['children'] as { props: { color?: string } }).props;
+      expect(icon().color).toBe(colors.textSecondary);
       expect(flat(chevron()).transform).toBeUndefined();
 
       await expand();

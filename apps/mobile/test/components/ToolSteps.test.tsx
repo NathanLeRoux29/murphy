@@ -66,12 +66,10 @@ describe('bouton « N étapes »', () => {
   it.each([false, true])(
     'a le même chevron que la pastille des sources (déplié : %s)',
     async (expanded) => {
-      const chevron = (testID: string) => {
-        const element = screen.getByTestId(testID, { includeHiddenElements: true });
-        return { text: element.props['children'] as unknown, style: flatStyle(element) };
-      };
       await render(<StepsButton steps={steps} expanded={expanded} onToggle={jest.fn()} />);
-      const ofSteps = chevron('steps-chevron');
+      const ofSteps = screen.getByTestId('steps-chevron', { includeHiddenElements: true }).props[
+        'children'
+      ] as { props: Record<string, unknown> };
 
       await render(
         <CitedSources
@@ -80,9 +78,14 @@ describe('bouton « N étapes »', () => {
           onToggle={jest.fn()}
         />,
       );
+      const ofSources = screen.getByTestId('sources-chevron', { includeHiddenElements: true })
+        .props['children'] as { props: Record<string, unknown> };
 
-      expect(ofSteps).toEqual(chevron('sources-chevron'));
-      expect(ofSteps.text).toBe('\u2304');
+      // Le même chevron Lucide : même taille, même couleur, même trait.
+      expect(ofSteps.props['size']).toBe(ofSources.props['size']);
+      expect(ofSteps.props['color']).toBe(ofSources.props['color']);
+      expect(ofSteps.props['strokeWidth']).toBe(ofSources.props['strokeWidth']);
+      expect(ofSteps.props['icon']).toBe(ofSources.props['icon']);
     },
   );
 

@@ -129,8 +129,7 @@ describe('la carte d’agenda d’une action', () => {
       notice: null,
       confirmLabel: 'Créer',
       runningText: 'Création dans Google Agenda…',
-      linkLabel: 'Voir dans Google Agenda ↗',
-      linkSpokenLabel: 'Voir dans Google Agenda',
+      linkLabel: 'Voir dans Google Agenda',
       cancelledText: 'Tu as annulé. Rien n’a été ajouté à ton agenda.',
       editable: true,
     });
@@ -173,7 +172,7 @@ describe('les lignes repliées des cartes de l’agenda', () => {
   it('créé : « ✓ Créé · titre, créneau › », annoncé « Événement créé »', () => {
     const content = actionContent(createdEvent());
     expect(content.line).toEqual({
-      mark: '✓',
+      mark: 'done',
       lead: 'Créé',
       label:
         'Créé : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
@@ -200,7 +199,7 @@ describe('les lignes repliées des cartes de l’agenda', () => {
 
   it('annulé : titre barré, sauf pour une suppression où l’événement reste', () => {
     expect(actionContent(calendarAction({ state: 'cancelled' })).line).toMatchObject({
-      mark: '⊘',
+      mark: 'cancelled',
       lead: 'Annulé',
       label:
         'Annulé : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',
@@ -246,7 +245,7 @@ describe('les échecs par motif', () => {
   it('plus là : la carte se réduit à une ligne grise, au titre barré, sans mot hors maquette', () => {
     const content = actionContent(calendarAction({ state: 'failed', failure: 'gone' }));
     expect(content.line).toEqual({
-      mark: '⊘',
+      mark: 'cancelled',
       lead: 'Cet événement n’est plus dans ton agenda',
       label:
         'Cet événement n’est plus dans ton agenda : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30. Ouvrir le détail',

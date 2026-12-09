@@ -6,7 +6,6 @@ import {
 } from '@murphy/shared';
 import { memo, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 
 import {
   conversationSourceLabel,
@@ -15,8 +14,19 @@ import {
 } from '../format/conversationSources';
 import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, sourceColors, spacing } from '../theme';
+import {
+  colors,
+  fontFamily,
+  fontSize,
+  iconSize,
+  MIN_TOUCH,
+  radii,
+  sourceColors,
+  spacing,
+} from '../theme';
+import { MessageSquare } from './icons';
 import { Chevron } from './Chevron';
+import { Icon } from './Icon';
 import { useFade } from './useFade';
 import { useReducedMotion } from './useReducedMotion';
 
@@ -66,9 +76,6 @@ const ROW_TEXT = 12;
 const ROW_TITLE = 14;
 const NUMBER_WIDTH = 14;
 /** The speech bubble of a cited conversation, in its disc (step 4 mockup, option B). */
-const PILL_ICON_SIZE = 11;
-const ROW_ICON_SIZE = 13;
-
 /** « 1 source », « 2 sources ». */
 function countLabel(count: number): string {
   return `${String(count)} ${count > 1 ? 'sources' : 'source'}`;
@@ -93,17 +100,7 @@ function ConversationIcon({
   color: string;
   testID: string;
 }) {
-  return (
-    <Svg testID={testID} width={size} height={size} viewBox="0 0 24 24">
-      <Path
-        d="M4 5h16v11H9l-5 4z"
-        fill="none"
-        stroke={color}
-        strokeWidth={2.4}
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
+  return <Icon icon={MessageSquare} size={size} color={color} strokeWidth={2.4} testID={testID} />;
 }
 
 /** The background behind a row whose number was touched in the text, for the eye only. */
@@ -206,7 +203,7 @@ function ConversationRow({
       >
         <ConversationIcon
           testID={`source-${number}-conversation-icon`}
-          size={ROW_ICON_SIZE}
+          size={iconSize.row}
           color={deleted ? colors.textSecondary : sourceColors.letter}
         />
       </View>
@@ -341,7 +338,7 @@ function SourcesPill({
             ) : (
               <ConversationIcon
                 testID="source-initial-conversation"
-                size={PILL_ICON_SIZE}
+                size={iconSize.pill}
                 color={sourceColors.letter}
               />
             )}

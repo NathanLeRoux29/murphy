@@ -51,7 +51,7 @@ export interface MemoryLinesProps {
 
 /**
  * The line « Murphy a retenu » under a reply, after the pill of the sources and « N étapes »:
- * one line per event up to two, a grouped line beyond (« Murphy a retenu 3 choses › »), which
+ * one line per event up to two, a grouped line beyond (« Murphy a retenu 3 choses »), which
  * opens their list. Touching a line opens its panel: correct, delete, undo. Outside the cell of
  * the message, like « Réessayer »: a screen reader reaches each line on its own. Mounted with the
  * reply, even before its first event, so that what comes during the reply is said at its end.

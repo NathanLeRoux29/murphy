@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react-native';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   Image,
@@ -15,10 +16,19 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PhotoSource } from '../api/photos';
-import { colors, fontFamily, fontSize, MIN_TOUCH, photoViewerColors, spacing } from '../theme';
+import {
+  colors,
+  fontFamily,
+  fontSize,
+  iconSize,
+  MIN_TOUCH,
+  photoViewerColors,
+  spacing,
+} from '../theme';
+import { ChevronLeft, ChevronRight, X } from './icons';
 import { announcePolitely } from './announcePolitely';
+import { Icon } from './Icon';
 import { photoLabel, usePhotoImage } from './PhotoGrid';
-import { CloseIcon } from './PhotoIcons';
 import { useReducedMotion } from './useReducedMotion';
 
 export interface PhotoViewerProps {
@@ -38,10 +48,9 @@ export interface PhotoViewerProps {
 /** The size of a dot of the pagination, in px (mockup of step 7). */
 const DOT_SIZE = 7;
 /** The size of the cross drawn in the close button, in px. */
-const CROSS_SIZE = 16;
-/** The size of the arrows ‹ ›, and their line, in px (mockup of step 7). */
-const ARROW_GLYPH_SIZE = 28;
-const ARROW_GLYPH_LINE = 32;
+const CROSS_SIZE = iconSize.small;
+/** The size of the arrows, in px (mockup of step 7). */
+const ARROW_SIZE = iconSize.large;
 
 interface PageProps {
   photo: PhotoSource;
@@ -91,12 +100,13 @@ const Page = memo(function Page({ photo, index, count, width, current, onLoaded 
 
 interface ArrowProps {
   label: string;
-  glyph: string;
+  /** The Lucide chevron drawn: `ChevronLeft` or `ChevronRight`. */
+  chevron: LucideIcon;
   side: 'left' | 'right';
   onPress: () => void;
 }
 
-function Arrow({ label, glyph, side, onPress }: ArrowProps) {
+function Arrow({ label, chevron, side, onPress }: ArrowProps) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -104,7 +114,7 @@ function Arrow({ label, glyph, side, onPress }: ArrowProps) {
       style={[styles.arrow, side === 'left' ? styles.arrowLeft : styles.arrowRight]}
       onPress={onPress}
     >
-      <Text style={styles.arrowGlyph}>{glyph}</Text>
+      <Icon icon={chevron} size={ARROW_SIZE} color={colors.textStrong} />
     </Pressable>
   );
 }
@@ -169,7 +179,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, onLoaded }: PhotoVi
             style={styles.close}
             onPress={onClose}
           >
-            <CloseIcon size={CROSS_SIZE} color={colors.textStrong} />
+            <Icon icon={X} size={CROSS_SIZE} color={colors.textStrong} />
           </Pressable>
           {several && (
             <Text accessibilityLabel={photoLabel(index, count)} style={styles.count}>
@@ -207,7 +217,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, onLoaded }: PhotoVi
           {several && index > 0 && (
             <Arrow
               label="Photo précédente"
-              glyph={'‹'}
+              chevron={ChevronLeft}
               side="left"
               onPress={() => {
                 go(index - 1);
@@ -217,7 +227,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, onLoaded }: PhotoVi
           {several && index < last && (
             <Arrow
               label="Photo suivante"
-              glyph={'›'}
+              chevron={ChevronRight}
               side="right"
               onPress={() => {
                 go(index + 1);
@@ -287,11 +297,6 @@ const styles = StyleSheet.create({
   },
   arrowLeft: { left: spacing[2] },
   arrowRight: { right: spacing[2] },
-  arrowGlyph: {
-    color: colors.textStrong,
-    fontSize: ARROW_GLYPH_SIZE,
-    lineHeight: ARROW_GLYPH_LINE,
-  },
   dots: {
     flexDirection: 'row',
     justifyContent: 'center',

@@ -5,8 +5,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { groupByDate } from '../format/groupByDate';
 import { displayTitle } from '../state/conversations';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import {
+  colors,
+  fontFamily,
+  fontSize,
+  iconSize,
+  MENU_ICON_GAP,
+  MIN_TOUCH,
+  radii,
+  spacing,
+} from '../theme';
+import { Settings, SquarePen } from './icons';
 import type { ConversationAction } from './ConversationActions';
+import { Icon } from './Icon';
 import { Murphy } from './Murphy';
 
 export interface DrawerContentProps {
@@ -112,7 +123,10 @@ export function DrawerContent({
         style={styles.newButton}
         onPress={onNewConversation}
       >
-        <Text style={styles.newButtonText}>＋ Nouvelle discussion</Text>
+        <View style={styles.buttonContent}>
+          <Icon icon={SquarePen} size={iconSize.menu} color={colors.accent} />
+          <Text style={styles.newButtonText}>Nouvelle discussion</Text>
+        </View>
       </Pressable>
 
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
@@ -140,7 +154,10 @@ export function DrawerContent({
         style={styles.settings}
         onPress={onSettings}
       >
-        <Text style={styles.settingsText}>⚙ Réglages</Text>
+        <View style={styles.buttonContent}>
+          <Icon icon={Settings} size={iconSize.menu} color={colors.accent} />
+          <Text style={styles.settingsText}>Réglages</Text>
+        </View>
       </Pressable>
     </View>
   );
@@ -172,10 +189,13 @@ const styles = StyleSheet.create({
     borderRadius: radii.control,
   },
   newButtonText: {
+    flexShrink: 1,
     color: colors.textStrong,
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
   },
+  /** The icon and the label of a full-width button of the menu, on one line. */
+  buttonContent: { flexDirection: 'row', alignItems: 'center', gap: MENU_ICON_GAP },
   list: { flex: 1 },
   listContent: { paddingBottom: spacing[4] },
   group: { marginTop: spacing[3], paddingHorizontal: spacing[3] },
@@ -203,6 +223,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
   },
   settingsText: {
+    flexShrink: 1,
     color: colors.text,
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,

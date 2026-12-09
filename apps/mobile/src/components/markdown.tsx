@@ -98,6 +98,24 @@ const styles: MarkedStyles = {
   table: { borderColor: colors.borderStrong },
 };
 
+/** The bullet of an unordered list, drawn (issue #273): no « • » in text, set on the first line. */
+const BULLET_SIZE = 4;
+
+/** The styles of the drawn bullet, next to the styles of the Markdown. */
+const dotStyles = StyleSheet.create({
+  line: { flexDirection: 'row' },
+  item: { flex: 1, flexShrink: 1 },
+  bulletBox: { alignItems: 'flex-end' },
+  bullet: {
+    width: BULLET_SIZE,
+    height: BULLET_SIZE,
+    borderRadius: BULLET_SIZE / 2,
+    backgroundColor: colors.textSecondary,
+    // À droite de la boîte, la puce ne touche pas la première lettre du texte.
+    marginRight: spacing[1],
+  },
+});
+
 /** The space above and below a table, as around a block of code. */
 const tableScrollerStyle: ViewStyle = { marginVertical: spacing[1] };
 
@@ -236,6 +254,45 @@ function restyled(node: ReactNode, look: Surroundings): ReactNode {
 }
 
 /**
+ * The items of an unordered list, each with its drawn bullet (issue #273) instead of the « • »
+ * the library puts in text. The bullet sits in a box as wide as the library's marker of a
+ * numbered list (three codepoints at 0.6 em: « 1. »), so both kinds of lists line their text up;
+ * the dot is centred on the first line, from the line height of the item's text. A nested list
+ * lives inside its item, its own box adds to the indentation. The drawn box carries the same
+ * testIDs as the library's lines, for the tests.
+ */
+function DotList({
+  li,
+  listStyle,
+  textStyle,
+}: {
+  li: ReactNode[];
+  listStyle?: ViewStyle | undefined;
+  textStyle?: TextStyle | undefined;
+}) {
+  const size = textStyle?.fontSize ?? fontSize.body;
+  const lineHeight = textStyle?.lineHeight ?? size + spacing[2];
+  return (
+    <View style={listStyle}>
+      {li.map((node, index) => (
+        <View key={index} style={dotStyles.line} testID="marked-list-item">
+          <View
+            testID="marker-box"
+            style={[
+              dotStyles.bulletBox,
+              { width: 3 * size * 0.6, marginTop: (lineHeight - BULLET_SIZE) / 2 },
+            ]}
+          >
+            <View style={dotStyles.bullet} />
+          </View>
+          <View style={dotStyles.item}>{node}</View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
  * The renderer of Murphy's replies. A reply is written by a model, so:
  * - only web and e-mail links open (`openableUrl`); any other link stays plain text; a link to
  *   the phone or the home network asks first (`openLink`);
@@ -261,6 +318,23 @@ class ReplyRenderer extends Renderer {
   constructor(citations: ReplyCitations) {
     super({ selectable: false });
     this.citations = citations;
+  }
+
+  /**
+   * An unordered list draws its bullet (issue #273): a small disc, for the eye only, instead of
+   * the « • » the library puts in text. An ordered list keeps the library's numbers.
+   */
+  override list(
+    ordered: boolean,
+    li: ReactNode[],
+    listStyle?: ViewStyle,
+    textStyle?: TextStyle,
+    startIndex?: number,
+  ): ReactNode {
+    if (!ordered) {
+      return <DotList key={this.getKey()} li={li} listStyle={listStyle} textStyle={textStyle} />;
+    }
+    return super.list(ordered, li, listStyle, textStyle, startIndex);
   }
 
   override text(content: string | ReactNode[], style?: TextStyle): ReactNode {

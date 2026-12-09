@@ -85,7 +85,9 @@ env:
       id: action-detail-sheet
     timeout: 15000
 - assertVisible: 'fix\(mobile\): le bouton Envoyer reste bloque'
-- assertVisible: '✓ Issue #\d+ créée'
+- assertVisible:
+    id: action-detail-done
+    text: 'Issue #\d+ créée'
 - assertVisible:
     id: action-detail-link
     text: 'Voir sur GitHub.*'
