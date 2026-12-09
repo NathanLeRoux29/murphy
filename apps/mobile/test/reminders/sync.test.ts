@@ -1,6 +1,11 @@
 import { ApiError } from '../../src/api/errors';
 import { act } from '../../src/reminders/respond';
-import { createReminderSync, syncReminders, type SyncDeps } from '../../src/reminders/sync';
+import {
+  askReminderPermissions,
+  createReminderSync,
+  syncReminders,
+  type SyncDeps,
+} from '../../src/reminders/sync';
 
 import {
   fakeNotifications,
@@ -44,8 +49,16 @@ function build(overrides: Partial<SyncDeps> = {}): Built {
       },
     },
     now: () => NOW,
-    onPermission: (state) => {
-      seen.push(state);
+    isForeground: () => true,
+    explain: () => {
+      seen.push('explain');
+      return Promise.resolve(true);
+    },
+    onPermission: (state, canAskAgain) => {
+      seen.push(`${state}${canAskAgain ? '/redemandable' : ''}`);
+    },
+    onExactAlarm: (state) => {
+      seen.push(`alarme:${state}`);
     },
     ...overrides,
   };
@@ -198,7 +211,7 @@ describe('l’autorisation des notifications', () => {
   it('est dite accordée à qui suit l’état', async () => {
     const built = build();
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['granted']);
+    expect(built.seen).toEqual(['granted/redemandable', 'alarme:unknown']);
   });
 
   it('est demandée quand rien n’a encore été répondu et qu’un rappel attend', async () => {
@@ -206,14 +219,60 @@ describe('l’autorisation des notifications', () => {
       permissions: {
         getPermissionsAsync: () =>
           Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
-        requestPermissionsAsync: () =>
-          Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          built.seen.push('request');
+          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+        },
       },
     });
     await syncReminders(built.deps);
-    // Une première lecture indéterminée, puis la réponse de la demande.
-    expect(built.seen).toEqual(['unknown', 'granted']);
+    // La phrase d'explication d'abord, puis la boîte du système, puis la marque.
+    expect(built.seen).toEqual([
+      'unknown/redemandable',
+      'explain',
+      'request',
+      'granted/redemandable',
+      'alarme:unknown',
+    ]);
     expect(built.marks.value).toContain('true');
+  });
+
+  it('la marque « déjà demandé » ne se pose qu’après la réponse', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          built.seen.push('request');
+          // Lu au moment de la demande : la marque ne doit pas encore être posée.
+          built.seen.push(
+            `marque-pendant-la-demande:${built.marks.get() === null ? 'absente' : 'posée'}`,
+          );
+          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+        },
+      },
+    });
+    await syncReminders(built.deps);
+    expect(built.seen).toContain('marque-pendant-la-demande:absente');
+    expect(built.marks.value).toContain('true');
+  });
+
+  it('l’appli dit sa phrase avant la boîte du système, et n’y va pas si l’utilisateur décline', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+      },
+      explain: () => {
+        built.seen.push('explain');
+        return Promise.resolve(false);
+      },
+    });
+    await syncReminders(built.deps);
+    expect(built.seen).toEqual(['unknown/redemandable', 'explain', 'alarme:unknown']);
+    expect(built.seen).not.toContain('request');
   });
 
   it('n’est plus demandée une fois la marque posée', async () => {
@@ -227,7 +286,7 @@ describe('l’autorisation des notifications', () => {
     });
     built.marks.value = 'true';
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['unknown']);
+    expect(built.seen).toEqual(['unknown/redemandable', 'alarme:unknown']);
   });
 
   it('un refus définitif n’est plus demandé et est dit à qui suit l’état', async () => {
@@ -240,7 +299,20 @@ describe('l’autorisation des notifications', () => {
       },
     });
     await syncReminders(built.deps);
-    expect(built.seen).toEqual(['denied']);
+    expect(built.seen).toEqual(['denied', 'alarme:unknown']);
+  });
+
+  it('un refus provisoire passe à « denied » dès la réponse du système, même redemandable', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'denied', canAskAgain: true }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'denied', canAskAgain: true }),
+      },
+    });
+    await syncReminders(built.deps);
+    expect(built.seen).toContain('denied/redemandable');
   });
 
   it('n’est pas demandée quand rien ne sonne : aucun rappel, aucun minuteur', async () => {
@@ -257,7 +329,149 @@ describe('l’autorisation des notifications', () => {
     });
     await syncReminders(built.deps);
     // L'état est lu, mais rien n'est demandé : aucun rappel ne l'exige encore.
-    expect(built.seen).toEqual(['unknown']);
+    expect(built.seen).toEqual(['unknown/redemandable', 'alarme:unknown']);
+  });
+
+  it('n’est jamais demandée depuis une synchronisation en arrière-plan', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+      },
+      isForeground: () => false,
+    });
+    await syncReminders(built.deps);
+    expect(built.seen).toEqual(['unknown/redemandable', 'alarme:unknown']);
+    expect(built.seen).not.toContain('request');
+  });
+});
+
+describe('la demande explicite, depuis la page Rappels', () => {
+  it('redemande sans tenir compte de la marque, au premier plan', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'denied', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          built.seen.push('request');
+          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+        },
+      },
+    });
+    built.marks.value = 'true';
+    await askReminderPermissions(built.deps, { explicit: true });
+    expect(built.seen).toContain('request');
+    expect(built.seen).toContain('granted/redemandable');
+  });
+
+  it('ne redemande pas quand le système ne le permet plus', async () => {
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'denied', canAskAgain: false }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'denied', canAskAgain: false }),
+      },
+    });
+    await askReminderPermissions(built.deps, { explicit: true });
+    expect(built.seen).toEqual(['denied', 'alarme:unknown']);
+  });
+});
+
+describe('l’autorisation des alarmes exactes, Android', () => {
+  /** Des notifications à demander, et un module des alarmes exactes qui répond ce qu'on lui donne. */
+  function undetermined(
+    seen: string[],
+    exactAlarm: { granted: boolean; canAskAgain: boolean },
+  ): Partial<SyncDeps> {
+    return {
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () => {
+          seen.push('request');
+          return Promise.resolve({ granted: true, status: 'granted', canAskAgain: true });
+        },
+      },
+      exactAlarm: {
+        getPermissionsAsync: () =>
+          Promise.resolve({
+            granted: exactAlarm.granted,
+            status: 'denied',
+            canAskAgain: exactAlarm.canAskAgain,
+          }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({
+            granted: exactAlarm.granted,
+            status: 'denied',
+            canAskAgain: exactAlarm.canAskAgain,
+          }),
+      },
+    };
+  }
+
+  it('est demandée après la réponse des notifications, et le refus n’empêche pas de programmer', async () => {
+    const built = build();
+    const deps = { ...undetermined(built.seen, { granted: false, canAskAgain: true }) };
+    await syncReminders({ ...built.deps, ...deps });
+    expect(built.seen).toEqual([
+      'unknown/redemandable',
+      'explain',
+      'request',
+      'granted/redemandable',
+      'alarme:refused',
+    ]);
+    // Le rappel est programmé malgré le refus : les horaires seront approximatifs.
+    expect(built.scheduleCalls).toHaveLength(1);
+  });
+
+  it('accordée sans demande quand Android l’accorde d’emblée', async () => {
+    const built = build();
+    const deps = undetermined(built.seen, { granted: false, canAskAgain: true });
+    await syncReminders({
+      ...built.deps,
+      ...deps,
+      exactAlarm: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+      },
+    });
+    expect(built.seen).toEqual([
+      'unknown/redemandable',
+      'explain',
+      'request',
+      'granted/redemandable',
+      'alarme:granted',
+    ]);
+  });
+
+  it('ne peut plus être demandée : dite refusée, jamais rouverte par une synchronisation', async () => {
+    const built = build();
+    const deps = undetermined(built.seen, { granted: false, canAskAgain: false });
+    await syncReminders({ ...built.deps, ...deps });
+    expect(built.seen).toEqual([
+      'unknown/redemandable',
+      'explain',
+      'request',
+      'granted/redemandable',
+      'alarme:refused',
+    ]);
+    await syncReminders({ ...built.deps, ...deps });
+    // La seconde synchronisation lit l'état sans rien rouvrir : la marque est posée, et
+    // l'alarme exacte ne peut plus être demandée.
+    expect(built.seen).toEqual([
+      'unknown/redemandable',
+      'explain',
+      'request',
+      'granted/redemandable',
+      'alarme:refused',
+      'unknown/redemandable',
+      'alarme:refused',
+    ]);
   });
 });
 

@@ -56,3 +56,11 @@ export function offlineSnoozeContent(
     }).format(ringsAt)}.`,
   };
 }
+
+/** The app's own word, shown before the system's dialog: short, in French, and honest. */
+export const permissionExplanation =
+  'Murphy a besoin des notifications pour faire sonner tes rappels et tes minuteurs.';
+
+/** The page's note when the exact alarms were refused: the rings keep their hour on most phones. */
+export const exactAlarmRefusedNote =
+  'Sans alarme exacte, les rappels peuvent sonner avec un peu de retard.';

@@ -29,6 +29,9 @@ export interface PermissionModule {
 /** The permission's state, as the Rappels page shows it. */
 export type PermissionState = 'unknown' | 'granted' | 'denied';
 
+/** The exact alarms' state, as the Rappels page shows it (`unknown` without Android's question). */
+export type ExactAlarmState = 'unknown' | 'granted' | 'refused';
+
 export interface SyncDeps {
   reminders: RemindersClient;
   notifications: NotificationsModule;
@@ -37,9 +40,20 @@ export interface SyncDeps {
   /** The storage of the « permission already asked » mark. */
   markStorage: QueueStorage;
   permissions: PermissionModule;
+  /** The exact alarms, asked on Android only (`undefined` elsewhere). */
+  exactAlarm?: PermissionModule;
   now(): number;
+  /** Whether the app is in the foreground: never ask anything from the background. */
+  isForeground(): boolean;
+  /**
+   * The app's own word before the system's dialog: shown once per ask, answered `true` when the
+   * user wants to go on to the system's question.
+   */
+  explain(): Promise<boolean>;
   /** Told how the permission stands, for the Rappels page. */
-  onPermission(state: PermissionState): void;
+  onPermission(state: PermissionState, canAskAgain: boolean): void;
+  /** Told how the exact alarms stand, for the Rappels page. */
+  onExactAlarm(state: ExactAlarmState): void;
 }
 
 /**
@@ -56,9 +70,18 @@ function isRefusedForGood(error: unknown): boolean {
   );
 }
 
-/** The state the permission's answer tells, read like the Rappels page shows it. */
-function permissionStateOf(answer: { granted: boolean; canAskAgain: boolean }): PermissionState {
+/**
+ * The state the permission's answer tells, read like the Rappels page shows it: denied as soon as
+ * the system says `denied` — even when it can be asked again, the page must then offer to ask —
+ * and unknown only when no answer was ever given.
+ */
+function permissionStateOf(answer: {
+  granted: boolean;
+  status: string;
+  canAskAgain: boolean;
+}): PermissionState {
   if (answer.granted) return 'granted';
+  if (answer.status === 'denied') return 'denied';
   return answer.canAskAgain ? 'unknown' : 'denied';
 }
 
@@ -89,14 +112,67 @@ async function replayQueue(deps: SyncDeps): Promise<void> {
   if (remaining.length !== queue.length) await stringifyQueue(deps.queueStorage, remaining);
 }
 
-/** Asks the permission once, when something rings and no answer was ever given. */
-async function askPermissionOnce(deps: SyncDeps, somethingRings: boolean): Promise<void> {
+/**
+ * Asks the notification permission when it is time: something rings, no answer was ever given
+ * (or the ask is explicit, from the Rappels page), and the app is in the foreground — never from
+ * a synchronisation run in the background. The app's own word comes first; the mark is set after
+ * the answer, never before. Answers whether the ask happened (the exact alarms follow it).
+ */
+async function askPermissionOnce(
+  deps: SyncDeps,
+  somethingRings: boolean,
+  explicit = false,
+): Promise<boolean> {
   const status = await deps.permissions.getPermissionsAsync();
-  deps.onPermission(permissionStateOf(status));
-  if (!somethingRings || status.granted || !status.canAskAgain) return;
-  if (deps.markStorage.get() !== null) return;
+  deps.onPermission(permissionStateOf(status), status.canAskAgain);
+  if (status.granted || !status.canAskAgain) return false;
+  if (!(explicit || (somethingRings && deps.isForeground()))) return false;
+  if (!explicit && deps.markStorage.get() !== null) return false;
+  if (!(await deps.explain())) return false;
+  const answer = await deps.permissions.requestPermissionsAsync();
   await deps.markStorage.set('true');
-  deps.onPermission(permissionStateOf(await deps.permissions.requestPermissionsAsync()));
+  deps.onPermission(permissionStateOf(answer), answer.canAskAgain);
+  return true;
+}
+
+/**
+ * The exact alarms, asked on Android only, after the notification permission's answer: without
+ * them the rings keep their hour on most phones but may slip, and the Rappels page says so. An
+ * Android that does not ask for them answers granted; outside the ask, the state is only read.
+ */
+async function askExactAlarm(deps: SyncDeps, mayAsk: boolean): Promise<void> {
+  const module = deps.exactAlarm;
+  if (module === undefined) {
+    deps.onExactAlarm('unknown');
+    return;
+  }
+  const status = await module.getPermissionsAsync();
+  if (status.granted) {
+    deps.onExactAlarm('granted');
+    return;
+  }
+  if (!status.canAskAgain) {
+    deps.onExactAlarm('refused');
+    return;
+  }
+  if (!mayAsk) {
+    deps.onExactAlarm('unknown');
+    return;
+  }
+  const answer = await module.requestPermissionsAsync();
+  deps.onExactAlarm(answer.granted ? 'granted' : 'refused');
+}
+
+/**
+ * The ask the Rappels page leads: the notification permission, redemandable by an explicit
+ * touch, then the exact alarms when Android asks for them.
+ */
+export async function askReminderPermissions(
+  deps: SyncDeps,
+  options: { explicit?: boolean } = {},
+): Promise<void> {
+  const asked = await askPermissionOnce(deps, true, options.explicit === true);
+  await askExactAlarm(deps, asked || options.explicit === true);
 }
 
 /** What the synchronisation aligns, when the server could be read. */
@@ -117,7 +193,8 @@ async function readPlan(deps: SyncDeps): Promise<DesiredNotification[] | undefin
 export async function syncReminders(deps: SyncDeps): Promise<void> {
   await replayQueue(deps);
   const desired = await readPlan(deps);
-  await askPermissionOnce(deps, desired !== undefined && desired.length > 0);
+  const asked = await askPermissionOnce(deps, desired !== undefined && desired.length > 0);
+  await askExactAlarm(deps, asked);
   if (desired === undefined) return;
   await applyPlan(deps, await planFromPhone(deps, desired));
 }

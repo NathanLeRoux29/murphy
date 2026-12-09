@@ -71,12 +71,13 @@ describe('app.json', () => {
   });
 
   it('demande sur Android l’affichage des notifications et les alarmes exactes', () => {
-    // POST_NOTIFICATIONS est demandé à la première création d'un rappel ; USE_EXACT_ALARM est
-    // accordé à l'installation, pour qu'un rappel sonne à sa minute (le greffon d'expo-notifications
-    // programme alors en alarme exacte) — rien à demander à part pour l'appli elle-même.
+    // POST_NOTIFICATIONS est demandé à la première création d'un rappel. Les alarmes exactes
+    // passent par SCHEDULE_EXACT_ALARM : USE_EXACT_ALARM est réservé par le Play Store aux
+    // applis réveil ou agenda, et absent d'Android 12 et 12L. Le refus est demandé comme les
+    // notifications, et la programmation continue sans (horaires alors approximatifs).
     expect(expo.android.permissions).toEqual([
       'android.permission.POST_NOTIFICATIONS',
-      'android.permission.USE_EXACT_ALARM',
+      'android.permission.SCHEDULE_EXACT_ALARM',
     ]);
   });
 

@@ -1,14 +1,21 @@
 import * as ExpoNotifications from 'expo-notifications';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
+import { Alert, AppState, Platform } from 'react-native';
 
 import { remindersApi } from '../api';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
 import { act, respondToResponse, type RespondDeps } from './respond';
-import { createReminderSync, senderOf, type PermissionModule, type SyncDeps } from './sync';
-import { setRemindersPermission } from './state';
-import { offlineSnoozeContent } from './texts';
+import {
+  askReminderPermissions,
+  createReminderSync,
+  senderOf,
+  type PermissionModule,
+  type SyncDeps,
+} from './sync';
+import { setRemindersExactAlarm, setRemindersPermission } from './state';
+import { offlineSnoozeContent, permissionExplanation } from './texts';
 
 /**
  * The app's own wiring of the reminders' notifications: the real module of `expo-notifications`,
@@ -47,15 +54,49 @@ const notifications = ExpoNotifications as unknown as NotificationsModule;
 const permissions = ExpoNotifications as unknown as PermissionModule;
 
 /** Everything one synchronisation needs, wired to the real app. */
-const syncDeps: SyncDeps = {
+const baseDeps: SyncDeps = {
   reminders: remindersApi,
   notifications,
   queueStorage: secureStorage(QUEUE_KEY),
   markStorage: secureStorage(ASKED_KEY),
   permissions,
   now: () => Date.now(),
+  isForeground: () => AppState.currentState === 'active',
+  explain: () =>
+    new Promise((resolve) => {
+      Alert.alert(
+        'Notifications',
+        permissionExplanation,
+        [
+          {
+            text: 'Continuer',
+            onPress: () => {
+              resolve(true);
+            },
+          },
+          {
+            text: 'Plus tard',
+            style: 'cancel',
+            onPress: () => {
+              resolve(false);
+            },
+          },
+        ],
+        { cancelable: false },
+      );
+    }),
   onPermission: setRemindersPermission,
+  onExactAlarm: setRemindersExactAlarm,
 };
+
+/** The ask the Rappels page leads: the app's own word, then the system's dialogs. */
+/** Les alarmes exactes ne se demandent que sur Android ; ailleurs, elles sont d'emblée accordées. */
+const syncDeps: SyncDeps =
+  Platform.OS === 'android' ? { ...baseDeps, exactAlarm: permissions } : baseDeps;
+
+export function askRemindersPermission(): Promise<void> {
+  return askReminderPermissions(syncDeps, { explicit: true });
+}
 
 /** The one synchronisation at a time, shared by the app and the touches on the notifications. */
 const runner = createReminderSync(syncDeps);
