@@ -117,6 +117,14 @@ describe('l’application du plan', () => {
       channelId: 'minuteur-alarme',
       delivery: 'alarmClock',
     });
+    // Le minuteur porte la catégorie « minuteur », et donc son bouton « Arrêter » — pas celle
+    // des rappels.
+    expect(notifications.scheduleCalls[1]?.content).toEqual({
+      title: "Pâtes : c'est l'heure !",
+      body: 'Minuteur terminé',
+      data: { murphy: 'timer', timerId: sampleTimer.id },
+      categoryIdentifier: 'minuteur',
+    });
   });
 
   it('un rappel ne se déclare pas comme alarme : ni icône de réveil, ni prochaine alarme remplacée', async () => {
