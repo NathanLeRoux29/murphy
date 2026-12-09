@@ -10,9 +10,9 @@ import {
 } from './calendarWrite.js';
 import { createDateTimeTool } from './date.js';
 import type { IssueTracker } from './github.js';
-import { createMemoryTool } from './memory.js';
-import { createListsDeleteTool } from './listsDelete.js';
 import { createListsTool } from './lists.js';
+import { createListsDeleteTool } from './listsDelete.js';
+import { createMemoryTool } from './memory.js';
 import { createReadPageTool } from './readPage.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
 import { createReportIssueTool } from './reportIssue.js';

@@ -1168,7 +1168,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
           name: LISTS_TOOL_NAME,
           arguments: JSON.stringify({
             action: 'add',
-            list: 'Courses',
+            list: 'courses',
             items: ['Du lait', '6 œufs'],
           }),
         },
@@ -1198,7 +1198,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       type: 'tool-result',
       toolCallId: expect.any(String) as unknown,
       tool: LISTS_TOOL_NAME,
-      label: 'a ajouté des éléments à « Courses »',
+      label: 'a ajouté des éléments à « courses »',
       state: 'done',
       list: {
         action: 'added',

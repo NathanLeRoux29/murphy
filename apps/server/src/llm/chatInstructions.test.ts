@@ -744,7 +744,8 @@ describe('LISTS_INSTRUCTIONS', () => {
   });
 
   it('send the model to read the lists instead of guessing what they hold', () => {
-    const rule = LISTS_INSTRUCTIONS.split('\n').find((line) => line.includes('action list'));
+    const rule = LISTS_INSTRUCTIONS.split('\n').find((line) => line.includes('action read'));
+    expect(rule).toContain('action read (action list pour connaître leurs noms)');
     expect(rule).toContain('ne devine jamais');
   });
 

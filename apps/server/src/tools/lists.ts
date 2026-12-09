@@ -113,11 +113,7 @@ const listsParameters = z
             items: missing('items'),
           };
         }
-        return {
-          action: 'add' as const,
-          list: args.list ?? missing('list'),
-          items: args.items ?? missing('items'),
-        };
+        return { action: 'add' as const, list: args.list ?? missing('list'), items: args.items };
       case 'check':
       case 'uncheck':
       case 'remove': {
@@ -472,16 +468,12 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
     resultCard: true,
     labels: [wording],
     execute(args, context) {
-      return Promise.resolve(
-        (() => {
-          try {
-            return act(args, context);
-          } catch (error) {
-            if (!(error instanceof ListError)) throw error;
-            return refusalOf(error);
-          }
-        })(),
-      );
+      try {
+        return Promise.resolve(act(args, context));
+      } catch (error) {
+        if (!(error instanceof ListError)) throw error;
+        return Promise.resolve(refusalOf(error));
+      }
     },
   };
   return definition;

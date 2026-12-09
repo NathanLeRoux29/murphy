@@ -790,7 +790,7 @@ describe('streamChat with tools: rounds and failures', () => {
       }),
     });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       { kind: 'stream', chunks: ['Désolé.'] },
     );
 
@@ -815,7 +815,7 @@ describe('streamChat with tools: rounds and failures', () => {
       ],
     });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       { kind: 'stream', chunks: ['Vert.'] },
     );
 
@@ -971,7 +971,7 @@ describe('streamChat with tools: rounds and failures', () => {
       .fn<Execute>()
       .mockResolvedValue({ ok: false, error: 'Service unavailable.', outage: true });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       { kind: 'stream', chunks: ['Le service est en panne.'] },
     );
 
@@ -1006,7 +1006,7 @@ describe('streamChat with tools: rounds and failures', () => {
       } as ToolSet[string],
     });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       { kind: 'stream', chunks: ['Une erreur est survenue.'] },
     );
 
@@ -1030,7 +1030,7 @@ describe('streamChat with tools: rounds and failures', () => {
   it('treats a tool that throws as a failure, without sending its message to the model', async () => {
     const execute = vi.fn<Execute>().mockRejectedValue(new Error(PRIVATE_TEXT));
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       { kind: 'stream', chunks: ['Une erreur est survenue.'] },
     );
 
@@ -1155,7 +1155,7 @@ describe('streamChat with tools: rounds and failures', () => {
     const execute = found('vert');
     const memory = replyMemory();
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       { kind: 'stream', chunks: ['Vert.'] },
     );
 
@@ -1169,7 +1169,7 @@ describe('streamChat with tools: rounds and failures', () => {
 
   it('maps a reply that only called tools, without any text, to empty', async () => {
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       { kind: 'stream', chunks: [] },
     );
 
@@ -1182,7 +1182,7 @@ describe('streamChat with tools: rounds and failures', () => {
   it('maps a model error after a tool round as before, after the tool ran', async () => {
     const execute = found('vert');
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
       {
         kind: 'error',
         status: 500,
