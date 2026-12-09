@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_LIST_ITEMS_PER_LIST,
   cleanListText,
-  listCreateRequestSchema,
+  listNameRequestSchema,
   listDetailResponseSchema,
   listItemCheckedRequestSchema,
   listItemSchema,
-  ListItemTextRequestSchema,
+  listItemTextRequestSchema,
   listItemTextSchema,
   listItemsAddRequestSchema,
   listItemsAddResponseSchema,
@@ -152,9 +152,9 @@ describe('the schemas of the routes', () => {
   });
 
   it('reads the body of a creation or a rename', () => {
-    expect(listCreateRequestSchema.parse({ name: ' Courses ' })).toEqual({ name: 'Courses' });
-    expect(listCreateRequestSchema.safeParse({}).success).toBe(false);
-    expect(listCreateRequestSchema.safeParse({ name: '' }).success).toBe(false);
+    expect(listNameRequestSchema.parse({ name: ' Courses ' })).toEqual({ name: 'Courses' });
+    expect(listNameRequestSchema.safeParse({}).success).toBe(false);
+    expect(listNameRequestSchema.safeParse({ name: '' }).success).toBe(false);
   });
 
   it('reads the body of an addition of items: one text at least', () => {
@@ -175,8 +175,8 @@ describe('the schemas of the routes', () => {
   });
 
   it('reads the body of a text change and of a check', () => {
-    expect(ListItemTextRequestSchema.parse({ text: ' 6 œufs ' })).toEqual({ text: '6 œufs' });
-    expect(ListItemTextRequestSchema.safeParse({}).success).toBe(false);
+    expect(listItemTextRequestSchema.parse({ text: ' 6 œufs ' })).toEqual({ text: '6 œufs' });
+    expect(listItemTextRequestSchema.safeParse({}).success).toBe(false);
     expect(listItemCheckedRequestSchema.parse({ checked: true })).toEqual({ checked: true });
     expect(listItemCheckedRequestSchema.safeParse({ checked: 'oui' }).success).toBe(false);
   });

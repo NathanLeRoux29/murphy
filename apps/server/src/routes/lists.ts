@@ -1,8 +1,8 @@
 import {
-  listCreateRequestSchema,
+  listNameRequestSchema,
   listDetailResponseSchema,
   listItemCheckedRequestSchema,
-  ListItemTextRequestSchema,
+  listItemTextRequestSchema,
   listItemsAddRequestSchema,
   listItemsAddResponseSchema,
   type ListDetailResponse,
@@ -57,7 +57,7 @@ function write<T>(fn: () => T): T {
 
 /** The name of the body, validated with the shared schema (the store checks it again). */
 function bodyName(body: unknown): string {
-  const parsed = listCreateRequestSchema.safeParse(body);
+  const parsed = listNameRequestSchema.safeParse(body);
   if (!parsed.success) throw invalidRequest(INVALID_LIST_NAME);
   return parsed.data.name;
 }
@@ -109,7 +109,7 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
 
   app.patch('/lists/:id/items/:itemId', (request) => {
     const { id, itemId } = ids(request.params);
-    const parsed = ListItemTextRequestSchema.safeParse(request.body);
+    const parsed = listItemTextRequestSchema.safeParse(request.body);
     if (!parsed.success) throw invalidRequest(INVALID_ITEM_TEXT);
     return write(() => db.lists.setItemText(id, itemId, parsed.data.text));
   });

@@ -1,16 +1,6 @@
 import { z } from 'zod';
 import { withoutHiddenCharacters } from './text';
 
-/** Reads each item alone with `schema`: one it cannot read is left out, the others kept. */
-export function readEach<T>(schema: z.ZodType<T>) {
-  return z.array(z.unknown()).transform((items) =>
-    items.flatMap((item) => {
-      const parsed = schema.safeParse(item);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  );
-}
-
 /** The most lists the owner keeps. */
 export const MAX_LISTS = 50;
 
@@ -99,7 +89,7 @@ export const listsListResponseSchema = z.object({
 });
 
 /** The body of a creation (`POST /lists`) or a rename (`PATCH /lists/:id`). */
-export const listCreateRequestSchema = z.object({ name: listNameSchema });
+export const listNameRequestSchema = z.object({ name: listNameSchema });
 
 /** The body of an addition of items (`POST /lists/:id/items`): 1 to `MAX_LIST_ITEMS_PER_LIST`. */
 export const listItemsAddRequestSchema = z.object({
@@ -107,7 +97,7 @@ export const listItemsAddRequestSchema = z.object({
 });
 
 /** The body of a text change (`PATCH /lists/:listId/items/:itemId`). */
-export const ListItemTextRequestSchema = z.object({ text: listItemTextSchema });
+export const listItemTextRequestSchema = z.object({ text: listItemTextSchema });
 
 /** The body of a check or an uncheck (`PATCH /lists/:listId/items/:itemId/checked`). */
 export const listItemCheckedRequestSchema = z.object({ checked: z.boolean() });
@@ -122,7 +112,8 @@ export type ListSummary = z.infer<typeof listSummarySchema>;
 export type ListItem = z.infer<typeof listItemSchema>;
 export type ListDetailResponse = z.infer<typeof listDetailResponseSchema>;
 export type ListsListResponse = z.infer<typeof listsListResponseSchema>;
-export type ListCreateRequest = z.infer<typeof listCreateRequestSchema>;
+export type ListNameRequest = z.infer<typeof listNameRequestSchema>;
+export type ListItemTextRequest = z.infer<typeof listItemTextRequestSchema>;
 export type ListItemsAddRequest = z.infer<typeof listItemsAddRequestSchema>;
 export type ListItemCheckedRequest = z.infer<typeof listItemCheckedRequestSchema>;
 export type ListItemsAddResponse = z.infer<typeof listItemsAddResponseSchema>;

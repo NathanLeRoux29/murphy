@@ -10,5 +10,6 @@ export * from './lists';
 export * from './memory';
 export * from './personality';
 export * from './photos';
+export * from './readEach';
 export * from './streamEvents';
 export * from './text';
