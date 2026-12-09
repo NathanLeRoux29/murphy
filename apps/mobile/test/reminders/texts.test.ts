@@ -2,6 +2,7 @@ import {
   timerNotificationContent,
   reminderNotificationContent,
   clockTime,
+  offlineSnoozeContent,
 } from '../../src/reminders/texts';
 import type { Reminder, Timer } from '@murphy/shared';
 
@@ -72,5 +73,22 @@ describe('le contenu de la notification d’un minuteur', () => {
     const content = timerNotificationContent(timerOf({ label: null }));
     expect(content.title).toBe("C'est l'heure !");
     expect(content.body).toBe('Minuteur terminé');
+  });
+});
+
+describe('la sonnerie de secours d’un report pressé hors ligne', () => {
+  it('garde le titre du rappel et annonce l’heure de la nouvelle sonnerie', () => {
+    const content = offlineSnoozeContent(
+      'Appeler le garage',
+      Date.parse('2026-12-07T10:10:00.000Z'),
+    );
+    expect(content.title).toBe('Appeler le garage');
+    // Le fuseau est celui du téléphone (l'horloge des tests est à Kiritimati, UTC+14).
+    expect(content.body).toBe('Reporté hors ligne : nouvelle sonnerie vers 00:10.');
+  });
+
+  it('sans titre connu, reste lisible', () => {
+    const content = offlineSnoozeContent(undefined, Date.parse('2026-12-07T10:10:00.000Z'));
+    expect(content.title).toBe('Rappel');
   });
 });

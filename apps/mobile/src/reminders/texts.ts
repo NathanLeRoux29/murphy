@@ -26,13 +26,33 @@ export function reminderNotificationContent(reminder: Reminder, occurrence: numb
 }
 
 /**
- * The content of a timer's notification: the label Murphy was given, then « c'est l'heure ! ».
- * The mock-up says « Minuteur de 12 min terminé » ; the server does not send a duration, so the
+ * The content of a timer's notification: the label Murphy was given, then « c'est l'heure ! ». The
+ * mock-up says « Minuteur de 12 min terminé » ; the server does not send a duration, so the
  * body stays without one.
  */
 export function timerNotificationContent(timer: Timer) {
   return {
     title: timer.label === null ? "C'est l'heure !" : `${timer.label} : c'est l'heure !`,
     body: 'Minuteur terminé',
+  };
+}
+
+/**
+ * The content of a report's stand-in, pressed while the server was out of reach: the reminder's
+ * own title (the one the touched notification carried), and the hour the stand-in rings at, read
+ * in the phone's zone — the stand-in is local, the synchronisation will replace it with the
+ * occurrence the server holds, read in the reminder's zone.
+ */
+export function offlineSnoozeContent(
+  title: string | undefined,
+  ringsAt: number,
+): { title: string; body: string } {
+  return {
+    title: title ?? 'Rappel',
+    body: `Reporté hors ligne : nouvelle sonnerie vers ${new Intl.DateTimeFormat('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(ringsAt)}.`,
   };
 }

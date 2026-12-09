@@ -11,7 +11,7 @@ export interface FakeNotifications extends NotificationsModule {
   readonly channels: { id: string; channel: unknown }[];
   readonly categories: { id: string; actions: unknown[] }[];
   readonly scheduled: { identifier: string; data: unknown }[];
-  readonly scheduleCalls: { identifier?: string; content: unknown; trigger: unknown }[];
+  readonly scheduleCalls: { identifier?: string | undefined; content: unknown; trigger: unknown }[];
   readonly cancelled: string[];
 }
 

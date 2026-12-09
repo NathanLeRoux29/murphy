@@ -21,8 +21,14 @@ function deps(): RespondDeps & {
   readonly opened: number;
   readonly actions: QueuedAction[];
   readonly dismissed: string[];
+  readonly titles: (string | undefined)[];
 } {
-  const state = { opened: 0, actions: [] as QueuedAction[], dismissed: [] as string[] };
+  const state = {
+    opened: 0,
+    actions: [] as QueuedAction[],
+    dismissed: [] as string[],
+    titles: [] as (string | undefined)[],
+  };
   return {
     get opened() {
       return state.opened;
@@ -33,11 +39,15 @@ function deps(): RespondDeps & {
     get dismissed() {
       return state.dismissed;
     },
+    get titles() {
+      return state.titles;
+    },
     openPage: () => {
       state.opened += 1;
     },
-    act: (action) => {
+    act: (action, meta) => {
       state.actions.push(action);
+      state.titles.push(meta?.title);
       return Promise.resolve();
     },
     dismiss: (id) => {
@@ -121,6 +131,26 @@ describe('la réponse lue depuis la notification', () => {
       { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
     ]);
   });
+
+  it('passe le titre de la notification à l’action, pour la sonnerie de secours du report', async () => {
+    const built = deps();
+    await respondToResponse(
+      {
+        actionIdentifier: 'snooze10',
+        notification: {
+          request: {
+            identifier: NOTIFICATION_ID,
+            content: { data: reminderData, title: 'Appeler le garage' },
+          },
+        },
+      },
+      built,
+    );
+    expect(built.actions).toEqual([
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+    ]);
+    expect(built.titles).toEqual(['Appeler le garage']);
+  });
 });
 
 describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
@@ -147,5 +177,79 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
       { queueStorage: storageBox, send: () => Promise.resolve(false) },
     );
     expect(parseQueue(storageBox)).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
+  });
+
+  it('un report que le serveur n’a pas pu prendre programme une sonnerie de secours à maintenant + 10 min', async () => {
+    const storageBox = storage();
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const standIns: { reminderId: string; minutes: number; ringsAt: number }[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve(false),
+        now: () => NOW,
+        offlineSnooze: (standIn, ringsAt) => {
+          standIns.push({ reminderId: standIn.reminderId, minutes: standIn.minutes, ringsAt });
+          return Promise.resolve();
+        },
+      },
+    );
+    expect(standIns).toEqual([
+      { reminderId: REMINDER_ID, minutes: 10, ringsAt: Date.parse('2026-12-07T10:10:00.000Z') },
+    ]);
+    // L'action reste en file : la synchronisation suivante la rejouera.
+    expect(parseQueue(storageBox)).toEqual([
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+    ]);
+  });
+
+  it('un report d’une heure sonne à maintenant + 60 min', async () => {
+    const storageBox = storage();
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const standIns: number[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 60, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve(false),
+        now: () => NOW,
+        offlineSnooze: (_standIn, ringsAt) => {
+          standIns.push(ringsAt);
+          return Promise.resolve();
+        },
+      },
+    );
+    expect(standIns).toEqual([Date.parse('2026-12-07T11:00:00.000Z')]);
+  });
+
+  it('l’envoi réussi ne programme pas de secours, et un « Fait » hors ligne non plus', async () => {
+    const storageBox = storage();
+    let calls = 0;
+    await act(
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve(true),
+        now: () => 0,
+        offlineSnooze: () => {
+          calls += 1;
+          return Promise.resolve();
+        },
+      },
+    );
+    await act(
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
+      {
+        queueStorage: storage(),
+        send: () => Promise.resolve(false),
+        now: () => 0,
+        offlineSnooze: () => {
+          calls += 1;
+          return Promise.resolve();
+        },
+      },
+    );
+    expect(calls).toBe(0);
   });
 });

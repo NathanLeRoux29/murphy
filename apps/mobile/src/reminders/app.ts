@@ -4,9 +4,11 @@ import * as SecureStore from 'expo-secure-store';
 
 import { remindersApi } from '../api';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
+import { REMINDERS_CHANNEL, reminderKey } from './plan';
 import { act, respondToResponse, type RespondDeps } from './respond';
-import { senderOf, syncReminders, type PermissionModule, type SyncDeps } from './sync';
+import { createReminderSync, senderOf, type PermissionModule, type SyncDeps } from './sync';
 import { setRemindersPermission } from './state';
+import { offlineSnoozeContent } from './texts';
 
 /**
  * The app's own wiring of the reminders' notifications: the real module of `expo-notifications`,
@@ -55,13 +57,61 @@ const syncDeps: SyncDeps = {
   onPermission: setRemindersPermission,
 };
 
+/** The one synchronisation at a time, shared by the app and the touches on the notifications. */
+const runner = createReminderSync(syncDeps);
+
+/**
+ * The stand-in of a report pressed while the server was out of reach: a notification rings at
+ * `ringsAt`, carrying the reminder's identity so the next synchronisation replaces it with the
+ * occurrence the server holds.
+ */
+async function scheduleSnoozeStandIn(
+  standIn: { reminderId: string; minutes: 10 | 60 },
+  ringsAt: number,
+  title?: string,
+): Promise<void> {
+  const dueAt = new Date(ringsAt).toISOString();
+  const content = offlineSnoozeContent(title, ringsAt);
+  await notifications.scheduleNotificationAsync({
+    identifier: reminderKey(standIn.reminderId, dueAt, content.title, content.body),
+    content: {
+      title: content.title,
+      body: content.body,
+      data: {
+        murphy: 'reminder',
+        reminderId: standIn.reminderId,
+        dueAt,
+        title: content.title,
+        body: content.body,
+      },
+      categoryIdentifier: 'rappel',
+    },
+    trigger: {
+      type: ExpoNotifications.SchedulableTriggerInputTypes.DATE,
+      date: ringsAt,
+      channelId: REMINDERS_CHANNEL,
+    },
+  });
+}
+
 /** What a touch on a notification does, wired to the real app. */
-function respondDeps(): RespondDeps {
+export function respondDeps(): RespondDeps {
   return {
     openPage: () => {
       router.push('/reminders');
     },
-    act: (action) => act(action, { queueStorage: syncDeps.queueStorage, send: senderOf(syncDeps) }),
+    act: async (action, meta) => {
+      await runner.locked(() =>
+        act(action, {
+          queueStorage: syncDeps.queueStorage,
+          send: senderOf(syncDeps),
+          offlineSnooze: (standIn, ringsAt) => scheduleSnoozeStandIn(standIn, ringsAt, meta?.title),
+        }),
+      );
+      // L'action est prise en compte (envoyée, en file, ou de secours sonnée) : la
+      // synchronisation suit, et remplace la sonnerie de secours par l'occurrence du serveur.
+      void syncAppReminders();
+    },
     dismiss: (id) => ExpoNotifications.dismissNotificationAsync(id),
   };
 }
@@ -98,7 +148,7 @@ export function startReminders(): void {
  * the synchronisation is its own business, and is answered at the next one. */
 export async function syncAppReminders(): Promise<void> {
   try {
-    await syncReminders(syncDeps);
+    await runner.sync();
   } catch {
     // Jamais au propriétaire : la synchronisation suivante refera l'essai.
   }

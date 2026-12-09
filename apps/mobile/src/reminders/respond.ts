@@ -18,8 +18,8 @@ import {
 export interface RespondDeps {
   /** Opens the Rappels page (`/reminders`). */
   openPage(): void;
-  /** Sends the action now, or queues it (`act` below). */
-  act(action: QueuedAction): Promise<void>;
+  /** Sends the action now, or queues it (`act` below). The title is the notification's own. */
+  act(action: QueuedAction, meta?: { title?: string }): Promise<void>;
   /** Closes the notification that was touched. */
   dismiss(notificationId: string): Promise<void>;
 }
@@ -27,7 +27,9 @@ export interface RespondDeps {
 /** The shape of a response the app reads: the subset of `expo-notifications`' one. */
 export interface ResponseLike {
   actionIdentifier?: string | null;
-  notification: { request: { identifier: string; content: { data?: unknown } } };
+  notification: {
+    request: { identifier: string; content: { data?: unknown; title?: string | null } };
+  };
 }
 
 /** The reminder the data speak of, when they are the app's own and complete. */
@@ -55,6 +57,7 @@ export async function respondToData(
   actionIdentifier: string | null | undefined,
   deps: RespondDeps,
   notificationId = '',
+  title?: string,
 ): Promise<'opened' | 'acted' | 'ignored'> {
   const reminder = reminderOfData(data);
   if (reminder !== undefined) {
@@ -72,6 +75,7 @@ export async function respondToData(
               minutes: actionIdentifier === 'snooze10' ? 10 : 60,
               dueAt: reminder.dueAt,
             },
+        typeof title === 'string' ? { title } : undefined,
       );
       if (notificationId !== '') await deps.dismiss(notificationId);
       return 'acted';
@@ -102,18 +106,35 @@ export function respondToResponse(
     response.actionIdentifier,
     deps,
     response.notification.request.identifier,
+    response.notification.request.content.title ?? undefined,
   );
 }
 
 /**
  * Sends an action pressed on a notification right away, and queues it when the server is out of
- * reach: the queue is merged (the last action wins), replayed, and what stays is saved.
+ * reach: the queue is merged (the last action wins), replayed, and what stays is saved. A report
+ * the server could not take gets a local stand-in: a notification rings at now + the report's
+ * minutes, and the next synchronisation replaces it with the occurrence the server holds.
  */
 export async function act(
   action: QueuedAction,
-  deps: { queueStorage: QueueStorage; send: (queued: QueuedAction) => Promise<boolean> },
+  deps: {
+    queueStorage: QueueStorage;
+    send: (queued: QueuedAction) => Promise<boolean>;
+    now?: () => number;
+    offlineSnooze?: (
+      standIn: { reminderId: string; minutes: 10 | 60 },
+      ringsAt: number,
+    ) => Promise<void>;
+  },
 ): Promise<void> {
   const merged = mergeAction(parseQueue(deps.queueStorage), action);
   const remaining = await replayActions(merged, deps.send);
+  if (action.kind === 'reminder-snooze' && remaining.includes(action)) {
+    await deps.offlineSnooze?.(
+      { reminderId: action.reminderId, minutes: action.minutes },
+      (deps.now ?? (() => Date.now()))() + action.minutes * 60_000,
+    );
+  }
   await stringifyQueue(deps.queueStorage, remaining);
 }
