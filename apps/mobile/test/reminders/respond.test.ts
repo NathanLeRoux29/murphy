@@ -124,7 +124,7 @@ describe('la réponse lue depuis la notification', () => {
 });
 
 describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
-  function storage(): QueueStorage & { value: string | null } {
+  function storage(): QueueStorage {
     const box = { value: null as string | null };
     return { get: () => box.value, set: (value) => ((box.value = value), Promise.resolve()) };
   }

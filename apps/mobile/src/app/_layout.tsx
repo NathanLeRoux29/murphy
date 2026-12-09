@@ -11,6 +11,7 @@ import { offlineBannerLayout } from '../components/OfflineBanner';
 import { StartupSplash } from '../components/StartupSplash';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
+import { handleInitialResponse, startReminders, syncAppReminders } from '../reminders/app';
 import { listenForeground, useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
@@ -30,8 +31,16 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
  */
 function useRefresh(settings: Settings | null | undefined): void {
   useEffect(() => {
-    if (settings != null) void useConversationStore.getState().refreshList();
+    if (settings != null) {
+      void useConversationStore.getState().refreshList();
+      // Les notifications programmées suivent ce que le serveur garde (#281).
+      void syncAppReminders();
+    }
   }, [settings]);
+  useEffect(() => {
+    // Les canaux, les boutons et l'écoute des touches : une seule fois par lancement.
+    startReminders();
+  }, []);
   useEffect(
     () =>
       listenForeground(
@@ -39,6 +48,7 @@ function useRefresh(settings: Settings | null | undefined): void {
         () => {
           useMessageStore.getState().resumeActionWatch('background');
           void refresh();
+          void syncAppReminders();
         },
         // In the background, a running action is no longer read again: it is at the return.
         () => {
@@ -104,6 +114,11 @@ export default function RootLayout() {
   useRefresh(settings);
   // The stack is rendered once ready, and with the settings: the redirect to Réglages comes first.
   useFailureRedirects(ready && !settingsMissing);
+  // The touch that opened the app (the body of a notification) is answered once the screens are
+  // ready to receive the navigation.
+  useEffect(() => {
+    if (ready) handleInitialResponse();
+  }, [ready]);
 
   if (!ready) return null;
 
@@ -142,6 +157,14 @@ export default function RootLayout() {
             name="memory"
             options={{
               title: 'Mémoire',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="reminders"
+            options={{
+              title: 'Rappels',
               // Same reason as the settings screen.
               unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
             }}

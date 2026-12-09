@@ -1,4 +1,4 @@
-const { transformIgnorePatterns } = require('jest-expo/jest-preset');
+const { transformIgnorePatterns, moduleNameMapper } = require('jest-expo/jest-preset');
 
 // Le motif par défaut de jest-expo est gardé (Expo Router en a besoin) : on y ajoute seulement
 // FlashList, et les dépendances de react-native-marked publiées en modules ES ou en TypeScript.
@@ -25,13 +25,24 @@ process.env.TZ = 'Pacific/Kiritimati';
 
 /** @type {import('jest').Config} */
 module.exports = {
+  // `expo-notifications` parle à des modules natifs absents sous Jest : la doublure le remplace
+  // partout, celui de jest-expo laissant des réponses `undefined` là où l'appli attend un objet.
+  moduleNameMapper: {
+    ...moduleNameMapper,
+    '^expo-notifications$': '<rootDir>/test/expoNotificationsStandIn.ts',
+  },
   preset: 'jest-expo',
   // renderRouter installe une nouvelle horloge à chaque test : des microtâches mises sur l'horloge
   // d'un test précédent ne seraient jamais exécutées (lecture des flux bloquée).
   fakeTimers: { doNotFake: ['nextTick', 'queueMicrotask'] },
   // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le reste
-  // du menu d'Expo Router est le vrai (voir le fichier). Ajouté aux fichiers de jest-expo.
-  setupFiles: ['<rootDir>/test/drawerLayoutStandIn.tsx'],
+  // du menu d'Expo Router est le vrai (voir le fichier). Les modules natifs d'expo-notifications
+  // sont remplacés par une doublure qui enregistre ce que l'appli demande (voir le fichier).
+  // Ajoutés aux fichiers de jest-expo.
+  setupFiles: [
+    '<rootDir>/test/drawerLayoutStandIn.tsx',
+    '<rootDir>/test/expoNotificationsStandIn.ts',
+  ],
   transformIgnorePatterns: [withFlashList, ...otherPatterns],
   collectCoverageFrom: ['src/**/*.{ts,tsx}'],
   coverageReporters: ['text', ['lcov', { projectRoot: '../..' }]],

@@ -1,0 +1,117 @@
+import * as ExpoNotifications from 'expo-notifications';
+import { router } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
+
+import { remindersApi } from '../api';
+import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
+import { act, respondToResponse, type RespondDeps } from './respond';
+import { senderOf, syncReminders, type PermissionModule, type SyncDeps } from './sync';
+import { setRemindersPermission } from './state';
+
+/**
+ * The app's own wiring of the reminders' notifications: the real module of `expo-notifications`,
+ * the real client and the real storages, put together once. The screens and the layout only call
+ * `startReminders`, `syncAppReminders` and `handleInitialResponse`.
+ */
+
+const QUEUE_KEY = 'murphy.reminders.queue';
+const ASKED_KEY = 'murphy.reminders.asked';
+
+/** Same storage options as the settings (`settings/storage.ts`): this phone only. */
+const OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+/** A storage over `expo-secure-store`: an unreadable value reads as absent. */
+function secureStorage(key: string): {
+  get(): string | null;
+  set(value: string): Promise<void>;
+} {
+  return {
+    get: () => {
+      try {
+        const value = SecureStore.getItem(key, OPTIONS);
+        return typeof value === 'string' ? value : null;
+      } catch {
+        return null;
+      }
+    },
+    set: (value) => SecureStore.setItemAsync(key, value, OPTIONS),
+  };
+}
+
+/** The real module, read through the subset the app uses. */
+const notifications = ExpoNotifications as unknown as NotificationsModule;
+const permissions = ExpoNotifications as unknown as PermissionModule;
+
+/** Everything one synchronisation needs, wired to the real app. */
+const syncDeps: SyncDeps = {
+  reminders: remindersApi,
+  notifications,
+  queueStorage: secureStorage(QUEUE_KEY),
+  markStorage: secureStorage(ASKED_KEY),
+  permissions,
+  now: () => Date.now(),
+  onPermission: setRemindersPermission,
+};
+
+/** What a touch on a notification does, wired to the real app. */
+function respondDeps(): RespondDeps {
+  return {
+    openPage: () => {
+      router.push('/reminders');
+    },
+    act: (action) => act(action, { queueStorage: syncDeps.queueStorage, send: senderOf(syncDeps) }),
+    dismiss: (id) => ExpoNotifications.dismissNotificationAsync(id),
+  };
+}
+
+let started = false;
+
+/**
+ * The one-time start: the channels, the categories of the buttons, the behaviour when a
+ * notification arrives while the app is on the fore (shown, with its sound), and the handling of
+ * the touches on the notifications while the app is alive.
+ */
+export function startReminders(): void {
+  if (started) return;
+  started = true;
+  void ensureChannels({ notifications });
+  void ensureCategories({ notifications });
+  ExpoNotifications.setNotificationHandler({
+    handleNotification: () =>
+      Promise.resolve({
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+  });
+  ExpoNotifications.addNotificationResponseReceivedListener((response) => {
+    void respondToResponse(response, respondDeps()).catch(() => {
+      // A touch whose action failed stays queued: nothing to answer to the user here.
+    });
+  });
+}
+
+/** One synchronisation of the scheduled notifications with the server. Never throws: a failure of
+ * the synchronisation is its own business, and is answered at the next one. */
+export async function syncAppReminders(): Promise<void> {
+  try {
+    await syncReminders(syncDeps);
+  } catch {
+    // Jamais au propriétaire : la synchronisation suivante refera l'essai.
+  }
+}
+
+/**
+ * The response the app was opened by, when it was (a touch on the body of a notification while
+ * it was not running): the touch is handled once the screens are ready.
+ */
+export function handleInitialResponse(): void {
+  const response = ExpoNotifications.getLastNotificationResponse();
+  if (response == null) return;
+  void respondToResponse(response, respondDeps()).catch(() => {
+    // Like the listener: nothing to answer to the user here.
+  });
+}

@@ -111,7 +111,7 @@ describe('le rejeu de la file', () => {
 describe('la persistance de la file', () => {
   it('fait le tour : écrite, relue, identique', async () => {
     const storage = memoryStorage();
-    const queue = [snooze(60), { kind: 'timer-cancel', timerId: TIMER_ID }];
+    const queue: QueuedAction[] = [snooze(60), { kind: 'timer-cancel', timerId: TIMER_ID }];
     await stringifyQueue(storage, queue);
     expect(parseQueue(storage)).toEqual(queue);
   });

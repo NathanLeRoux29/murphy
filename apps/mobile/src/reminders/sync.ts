@@ -3,7 +3,13 @@ import type { RemindersClient } from '../api/reminders';
 import { ApiError } from '../api/errors';
 import { applyPlan, planFromPhone, type NotificationsModule } from './notifier';
 import { desiredNotifications, type DesiredNotification } from './plan';
-import { parseQueue, replayActions, stringifyQueue, type QueueStorage } from './queue';
+import {
+  parseQueue,
+  replayActions,
+  stringifyQueue,
+  type QueuedAction,
+  type QueueStorage,
+} from './queue';
 
 /**
  * The synchronisation of the scheduled notifications with the server: at the start-up, at the
@@ -46,10 +52,12 @@ function permissionStateOf(answer: { granted: boolean; canAskAgain: boolean }): 
   return answer.canAskAgain ? 'unknown' : 'denied';
 }
 
-/** Sends every queued action to the server; the out-of-reach ones stay queued. */
-async function replayQueue(deps: SyncDeps): Promise<void> {
-  const queue = parseQueue(deps.queueStorage);
-  const remaining = await replayActions(queue, async (action) => {
+/**
+ * The sender of the queued actions: `true` once the server took the action, `false` when it is
+ * out of reach (the action waits) or refused for good (a reminder cancelled elsewhere: gone).
+ */
+export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<boolean> {
+  return async (action) => {
     try {
       if (action.kind === 'reminder-done')
         await deps.reminders.doneReminder(action.reminderId, action.dueAt);
@@ -58,10 +66,15 @@ async function replayQueue(deps: SyncDeps): Promise<void> {
       } else await deps.reminders.cancelTimer(action.timerId);
       return true;
     } catch (error) {
-      // Out of reach: the action waits. Refused for good (a reminder cancelled elsewhere): gone.
       return !isOffline(error);
     }
-  });
+  };
+}
+
+/** Sends every queued action to the server; the out-of-reach ones stay queued. */
+async function replayQueue(deps: SyncDeps): Promise<void> {
+  const queue = parseQueue(deps.queueStorage);
+  const remaining = await replayActions(queue, senderOf(deps));
   if (remaining.length !== queue.length) await stringifyQueue(deps.queueStorage, remaining);
 }
 
