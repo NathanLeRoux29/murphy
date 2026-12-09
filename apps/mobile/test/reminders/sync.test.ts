@@ -314,6 +314,7 @@ describe('la sortie de l’émetteur', () => {
   it.each([
     ['rappel disparu (404)', 404, 'not_found'],
     ['conflit (409)', 409, 'conflict'],
+    ['demande invalide (400)', 400, 'invalid_request'],
   ] as const)(
     '%s : sortie « gone », l’action quitte la file sans sonnerie de secours',
     async (_nom, status, code) => {
@@ -323,15 +324,6 @@ describe('la sortie de l’émetteur', () => {
       await expect(senderOf(built.deps)(report)).resolves.toBe('gone');
     },
   );
-
-  it('demande invalide (400) : sortie « done », comme une action prise', async () => {
-    const built = build();
-    built.deps.reminders.snoozeReminder = () =>
-      Promise.reject(
-        new ApiError({ kind: 'server', status: 400, code: 'invalid_request', message: 'Passée.' }),
-      );
-    await expect(senderOf(built.deps)(report)).resolves.toBe('done');
-  });
 });
 
 describe('l’autorisation des notifications', () => {

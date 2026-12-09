@@ -62,28 +62,18 @@ export interface SyncDeps {
 }
 
 /**
- * Whether the server rejected the request itself and never will take the action: an occurrence
- * it cannot accept, 400. Everything else — out of reach, refused access, too many requests, a
- * failure of the server itself, an unreadable answer — is kept: the next synchronisation tries
- * again.
- */
-function isRejectedForGood(error: unknown): boolean {
-  return (
-    error instanceof ApiError && error.failure.kind === 'server' && error.failure.status === 400
-  );
-}
-
-/**
- * Whether the server's object of the action is gone or in conflict: a reminder it no longer
- * knows, 404, or a conflicting state, 409. The action leaves the queue like a rejected one, but
- * it must not ring a stand-in: the reminder is gone, or its state says otherwise — a stand-in
- * would ring for nothing.
+ * Whether the server refused the action for good: a request it cannot accept (an occurrence
+ * already past, 400), a reminder it no longer knows (404), or a conflicting state (409). The
+ * action leaves the queue, and must not ring a stand-in: the server did not take the report, so
+ * a stand-in would ring for nothing. Everything else — out of reach, refused access, too many
+ * requests, a failure of the server itself, an unreadable answer — is kept: the next
+ * synchronisation tries again.
  */
 function isGone(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     error.failure.kind === 'server' &&
-    [404, 409].includes(error.failure.status)
+    [400, 404, 409].includes(error.failure.status)
   );
 }
 
@@ -103,10 +93,9 @@ function permissionStateOf(answer: {
 }
 
 /**
- * The sender of the queued actions: `done` once the server took the action, or will never take
- * it because the request itself cannot be accepted (400 — the action is then abandoned); `gone`
- * when its object says otherwise (a reminder deleted, 404, a conflicting state, 409 — the
- * action is abandoned too, without ringing a stand-in); `refused` when it answered without
+ * The sender of the queued actions: `done` once the server took the action; `gone` when it
+ * refused it for good (a request it cannot accept, 400, a reminder deleted, 404, a conflicting
+ * state, 409 — the action is abandoned, without ringing a stand-in); `refused` when it answered without
  * taking it (the action waits, and the seven-day count runs); `unreachable` when it said
  * nothing (the action waits, the count does not run).
  */
@@ -121,7 +110,6 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<Send
       return 'done';
     } catch (error) {
       if (isGone(error)) return 'gone';
-      if (isRejectedForGood(error)) return 'done';
       // Le délai des sept jours ne court que quand le serveur a parlé : « hors ligne » (panne de
       // réseau, ou un 5xx sans l'enveloppe d'erreur JSON — la page d'un proxy, par exemple, que
       // le client lit « hors ligne ») ne date rien, pas plus qu'une erreur qui n'est même pas
