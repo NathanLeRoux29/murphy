@@ -1,0 +1,140 @@
+import {
+  AndroidAudioContentType,
+  AndroidAudioUsage,
+  AndroidImportance,
+  SchedulableTriggerInputTypes,
+  type DateTriggerInput,
+  type NotificationAction,
+  type NotificationChannelInput,
+  type NotificationContentInput,
+} from 'expo-notifications';
+
+import {
+  planNotifications,
+  REMINDERS_CHANNEL,
+  scheduledKeyOf,
+  TIMERS_CHANNEL,
+  type Plan,
+} from './plan';
+
+/**
+ * What the app asks `expo-notifications` to ask Android, in one place: the two channels, the
+ * categories of the buttons, and the application of a synchronisation's plan. The module comes
+ * in as a dependency, so the tests read exactly what was asked, nothing more.
+ */
+
+/**
+ * The part of `expo-notifications` the app uses. On Android, a scheduled notification's
+ * `delivery: 'alarmClock'` asks for an exact alarm, so a reminder rings at its minute, not a
+ * quarter of an hour later.
+ */
+export interface NotificationsModule {
+  setNotificationChannelAsync(id: string, channel: NotificationChannelInput): Promise<unknown>;
+  setNotificationCategoryAsync(id: string, actions: NotificationAction[]): Promise<unknown>;
+  scheduleNotificationAsync(request: {
+    content: NotificationContentInput;
+    trigger: DateTriggerInput;
+  }): Promise<string>;
+  cancelScheduledNotificationAsync(id: string): Promise<void>;
+  getAllScheduledNotificationsAsync(): Promise<
+    { identifier: string; request: { content: { data?: unknown } } }[]
+  >;
+}
+
+export interface NotifierDeps {
+  notifications: NotificationsModule;
+}
+
+/**
+ * The two channels, created once and idempotent: « Rappels » is an ordinary notification (the
+ * phone's sound and vibration, the silent mode is respected), « Minuteurs » is an alarm (maximal
+ * importance, the alarm audio stream, it rings even in silent mode).
+ */
+export async function ensureChannels({ notifications }: NotifierDeps): Promise<void> {
+  await notifications.setNotificationChannelAsync(REMINDERS_CHANNEL, {
+    name: 'Rappels',
+    importance: AndroidImportance.HIGH,
+    sound: 'default',
+    enableVibrate: true,
+  });
+  await notifications.setNotificationChannelAsync(TIMERS_CHANNEL, {
+    name: 'Minuteurs',
+    importance: AndroidImportance.MAX,
+    sound: 'default',
+    audioAttributes: {
+      usage: AndroidAudioUsage.ALARM,
+      contentType: AndroidAudioContentType.SONIFICATION,
+    },
+  });
+}
+
+/** The categories of the buttons: each one acts without opening the app. */
+export async function ensureCategories({ notifications }: NotifierDeps): Promise<void> {
+  await notifications.setNotificationCategoryAsync('rappel', [
+    {
+      identifier: 'snooze10',
+      buttonTitle: 'Dans 10 min',
+      options: { opensAppToForeground: false },
+    },
+    { identifier: 'snooze60', buttonTitle: 'Dans 1 h', options: { opensAppToForeground: false } },
+    { identifier: 'done', buttonTitle: 'Fait', options: { opensAppToForeground: false } },
+  ]);
+  await notifications.setNotificationCategoryAsync('minuteur', [
+    { identifier: 'stop', buttonTitle: 'Arrêter', options: { opensAppToForeground: false } },
+  ]);
+}
+
+/** The category of buttons that goes with a channel: the reminder's, or the timer's. */
+function categoryOf(channelId: string): string {
+  return channelId === REMINDERS_CHANNEL ? 'rappel' : 'minuteur';
+}
+
+/**
+ * Applies a synchronisation's plan to the phone: cancels the stale ones (only the app's own,
+ * never a notification of another origin) and schedules the missing ones.
+ */
+export async function applyPlan(deps: NotifierDeps, plan: Plan): Promise<void> {
+  const { notifications } = deps;
+  const scheduled = await notifications.getAllScheduledNotificationsAsync();
+  const idByKey = new Map<string, string>();
+  for (const entry of scheduled) {
+    const key = scheduledKeyOf(entry.request.content.data);
+    if (key !== undefined) idByKey.set(key, entry.identifier);
+  }
+  for (const key of plan.cancel) {
+    const id = idByKey.get(key);
+    if (id !== undefined) await notifications.cancelScheduledNotificationAsync(id);
+  }
+  for (const desired of plan.add) {
+    await notifications.scheduleNotificationAsync({
+      content: {
+        title: desired.title,
+        body: desired.body,
+        data: desired.data,
+        categoryIdentifier: categoryOf(desired.channelId),
+      },
+      trigger: {
+        type: SchedulableTriggerInputTypes.DATE,
+        date: desired.date,
+        channelId: desired.channelId,
+        delivery: 'alarmClock',
+      },
+    });
+  }
+}
+
+/** The keys of what is already scheduled on the phone, for the plan's comparison. */
+export async function scheduledKeys(deps: NotifierDeps): Promise<string[]> {
+  const scheduled = await deps.notifications.getAllScheduledNotificationsAsync();
+  return scheduled
+    .map((entry) => scheduledKeyOf(entry.request.content.data))
+    .filter((key) => key !== undefined);
+}
+
+/** Everything `planNotifications` needs, read from the phone itself. */
+export async function planFromPhone(
+  deps: NotifierDeps,
+  desired: Parameters<typeof planNotifications>[0],
+): Promise<Plan> {
+  return planNotifications(desired, await scheduledKeys(deps));
+}

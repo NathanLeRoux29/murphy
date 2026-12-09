@@ -27,6 +27,25 @@ export function timerKey(timerId: string): string {
   return `timer:${timerId}`;
 }
 
+/**
+ * The stable key of a notification already scheduled on the phone, read back from the data the
+ * app itself put there: `undefined` for a notification of another origin, which a synchronisation
+ * must never touch, and for damaged data.
+ */
+export function scheduledKeyOf(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { murphy, reminderId, dueAt, timerId } = data as Record<string, unknown>;
+  if (murphy === 'reminder') {
+    return typeof reminderId === 'string' && typeof dueAt === 'string'
+      ? reminderKey(reminderId, dueAt)
+      : undefined;
+  }
+  if (murphy === 'timer') {
+    return typeof timerId === 'string' ? timerKey(timerId) : undefined;
+  }
+  return undefined;
+}
+
 /** One notification the phone should carry: when it rings, on which channel, what it shows. */
 export interface DesiredNotification {
   /** The stable key above: the same occurrence already scheduled is not scheduled again. */

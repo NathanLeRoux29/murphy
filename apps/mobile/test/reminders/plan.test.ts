@@ -4,6 +4,7 @@ import {
   desiredNotifications,
   planNotifications,
   reminderKey,
+  scheduledKeyOf,
   timerKey,
   type DesiredNotification,
 } from '../../src/reminders/plan';
@@ -268,5 +269,33 @@ describe('le plan de synchronisation', () => {
     ]);
     expect(plan.add).toEqual([]);
     expect(plan.cancel).toEqual([]);
+  });
+});
+
+describe('la clé d’une notification déjà programmée, relue des données', () => {
+  it('relit la clé d’une occurrence de rappel', () => {
+    expect(
+      scheduledKeyOf({
+        murphy: 'reminder',
+        reminderId: '11111111-1111-4111-8111-111111111111',
+        dueAt: '2026-12-07T17:30:00.000Z',
+      }),
+    ).toBe(reminderKey('11111111-1111-4111-8111-111111111111', '2026-12-07T17:30:00.000Z'));
+  });
+
+  it('relit la clé d’un minuteur', () => {
+    expect(
+      scheduledKeyOf({ murphy: 'timer', timerId: '22222222-2222-4222-8222-222222222222' }),
+    ).toBe(timerKey('22222222-2222-4222-8222-222222222222'));
+  });
+
+  it('ignore ce qui ne vient pas de l’appli', () => {
+    expect(scheduledKeyOf(undefined)).toBeUndefined();
+    expect(scheduledKeyOf({})).toBeUndefined();
+    expect(scheduledKeyOf({ murphy: 'autre' })).toBeUndefined();
+    expect(
+      scheduledKeyOf({ murphy: 'reminder', reminderId: '11111111-1111-4111-8111-111111111111' }),
+    ).toBeUndefined();
+    expect(scheduledKeyOf({ murphy: 'timer', timerId: 42 })).toBeUndefined();
   });
 });
