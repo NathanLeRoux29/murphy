@@ -1,5 +1,6 @@
 import type { ListSummary } from '@murphy/shared';
-import { fireEvent, render, renderRouter, screen } from 'expo-router/testing-library';
+import { render } from '@testing-library/react-native';
+import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import {

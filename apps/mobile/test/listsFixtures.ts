@@ -9,9 +9,6 @@ function id(n: number): string {
   return `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
 }
 
-export const COURSES_ID = id(1);
-export const IDEA_ID = id(2);
-
 export function list(n: number, name: string, updated = '2026-12-08T10:00:00.000Z'): List {
   return { id: id(n), name, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: updated };
 }
@@ -26,9 +23,6 @@ export function item(
   return { id: id(n), listId, text, checked, checkedAt };
 }
 
-/** The next id the fake server hands out; the tests read it to know what was created. */
-export const NEXT_ID = 1000;
-
 /**
  * The fake server's state: the lists, and the flat table of their items. The counts and the
  * reading order (the to-do ones in order, then the checked ones, most recently checked first)
@@ -40,12 +34,15 @@ export interface ListsState {
   nextId: number;
 }
 
+/** The next id the fake server hands out; each test starts from the same table. */
+const NEXT_ID = 1000;
+
 export function stateOf(lists: List[], items: ListItem[]): ListsState {
   return { lists, items, nextId: NEXT_ID };
 }
 
 /** The summaries, with their counts, the most recently touched first. */
-export function summaries(state: ListsState): ListSummary[] {
+function summaries(state: ListsState): ListSummary[] {
   return [...state.lists]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map((list) => {
@@ -59,7 +56,7 @@ export function summaries(state: ListsState): ListSummary[] {
 }
 
 /** The detail of a list: its to-do items in order, then its checked ones, the latest first. */
-export function detailOf(state: ListsState, id: string): { list: List; items: ListItem[] } | null {
+function detailOf(state: ListsState, id: string): { list: List; items: ListItem[] } | null {
   const list = state.lists.find((l) => l.id === id);
   if (list === undefined) return null;
   const items = state.items.filter((item) => item.listId === id);
@@ -124,7 +121,7 @@ function handle(request: Request): Response {
   }
   const listMatch = /^\/lists\/([^/]+)$/.exec(path);
   if (listMatch !== null) {
-    const id = decodeURIComponent(listMatch[1]);
+    const id = decodeURIComponent(listMatch[1] ?? '');
     const list = state.lists.find((l) => l.id === id);
     if (list === undefined) return notFound();
     if (method === 'GET') {
@@ -148,7 +145,7 @@ function handle(request: Request): Response {
   }
   const itemsMatch = /^\/lists\/([^/]+)\/items$/.exec(path);
   if (itemsMatch !== null && method === 'POST') {
-    const id = decodeURIComponent(itemsMatch[1]);
+    const id = decodeURIComponent(itemsMatch[1] ?? '');
     if (!state.lists.some((l) => l.id === id)) return notFound();
     const texts = (body as { items: string[] }).items.map(clean);
     const added = texts.map((text) => item(state.nextId++, id, text));
@@ -159,7 +156,7 @@ function handle(request: Request): Response {
   }
   const checkedMatch = /^\/lists\/([^/]+)\/checked$/.exec(path);
   if (checkedMatch !== null && method === 'DELETE') {
-    const id = decodeURIComponent(checkedMatch[1]);
+    const id = decodeURIComponent(checkedMatch[1] ?? '');
     if (!state.lists.some((l) => l.id === id)) return notFound();
     state.items = state.items.filter((i) => !(i.listId === id && i.checked));
     state.lists = state.lists.map((l) => (l.id === id ? touched(id) : l));
@@ -167,8 +164,8 @@ function handle(request: Request): Response {
   }
   const itemMatch = /^\/lists\/([^/]+)\/items\/([^/]+)(\/checked)?$/.exec(path);
   if (itemMatch !== null) {
-    const listId = decodeURIComponent(itemMatch[1]);
-    const itemId = decodeURIComponent(itemMatch[2]);
+    const listId = decodeURIComponent(itemMatch[1] ?? '');
+    const itemId = decodeURIComponent(itemMatch[2] ?? '');
     const target = state.items.find((i) => i.listId === listId && i.id === itemId);
     if (target === undefined) return itemNotFound();
     if (itemMatch[3] === '/checked') {
@@ -205,7 +202,7 @@ function handle(request: Request): Response {
  * first (a failure, say), `undefined` falls back to the fake.
  */
 export function listsServer(
-  serve: (handler: (request: Request) => Response | Promise<Response>) => Request[],
+  serve: (handler: (request: Request) => Response | Promise<Response>) => unknown,
   initialState: ListsState,
   override?: (request: Request) => Response | Promise<Response> | undefined,
 ): { requests: Request[]; state: ListsState } {
@@ -214,6 +211,6 @@ export function listsServer(
     const answer = override?.(request);
     if (answer !== undefined) return answer;
     return handle(request);
-  });
+  }) as Request[];
   return { requests, state };
 }

@@ -8,7 +8,7 @@ import { CountedField } from './CountedField';
 import { useSender } from './useSender';
 
 /** The panel's steps: the two actions, then the text field. */
-export type ListItemStep = 'actions' | 'rename';
+type ListItemStep = 'actions' | 'rename';
 
 export interface ListItemPanelProps {
   /** The item pressed long. */

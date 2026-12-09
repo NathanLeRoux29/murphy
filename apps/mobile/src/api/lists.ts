@@ -158,7 +158,7 @@ export type ListOutcome = { ok: true } | { ok: false; message: string };
  * panel's message, the server's own (clear, a 409 included), or `offline` for anything but an
  * `ApiError`, which carries no request detail.
  */
-export async function attemptListChange(change: () => Promise<void>): Promise<ListOutcome> {
+export async function attemptListChange(change: () => Promise<unknown>): Promise<ListOutcome> {
   try {
     await change();
     return { ok: true };

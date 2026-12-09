@@ -8,7 +8,7 @@ import { CountedField } from './CountedField';
 import { useSender } from './useSender';
 
 /** The panel's steps: the two actions, the rename field, the delete confirmation. */
-export type ListMenuStep = 'actions' | 'rename' | 'delete';
+type ListMenuStep = 'actions' | 'rename' | 'delete';
 
 export interface ListMenuPanelProps {
   /** The list whose menu is open. */

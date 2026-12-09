@@ -35,7 +35,7 @@ export function dragCloses(dx: number, dy: number, width: number): boolean {
 }
 
 /** How far the panel follows a drag to the right: never to the left of where it sits. */
-export function dragOffset(dx: number): number {
+function dragOffset(dx: number): number {
   return Math.max(0, Math.min(dx, TOOLS_DRAWER_WIDTH));
 }
 
@@ -73,22 +73,6 @@ export function toolsDragHandlers(
         motion.go(0);
       }
     },
-  };
-}
-
-/** Where the panel sits, following the drag: an identity interpolation, as the mascot's moves. */
-function dragTransform(value: Animated.Value): {
-  transform: { translateX: Animated.Interpolation }[];
-} {
-  return {
-    transform: [
-      {
-        translateX: value.interpolate({
-          inputRange: [0, TOOLS_DRAWER_WIDTH],
-          outputRange: [0, TOOLS_DRAWER_WIDTH],
-        }),
-      },
-    ],
   };
 }
 
@@ -231,7 +215,19 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
           testID="tools-drawer-panel"
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
-          style={[styles.panel, dragTransform(motion.value)]}
+          style={[
+            styles.panel,
+            {
+              transform: [
+                {
+                  translateX: motion.value.interpolate({
+                    inputRange: [0, TOOLS_DRAWER_WIDTH],
+                    outputRange: [0, TOOLS_DRAWER_WIDTH],
+                  }),
+                },
+              ],
+            },
+          ]}
           {...responder.panHandlers}
         >
           <View style={styles.header}>
