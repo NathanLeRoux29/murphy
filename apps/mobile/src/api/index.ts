@@ -8,6 +8,7 @@ import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
 import { fetch } from './fetch';
 import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
+import { createListsClient } from './lists';
 import { createMemoryClient } from './memory';
 import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
@@ -46,6 +47,12 @@ export const remindersApi = createRemindersClient({ getSettings: currentSettings
  * the Réglages uses it.
  */
 export const calendarApi = createCalendarClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the lists' routes (`/lists`): the Lists screen, a list's screen and the
+ * tools menu use it.
+ */
+export const listsApi = createListsClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the greetings' route (`GET /greetings`): the opening screen's background

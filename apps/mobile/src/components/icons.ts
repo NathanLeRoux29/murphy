@@ -17,7 +17,10 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleDot from 'lucide-react-native/icons/circle-dot';
 import Clock from 'lucide-react-native/icons/clock';
+import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
 import ImageIcon from 'lucide-react-native/icons/image';
+import LayoutGrid from 'lucide-react-native/icons/layout-grid';
+import ListChecks from 'lucide-react-native/icons/list-checks';
 import MapPin from 'lucide-react-native/icons/map-pin';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
@@ -44,7 +47,10 @@ export {
   ChevronRight,
   CircleDot,
   Clock,
+  EllipsisVertical,
   ImageIcon,
+  LayoutGrid,
+  ListChecks,
   MapPin,
   Menu,
   MessageSquare,

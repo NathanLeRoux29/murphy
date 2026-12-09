@@ -127,6 +127,8 @@ export const fontFamily = Object.freeze({
 export const fontSize = Object.freeze({
   caption: 13,
   body: 16,
+  /** Le titre des barres du haut, comme dans les maquettes (20 px, gras). */
+  heading: 20,
   title: 22,
 } as const);
 

@@ -329,12 +329,17 @@ describe('conversation chargée', () => {
     await waitForHistory();
 
     const buttons = within(header()).getAllByRole('button');
+    // Le menu de côté à gauche, les outils à droite (#276).
     expect(buttons.map((button) => button.props['accessibilityLabel'] as unknown)).toEqual([
       'Ouvrir le menu',
+      'Ouvrir les outils',
     ]);
-    // L'icône du menu est dessinée (Lucide), pour l'œil seulement.
+    // Les icônes sont dessinées (Lucide), pour l'œil seulement.
     expect(
       within(header()).getByTestId('menu-icon', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
+    expect(
+      within(header()).getByTestId('tools-icon', { includeHiddenElements: true }),
     ).toBeOnTheScreen();
     await openSettings();
 
