@@ -407,6 +407,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'calculate',
       'search_conversations',
       'memory',
+      'lists',
+      'lists_delete',
       'calendar_events',
       CALENDAR_CREATE_TOOL_NAME,
       CALENDAR_UPDATE_TOOL_NAME,
