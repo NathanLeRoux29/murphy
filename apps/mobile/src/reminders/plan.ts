@@ -20,9 +20,15 @@ const PLANNING_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
  */
 const SCHEDULED_LIMIT = 400;
 
-/** The identifiers of the two channels the app creates (the names shown are « Rappels » and « Minuteurs »). */
+/**
+ * The identifiers of the two channels the app creates (the names shown are « Rappels » and
+ * « Minuteurs »). A channel's sound can never change after its creation: when the timer's
+ * ringtone changes, its identifier changes with it, and the old channel is deleted at start-up.
+ */
 export const REMINDERS_CHANNEL = 'rappels';
-export const TIMERS_CHANNEL = 'minuteurs';
+export const TIMERS_CHANNEL = 'minuteur-alarme';
+/** The identifier of the timers' channel of the app's previous versions, deleted at start-up. */
+export const OLD_TIMERS_CHANNEL = 'minuteurs';
 
 /**
  * The fingerprint of a notification's text, in its key: a reminder whose text was edited on the
@@ -50,9 +56,13 @@ export function reminderKey(
   return `reminder:${reminderId}:${dueAt}${fingerprint}`;
 }
 
-/** The stable key of a timer's notification. */
+/**
+ * The stable key of a timer's notification, versioned: the first versions scheduled the timers on
+ * the old channel, whose sound cannot change — a new version replaces them at the first
+ * synchronisation.
+ */
 export function timerKey(timerId: string): string {
-  return `timer:${timerId}`;
+  return `timer:2:${timerId}`;
 }
 
 /**
@@ -63,7 +73,7 @@ export function timerKey(timerId: string): string {
  */
 export function scheduledKeyOf(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
-  const { murphy, reminderId, dueAt, title, body, timerId } = data as Record<string, unknown>;
+  const { murphy, reminderId, dueAt, title, body, timerId, v } = data as Record<string, unknown>;
   if (murphy === 'reminder') {
     if (typeof reminderId !== 'string' || typeof dueAt !== 'string') return undefined;
     return typeof title === 'string' && typeof body === 'string'
@@ -71,7 +81,10 @@ export function scheduledKeyOf(data: unknown): string | undefined {
       : reminderKey(reminderId, dueAt);
   }
   if (murphy === 'timer') {
-    return typeof timerId === 'string' ? timerKey(timerId) : undefined;
+    if (typeof timerId !== 'string') return undefined;
+    // L'ancienne version (sans version dans les données) sonnait sur l'ancien canal : sa clé
+    // l'identifie, la synchronisation la remplacera.
+    return v === '2' ? timerKey(timerId) : `timer:${timerId}`;
   }
   return undefined;
 }
@@ -156,7 +169,7 @@ function desiredTimers(timers: readonly Timer[], now: number): DesiredNotificati
         channelId: TIMERS_CHANNEL,
         title: content.title,
         body: content.body,
-        data: { murphy: 'timer', timerId: timer.id },
+        data: { murphy: 'timer', timerId: timer.id, v: '2' },
       };
     });
 }

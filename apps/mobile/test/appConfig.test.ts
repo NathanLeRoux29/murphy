@@ -62,11 +62,15 @@ describe('app.json', () => {
     ]);
   });
 
-  it('déclare expo-notifications : la petite icône des notifications est la mascotte', () => {
-    // La silhouette blanche de la mascotte (notification-icon.png), cadrée sur le glyphe.
+  it('déclare expo-notifications : la mascotte en icône, et la sonnerie du minuteur', () => {
+    // La silhouette blanche de la mascotte (notification-icon.png), cadrée sur le glyphe ; le
+    // son d'environ une minute, embarqué par le greffon dans les ressources brutes d'Android.
     expect(expo.plugins).toContainEqual([
       'expo-notifications',
-      { icon: './assets/images/notification-icon.png' },
+      {
+        icon: './assets/images/notification-icon.png',
+        sounds: ['./assets/sounds/minuteur_alarme.wav'],
+      },
     ]);
   });
 

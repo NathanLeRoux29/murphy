@@ -35,6 +35,11 @@ export default defineConfig([
     languageOptions: { globals: globals.node },
   },
   {
+    // Les scripts lancés à la main par le développeur (génération d'icônes, de sonnerie).
+    files: ['apps/*/scripts/**'],
+    languageOptions: { globals: globals.node },
+  },
+  {
     files: ['apps/server/src/**'],
     rules: { 'no-console': 'error' },
   },

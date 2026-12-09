@@ -28,6 +28,7 @@ export const SchedulableTriggerInputTypes = {
 /** What the app asked since the last reset: channels, categories, scheduled notifications. */
 const memory = {
   channels: new Map<string, unknown>(),
+  deletedChannels: [] as string[],
   categories: new Map<string, unknown>(),
   scheduled: new Map<string, { content: unknown; trigger: unknown }>(),
   handler: null as unknown,
@@ -38,6 +39,7 @@ const memory = {
 /** Empties the stand-in between tests. */
 export function resetExpoNotifications(): void {
   memory.channels.clear();
+  memory.deletedChannels.length = 0;
   memory.categories.clear();
   memory.scheduled.clear();
   memory.handler = null;
@@ -56,6 +58,11 @@ export const mockExpoNotifications = {
     return Promise.resolve(null);
   },
   getNotificationChannelAsync: (id: string) => Promise.resolve(memory.channels.get(id) ?? null),
+  deleteNotificationChannelAsync: (id: string) => {
+    memory.deletedChannels.push(id);
+    memory.channels.delete(id);
+    return Promise.resolve();
+  },
   setNotificationCategoryAsync: (id: string, actions: unknown) => {
     memory.categories.set(id, actions);
     return Promise.resolve(null);
@@ -108,6 +115,7 @@ export const expoNotificationsMemory = memory;
 export const {
   setNotificationChannelAsync,
   getNotificationChannelAsync,
+  deleteNotificationChannelAsync,
   setNotificationCategoryAsync,
   setNotificationHandler,
   getPermissionsAsync,

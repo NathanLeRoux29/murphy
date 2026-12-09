@@ -7,6 +7,7 @@
     "start": "expo start",
     "android": "expo run:android",
     "icons": "node scripts/generateIcons.mjs",
+    "sound": "node scripts/makeTimerSound.mjs",
     "typecheck": "expo customize tsconfig.json && tsc --noEmit",
     "test": "jest",
     "test:coverage": "jest --coverage"

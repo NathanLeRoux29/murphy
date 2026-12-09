@@ -78,7 +78,7 @@ describe('les notifications souhaitées', () => {
     expect(desired.map((one) => one.key)).toEqual([
       timerKey('22222222-2222-4222-8222-222222222222'),
     ]);
-    expect(desired[0]?.channelId).toBe('minuteurs');
+    expect(desired[0]?.channelId).toBe('minuteur-alarme');
   });
 
   it('laisse un minuteur déjà sonné ou arrêté sans notification', () => {
@@ -105,6 +105,7 @@ describe('les notifications souhaitées', () => {
     expect(desired[0]?.data).toEqual({
       murphy: 'timer',
       timerId: '22222222-2222-4222-8222-222222222222',
+      v: '2',
     });
   });
 });
@@ -348,10 +349,18 @@ describe('la clé d’une notification déjà programmée, relue des données', 
     ).toBe(reminderKey('11111111-1111-4111-8111-111111111111', '2026-12-07T17:30:00.000Z'));
   });
 
-  it('relit la clé d’un minuteur', () => {
+  it('relit la clé d’un minuteur, et distingue celle d’avant le canal de la sonnerie d’une minute', () => {
+    expect(
+      scheduledKeyOf({
+        murphy: 'timer',
+        timerId: '22222222-2222-4222-8222-222222222222',
+        v: '2',
+      }),
+    ).toBe(timerKey('22222222-2222-4222-8222-222222222222'));
+    // L'ancienne version : sa clé ne matche pas la voulue, la synchronisation la remplace.
     expect(
       scheduledKeyOf({ murphy: 'timer', timerId: '22222222-2222-4222-8222-222222222222' }),
-    ).toBe(timerKey('22222222-2222-4222-8222-222222222222'));
+    ).toBe('timer:22222222-2222-4222-8222-222222222222');
   });
 
   it('ignore ce qui ne vient pas de l’appli', () => {

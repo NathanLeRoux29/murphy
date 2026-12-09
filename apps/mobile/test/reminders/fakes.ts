@@ -8,11 +8,12 @@ import type { NotificationsModule } from '../../src/reminders/notifier';
 
 /** Un faux module de notifications, avec ce qui a été demandé lisible. */
 export interface FakeNotifications extends NotificationsModule {
-  readonly channels: { id: string; channel: unknown }[];
+  channels: { id: string; channel: unknown }[];
   readonly categories: { id: string; actions: unknown[] }[];
   readonly scheduled: { identifier: string; data: unknown }[];
   readonly scheduleCalls: { identifier?: string | undefined; content: unknown; trigger: unknown }[];
   readonly cancelled: string[];
+  readonly deletedChannels: string[];
 }
 
 export function fakeNotifications(): FakeNotifications {
@@ -23,6 +24,7 @@ export function fakeNotifications(): FakeNotifications {
     scheduled: [],
     scheduleCalls: [],
     cancelled: [],
+    deletedChannels: [],
     setNotificationChannelAsync(id, channel) {
       fake.channels.push({ id, channel });
       return Promise.resolve(null);
@@ -44,6 +46,11 @@ export function fakeNotifications(): FakeNotifications {
     },
     cancelScheduledNotificationAsync(id) {
       fake.cancelled.push(id);
+      return Promise.resolve();
+    },
+    deleteNotificationChannelAsync(id) {
+      fake.deletedChannels.push(id);
+      fake.channels = fake.channels.filter((one) => one.id !== id);
       return Promise.resolve();
     },
     getAllScheduledNotificationsAsync() {

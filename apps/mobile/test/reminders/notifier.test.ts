@@ -25,7 +25,7 @@ describe('les canaux demandés à Android', () => {
   it('crée « Rappels » : notification ordinaire, son du téléphone, vibration', async () => {
     const notifications = fakeNotifications();
     await ensureChannels({ notifications });
-    expect(notifications.channels.map((one) => one.id)).toEqual(['rappels', 'minuteurs']);
+    expect(notifications.channels.map((one) => one.id)).toEqual(['rappels', 'minuteur-alarme']);
     expect(notifications.channels[0]?.channel).toEqual(
       expect.objectContaining({
         name: 'Rappels',
@@ -36,20 +36,26 @@ describe('les canaux demandés à Android', () => {
     );
   });
 
-  it('crée « Minuteurs » : importance maximale, flux alarme, qui sonne en mode silencieux', async () => {
+  it('crée « Minuteurs » : importance maximale, flux alarme, la sonnerie d’environ une minute', async () => {
     const notifications = fakeNotifications();
     await ensureChannels({ notifications });
     expect(notifications.channels[1]?.channel).toEqual(
       expect.objectContaining({
         name: 'Minuteurs',
         importance: 7,
-        sound: 'default',
+        sound: 'minuteur_alarme.wav',
         audioAttributes: expect.objectContaining({ usage: 4, contentType: 4 }) as Record<
           string,
           unknown
         >,
       }),
     );
+  });
+
+  it('supprime l’ancien canal « minuteurs » : le son d’un canal ne change plus après sa création', async () => {
+    const notifications = fakeNotifications();
+    await ensureChannels({ notifications });
+    expect(notifications.deletedChannels).toEqual(['minuteurs']);
   });
 });
 
@@ -84,7 +90,7 @@ describe('l’application du plan', () => {
     const desiredTimer: DesiredNotification = {
       key: timerKey(sampleTimer.id),
       date: Date.parse(sampleTimer.endsAt),
-      channelId: 'minuteurs',
+      channelId: 'minuteur-alarme',
       title: "Pâtes : c'est l'heure !",
       body: 'Minuteur terminé',
       data: { murphy: 'timer', timerId: sampleTimer.id },
@@ -108,7 +114,7 @@ describe('l’application du plan', () => {
     expect(notifications.scheduleCalls[1]?.trigger).toEqual({
       type: 'date',
       date: Date.parse(sampleTimer.endsAt),
-      channelId: 'minuteurs',
+      channelId: 'minuteur-alarme',
       delivery: 'alarmClock',
     });
   });

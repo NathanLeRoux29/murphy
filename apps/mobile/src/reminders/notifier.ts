@@ -10,6 +10,7 @@ import {
 } from 'expo-notifications';
 
 import {
+  OLD_TIMERS_CHANNEL,
   planNotifications,
   REMINDERS_CHANNEL,
   scheduledKeyOf,
@@ -39,6 +40,7 @@ export interface NotificationsModule {
     trigger: DateTriggerInput;
   }): Promise<string>;
   cancelScheduledNotificationAsync(id: string): Promise<void>;
+  deleteNotificationChannelAsync(id: string): Promise<void>;
   getAllScheduledNotificationsAsync(): Promise<
     { identifier: string; request: { content: { data?: unknown } } }[]
   >;
@@ -51,7 +53,9 @@ export interface NotifierDeps {
 /**
  * The two channels, created once and idempotent: « Rappels » is an ordinary notification (the
  * phone's sound and vibration, the silent mode is respected), « Minuteurs » is an alarm (maximal
- * importance, the alarm audio stream, it rings even in silent mode).
+ * importance, the alarm audio stream, it rings even in silent mode) with the app's own ringtone
+ * of about a minute. A channel's sound can never change after its creation: the old timers'
+ * channel, whose ring was the phone's default played once, is deleted at start-up.
  */
 export async function ensureChannels({ notifications }: NotifierDeps): Promise<void> {
   await notifications.setNotificationChannelAsync(REMINDERS_CHANNEL, {
@@ -63,12 +67,13 @@ export async function ensureChannels({ notifications }: NotifierDeps): Promise<v
   await notifications.setNotificationChannelAsync(TIMERS_CHANNEL, {
     name: 'Minuteurs',
     importance: AndroidImportance.MAX,
-    sound: 'default',
+    sound: 'minuteur_alarme.wav',
     audioAttributes: {
       usage: AndroidAudioUsage.ALARM,
       contentType: AndroidAudioContentType.SONIFICATION,
     },
   });
+  await notifications.deleteNotificationChannelAsync(OLD_TIMERS_CHANNEL);
 }
 
 /** The categories of the buttons: each one acts without opening the app. */
