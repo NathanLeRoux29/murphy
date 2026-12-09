@@ -146,6 +146,23 @@ export default function RootLayout() {
               unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
             }}
           />
+          <Stack.Screen
+            name="lists"
+            options={{
+              title: 'Listes',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="lists/[id]"
+            options={{
+              // The list's own name, set by the screen once read.
+              title: 'Liste',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
         </Stack>
       </ThemeProvider>
     );

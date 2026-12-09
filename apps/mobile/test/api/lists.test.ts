@@ -1,7 +1,7 @@
 import type { List, ListDetailResponse, ListItem, ListSummary } from '@murphy/shared';
 
 import { ApiError, type ApiFailure } from '../../src/api/errors';
-import { createListsClient, type ListsClient } from '../../src/api/lists';
+import { attemptListChange, createListsClient, type ListsClient } from '../../src/api/lists';
 import { manualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -234,5 +234,31 @@ describe.each(routes)('$name', (route) => {
       (client[route.name] as (...args: unknown[]) => Promise<unknown>)(...route.args),
       { kind: 'offline' },
     );
+  });
+});
+
+describe('attemptListChange', () => {
+  it('rend ok quand le serveur a accepté', async () => {
+    await expect(attemptListChange(() => Promise.resolve())).resolves.toEqual({ ok: true });
+  });
+
+  it('rend le message français de l’échec, serveur ou réseau', async () => {
+    const server = await attemptListChange(() =>
+      Promise.reject(
+        new ApiError({
+          kind: 'server',
+          status: 409,
+          code: 'conflict',
+          message: 'Une liste porte déjà ce nom.',
+        }),
+      ),
+    );
+    expect(server).toEqual({ ok: false, message: 'Une liste porte déjà ce nom.' });
+
+    const offline = await attemptListChange(() => Promise.reject(new Error('coupé')));
+    expect(offline).toEqual({
+      ok: false,
+      message: 'Murphy fait dodo : impossible de joindre le serveur.',
+    });
   });
 });

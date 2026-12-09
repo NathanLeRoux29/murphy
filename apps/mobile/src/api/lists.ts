@@ -11,6 +11,7 @@ import {
 } from '@murphy/shared';
 
 import { createRequester, validate, type ApiClientDeps } from './client';
+import { failureMessage, failureOf } from './errors';
 
 /**
  * The client of the lists' routes (`/lists`): the Lists screen, a list's screen and the tools
@@ -147,4 +148,21 @@ export function createListsClient(deps: ApiClientDeps): ListsClient {
       });
     },
   };
+}
+
+/** How a change sent to the server ended: a panel shows the failure's message. */
+export type ListOutcome = { ok: true } | { ok: false; message: string };
+
+/**
+ * Sends a change of the lists (the Lists screen, a list's screen): its failure becomes the
+ * panel's message, the server's own (clear, a 409 included), or `offline` for anything but an
+ * `ApiError`, which carries no request detail.
+ */
+export async function attemptListChange(change: () => Promise<void>): Promise<ListOutcome> {
+  try {
+    await change();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: failureMessage(failureOf(error)) };
+  }
 }
