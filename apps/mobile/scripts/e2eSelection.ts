@@ -223,7 +223,10 @@ function main(args: readonly string[]): void {
   });
   const shards = planShards(selection.flows, table.durations);
   const matrix = buildMatrix(shards);
-  const output = process.env['GITHUB_OUTPUT'];
+  // Expo's types (expo-modules-core) give every variable of `process.env` the type `any`: the
+  // script reads them as the strings, or nothing, that they are.
+  const env: Record<string, string | undefined> = process.env;
+  const output = env['GITHUB_OUTPUT'];
   if (output) {
     appendFileSync(
       output,
@@ -241,7 +244,7 @@ function main(args: readonly string[]): void {
     ),
     '',
   ].join('\n');
-  const summaryFile = process.env['GITHUB_STEP_SUMMARY'];
+  const summaryFile = env['GITHUB_STEP_SUMMARY'];
   if (summaryFile) appendFileSync(summaryFile, summary);
   process.stdout.write(`${summary}\n${JSON.stringify(matrix)}\n`);
 }
