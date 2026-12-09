@@ -192,7 +192,42 @@ describe('createListsTool: reading the lists', () => {
 
   it('keeps a name close to another from matching it: the model picks the name the lists give', async () => {
     seedList('Courses');
-    expect(await refusal({ action: 'read', list: 'Les courses' })).toBe(LIST_UNKNOWN);
+    expect(await refusal({ action: 'read', list: 'ma liste de courses' })).toBe(LIST_UNKNOWN);
+  });
+
+  it('finds a list under a leading article or possessive of French, once nothing else matches', async () => {
+    seedList('Courses');
+    const { id } = db.lists.list()[0] ?? { id: '' };
+    expect(await ok({ action: 'read', list: 'les courses' })).toMatchObject({
+      action: 'read',
+      list: { id, untrustedName: 'Courses' },
+    });
+    expect(await ok({ action: 'read', list: 'mes courses' })).toMatchObject({
+      action: 'read',
+      list: { id, untrustedName: 'Courses' },
+    });
+  });
+
+  it('keeps a list really named with an article: its exact name finds it', async () => {
+    seedList('Les Misérables');
+    expect(await ok({ action: 'read', list: 'Les Misérables' })).toMatchObject({
+      action: 'read',
+      list: { untrustedName: 'Les Misérables' },
+    });
+  });
+
+  it('prefers the exact name over the one an article would strip from it', async () => {
+    seedList('Courses');
+    seedList('Les courses');
+    const byName = new Map(db.lists.list().map((list) => [list.name, list.id]));
+    expect(await ok({ action: 'read', list: 'les courses' })).toMatchObject({
+      action: 'read',
+      list: { id: byName.get('Les courses') },
+    });
+    expect(await ok({ action: 'read', list: 'Courses' })).toMatchObject({
+      action: 'read',
+      list: { id: byName.get('Courses') },
+    });
   });
 
   it('says when no list matches, and creates nothing', async () => {

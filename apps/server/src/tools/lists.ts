@@ -1,4 +1,5 @@
 import {
+  cleanListText,
   MAX_LIST_ITEM_LENGTH,
   MAX_LIST_ITEMS_PER_LIST,
   MAX_LIST_NAME_LENGTH,
@@ -135,14 +136,49 @@ function refusalOf(error: ListError): { ok: false; error: string } {
   }
 }
 
+/** The articles and possessives of French a name of list may begin with, dropped once by the search. */
+const LEADING_ARTICLES = [
+  'le',
+  'la',
+  'les',
+  'mon',
+  'ma',
+  'mes',
+  'ton',
+  'ta',
+  'tes',
+  'notre',
+  'nos',
+];
+
+/**
+ * The key of a name without the article or the possessive of French it begins with, when it
+ * carries one; `undefined` when it does not, or when nothing is left.
+ */
+function withoutLeadingArticle(key: string): string | undefined {
+  const withoutL = key.startsWith("l'") ? key.slice("l'".length).trim() : '';
+  if (withoutL !== '') return withoutL;
+  for (const article of LEADING_ARTICLES) {
+    const rest = key.startsWith(`${article} `) ? key.slice(article.length + 1).trim() : '';
+    if (rest !== '') return rest;
+  }
+  return undefined;
+}
+
 /**
  * The list of the owner its name names, whatever the case or the accents of it, with what the
  * listing of the lists says of it. `undefined` when none does: two lists cannot share a name,
- * the base holding the names unique without case nor accents.
+ * the base holding the names unique without case nor accents. Once nothing matches, a leading
+ * article or possessive of French is dropped — « les courses » finds « Courses » — but a list
+ * really named with one answers to its exact name, tried first.
  */
 export function listByName(db: ToolContext['db'], name: string): ListSummary | undefined {
-  const key = listNameKey(name);
-  return db.lists.list().find((list) => listNameKey(list.name) === key);
+  const key = listNameKey(cleanListText(name));
+  const lists = db.lists.list();
+  const exact = lists.find((list) => listNameKey(list.name) === key);
+  if (exact !== undefined) return exact;
+  const bare = withoutLeadingArticle(key);
+  return bare === undefined ? undefined : lists.find((list) => listNameKey(list.name) === bare);
 }
 
 /** The list aimed at by its name, or the refusal that tells the model why there is none. */
@@ -332,8 +368,10 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       'lists, with their counts of items still to do and in all; read gives one list, its items ' +
       'to do first, then the checked ones; create makes a new list; add appends items at the ' +
       'end; check and uncheck tick or untick one item; remove takes one item out; rename renames ' +
-      'a list. Find a list by its name, whatever the case or the accents (« les courses » finds ' +
-      '« Courses »): when no list matches, refuse and tell the owner — never create a list on ' +
+      'a list. Find a list by its name, whatever the case or the accents; once nothing matches, ' +
+      'a leading article or possessive of French is dropped (« les courses » finds « Courses »), ' +
+      'a list really named with one answering to its exact name (« Les Misérables »). When no ' +
+      'list matches, refuse and tell the owner — never create a list on ' +
       'your own. Name an item by its exact text, or by the id action read gave; the ids of the ' +
       'items of another list are unknown to this one. A list holds ' +
       `${String(MAX_LIST_ITEMS_PER_LIST)} items at most, the owner ${String(MAX_LISTS)} lists of ` +

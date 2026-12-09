@@ -752,7 +752,8 @@ describe('LISTS_INSTRUCTIONS', () => {
     const rule = LISTS_INSTRUCTIONS.split('\n').find((line) =>
       line.includes('casse ni des accents'),
     );
-    expect(rule).toContain('les courses » vise « Courses');
+    expect(rule).toContain('« les courses », « mes courses » visent « Courses »');
+    expect(rule).toContain('une liste qui porte vraiment un article se trouve par son nom exact');
     expect(rule).toContain('ne crée jamais une liste en silence');
   });
 
