@@ -465,7 +465,7 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
     parameters: listsParameters,
     kind: 'read',
     // The result is the card the app shows in the conversation, its texts under untrusted keys.
-    resultCard: true,
+    resultCard: 'list',
     labels: [wording],
     execute(args, context) {
       try {
