@@ -13,7 +13,8 @@ import {
 import { openWebLink } from '../format/links';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { ArrowUpRight, Check } from './icons';
 import {
   ActionBody,
   ActionCard,
@@ -24,6 +25,7 @@ import {
 } from './ActionCard';
 import { announcePolitely } from './announcePolitely';
 import { BottomSheet, SheetAction } from './BottomSheet';
+import { Icon } from './Icon';
 import { CalendarCardBody } from './CalendarCardBody';
 import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
@@ -411,21 +413,27 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
       ) : gone ? (
         <Text style={styles.cancelled}>{content.failedText}</Text>
       ) : (
-        <Text
-          style={styles.done}
-        >{`✓ ${card === null ? (content.line?.lead ?? '') : doneText(card)}`}</Text>
+        <View style={styles.doneRow}>
+          <Icon icon={Check} size={iconSize.step} color={colors.success} />
+          <Text testID="action-detail-done" style={styles.done}>
+            {card === null ? (content.line?.lead ?? '') : doneText(card)}
+          </Text>
+        </View>
       )}
       {url?.startsWith('https://') === true && (
         <Pressable
           testID="action-detail-link"
           accessibilityRole="link"
-          accessibilityLabel={content.linkSpokenLabel}
+          accessibilityLabel={content.linkLabel}
           style={styles.link}
           onPress={() => {
             openWebLink(url);
           }}
         >
-          <Text style={styles.linkText}>{content.linkLabel}</Text>
+          <View style={styles.linkRow}>
+            <Text style={styles.linkText}>{content.linkLabel}</Text>
+            <Icon icon={ArrowUpRight} size={iconSize.small} color={colors.onPrimaryButton} />
+          </View>
         </Pressable>
       )}
       <SheetAction testID="action-detail-close" label="Fermer" onPress={onClose} />
@@ -435,7 +443,14 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
 
 /** The styles of the detail panel: what became of the action, and the link to its result. */
 const styles = StyleSheet.create({
-  done: { color: colors.success, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  done: {
+    flexShrink: 1,
+    color: colors.success,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
+  /** The check and its text, on one line. */
+  doneRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
   cancelled: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
@@ -448,7 +463,14 @@ const styles = StyleSheet.create({
     borderRadius: radii.control,
     backgroundColor: colors.primaryButton,
   },
-  linkText: { color: colors.onPrimaryButton, fontFamily: fontFamily.bold, fontSize: fontSize.body },
+  linkText: {
+    flexShrink: 1,
+    color: colors.onPrimaryButton,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.body,
+  },
+  /** The label and its external-link icon, on one line. */
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
   scopeLabel: {
     color: colors.textSecondary,
     fontFamily: fontFamily.semiBold,

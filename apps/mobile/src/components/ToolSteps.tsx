@@ -1,33 +1,49 @@
-import { memo, type ReactElement } from 'react';
+import type { LucideIcon } from 'lucide-react-native';
+import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
 
 import { capitalize, stepsAccessibilityLabel, stepsSummary } from '../format/activity';
 import type { ActivityStep } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, spacing } from '../theme';
 import { Chevron } from './Chevron';
 import { HIDDEN } from './common';
+import { Icon } from './Icon';
+import { Ban, Check, X } from './icons';
 
 // Sizes of mockup B (#103), validated by the owner.
-const ICON_SIZE = 14;
 const FAILURE_DOT = 7;
 const LIST_LINE = 20;
+/** The icons sit on a 14 px box, their line at 1.6 px on screen, like the drawings they replace. */
+const STEP_STROKE = 1.6;
 
-const ICON_LINE = { strokeWidth: 1.8, strokeLinecap: 'round', fill: 'none' } as const;
-
-/** The icon of each state, drawn on a 16 × 16 grid. */
-const ICONS: Record<ActivityStep['state'], ReactElement> = {
-  done: <Path d="M3.5 8.5l3 3 6-7" stroke={colors.textSecondary} {...ICON_LINE} />,
-  failed: <Path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke={colors.danger} {...ICON_LINE} />,
-  cancelled: (
-    <>
-      <Circle cx={8} cy={8} r={5} stroke={colors.textSecondary} {...ICON_LINE} />
-      <Path d="M4.6 11.4l6.8-6.8" stroke={colors.textSecondary} {...ICON_LINE} />
-    </>
-  ),
-  // Still running when read from the server: a still dot, nothing moves after the reply.
-  running: <Circle cx={8} cy={8} r={4} fill={colors.accent} />,
+/** The Lucide icon of each state (issue #273); the running one is still a plain dot. */
+const ICONS: Record<
+  Exclude<ActivityStep['state'], 'running'>,
+  { icon: LucideIcon; color: string }
+> = {
+  done: { icon: Check, color: colors.textSecondary },
+  failed: { icon: X, color: colors.danger },
+  cancelled: { icon: Ban, color: colors.textSecondary },
 };
+
+/** The icon of a step's state, for the eye only: the drawn element carries the mask and the id. */
+function StepIcon({ state }: { state: ActivityStep['state'] }) {
+  if (state === 'running') {
+    // Still running when read from the server: a still dot, nothing moves after the reply.
+    return <View style={styles.runningDot} testID={`step-icon-${state}`} {...HIDDEN} />;
+  }
+  const drawn = ICONS[state];
+  return (
+    <Icon
+      icon={drawn.icon}
+      size={iconSize.step}
+      color={drawn.color}
+      strokeWidth={STEP_STROKE}
+      nonScalingStroke
+      testID={`step-icon-${state}`}
+    />
+  );
+}
 
 /** What the list says of a step: its label with a capital, and how it ended. */
 function stepText({ label, state }: ActivityStep): string {
@@ -46,8 +62,8 @@ export interface StepsButtonProps {
 }
 
 /**
- * « 3 étapes ⌄ », next to the pill of the sources (mockup B): it shows or hides what Murphy did,
- * with a red dot and « · 1 échec » when a step failed.
+ * « 3 étapes », with its chevron, next to the pill of the sources (mockup B): it shows or hides
+ * what Murphy did, with a red dot and « · 1 échec » when a step failed.
  */
 export const StepsButton = memo(function StepsButton({
   steps,
@@ -82,10 +98,8 @@ export const StepList = memo(function StepList({ steps }: { steps: readonly Acti
       {steps.map((step, index) => (
         // The steps are only ever added at the end: their place is their key.
         <View key={index} style={styles.row}>
-          <View testID={`step-icon-${step.state}`} style={styles.icon} {...HIDDEN}>
-            <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 16 16">
-              {ICONS[step.state]}
-            </Svg>
+          <View style={styles.icon}>
+            <StepIcon state={step.state} />
           </View>
           <Text
             testID="step-label"
@@ -120,6 +134,14 @@ const styles = StyleSheet.create({
     borderRadius: FAILURE_DOT / 2,
     backgroundColor: colors.danger,
   },
+  runningDot: {
+    width: FAILURE_DOT,
+    height: FAILURE_DOT,
+    borderRadius: FAILURE_DOT / 2,
+    backgroundColor: colors.accent,
+    // Centred in an icon's box, like the states Lucide draws.
+    marginTop: (iconSize.step - FAILURE_DOT) / 2,
+  },
   list: {
     marginHorizontal: spacing[4],
     marginBottom: spacing[2],
@@ -134,7 +156,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.caption,
   },
   row: { flexDirection: 'row', gap: spacing[2] },
-  icon: { marginTop: (LIST_LINE - ICON_SIZE) / 2 },
+  icon: { width: iconSize.step, alignItems: 'center', marginTop: (LIST_LINE - iconSize.step) / 2 },
   label: {
     flex: 1,
     color: colors.textSecondary,

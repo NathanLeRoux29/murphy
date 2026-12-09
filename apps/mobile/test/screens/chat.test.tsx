@@ -323,7 +323,7 @@ describe('conversation chargée', () => {
     });
   });
 
-  it('l’en-tête montre ☰ puis le titre ; les Réglages s’ouvrent depuis le menu', async () => {
+  it('l’en-tête montre le menu puis le titre ; les Réglages s’ouvrent depuis le menu', async () => {
     startServer();
     await openChat();
     await waitForHistory();
@@ -332,7 +332,10 @@ describe('conversation chargée', () => {
     expect(buttons.map((button) => button.props['accessibilityLabel'] as unknown)).toEqual([
       'Ouvrir le menu',
     ]);
-    expect(within(header()).getByText('☰')).toBeOnTheScreen();
+    // L'icône du menu est dessinée (Lucide), pour l'œil seulement.
+    expect(
+      within(header()).getByTestId('menu-icon', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
     await openSettings();
 
     expect(screen).toHavePathname('/settings');

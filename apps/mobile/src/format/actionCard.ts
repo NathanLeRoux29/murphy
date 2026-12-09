@@ -18,10 +18,10 @@ export interface CardLabel {
   tone: LabelTone;
 }
 
-/** The line a decided action folds into: « ✓ Issue #182 créée · titre › ». */
+/** The line a decided action folds into: « Issue #182 créée · titre », its check for the eye. */
 export interface FoldedLine {
-  /** For the eye only: ✓ or ⊘. */
-  mark: string;
+  /** For the eye only: a check when done, a « banned » circle when cancelled. */
+  mark: 'done' | 'cancelled';
   lead: string;
   /** What screen readers say of the line, a button. */
   label: string;
@@ -49,8 +49,6 @@ export interface ActionContent {
   failedAnnouncement: string;
   /** The link to the result, once done. */
   linkLabel: string;
-  /** The same link for screen readers: without the arrow, which is for the eye. */
-  linkSpokenLabel: string;
   cancelledText: string;
   /** Once decided (`done`, `cancelled`), the line the card folds into; `null` otherwise. */
   line: FoldedLine | null;
@@ -121,7 +119,7 @@ const ISSUE: Words = {
   runningText: 'Création sur GitHub…',
   failedText: 'GitHub n’a pas confirmé la création. Ta proposition est gardée.',
   failedAnnouncement: 'GitHub n’a pas confirmé la création, réessaie.',
-  linkLabel: 'Voir sur GitHub ↗',
+  linkLabel: 'Voir sur GitHub',
   cancelledText: 'Tu as annulé cette issue.',
   cancelledLead: 'Issue annulée',
   doneLead: (result) => (result === undefined ? 'Issue créée' : `${result.label} créée`),
@@ -136,7 +134,7 @@ const GENERIC: Words = {
   runningText: 'En cours…',
   failedText: 'Le résultat n’est pas confirmé. Ta proposition est gardée.',
   failedAnnouncement: 'Le résultat n’est pas confirmé, réessaie.',
-  linkLabel: 'Ouvrir ↗',
+  linkLabel: 'Ouvrir',
   cancelledText: 'Tu as annulé cette action.',
   cancelledLead: 'Action annulée',
   doneLead: (result) => result?.label ?? 'Action faite',
@@ -147,12 +145,7 @@ function spoken(text: string): string {
   return text.replace(/#(?=\d)/gu, '');
 }
 
-/** The arrow after a link, for the eye only. */
-function withoutArrow(text: string): string {
-  return text.replace(/\s*↗$/u, '');
-}
-
-function foldedLine(mark: string, lead: string, title: string): FoldedLine {
+function foldedLine(mark: FoldedLine['mark'], lead: string, title: string): FoldedLine {
   return { mark, lead, label: spoken(`${lead} : ${title}. Ouvrir le détail`) };
 }
 
@@ -166,10 +159,10 @@ export function actionContent(action: Action): ActionContent {
   let line: FoldedLine | null = null;
   let announcement: string | null = null;
   if (action.state === 'done') {
-    line = foldedLine('✓', doneLead, title);
+    line = foldedLine('done', doneLead, title);
     announcement = spoken(doneLead);
   } else if (action.state === 'cancelled') {
-    line = foldedLine('⊘', words.cancelledLead, title);
+    line = foldedLine('cancelled', words.cancelledLead, title);
     announcement = words.cancelledLead;
   } else if (action.state === 'failed') {
     announcement = words.failedAnnouncement;
@@ -184,7 +177,6 @@ export function actionContent(action: Action): ActionContent {
     failedText: words.failedText,
     failedAnnouncement: words.failedAnnouncement,
     linkLabel: words.linkLabel,
-    linkSpokenLabel: withoutArrow(words.linkLabel),
     cancelledText: words.cancelledText,
     line,
     announcement,

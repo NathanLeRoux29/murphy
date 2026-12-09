@@ -1,4 +1,4 @@
-# Une photo seule, sans texte : choisie par « + » › « Choisir dans la galerie » dans le
+# Une photo seule, sans texte : choisie par « Ajouter une photo » › « Choisir dans la galerie » dans le
 # sélecteur de photos d'Android, envoyée, puis vue dans la bulle et en plein écran. Le faux modèle
 # répond « Je vois 1 photo » à tout message qui porte une photo (e2ePhotoReply, dans
 # apps/server/test/e2eServer.ts).

@@ -97,7 +97,7 @@ env:
     visible:
       id: action-detail-sheet
     timeout: 15000
-- assertVisible: '✓ Créé dans Agenda principal'
+- assertVisible: 'Créé dans Agenda principal'
 - assertVisible:
     id: action-detail-link
     text: 'Voir dans Google Agenda.*'

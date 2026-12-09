@@ -199,7 +199,7 @@ describe('créer l’issue', () => {
     const line = screen.getByTestId('action-line');
     // « # » à l’écran, pas à voix haute.
     expect(line.props['accessibilityLabel']).toBe(`Issue 182 créée : ${TITLE}. Ouvrir le détail`);
-    expect(line).toHaveTextContent(`✓Issue #182 créée· ${TITLE}›`);
+    expect(line).toHaveTextContent(`Issue #182 créée· ${TITLE}`);
     expect(flatStyle(line).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
     expect(announcePolitely).toHaveBeenCalledWith('Issue 182 créée', { queue: true });
   });
@@ -211,16 +211,16 @@ describe('créer l’issue', () => {
     expect(announcePolitely).not.toHaveBeenCalled();
   });
 
-  it('la ligne ouvre le détail dans un panneau, avec « Voir sur GitHub ↗ »', async () => {
+  it('la ligne ouvre le détail dans un panneau, avec « Voir sur GitHub »', async () => {
     await renderCards([createdIssue()]);
 
     await fireEvent.press(screen.getByTestId('action-line'));
 
     const panel = screen.getByTestId('action-detail-sheet');
     expect(within(panel).getByText(TITLE)).toBeOnTheScreen();
-    expect(within(panel).getByText('✓ Issue #182 créée')).toBeOnTheScreen();
+    expect(within(panel).getByText('Issue #182 créée')).toBeOnTheScreen();
     expect(within(panel).queryByText('Créer l’issue')).toBeNull();
-    expect(within(panel).getByText('Voir sur GitHub ↗')).toBeOnTheScreen();
+    expect(within(panel).getByText('Voir sur GitHub')).toBeOnTheScreen();
     await fireEvent.press(within(panel).getByRole('link', { name: 'Voir sur GitHub' }));
     expect(openURL).toHaveBeenCalledWith('https://example.org/depot/issues/182');
   });

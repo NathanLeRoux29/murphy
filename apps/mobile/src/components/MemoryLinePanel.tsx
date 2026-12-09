@@ -7,11 +7,13 @@ import { groupedMemoryLine, memoryLine, memoryUndoLabel } from '../format/memory
 import { openMemory } from '../navigation/openMemory';
 import type { FactLookup, MemoryLineActions } from '../state/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
 import { commonStyles } from './common';
+import { Icon } from './Icon';
 import { MemoryLineButton } from './MemoryLineButton';
 import { deleteQuestion, FactField, useAnnounce } from './MemoryPanel';
+import { ChevronRight } from './icons';
 import { useSender } from './useSender';
 
 const TEST_ID = 'memory-line-panel';
@@ -56,7 +58,7 @@ export function MemoryLinePanel({ events, eventId, actions, onClose }: MemoryLin
   );
 }
 
-/** « Voir toute la mémoire › »: closes the panel, then opens the Mémoire screen. */
+/** « Voir toute la mémoire », with its chevron: closes the panel, opens the Mémoire screen. */
 function SeeAllLink({ onPress }: { onPress: () => void }) {
   return (
     <Pressable
@@ -65,7 +67,10 @@ function SeeAllLink({ onPress }: { onPress: () => void }) {
       style={styles.link}
       onPress={onPress}
     >
-      <Text style={styles.linkText}>Voir toute la mémoire ›</Text>
+      <View style={styles.linkRow}>
+        <Text style={styles.linkText}>Voir toute la mémoire</Text>
+        <Icon icon={ChevronRight} size={iconSize.small} color={colors.accent} />
+      </View>
     </Pressable>
   );
 }
@@ -345,5 +350,12 @@ const styles = StyleSheet.create({
   meta: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
   notice: { color: colors.warning, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
   link: { minHeight: MIN_TOUCH, justifyContent: 'center' },
-  linkText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  linkText: {
+    flexShrink: 1,
+    color: colors.accent,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
+  /** The label and its chevron, on one line. */
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
 });

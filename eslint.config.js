@@ -43,6 +43,27 @@ export default defineConfig([
     extends: [reactHooks.configs.flat.recommended],
   },
   {
+    files: ['apps/mobile/**/*.{ts,tsx}'],
+    // Les icônes Lucide sont importées chacune par son chemin (src/components/icons.ts) : l'index
+    // du paquet embarque toutes les icônes dans le bundle, Metro n'élague pas (issue #273). Les
+    // types, eux, peuvent venir de l'index : un `import type` est effacé.
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'lucide-react-native',
+              allowTypeImports: true,
+              message:
+                'Importer les icônes par leur chemin depuis src/components/icons.ts : l’index du paquet embarque toute la bibliothèque dans le bundle.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['**/*.{js,mjs,cjs}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
