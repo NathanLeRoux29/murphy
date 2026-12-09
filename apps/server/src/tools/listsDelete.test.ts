@@ -32,7 +32,10 @@ describe('lists_delete', () => {
 
   beforeEach(() => {
     tool = createListsDeleteTool();
-    db = createDb(':memory:', { migrationsFolder });
+    // An owned clock: a check and an uncheck one statement apart move `updatedAt`, whatever the
+    // real time.
+    let clock = Date.UTC(2026, 11, 9, 9, 30);
+    db = createDb(':memory:', { migrationsFolder, now: () => (clock += 1_000) });
     conversationId = db.conversations.create().id;
     messageId = db.messages.append({
       conversationId,
@@ -131,8 +134,12 @@ describe('lists_delete', () => {
         target: {
           id,
           name: 'Idées cadeaux',
-          itemCount: 2,
-          updatedAt: expect.any(String) as unknown,
+          items: [
+            ...(db.lists
+              .get(id)
+              ?.items.map(({ id: itemId }) => itemId)
+              .sort() ?? []),
+          ],
         },
       });
       expect(saved?.proposal).toEqual({
@@ -176,22 +183,61 @@ describe('lists_delete', () => {
       expect(db.lists.list()).toEqual([]);
     });
 
-    it('deletes nothing of a list that changed since the card, and says so', async () => {
+    it('deletes a list whose items were checked since the card: ticking changes nothing', async () => {
+      const id = seedList('Courses', ['Du lait', '6 œufs']);
+      await call({ list: 'Courses' });
+      db.lists.setItemChecked(id, db.lists.get(id)?.items[0]?.id ?? '', true);
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
+      expect(db.lists.list()).toEqual([]);
+    });
+
+    it('deletes a list whose items were unchecked since the card', async () => {
+      const id = seedList('Courses', ['Du lait', '6 œufs']);
+      const lait = db.lists.get(id)?.items.find(({ text }) => text === 'Du lait')?.id ?? '';
+      db.lists.setItemChecked(id, lait, true);
+      await call({ list: 'Courses' });
+      db.lists.setItemChecked(id, lait, false);
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
+      expect(db.lists.list()).toEqual([]);
+    });
+
+    it('deletes nothing of a list renamed since the card, and says so', async () => {
       const id = seedList('Courses', ['Du lait']);
       await call({ list: 'Courses' });
-      // Entre-temps, la liste a pris un autre nom et quarante éléments de plus.
       db.lists.rename(id, 'Travail');
-      db.lists.addItems(
-        id,
-        Array.from({ length: 40 }, (unused, index) => `Élément ${String(index)}`),
-      );
       const saved = action();
 
       const result = await run(saved?.args);
       expect(result).toMatchObject({ ok: false, failure: 'changed' });
-      const kept = db.lists.get(id);
-      expect(kept?.list.name).toBe('Travail');
-      expect(kept?.items).toHaveLength(41);
+      expect(db.lists.get(id)?.list.name).toBe('Travail');
+    });
+
+    it('deletes nothing of a list an item was added to since the card, and says so', async () => {
+      const id = seedList('Courses', ['Du lait']);
+      await call({ list: 'Courses' });
+      db.lists.addItems(id, ['Du beurre']);
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toMatchObject({ ok: false, failure: 'changed' });
+      expect(db.lists.get(id)?.items).toHaveLength(2);
+    });
+
+    it('deletes nothing of a list an item was removed from since the card, and says so', async () => {
+      const id = seedList('Courses', ['Du lait', '6 œufs']);
+      await call({ list: 'Courses' });
+      db.lists.removeItem(id, db.lists.get(id)?.items[0]?.id ?? '');
+      const saved = action();
+
+      const result = await run(saved?.args);
+      expect(result).toMatchObject({ ok: false, failure: 'changed' });
+      expect(db.lists.get(id)?.items).toHaveLength(1);
     });
 
     it('deletes nothing of the new list a deleted one gave its name back to', async () => {

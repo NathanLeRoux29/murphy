@@ -25,14 +25,15 @@ const SERVER_ARGS_KEY = 'target';
 
 /**
  * The list the deletion acts on, frozen at the proposal: its identifier, its name as the card
- * showed it, its number of items and its version — what the confirmation checks the list
- * against, so that it deletes what the owner read, never what the list became.
+ * showed it, and the identifiers of its items — what the confirmation checks the list against,
+ * so that it deletes what the owner read, never what the list became. The identifiers, sorted,
+ * and not a version of the list: a check, an uncheck or a reorder do not change what the owner
+ * read, and must not stand between the owner and the deletion they confirmed.
  */
 const targetSchema = z.object({
   id: z.uuid(),
   name: listNameSchema,
-  itemCount: z.number().int().min(0),
-  updatedAt: z.iso.datetime(),
+  items: z.array(z.uuid()).describe('The ids of the items of the list, sorted.'),
 });
 
 const deleteParameters = z.object({
@@ -52,12 +53,13 @@ type Target = z.output<typeof targetSchema>;
 /** What the owner reads of the list that will go: what is removed, then the finality of it. */
 function deleteDetail(target: Target): string {
   const list = `La liste « ${target.name} »`;
+  const itemCount = target.items.length;
   const removed =
-    target.itemCount === 0
+    itemCount === 0
       ? `${list} sera supprimée. Elle est vide.`
-      : target.itemCount === 1
+      : itemCount === 1
         ? `${list} et son seul élément seront supprimés.`
-        : `${list} et ses ${String(target.itemCount)} éléments seront supprimés.`;
+        : `${list} et ses ${String(itemCount)} éléments seront supprimés.`;
   return `${removed} Cette action est définitive.`;
 }
 
@@ -91,8 +93,9 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
         return {
           id: found.id,
           name: found.name,
-          itemCount: found.itemCount,
-          updatedAt: found.updatedAt,
+          items: (context.db.lists.get(found.id)?.items ?? [])
+            .map(({ id: itemId }) => itemId)
+            .sort(),
         };
       },
     },
@@ -116,13 +119,14 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
       if (read === undefined) {
         return Promise.resolve({ ok: false, error: LIST_DELETE_GONE, failure: 'gone' });
       }
-      // Renamed, or its items changed since the card: the owner read another list. `updatedAt`
-      // moves on every change of the list; the name and the count say what the card showed.
-      if (
-        read.list.updatedAt !== target.updatedAt ||
-        read.list.name !== target.name ||
-        read.items.length !== target.itemCount
-      ) {
+      // Renamed, or its items added to or taken from since the card: the owner read another
+      // list. The frozen name and the set of the ids of the items say what the card showed; a
+      // check, an uncheck or a reorder change none of them, and do not stand in the way.
+      const items = read.items.map(({ id }) => id).sort();
+      const sameItems =
+        items.length === target.items.length &&
+        target.items.every((itemId, index) => itemId === items[index]);
+      if (read.list.name !== target.name || !sameItems) {
         return Promise.resolve({ ok: false, error: LIST_DELETE_CHANGED, failure: 'changed' });
       }
       context.db.lists.remove(target.id);
