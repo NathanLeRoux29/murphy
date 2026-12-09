@@ -9,6 +9,7 @@ import { clientInfoOf } from './clientInfo';
 import { fetch } from './fetch';
 import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
 import { createMemoryClient } from './memory';
+import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
 import { systemSleep, systemTimers } from './timers';
 
@@ -33,6 +34,12 @@ export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetc
 
 /** The app's client of the actions Murphy proposes: the card under a reply (`actionCardHandlers`). */
 export const actionApi = createActionClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the reminders' and timers' routes: the synchronisation of the scheduled
+ * notifications uses it (`reminders/sync.ts`), and the Rappels screen will too (#282).
+ */
+export const remindersApi = createRemindersClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the Google Calendar's status (`/calendar`): the line « Agenda Google » of
