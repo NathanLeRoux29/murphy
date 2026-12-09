@@ -523,12 +523,19 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             stream.send({ type: 'tool-start', toolCallId, tool, label });
           }
         } else if (chunk.type === 'tool-result') {
-          const { toolCallId, tool, state } = chunk;
-          const label = activity.finish(toolCallId, chunk.label, state);
+          const { toolCallId, tool, state, list } = chunk;
+          const label = activity.finish(toolCallId, chunk.label, state, list);
           if (label !== undefined) {
             activitySaved = true;
             db.messages.setActivity(assistantMessageId, activity.entries());
-            stream.send({ type: 'tool-result', toolCallId, tool, label, state });
+            stream.send({
+              type: 'tool-result',
+              toolCallId,
+              tool,
+              label,
+              state,
+              ...(list === undefined ? {} : { list }),
+            });
           }
         }
         // A tool numbers its sources while it runs: they follow the chunk during which it did.

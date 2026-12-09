@@ -1,4 +1,9 @@
-import { MAX_DISPLAY_TEXT_LENGTH, type ActivityEntry, type ToolResultState } from '@murphy/shared';
+import {
+  MAX_DISPLAY_TEXT_LENGTH,
+  type ActivityEntry,
+  type ListToolResult,
+  type ToolResultState,
+} from '@murphy/shared';
 
 import { shortened } from '../text.js';
 
@@ -53,10 +58,16 @@ export class ReplyActivity {
 
   /**
    * The call ended: `done`, or `failed` when the service the tool relies on broke down (a refusal
-   * of the tool itself stays `done`: the reply's text tells it). Returns its result label as
-   * shown, or `undefined` for a call that is not running.
+   * of the tool itself stays `done`: the reply's text tells it). `list`, when the tool's result is
+   * a card for the app, is kept with the bubble. Returns its result label as shown, or
+   * `undefined` for a call that is not running.
    */
-  finish(toolCallId: string, label: string, state: ToolResultState): string | undefined {
+  finish(
+    toolCallId: string,
+    label: string,
+    state: ToolResultState,
+    list?: ListToolResult,
+  ): string | undefined {
     const entry = this.#running.get(toolCallId);
     if (entry === undefined) return undefined;
     this.#running.delete(toolCallId);
@@ -65,6 +76,7 @@ export class ReplyActivity {
       state === 'failed' ? FALLBACK_FAILURE_LABEL : FALLBACK_RESULT_LABEL,
     );
     entry.state = state;
+    if (list !== undefined) entry.list = list;
     return entry.label;
   }
 

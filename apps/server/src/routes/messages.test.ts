@@ -39,6 +39,7 @@ import { localDateTime, serverTimeZone } from '../tools/date.js';
 import {
   CALCULATE_INSTRUCTIONS,
   CONVERSATION_SEARCH_INSTRUCTIONS,
+  LISTS_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
   CALENDAR_UNAVAILABLE,
@@ -801,7 +802,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = request?.body as { messages: { role: string; content: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -858,7 +859,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -876,7 +877,7 @@ describe('POST /conversations/:id/messages', () => {
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
     expect(body.messages[0]).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
 
     // The change during the reply is accepted and does not abort it: the reply
@@ -892,7 +893,7 @@ describe('POST /conversations/:id/messages', () => {
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
     expect(next.messages[0]).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 });
@@ -948,6 +949,8 @@ describe("Murphy's tools", () => {
       'calculate',
       'search_conversations',
       'memory',
+      'lists',
+      'lists_delete',
     ]);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(JSON.parse(result?.content as string)).toMatchObject({ ok: true });
@@ -1200,6 +1203,8 @@ describe("Murphy's tools", () => {
       'calculate',
       'search_conversations',
       'memory',
+      'lists',
+      'lists_delete',
       'web_search',
       'read_page',
     ]);
@@ -1364,7 +1369,7 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
@@ -1385,7 +1390,7 @@ describe("Murphy's tools", () => {
     expect(messages.filter((message) => message.role === 'system')).toEqual([
       {
         role: 'system',
-        content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+        content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       },
     ]);
   });

@@ -113,6 +113,36 @@ describe('ReplyActivity', () => {
     expect(activity.entries()[1]?.state).toBe('cancelled');
   });
 
+  it('keeps the card a tool result carries with the bubble, and a copy keeps it', () => {
+    const activity = new ReplyActivity();
+    const card = {
+      action: 'added' as const,
+      list: { id: '22222222-3333-4444-8555-666666666666', name: 'Courses' },
+      items: [{ id: '33333333-4444-4555-8666-777777777777', text: 'Du lait', checked: false }],
+    };
+    activity.start(A, 'lists', 'ajoute des éléments à « Courses »');
+    activity.finish(A, 'a ajouté des éléments à « Courses »', 'done', card);
+    expect(activity.entries()).toEqual([
+      {
+        tool: 'lists',
+        label: 'a ajouté des éléments à « Courses »',
+        state: 'done',
+        list: card,
+      },
+    ]);
+    // The copy stands on its own: changing it changes nothing of the reply.
+    const entries = activity.entries();
+    if (entries[0] !== undefined) entries[0].list = undefined;
+    expect(activity.entries()[0]?.list).toEqual(card);
+  });
+
+  it('keeps no card when the result brings none', () => {
+    const activity = new ReplyActivity();
+    activity.start(A, 'web_search', 'cherche');
+    activity.finish(A, 'a cherché', 'done');
+    expect(activity.entries()[0]).not.toHaveProperty('list');
+  });
+
   it('gives a copy of the entries: changing it changes nothing', () => {
     const activity = new ReplyActivity();
     activity.start(A, 'web_search', 'regarde');
