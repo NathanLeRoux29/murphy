@@ -50,8 +50,8 @@ export interface MemoryLineButtonProps {
 
 /**
  * One line, « Murphy a retenu : Habite à Annecy », its chevron at the end: under the reply, and
- * in the list of a grouped
- * line. A fact gone is struck out, which screen readers do not say: the verb carries the meaning.
+ * in the list of a grouped line. A fact gone is struck out, which screen readers do not say: the
+ * verb carries the meaning.
  */
 export function MemoryLineButton({ event, onPress }: MemoryLineButtonProps) {
   const parts = memoryLine(event);

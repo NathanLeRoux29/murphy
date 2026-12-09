@@ -78,24 +78,19 @@ const MESSAGE_BUBBLES = new Set(['user-message', 'assistant-message']);
  */
 const EMOJI = /\p{Extended_Pictographic}/u;
 
-/** The texts of the subtree of `node`, nested texts included, except a message bubble's. */
+/** Nested French quotes, allowed in the text of a message bubble only. */
+const QUOTES = /[‹›]/g;
+
+/** The texts of the subtree of `node`, nested texts included; ‹ › dropped inside a bubble. */
 function renderedTexts(node: ReturnType<typeof screen.toJSON> | null, inBubble = false): string[] {
   if (node === null) return [];
-  const texts: string[] = [];
   const { testID: testId } = node.props as { testID?: string };
-  if (!inBubble && testId !== undefined && MESSAGE_BUBBLES.has(testId)) {
-    // Une bulle de message : son texte est exempté, on n'y entre pas.
-    return texts;
-  }
-  if (node.type === 'Text') {
-    for (const child of node.children) {
-      if (typeof child === 'string') texts.push(child);
-      else if (typeof child === 'object') texts.push(...renderedTexts(child, inBubble));
-    }
-  } else {
-    for (const child of node.children) {
-      if (typeof child === 'object') texts.push(...renderedTexts(child, inBubble));
-    }
+  const bubble = inBubble || (testId !== undefined && MESSAGE_BUBBLES.has(testId));
+  const texts: string[] = [];
+  for (const child of node.children) {
+    if (typeof child === 'string') {
+      if (node.type === 'Text') texts.push(bubble ? child.replace(QUOTES, '') : child);
+    } else if (typeof child === 'object') texts.push(...renderedTexts(child, bubble));
   }
   return texts;
 }
@@ -118,7 +113,7 @@ const photo = (n: number) => ({
 const history = [
   message('user', 'Une recette de crêpes ?'),
   {
-    ...message('assistant', 'Il faut de la farine et des œufs.'),
+    ...message('assistant', 'Il a dit « je cite ‹ oui › ».'),
     actions: [calendarAction()],
   },
   {
@@ -307,7 +302,9 @@ describe('aucun signe ni emoji rendu comme icône (#273)', () => {
 
     // Le panneau de la ligne de mémoire : « Voir toute la mémoire », avec son chevron d'icône.
     await fireEvent.press(screen.getByRole('button', { name: 'Murphy a retenu : Aime le thé' }));
-    await within(screen.getByTestId('memory-line-panel')).findByText('Voir toute la mémoire');
+    await within(screen.getByTestId('memory-line-panel')).findByRole('link', {
+      name: 'Voir toute la mémoire',
+    });
     expectNoIconSign();
   });
 
