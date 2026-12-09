@@ -1,5 +1,6 @@
 import { ApiError } from '../../src/api/errors';
-import { syncReminders, type SyncDeps } from '../../src/reminders/sync';
+import { act } from '../../src/reminders/respond';
+import { createReminderSync, syncReminders, type SyncDeps } from '../../src/reminders/sync';
 
 import {
   fakeNotifications,
@@ -257,5 +258,91 @@ describe('l’autorisation des notifications', () => {
     await syncReminders(built.deps);
     // L'état est lu, mais rien n'est demandé : aucun rappel ne l'exige encore.
     expect(built.seen).toEqual(['unknown']);
+  });
+});
+
+describe('les synchronisations concurrentes', () => {
+  function runnerWithGatedReads() {
+    const built = build();
+    let active = 0;
+    let maxActive = 0;
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    built.deps.reminders.listReminders = () => {
+      reads += 1;
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      return gate.then(() => {
+        active -= 1;
+        return [sampleReminder];
+      });
+    };
+    return {
+      built,
+      runner: createReminderSync(built.deps),
+      maxActiveOf: () => maxActive,
+      release,
+      readsOf: () => reads,
+    };
+  }
+
+  it('ne tournent jamais en même temps : une demande pendant une course n’en relance qu’une seule, après', async () => {
+    const { runner, release, maxActiveOf, readsOf } = runnerWithGatedReads();
+    const first = runner.sync();
+    const second = runner.sync();
+    const third = runner.sync();
+    release();
+    await Promise.all([first, second, third]);
+    // Trois demandes, deux lectures : la première course, puis une seule relance. Jamais deux
+    // synchronisations en même temps.
+    expect(readsOf()).toBe(2);
+    expect(maxActiveOf()).toBe(1);
+  });
+
+  it('ne programment rien en double : la relance retrouve la notification déjà en place', async () => {
+    const built = build();
+    const runner = createReminderSync(built.deps);
+    await Promise.all([runner.sync(), runner.sync()]);
+    // Une seule notification pour l'occurrence, malgré les deux synchronisations.
+    expect(built.scheduleCalls).toHaveLength(1);
+  });
+
+  it('une action pressée pendant un rejeu reste dans la file', async () => {
+    const built = build();
+    built.queue.value = queuedDone('2026-12-06T17:30:00.000Z');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Le rejeu de la file est suspendu sur le serveur : l'action pressée arrive pendant.
+    built.deps.reminders.doneReminder = () =>
+      gate.then(() => Promise.reject(new ApiError({ kind: 'offline' })));
+    const runner = createReminderSync(built.deps);
+    const sync = runner.sync();
+    const pressed = runner.locked(() =>
+      act(
+        {
+          kind: 'reminder-snooze',
+          reminderId: REMINDER_ID,
+          minutes: 10,
+          dueAt: '2026-12-08T17:30:00.000Z',
+        },
+        { queueStorage: built.queue, send: () => Promise.resolve(false) },
+      ),
+    );
+    release();
+    await Promise.all([sync, pressed]);
+    expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: '2026-12-06T17:30:00.000Z' },
+      {
+        kind: 'reminder-snooze',
+        reminderId: REMINDER_ID,
+        minutes: 10,
+        dueAt: '2026-12-08T17:30:00.000Z',
+      },
+    ]);
   });
 });

@@ -32,6 +32,8 @@ export interface NotificationsModule {
   setNotificationChannelAsync(id: string, channel: NotificationChannelInput): Promise<unknown>;
   setNotificationCategoryAsync(id: string, actions: NotificationAction[]): Promise<unknown>;
   scheduleNotificationAsync(request: {
+    /** The stable key of the occurrence: scheduling under it replaces a previous one. */
+    identifier?: string;
     content: NotificationContentInput;
     trigger: DateTriggerInput;
   }): Promise<string>;
@@ -96,17 +98,27 @@ function categoryOf(channelId: string): string {
 export async function applyPlan(deps: NotifierDeps, plan: Plan): Promise<void> {
   const { notifications } = deps;
   const scheduled = await notifications.getAllScheduledNotificationsAsync();
-  const idByKey = new Map<string, string>();
+  const idsByKey = new Map<string, string[]>();
   for (const entry of scheduled) {
     const key = scheduledKeyOf(entry.request.content.data);
-    if (key !== undefined) idByKey.set(key, entry.identifier);
+    if (key === undefined) continue;
+    const ids = idsByKey.get(key) ?? [];
+    ids.push(entry.identifier);
+    idsByKey.set(key, ids);
   }
   for (const key of plan.cancel) {
-    const id = idByKey.get(key);
-    if (id !== undefined) await notifications.cancelScheduledNotificationAsync(id);
+    for (const id of idsByKey.get(key) ?? []) {
+      await notifications.cancelScheduledNotificationAsync(id);
+    }
   }
   for (const desired of plan.add) {
+    // Un doublon laissé pour la même clé part d'abord ; l'ajout porte la clé comme identifiant,
+    // pour qu'un scheduling concurrent se remplace au lieu de se doubler.
+    for (const id of idsByKey.get(desired.key) ?? []) {
+      await notifications.cancelScheduledNotificationAsync(id);
+    }
     await notifications.scheduleNotificationAsync({
+      identifier: desired.key,
       content: {
         title: desired.title,
         body: desired.body,

@@ -11,7 +11,7 @@ export interface FakeNotifications extends NotificationsModule {
   readonly channels: { id: string; channel: unknown }[];
   readonly categories: { id: string; actions: unknown[] }[];
   readonly scheduled: { identifier: string; data: unknown }[];
-  readonly scheduleCalls: { content: unknown; trigger: unknown }[];
+  readonly scheduleCalls: { identifier?: string; content: unknown; trigger: unknown }[];
   readonly cancelled: string[];
 }
 
@@ -32,7 +32,11 @@ export function fakeNotifications(): FakeNotifications {
       return Promise.resolve(null);
     },
     scheduleNotificationAsync(request) {
-      fake.scheduleCalls.push({ content: request.content, trigger: request.trigger });
+      fake.scheduleCalls.push({
+        identifier: request.identifier,
+        content: request.content,
+        trigger: request.trigger,
+      });
       const id = `scheduled-${String(nextId)}`;
       nextId += 1;
       fake.scheduled.push({ identifier: id, data: request.content.data });

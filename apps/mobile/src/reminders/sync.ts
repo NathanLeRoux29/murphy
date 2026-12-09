@@ -121,3 +121,62 @@ export async function syncReminders(deps: SyncDeps): Promise<void> {
   if (desired === undefined) return;
   await applyPlan(deps, await planFromPhone(deps, desired));
 }
+
+/**
+ * One synchronisation at a time: an app that wakes up, receives a reply of Murphy's and comes
+ * back to the foreground in the same breath asks for several. A synchronisation asked while one
+ * runs does not stack: one single re-run happens after the one in flight, so the file is replayed
+ * against the freshest state without reading the server twice for nothing. The actions pressed on
+ * the notifications (`act` of `reminders/respond.ts`) run behind the same lock, so a replay in
+ * flight can never overwrite a queue that was just written.
+ */
+export interface ReminderSync {
+  /** Runs a synchronisation, or asks for exactly one re-run after the one in flight. */
+  sync(): Promise<void>;
+  /** Runs a job once no synchronisation is in flight anymore, and alone. */
+  locked<T>(job: () => Promise<T>): Promise<T>;
+}
+
+export function createReminderSync(deps: SyncDeps): ReminderSync {
+  const state = { running: false, rerunAsked: false };
+  let tail: Promise<void> = Promise.resolve();
+  // lus par des fonctions : TypeScript resserre une variable `let` lue après une `await`,
+  // ce qui cacherait une relance demandée pendant la course.
+  const rerunAsked = (): boolean => state.rerunAsked;
+
+  function sync(): Promise<void> {
+    if (state.running) {
+      state.rerunAsked = true;
+      return tail;
+    }
+    state.running = true;
+    state.rerunAsked = false;
+    const done = (async () => {
+      try {
+        await syncReminders(deps);
+        while (rerunAsked()) {
+          state.rerunAsked = false;
+          await syncReminders(deps);
+        }
+      } finally {
+        state.running = false;
+      }
+    })();
+    tail = done.then(
+      () => undefined,
+      () => undefined,
+    );
+    return tail;
+  }
+
+  function locked<T>(job: () => Promise<T>): Promise<T> {
+    const result = tail.then(job, job);
+    tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  return { sync, locked };
+}

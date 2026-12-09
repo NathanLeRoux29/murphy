@@ -92,6 +92,7 @@ describe('l’application du plan', () => {
     await applyPlan({ notifications }, { add: [desiredReminder(), desiredTimer], cancel: [] });
     expect(notifications.scheduleCalls).toHaveLength(2);
     expect(notifications.scheduleCalls[0]).toEqual({
+      identifier: reminderKey(sampleReminder.id, sampleReminder.dueAt),
       content: {
         title: 'Appeler le garage',
         body: 'Rappel de 18:30',
@@ -148,5 +149,31 @@ describe('l’application du plan', () => {
     );
     expect(notifications.scheduleCalls).toEqual([]);
     expect(notifications.cancelled).toEqual([]);
+  });
+
+  it('programme chaque ajout sous l’identifiant de sa clé : une même occurrence se remplace, jamais se double', async () => {
+    const notifications = fakeNotifications();
+    await applyPlan({ notifications }, { add: [desiredReminder()], cancel: [] });
+    expect(notifications.scheduleCalls[0]).toEqual(
+      expect.objectContaining({ identifier: reminderKey(sampleReminder.id, sampleReminder.dueAt) }),
+    );
+  });
+
+  it('annule les identifiants en trop pour une même clé avant de reprogrammer', async () => {
+    const notifications = fakeNotifications();
+    // Deux notifications portent la même clé (un doublon laissé par une synchronisation passée).
+    notifications.scheduled.push(
+      {
+        identifier: 'double-1',
+        data: { murphy: 'reminder', reminderId: sampleReminder.id, dueAt: sampleReminder.dueAt },
+      },
+      {
+        identifier: 'double-2',
+        data: { murphy: 'reminder', reminderId: sampleReminder.id, dueAt: sampleReminder.dueAt },
+      },
+    );
+    await applyPlan({ notifications }, { add: [desiredReminder()], cancel: [] });
+    expect(notifications.cancelled).toEqual(['double-1', 'double-2']);
+    expect(notifications.scheduleCalls).toHaveLength(1);
   });
 });
