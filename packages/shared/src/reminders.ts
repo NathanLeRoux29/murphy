@@ -37,8 +37,6 @@ export const reminderTextSchema = z
   .max(MAX_REMINDER_TEXT_LENGTH)
   .refine(isVisibleText, { error: 'A line break or a hidden character in the text.' });
 
-export const timerLabelSchema = reminderTextSchema;
-
 /**
  * A day of the week, as `Date.getDay()` numbers them in the reminder's time zone: `0` is Sunday,
  * `6` is Saturday.
@@ -144,7 +142,7 @@ export const snoozeReminderRequestSchema = z.object({
 
 /** A timer launched by the app: how long it runs, and what it counts for, when said. */
 export const createTimerRequestSchema = z.object({
-  label: timerLabelSchema.nullish(),
+  label: reminderTextSchema.nullish(),
   durationMs: z.number().int().min(MIN_TIMER_DURATION_MS).max(MAX_TIMER_DURATION_MS),
 });
 

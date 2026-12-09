@@ -18,7 +18,7 @@ import type { ReminderRepeat } from '@murphy/shared';
  */
 
 /** A wall time, as a calendar reads it in a time zone: the month from 1, the hour from 0. */
-export interface Wall {
+interface Wall {
   year: number;
   month: number;
   day: number;
@@ -50,7 +50,7 @@ function formatterOf(zone: string): Intl.DateTimeFormat {
 }
 
 /** The wall time of an instant in `zone`, the zone honored; an unknown zone throws. */
-export function zonedWall(instant: number, zone: string): Wall {
+function zonedWall(instant: number, zone: string): Wall {
   const parts = formatterOf(zone).formatToParts(new Date(instant));
   const part = (type: Intl.DateTimeFormatPartTypes): number => {
     const value = parts.find((candidate) => candidate.type === type)?.value ?? '';
@@ -91,7 +91,7 @@ function sameWall(left: Wall, right: Wall): boolean {
  * two; an hour no instant stands at is carried past the change of clock, by the part of the hour
  * that was asked for: 02:30 in a 02:00→03:00 gap reads 03:30.
  */
-export function wallInstant(wall: Wall, zone: string): number {
+function wallInstant(wall: Wall, zone: string): number {
   const naive = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
   const midnight = Date.UTC(wall.year, wall.month - 1, wall.day);
   const before = offsetMinutes(naive - HALF_DAY_MS, zone);

@@ -37,20 +37,20 @@ export class ReminderError extends Error {
 }
 
 /** Why a reminder's text is refused, for the owner: the rule of the memory's facts. */
-export const INVALID_REMINDER_TEXT = `Le texte doit tenir sur une ligne, entre 1 et 120 caractères.`;
-export const INVALID_TIMER_LABEL = `Le libellé doit tenir sur une ligne, entre 1 et 120 caractères.`;
-export const INVALID_TIMER_DURATION = 'Le minuteur dure d’une seconde à vingt-quatre heures.';
-export const INVALID_ZONE = 'Fuseau horaire inconnu.';
-export const REMINDERS_FULL = `Tu as déjà ${String(MAX_ACTIVE_REMINDERS)} rappels actifs. Termine ou annule d’abord un rappel.`;
-export const TIMERS_FULL = `Tu as déjà ${String(MAX_RUNNING_TIMERS)} minuteurs en cours. Arrête-en un d’abord.`;
-export const REMINDER_NOT_FOUND = 'Rappel introuvable.';
-export const TIMER_NOT_FOUND = 'Minuteur introuvable.';
-export const REMINDER_CLOSED = 'Ce rappel est fait ou annulé : il ne se change plus.';
-export const TIMER_DONE = 'Ce minuteur est déjà terminé.';
-export const TIMER_CANCELLED = 'Ce minuteur est déjà annulé.';
+const INVALID_REMINDER_TEXT = `Le texte doit tenir sur une ligne, entre 1 et 120 caractères.`;
+const INVALID_TIMER_LABEL = `Le libellé doit tenir sur une ligne, entre 1 et 120 caractères.`;
+const INVALID_TIMER_DURATION = 'Le minuteur dure d’une seconde à vingt-quatre heures.';
+const INVALID_ZONE = 'Fuseau horaire inconnu.';
+const REMINDERS_FULL = `Tu as déjà ${String(MAX_ACTIVE_REMINDERS)} rappels actifs. Termine ou annule d’abord un rappel.`;
+const TIMERS_FULL = `Tu as déjà ${String(MAX_RUNNING_TIMERS)} minuteurs en cours. Arrête-en un d’abord.`;
+const REMINDER_NOT_FOUND = 'Rappel introuvable.';
+const TIMER_NOT_FOUND = 'Minuteur introuvable.';
+const REMINDER_CLOSED = 'Ce rappel est fait ou annulé : il ne se change plus.';
+const TIMER_DONE = 'Ce minuteur est déjà terminé.';
+const TIMER_CANCELLED = 'Ce minuteur est déjà annulé.';
 
 /** Whether Intl reads `zone` as a time zone; the empty string and the made-up ones do not. */
-export function isValidTimeZone(zone: unknown): zone is string {
+function isValidTimeZone(zone: unknown): zone is string {
   if (typeof zone !== 'string' || zone === '' || zone.length > 64) return false;
   try {
     new Intl.DateTimeFormat('fr-FR', { timeZone: zone });
