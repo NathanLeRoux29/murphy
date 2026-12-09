@@ -417,13 +417,13 @@ export function createReminderStore(
         const current = toReminder(row);
         if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
         if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
-        // The report carries the occurrence it puts off, like « Fait »: one already behind — the
-        // catch-up moved on between the ring and the report, or the same report sent twice — or
-        // one gone by starts from now; one still to come, asked before the hour, starts from
-        // itself, or the day would ring twice, once at the reported hour and again at the hour
-        // of the series. Only the next ring moves, the anchor — the hour of the series — stays
+        // The report carries the occurrence it puts off, like « Fait »: one gone by — rung, maybe
+        // already passed by the catch-up of a read — starts from now; one still to come, asked
+        // before the hour, starts from itself, or the day would ring twice, once at the reported
+        // hour and again at the hour of the series. The same report sent twice lands at the same
+        // place either way. Only the next ring moves, the anchor — the hour of the series — stays
         // where it was.
-        const from = occurrence < row.dueAt || occurrence <= now() ? now() : occurrence;
+        const from = occurrence > now() ? occurrence : now();
         return requireReminder(writeRow(id, { dueAt: from + minutes * 60_000 }));
       });
     },

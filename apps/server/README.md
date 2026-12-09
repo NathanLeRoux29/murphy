@@ -1280,7 +1280,7 @@ Un **minuteur** a la forme `{ "id", "label", "endsAt", "status" }` : `label` est
 
 Avec `MURPHY_URL` et `ACCESS_TOKEN` définis comme dans [Une discussion complète avec `curl`](#une-discussion-complète-avec-curl) :
 
-````bash
+```bash
 # Créer un rappel chaque lundi à 08:00, heure de Paris (le 14 décembre 2026 est un lundi)
 curl -s -X POST "$MURPHY_URL/reminders" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
@@ -1297,7 +1297,8 @@ curl -s -X POST "$MURPHY_URL/reminders/<id>/cancel" -H "Authorization: Bearer $A
 # Lancer un minuteur de douze minutes, puis l'arrêter
 curl -s -X POST "$MURPHY_URL/timers" -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' -d '{ "label": "Pâtes", "durationMs": 720000 }'
-curl -s -X POST "$MURPHY_URL/timers/<id>/cancel" -H "Authorization: Bearer $ACCESS_TOKEN"```
+curl -s -X POST "$MURPHY_URL/timers/<id>/cancel" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
 
 ## Phrases d'accueil
 
@@ -1323,7 +1324,7 @@ Derrière le code d'accès, comme chaque route. `date` est celle du téléphone 
 ```sh
 curl -s -H "Authorization: Bearer $ACCESS_TOKEN" \
   "http://127.0.0.1:3000/greetings?date=2026-12-07"
-````
+```
 
 Le serveur de bout en bout (`pnpm e2e:serve`) le joue aussi : le faux modèle répond à la génération et à sa relecture un lot déterministe de 15 phrases (`e2eGreetingsBatch`), sans jamais joindre le vrai modèle.
 

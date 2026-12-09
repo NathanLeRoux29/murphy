@@ -637,6 +637,21 @@ describe('ReminderStore', () => {
       expect(done.dueAt).toBe('2026-12-15T06:00:00.000Z');
     });
 
+    it('keeps a report asked before the hour where it is when it is sent twice', () => {
+      // The same report sent again (a press queued, then resent) must not move the ring back to
+      // 06:40: it still starts from the occurrence to come, 07:00.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 6, 30));
+      db.reminders.snooze(reminder.id, 10, dueAt('2026-12-14', 7));
+      const again = db.reminders.snooze(reminder.id, 10, dueAt('2026-12-14', 7));
+      expect(again.dueAt).toBe('2026-12-14T06:10:00.000Z');
+    });
+
     it('tells the hour of the series, unchanged by a report', () => {
       // The report moves the next ring alone: seriesTime still reads the hour of the series, the
       // one the app needs to program the occurrences to come.
