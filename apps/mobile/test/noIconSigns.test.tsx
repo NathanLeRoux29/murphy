@@ -58,41 +58,49 @@ const fetchMock = jest.mocked(appFetch);
 const MESSAGES_PATH = `/conversations/${CONVERSATION_ID}/messages`;
 
 /**
- * Les signes qui servent d'icône (issue #273) : l'appli ne les rend plus jamais en texte. Ce sont
- * ceux qui étaient dessinés en texte avant Lucide : plein, menu, retour, envoi, arrêt, réglages,
- * croix (✕ et ×), coche, interdit, chevron de liste, marque de fait déduit, lien externe, flèche
- * du défilement. La puce seule est interdite aussi ; une suite d'au moins trois puces est un
- * masque (« •••• enregistré »), pas une icône.
- *
- * « ‹ » et « › » ne sont pas ici : ce sont des guillemets français imbriqués, qu'un message de
- * Murphy peut légitimement contenir ; les flèches qu'ils dessinaient sont vérifiées comme icônes
- * par le scénario du plein écran photo.
+ * Les signes qui servent d'icône (issue #273) : l'interface ne les rend plus jamais en texte. Ce
+ * sont ceux qui étaient dessinés en texte avant Lucide : plein, menu, retour, envoi, arrêt,
+ * réglages, croix (✕ et ×), coche, interdit, chevrons (‹ › ⌄), marque de fait déduit, lien
+ * externe, flèche du défilement. La puce seule est interdite aussi ; une suite d'au moins trois
+ * puces est un masque (« •••• enregistré »), pas une icône.
  */
-const SIGNS = /[＋☰←→↑↓■⚙✕×✓⊘⌄✦↗•]/;
+const SIGNS = /[＋☰←→↑↓■⚙✕×✓⊘›‹⌄✦↗•]/;
+/**
+ * Les bulles de message : le texte que Murphy ou la personne a écrit, où les guillemets français
+ * imbriqués (« … ‹ … › … ») sont de la typographie légitime, pas des icônes. Tout le reste de
+ * l'interface reste soumis aux signes : les bulles ne portent que le contenu des messages et les
+ * photos, jamais de bouton ni d'icône.
+ */
+const MESSAGE_BUBBLES = new Set(['user-message', 'assistant-message']);
 /**
  * Les emoji : l'appli n'en met aucun, dans ses textes comme dans ses icônes. ©, ® et ™ ne comptent
  * pas : un texte cité du web peut les porter, ils ne sont jamais dessinés comme icônes.
  */
 const EMOJI = /\p{Extended_Pictographic}/u;
 
-/** The rendered strings of every text on the current screen, nested texts included. */
-function renderedTexts(node: ReturnType<typeof screen.toJSON> | null): string[] {
+/** The texts of the subtree of `node`, nested texts included, except a message bubble's. */
+function renderedTexts(node: ReturnType<typeof screen.toJSON> | null, inBubble = false): string[] {
   if (node === null) return [];
   const texts: string[] = [];
+  const { testID: testId } = node.props as { testID?: string };
+  if (!inBubble && testId !== undefined && MESSAGE_BUBBLES.has(testId)) {
+    // Une bulle de message : son texte est exempté, on n'y entre pas.
+    return texts;
+  }
   if (node.type === 'Text') {
     for (const child of node.children) {
       if (typeof child === 'string') texts.push(child);
-      else if (typeof child === 'object') texts.push(...renderedTexts(child));
+      else if (typeof child === 'object') texts.push(...renderedTexts(child, inBubble));
     }
   } else {
     for (const child of node.children) {
-      if (typeof child === 'object') texts.push(...renderedTexts(child));
+      if (typeof child === 'object') texts.push(...renderedTexts(child, inBubble));
     }
   }
   return texts;
 }
 
-/** Fails with the offending texts, empty when the screen shows no sign and no emoji. */
+/** Fails with the offending texts, empty when the interface shows no sign and no emoji. */
 function expectNoIconSign(): void {
   const offenders = renderedTexts(screen.toJSON()).filter((text) => {
     const withoutMask = text.replace(/•{3,}/g, '').replace(/[©®™]/g, '');

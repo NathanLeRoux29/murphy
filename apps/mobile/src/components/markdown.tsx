@@ -111,7 +111,8 @@ const dotStyles = StyleSheet.create({
     height: BULLET_SIZE,
     borderRadius: BULLET_SIZE / 2,
     backgroundColor: colors.textSecondary,
-    marginLeft: spacing[1] - 2,
+    // À droite de la boîte, la puce ne touche pas la première lettre du texte.
+    marginRight: spacing[1],
   },
 });
 
@@ -254,10 +255,11 @@ function restyled(node: ReactNode, look: Surroundings): ReactNode {
 
 /**
  * The items of an unordered list, each with its drawn bullet (issue #273) instead of the « • »
- * the library puts in text. The bullet sits in a box as wide as a numbered list's marker of a few
- * items (two codepoints at 0.6 em, as the library computes its box), so both kinds of lists line
- * their text up; the dot is centred on the first line, from the line height of the item's text.
- * A nested list lives inside its item, its own box adds to the indentation.
+ * the library puts in text. The bullet sits in a box as wide as the library's marker of a
+ * numbered list (three codepoints at 0.6 em: « 1. »), so both kinds of lists line their text up;
+ * the dot is centred on the first line, from the line height of the item's text. A nested list
+ * lives inside its item, its own box adds to the indentation. The drawn box carries the same
+ * testIDs as the library's lines, for the tests.
  */
 function DotList({
   li,
@@ -273,11 +275,12 @@ function DotList({
   return (
     <View style={listStyle}>
       {li.map((node, index) => (
-        <View key={index} style={dotStyles.line}>
+        <View key={index} style={dotStyles.line} testID="marked-list-item">
           <View
+            testID="marker-box"
             style={[
               dotStyles.bulletBox,
-              { width: 2 * size * 0.6, marginTop: (lineHeight - BULLET_SIZE) / 2 },
+              { width: 3 * size * 0.6, marginTop: (lineHeight - BULLET_SIZE) / 2 },
             ]}
           >
             <View style={dotStyles.bullet} />

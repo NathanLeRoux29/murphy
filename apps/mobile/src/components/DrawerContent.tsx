@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { groupByDate } from '../format/groupByDate';
 import { displayTitle } from '../state/conversations';
-import { Settings, SquarePen } from './icons';
 import {
   colors,
   fontFamily,
@@ -16,6 +15,7 @@ import {
   radii,
   spacing,
 } from '../theme';
+import { Settings, SquarePen } from './icons';
 import type { ConversationAction } from './ConversationActions';
 import { Icon } from './Icon';
 import { Murphy } from './Murphy';

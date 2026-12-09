@@ -256,8 +256,7 @@ export interface FoldedActionLineProps {
 
 /**
  * The line a decided action folds into (« Issue #182 créée · titre », its check for the eye),
- * like « Murphy
- * a retenu »: a button of 44 px, read as a whole, which opens the detail.
+ * like the line « Murphy a retenu »: a button of 44 px, read as a whole, which opens the detail.
  */
 export function FoldedActionLine({
   testID,

@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { actionContent, issueForm, type ActionContent } from '../format/actionCard';
-import { ArrowUpRight, Check } from './icons';
 import {
   calendarCard,
   calendarForm,
@@ -15,6 +14,7 @@ import { openWebLink } from '../format/links';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { ArrowUpRight, Check } from './icons';
 import {
   ActionBody,
   ActionCard,
@@ -463,7 +463,12 @@ const styles = StyleSheet.create({
     borderRadius: radii.control,
     backgroundColor: colors.primaryButton,
   },
-  linkText: { color: colors.onPrimaryButton, fontFamily: fontFamily.bold, fontSize: fontSize.body },
+  linkText: {
+    flexShrink: 1,
+    color: colors.onPrimaryButton,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.body,
+  },
   /** The label and its external-link icon, on one line. */
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
   scopeLabel: {

@@ -16,7 +16,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PhotoSource } from '../api/photos';
-import { ChevronLeft, ChevronRight, X } from './icons';
 import {
   colors,
   fontFamily,
@@ -26,6 +25,7 @@ import {
   photoViewerColors,
   spacing,
 } from '../theme';
+import { ChevronLeft, ChevronRight, X } from './icons';
 import { announcePolitely } from './announcePolitely';
 import { Icon } from './Icon';
 import { photoLabel, usePhotoImage } from './PhotoGrid';
@@ -114,7 +114,6 @@ function Arrow({ label, chevron, side, onPress }: ArrowProps) {
       style={[styles.arrow, side === 'left' ? styles.arrowLeft : styles.arrowRight]}
       onPress={onPress}
     >
-      <Text style={{ color: colors.textStrong }}>‹</Text>
       <Icon icon={chevron} size={ARROW_SIZE} color={colors.textStrong} />
     </Pressable>
   );

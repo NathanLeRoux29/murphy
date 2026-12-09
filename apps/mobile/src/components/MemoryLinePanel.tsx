@@ -58,7 +58,7 @@ export function MemoryLinePanel({ events, eventId, actions, onClose }: MemoryLin
   );
 }
 
-/** « Voir toute la mémoire », its chevron at the end: closes the panel, opens the Mémoire screen. */
+/** « Voir toute la mémoire », with its chevron: closes the panel, opens the Mémoire screen. */
 function SeeAllLink({ onPress }: { onPress: () => void }) {
   return (
     <Pressable

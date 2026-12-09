@@ -70,11 +70,10 @@ function useBackToCitingConversation(from: string | undefined, goBack: () => voi
 
 /**
  * A conversation with Murphy: the header (the menu icon, which opens the side menu, and the
- * title), the
- * messages and the input bar. The list, the input bar and each cell subscribe to their own part of
- * the message store. Opened from a source of another conversation, the header shows a back button
- * in place of the menu icon, and the list scrolls to the message cited and shows it out a
- * moment.
+ * title), the messages and the input bar. The list, the input bar and each cell subscribe to
+ * their own part of the message store. Opened from a source of another conversation, the header
+ * shows a back button in place of the menu icon, and the list scrolls to the message cited and
+ * shows it out a moment.
  */
 export default function ChatScreen() {
   const params = useLocalSearchParams<ChatParams>();
@@ -107,7 +106,8 @@ export default function ChatScreen() {
   }, [id]);
 
   // A running action is read again only while the conversation is on show: not under Réglages,
-  // Mémoire or Nouvelle discussion, nor once the screen is gone. Back on it, the count starts again.
+  // Mémoire or Nouvelle discussion, nor once the screen is gone. Back on it, the count starts
+  // again.
   const focused = useIsFocused();
   useEffect(() => {
     if (!focused) return undefined;

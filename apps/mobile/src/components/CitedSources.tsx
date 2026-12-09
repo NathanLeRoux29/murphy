@@ -14,7 +14,6 @@ import {
 } from '../format/conversationSources';
 import { openWebLink } from '../format/links';
 import { siteInitial } from '../format/sites';
-import { MessageSquare } from './icons';
 import {
   colors,
   fontFamily,
@@ -25,6 +24,7 @@ import {
   sourceColors,
   spacing,
 } from '../theme';
+import { MessageSquare } from './icons';
 import { Chevron } from './Chevron';
 import { Icon } from './Icon';
 import { useFade } from './useFade';

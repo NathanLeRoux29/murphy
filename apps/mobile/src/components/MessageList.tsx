@@ -21,7 +21,6 @@ import { useSettingsStore } from '../settings/store';
 import { actionCardHandlers } from '../state/actionCard';
 import { useCitedConversationStore } from '../state/citedConversations';
 import { memoryLineActions } from '../state/memoryLine';
-import { ArrowDown } from './icons';
 import {
   isLive,
   photosAnswered,
@@ -31,6 +30,7 @@ import {
   type ActionDecision,
 } from '../state/messages';
 import { colors, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { ArrowDown } from './icons';
 import { AssistantMessage } from './AssistantMessage';
 import { Icon } from './Icon';
 import { MessageBubble } from './MessageBubble';

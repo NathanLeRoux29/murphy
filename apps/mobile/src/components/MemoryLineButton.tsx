@@ -18,9 +18,8 @@ interface LineProps {
 }
 
 /**
- * A line of option A of the mockup (the discreet line): the bookmark, the text, the chevron; a
- * button of
- * 44 px, read as a whole, the bookmark and the chevron for the eye only.
+ * A line of option A of the mockup (the discreet line): the bookmark, the text, the chevron. A
+ * button of 44 px, read as a whole; the bookmark and the chevron are for the eye only.
  */
 function Line({ label, hint, gone, onPress, children }: LineProps) {
   return (
@@ -67,7 +66,7 @@ export function MemoryLineButton({ event, onPress }: MemoryLineButtonProps) {
   );
 }
 
-/** The grouped line, « Murphy a retenu 3 choses › », which opens the list of the lines. */
+/** The grouped line, « Murphy a retenu 3 choses », which opens the list of the lines. */
 export function MemoryGroupButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Line label={label} hint="Ouvre la liste" gone={false} onPress={onPress}>
