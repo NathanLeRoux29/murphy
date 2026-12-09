@@ -11,7 +11,7 @@ import { reminderNotificationContent, timerNotificationContent } from './texts';
  */
 
 /** The reminders and timers ring for the next thirty days, completed at each synchronisation. */
-export const PLANNING_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
+const PLANNING_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The identifiers of the two channels the app creates (the names shown are « Rappels » and « Minuteurs »). */
 export const REMINDERS_CHANNEL = 'rappels';

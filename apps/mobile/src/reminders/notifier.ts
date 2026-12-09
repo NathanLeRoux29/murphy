@@ -123,18 +123,14 @@ export async function applyPlan(deps: NotifierDeps, plan: Plan): Promise<void> {
   }
 }
 
-/** The keys of what is already scheduled on the phone, for the plan's comparison. */
-export async function scheduledKeys(deps: NotifierDeps): Promise<string[]> {
-  const scheduled = await deps.notifications.getAllScheduledNotificationsAsync();
-  return scheduled
-    .map((entry) => scheduledKeyOf(entry.request.content.data))
-    .filter((key) => key !== undefined);
-}
-
 /** Everything `planNotifications` needs, read from the phone itself. */
 export async function planFromPhone(
   deps: NotifierDeps,
   desired: Parameters<typeof planNotifications>[0],
 ): Promise<Plan> {
-  return planNotifications(desired, await scheduledKeys(deps));
+  const scheduled = await deps.notifications.getAllScheduledNotificationsAsync();
+  const keys = scheduled
+    .map((entry) => scheduledKeyOf(entry.request.content.data))
+    .filter((key) => key !== undefined);
+  return planNotifications(desired, keys);
 }
