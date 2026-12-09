@@ -4,6 +4,7 @@ import { ApiError } from '../api/errors';
 import { applyPlan, planFromPhone, type NotificationsModule } from './notifier';
 import { desiredNotifications, type DesiredNotification } from './plan';
 import {
+  capQueue,
   parseQueue,
   replayActions,
   stringifyQueue,
@@ -41,9 +42,18 @@ export interface SyncDeps {
   onPermission(state: PermissionState): void;
 }
 
-/** Whether the server could not be reached: the action then waits for the next synchronisation. */
-function isOffline(error: unknown): boolean {
-  return error instanceof ApiError && error.failure.kind === 'offline';
+/**
+ * Whether the server could not take the action and never will: a reminder or occurrence it no
+ * longer knows (a request it cannot accept, 400; a reminder gone, 404; a conflicting state,
+ * 409). Everything else — out of reach, refused access, too many requests, a failure of the
+ * server itself, an unreadable answer — is kept: the next synchronisation tries again.
+ */
+function isRefusedForGood(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.failure.kind === 'server' &&
+    [400, 404, 409].includes(error.failure.status)
+  );
 }
 
 /** The state the permission's answer tells, read like the Rappels page shows it. */
@@ -53,8 +63,9 @@ function permissionStateOf(answer: { granted: boolean; canAskAgain: boolean }): 
 }
 
 /**
- * The sender of the queued actions: `true` once the server took the action, `false` when it is
- * out of reach (the action waits) or refused for good (a reminder cancelled elsewhere: gone).
+ * The sender of the queued actions: `true` once the server took the action or will never take
+ * it (a reminder gone, a request it cannot accept, a conflicting state — the action is then
+ * abandoned), `false` when it could not be taken and may be later (the action waits).
  */
 export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<boolean> {
   return async (action) => {
@@ -66,15 +77,15 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<bool
       } else await deps.reminders.cancelTimer(action.timerId);
       return true;
     } catch (error) {
-      return !isOffline(error);
+      return isRefusedForGood(error);
     }
   };
 }
 
-/** Sends every queued action to the server; the out-of-reach ones stay queued. */
+/** Sends every queued action to the server; the out-of-reach ones stay queued, at most 50. */
 async function replayQueue(deps: SyncDeps): Promise<void> {
   const queue = parseQueue(deps.queueStorage);
-  const remaining = await replayActions(queue, senderOf(deps));
+  const remaining = capQueue(await replayActions(queue, senderOf(deps)));
   if (remaining.length !== queue.length) await stringifyQueue(deps.queueStorage, remaining);
 }
 

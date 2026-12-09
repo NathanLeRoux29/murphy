@@ -3,8 +3,8 @@ import { z } from 'zod';
 /**
  * The queue of the actions pressed on the notifications while the server was out of reach: a
  * « Fait », a report or an « Arrêter » wait here, persisted on the phone like the other local
- * values, and replayed at each synchronisation. The routes they call are idempotent, so a replay
- * can never apply the same action twice.
+ * values, and replayed at each synchronisation. The routes they call are idempotent, so a
+ * replayed action already taken answers the same result instead of applying twice.
  */
 
 /** One action pressed on a notification, waiting to be sent to the server. */
@@ -75,6 +75,17 @@ export async function replayActions(
     if (!sent) remaining.push(action);
   }
   return remaining;
+}
+
+/**
+ * The most actions the queue holds: beyond that, the oldest leave first — the queue stays
+ * bounded on a phone that stays offline for a long time, at the cost of the oldest presses.
+ */
+export const QUEUE_LIMIT = 50;
+
+/** Keeps at most the last `QUEUE_LIMIT` actions: the oldest ones leave first. */
+export function capQueue(queue: readonly QueuedAction[]): QueuedAction[] {
+  return queue.length <= QUEUE_LIMIT ? [...queue] : queue.slice(-QUEUE_LIMIT);
 }
 
 /** Writes the queue to the phone's storage. */

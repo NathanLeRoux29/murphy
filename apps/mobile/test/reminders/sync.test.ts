@@ -87,20 +87,102 @@ describe('la synchronisation', () => {
     ]);
   });
 
-  it('abandonne une action que le serveur refuse définitivement (rappel disparu)', async () => {
+  it.each([
+    [
+      'rappel disparu (404)',
+      new ApiError({
+        kind: 'server',
+        status: 404,
+        code: 'not_found',
+        message: 'Rappel introuvable.',
+      }),
+      [],
+    ],
+    [
+      'demande invalide (400)',
+      new ApiError({
+        kind: 'server',
+        status: 400,
+        code: 'invalid_request',
+        message: 'Occurrence passée.',
+      }),
+      [],
+    ],
+    [
+      'conflit (409)',
+      new ApiError({
+        kind: 'server',
+        status: 409,
+        code: 'conflict',
+        message: 'Conflit.',
+      }),
+      [],
+    ],
+  ])(
+    'abandonne une action que le serveur refuse définitivement : %s',
+    async (_nom, erreur, reste) => {
+      const built = build();
+      built.queue.value = queuedDone('2026-12-06T17:30:00.000Z');
+      built.deps.reminders.doneReminder = () => Promise.reject(erreur);
+      await syncReminders(built.deps);
+      expect(JSON.parse(built.queue.get() ?? '[]')).toEqual(reste);
+    },
+  );
+
+  it.each([
+    ['code d’accès refusé (401)', new ApiError({ kind: 'unauthorized' })],
+    [
+      'trop de demandes (429)',
+      new ApiError({
+        kind: 'server',
+        status: 429,
+        code: 'rate_limited',
+        message: 'Trop de demandes.',
+      }),
+    ],
+    [
+      'panne du serveur (500)',
+      new ApiError({
+        kind: 'server',
+        status: 500,
+        code: 'internal',
+        message: 'Panne.',
+      }),
+    ],
+    ['réponse illisible', new ApiError({ kind: 'invalid-response' })],
+    ['serveur injoignable', new ApiError({ kind: 'offline' })],
+  ])(
+    'garde une action que le serveur n’a pas pu prendre, même définitivement : %s',
+    async (_nom, erreur) => {
+      const built = build();
+      built.queue.value = queuedDone('2026-12-06T17:30:00.000Z');
+      built.deps.reminders.doneReminder = () => Promise.reject(erreur);
+      await syncReminders(built.deps);
+      expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([
+        { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: '2026-12-06T17:30:00.000Z' },
+      ]);
+    },
+  );
+
+  it('plafonne la file à 50 actions : les plus anciennes partent les premières', async () => {
     const built = build();
-    built.queue.value = queuedDone('2026-12-06T17:30:00.000Z');
-    built.deps.reminders.doneReminder = () =>
-      Promise.reject(
-        new ApiError({
-          kind: 'server',
-          status: 404,
-          code: 'not_found',
-          message: 'Rappel introuvable.',
-        }),
-      );
+    built.deps.reminders.doneReminder = () => Promise.reject(new ApiError({ kind: 'offline' }));
+    const occurrences = Array.from({ length: 51 }, (_, index) =>
+      new Date(
+        Date.parse(
+          `2026-12-0${String(1 + Math.floor(index / 9))}T${String(index % 9).padStart(2, '0')}:00:00.000Z`,
+        ),
+      ).toISOString(),
+    );
+    built.queue.value = JSON.stringify(
+      occurrences.map((dueAt) => ({ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt })),
+    );
     await syncReminders(built.deps);
-    expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([]);
+    const restée = JSON.parse(built.queue.get() ?? '[]') as { dueAt: string }[];
+    expect(restée).toHaveLength(50);
+    // La plus ancienne (la première de la file) est la première retirée.
+    expect(restée[0]?.dueAt).toBe(occurrences[1]);
+    expect(restée[49]?.dueAt).toBe(occurrences[50]);
   });
 
   it('n’applique rien quand le serveur est injoignable, sans lever', async () => {

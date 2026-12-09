@@ -1,4 +1,5 @@
 import {
+  capQueue,
   mergeAction,
   parseQueue,
   replayActions,
@@ -105,6 +106,23 @@ describe('le rejeu de la file', () => {
       return Promise.resolve(true);
     });
     expect(calls).toBe(0);
+  });
+});
+
+describe('le plafond de la file', () => {
+  it('garde au plus 50 actions : les plus anciennes partent les premières', () => {
+    const fiftyOne = Array.from({ length: 51 }, (_, index) =>
+      snooze(10, `2026-12-${String(10 + index).padStart(2, '0')}T08:00:00.000Z`),
+    );
+    const capped = capQueue(fiftyOne);
+    expect(capped).toHaveLength(50);
+    expect(capped[0]).toEqual(fiftyOne[1]);
+    expect(capped[49]).toEqual(fiftyOne[50]);
+  });
+
+  it('ne change rien sous le plafond', () => {
+    const queue = [snooze(10), snooze(60)];
+    expect(capQueue(queue)).toEqual(queue);
   });
 });
 
