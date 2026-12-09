@@ -118,24 +118,69 @@ describe('createListsTool: the definition', () => {
     }
   });
 
-  it('words its bubble in French, from the action and the list named', () => {
-    const labels = tool.labels[0]?.({
-      action: 'add',
-      list: 'Courses',
-      items: ['Du lait', '6 œufs'],
-    });
-    expect(labels).toMatchObject({
-      running: 'ajoute des éléments à « Courses »',
-      done: 'a ajouté des éléments à « Courses »',
-      failed: "n'a pas pu ajouter d'éléments à « Courses »",
-    });
-    const listed = tool.labels[0]?.({ action: 'list' });
-    expect(listed).toMatchObject({
-      running: 'relit tes listes',
-      done: 'a relu tes listes',
-      failed: "n'a pas pu relire tes listes",
-    });
-  });
+  it.each([
+    [
+      'list',
+      { action: 'list' },
+      'relit tes listes',
+      'a relu tes listes',
+      "n'a pas pu relire tes listes",
+    ],
+    [
+      'read',
+      { action: 'read', list: 'Courses' },
+      'lit la liste « Courses »',
+      'a lu la liste « Courses »',
+      "n'a pas pu lire la liste « Courses »",
+    ],
+    [
+      'create',
+      { action: 'create', list: 'Courses' },
+      'crée la liste « Courses »',
+      'a créé la liste « Courses »',
+      "n'a pas pu créer la liste",
+    ],
+    [
+      'rename',
+      { action: 'rename', list: 'Courses', name: 'Noël' },
+      'renomme la liste « Courses »',
+      'a renommé la liste en « Noël »',
+      "n'a pas pu renommer la liste",
+    ],
+    [
+      'add',
+      { action: 'add', list: 'Courses', items: ['Du lait'] },
+      'ajoute des éléments à « Courses »',
+      'a ajouté des éléments à « Courses »',
+      "n'a pas pu ajouter d'éléments à « Courses »",
+    ],
+    [
+      'check',
+      { action: 'check', list: 'Courses', itemText: 'Du lait' },
+      'coche un élément de « Courses »',
+      'a coché un élément de « Courses »',
+      "n'a pas pu cocher un élément de « Courses »",
+    ],
+    [
+      'uncheck',
+      { action: 'uncheck', list: 'Courses', itemText: 'Du lait' },
+      'décoche un élément de « Courses »',
+      'a décoché un élément de « Courses »',
+      "n'a pas pu décocher un élément de « Courses »",
+    ],
+    [
+      'remove',
+      { action: 'remove', list: 'Courses', itemText: 'Du lait' },
+      'retire un élément de « Courses »',
+      'a retiré un élément de « Courses »',
+      "n'a pas pu retirer l'élément de « Courses »",
+    ],
+  ])(
+    'words the %s bubble in French, in the three states',
+    (action, args, running, done, failed) => {
+      expect(tool.labels[0]?.(args)).toEqual({ running, done, failed });
+    },
+  );
 });
 
 describe('createListsTool: reading the lists', () => {

@@ -253,9 +253,17 @@ const wording: ToolWording = (rawArgs) => {
         `n'a pas pu ajouter d'éléments à${list}`,
       );
     case 'check':
-      return labels(`coche sur${list}`, `a coché sur${list}`, `n'a pas pu cocher sur${list}`);
+      return labels(
+        `coche un élément de${list}`,
+        `a coché un élément de${list}`,
+        `n'a pas pu cocher un élément de${list}`,
+      );
     case 'uncheck':
-      return labels(`décoche sur${list}`, `a décoché sur${list}`, `n'a pas pu décocher sur${list}`);
+      return labels(
+        `décoche un élément de${list}`,
+        `a décoché un élément de${list}`,
+        `n'a pas pu décocher un élément de${list}`,
+      );
     case 'remove':
       return labels(
         `retire un élément de${list}`,
