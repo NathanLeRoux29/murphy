@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const SAMPLE_RATE = 8000; // Hz : largement pour des bips d'alarme, et un fichier léger.
 const DURATION_S = 60; // La sonnerie promise par le design : environ une minute.
 
-/** Un motif de 5 secondes, répété douze fois : six bips de 0,4 s espacés de 0,1 s, puis 2 s de silence. */
+/** Un motif de 4,9 secondes, répété douze fois : six bips de 0,4 s espacés de 0,1 s, puis 2 s de silence. */
 const PATTERN = [];
 const BEEP_COUNT = 6;
 for (let beep = 0; beep < BEEP_COUNT; beep += 1) {
