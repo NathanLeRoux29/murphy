@@ -70,7 +70,9 @@ export const timerStatusSchema = z.enum(['running', 'done', 'cancelled']);
 /**
  * A reminder. `dueAt` is the instant of its next ring, UTC with a `Z` suffix; the hour of the day
  * it rings at is read in `timeZone`, the server's at its creation. A reminder that repeats keeps
- * `dueAt` on its next occurrence.
+ * `dueAt` on its next occurrence — which a report or a catch-up moves away from `seriesTime`, the
+ * hour of the day the series rings at, read in `timeZone`: the one an app programs the next
+ * occurrences from.
  */
 export const reminderSchema = z.object({
   id: z.uuid(),
@@ -81,6 +83,9 @@ export const reminderSchema = z.object({
   status: reminderStatusSchema,
   /** The last time « Fait » was asked, `null` when never done; a cancelled one keeps `null`. */
   doneAt: z.iso.datetime().nullable(),
+  /** The hour of the day the series rings at, in `timeZone`, as `HH:mm` — `dueAt` drifts from it
+   * after a report or an hour the change of clock removed, the series does not. */
+  seriesTime: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Heure de la série illisible.'),
 });
 
 /**
@@ -100,8 +105,8 @@ export const timerSchema = z.object({
  * - `GET /reminders/past`: `reminderListResponseSchema`, the most recently due first;
  * - `POST /reminders`: `createReminderRequestSchema`, answered with the reminder (`201`);
  * - `PATCH /reminders/:id`: `updateReminderRequestSchema`, answered with the reminder;
- * - `POST /reminders/:id/done` (`reminderDoneRequestSchema`, the occurrence acknowledged — the
- *   app should send it; without a body, the next occurrence follows from the instant read),
+ * - `POST /reminders/:id/done` (`reminderDoneRequestSchema`, the occurrence acknowledged —
+ *   required: without a body the route answers `400`),
  *   `POST /reminders/:id/snooze` (`snoozeReminderRequestSchema`) and `POST /reminders/:id/cancel`
  *   (no body for the last), answered with the reminder;
  * - `GET /timers`: `timerListResponseSchema`, the next to end first;
@@ -141,7 +146,8 @@ export const snoozeReminderRequestSchema = z.object({
   minutes: z.union([z.literal(10), z.literal(60)]),
 });
 
-/** The occurrence a « Fait » acknowledges: the `dueAt` the app read when the reminder rang. */
+/** The occurrence a « Fait » acknowledges — required: the `dueAt` the app read when the reminder
+ * rang, so that a reading between the ring and the « Fait » cannot skip one. */
 export const reminderDoneRequestSchema = z.object({ dueAt: z.iso.datetime() });
 
 /** A timer launched by the app: how long it runs, and what it counts for, when said. */

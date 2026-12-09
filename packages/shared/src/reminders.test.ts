@@ -7,6 +7,7 @@ import {
   MIN_TIMER_DURATION_MS,
   createReminderRequestSchema,
   createTimerRequestSchema,
+  reminderDoneRequestSchema,
   reminderListResponseSchema,
   reminderSchema,
   snoozeReminderRequestSchema,
@@ -27,6 +28,7 @@ function reminder(overrides: Partial<Record<string, unknown>> = {}): Record<stri
     repeat: { kind: 'none' },
     status: 'active',
     doneAt: null,
+    seriesTime: '08:00',
     ...overrides,
   };
 }
@@ -82,6 +84,14 @@ describe('reminderSchema', () => {
     expect(reminderSchema.safeParse(reminder({ dueAt: '2026-12-14T08:00:00+01:00' })).success).toBe(
       false,
     );
+  });
+
+  it('refuses a series time that is not an hour of the day, and reads one that is', () => {
+    expect(reminderSchema.safeParse(reminder({ seriesTime: '8:00' })).success).toBe(false);
+    expect(reminderSchema.safeParse(reminder({ seriesTime: '24:00' })).success).toBe(false);
+    expect(reminderSchema.safeParse(reminder({ seriesTime: '08:00Z' })).success).toBe(false);
+    expect(reminderSchema.parse(reminder({ seriesTime: '00:00' })).seriesTime).toBe('00:00');
+    expect(reminderSchema.parse(reminder({ seriesTime: '23:59' })).seriesTime).toBe('23:59');
   });
 });
 
@@ -159,6 +169,23 @@ describe('snoozeReminderRequestSchema', () => {
     expect(snoozeReminderRequestSchema.parse({ minutes: 60 })).toEqual({ minutes: 60 });
     expect(snoozeReminderRequestSchema.safeParse({ minutes: 5 }).success).toBe(false);
     expect(snoozeReminderRequestSchema.safeParse({ minutes: 1440 }).success).toBe(false);
+  });
+});
+
+describe('reminderDoneRequestSchema', () => {
+  it('accepts the instant of the occurrence acknowledged, in UTC', () => {
+    expect(reminderDoneRequestSchema.parse({ dueAt: '2026-12-14T08:00:00.000Z' })).toEqual({
+      dueAt: '2026-12-14T08:00:00.000Z',
+    });
+  });
+
+  it('refuses an absent, offset or invalid date', () => {
+    expect(reminderDoneRequestSchema.safeParse({}).success).toBe(false);
+    expect(
+      reminderDoneRequestSchema.safeParse({ dueAt: '2026-12-14T08:00:00+01:00' }).success,
+    ).toBe(false);
+    expect(reminderDoneRequestSchema.safeParse({ dueAt: 'pas une date' }).success).toBe(false);
+    expect(reminderDoneRequestSchema.safeParse({ dueAt: 123 }).success).toBe(false);
   });
 });
 

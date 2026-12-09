@@ -97,15 +97,11 @@ export const reminderRoutes: FastifyPluginCallback<ReminderRoutesOptions> = (app
 
   app.post('/reminders/:id/done', (request): Reminder => {
     const id = parseId(request.params, INVALID_REMINDER_ID);
-    // The occurrence acknowledged, the dueAt the app read when the reminder rang: without it, a
+    // The occurrence acknowledged, the dueAt the app read when the reminder rang — required: a
     // reading that moved the reminder on between the ring and the « Fait » would skip one.
-    let occurrence: number | undefined;
-    if (request.body !== undefined) {
-      const parsed = reminderDoneRequestSchema.safeParse(request.body);
-      if (!parsed.success) throw invalidRequest(INVALID_DONE_BODY);
-      occurrence = instantOf(parsed.data.dueAt);
-    }
-    return write(() => db.reminders.markDone(id, occurrence));
+    const parsed = reminderDoneRequestSchema.safeParse(request.body);
+    if (!parsed.success) throw invalidRequest(INVALID_DONE_BODY);
+    return write(() => db.reminders.markDone(id, instantOf(parsed.data.dueAt)));
   });
 
   app.post('/reminders/:id/snooze', (request): Reminder => {

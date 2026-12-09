@@ -5,7 +5,11 @@ import {
   timerSchema,
   type Timer,
 } from '@murphy/shared';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, type Db } from './client';
 import { ReminderError, type ReminderRefusal } from './reminders';
@@ -79,6 +83,7 @@ describe('ReminderStore', () => {
         repeat: { kind: 'none' },
         status: 'active',
         doneAt: null,
+        seriesTime: '07:00',
       });
     });
 
@@ -216,7 +221,7 @@ describe('ReminderStore', () => {
         timeZone: 'Europe/Paris',
         repeat: { kind: 'none' },
       });
-      db.reminders.markDone(done.id);
+      db.reminders.markDone(done.id, dueAt('2026-12-13', 7));
       expect(db.reminders.list().map((reminder) => reminder.id)).toEqual([second.id, first.id]);
       expect(db.reminders.listPast().map((reminder) => reminder.id)).toEqual([done.id]);
     });
@@ -319,6 +324,28 @@ describe('ReminderStore', () => {
       expect(updated.dueAt).toBe('2027-01-01T06:00:00.000Z');
     });
 
+    it('keeps the hour of the series in the new zone when the time zone changes', () => {
+      // A daily 08:00 in Paris becomes a daily 08:00 in New York: the instant moves to the next
+      // 08:00 of the new zone, so the day rings once, at the hour of the series read there — not
+      // at the instant kept, which reads 02:00 in New York, and again at 08:00.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: Date.parse('2026-12-15T07:00:00.000Z'),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(Date.parse('2026-12-14T12:00:00.000Z'));
+      const updated = db.reminders.update(reminder.id, { timeZone: 'America/New_York' });
+      // 08:00 in New York reads 13:00 UTC in December.
+      expect(updated.dueAt).toBe('2026-12-15T13:00:00.000Z');
+      expect(updated.seriesTime).toBe('08:00');
+      // The day of the change rings once: « Fait » after that ring sets the next one on the day
+      // after, at 08:00 in New York again, not twice the same day.
+      at(Date.parse('2026-12-15T13:05:00.000Z'));
+      const done = db.reminders.markDone(reminder.id, Date.parse('2026-12-15T13:00:00.000Z'));
+      expect(done.dueAt).toBe('2026-12-16T13:00:00.000Z');
+    });
+
     it('refuses an unknown time zone and an unknown reminder', () => {
       const reminder = db.reminders.create({
         text: 'Rappel',
@@ -339,7 +366,7 @@ describe('ReminderStore', () => {
         timeZone: 'Europe/Paris',
         repeat: { kind: 'none' },
       });
-      db.reminders.markDone(done.id);
+      db.reminders.markDone(done.id, dueAt('2026-12-14', 7));
       expect(refusal(() => db.reminders.update(done.id, { text: 'Après' }))).toBe('conflict');
       const cancelled = db.reminders.create({
         text: 'Annulé',
@@ -361,7 +388,7 @@ describe('ReminderStore', () => {
         repeat: { kind: 'none' },
       });
       at(dueAt('2026-12-14', 9));
-      const done = db.reminders.markDone(reminder.id);
+      const done = db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
       expect(done.status).toBe('done');
       expect(done.doneAt).toBe('2026-12-14T08:00:00.000Z');
       expect(done.dueAt).toBe('2026-12-14T06:00:00.000Z');
@@ -377,7 +404,7 @@ describe('ReminderStore', () => {
         repeat: { kind: 'daily' },
       });
       at(dueAt('2026-12-14', 9));
-      const done = db.reminders.markDone(reminder.id);
+      const done = db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
       expect(done.status).toBe('active');
       expect(done.dueAt).toBe('2026-12-15T06:00:00.000Z');
       expect(done.doneAt).toBe('2026-12-14T08:00:00.000Z');
@@ -394,7 +421,9 @@ describe('ReminderStore', () => {
         repeat: { kind: 'daily' },
       });
       at(dueAt('2026-12-14', 9));
-      expect(db.reminders.markDone(reminder.id).dueAt).toBe('2026-12-15T16:30:00.000Z');
+      expect(db.reminders.markDone(reminder.id, dueAt('2026-12-14', 17, 30)).dueAt).toBe(
+        '2026-12-15T16:30:00.000Z',
+      );
     });
 
     it('advances once when the occurrence said is the one that stands', () => {
@@ -439,9 +468,13 @@ describe('ReminderStore', () => {
         timeZone: 'Europe/Paris',
         repeat: { kind: 'none' },
       });
-      db.reminders.markDone(reminder.id);
-      expect(refusal(() => db.reminders.markDone(reminder.id))).toBe('conflict');
-      expect(refusal(() => db.reminders.markDone(UNKNOWN_ID))).toBe('not_found');
+      db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
+      expect(refusal(() => db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7)))).toBe(
+        'conflict',
+      );
+      expect(refusal(() => db.reminders.markDone(UNKNOWN_ID, dueAt('2026-12-14', 7)))).toBe(
+        'not_found',
+      );
     });
   });
 
@@ -472,7 +505,42 @@ describe('ReminderStore', () => {
       at(dueAt('2026-12-14', 8));
       const snoozed = db.reminders.snooze(reminder.id, 10);
       expect(snoozed.dueAt).toBe('2026-12-14T07:10:00.000Z');
-      expect(db.reminders.markDone(reminder.id).dueAt).toBe('2026-12-15T06:00:00.000Z');
+      expect(db.reminders.markDone(reminder.id, Date.parse(snoozed.dueAt)).dueAt).toBe(
+        '2026-12-15T06:00:00.000Z',
+      );
+    });
+
+    it('starts a report asked before the hour from the ring to come', () => {
+      // A daily 08:00 due at 07:00 UTC, put off by ten minutes at 06:30: the next ring is 07:10,
+      // not 06:40 — which would ring twice the same day, at 06:40 and again at 08:00.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 6, 30));
+      const snoozed = db.reminders.snooze(reminder.id, 10);
+      expect(snoozed.dueAt).toBe('2026-12-14T06:10:00.000Z');
+      at(dueAt('2026-12-14', 7) + 10 * 60_000);
+      const done = db.reminders.markDone(reminder.id, Date.parse(snoozed.dueAt));
+      expect(done.dueAt).toBe('2026-12-15T06:00:00.000Z');
+    });
+
+    it('tells the hour of the series, unchanged by a report', () => {
+      // The report moves the next ring alone: seriesTime still reads the hour of the series, the
+      // one the app needs to program the occurrences to come.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      expect(reminder.seriesTime).toBe('07:00');
+      at(dueAt('2026-12-14', 8));
+      const snoozed = db.reminders.snooze(reminder.id, 10);
+      expect(snoozed.dueAt).toBe('2026-12-14T07:10:00.000Z');
+      expect(snoozed.seriesTime).toBe('07:00');
     });
 
     it('refuses a reminder done or cancelled, and an unknown one', () => {
@@ -482,7 +550,7 @@ describe('ReminderStore', () => {
         timeZone: 'Europe/Paris',
         repeat: { kind: 'none' },
       });
-      db.reminders.markDone(reminder.id);
+      db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
       expect(refusal(() => db.reminders.snooze(reminder.id, 10))).toBe('conflict');
       expect(refusal(() => db.reminders.snooze(UNKNOWN_ID, 10))).toBe('not_found');
     });
@@ -664,6 +732,29 @@ describe('TimerStore', () => {
       at(1_000 + 120_000);
       expect(refusal(() => db.timers.cancel(timer.id))).toBe('conflict');
       expect(db.timers.get(timer.id)?.status).toBe('done');
+    });
+
+    it('keeps the timer whose end has passed written done once the base is read again', () => {
+      // The refusal must not take the write back: on a file base, reopened after the 409, the
+      // timer reads done — the `done` of an ended timer is not lost to a rollback.
+      const directory = mkdtempSync(join(tmpdir(), 'murphy-timer-'));
+      const file = join(directory, 'timers.sqlite');
+      try {
+        let clock = 1_000;
+        const written = createDb(file, { migrationsFolder, now: () => clock, newId: makeIds() });
+        const timer = written.timers.create({ label: null, durationMs: 60_000 });
+        clock = 200_000;
+        expect(refusal(() => written.timers.cancel(timer.id))).toBe('conflict');
+        written.close();
+        // A raw read of the row, the stores' catch-up out of the way: the write stood.
+        const raw = new Database(file);
+        const status = raw.prepare('SELECT status FROM timers WHERE id = ?').get(timer.id) as
+          { status: string } | undefined;
+        raw.close();
+        expect(status?.status).toBe('done');
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
     });
 
     it('refuses a timer already done or cancelled, and an unknown one', () => {

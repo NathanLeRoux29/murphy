@@ -101,6 +101,7 @@ describe('reminders routes', () => {
         method: 'POST',
         url: `/reminders/${doneId}/done`,
         headers: authHeaders,
+        payload: { dueAt: '2026-12-13T08:00:00.000Z' },
       });
       expect(done.statusCode).toBe(200);
 
@@ -203,6 +204,7 @@ describe('reminders routes', () => {
         method: 'POST',
         url: `/reminders/${id}/done`,
         headers: authHeaders,
+        payload: { dueAt: '2026-12-14T08:00:00.000Z' },
       });
       expect(done.statusCode).toBe(200);
       expect(reminderSchema.parse(done.json()).status).toBe('done');
@@ -210,8 +212,59 @@ describe('reminders routes', () => {
         method: 'POST',
         url: `/reminders/${id}/done`,
         headers: authHeaders,
+        payload: { dueAt: '2026-12-14T08:00:00.000Z' },
       });
       expect(again.statusCode).toBe(409);
+    });
+
+    it('refuses a « Fait » without a body', async () => {
+      const { app, authHeaders } = await buildTestApp();
+      const id = reminderIdOf(
+        await app.inject({
+          method: 'POST',
+          url: '/reminders',
+          headers: authHeaders,
+          payload: { text: 'Rappel', dueAt: '2026-12-14T08:00:00.000Z' },
+        }),
+      );
+      const done = await app.inject({
+        method: 'POST',
+        url: `/reminders/${id}/done`,
+        headers: authHeaders,
+      });
+      expect(done.statusCode).toBe(400);
+      expectError(done.json(), 'invalid_request', INVALID_DONE_BODY);
+    });
+
+    it('tells the hour of the series, still there after a report', async () => {
+      // The report moves the next ring alone: seriesTime keeps the hour of the series, the one
+      // the app needs to program the occurrences to come.
+      const { app, authHeaders } = await buildTestApp({
+        dbOptions: { now: () => Date.parse('2026-12-14T07:00:00.000Z') },
+      });
+      const id = reminderIdOf(
+        await app.inject({
+          method: 'POST',
+          url: '/reminders',
+          headers: authHeaders,
+          payload: {
+            text: 'Quotidien',
+            dueAt: '2026-12-14T08:00:00.000Z',
+            timeZone: 'UTC',
+            repeat: { kind: 'daily' },
+          },
+        }),
+      );
+      const snoozed = await app.inject({
+        method: 'POST',
+        url: `/reminders/${id}/snooze`,
+        headers: authHeaders,
+        payload: { minutes: 10 },
+      });
+      expect(snoozed.statusCode).toBe(200);
+      const reminder = reminderSchema.parse(snoozed.json());
+      expect(reminder.dueAt).toBe('2026-12-14T08:10:00.000Z');
+      expect(reminder.seriesTime).toBe('08:00');
     });
 
     it('acknowledges the occurrence said by the body, without skipping after a catch-up', async () => {

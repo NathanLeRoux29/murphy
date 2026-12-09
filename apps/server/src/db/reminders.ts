@@ -67,6 +67,8 @@ type TimerRow = typeof timers.$inferSelect;
 
 /** The reminder as the app reads it, `undefined` when a column does not parse. */
 function toReminder(row: ReminderRow): Reminder | undefined {
+  const hour = Math.floor(row.anchorMinutes / 60);
+  const minute = row.anchorMinutes % 60;
   const parsed = reminderSchema.safeParse({
     id: row.id,
     text: row.text,
@@ -75,6 +77,9 @@ function toReminder(row: ReminderRow): Reminder | undefined {
     repeat: readJson(row.repeat),
     status: row.status,
     doneAt: row.doneAt === null ? null : new Date(row.doneAt).toISOString(),
+    // The hour of the series, the one the app programs the next occurrences from: `dueAt` drifts
+    // from it after a report or a catch-up, the anchor does not.
+    seriesTime: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
   });
   return parsed.success ? parsed.data : undefined;
 }
@@ -152,11 +157,11 @@ export interface ReminderStore {
    * active, `doneAt` telling when it was last done. `occurrence` is the instant of the occurrence
    * being acknowledged, the `dueAt` the app read when it rang: one already behind — the catch-up
    * moved on between the ring and the « Fait », or the same occurrence acknowledged twice — only
-   * writes `doneAt`, and the next ring does not skip. Without it, the next occurrence follows
-   * from the instant of the « Fait »: the app should always say which occurrence it acknowledges.
+   * writes `doneAt`, and the next ring does not skip.
    */
-  markDone(id: string, occurrence?: number): Reminder;
-  /** Puts the next ring of an active reminder off, from now: the hour of the series stays. */
+  markDone(id: string, occurrence: number): Reminder;
+  /** Puts the next ring of an active reminder off, from the later of now and the ring to come:
+   * the hour of the series stays. */
   snooze(id: string, minutes: 10 | 60): Reminder;
   /** Cancels an active reminder, which both lists leave. */
   cancel(id: string): Reminder;
@@ -319,10 +324,28 @@ export function createReminderStore(
         if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
         const nextRepeat = repeat ?? current.repeat;
         const timeZone = change.timeZone ?? row.timeZone;
+        const zoneChanged = change.timeZone !== undefined && change.timeZone !== row.timeZone;
         let dueAtMs = dueAt ?? row.dueAt;
         // An instant moved carries the hour of the series with it; a repetition changed keeps it.
-        const anchorMinutes =
-          dueAt === undefined ? row.anchorMinutes : minutesOfDay(dueAt, timeZone);
+        let anchorMinutes = dueAt === undefined ? row.anchorMinutes : minutesOfDay(dueAt, timeZone);
+        if (zoneChanged && dueAt === undefined) {
+          if (nextRepeat.kind === 'none') {
+            // A simple one keeps its instant: the anchor follows it, whose local hour the change
+            // of zone moved.
+            anchorMinutes = minutesOfDay(row.dueAt, timeZone);
+          } else {
+            // The hour of the series is the one kept, read in the new zone; the instant is re-set
+            // on the next occurrence at that hour. The kept one would ring at another hour, and
+            // again at the hour of the series — twice the same day.
+            dueAtMs = nextOccurrence({
+              dueAt: row.dueAt,
+              now: now(),
+              anchorMinutes,
+              repeat: nextRepeat,
+              timeZone,
+            });
+          }
+        }
         if (nextRepeat.kind !== 'none') {
           if (dueAtMs <= now()) {
             dueAtMs = nextOccurrence({
@@ -368,7 +391,7 @@ export function createReminderStore(
         if (current.repeat.kind === 'none') {
           return requireReminder(writeRow(id, { status: 'done', doneAt }));
         }
-        if (occurrence !== undefined && occurrence < row.dueAt) {
+        if (occurrence < row.dueAt) {
           // The occurrence acknowledged is already behind: the catch-up moved on between the
           // ring and the « Fait », or this occurrence was acknowledged twice. The next ring,
           // already set on the following one, does not skip.
@@ -390,9 +413,11 @@ export function createReminderStore(
         const current = toReminder(row);
         if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
         if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
-        // From now, with the injected clock: only the next ring moves, the anchor — the hour of
-        // the series — stays where it was.
-        return requireReminder(writeRow(id, { dueAt: now() + minutes * 60_000 }));
+        // From the ring to come — a report asked before the hour keeps it to come, or the day
+        // would ring twice, once at the reported hour and again at the hour of the series. Only
+        // the next ring moves, the anchor — the hour of the series — stays where it was.
+        const from = Math.max(now(), row.dueAt);
+        return requireReminder(writeRow(id, { dueAt: from + minutes * 60_000 }));
       });
     },
     cancel(id) {
@@ -519,19 +544,17 @@ export function createTimerStore(
       });
     },
     cancel(id) {
+      const row = requireRow(id);
+      if (row.status === 'done') throw new ReminderError('conflict', TIMER_DONE);
+      if (row.status === 'cancelled') throw new ReminderError('conflict', TIMER_CANCELLED);
+      if (row.endsAt <= now()) {
+        // The end passed while nobody read the timer: it is written done — outside any
+        // transaction, so that the refusal cannot take the write back — and refused like the
+        // others that are over.
+        db.update(timers).set({ status: 'done', updatedAt: now() }).where(eq(timers.id, id)).run();
+        throw new ReminderError('conflict', TIMER_DONE);
+      }
       return db.transaction(() => {
-        const row = requireRow(id);
-        if (row.status === 'done') throw new ReminderError('conflict', TIMER_DONE);
-        if (row.status === 'cancelled') throw new ReminderError('conflict', TIMER_CANCELLED);
-        if (row.endsAt <= now()) {
-          // The end passed while nobody read the timer: it is written done, and refused like
-          // the others that are over.
-          db.update(timers)
-            .set({ status: 'done', updatedAt: now() })
-            .where(eq(timers.id, id))
-            .run();
-          throw new ReminderError('conflict', TIMER_DONE);
-        }
         const [written] = db
           .update(timers)
           .set({ status: 'cancelled', updatedAt: now() })
