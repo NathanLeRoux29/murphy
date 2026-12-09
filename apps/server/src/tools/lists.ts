@@ -354,6 +354,8 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       'lists_delete instead: the owner confirms it.',
     parameters: listsParameters,
     kind: 'read',
+    // The result is the card the app shows in the conversation, its texts under untrusted keys.
+    resultCard: true,
     labels: [wording],
     execute(args, context) {
       return Promise.resolve(

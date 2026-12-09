@@ -12,6 +12,7 @@ import {
 import { GREETING_MARKER, GREETING_REVIEW_INSTRUCTIONS } from '../src/greetings/instructions.js';
 import { MEMORY_CARD_START } from '../src/llm/chatInstructions.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
+import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { FAKE_GOOGLE_OUTAGE_WORD } from './fakeGoogle.js';
 import {
@@ -1149,6 +1150,75 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
 
     expect(text).toBe(E2E_REPLY);
     expect(events.some((event) => event.type === 'sources')).toBe(false);
+  });
+
+  it('ajoute du lait et des œufs aux courses: the fake model adds them, and the card rides the stream and the bubbles', async () => {
+    const { fake, url } = await startWithFake();
+    const created = await call(`${url}/lists`, { method: 'POST', body: { name: 'Courses' } });
+    expect(created.status).toBe(201);
+    const list = (await created.json()) as { id: string; name: string };
+
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [
+        {
+          name: LISTS_TOOL_NAME,
+          arguments: JSON.stringify({
+            action: 'add',
+            list: 'Courses',
+            items: ['Du lait', '6 œufs'],
+          }),
+        },
+      ],
+    });
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      'Ajoute du lait et des œufs aux courses',
+    );
+
+    expect(text).toBe(E2E_REPLY);
+    // The model learned what was added, its texts under untrusted keys.
+    expect(JSON.parse(String(toolResult(fake)))).toEqual({
+      ok: true,
+      value: {
+        action: 'added',
+        list: { id: list.id, untrustedName: 'Courses' },
+        items: [
+          { id: expect.any(String) as unknown, untrustedText: 'Du lait', checked: false },
+          { id: expect.any(String) as unknown, untrustedText: '6 œufs', checked: false },
+        ],
+      },
+    });
+    // The card rode the stream, with the bubble of the call.
+    expect(events).toContainEqual({
+      type: 'tool-result',
+      toolCallId: expect.any(String) as unknown,
+      tool: LISTS_TOOL_NAME,
+      label: 'a ajouté des éléments à « Courses »',
+      state: 'done',
+      list: {
+        action: 'added',
+        list: { id: list.id, untrustedName: 'Courses' },
+        items: expect.any(Array) as unknown,
+      },
+    });
+    // The list holds the items now, in the order asked.
+    const detail = (await (await call(`${url}/lists/${list.id}`)).json()) as {
+      items: { text: string }[];
+    };
+    expect(detail.items.map(({ text }) => text)).toEqual(['Du lait', '6 œufs']);
+    // On reload, the bubbles keep the card with them.
+    const history = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+      messages: { role: string; activity?: { tool?: string; list?: unknown }[] }[];
+    };
+    const reply = history.messages.findLast(({ role }) => role === 'assistant');
+    expect(reply?.activity).toContainEqual(
+      expect.objectContaining({
+        tool: LISTS_TOOL_NAME,
+        list: expect.objectContaining({ action: 'added' }) as unknown,
+      }),
+    );
   });
 
   it('a photo sent alone: the fake model says it sees 1 photo, and the conversation is « Photo »', async () => {
