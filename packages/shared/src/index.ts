@@ -11,5 +11,6 @@ export * from './memory';
 export * from './personality';
 export * from './photos';
 export * from './readEach';
+export * from './reminders';
 export * from './streamEvents';
 export * from './text';
