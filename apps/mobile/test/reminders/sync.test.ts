@@ -832,16 +832,9 @@ describe('les synchronisations concurrentes', () => {
     expect(order).toEqual(['envoi:début']);
     release();
     await Promise.all([pressed, sync]);
-    // L'action a rejoué sa file fusionnée (le « Fait » en attente et le report), puis la
+    // L'action pressée n'envoie qu'elle-même (le « Fait » en attente reste en file), puis la
     // synchronisation a rejoué la file et lu le serveur — jamais en même temps.
-    expect(order).toEqual([
-      'envoi:début',
-      'envoi:fin',
-      'envoi:début',
-      'envoi:fin',
-      'rejeu:done',
-      'lecture:rappels',
-    ]);
+    expect(order).toEqual(['envoi:début', 'envoi:fin', 'rejeu:done', 'lecture:rappels']);
   });
 
   it('une action pressée pendant une autre attend son tour : la file ne perd rien', async () => {
@@ -887,13 +880,13 @@ describe('les synchronisations concurrentes', () => {
     expect(sends).toEqual(['arrêt-1:2222']);
     release();
     await Promise.all([first, second]);
-    // Les deux actions sont dans la file : la seconde n'a pas écrasé la première. La seconde a
-    // rejoué la file qu'elle a trouvée (l'action de la première), puis la sienne.
+    // Les deux actions sont dans la file : la seconde n'a pas écrasé la première. Chaque action
+    // n'envoie qu'elle-même : le rejeu de l'autre appartient à la synchronisation.
     expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([
       { kind: 'timer-cancel', timerId: '22222222-2222-4222-8222-222222222222', queuedAt: NOW },
       { kind: 'timer-cancel', timerId: '33333333-3333-4333-8333-333333333333', queuedAt: NOW },
     ]);
-    expect(sends).toEqual(['arrêt-1:2222', 'arrêt-2:2222', 'arrêt-2:3333']);
+    expect(sends).toEqual(['arrêt-1:2222', 'arrêt-2:3333']);
   });
 
   it('une action pressée pendant un rejeu reste dans la file', async () => {

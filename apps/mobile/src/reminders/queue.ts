@@ -167,6 +167,20 @@ export async function stringifyQueue(
 }
 
 /**
+ * Saves the queue, without touching the phone's storage for nothing: an empty queue that has no
+ * file yet does not create one (a synchronisation at rest writes nothing), and an unchanged value
+ * is not written again.
+ */
+export async function saveQueue(
+  storage: QueueStorage,
+  queue: readonly QueuedAction[],
+): Promise<void> {
+  if (queue.length === 0 && storage.get() === null) return;
+  const stored = JSON.stringify(queue);
+  if (stored !== storage.get()) await stringifyQueue(storage, queue);
+}
+
+/**
  * The queued actions, or an empty queue when nothing is stored or the stored value is unreadable:
  * an old app's leftovers or a hand-edited value never break the synchronisation.
  */

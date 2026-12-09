@@ -4,8 +4,7 @@ import {
   capQueue,
   mergeAction,
   parseQueue,
-  replayActions,
-  stringifyQueue,
+  saveQueue,
   type QueuedAction,
   type QueueStorage,
   type SendOutcome,
@@ -221,11 +220,14 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
 }
 
 /**
- * Sends an action pressed on a notification right away, and queues it when the server is out of
- * reach: the queue is merged (the last action wins), replayed, and what stays is saved. A report
- * — taken by the server or not — gets a local stand-in right away: a notification rings at now +
- * the report's minutes, so the ring exists even if the app dies before the synchronisation could
- * program the occurrence the server holds; the next synchronisation replaces it.
+ * Handles an action pressed on a notification. The queue is written first, merged (the last
+ * action wins) and capped: once the press is on the phone, a killed app can no longer lose it —
+ * even while the send hangs, the synchronisation will replay it. A report then gets its local
+ * stand-in right away: a notification rings at now + the report's minutes, so the ring exists
+ * even if the app dies before the synchronisation could program the occurrence the server holds;
+ * the next synchronisation replaces it. Only the pressed action is then sent — the replay of the
+ * rest of the queue belongs to the synchronisation, and an app that is dying has no use for the
+ * extra sends.
  */
 export async function act(
   action: QueuedAction,
@@ -243,15 +245,34 @@ export async function act(
   // La date de la presse accompagne l'action : le rejeu saura la dater (et le serveur, la
   // rejouer à l'identique).
   const stamped: QueuedAction = { ...action, queuedAt: now() };
-  const merged = mergeAction(parseQueue(deps.queueStorage), stamped);
-  const remaining = await replayActions(merged, deps.send, now);
+  // Le plafond tient aussi ici : une longue série de presses hors ligne ne dépasse pas 50
+  // entre deux synchronisations.
+  const queue = capQueue(mergeAction(parseQueue(deps.queueStorage), stamped));
+  await saveQueue(deps.queueStorage, queue);
   if (stamped.kind === 'reminder-snooze') {
     await deps.snoozeStandIn?.(
       { reminderId: stamped.reminderId, minutes: stamped.minutes },
       now() + stamped.minutes * 60_000,
     );
   }
-  // Le plafond tient aussi ici : une longue série de presses hors ligne ne dépasse pas 50
-  // entre deux synchronisations.
-  await stringifyQueue(deps.queueStorage, capQueue(remaining));
+  let outcome: SendOutcome;
+  try {
+    outcome = await deps.send(stamped);
+  } catch {
+    outcome = 'unreachable';
+  }
+  if (outcome === 'done') {
+    // Le serveur a pris l'action : elle quitte la file que la presse venait d'écrire.
+    await saveQueue(
+      deps.queueStorage,
+      queue.filter((one) => one !== stamped),
+    );
+  } else if (outcome === 'refused') {
+    // Premier refus du serveur pour cette action : le délai des sept jours part de là.
+    await saveQueue(
+      deps.queueStorage,
+      queue.map((one) => (one === stamped ? { ...one, refusedAt: now() } : one)),
+    );
+  }
+  // Injoignable : la file écrite au début suffit, rien n'est daté.
 }
