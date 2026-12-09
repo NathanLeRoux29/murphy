@@ -118,6 +118,22 @@ describe('createListsTool: the definition', () => {
     }
   });
 
+  it('refuses a name of list holding a hidden character, as a query of search is refused', async () => {
+    seedList('Courses');
+    expect(await refusal({ action: 'read', list: 'Courses\u202Areversal' })).toContain(
+      'Invalid arguments',
+    );
+    expect(await refusal({ action: 'read', list: 'Courses\u200B' })).toContain('Invalid arguments');
+    expect(await refusal({ action: 'rename', list: 'Courses', name: 'No\u00Ebl\u202E' })).toContain(
+      'Invalid arguments',
+    );
+    expect(db.lists.list().map(({ name }) => name)).toEqual(['Courses']);
+  });
+
+  it('refuses a name of list beyond its forty characters', async () => {
+    expect(await refusal({ action: 'read', list: 'x'.repeat(41) })).toContain('Invalid arguments');
+  });
+
   it.each([
     [
       'list',
@@ -181,6 +197,29 @@ describe('createListsTool: the definition', () => {
       expect(tool.labels[0]?.(args)).toEqual({ running, done, failed });
     },
   );
+
+  it('shows a cleaned list name in the bubble, without the hidden characters', () => {
+    const labels = tool.labels[0]?.({
+      action: 'add',
+      list: 'A\u202Ebout\nligne\u200B',
+      items: ['x'],
+    });
+    expect(labels?.running).toBe('ajoute des éléments à « About ligne »');
+  });
+
+  it('shows a cleaned new name in the bubble of a rename', () => {
+    const labels = tool.labels[0]?.({
+      action: 'rename',
+      list: 'A',
+      name: '  No\u200Bël\u202E  ',
+    });
+    expect(labels?.done).toBe('a renommé la liste en « Noël »');
+  });
+
+  it('shortens a long list name in the bubble, like the other texts it shows', () => {
+    const labels = tool.labels[0]?.({ action: 'add', list: 'x'.repeat(80), items: ['x'] });
+    expect(labels?.running).toBe(`ajoute des éléments à « ${'x'.repeat(59)}… »`);
+  });
 });
 
 describe('createListsTool: reading the lists', () => {
@@ -310,7 +349,7 @@ describe('createListsTool: creating and renaming', () => {
   it('refuses a name too long, cleaned or not', async () => {
     expect(
       await refusal({ action: 'create', list: 'x'.repeat(MAX_LIST_NAME_LENGTH + 1) }),
-    ).toContain(String(MAX_LIST_NAME_LENGTH));
+    ).toContain('Invalid arguments');
     expect(db.lists.list()).toHaveLength(0);
   });
 

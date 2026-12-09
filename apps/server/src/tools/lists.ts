@@ -13,7 +13,10 @@ import type { JSONValue } from 'ai';
 import { z } from 'zod';
 
 import { ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
+import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
+import { LABEL_PART_LENGTH } from './labels.js';
+import { INVISIBLE } from './searchQuery.js';
 import type { ToolContext, ToolDefinition, ToolLabels, ToolWording } from './registry.js';
 
 /** The tool's name, as the model calls it. */
@@ -49,6 +52,22 @@ const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} cha
 const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters: nothing was done.`;
 
 /**
+ * A name of list the model sends (`list`, or `name` of a rename): one line of visible text, as
+ * the bubbles show it — the same refusal of the hidden characters as a query of search, and the
+ * length of a name of list. A refinement, not a regex: a regex would reach the JSON Schema as a
+ * `pattern` some providers reject.
+ */
+const listNameArgumentSchema = z.preprocess(
+  absentIfBlank,
+  z
+    .string()
+    .trim()
+    .max(MAX_LIST_NAME_LENGTH)
+    .refine((name) => !INVISIBLE.test(name))
+    .nullish(),
+);
+
+/**
  * One flat object rather than a union: some providers refuse a JSON Schema whose root is not an
  * object. What each action needs is checked after, under the name of the argument it misses. An
  * argument the action does not need may be absent, `null` or blank, as models often send it.
@@ -56,9 +75,9 @@ const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters
 const listsParameters = z
   .object({
     action: z.enum(['list', 'read', 'create', 'add', 'check', 'uncheck', 'remove', 'rename']),
-    list: z.preprocess(absentIfBlank, z.string().nullish()).describe('The name of the list.'),
+    list: listNameArgumentSchema.describe('The name of the list.'),
     /** `rename` only: the new name of the list. */
-    name: z.preprocess(absentIfBlank, z.string().nullish()).describe('rename: the new name.'),
+    name: listNameArgumentSchema.describe('rename: the new name.'),
     /** `add` only: the texts of the items, one at least. */
     items: z.array(z.string()).nullish().describe('add: the texts of the items, one at least.'),
     itemText: z
@@ -224,10 +243,17 @@ function itemOf(
   return matches.length === 0 ? undefined : { matches };
 }
 
+/**
+ * The name of a list as the bubble shows it: cleaned of its hidden characters, and cut like the
+ * other texts the server shows.
+ */
+const shownList = (name: string | undefined): string =>
+  name === undefined ? '' : ` « ${shortened(cleanListText(name), LABEL_PART_LENGTH)} »`;
+
 /** The wordings of the bubble, from the action and the list named. */
 const wording: ToolWording = (rawArgs) => {
   const args = rawArgs as Partial<ListsAction>;
-  const list = args.list === undefined ? '' : ` « ${args.list} »`;
+  const list = shownList(args.list);
   const labels = (running: string, done: string, failed: string): ToolLabels => ({
     running,
     done,
@@ -236,14 +262,14 @@ const wording: ToolWording = (rawArgs) => {
   switch (args.action) {
     case 'create':
       return labels(
-        `crée la liste « ${args.list ?? ''} »`,
-        `a créé la liste « ${args.list ?? ''} »`,
+        `crée la liste${shownList(args.list)}`,
+        `a créé la liste${shownList(args.list)}`,
         "n'a pas pu créer la liste",
       );
     case 'rename':
       return labels(
         `renomme la liste${list}`,
-        `a renommé la liste en « ${args.name ?? ''} »`,
+        `a renommé la liste en${shownList(args.name)}`,
         "n'a pas pu renommer la liste",
       );
     case 'add':
@@ -279,8 +305,7 @@ const wording: ToolWording = (rawArgs) => {
     case 'list':
     case undefined:
     default:
-      // The wording runs on validated arguments: `list` here, `undefined` for a tool the tests
-      // word without arguments.
+      // Without an action to name, the wording needs no list: it says nothing of one.
       return labels('relit tes listes', 'a relu tes listes', "n'a pas pu relire tes listes");
   }
 };
