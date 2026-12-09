@@ -22,7 +22,7 @@ function localWall(instant: number, zone: string): string {
 }
 
 /** The local time of day of an instant in `zone`, in minutes since midnight, read with Intl alone. */
-function minutesOfDay(instant: number, zone: string): number {
+function minutesOfTheDay(instant: number, zone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
     hour: '2-digit',
@@ -44,7 +44,7 @@ function after(
   return nextOccurrence({
     dueAt,
     now: 0,
-    anchorMinutes: minutesOfDay(dueAt, zone),
+    anchorMinutes: minutesOfTheDay(dueAt, zone),
     repeat,
     timeZone: zone,
   });
