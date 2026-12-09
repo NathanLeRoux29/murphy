@@ -165,7 +165,8 @@ async function askPermissionFlow(
   return asked;
 }
 
-/** The ask under way, by dependencies: a second ask waits for the first one's answer, or gives up. */
+/** The ask under way, by dependencies: a second ask of the synchronisation gives up, an explicit
+ * one (the page's button) waits for its turn. */
 const pendingAsks = new WeakMap<SyncDeps, Promise<boolean>>();
 
 /** Opens one ask and remembers it as the one in flight, by dependencies. */
