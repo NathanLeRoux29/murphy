@@ -1,0 +1,124 @@
+import {
+  mergeAction,
+  parseQueue,
+  replayActions,
+  stringifyQueue,
+  type QueuedAction,
+  type QueueStorage,
+} from '../../src/reminders/queue';
+
+const REMINDER_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_ID = '33333333-3333-4333-8333-333333333333';
+const TIMER_ID = '22222222-2222-4222-8222-222222222222';
+const OCCURRENCE = '2026-12-07T17:30:00.000Z';
+
+function memoryStorage(initial: string | null = null): QueueStorage & { value: string | null } {
+  const box = { value: initial };
+  return {
+    get value() {
+      return box.value;
+    },
+    get: () => box.value,
+    set: (value) => {
+      box.value = value;
+      return Promise.resolve();
+    },
+  };
+}
+
+function snooze(minutes: 10 | 60, dueAt = OCCURRENCE): QueuedAction {
+  return { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes, dueAt };
+}
+
+describe('la file d’attente : une seule action par occurrence', () => {
+  it('garde la dernière action d’une occurrence : « Fait » remplace un report', () => {
+    const queue = mergeAction([snooze(10)], {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toEqual([{ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE }]);
+  });
+
+  it('garde la dernière action : « Dans 1 h » remplace « Dans 10 min »', () => {
+    const queue = mergeAction([snooze(10)], snooze(60));
+    expect(queue).toEqual([snooze(60)]);
+  });
+
+  it('garde les occurrences distinctes d’un même rappel', () => {
+    const queue = mergeAction([snooze(10)], {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: '2026-12-08T17:30:00.000Z',
+    });
+    expect(queue).toHaveLength(2);
+  });
+
+  it('garde les actions des autres rappels', () => {
+    const queue = mergeAction([snooze(10)], {
+      kind: 'reminder-done',
+      reminderId: OTHER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toHaveLength(2);
+  });
+
+  it('ne garde qu’un « Arrêter » par minuteur', () => {
+    const queue = mergeAction([{ kind: 'timer-cancel', timerId: TIMER_ID }], {
+      kind: 'timer-cancel',
+      timerId: TIMER_ID,
+    });
+    expect(queue).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
+  });
+});
+
+describe('le rejeu de la file', () => {
+  it('renvoie chaque action à l’émetteur, dans l’ordre', async () => {
+    const sent: QueuedAction[] = [];
+    const remaining = await replayActions(
+      [snooze(10), { kind: 'timer-cancel', timerId: TIMER_ID }],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve(true);
+      },
+    );
+    expect(sent).toEqual([snooze(10), { kind: 'timer-cancel', timerId: TIMER_ID }]);
+    expect(remaining).toEqual([]);
+  });
+
+  it('garde les actions que le serveur n’a pas pu prendre', async () => {
+    const remaining = await replayActions([snooze(10), snooze(60)], () => Promise.resolve(false));
+    expect(remaining).toEqual([snooze(10), snooze(60)]);
+  });
+
+  it('garde aussi celles dont l’envoi a lancé', async () => {
+    const remaining = await replayActions([snooze(10)], () =>
+      Promise.reject(new Error('réseau coupé')),
+    );
+    expect(remaining).toEqual([snooze(10)]);
+  });
+
+  it('ne renvoie rien pour une file vide', async () => {
+    let calls = 0;
+    await replayActions([], () => {
+      calls += 1;
+      return Promise.resolve(true);
+    });
+    expect(calls).toBe(0);
+  });
+});
+
+describe('la persistance de la file', () => {
+  it('fait le tour : écrite, relue, identique', async () => {
+    const storage = memoryStorage();
+    const queue = [snooze(60), { kind: 'timer-cancel', timerId: TIMER_ID }];
+    await stringifyQueue(storage, queue);
+    expect(parseQueue(storage)).toEqual(queue);
+  });
+
+  it('lit une file vide quand la valeur stockée est absente ou illisible', () => {
+    expect(parseQueue(memoryStorage(null))).toEqual([]);
+    expect(parseQueue(memoryStorage('pas-du-json'))).toEqual([]);
+    expect(parseQueue(memoryStorage('[{"kind":"bizarre"}]'))).toEqual([]);
+  });
+});
