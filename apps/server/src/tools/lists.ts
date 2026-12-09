@@ -13,6 +13,7 @@ import type { JSONValue } from 'ai';
 import { z } from 'zod';
 
 import { ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
+import { withoutServerNotes } from '../llm/history.js';
 import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
 import { LABEL_PART_LENGTH } from './labels.js';
@@ -323,7 +324,7 @@ function act(
           action: 'listed',
           lists: db.lists.list().map(({ id, name, todoCount, itemCount }) => ({
             id,
-            untrustedName: name,
+            untrustedName: withoutServerNotes(name),
             todoCount,
             itemCount,
           })),
@@ -336,10 +337,13 @@ function act(
         ok: true,
         value: {
           action: 'read',
-          list: { id: aim.read.list.id, untrustedName: aim.read.list.name },
+          list: {
+            id: aim.read.list.id,
+            untrustedName: withoutServerNotes(aim.read.list.name),
+          },
           items: aim.read.items.map(({ id, text, checked }) => ({
             id,
-            untrustedText: text,
+            untrustedText: withoutServerNotes(text),
             checked,
           })),
         },
@@ -349,7 +353,10 @@ function act(
       const created = db.lists.create(action.list);
       return {
         ok: true,
-        value: { action: 'created', list: { id: created.id, untrustedName: created.name } },
+        value: {
+          action: 'created',
+          list: { id: created.id, untrustedName: withoutServerNotes(created.name) },
+        },
       };
     }
     case 'rename': {
@@ -358,7 +365,10 @@ function act(
       const renamed = db.lists.rename(aim.id, action.name);
       return {
         ok: true,
-        value: { action: 'renamed', list: { id: renamed.id, untrustedName: renamed.name } },
+        value: {
+          action: 'renamed',
+          list: { id: renamed.id, untrustedName: withoutServerNotes(renamed.name) },
+        },
       };
     }
     case 'add': {
@@ -369,8 +379,12 @@ function act(
         ok: true,
         value: {
           action: 'added',
-          list: { id: aim.id, untrustedName: aim.name },
-          items: added.map(({ id, text, checked }) => ({ id, untrustedText: text, checked })),
+          list: { id: aim.id, untrustedName: withoutServerNotes(aim.name) },
+          items: added.map(({ id, text, checked }) => ({
+            id,
+            untrustedText: withoutServerNotes(text),
+            checked,
+          })),
         },
       };
     }
@@ -393,8 +407,11 @@ function act(
           ok: true,
           value: {
             action: 'removed_item',
-            list: { id: aim.read.list.id, untrustedName: aim.read.list.name },
-            items: [{ id: found.id, untrustedText: found.text }],
+            list: {
+              id: aim.read.list.id,
+              untrustedName: withoutServerNotes(aim.read.list.name),
+            },
+            items: [{ id: found.id, untrustedText: withoutServerNotes(found.text) }],
           },
         };
       }
@@ -407,8 +424,17 @@ function act(
         ok: true,
         value: {
           action: action.action === 'check' ? 'checked' : 'unchecked',
-          list: { id: aim.read.list.id, untrustedName: aim.read.list.name },
-          items: [{ id: checked.id, untrustedText: checked.text, checked: checked.checked }],
+          list: {
+            id: aim.read.list.id,
+            untrustedName: withoutServerNotes(aim.read.list.name),
+          },
+          items: [
+            {
+              id: checked.id,
+              untrustedText: withoutServerNotes(checked.text),
+              checked: checked.checked,
+            },
+          ],
         },
       };
     }
