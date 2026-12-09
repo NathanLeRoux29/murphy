@@ -115,7 +115,7 @@ describe('GET /greetings', () => {
 
   it('serves the prepared greetings of the date at once, without the model', async () => {
     const stub = silentLlm();
-    const test = await buildTestApp({ llm: stub.llm });
+    const test = await buildTestApp({ llm: stub.llm, dbOptions: { now: () => NOW } });
     test.db.greetings.saveBatch(TODAY, [
       { period: 'morning', title: 'Bonjour !', subtitle: 'Bien dormi ?' },
       { period: 'evening', title: 'Bonsoir !', subtitle: 'Bien fatigué ?' },
@@ -133,7 +133,7 @@ describe('GET /greetings', () => {
 
   it('answers at once with an empty list, then with the batch once prepared', async () => {
     const stub = pendingLlm();
-    const test = await buildTestApp({ llm: stub.llm });
+    const test = await buildTestApp({ llm: stub.llm, dbOptions: { now: () => NOW } });
     const first = await get(test, `/greetings?date=${TODAY}`);
     expect(first.statusCode).toBe(200);
     expect(first.json()).toEqual({ greetings: [] });
