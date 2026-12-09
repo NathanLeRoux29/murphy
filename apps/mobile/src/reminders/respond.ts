@@ -138,25 +138,40 @@ function responseKey(response: ResponseLike): string {
   return `${response.notification.request.identifier}#${response.actionIdentifier ?? ''}`;
 }
 
+/**
+ * The responses being handled right now: the memory persisted on the phone only shows a write
+ * once it is done, so two identical responses launched together (the listener, and the initial
+ * response at start-up) both read an empty memory. This set is checked and filled in the same
+ * synchronous step, before any `await`, and emptied once the response is done — from then on
+ * the persisted memory takes over.
+ */
+const handling = new Set<string>();
+
 /** Handles one response of `expo-notifications`, with the notification's own identifier. */
 export async function respondToResponse(
   response: ResponseLike,
   deps: RespondDeps,
 ): Promise<'opened' | 'acted' | 'ignored'> {
   // Une même réponse peut arriver deux fois (l'écouteur, puis la réponse initiale sortie de la
-  // mémoire d'expo-notifications) : elle n'agit qu'une fois.
+  // mémoire d'expo-notifications) : elle n'agit qu'une fois — ni en parallèle (le Set ci-dessus,
+  // rempli avant tout `await`), ni de près en près (la mémoire persistée).
   const key = responseKey(response);
-  if (deps.seen !== undefined) {
-    if (seenKeys(deps.seen).includes(key)) return 'ignored';
-    await rememberResponse(deps.seen, key);
+  if (handling.has(key) || (deps.seen !== undefined && seenKeys(deps.seen).includes(key))) {
+    return 'ignored';
   }
-  return respondToData(
-    response.notification.request.content.data,
-    response.actionIdentifier,
-    deps,
-    response.notification.request.identifier,
-    response.notification.request.content.title ?? undefined,
-  );
+  handling.add(key);
+  try {
+    if (deps.seen !== undefined) await rememberResponse(deps.seen, key);
+    return await respondToData(
+      response.notification.request.content.data,
+      response.actionIdentifier,
+      deps,
+      response.notification.request.identifier,
+      response.notification.request.content.title ?? undefined,
+    );
+  } finally {
+    handling.delete(key);
+  }
 }
 
 /**

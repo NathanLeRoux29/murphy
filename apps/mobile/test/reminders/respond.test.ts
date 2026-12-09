@@ -189,6 +189,53 @@ describe('la réponse lue depuis la notification', () => {
   });
 });
 
+describe('une même réponse n’agit qu’une fois, même en parallèle', () => {
+  it('deux réponses identiques concurrentes : l’écriture du stockage étant asynchrone, l’action ne part qu’une fois', async () => {
+    // Comme SecureStore : la valeur n'est visible qu'une fois l'écriture faite, si bien que
+    // deux réponses lancées en parallèle (l'écouteur, puis la réponse initiale) lisent toutes
+    // deux une mémoire vide. Le dédoublonnage doit donc les départager avant tout `await`.
+    let stored: string | null = null;
+    const seen: QueueStorage = {
+      get: () => stored,
+      set: (value) =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            stored = value;
+            resolve();
+          }, 20);
+        }),
+    };
+    const actions: QueuedAction[] = [];
+    await Promise.all([
+      respondToResponse(
+        {
+          actionIdentifier: 'stop',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+            },
+          },
+        },
+        { ...deps(), act: (action) => (actions.push(action), Promise.resolve()), seen },
+      ),
+      respondToResponse(
+        {
+          actionIdentifier: 'stop',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+            },
+          },
+        },
+        { ...deps(), act: (action) => (actions.push(action), Promise.resolve()), seen },
+      ),
+    ]);
+    expect(actions).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
+  });
+});
+
 describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
   function storage(): QueueStorage {
     const box = { value: null as string | null };
