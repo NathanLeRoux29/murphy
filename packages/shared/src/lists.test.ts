@@ -43,8 +43,8 @@ describe('cleanListText', () => {
   });
 
   it('removes the hidden characters, the blank fillers standing for a space', () => {
-    expect(cleanListText('du​lait')).toBe('dulait');
-    expect(cleanListText('⠀du​lait')).toBe('dulait');
+    expect(cleanListText('du\u200Blait')).toBe('dulait');
+    expect(cleanListText('\u2800du\u200Blait')).toBe('dulait');
   });
 
   it('keeps the zero-width joiners and the emoji selector', () => {
@@ -69,7 +69,7 @@ describe('listNameSchema', () => {
   it.each([
     ['empty', ''],
     ['made of spaces', '   '],
-    ['made of hidden characters', '​​'],
+    ['made of hidden characters', '\u200B\u200B'],
     ['too long', 'x'.repeat(41)],
     ['too long once cleaned', `  ${'x'.repeat(41)}  `],
     ['not a string', 42],
@@ -86,7 +86,7 @@ describe('listItemTextSchema', () => {
 
   it.each([
     ['empty', ''],
-    ['made of spaces', ' ​ '],
+    ['made of spaces', ' \u200B '],
     ['too long', 'y'.repeat(121)],
     ['not a string', null],
   ])('refuses a %s text', (_label, text) => {

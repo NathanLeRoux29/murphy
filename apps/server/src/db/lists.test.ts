@@ -84,7 +84,7 @@ describe('ListStore', () => {
     it.each([
       ['empty', ''],
       ['made of spaces', '   '],
-      ['made of hidden characters', '​​'],
+      ['made of hidden characters', '\u200B\u200B'],
       ['too long', 'x'.repeat(MAX_LIST_NAME_LENGTH + 1)],
     ])('refuses a %s name', (_label, name) => {
       expect(refusal(() => db.lists.create(name))).toBe('invalid_name');
@@ -179,7 +179,7 @@ describe('ListStore', () => {
 
     it.each([
       ['empty', ''],
-      ['made of spaces and hidden characters', ' ​​ '],
+      ['made of spaces and hidden characters', ' \u200B\u200B '],
       ['too long', 'x'.repeat(MAX_LIST_ITEM_LENGTH + 1)],
     ])('refuses a %s text, nothing added', (_label, text) => {
       const { id } = seedList('Courses', ['Du lait']);
