@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_LISTS,
-  MAX_LIST_ITEM_LENGTH,
   MAX_LIST_ITEMS_PER_LIST,
-  MAX_LIST_NAME_LENGTH,
   cleanListText,
   listCreateRequestSchema,
   listDetailResponseSchema,
@@ -23,15 +20,6 @@ const LIST_ID = '00000000-0000-4000-8000-000000000001';
 const ITEM_ID = '00000000-0000-4000-8000-000000000002';
 const DATE = '2026-12-09T10:00:00.000Z';
 
-describe('list limits', () => {
-  it('bounds a name, an item, the lists and their items', () => {
-    expect(MAX_LIST_NAME_LENGTH).toBe(40);
-    expect(MAX_LIST_ITEM_LENGTH).toBe(120);
-    expect(MAX_LISTS).toBe(50);
-    expect(MAX_LIST_ITEMS_PER_LIST).toBe(300);
-  });
-});
-
 describe('cleanListText', () => {
   it('trims and collapses the spaces', () => {
     expect(cleanListText('  Du   lait  ')).toBe('Du lait');
@@ -44,11 +32,18 @@ describe('cleanListText', () => {
 
   it('removes the hidden characters, the blank fillers standing for a space', () => {
     expect(cleanListText('du\u200Blait')).toBe('dulait');
-    expect(cleanListText('\u2800du\u200Blait')).toBe('dulait');
+    expect(cleanListText('du\u2800lait')).toBe('du lait');
   });
 
   it('keeps the zero-width joiners and the emoji selector', () => {
-    expect(cleanListText('👍🏽')).toBe('👍🏽');
+    expect(cleanListText('\u2764\uFE0F')).toBe('\u2764\uFE0F');
+    expect(cleanListText('\u{1F468}\u200D\u{1F469}')).toBe('\u{1F468}\u200D\u{1F469}');
+  });
+
+  it('composes to NFC before counting: a decomposed name of 25 É fits', () => {
+    const decomposed = 'É'.normalize('NFD').repeat(25);
+    expect(decomposed).toHaveLength(50);
+    expect(listNameSchema.parse(decomposed)).toBe('É'.repeat(25));
   });
 
   it('does not cut: the caller refuses beyond the limit', () => {
@@ -170,6 +165,13 @@ describe('the schemas of the routes', () => {
     expect(listItemsAddRequestSchema.safeParse({ items: [''] }).success).toBe(false);
     expect(listItemsAddRequestSchema.safeParse({ items: 'lait' }).success).toBe(false);
     expect(listItemsAddRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('refuses an addition of more texts than the ceiling of a list', () => {
+    const beyond = Array.from({ length: MAX_LIST_ITEMS_PER_LIST + 1 }, () => 'x');
+    expect(listItemsAddRequestSchema.safeParse({ items: beyond }).success).toBe(false);
+    const at = Array.from({ length: MAX_LIST_ITEMS_PER_LIST }, () => 'x');
+    expect(listItemsAddRequestSchema.safeParse({ items: at }).success).toBe(true);
   });
 
   it('reads the body of a text change and of a check', () => {

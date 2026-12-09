@@ -33,7 +33,7 @@ const SPACING = /[\p{Cc}\p{Z}]+/gu;
  * the limit after this is the caller's to refuse.
  */
 export function cleanListText(value: string): string {
-  return withoutHiddenCharacters(value.replace(SPACING, ' '))
+  return withoutHiddenCharacters(value.normalize('NFC').replace(SPACING, ' '))
     .replace(SPACING, ' ')
     .replace(/ +/gu, ' ')
     .trim();
@@ -101,9 +101,9 @@ export const listsListResponseSchema = z.object({
 /** The body of a creation (`POST /lists`) or a rename (`PATCH /lists/:id`). */
 export const listCreateRequestSchema = z.object({ name: listNameSchema });
 
-/** The body of an addition of items (`POST /lists/:id/items`): one text at least. */
+/** The body of an addition of items (`POST /lists/:id/items`): 1 to `MAX_LIST_ITEMS_PER_LIST`. */
 export const listItemsAddRequestSchema = z.object({
-  items: z.array(listItemTextSchema).min(1),
+  items: z.array(listItemTextSchema).min(1).max(MAX_LIST_ITEMS_PER_LIST),
 });
 
 /** The body of a text change (`PATCH /lists/:listId/items/:itemId`). */

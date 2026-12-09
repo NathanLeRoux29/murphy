@@ -283,7 +283,14 @@ describe('lists routes', () => {
     it('refuses a body without a text (400)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');
-      for (const payload of [{}, { items: [] }, { items: [''] }, { items: 'lait' }]) {
+      const beyond = Array.from({ length: MAX_LIST_ITEMS_PER_LIST + 1 }, () => 'x');
+      for (const payload of [
+        {},
+        { items: [] },
+        { items: [''] },
+        { items: 'lait' },
+        { items: beyond },
+      ]) {
         const response = await app.inject({
           method: 'POST',
           url: `/lists/${list.id}/items`,
