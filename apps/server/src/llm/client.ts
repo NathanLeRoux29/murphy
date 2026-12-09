@@ -310,7 +310,8 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
       // « n'a pas pu ajouter des éléments… », not « a ajouté… » without a card. Defensive:
       // `toSdkTools` turns every failure, a throwing schema included, into a result, so an error
       // part for a call that ran would be a failure of the SDK itself.
-      const result = part.output as ToolResult | undefined;
+      const result: ToolResult | undefined =
+        part.type === 'tool-result' ? (part.output as ToolResult) : undefined;
       const failed =
         part.type === 'tool-error' ||
         isOutage(result) ||
@@ -360,8 +361,8 @@ function withoutUntrustedKeys(value: unknown): unknown {
   return value;
 }
 
-function isOutage(result: ToolResult): boolean {
-  return !result.ok && result.outage === true;
+function isOutage(result: ToolResult | undefined): boolean {
+  return result !== undefined && !result.ok && result.outage === true;
 }
 
 /** One of the tool's wordings, drawn at random, built for these arguments: only that one is. */
