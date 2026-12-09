@@ -79,7 +79,7 @@ export const reminderSchema = z.object({
   timeZone: z.string().min(1).max(64),
   repeat: reminderRepeatSchema,
   status: reminderStatusSchema,
-  /** The last time « Fait » was asked, `null` when never done nor cancelled. */
+  /** The last time « Fait » was asked, `null` when never done; a cancelled one keeps `null`. */
   doneAt: z.iso.datetime().nullable(),
 });
 
@@ -100,9 +100,10 @@ export const timerSchema = z.object({
  * - `GET /reminders/past`: `reminderListResponseSchema`, the most recently due first;
  * - `POST /reminders`: `createReminderRequestSchema`, answered with the reminder (`201`);
  * - `PATCH /reminders/:id`: `updateReminderRequestSchema`, answered with the reminder;
- * - `POST /reminders/:id/done`, `POST /reminders/:id/snooze` (`snoozeReminderRequestSchema`) and
- *   `POST /reminders/:id/cancel`: no creation body for the first and the last, answered with the
- *   reminder;
+ * - `POST /reminders/:id/done` (`reminderDoneRequestSchema`, the occurrence acknowledged — the
+ *   app should send it; without a body, the next occurrence follows from the instant read),
+ *   `POST /reminders/:id/snooze` (`snoozeReminderRequestSchema`) and `POST /reminders/:id/cancel`
+ *   (no body for the last), answered with the reminder;
  * - `GET /timers`: `timerListResponseSchema`, the next to end first;
  * - `POST /timers`: `createTimerRequestSchema`, answered with the timer (`201`);
  * - `POST /timers/:id/cancel`: no body, answered with the timer.
@@ -140,6 +141,9 @@ export const snoozeReminderRequestSchema = z.object({
   minutes: z.union([z.literal(10), z.literal(60)]),
 });
 
+/** The occurrence a « Fait » acknowledges: the `dueAt` the app read when the reminder rang. */
+export const reminderDoneRequestSchema = z.object({ dueAt: z.iso.datetime() });
+
 /** A timer launched by the app: how long it runs, and what it counts for, when said. */
 export const createTimerRequestSchema = z.object({
   label: reminderTextSchema.nullish(),
@@ -154,6 +158,7 @@ export type Timer = z.infer<typeof timerSchema>;
 export type CreateReminderRequest = z.infer<typeof createReminderRequestSchema>;
 export type UpdateReminderRequest = z.infer<typeof updateReminderRequestSchema>;
 export type SnoozeReminderRequest = z.infer<typeof snoozeReminderRequestSchema>;
+export type ReminderDoneRequest = z.infer<typeof reminderDoneRequestSchema>;
 export type CreateTimerRequest = z.infer<typeof createTimerRequestSchema>;
 export type ReminderListResponse = z.infer<typeof reminderListResponseSchema>;
 export type TimerListResponse = z.infer<typeof timerListResponseSchema>;

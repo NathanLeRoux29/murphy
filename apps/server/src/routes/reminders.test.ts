@@ -12,6 +12,8 @@ const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 
 const INVALID_REMINDER_BODY =
   'Le rappel demande un texte d’une ligne (1 à 120 caractères), une date en UTC et une répétition valides.';
+const INVALID_DONE_BODY =
+  'Le « Fait » précise l’occurrence acquittée : { "dueAt": "2026-12-14T08:00:00.000Z" }.';
 const CLOSED = 'Ce rappel est fait ou annulé : il ne se change plus.';
 
 function expectError(body: unknown, code: string, message: string): void {
@@ -210,6 +212,58 @@ describe('reminders routes', () => {
         headers: authHeaders,
       });
       expect(again.statusCode).toBe(409);
+    });
+
+    it('acknowledges the occurrence said by the body, without skipping after a catch-up', async () => {
+      const clock = Date.parse('2026-12-14T08:05:00.000Z');
+      const { app, authHeaders } = await buildTestApp({
+        dbOptions: { now: () => clock },
+      });
+      const id = reminderIdOf(
+        await app.inject({
+          method: 'POST',
+          url: '/reminders',
+          headers: authHeaders,
+          payload: {
+            text: 'Quotidien',
+            dueAt: '2026-12-14T08:00:00.000Z',
+            timeZone: 'UTC',
+            repeat: { kind: 'daily' },
+          },
+        }),
+      );
+      // The reading at 08:05 moves the reminder on to the next morning; the « Fait » carries the
+      // occurrence that rang, and the next ring does not skip a day.
+      const listed = await app.inject({ method: 'GET', url: '/reminders', headers: authHeaders });
+      expect(listed.statusCode).toBe(200);
+      const done = await app.inject({
+        method: 'POST',
+        url: `/reminders/${id}/done`,
+        headers: authHeaders,
+        payload: { dueAt: '2026-12-14T08:00:00.000Z' },
+      });
+      expect(done.statusCode).toBe(200);
+      expect(reminderSchema.parse(done.json()).dueAt).toBe('2026-12-15T08:00:00.000Z');
+    });
+
+    it('refuses a « Fait » body without the occurrence said', async () => {
+      const { app, authHeaders } = await buildTestApp();
+      const id = reminderIdOf(
+        await app.inject({
+          method: 'POST',
+          url: '/reminders',
+          headers: authHeaders,
+          payload: { text: 'Rappel', dueAt: '2026-12-14T08:00:00.000Z' },
+        }),
+      );
+      const done = await app.inject({
+        method: 'POST',
+        url: `/reminders/${id}/done`,
+        headers: authHeaders,
+        payload: {},
+      });
+      expect(done.statusCode).toBe(400);
+      expectError(done.json(), 'invalid_request', INVALID_DONE_BODY);
     });
 
     it('snoozes a reminder by ten minutes from now', async () => {

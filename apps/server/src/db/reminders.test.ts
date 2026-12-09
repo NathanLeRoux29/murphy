@@ -397,6 +397,41 @@ describe('ReminderStore', () => {
       expect(db.reminders.markDone(reminder.id).dueAt).toBe('2026-12-15T16:30:00.000Z');
     });
 
+    it('advances once when the occurrence said is the one that stands', () => {
+      // The daily 08:00 rang at 08:00; « Fait » at 08:05 with that occurrence: the next ring is
+      // tomorrow at 08:00, not the day after.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 7) + 5 * 60_000);
+      const done = db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
+      expect(done.dueAt).toBe('2026-12-15T06:00:00.000Z');
+      expect(done.doneAt).toBe('2026-12-14T06:05:00.000Z');
+    });
+
+    it('only writes « Fait » when the occurrence said is already behind', () => {
+      // The daily 08:00 rang, and a reading at 08:05 advanced it to the next morning: « Fait »
+      // with the occurrence that rang (08:00) must not skip that morning too. And a second
+      // « Fait » with the same occurrence moves nothing again.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 7) + 5 * 60_000);
+      expect(db.reminders.list()[0]?.dueAt).toBe('2026-12-15T06:00:00.000Z');
+      const done = db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
+      expect(done.dueAt).toBe('2026-12-15T06:00:00.000Z');
+      expect(done.doneAt).toBe('2026-12-14T06:05:00.000Z');
+      const again = db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
+      expect(again.dueAt).toBe('2026-12-15T06:00:00.000Z');
+      expect(again.doneAt).toBe('2026-12-14T06:05:00.000Z');
+    });
+
     it('refuses a reminder done twice, and an unknown one', () => {
       const reminder = db.reminders.create({
         text: 'Simple',

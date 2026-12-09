@@ -1,5 +1,6 @@
 import {
   MAX_ACTIVE_REMINDERS,
+  MAX_REMINDER_TEXT_LENGTH,
   MAX_RUNNING_TIMERS,
   MAX_TIMER_DURATION_MS,
   MIN_TIMER_DURATION_MS,
@@ -37,7 +38,7 @@ export class ReminderError extends Error {
 }
 
 /** Why a reminder's text is refused, for the owner: the rule of the memory's facts. */
-const INVALID_REMINDER_TEXT = `Le texte doit tenir sur une ligne, entre 1 et 120 caractères.`;
+const INVALID_REMINDER_TEXT = `Le texte doit tenir sur une ligne, entre 1 et ${String(MAX_REMINDER_TEXT_LENGTH)} caractères.`;
 const INVALID_TIMER_LABEL = `Le libellé doit tenir sur une ligne, entre 1 et 120 caractères.`;
 const INVALID_TIMER_DURATION = 'Le minuteur dure d’une seconde à vingt-quatre heures.';
 const INVALID_ZONE = 'Fuseau horaire inconnu.';
@@ -147,9 +148,13 @@ export interface ReminderStore {
   ): Reminder;
   /**
    * « Fait »: a simple reminder is done; a repeating one is set on its next occurrence and stays
-   * active, `doneAt` telling when it was last done.
+   * active, `doneAt` telling when it was last done. `occurrence` is the instant of the occurrence
+   * being acknowledged, the `dueAt` the app read when it rang: one already behind — the catch-up
+   * moved on between the ring and the « Fait », or the same occurrence acknowledged twice — only
+   * writes `doneAt`, and the next ring does not skip. Without it, the next occurrence follows
+   * from the instant of the « Fait »: the app should always say which occurrence it acknowledges.
    */
-  markDone(id: string): Reminder;
+  markDone(id: string, occurrence?: number): Reminder;
   /** Puts the next ring of an active reminder off, from now: the hour of the series stays. */
   snooze(id: string, minutes: 10 | 60): Reminder;
   /** Cancels an active reminder, which both lists leave. */
@@ -352,7 +357,7 @@ export function createReminderStore(
         );
       });
     },
-    markDone(id) {
+    markDone(id, occurrence) {
       return db.transaction(() => {
         const row = requireRow(id);
         const current = toReminder(row);
@@ -361,6 +366,12 @@ export function createReminderStore(
         const doneAt = now();
         if (current.repeat.kind === 'none') {
           return requireReminder(writeRow(id, { status: 'done', doneAt }));
+        }
+        if (occurrence !== undefined && occurrence < row.dueAt) {
+          // The occurrence acknowledged is already behind: the catch-up moved on between the
+          // ring and the « Fait », or this occurrence was acknowledged twice. The next ring,
+          // already set on the following one, does not skip.
+          return requireReminder(writeRow(id, { doneAt }));
         }
         const next = nextOccurrence({
           dueAt: row.dueAt,

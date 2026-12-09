@@ -1,6 +1,8 @@
 import {
   createReminderRequestSchema,
   createTimerRequestSchema,
+  MAX_REMINDER_TEXT_LENGTH,
+  reminderDoneRequestSchema,
   snoozeReminderRequestSchema,
   updateReminderRequestSchema,
   type Reminder,
@@ -22,8 +24,10 @@ interface ReminderRoutesOptions {
 const INVALID_REMINDER_ID = 'Identifiant de rappel invalide.';
 const INVALID_TIMER_ID = 'Identifiant de minuteur invalide.';
 const INVALID_BODY = 'Requête invalide.';
-const INVALID_REMINDER_BODY =
-  'Le rappel demande un texte d’une ligne (1 à 120 caractères), une date en UTC et une répétition valides.';
+const INVALID_REMINDER_BODY = `Le rappel demande un texte d’une ligne (1 à ${String(MAX_REMINDER_TEXT_LENGTH)} caractères), une date en UTC et une répétition valides.`;
+const INVALID_REMINDER_CHANGE = `La modification demande un texte d’une ligne (1 à ${String(MAX_REMINDER_TEXT_LENGTH)} caractères), une date en UTC, un fuseau ou une répétition valides.`;
+const INVALID_DONE_BODY =
+  'Le « Fait » précise l’occurrence acquittée : { "dueAt": "2026-12-14T08:00:00.000Z" }.';
 
 /** A refusal of the reminders or the timers as the HTTP error the app shows. */
 function httpError(error: ReminderError): AppError {
@@ -80,7 +84,7 @@ export const reminderRoutes: FastifyPluginCallback<ReminderRoutesOptions> = (app
   app.patch('/reminders/:id', (request): Reminder => {
     const id = parseId(request.params, INVALID_REMINDER_ID);
     const parsed = updateReminderRequestSchema.safeParse(request.body);
-    if (!parsed.success) throw invalidRequest(INVALID_BODY);
+    if (!parsed.success) throw invalidRequest(INVALID_REMINDER_CHANGE);
     return write(() =>
       db.reminders.update(id, {
         ...(parsed.data.text === undefined ? {} : { text: parsed.data.text }),
@@ -93,7 +97,15 @@ export const reminderRoutes: FastifyPluginCallback<ReminderRoutesOptions> = (app
 
   app.post('/reminders/:id/done', (request): Reminder => {
     const id = parseId(request.params, INVALID_REMINDER_ID);
-    return write(() => db.reminders.markDone(id));
+    // The occurrence acknowledged, the dueAt the app read when the reminder rang: without it, a
+    // reading that moved the reminder on between the ring and the « Fait » would skip one.
+    let occurrence: number | undefined;
+    if (request.body !== undefined) {
+      const parsed = reminderDoneRequestSchema.safeParse(request.body);
+      if (!parsed.success) throw invalidRequest(INVALID_DONE_BODY);
+      occurrence = instantOf(parsed.data.dueAt);
+    }
+    return write(() => db.reminders.markDone(id, occurrence));
   });
 
   app.post('/reminders/:id/snooze', (request): Reminder => {
