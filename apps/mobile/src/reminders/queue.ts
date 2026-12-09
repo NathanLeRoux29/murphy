@@ -48,10 +48,17 @@ function sameOccurrence(left: QueuedAction, right: QueuedAction): boolean {
 /**
  * Adds an action to the queue, the last one said winning: a « Fait » replaces a report of the
  * same occurrence, « Dans 1 h » replaces « Dans 10 min », and one « Arrêter » per timer is
- * enough. The actions of the other reminders and of the other occurrences are kept.
+ * enough. A « Fait » also clears the pending reports of the same reminder, whatever their
+ * occurrence: the reminder is done, its pending snoozes have no reason to ring. The actions of
+ * the other reminders and of the other timers are kept.
  */
 export function mergeAction(queue: readonly QueuedAction[], action: QueuedAction): QueuedAction[] {
-  const kept = queue.filter((known) => !sameOccurrence(known, action));
+  const kept = queue.filter((known) => {
+    if (action.kind === 'reminder-done') {
+      return known.kind === 'timer-cancel' || known.reminderId !== action.reminderId;
+    }
+    return !sameOccurrence(known, action);
+  });
   return [...kept, action];
 }
 

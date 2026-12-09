@@ -41,17 +41,33 @@ describe('la file d’attente : une seule action par occurrence', () => {
     expect(queue).toEqual([{ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE }]);
   });
 
+  it('« Fait » retire aussi les reports en attente du même rappel, occurrence passée comprise', () => {
+    // Le report d'hier attend encore, le « Fait » porte sur l'occurrence d'aujourd'hui : le
+    // rappel est fait, ses reports en attente n'ont plus de raison de sonner.
+    const queue = mergeAction([snooze(10), snooze(60, '2026-12-06T17:30:00.000Z')], {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toEqual([{ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE }]);
+  });
+
+  it('« Fait » garde les actions des autres rappels', () => {
+    const queue = mergeAction([snooze(10), { kind: 'timer-cancel', timerId: TIMER_ID }], {
+      kind: 'reminder-done',
+      reminderId: OTHER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toHaveLength(3);
+  });
+
   it('garde la dernière action : « Dans 1 h » remplace « Dans 10 min »', () => {
     const queue = mergeAction([snooze(10)], snooze(60));
     expect(queue).toEqual([snooze(60)]);
   });
 
-  it('garde les occurrences distinctes d’un même rappel', () => {
-    const queue = mergeAction([snooze(10)], {
-      kind: 'reminder-done',
-      reminderId: REMINDER_ID,
-      dueAt: '2026-12-08T17:30:00.000Z',
-    });
+  it('garde les occurrences distinctes d’un même rappel entre deux reports', () => {
+    const queue = mergeAction([snooze(10)], snooze(60, '2026-12-08T17:30:00.000Z'));
     expect(queue).toHaveLength(2);
   });
 
