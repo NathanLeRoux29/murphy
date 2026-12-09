@@ -1,0 +1,139 @@
+import { nextOccurrence, type Reminder, type Timer } from '@murphy/shared';
+
+import { reminderNotificationContent, timerNotificationContent } from './texts';
+
+/**
+ * The notifications the phone should carry, computed from what the server holds: pure, so the
+ * tests can read them like a calendar. The occurrences of a repeating reminder are the ones of
+ * the next thirty days, computed from the hour of the series (`seriesTime`, read in the
+ * reminder's time zone) — never from `dueAt` alone, which a report or a skipped hour moves away
+ * from the series. The first occurrence stays the `dueAt`; a missed one is not made up.
+ */
+
+/** The reminders and timers ring for the next thirty days, completed at each synchronisation. */
+export const PLANNING_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The identifiers of the two channels the app creates (the names shown are « Rappels » and « Minuteurs »). */
+export const REMINDERS_CHANNEL = 'rappels';
+export const TIMERS_CHANNEL = 'minuteurs';
+
+/** The stable key of one occurrence of a reminder: the identity a synchronisation aligns on. */
+export function reminderKey(reminderId: string, dueAt: string): string {
+  return `reminder:${reminderId}:${dueAt}`;
+}
+
+/** The stable key of a timer's notification. */
+export function timerKey(timerId: string): string {
+  return `timer:${timerId}`;
+}
+
+/** One notification the phone should carry: when it rings, on which channel, what it shows. */
+export interface DesiredNotification {
+  /** The stable key above: the same occurrence already scheduled is not scheduled again. */
+  key: string;
+  /** The instant the notification rings at, in milliseconds. */
+  date: number;
+  channelId: string;
+  title: string;
+  body: string;
+  /** What the buttons and the opening of the page read: the reminder or timer concerned. */
+  data: Record<string, string>;
+}
+
+/** The hour of the day a series rings at, as minutes since midnight, from its `HH:mm`. */
+function anchorMinutesOf(seriesTime: string): number {
+  return Number(seriesTime.slice(0, 2)) * 60 + Number(seriesTime.slice(3));
+}
+
+/**
+ * The instants a repeating reminder rings at within the horizon: the `dueAt` when it is still to
+ * come, the next occurrence otherwise (one ring, the missed ones are not made up), then the
+ * series' own hour day after day.
+ */
+function occurrencesOf(reminder: Reminder, now: number): number[] {
+  const dueAt = Date.parse(reminder.dueAt);
+  if (reminder.repeat.kind === 'none') return dueAt > now ? [dueAt] : [];
+  const anchorMinutes = anchorMinutesOf(reminder.seriesTime);
+  const horizon = now + PLANNING_HORIZON_MS;
+  const input = {
+    dueAt,
+    now,
+    anchorMinutes,
+    repeat: reminder.repeat,
+    timeZone: reminder.timeZone,
+  };
+  const instants: number[] = [];
+  let occurrence = dueAt > now ? dueAt : nextOccurrence(input);
+  while (occurrence <= horizon) {
+    instants.push(occurrence);
+    occurrence = nextOccurrence({ ...input, dueAt: occurrence });
+  }
+  return instants;
+}
+
+/** The reminders' notifications: one per occurrence within the horizon. */
+function desiredReminders(reminders: readonly Reminder[], now: number): DesiredNotification[] {
+  return reminders.flatMap((reminder) =>
+    occurrencesOf(reminder, now).map((occurrence) => {
+      const dueAt = new Date(occurrence).toISOString();
+      const content = reminderNotificationContent(reminder, occurrence);
+      return {
+        key: reminderKey(reminder.id, dueAt),
+        date: occurrence,
+        channelId: REMINDERS_CHANNEL,
+        title: content.title,
+        body: content.body,
+        data: { murphy: 'reminder', reminderId: reminder.id, dueAt },
+      };
+    }),
+  );
+}
+
+/** The timers' notifications: one per running timer that has not ended yet. */
+function desiredTimers(timers: readonly Timer[], now: number): DesiredNotification[] {
+  return timers
+    .filter((timer) => timer.status === 'running' && Date.parse(timer.endsAt) > now)
+    .map((timer) => {
+      const content = timerNotificationContent(timer);
+      return {
+        key: timerKey(timer.id),
+        date: Date.parse(timer.endsAt),
+        channelId: TIMERS_CHANNEL,
+        title: content.title,
+        body: content.body,
+        data: { murphy: 'timer', timerId: timer.id },
+      };
+    });
+}
+
+/** Everything the phone should carry, from what the server holds and the instant of the read. */
+export function desiredNotifications(
+  reminders: readonly Reminder[],
+  timers: readonly Timer[],
+  now: number,
+): DesiredNotification[] {
+  return [...desiredReminders(reminders, now), ...desiredTimers(timers, now)];
+}
+
+/** What a synchronisation does: the notifications to add, and the keys of those to cancel. */
+export interface Plan {
+  add: DesiredNotification[];
+  cancel: string[];
+}
+
+/**
+ * Aligns the wished notifications on the ones already scheduled: a key already there is kept
+ * untouched (a moved occurrence is a different key, so the old one is cancelled and the new one
+ * added), a missing one is added, a stale one is cancelled.
+ */
+export function planNotifications(
+  desired: readonly DesiredNotification[],
+  scheduledKeys: readonly string[],
+): Plan {
+  const wanted = new Set(desired.map((one) => one.key));
+  const scheduled = new Set(scheduledKeys);
+  return {
+    add: desired.filter((one) => !scheduled.has(one.key)),
+    cancel: scheduledKeys.filter((key) => !wanted.has(key)),
+  };
+}
