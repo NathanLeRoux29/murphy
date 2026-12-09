@@ -1,0 +1,294 @@
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { List, ListSummary } from '@murphy/shared';
+
+import { listsApi } from '../../api';
+import { attemptListChange } from '../../api/lists';
+import { failureMessage, failureOf } from '../../api/errors';
+import { ChevronRight, Plus } from '../../components/icons';
+import { Icon } from '../../components/Icon';
+import { ListNamePanel } from '../../components/ListNamePanel';
+import { MenuButton } from '../../components/MenuButton';
+import { listCountLabel } from '../../format/lists';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
+
+/** How the page's read stands: redone each time the screen comes on focus. */
+type Load =
+  | { stage: 'loading' }
+  | { stage: 'failed'; message: string }
+  | { stage: 'ready'; lists: ListSummary[] };
+
+/**
+ * The Lists screen (issue #276, maquette de l'étape 6, section 2) : the lists, with how many items
+ * each still has to do, « Nouvelle liste », and the empty state of the mockup. The page is read
+ * again each time it comes on focus (as Réglages re-read the agenda), so that what Murphy changed
+ * in the meantime shows. The rows open the list's own screen.
+ */
+export default function ListsScreen() {
+  const insets = useSafeAreaInsets();
+  const [load, setLoad] = useState<Load>({ stage: 'loading' });
+  const [creating, setCreating] = useState(false);
+
+  /** Reads the lists; also what « Réessayer » does after a failed read. */
+  const read = useCallback(() => {
+    let current = true;
+    listsApi
+      .listLists()
+      .then((lists) => {
+        if (current) setLoad({ stage: 'ready', lists });
+      })
+      .catch((error: unknown) => {
+        // Nothing stale is kept from an earlier read: the failure is said instead.
+        if (current) {
+          setLoad({ stage: 'failed', message: failureMessage(failureOf(error)) });
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  useFocusEffect(read);
+
+  /**
+   * A list was created: its row goes in at once (the creation's answer says so), with nothing to
+   * do yet, then the page is read again to take the server's order and counts. A failed re-read
+   * keeps the row: the list exists.
+   */
+  function created(list: List): void {
+    setCreating(false);
+    AccessibilityInfo.announceForAccessibility(`Liste créée : ${list.name}`);
+    setLoad((current) =>
+      current.stage === 'ready'
+        ? {
+            ...current,
+            lists: [...current.lists, { ...list, todoCount: 0, itemCount: 0 }],
+          }
+        : current,
+    );
+    void listsApi
+      .listLists()
+      .then((lists) => {
+        setLoad({ stage: 'ready', lists });
+      })
+      .catch(() => {
+        // The row was added from the creation's answer; a failed read keeps it there.
+      });
+  }
+
+  return (
+    <View testID="lists-screen" style={styles.screen}>
+      <View testID="lists-header" style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
+        <MenuButton />
+        <Text
+          testID="lists-title"
+          accessibilityRole="header"
+          style={styles.title}
+          numberOfLines={1}
+        >
+          Listes
+        </Text>
+      </View>
+      <ScrollView
+        style={styles.body}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom }]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
+        {load.stage === 'failed' && (
+          <>
+            <Text testID="lists-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
+              {load.message}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Réessayer"
+              style={styles.retryButton}
+              onPress={read}
+            >
+              <Text style={styles.retryText}>Réessayer</Text>
+            </Pressable>
+          </>
+        )}
+        {load.stage === 'ready' && (
+          <View testID="lists-content" style={styles.list}>
+            {load.lists.length === 0 ? (
+              <View style={styles.empty}>
+                <Text style={styles.emptyText}>
+                  Pas encore de liste. Crée-en une ici, ou demande à Murphy : “Fais-moi une liste de
+                  courses”.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.card}>
+                {load.lists.map((summary) => (
+                  <ListRow key={summary.id} summary={summary} />
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+        {load.stage !== 'loading' && (
+          <Pressable
+            testID="lists-new"
+            accessibilityRole="button"
+            accessibilityLabel="Nouvelle liste"
+            style={styles.addButton}
+            onPress={() => {
+              setCreating(true);
+            }}
+          >
+            <View style={styles.buttonContent}>
+              <Icon
+                icon={Plus}
+                size={iconSize.medium}
+                color={colors.accent}
+                testID="lists-new-icon"
+              />
+              <Text style={styles.addButtonText}>Nouvelle liste</Text>
+            </View>
+          </Pressable>
+        )}
+      </ScrollView>
+      {creating && (
+        <ListNamePanel
+          testID="lists-new"
+          title="Nouvelle liste"
+          hint="Une liste de choses à cocher : « Courses », « À faire »…"
+          save={async (name) => {
+            const outcome = await attemptListChange(() => listsApi.createList(name));
+            if (outcome.ok) created(outcome.value);
+            return outcome;
+          }}
+          onClose={() => {
+            setCreating(false);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+/**
+ * One list of the page: its name, how many items it still has to do, and its chevron. The name
+ * and the count are said together to screen readers.
+ */
+function ListRow({ summary }: { summary: ListSummary }) {
+  const count = listCountLabel(summary.todoCount, summary.itemCount);
+  return (
+    <Pressable
+      testID="lists-row"
+      accessibilityRole="button"
+      accessibilityLabel={`${summary.name}, ${count}`}
+      style={styles.row}
+      onPress={() => {
+        router.push(`/lists/${summary.id}`);
+      }}
+    >
+      <Text numberOfLines={1} style={styles.rowName}>
+        {summary.name}
+      </Text>
+      <Text style={styles.rowCount}>{count}</Text>
+      <Icon icon={ChevronRight} size={iconSize.small} color={colors.textSecondary} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[1],
+    paddingLeft: spacing[1],
+    paddingRight: spacing[2],
+    paddingBottom: spacing[2],
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  title: {
+    flex: 1,
+    color: colors.textStrong,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.heading,
+  },
+  body: { flex: 1 },
+  content: { padding: spacing[4], gap: spacing[3] },
+  list: { gap: spacing[3] },
+  hint: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
+  errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
+  retryButton: {
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    alignSelf: 'flex-start',
+    paddingHorizontal: spacing[4],
+  },
+  retryText: {
+    color: colors.accent,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
+  card: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.card,
+    overflow: 'hidden',
+  },
+  row: {
+    minHeight: MIN_TOUCH,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[3],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2],
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  rowName: {
+    // Le nom occupe la place : le compte et le chevron vont à droite, comme dans la maquette.
+    flex: 1,
+    color: colors.text,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.body,
+  },
+  rowCount: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  empty: {
+    alignItems: 'center',
+    gap: spacing[3],
+    paddingTop: spacing[10],
+    paddingBottom: spacing[4],
+  },
+  emptyText: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+    textAlign: 'center',
+  },
+  addButton: {
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: spacing[3],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+  },
+  addButtonText: {
+    flexShrink: 1,
+    color: colors.textStrong,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
+  /** The icon and the label of the add button, on one line. */
+  buttonContent: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
+});

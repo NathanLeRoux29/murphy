@@ -147,20 +147,12 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
-            name="lists"
-            options={{
-              title: 'Listes',
-              // Same reason as the settings screen.
-              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
-            }}
-          />
-          <Stack.Screen
             name="lists/[id]"
             options={{
-              // The list's own name, set by the screen once read.
-              title: 'Liste',
-              // Same reason as the settings screen.
-              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+              // La page dessine elle-même son en-tête (le nom de la liste, relu à chaque rendu,
+              // et le bouton « Menu de la liste »), comme les écrans du menu de côté : sous la
+              // barre d'état, pas de second bandeau natif.
+              headerShown: false,
             }}
           />
         </Stack>

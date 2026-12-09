@@ -12,10 +12,6 @@ export interface ListNamePanelProps {
   testID: string;
   /** « Nouvelle liste », or the list's name for a rename. */
   title: string;
-  /** The name the field starts with: none for a creation, the list's for a rename. */
-  initial: string;
-  /** « Créer » or « Renommer ». */
-  action: string;
   /** The hint under the field: what a list is for. */
   hint?: string;
   /** Saves the name the server cleaned; the panel stays open while it answers. */
@@ -24,21 +20,12 @@ export interface ListNamePanelProps {
 }
 
 /**
- * The panel that asks for a list's name: « Nouvelle liste », or the rename of a list. It waits
- * for the server: the panel stays open meanwhile, and shows the failure, if any, until the next
- * try. Android's back button and a press beside the panel close it, except while the server is
- * answering.
+ * The panel that asks for the name of a new list. It waits for the server: the panel stays open
+ * meanwhile, and shows the failure, if any, until the next try. Android's back button and a press
+ * beside the panel close it, except while the server is answering.
  */
-export function ListNamePanel({
-  testID,
-  title,
-  initial,
-  action,
-  hint,
-  save,
-  onClose,
-}: ListNamePanelProps) {
-  const [name, setName] = useState(initial);
+export function ListNamePanel({ testID, title, hint, save, onClose }: ListNamePanelProps) {
+  const [name, setName] = useState('');
   const { busy, error, setError, send, close } = useSender(onClose);
   // Cleaned like the server does, and refused when empty or too long, before any request.
   const parsed = listNameSchema.safeParse(name);
@@ -69,7 +56,7 @@ export function ListNamePanel({
       <SheetError message={error} />
       <View style={sheetStyles.choices}>
         <SheetAction label="Annuler" disabled={busy} onPress={close} />
-        <SheetAction label={action} busy={busy} disabled={!parsed.success} onPress={submit} />
+        <SheetAction label="Créer" busy={busy} disabled={!parsed.success} onPress={submit} />
       </View>
     </BottomSheet>
   );

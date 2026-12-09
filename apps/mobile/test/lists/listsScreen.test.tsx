@@ -45,28 +45,6 @@ function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
 }
 
-interface HostNode {
-  type: string;
-  props: Record<string, unknown>;
-  children?: (HostNode | string)[] | null;
-}
-
-/** Props of the first native element of this type in the rendered tree. */
-function hostProps(type: string): Record<string, unknown> {
-  const pending: unknown[] = [screen.toJSON()];
-  while (pending.length > 0) {
-    const node = pending.shift();
-    if (Array.isArray(node)) {
-      pending.push(...(node as unknown[]));
-    } else if (node !== null && typeof node === 'object') {
-      const host = node as HostNode;
-      if (host.type === type) return host.props;
-      pending.push(...(host.children ?? []));
-    }
-  }
-  throw new Error(`Aucun élément ${type} dans l’arbre rendu`);
-}
-
 /** Opens the screen on this fake server's lists; the requests it received come back. */
 async function openScreen(
   state: ListsState = initialState(),
@@ -108,11 +86,42 @@ afterEach(() => {
 });
 
 describe('écran Listes', () => {
-  it('s’intitule « Listes »', async () => {
+  it('s’intitule « Listes » dans son en-tête dessiné', async () => {
     await openScreen();
 
-    // La pile native porte le titre dans la configuration de l'en-tête, pas dans un texte.
-    expect(hostProps('RNSScreenStackHeaderConfig')).toMatchObject({ title: 'Listes' });
+    // L'en-tête est dessiné par l'écran : le ☰ ouvre le menu de côté, comme dans la maquette.
+    expect(screen.getByTestId('lists-title')).toHaveTextContent('Listes');
+  });
+
+  it('n’a pas d’en-tête natif', async () => {
+    await openScreen();
+
+    // Le titre porte par l'écran : la pile native ne dessine rien au-dessus.
+    const pending: unknown[] = [screen.toJSON()];
+    const titles: string[] = [];
+    while (pending.length > 0) {
+      const node = pending.shift();
+      if (Array.isArray(node)) {
+        pending.push(...(node as unknown[]));
+        continue;
+      }
+      if (node === null || typeof node !== 'object') continue;
+      const host = node as { type: string; props: Record<string, unknown>; children?: unknown[] };
+      if (host.type === 'RNSScreenStackHeaderConfig' && typeof host.props['title'] === 'string') {
+        titles.push(host.props.title);
+      }
+      pending.push(...(host.children ?? []));
+    }
+    // Le groupe du menu porte une configuration morte (« (drawer) ») : jamais « Listes ».
+    expect(titles).toEqual(expect.not.arrayContaining(['Listes']));
+  });
+
+  it('ouvre le menu de côté depuis son ☰', async () => {
+    await openScreen();
+
+    await press('Ouvrir le menu');
+
+    expect(screen.getByTestId('drawer-content')).toBeOnTheScreen();
   });
 
   it('montre les listes dans l’ordre du serveur, avec leur compte', async () => {
@@ -123,6 +132,21 @@ describe('écran Listes', () => {
     expect(rows[0]?.props['accessibilityLabel']).toBe('À faire, 1 à faire');
     expect(rows[1]?.props['accessibilityLabel']).toBe('Courses, 4 à faire');
     expect(rows[2]?.props['accessibilityLabel']).toBe('Idées cadeaux, tout est fait');
+  });
+
+  it('pousse le compte et le chevron à droite du nom, comme dans la maquette', async () => {
+    await openScreen();
+
+    expect(flatStyle(screen.getByText('Courses'))).toMatchObject({ flex: 1 });
+  });
+
+  it('peint le « + » de « Nouvelle liste » à la couleur d’accent', async () => {
+    await openScreen();
+
+    expect(screen.getByTestId('lists-new-icon', { includeHiddenElements: true })).toHaveProp(
+      'stroke',
+      colors.accent,
+    );
   });
 
   it('montre « Chargement… » pendant la lecture', async () => {
@@ -151,6 +175,51 @@ describe('écran Listes', () => {
       screen.getByText('Murphy fait dodo : impossible de joindre le serveur.'),
     ).toBeOnTheScreen();
     expect(screen.queryByTestId('lists-row')).toBeNull();
+  });
+
+  it('après un échec de lecture, propose « Réessayer » et garde « Nouvelle liste »', async () => {
+    let fail = true;
+    await openScreen(
+      initialState(),
+      (request) =>
+        fail && request.method === 'GET' && request.path === '/lists'
+          ? new Response(null, { status: 500 })
+          : undefined,
+      'lists-failed',
+    );
+
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Nouvelle liste' })).toBeOnTheScreen();
+
+    fail = false;
+    await press('Réessayer');
+
+    await screen.findByTestId('lists-content');
+    expect(screen.queryByTestId('lists-failed')).toBeNull();
+  });
+
+  it('une liste créée apparaît tout de suite, même si la relecture échoue', async () => {
+    let created = false;
+    await openScreen(initialState(), (request) => {
+      if (request.method === 'POST' && request.path === '/lists') {
+        created = true;
+        return undefined;
+      }
+      return created && request.method === 'GET' && request.path === '/lists'
+        ? new Response(null, { status: 500 })
+        : undefined;
+    });
+
+    await press('Nouvelle liste');
+    await fireEvent.changeText(screen.getByTestId('lists-new-name'), 'Épicerie');
+    await fireEvent.press(screen.getByRole('button', { name: 'Créer' }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('lists-new-panel')).toBeNull();
+    });
+    // La relecture a échoué : la ligne créée par la réponse du serveur reste en place.
+    await screen.findByText('Épicerie');
+    expect(screen.getAllByTestId('lists-row')).toHaveLength(4);
   });
 
   it('ouvre la liste pressée', async () => {
