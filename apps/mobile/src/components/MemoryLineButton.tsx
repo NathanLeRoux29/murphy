@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 
 import { memoryLine, memoryLineHint } from '../format/memoryLine';
 import type { ChatMemoryEvent } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { commonStyles, HIDDEN } from './common';
-
-const ICON_SIZE = 16;
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { commonStyles } from './common';
+import { Icon } from './Icon';
+import { Bookmark, ChevronRight } from './icons';
 
 interface LineProps {
   label: string;
@@ -19,8 +18,8 @@ interface LineProps {
 }
 
 /**
- * A line of option A of the mockup (the discreet line): the bookmark, the text, « › »; a button of
- * 44 px, read as a whole, the bookmark and « › » for the eye only.
+ * A line of option A of the mockup (the discreet line): the bookmark, the text, the chevron. A
+ * button of 44 px, read as a whole; the bookmark and the chevron are for the eye only.
  */
 function Line({ label, hint, gone, onPress, children }: LineProps) {
   return (
@@ -31,21 +30,15 @@ function Line({ label, hint, gone, onPress, children }: LineProps) {
       style={styles.line}
       onPress={onPress}
     >
-      <View testID="memory-line-icon" {...HIDDEN}>
-        <Svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24">
-          <Path
-            d="M6 3h12v18l-6-4-6 4z"
-            fill="none"
-            stroke={gone ? colors.textSecondary : colors.accent}
-            strokeWidth={2}
-            strokeLinejoin="round"
-          />
-        </Svg>
+      <View testID="memory-line-icon">
+        <Icon
+          icon={Bookmark}
+          size={iconSize.small}
+          color={gone ? colors.textSecondary : colors.accent}
+        />
       </View>
       {children}
-      <Text style={styles.chevron} {...HIDDEN}>
-        ›
-      </Text>
+      <Icon icon={ChevronRight} size={iconSize.small} color={colors.textSecondary} />
     </Pressable>
   );
 }
@@ -56,8 +49,9 @@ export interface MemoryLineButtonProps {
 }
 
 /**
- * One line, « Murphy a retenu : Habite à Annecy › »: under the reply, and in the list of a grouped
- * line. A fact gone is struck out, which screen readers do not say: the verb carries the meaning.
+ * One line, « Murphy a retenu : Habite à Annecy », its chevron at the end: under the reply, and
+ * in the list of a grouped line. A fact gone is struck out, which screen readers do not say: the
+ * verb carries the meaning.
  */
 export function MemoryLineButton({ event, onPress }: MemoryLineButtonProps) {
   const parts = memoryLine(event);
@@ -72,7 +66,7 @@ export function MemoryLineButton({ event, onPress }: MemoryLineButtonProps) {
   );
 }
 
-/** The grouped line, « Murphy a retenu 3 choses › », which opens the list of the lines. */
+/** The grouped line, « Murphy a retenu 3 choses », which opens the list of the lines. */
 export function MemoryGroupButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Line label={label} hint="Ouvre la liste" gone={false} onPress={onPress}>
@@ -98,5 +92,4 @@ const styles = StyleSheet.create({
     fontSize: fontSize.caption,
   },
   lead: { color: colors.text, fontFamily: fontFamily.semiBold },
-  chevron: { color: colors.textSecondary, fontSize: fontSize.body },
 });

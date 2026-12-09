@@ -1,10 +1,12 @@
 import { useNavigation } from 'expo-router';
 import type { DrawerNavigationProp } from 'expo-router/drawer';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
-import { colors, fontSize, MIN_TOUCH } from '../theme';
+import { colors, iconSize, MIN_TOUCH } from '../theme';
+import { Icon } from './Icon';
+import { Menu } from './icons';
 
-/** The ☰ button of a screen's header: it opens the side menu. */
+/** The menu button of a screen's header: it opens the side menu. */
 export function MenuButton() {
   const navigation = useNavigation<DrawerNavigationProp<Record<string, object | undefined>>>();
   return (
@@ -16,7 +18,7 @@ export function MenuButton() {
         navigation.openDrawer();
       }}
     >
-      <Text style={styles.icon}>☰</Text>
+      <Icon icon={Menu} size={iconSize.header} color={colors.textStrong} testID="menu-icon" />
     </Pressable>
   );
 }
@@ -28,5 +30,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  icon: { color: colors.textStrong, fontSize: fontSize.title },
 });

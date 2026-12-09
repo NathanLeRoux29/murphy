@@ -19,8 +19,7 @@ describe('contenu de la carte d’une issue', () => {
       confirmLabel: 'Créer l’issue',
       runningText: 'Création sur GitHub…',
       failedText: 'GitHub n’a pas confirmé la création. Ta proposition est gardée.',
-      linkLabel: 'Voir sur GitHub ↗',
-      linkSpokenLabel: 'Voir sur GitHub',
+      linkLabel: 'Voir sur GitHub',
       cancelledText: 'Tu as annulé cette issue.',
       editable: true,
     });
@@ -52,7 +51,7 @@ describe('contenu de la carte d’une issue', () => {
 
   it('la ligne d’une issue créée reprend le libellé du résultat, sans « # » à voix haute', () => {
     expect(actionContent(createdIssue()).line).toEqual({
-      mark: '✓',
+      mark: 'done',
       lead: 'Issue #182 créée',
       label: `Issue 182 créée : ${TITLE}. Ouvrir le détail`,
     });
@@ -63,7 +62,7 @@ describe('contenu de la carte d’une issue', () => {
     expect(actionContent(issueAction({ state: 'done' })).line?.lead).toBe('Issue créée');
     expect(actionContent(issueAction({ state: 'cancelled' }))).toMatchObject({
       line: {
-        mark: '⊘',
+        mark: 'cancelled',
         lead: 'Issue annulée',
         label: `Issue annulée : ${TITLE}. Ouvrir le détail`,
       },
@@ -94,8 +93,7 @@ describe('contenu générique', () => {
       confirmLabel: 'Confirmer',
       runningText: 'En cours…',
       failedText: 'Le résultat n’est pas confirmé. Ta proposition est gardée.',
-      linkLabel: 'Ouvrir ↗',
-      linkSpokenLabel: 'Ouvrir',
+      linkLabel: 'Ouvrir',
       cancelledText: 'Tu as annulé cette action.',
       editable: false,
     });
@@ -104,7 +102,7 @@ describe('contenu générique', () => {
   it('ses lignes réduites et ses annonces', () => {
     const done = { ...other, state: 'done' as const, result: { label: 'Rendez-vous ajouté' } };
     expect(actionContent(done).line).toEqual({
-      mark: '✓',
+      mark: 'done',
       lead: 'Rendez-vous ajouté',
       label: 'Rendez-vous ajouté : Dentiste mardi. Ouvrir le détail',
     });

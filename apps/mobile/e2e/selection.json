@@ -13,6 +13,7 @@
     "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages"
   },
   "paths": {
+    "apps/mobile/src/components/icons.ts": ["*"],
     "apps/mobile/README.md": [],
     "apps/mobile/test/": [],
     "apps/mobile/e2e/photo-de-test.png": ["photos"],
@@ -81,16 +82,7 @@
       "photos",
       "agenda"
     ],
-    "apps/mobile/src/components/common.ts": [
-      "discussion",
-      "sources",
-      "recherche",
-      "memoire",
-      "signaler",
-      "outils",
-      "photos",
-      "agenda"
-    ],
+    "apps/mobile/src/components/common.ts": ["*"],
     "apps/mobile/src/components/CountedField.tsx": [
       "discussion",
       "sources",
@@ -205,17 +197,6 @@
       "hors-ligne"
     ],
     "apps/mobile/src/components/PendingPhotos.tsx": [
-      "discussion",
-      "sources",
-      "recherche",
-      "memoire",
-      "signaler",
-      "outils",
-      "photos",
-      "agenda",
-      "hors-ligne"
-    ],
-    "apps/mobile/src/components/PhotoIcons.tsx": [
       "discussion",
       "sources",
       "recherche",
@@ -442,7 +423,8 @@
       "outils",
       "photos",
       "agenda"
-    ]
+    ],
+    "apps/mobile/src/components/Icon.tsx": ["*"]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",

@@ -134,6 +134,26 @@ describe('message de Murphy', () => {
     expect(screen.getByText('farine')).toBeOnTheScreen();
   });
 
+  it('aligne le texte des listes à puces sur celui des listes numérotées', async () => {
+    await renderReply('Courses :\n\n- œufs\n- farine\n\n1. une pinnacle\n2. deux pincées');
+
+    // La boîte du marqueur des puces a la même largeur que celle des numéros : le texte des deux
+    // sortes de listes part du même bord. La puce ne touche pas la première lettre.
+    const lines = screen.getAllByTestId('marked-list-item');
+    expect(lines).toHaveLength(4);
+    const boxOf = (line: TestInstance): number => {
+      const box = within(line).getByTestId('marker-box', { includeHiddenElements: true });
+      const style = StyleSheet.flatten(box.props['style'] as ViewStyle) ?? {};
+      return Number(style.width ?? 0);
+    };
+    const [bulletLine, , numberLine] = lines;
+    if (bulletLine === undefined || numberLine === undefined) throw new Error('Listes absentes');
+    const bullets = boxOf(bulletLine);
+    const numbers = boxOf(numberLine);
+    expect(bullets).toBe(numbers);
+    expect(bullets).toBeCloseTo(3 * fontSize.body * 0.6);
+  });
+
   it('ouvre un lien web dans le navigateur', async () => {
     await renderReply('Voir [la recette](https://example.com/crepes).');
 

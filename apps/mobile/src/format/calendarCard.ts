@@ -264,17 +264,17 @@ export function calendarContent(action: Action, card: CalendarCard): ActionConte
     : slotLong(event);
   const headerLabel = `${words.heading} : ${title}, ${span}`;
   const doneLine: FoldedLine = {
-    mark: '✓',
+    mark: 'done',
     lead: words.doneLead,
     label: lineLabel(card, words.doneLead),
   };
   const cancelledLine: FoldedLine = {
-    mark: '⊘',
+    mark: 'cancelled',
     lead: words.cancelledLead,
     label: lineLabel(card, words.cancelledLead),
   };
   const goneLine: FoldedLine = {
-    mark: '⊘',
+    mark: 'cancelled',
     lead: FAILURES.gone.announcement,
     label: lineLabel(card, FAILURES.gone.announcement),
   };
@@ -311,8 +311,7 @@ export function calendarContent(action: Action, card: CalendarCard): ActionConte
       action.failure === undefined
         ? GENERIC_FAILURE.announcement
         : (failure ?? GENERIC_FAILURE).announcement,
-    linkLabel: 'Voir dans Google Agenda ↗',
-    linkSpokenLabel: 'Voir dans Google Agenda',
+    linkLabel: 'Voir dans Google Agenda',
     cancelledText: words.cancelledText,
     line,
     lineTitle: lineTitle(card),
