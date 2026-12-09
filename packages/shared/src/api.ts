@@ -4,6 +4,7 @@ import { displayTextSchema, toolNameSchema } from './display';
 import { messageMemorySchema } from './memory';
 import { MAX_PHOTOS_PER_MESSAGE, photoSchema } from './photos';
 import { sourceListSchema } from './streamEvents';
+import { listToolResultSchema } from './lists';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -27,6 +28,12 @@ export const activityEntrySchema = z.object({
   tool: toolNameSchema.optional(),
   label: displayTextSchema,
   state: activityStateSchema,
+  /**
+   * The structured result of an action of Murphy on the lists (`listToolResultSchema`), kept with
+   * the bubble for the small card the app shows in the conversation; absent from an older server,
+   * and from a bubble without such a result.
+   */
+  list: listToolResultSchema.optional(),
 });
 /**
  * The most tool calls the server runs for one reply, every tool counted, those without a bubble

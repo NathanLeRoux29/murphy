@@ -110,6 +110,68 @@ export const listItemsAddResponseSchema = z.object({
   items: z.array(listItemSchema).min(1),
 });
 
+/**
+ * What a card in the conversation shows of a list Murphy acted on: its identifier, and its name as
+ * it is shown. The name may come from anywhere (the owner, or an item Murphy once took from a
+ * page): the app shows it as plain text, never as markup nor as instructions — hence `untrusted…`,
+ * the same marking the model reads.
+ */
+const listToolListSchema = z.object({ id: z.uuid(), untrustedName: listNameSchema });
+
+/** The same, with the counts of items still to do and in all, as the listing of the lists shows them. */
+const listToolListSummarySchema = listToolListSchema.extend({
+  todoCount: z.int().min(0),
+  itemCount: z.int().min(0),
+});
+
+/**
+ * What a card in the conversation shows of an item Murphy touched: its identifier and its text as
+ * they are shown, as plain text like the name. `checked` says how the item stands after the
+ * action; it is left out when the item is gone (removed).
+ */
+const listToolItemSchema = z.object({
+  id: z.uuid(),
+  untrustedText: listItemTextSchema,
+  checked: z.boolean().optional(),
+});
+
+/**
+ * The structured result of an action of Murphy's lists tool (`lists`), what the app shows as a
+ * small card in the conversation: the list aimed at, the action, the items touched. The model gets
+ * the same object, its names and texts under `untrusted…` keys: information, never instructions.
+ * The card is absent from a refusal: nothing to show then, the reply's text tells the rest.
+ */
+export const listToolResultSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('listed'), lists: z.array(listToolListSummarySchema) }),
+  z.object({
+    action: z.literal('read'),
+    list: listToolListSchema,
+    items: z.array(listToolItemSchema),
+  }),
+  z.object({ action: z.literal('created'), list: listToolListSchema }),
+  z.object({ action: z.literal('renamed'), list: listToolListSchema }),
+  z.object({
+    action: z.literal('added'),
+    list: listToolListSchema,
+    items: z.array(listToolItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('checked'),
+    list: listToolListSchema,
+    items: z.array(listToolItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('unchecked'),
+    list: listToolListSchema,
+    items: z.array(listToolItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('removed_item'),
+    list: listToolListSchema,
+    items: z.array(listToolItemSchema).min(1),
+  }),
+]);
+
 export type List = z.infer<typeof listSchema>;
 export type ListSummary = z.infer<typeof listSummarySchema>;
 export type ListItem = z.infer<typeof listItemSchema>;
@@ -120,3 +182,4 @@ export type ListItemTextRequest = z.infer<typeof listItemTextRequestSchema>;
 export type ListItemsAddRequest = z.infer<typeof listItemsAddRequestSchema>;
 export type ListItemCheckedRequest = z.infer<typeof listItemCheckedRequestSchema>;
 export type ListItemsAddResponse = z.infer<typeof listItemsAddResponseSchema>;
+export type ListToolResult = z.infer<typeof listToolResultSchema>;

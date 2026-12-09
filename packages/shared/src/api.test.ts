@@ -142,6 +142,27 @@ describe('message activity', () => {
     }
   });
 
+  it('keeps the card of an action on the lists with the bubble, and reads an older one without it', () => {
+    const card = {
+      action: 'added',
+      list: { id: ID, untrustedName: 'Courses' },
+      items: [{ id: OTHER_ID, untrustedText: 'Du lait', checked: false }],
+    };
+    const entry = {
+      tool: 'lists',
+      label: 'a ajouté des éléments à « Courses »',
+      state: 'done',
+      list: card,
+    };
+    expect(messageActivitySchema.parse([entry])).toEqual([entry]);
+    expect(messageActivitySchema.parse([{ label: 'a', state: 'done' }])).toEqual([
+      { label: 'a', state: 'done' },
+    ]);
+    expect(() => messageActivitySchema.parse([{ ...entry, list: { action: 'added' } }])).toThrow(
+      ZodError,
+    );
+  });
+
   it('rejects a message whose activity is malformed', () => {
     expect(() => messageSchema.parse({ ...message, activity: [{ label: 'a' }] })).toThrow(ZodError);
     expect(() => messageSchema.parse({ ...message, activity: null })).toThrow(ZodError);
