@@ -61,8 +61,8 @@ function dbRacingOnRead(inner: DrizzleDb, flip: () => void): DrizzleDb {
   return new Proxy(inner, {
     get(target, property): unknown {
       if (property !== 'select') return Reflect.get(target, property);
-      const select = Reflect.get(target, property);
-      return (...selectArgs: unknown[]) => wrap(select.apply(target, selectArgs));
+      const select = Reflect.get(target, property) as (...selectArgs: unknown[]) => object;
+      return (...selectArgs: unknown[]) => wrap(select.bind(target)(...selectArgs));
     },
   });
 }
