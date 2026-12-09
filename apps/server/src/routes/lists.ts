@@ -1,10 +1,8 @@
 import {
   listNameRequestSchema,
-  listDetailResponseSchema,
   listItemCheckedRequestSchema,
   listItemTextRequestSchema,
   listItemsAddRequestSchema,
-  listItemsAddResponseSchema,
   type ListDetailResponse,
   type ListItemsAddResponse,
   type ListsListResponse,
@@ -84,7 +82,7 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
     const id = parseId(request.params, INVALID_LIST_ID);
     const read = db.lists.get(id);
     if (read === undefined) throw notFound(LIST_NOT_FOUND);
-    return listDetailResponseSchema.parse(read);
+    return read;
   });
 
   app.patch('/lists/:id', (request) => {
@@ -104,7 +102,7 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
     if (!parsed.success) throw invalidRequest(INVALID_ITEM_TEXT);
     const items = write(() => db.lists.addItems(id, parsed.data.items));
     void reply.code(201);
-    return listItemsAddResponseSchema.parse({ items });
+    return { items };
   });
 
   app.patch('/lists/:id/items/:itemId', (request) => {
@@ -123,14 +121,12 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
 
   app.delete('/lists/:id/items/:itemId', (request, reply) => {
     const { id, itemId } = ids(request.params);
-    if (db.lists.get(id) === undefined) throw notFound(LIST_NOT_FOUND);
-    if (!db.lists.removeItem(id, itemId)) throw notFound(LIST_ITEM_NOT_FOUND);
+    if (!write(() => db.lists.removeItem(id, itemId))) throw notFound(LIST_ITEM_NOT_FOUND);
     return reply.code(204).send();
   });
 
   app.delete('/lists/:id/checked', (request, reply) => {
     const id = parseId(request.params, INVALID_LIST_ID);
-    if (db.lists.get(id) === undefined) throw notFound(LIST_NOT_FOUND);
     write(() => db.lists.clearChecked(id));
     return reply.code(204).send();
   });

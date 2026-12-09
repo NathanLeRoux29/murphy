@@ -108,7 +108,10 @@ export interface ListStore {
    * the end of the to-do ones). Checking an already checked item changes nothing.
    */
   setItemChecked(listId: string, itemId: string, checked: boolean): ListItem;
-  /** Removes an item: `false` when the list holds none with that identifier. */
+  /**
+   * Removes an item: `false` when the list holds none with that identifier; refused when the list
+   * is not there.
+   */
   removeItem(listId: string, itemId: string): boolean;
   /** Removes every checked item of a list, the to-do ones untouched: how many went. */
   clearChecked(id: string): number;
@@ -347,6 +350,7 @@ export function createListStore(
     },
     removeItem(listId, itemId) {
       const removed = db.transaction(() => {
+        requireList(listId);
         if (findItem(listId, itemId) === undefined) return false;
         db.delete(listItems)
           .where(and(eq(listItems.listId, listId), eq(listItems.id, itemId)))
