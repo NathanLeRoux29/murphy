@@ -1,6 +1,6 @@
 import type { ListSummary } from '@murphy/shared';
 import { render } from '@testing-library/react-native';
-import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import {
@@ -22,6 +22,12 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un téléphone avec une barre d'état et une barre de gestes : les marges doivent être appliquées.
+const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
@@ -111,7 +117,7 @@ function panel() {
 }
 
 function entry() {
-  return screen.getByRole('button', { name: 'Listes' });
+  return screen.getByRole('button', { name: /^Listes/ });
 }
 
 describe('le menu des outils', () => {
@@ -133,12 +139,66 @@ describe('le menu des outils', () => {
     expect(screen.getByText('5 à faire')).toBeOnTheScreen();
   });
 
+  it('dit le compteur sur l’étiquette de l’entrée « Listes »', async () => {
+    await setup();
+    await openDrawer();
+
+    // Comme sur les lignes de la page Listes : le nom et le compte se disent ensemble.
+    expect(entry().props['accessibilityLabel']).toBe('Listes, 5 à faire');
+  });
+
+  it('laisse la place à la barre d’état et à la barre de gestes dans le panneau', async () => {
+    await setup();
+    await openDrawer();
+
+    expect(flatStyle(panel())).toMatchObject({
+      paddingTop: INSETS.top + 16,
+      paddingBottom: INSETS.bottom,
+    });
+  });
+
+  it('pousse le compteur à droite du nom, comme dans la maquette', async () => {
+    await setup();
+    await openDrawer();
+
+    expect(flatStyle(screen.getByText('Listes'))).toMatchObject({ flex: 1 });
+  });
+
+  it('glisse depuis la droite plutôt que d’apparaître en fondu', async () => {
+    await setup();
+
+    await openDrawer();
+
+    // Le voile fond toujours, mais le Modal lui-même n'anime plus rien : le panneau glisse.
+    expect(drawer().props['animationType']).toBe('none');
+    await waitFor(() => {
+      const style = StyleSheet.flatten(panel().props['style'] as StyleProp<ViewStyle>) ?? {};
+      expect(style.transform).toEqual([{ translateX: 0 }]);
+    });
+  });
+
+  it('lit le panneau avant la zone « Fermer »', async () => {
+    await setup();
+    await openDrawer();
+
+    const children = (hostNode('tools-drawer-veil').children ?? []).filter(
+      (child): child is HostNode => typeof child === 'object',
+    );
+    expect(children[0]?.props['testID']).toBe('tools-drawer-panel');
+    expect(children[children.length - 1]?.props['accessibilityLabel']).toBe(
+      'Fermer le menu des outils',
+    );
+  });
+
   it('relit les listes à chaque ouverture', async () => {
     const { readLists } = await setup();
     await openDrawer();
     expect(readLists).toHaveBeenCalledTimes(1);
 
     await fireEvent.press(screen.getByLabelText('Fermer les outils'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
     await openDrawer();
 
     expect(readLists).toHaveBeenCalledTimes(2);
@@ -172,16 +232,18 @@ describe('le menu des outils', () => {
     expect(screen.queryByTestId('tools-drawer')).toBeNull();
   });
 
-  it('se ferme par la croix', async () => {
+  it('se ferme par la croix, en glissant', async () => {
     await setup();
     await openDrawer();
 
     await fireEvent.press(screen.getByLabelText('Fermer les outils'));
 
-    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
   });
 
-  it('se ferme en touchant à côté', async () => {
+  it('se ferme en touchant à côté, en glissant', async () => {
     await setup();
     await openDrawer();
 
@@ -189,16 +251,20 @@ describe('le menu des outils', () => {
       screen.getByTestId('tools-drawer-backdrop', { includeHiddenElements: true }),
     );
 
-    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
   });
 
-  it('se ferme au retour d’Android', async () => {
+  it('se ferme au retour d’Android, en glissant', async () => {
     await setup();
     await openDrawer();
 
     await fireEvent(drawer(), 'requestClose');
 
-    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
   });
 
   it('suit le doigt du glissement, et se ferme quand le glissement va assez loin', async () => {
@@ -353,7 +419,9 @@ describe('le bouton des outils dans les écrans de discussion', () => {
     const children = (header.children ?? []).filter(
       (child): child is HostNode => typeof child === 'object',
     );
-    expect(firstLabel(children[children.length - 1])).toBe('Ouvrir les outils');
+    const last = children[children.length - 1];
+    if (last === undefined) throw new Error('En-tête vide');
+    expect(firstLabel(last)).toBe('Ouvrir les outils');
   });
 
   it('l’en-tête de la discussion aussi finit par le bouton des outils', async () => {
@@ -362,7 +430,9 @@ describe('le bouton des outils dans les écrans de discussion', () => {
     const children = (hostNode('chat-header').children ?? []).filter(
       (child): child is HostNode => typeof child === 'object',
     );
-    expect(firstLabel(children[children.length - 1])).toBe('Ouvrir les outils');
+    const last = children[children.length - 1];
+    if (last === undefined) throw new Error('En-tête vide');
+    expect(firstLabel(last)).toBe('Ouvrir les outils');
   });
 
   it('la discussion porte le bouton des outils', async () => {

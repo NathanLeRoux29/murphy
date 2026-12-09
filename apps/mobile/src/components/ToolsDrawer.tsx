@@ -1,7 +1,8 @@
 import type { ListSummary } from '@murphy/shared';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { listsApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
@@ -78,7 +79,8 @@ export function toolsDragHandlers(
 
 /** The panel's motion in the app: an animated value, slid by the core Animated. */
 function animatedMotion(): DragMotion & { value: Animated.Value } {
-  const value = new Animated.Value(0);
+  // Le panneau commence hors écran, à droite : il glisse vers sa place à l'ouverture.
+  const value = new Animated.Value(TOOLS_DRAWER_WIDTH);
   return {
     value,
     setValue: (x) => {
@@ -88,13 +90,16 @@ function animatedMotion(): DragMotion & { value: Animated.Value } {
       Animated.timing(value, {
         toValue: x,
         duration: 120,
-        useNativeDriver: true,
+        useNativeDriver: false,
       }).start(() => {
         done?.();
       });
     },
   };
 }
+
+/** How long the drawer's comings and goings last, in ms. */
+const DRAWER_DURATION = 150;
 
 /** The lists, read from the server: the tools menu re-reads them each time it opens. */
 function readListsFromServer(): Promise<ListSummary[]> {
@@ -168,9 +173,41 @@ interface ToolsDrawerProps {
 }
 
 function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
+  const insets = useSafeAreaInsets();
   const [count, setCount] = useState<Count>({ stage: 'loading' });
   const [motion] = useState(animatedMotion);
+  const [veil] = useState(() => new Animated.Value(0));
   const [responder] = useState(() => PanResponder.create(toolsDragHandlers(motion, onClose)));
+  const closing = useRef(false);
+
+  // À l'ouverture : le voile fond, et le panneau glisse depuis la droite jusqu'à sa place.
+  useEffect(() => {
+    Animated.parallel([
+      // Le driver JS : l'animation est la même dans les tests, où elle doit être visible.
+      Animated.timing(veil, { toValue: 1, duration: DRAWER_DURATION, useNativeDriver: false }),
+      Animated.timing(motion.value, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: false,
+      }),
+    ]).start();
+  }, [motion, veil]);
+
+  /** Slides the drawer out to the right, fades the veil, then really closes. */
+  function closeAnimated(): void {
+    if (closing.current) return;
+    closing.current = true;
+    Animated.parallel([
+      Animated.timing(veil, { toValue: 0, duration: DRAWER_DURATION, useNativeDriver: false }),
+      Animated.timing(motion.value, {
+        toValue: TOOLS_DRAWER_WIDTH,
+        duration: 200,
+        useNativeDriver: false,
+      }),
+    ]).start(() => {
+      onClose();
+    });
+  }
 
   useEffect(() => {
     let current = true;
@@ -198,19 +235,13 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
       testID="tools-drawer"
       visible
       transparent
-      animationType="fade"
+      animationType="none"
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={closeAnimated}
     >
-      <View testID="tools-drawer-veil" style={styles.veil}>
-        <Pressable
-          testID="tools-drawer-backdrop"
-          accessibilityRole="button"
-          accessibilityLabel="Fermer le menu des outils"
-          style={styles.backdrop}
-          onPress={onClose}
-        />
+      {/* Le panneau d'abord, pour les lecteurs d'écran ; la zone « Fermer » le suit. */}
+      <Animated.View testID="tools-drawer-veil" style={[styles.veil, { opacity: veil }]}>
         <Animated.View
           testID="tools-drawer-panel"
           accessibilityViewIsModal
@@ -218,6 +249,9 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
           style={[
             styles.panel,
             {
+              paddingTop: insets.top + spacing[4],
+              paddingBottom: insets.bottom,
+              // Une valeur interpolée plutôt que brute : la valeur brute plante dans les tests.
               transform: [
                 {
                   translateX: motion.value.interpolate({
@@ -238,7 +272,7 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
               accessibilityRole="button"
               accessibilityLabel="Fermer les outils"
               style={styles.close}
-              onPress={onClose}
+              onPress={closeAnimated}
             >
               <Icon icon={X} size={iconSize.small} color={colors.textSecondary} />
             </Pressable>
@@ -246,7 +280,9 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
           <View style={styles.entries}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Listes"
+              accessibilityLabel={
+                count.stage === 'ready' ? `Listes, ${todoCountLabel(count.total)}` : 'Listes'
+              }
               style={styles.entry}
               onPress={onOpenLists}
             >
@@ -263,7 +299,14 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
             )}
           </View>
         </Animated.View>
-      </View>
+        <Pressable
+          testID="tools-drawer-backdrop"
+          accessibilityRole="button"
+          accessibilityLabel="Fermer le menu des outils"
+          style={styles.backdrop}
+          onPress={closeAnimated}
+        />
+      </Animated.View>
     </Modal>
   );
 }
@@ -282,7 +325,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopLeftRadius: radii.drawer,
     borderBottomLeftRadius: radii.drawer,
-    paddingTop: spacing[4],
   },
   header: {
     flexDirection: 'row',
@@ -311,7 +353,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[4],
   },
   entryText: {
-    flexShrink: 1,
+    // Le nom occupe la place : le compteur va à droite, comme dans la maquette.
+    flex: 1,
     color: colors.text,
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
