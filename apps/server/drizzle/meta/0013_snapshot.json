@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f9d3c709-936b-49f1-9ec5-66db73c895b8",
+  "id": "ace057c2-c6de-4476-ab74-1236aacca2db",
   "prevId": "7f6f4d2b-06cd-4bd7-aa92-6429f2b2c622",
   "tables": {
     "actions": {
@@ -414,7 +414,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "lists_name_key_unique": {
+          "name": "lists_name_key_unique",
+          "columns": [
+            "name_key"
+          ],
+          "isUnique": true
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

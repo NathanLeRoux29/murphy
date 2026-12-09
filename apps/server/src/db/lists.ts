@@ -210,12 +210,12 @@ export function createListStore(
       .orderBy(asc(listItems.position))
       .all();
     const checked = db
-      .select({ item: listItems, rowid: sql<number>`rowid` })
+      .select()
       .from(listItems)
       .where(and(eq(listItems.listId, listId), eq(listItems.checked, true)))
-      .orderBy(desc(listItems.checkedAt), desc(sql`rowid`))
+      .orderBy(desc(listItems.position))
       .all();
-    return [...toDo, ...checked.map(({ item }) => item)].map(toItem);
+    return [...toDo, ...checked].map(toItem);
   }
 
   return {
@@ -343,12 +343,13 @@ export function createListStore(
         requireList(listId);
         const row = requireItem(listId, itemId);
         if (row.checked === checked) return toItem(row);
-        // Unchecked again: the item comes back, at the end of the to-do ones.
+        // Unchecked again: the item comes back, at the end of the to-do ones. Checked: it takes
+        // the position just past the last one, which keeps the checked ones in the check order.
         db.update(listItems)
           .set({
             checked,
             checkedAt: checked ? now() : null,
-            position: checked ? row.position : nextPosition(listId),
+            position: nextPosition(listId),
           })
           .where(eq(listItems.id, itemId))
           .run();

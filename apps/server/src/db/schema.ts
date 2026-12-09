@@ -1,20 +1,32 @@
 import { GREETING_PERIODS } from '@murphy/shared';
 import { sql } from 'drizzle-orm';
-import { check, index, integer, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core';
+import {
+  check,
+  index,
+  integer,
+  sqliteTable,
+  text,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 
 /**
  * A list of the owner (« Courses »), named by the owner. The name is unique without its case nor
  * its accents: `name_key` holds it lowercased and diacritics-free, while `name` keeps what the
  * owner typed. Gone with its items (`list_items`), which go with it.
  */
-export const lists = sqliteTable('lists', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  /** The name lowercased and without its accents: the uniqueness of the names is this one. */
-  nameKey: text('name_key').notNull(),
-  createdAt: integer('created_at').notNull(),
-  updatedAt: integer('updated_at').notNull(),
-});
+export const lists = sqliteTable(
+  'lists',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    /** The name lowercased and without its accents: the uniqueness of the names is this one. */
+    nameKey: text('name_key').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('lists_name_key_unique').on(table.nameKey)],
+);
 
 /**
  * An item of a list (« Du lait »), to do or checked. The to-do ones stand in `position` order,

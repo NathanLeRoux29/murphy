@@ -18,3 +18,5 @@ CREATE TABLE `lists` (
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX `lists_name_key_unique` ON `lists` (`name_key`);

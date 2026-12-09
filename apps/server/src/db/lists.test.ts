@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
 import {
   MAX_LISTS,
   MAX_LIST_ITEM_LENGTH,
@@ -100,6 +101,27 @@ describe('ListStore', () => {
       expect(refusal(() => db.lists.create('  crèmes '))).toBe('name_taken');
       // A name that only shares a beginning is not taken.
       expect(db.lists.create('Course du soir').name).toBe('Course du soir');
+    });
+
+    it('holds the uniqueness of the names in the base itself, beyond the store', () => {
+      const uniqueDir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-lists-unique-'));
+      try {
+        const file = path.join(uniqueDir, 'base.sqlite');
+        const fileDb = createDb(file, { migrationsFolder });
+        fileDb.lists.create('Courses');
+        fileDb.close();
+        const raw = new Database(file);
+        expect(() =>
+          raw
+            .prepare(
+              "INSERT INTO lists (id, name, name_key, created_at, updated_at) VALUES ('x', 'cours', 'courses', 1, 1)",
+            )
+            .run(),
+        ).toThrow(/UNIQUE/);
+        raw.close();
+      } finally {
+        fs.rmSync(uniqueDir, { recursive: true, force: true });
+      }
     });
 
     it('refuses a list beyond the ceiling, nothing created', () => {
@@ -248,6 +270,27 @@ describe('ListStore', () => {
         'Pain',
         'Du lait',
       ]);
+    });
+
+    it('orders the checked ones checked at the same millisecond by their check, not their insertion', () => {
+      const sameMs = createDb(':memory:', {
+        migrationsFolder,
+        now: () => 1_000,
+        newId: makeIds(),
+      });
+      try {
+        const list = sameMs.lists.create('Courses');
+        const added = sameMs.lists.addItems(list.id, ['Du lait', 'Pain']);
+        // Checked in that order, within the same millisecond.
+        sameMs.lists.setItemChecked(list.id, nth(added, 1).id, true);
+        sameMs.lists.setItemChecked(list.id, nth(added, 0).id, true);
+        expect(sameMs.lists.get(list.id)?.items.map((item) => item.text)).toEqual([
+          'Du lait',
+          'Pain',
+        ]);
+      } finally {
+        sameMs.close();
+      }
     });
 
     it('does not move an already checked item: no new date', () => {
