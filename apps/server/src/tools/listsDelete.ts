@@ -12,8 +12,8 @@ export const LISTS_DELETE_TOOL_NAME = 'lists_delete';
 export const LIST_DELETE_UNKNOWN =
   'Not proposed: no list of that name. Read the lists with lists (action list), and name one of ' +
   'them, whatever the case or the accents of its name. Never create a list on your own.';
-export const LIST_DELETE_UNKNOWN_FOR_OWNER = 'Aucune liste ne porte ce nom.';
-export const LIST_DELETE_AMBIGUOUS_FOR_MODEL =
+const LIST_DELETE_UNKNOWN_FOR_OWNER = 'Aucune liste ne porte ce nom.';
+const LIST_DELETE_AMBIGUOUS_FOR_MODEL =
   'Not proposed: several lists stand under that name. This should not happen; ask the owner to ' +
   'rename one of them.';
 const LIST_DELETE_AMBIGUOUS_FOR_OWNER =

@@ -20,7 +20,7 @@ export const LIST_UNKNOWN =
   'No list of that name: nothing was done. Read the lists with action list, and use one of the ' +
   'names it gives; a list is found whatever the case or the accents of its name. Never create a ' +
   'list on your own: create one only when the owner asks for a new list.';
-export const LIST_GONE = 'The list is no longer there: nothing was done.';
+const LIST_GONE = 'The list is no longer there: nothing was done.';
 export const NAME_TAKEN =
   'A list already holds that name, whatever the case or the accents of it: nothing was done. ' +
   'Read the lists with action list.';
@@ -33,7 +33,7 @@ export const LIST_ITEM_UNKNOWN =
 export const LIST_ITEM_AMBIGUOUS =
   'Several items of the list match that text: nothing was done. Read the list with action read, ' +
   'then name the item by the id it gives.';
-export const LIST_FULL =
+const LIST_FULL =
   `That list holds ${String(MAX_LIST_ITEMS_PER_LIST)} items, all a list holds: nothing was ` +
   'added. Tell the owner they may remove some first.';
 const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} characters: nothing was done.`;
