@@ -103,7 +103,6 @@ describe('l’application du plan', () => {
         type: 'date',
         date: Date.parse(sampleReminder.dueAt),
         channelId: 'rappels',
-        delivery: 'alarmClock',
       },
     });
     expect(notifications.scheduleCalls[1]?.trigger).toEqual({
@@ -112,6 +111,13 @@ describe('l’application du plan', () => {
       channelId: 'minuteurs',
       delivery: 'alarmClock',
     });
+  });
+
+  it('un rappel ne se déclare pas comme alarme : ni icône de réveil, ni prochaine alarme remplacée', async () => {
+    const notifications = fakeNotifications();
+    await applyPlan({ notifications }, { add: [desiredReminder()], cancel: [] });
+    const trigger = notifications.scheduleCalls[0]?.trigger as { delivery?: string };
+    expect(trigger.delivery).toBeUndefined();
   });
 
   it('annule les notifications périmées de l’appli, pas celles des autres', async () => {

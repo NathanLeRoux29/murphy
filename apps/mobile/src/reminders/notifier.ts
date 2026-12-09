@@ -25,8 +25,9 @@ import {
 
 /**
  * The part of `expo-notifications` the app uses. On Android, a scheduled notification's
- * `delivery: 'alarmClock'` asks for an exact alarm, so a reminder rings at its minute, not a
- * quarter of an hour later.
+ * `delivery: 'alarmClock'` asks for an exact alarm: reserved for the timers, whose ring must not
+ * move. A reminder rings at its minute too, by the ordinary exact delivery, without the alarm
+ * icon in the status bar and without replacing the phone's « next alarm ».
  */
 export interface NotificationsModule {
   setNotificationChannelAsync(id: string, channel: NotificationChannelInput): Promise<unknown>;
@@ -125,12 +126,22 @@ export async function applyPlan(deps: NotifierDeps, plan: Plan): Promise<void> {
         data: desired.data,
         categoryIdentifier: categoryOf(desired.channelId),
       },
-      trigger: {
-        type: SchedulableTriggerInputTypes.DATE,
-        date: desired.date,
-        channelId: desired.channelId,
-        delivery: 'alarmClock',
-      },
+      trigger:
+        desired.channelId === TIMERS_CHANNEL
+          ? {
+              // Seul le minuteur se déclare comme alarme : l'icône de réveil et la « prochaine
+              // alarme » du téléphone sont à lui.
+              type: SchedulableTriggerInputTypes.DATE,
+              date: desired.date,
+              channelId: desired.channelId,
+              delivery: 'alarmClock',
+            }
+          : {
+              // Un rappel part en livraison exacte ordinaire, sans icône de réveil.
+              type: SchedulableTriggerInputTypes.DATE,
+              date: desired.date,
+              channelId: desired.channelId,
+            },
     });
   }
 }
