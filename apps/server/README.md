@@ -186,38 +186,38 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 
 ### Routes
 
-| Méthode  | Chemin                              | Rôle                                                                                                 | Succès                               |
-| -------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                                | `200`                                |
-| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`        | `200`                                |
-| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                          | `201`, la conversation               |
-| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                   | `200`, la conversation               |
-| `DELETE` | `/conversations/:id`                | Supprime la conversation, ses messages et leurs photos ; une réponse en cours est abandonnée         | `204`, sans corps                    |
-| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                         | `200`                                |
-| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…", "photos": ["…"] }` ([Photos](#photos)). Réponse en SSE. | `200`, flux `text/event-stream`      |
-| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE.  | `200`, flux `text/event-stream`      |
-| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                 | `200`                                |
-| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                   | `201`, le fait                       |
-| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                            | `200`, le fait                       |
-| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                     | `204`, sans corps                    |
-| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                        | `204`, sans corps                    |
-| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                               | `200`, `{ "events": [...] }`         |
-| `GET`    | `/lists`                            | Les listes, la plus récemment touchée en premier, avec leurs éléments à faire ([Listes](#listes))    | `200`, `{ "lists": [...] }`          |
-| `POST`   | `/lists`                            | Crée une liste : corps `{ "name": "…" }`                                                             | `201`, la liste                      |
-| `GET`    | `/lists/:id`                        | Une liste, ses éléments à faire dans l'ordre, puis ses cochés                                        | `200`, `{ "list", "items": [...] }`  |
-| `PATCH`  | `/lists/:id`                        | Renomme : corps `{ "name": "…" }`                                                                    | `200`, la liste                      |
-| `DELETE` | `/lists/:id`                        | Supprime la liste et ses éléments                                                                    | `204`, sans corps                    |
-| `POST`   | `/lists/:id/items`                  | Ajoute un ou plusieurs éléments à la fin : corps `{ "items": ["…", …] }`                             | `201`, `{ "items": [...] }`          |
-| `PATCH`  | `/lists/:id/items/:itemId`          | Change le texte d'un élément : corps `{ "text": "…" }`                                               | `200`, l'élément                     |
-| `PATCH`  | `/lists/:id/items/:itemId/checked`  | Coche ou décoche : corps `{ "checked": true }` ou `{ "checked": false }`                             | `200`, l'élément                     |
-| `DELETE` | `/lists/:id/items/:itemId`          | Supprime un élément                                                                                  | `204`, sans corps                    |
-| `DELETE` | `/lists/:id/checked`                | Vide les cochés de la liste, les à faire restent                                                     | `204`, sans corps                    |
-| `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                   | `200`, l'action                      |
-| `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`      | `200`, l'action                      |
-| `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))              | `201`, `{ "id", "width", "height" }` |
-| `GET`    | `/photos/:id`                       | Rend le fichier d'une photo, en `image/jpeg`                                                         | `200`, le fichier                    |
-| `GET`    | `/calendar/status`                  | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                     | `200`, `{ "state", … }`              |
-| `GET`    | `/greetings?date=AAAA-MM-JJ`        | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil)) | `200`, `{ "greetings": [...] }`      |
+| Méthode  | Chemin                              | Rôle                                                                                                                                                   | Succès                               |
+| -------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| `GET`    | `/health`                           | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                                                                                  | `200`                                |
+| `GET`    | `/conversations`                    | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`                                                          | `200`                                |
+| `POST`   | `/conversations`                    | Crée une conversation vide, sans titre (corps vide ou `{}`)                                                                                            | `201`, la conversation               |
+| `PATCH`  | `/conversations/:id`                | Renomme : corps `{ "title": "…" }`                                                                                                                     | `200`, la conversation               |
+| `DELETE` | `/conversations/:id`                | Supprime la conversation, ses messages et leurs photos ; une réponse en cours est abandonnée                                                           | `204`, sans corps                    |
+| `GET`    | `/conversations/:id/messages`       | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                                                                           | `200`                                |
+| `POST`   | `/conversations/:id/messages`       | Envoie un message : corps `{ "content": "…", "photos": ["…"] }` ([Photos](#photos)). Réponse en SSE.                                                   | `200`, flux `text/event-stream`      |
+| `POST`   | `/conversations/:id/messages/retry` | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE.                                                    | `200`, flux `text/event-stream`      |
+| `GET`    | `/memory`                           | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                                                                   | `200`                                |
+| `POST`   | `/memory`                           | Ajoute un fait à la main : corps `{ "text": "…" }`                                                                                                     | `201`, le fait                       |
+| `PATCH`  | `/memory/:id`                       | Corrige un fait : corps `{ "text": "…" }`                                                                                                              | `200`, le fait                       |
+| `DELETE` | `/memory/:id`                       | Supprime un fait                                                                                                                                       | `204`, sans corps                    |
+| `DELETE` | `/memory`                           | Vide la fiche, sans toucher aux conversations                                                                                                          | `204`, sans corps                    |
+| `POST`   | `/memory/events/:id/undo`           | Annule ce que Murphy a fait à la fiche pendant une réponse, sans corps                                                                                 | `200`, `{ "events": [...] }`         |
+| `GET`    | `/lists`                            | Les listes, la plus récemment touchée en premier, avec le nombre d'éléments à faire (`todoCount`) et le nombre total (`itemCount`) ([Listes](#listes)) | `200`, `{ "lists": [...] }`          |
+| `POST`   | `/lists`                            | Crée une liste : corps `{ "name": "…" }`                                                                                                               | `201`, la liste                      |
+| `GET`    | `/lists/:id`                        | Une liste, ses éléments à faire dans l'ordre, puis ses cochés                                                                                          | `200`, `{ "list", "items": [...] }`  |
+| `PATCH`  | `/lists/:id`                        | Renomme : corps `{ "name": "…" }`                                                                                                                      | `200`, la liste                      |
+| `DELETE` | `/lists/:id`                        | Supprime la liste et ses éléments                                                                                                                      | `204`, sans corps                    |
+| `POST`   | `/lists/:id/items`                  | Ajoute un ou plusieurs éléments à la fin : corps `{ "items": ["…", …] }`                                                                               | `201`, `{ "items": [...] }`          |
+| `PATCH`  | `/lists/:id/items/:itemId`          | Change le texte d'un élément : corps `{ "text": "…" }`                                                                                                 | `200`, l'élément                     |
+| `PATCH`  | `/lists/:id/items/:itemId/checked`  | Coche ou décoche : corps `{ "checked": true }` ou `{ "checked": false }`                                                                               | `200`, l'élément                     |
+| `DELETE` | `/lists/:id/items/:itemId`          | Supprime un élément                                                                                                                                    | `204`, sans corps                    |
+| `DELETE` | `/lists/:id/checked`                | Vide les cochés de la liste, les à faire restent                                                                                                       | `204`, sans corps                    |
+| `PATCH`  | `/actions/:id`                      | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                                                                     | `200`, l'action                      |
+| `POST`   | `/actions/:id/decision`             | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`                                                        | `200`, l'action                      |
+| `POST`   | `/photos`                           | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))                                                                | `201`, `{ "id", "width", "height" }` |
+| `GET`    | `/photos/:id`                       | Rend le fichier d'une photo, en `image/jpeg`                                                                                                           | `200`, le fichier                    |
+| `GET`    | `/calendar/status`                  | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                                                                       | `200`, `{ "state", … }`              |
+| `GET`    | `/greetings?date=AAAA-MM-JJ`        | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil))                                                   | `200`, `{ "greetings": [...] }`      |
 
 Une **conversation** a la forme `{ "id", "title", "createdAt", "updatedAt" }`. `title` vaut `null` tant qu'aucun titre n'a été donné. Les dates sont en UTC au format ISO (`2026-11-29T16:39:51.300Z`).
 
@@ -287,6 +287,8 @@ Toutes les erreurs JSON ont la même forme :
 Pendant l'arrêt du serveur, une nouvelle requête peut aussi recevoir un `503` dont le corps est celui de Fastify (`{"error":"Service Unavailable",…}`), et non l'enveloppe ci-dessus.
 
 Les erreurs propres à la fiche mémoire sont décrites dans [Mémoire](#erreurs-de-la-mémoire).
+
+Les erreurs propres aux listes sont décrites dans [Listes](#erreurs-des-listes).
 
 Une erreur détectée **avant** l'ouverture du flux (corps invalide, conversation inconnue, `409`…) est toujours une réponse JSON. Une fois le flux ouvert, les problèmes arrivent sous forme d'événement `error`.
 
@@ -1159,35 +1161,18 @@ Murphy tient des **listes** de choses à faire (« Courses », « À faire »), 
 
 ### Une liste, un élément
 
-Une **liste** a la forme `{ "id", "name", "createdAt", "updatedAt" }`. Le listing (`GET /lists`) ajoute `todoCount`, le nombre d'éléments encore à faire.
+Une **liste** a la forme `{ "id", "name", "createdAt", "updatedAt" }`. Le listing (`GET /lists`) ajoute `todoCount`, le nombre d'éléments encore à faire, et `itemCount`, le nombre d'éléments en tout : une liste où tout est coché ne se confond pas avec une liste vide.
 
 Un **élément** a la forme `{ "id", "listId", "text", "checked", "checkedAt" }` : `checkedAt` vaut `null` tant que l'élément est à faire, la date du cochage ensuite.
 
 - **Nom** : de 1 à 40 caractères, après le nettoyage ci-dessous. Il est unique **sans tenir compte de la casse ni des accents** : « Épicerie », « épicerie » et « EPICERIE » sont la même liste. Le nom affiché garde la casse et les accents saisis.
 - **Texte d'un élément** : de 1 à 120 caractères, après le même nettoyage.
-- **Nettoyage** : le même que pour les titres des sources — les caractères invisibles partent, les fins de ligne et les caractères de contrôle deviennent des espaces, les espaces sont réduites à une, et les bords sont rognés. Un nom ou un texte vide après nettoyage est refusé. Les longueurs se comptent en points de code Unicode.
+- **Nettoyage** : les caractères invisibles partent, les blancs invisibles et les sauts de ligne deviennent des espaces, les espaces sont réduites à une et les bords sont rognés, et le texte est ramené à sa forme composée NFC avant de compter. Un nom ou un texte vide après nettoyage est refusé. Les longueurs se comptent en points de code Unicode.
 - **Plafonds** : **50 listes** au plus, et **300 éléments par liste**. Un ajout de plusieurs éléments qui dépasserait le plafond est refusé **en entier** : rien n'est ajouté.
 - **Ordre** : un élément ajouté va **à la fin des à faire**. Cocher le fait descendre parmi les cochés, qui se lisent **du plus récemment coché au plus ancien** ; le décocher le remet **à la fin des à faire**. La position n'est jamais montrée : elle ne sert qu'à l'ordre.
 - **`updatedAt`** de la liste avance à chaque changement qui la touche : renommage, ajout, cochage, décochage, changement de texte, suppression d'un élément ou des cochés. `GET /lists` rend les listes de la plus récemment touchée à la plus ancienne.
 
-### Les routes
-
-Toutes derrière le code d'accès, comme le reste. `:id` désigne une liste, `:itemId` un élément.
-
-| Méthode  | Chemin                             | Rôle                                                           | Succès                       |
-| -------- | ---------------------------------- | -------------------------------------------------------------- | ---------------------------- |
-| `GET`    | `/lists`                           | Les listes, avec leurs éléments à faire                        | `200`, `{ "lists": [...] }`  |
-| `POST`   | `/lists`                           | Crée une liste : corps `{ "name": "…" }`                       | `201`, la liste              |
-| `GET`    | `/lists/:id`                       | La liste, ses à faire dans l'ordre, puis ses cochés            | `200`, `{ "list", "items" }` |
-| `PATCH`  | `/lists/:id`                       | Renomme la liste : corps `{ "name": "…" }`                     | `200`, la liste              |
-| `DELETE` | `/lists/:id`                       | Supprime la liste **et ses éléments**                          | `204`, sans corps            |
-| `POST`   | `/lists/:id/items`                 | Ajoute un ou plusieurs éléments : corps `{ "items": ["…"] }`   | `201`, `{ "items": [...] }`  |
-| `PATCH`  | `/lists/:id/items/:itemId`         | Change le texte : corps `{ "text": "…" }`                      | `200`, l'élément             |
-| `PATCH`  | `/lists/:id/items/:itemId/checked` | Coche (`true`) ou décoche (`false`) : corps `{ "checked": … }` | `200`, l'élément             |
-| `DELETE` | `/lists/:id/items/:itemId`         | Supprime un élément                                            | `204`, sans corps            |
-| `DELETE` | `/lists/:id/checked`               | Vide les cochés, les à faire restent                           | `204`, sans corps            |
-
-Les éléments ajoutés reviennent dans l'ordre du corps. Lire une liste (`GET /lists/:id`) rend ses éléments d'un seul tenant : les à faire d'abord, dans l'ordre, puis les cochés.
+Toutes derrière le code d'accès, comme le reste ; `:id` désigne une liste, `:itemId` un élément. Les éléments ajoutés reviennent dans l'ordre du corps. Lire une liste (`GET /lists/:id`) rend ses éléments d'un seul tenant : les à faire d'abord, dans l'ordre, puis les cochés.
 
 ### Erreurs des listes
 
@@ -1208,7 +1193,7 @@ Les éléments ajoutés reviennent dans l'ordre du corps. Lire une liste (`GET /
 
 - Supprimer une liste emporte ses éléments. « Vider les cochés » ne touche pas aux à faire.
 - Rien du contenu des listes ne va dans les journaux du serveur : ni noms, ni textes.
-- Comme pour la mémoire, la base écrase le contenu supprimé (`secure_delete`) et vide son journal juste après une suppression : un élément effacé ne reste ni dans le fichier SQLite ni dans le journal WAL.
+- Comme pour la mémoire, la base écrase le contenu supprimé (`secure_delete`) et vide son journal juste après chaque écriture qui efface du contenu : la suppression d'une liste ou d'un élément, « Vider les cochés », un renommage et un changement de texte. Un élément effacé ne reste ni dans le fichier SQLite ni dans le journal WAL.
 
 ### Exemples avec `curl`
 
