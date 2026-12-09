@@ -77,38 +77,39 @@ export default function ListScreen() {
   const busyItems = useRef(new Set<string>());
   // Set at once: a second press in the same frame, before the field is emptied, does nothing.
   const adding = useRef(false);
-  // Les lectures en cours : « Réessayer » ne relance rien pendant qu'une lecture répond encore.
-  const pendingReads = useRef(0);
   // La relecture lancée hors du focus (élément disparu) : annulée à la fermeture de l'écran,
   // et recouverte par la suivante, pour ne rien écrire de périmé dans un écran démonté.
   const cancelPendingRead = useRef<(() => void) | null>(null);
 
-  const read = useCallback((): (() => void) => {
-    let current = true;
+  /** Reads the list. The returned `done` says whether the read answered with a list (the
+      callers that must know — say, to announce a gone element — wait for it); `cancel` keeps a
+      still-running read from writing anything. */
+  const read = useCallback((): { cancel: () => void; done: Promise<boolean> } => {
     if (id === undefined) {
       setLoad({ stage: 'failed', message: NO_LIST });
-      return () => {
-        current = false;
-      };
+      return { cancel: () => undefined, done: Promise.resolve(false) };
     }
-    pendingReads.current += 1;
-    listsApi
+    let current = true;
+    const done = listsApi
       .getList(id)
       .then((detail) => {
-        pendingReads.current -= 1;
         if (current) setLoad({ stage: 'ready', list: detail.list, items: detail.items });
+        return true;
       })
       .catch((failure: unknown) => {
-        pendingReads.current -= 1;
         // Nothing stale is kept from an earlier read: the failure is said instead.
         if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(failure)) });
+        return false;
       });
-    return () => {
-      current = false;
+    return {
+      cancel: () => {
+        current = false;
+      },
+      done,
     };
   }, [id]);
 
-  useFocusEffect(read);
+  useFocusEffect(useCallback(() => read().cancel, [read]));
 
   useEffect(
     () => () => {
@@ -118,18 +119,19 @@ export default function ListScreen() {
   );
 
   /** Reads the list again: a re-read still on its way is cancelled, and this one is registered
-      to be cancelled at the screen's closing. */
-  function reread(): void {
+      to be cancelled at the screen's closing. The promise says whether the list was read. */
+  function reread(): Promise<boolean> {
     cancelPendingRead.current?.();
-    cancelPendingRead.current = read();
+    const attempt = read();
+    cancelPendingRead.current = attempt.cancel;
+    return attempt.done;
   }
 
-  /** « Réessayer » : the old message is cleared and the loading comes back; while a read is
-      still answering, one more press sends nothing. */
+  /** « Réessayer » : the old message is cleared and the loading comes back. The button leaves
+      the screen while it loads, so one more press sends nothing. */
   function retry(): void {
-    if (pendingReads.current > 0) return;
     setLoad({ stage: 'loading' });
-    reread();
+    void reread();
   }
 
   /** Whether a failure says the element (or the list) is gone: the list is read again. */
@@ -161,7 +163,7 @@ export default function ListScreen() {
     } else if (isGone(outcome)) {
       // La liste a disparu : l'écran se met au jour du serveur plutôt que de raconter le passé.
       setError(null);
-      reread();
+      void reread();
     } else setError(outcome.message);
   }
 
@@ -200,11 +202,14 @@ export default function ListScreen() {
     });
     busyItems.current.delete(item.id);
     if (isGone(outcome)) {
-      // L'élément (ou la liste) a disparu : la lecture repart sans message d'échec, et sa
-      // disparition est dite au lecteur d'écran, qui le verrait partir sans un mot.
-      AccessibilityInfo.announceForAccessibility(GONE_ITEM);
+      // L'élément (ou la liste) a disparu : la lecture repart sans message d'échec. Si la
+      // liste est encore là, la disparition de l'élément est dite au lecteur d'écran, qui le
+      // verrait partir sans un mot ; si la liste a disparu, l'écran d'échec le dira lui-même,
+      // dans sa zone live : une seule voix, pas deux.
       setError(null);
-      reread();
+      void reread().then((readAgain) => {
+        if (readAgain) AccessibilityInfo.announceForAccessibility(GONE_ITEM);
+      });
       return;
     }
     if (!outcome.ok) {
@@ -235,7 +240,7 @@ export default function ListScreen() {
     });
     if (isGone(outcome)) {
       setError(null);
-      reread();
+      void reread();
     } else if (!outcome.ok) setError(outcome.message);
   }
 
@@ -255,11 +260,11 @@ export default function ListScreen() {
     }).then((outcome) => {
       if (isGone(outcome)) {
         // L'élément a disparu (modifié ou supprimé ailleurs) : le panneau se ferme, la liste
-        // est relue, et l'écran dit ce qui s'est passé au lieu de laisser un panneau mort.
+        // est relue, et le message est laissé à la zone live de l'écran, qui l'annonce déjà —
+        // une seule voix, pas deux.
         setItemRequest(null);
         setError(GONE_ITEM);
-        AccessibilityInfo.announceForAccessibility(GONE_ITEM);
-        reread();
+        void reread();
       }
       return outcome;
     });
@@ -281,10 +286,12 @@ export default function ListScreen() {
     }).then((outcome) => {
       if (isGone(outcome)) {
         // Déjà supprimé ailleurs : autant considérer la suppression faite, comme pour la
-        // liste entière. Le panneau se ferme, la liste est relue, sans message d'échec.
+        // liste entière. Le panneau se ferme, la liste est relue, sans message d'échec, et
+        // la suppression est dite comme une suppression normale.
         setItemRequest(null);
         setError(null);
-        reread();
+        AccessibilityInfo.announceForAccessibility(`Supprimé : ${item.text}`);
+        void reread();
       }
       return outcome;
     });

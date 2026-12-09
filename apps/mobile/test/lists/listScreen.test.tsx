@@ -170,6 +170,9 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  // Les appels enregistrés ne passent pas d'un test à l'autre : un test ne doit pas réussir
+  // parce que le précédent a déjà annoncé la même chose.
+  jest.clearAllMocks();
 });
 
 describe('écran d’une liste', () => {
@@ -450,7 +453,31 @@ describe('écran d’une liste', () => {
     expect(screen.queryByTestId('list-error')).toBeNull();
   });
 
-  it('modifier un élément disparu ferme le panneau, relit la liste et le dit', async () => {
+  it('supprimer un élément déjà disparu est annoncé comme une suppression', async () => {
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    await openScreen(initialState(), (request) =>
+      request.method === 'DELETE' && request.path.includes(itemId(10))
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined,
+    );
+    await fireEvent(toDoRow(10), 'longPress');
+
+    await press('Supprimer');
+
+    // Comme une suppression réussie : la suppression est dite au lecteur d'écran, même si le
+    // serveur répond que l'élément était déjà parti.
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith('Supprimé : Lait');
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('list-item-panel')).toBeNull();
+    });
+    expect(screen.queryByTestId('list-error')).toBeNull();
+  });
+
+  it('modifier un élément disparu ferme le panneau, relit la liste et affiche le message', async () => {
     const announce = jest
       .spyOn(AccessibilityInfo, 'announceForAccessibility')
       .mockImplementation(() => undefined);
@@ -476,7 +503,8 @@ describe('écran d’une liste', () => {
       expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
     });
     expect(await screen.findByTestId('list-error')).toHaveTextContent('Élément introuvable.');
-    expect(announce).toHaveBeenCalledWith('Élément introuvable.');
+    // Le message est déjà dans la zone live de l'écran, qui l'annonce : pas de seconde voix.
+    expect(announce).not.toHaveBeenCalledWith('Élément introuvable.');
   });
 
   it('une relecture périmée ne recouvre pas la plus récente', async () => {
@@ -882,6 +910,32 @@ describe('écran d’une liste', () => {
     expect(screen.queryByTestId('list-error')).toBeNull();
   });
 
+  it('un cochage quand la liste entière a disparu n’annonce pas « Élément introuvable »', async () => {
+    const announce = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    let reads = 0;
+    await openScreen(initialState(), (request) => {
+      if (request.method === 'PATCH' && request.path.endsWith('/checked')) {
+        return json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404);
+      }
+      if (request.method === 'GET' && request.path === `/lists/${COURSES.id}`) {
+        reads += 1;
+        // La première lecture a ouvert l'écran ; les suivantes trouvent la liste partie.
+        if (reads > 1)
+          return json({ error: { code: 'not_found', message: 'Liste introuvable.' } }, 404);
+      }
+      return undefined;
+    });
+
+    await toggle('Lait');
+
+    // La relecture découvre la liste disparue : l'écran d'échec le dit, dans sa zone live.
+    // « Élément introuvable », lu avant, ne serait qu'une annonce à corriger.
+    expect(await screen.findByTestId('list-failed')).toHaveTextContent('Liste introuvable.');
+    expect(announce).not.toHaveBeenCalledWith('Élément introuvable.');
+  });
+
   it('supprimer une liste déjà supprimée ramène aux listes', async () => {
     let requests!: ReturnType<typeof serve>;
     listsServer(
@@ -937,7 +991,7 @@ describe('écran d’une liste', () => {
     expect(screen.queryByTestId('list-failed')).toBeNull();
   });
 
-  it('« Réessayer » efface l’ancien message, remontre le chargement, et n’envoie pas deux lectures', async () => {
+  it('« Réessayer » efface l’ancien message, remontre le chargement, et n’envoie qu’une lecture', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -955,16 +1009,14 @@ describe('écran d’une liste', () => {
       },
       'list-failed',
     );
-    const retryButton = screen.getByRole('button', { name: 'Réessayer' });
 
-    await fireEvent.press(retryButton);
+    await press('Réessayer');
 
-    // L'ancien message s'efface : l'écran repart du chargement, le bouton disparaît.
+    // L'ancien message s'efface : l'écran repart du chargement, le bouton disparaît — un
+    // second appui ne peut donc rien relancer, une seule lecture doit partir.
     expect(screen.queryByTestId('list-failed')).toBeNull();
     expect(screen.getByText('Chargement…')).toBeOnTheScreen();
-
-    // Un second appui pendant la lecture ne relance rien.
-    await fireEvent.press(retryButton);
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
     expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(2);
 
     await act(async () => {

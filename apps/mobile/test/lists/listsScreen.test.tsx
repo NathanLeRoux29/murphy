@@ -246,8 +246,21 @@ describe('écran Listes', () => {
     expect(screen.getAllByTestId('lists-row')).toHaveLength(4);
   });
 
-  it('insère la liste créée en tête, comme le tri du serveur', async () => {
-    await openScreen();
+  it('insère la liste créée en tête, avant même la relecture', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    await openScreen(initialState(), (request) => {
+      if (request.method === 'GET' && request.path === '/lists') {
+        reads += 1;
+        // La relecture qui suit la création reste en attente : la place de la ligne créée
+        // ne peut alors venir que de l'insertion faite par l'écran lui-même.
+        if (reads === 2) return gate.then(() => new Response(null, { status: 500 }));
+      }
+      return undefined;
+    });
 
     await press('Nouvelle liste');
     await fireEvent.changeText(screen.getByTestId('lists-new-name'), 'Épicerie');
@@ -256,15 +269,23 @@ describe('écran Listes', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('lists-new-panel')).toBeNull();
     });
-    // Le serveur trie de la plus récemment touchée à la plus ancienne : la création ne doit
-    // pas sauter de place à la relecture.
-    await screen.findByText('Épicerie');
+    // En tête, comme la mettra l'ordre du serveur : la création ne doit ni attendre la
+    // relecture pour prendre sa place, ni arriver en fin de liste.
+    expect(screen.getAllByTestId('lists-row')[0]?.props['accessibilityLabel']).toBe(
+      'Épicerie, vide',
+    );
+
+    // La relecture échoue : la ligne créée reste en tête.
+    await act(async () => {
+      release();
+      await gate;
+    });
     expect(screen.getAllByTestId('lists-row')[0]?.props['accessibilityLabel']).toBe(
       'Épicerie, vide',
     );
   });
 
-  it('« Réessayer » efface l’ancien message, remontre le chargement, et n’envoie pas deux lectures', async () => {
+  it('« Réessayer » efface l’ancien message, remontre le chargement, et n’envoie qu’une lecture', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -282,16 +303,14 @@ describe('écran Listes', () => {
       },
       'lists-failed',
     );
-    const retryButton = screen.getByRole('button', { name: 'Réessayer' });
 
-    await fireEvent.press(retryButton);
+    await press('Réessayer');
 
-    // L'ancien message s'efface : l'écran repart du chargement, le bouton disparaît.
+    // L'ancien message s'efface : l'écran repart du chargement, le bouton disparaît — un
+    // second appui ne peut donc rien relancer, une seule lecture doit partir.
     expect(screen.queryByTestId('lists-failed')).toBeNull();
     expect(screen.getByText('Chargement…')).toBeOnTheScreen();
-
-    // Un second appui pendant la lecture ne relance rien.
-    await fireEvent.press(retryButton);
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
     expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists')).toHaveLength(2);
 
     await act(async () => {
