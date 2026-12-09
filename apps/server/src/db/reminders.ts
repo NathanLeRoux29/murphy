@@ -14,7 +14,7 @@ import {
   type Timer,
 } from '@murphy/shared';
 import { and, asc, desc, eq, gt, lte, ne, or, sql } from 'drizzle-orm';
-import { minutesOfDay, nextOccurrence, onOccurrence } from '../reminders/occurrences';
+import { minutesOfDay, nextOccurrence, onOccurrence } from '@murphy/shared';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
 import { reminders, timers } from './schema';

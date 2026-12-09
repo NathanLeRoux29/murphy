@@ -1,4 +1,4 @@
-import type { ReminderRepeat } from '@murphy/shared';
+import type { ReminderRepeat } from './reminders';
 
 /**
  * The computation of the next occurrence of a repeating reminder, pure and in the time zone of

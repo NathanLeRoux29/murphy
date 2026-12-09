@@ -8,6 +8,7 @@ export * from './display';
 export * from './greetings';
 export * from './lists';
 export * from './memory';
+export * from './occurrences';
 export * from './personality';
 export * from './photos';
 export * from './readEach';
