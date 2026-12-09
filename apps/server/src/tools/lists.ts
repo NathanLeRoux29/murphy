@@ -1,0 +1,372 @@
+import {
+  MAX_LIST_ITEM_LENGTH,
+  MAX_LIST_ITEMS_PER_LIST,
+  MAX_LIST_NAME_LENGTH,
+  MAX_LISTS,
+  listNameKey,
+} from '@murphy/shared';
+import type { JSONValue } from 'ai';
+import { z } from 'zod';
+
+import { ListError } from '../db/lists.js';
+import { absentIfBlank } from './blankArgument.js';
+import type { ToolContext, ToolDefinition, ToolLabels, ToolWording } from './registry.js';
+
+/** The tool's name, as the model calls it. */
+export const LISTS_TOOL_NAME = 'lists';
+
+// For the model, which tells the owner: fixed, without any name nor text of the lists.
+export const LIST_UNKNOWN =
+  'No list of that name: nothing was done. Read the lists with action list, and use one of the ' +
+  'names it gives; a list is found whatever the case or the accents of its name. Never create a ' +
+  'list on your own: create one only when the owner asks for a new list.';
+export const LIST_GONE = 'The list is no longer there: nothing was done.';
+export const NAME_TAKEN =
+  'A list already holds that name, whatever the case or the accents of it: nothing was done. ' +
+  'Read the lists with action list.';
+export const LISTS_FULL =
+  `The owner keeps ${String(MAX_LISTS)} lists, all this server holds: nothing was done. Tell the ` +
+  'owner they may remove one first.';
+export const LIST_ITEM_UNKNOWN =
+  'No item of that text in that list: nothing was done. Read the list with action read, then ' +
+  'name the item by its exact text, or by the id it gives.';
+export const LIST_ITEM_AMBIGUOUS =
+  'Several items of the list match that text: nothing was done. Read the list with action read, ' +
+  'then name the item by the id it gives.';
+export const LIST_FULL =
+  `That list holds ${String(MAX_LIST_ITEMS_PER_LIST)} items, all a list holds: nothing was ` +
+  'added. Tell the owner they may remove some first.';
+const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} characters: nothing was done.`;
+const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters: nothing was done.`;
+const AMBIGUOUS_LIST_KEY =
+  'Several lists stand under that name: nothing was done. This should not happen; ask the owner ' +
+  'to rename one of them.';
+
+/**
+ * One flat object rather than a union: some providers refuse a JSON Schema whose root is not an
+ * object. What each action needs is checked after, under the name of the argument it misses. An
+ * argument the action does not need may be absent, `null` or blank, as models often send it.
+ */
+const listsParameters = z
+  .object({
+    action: z.enum(['list', 'read', 'create', 'add', 'check', 'uncheck', 'remove', 'rename']),
+    list: z.preprocess(absentIfBlank, z.string().nullish()).describe('The name of the list.'),
+    /** `rename` only: the new name of the list. */
+    name: z.preprocess(absentIfBlank, z.string().nullish()).describe('rename: the new name.'),
+    /** `add` only: the texts of the items, one at least. */
+    items: z.array(z.string()).nullish().describe('add: the texts of the items, one at least.'),
+    itemText: z
+      .preprocess(absentIfBlank, z.string().nullish())
+      .describe('check, uncheck, remove: the exact text of the item.'),
+    itemId: z
+      .preprocess(absentIfBlank, z.uuid().nullish())
+      .describe('check, uncheck, remove: the id of the item, as action read gave it.'),
+  })
+  .transform((args, context) => {
+    const missing = (path: string): never => {
+      context.addIssue({ code: 'custom', message: `${path} is required`, path: [path] });
+      return z.NEVER;
+    };
+    switch (args.action) {
+      case 'list':
+        return { action: 'list' as const };
+      case 'read':
+      case 'create':
+        return { action: args.action, list: args.list ?? missing('list') };
+      case 'rename':
+        return {
+          action: 'rename' as const,
+          list: args.list ?? missing('list'),
+          name: args.name ?? missing('name'),
+        };
+      case 'add':
+        if (args.items == null || args.items.length === 0) {
+          return {
+            action: 'add' as const,
+            list: args.list ?? missing('list'),
+            items: missing('items'),
+          };
+        }
+        return {
+          action: 'add' as const,
+          list: args.list ?? missing('list'),
+          items: args.items ?? missing('items'),
+        };
+      case 'check':
+      case 'uncheck':
+      case 'remove': {
+        if (args.list == null) return { action: args.action, list: missing('list') };
+        if (args.itemText == null && args.itemId == null) {
+          return { action: args.action, list: args.list, itemText: missing('itemText') };
+        }
+        return {
+          action: args.action,
+          list: args.list,
+          ...(args.itemText == null ? {} : { itemText: args.itemText }),
+          ...(args.itemId == null ? {} : { itemId: args.itemId }),
+        };
+      }
+    }
+  });
+
+/** What the model asks, once checked: each action with what it needs. */
+type ListsAction = z.output<typeof listsParameters>;
+
+/** A refusal of the tool: the model gets the message and tells the owner. */
+function refusal(error: string): { ok: false; error: string } {
+  return { ok: false, error };
+}
+
+/** Why the lists refused, for the model: what to do next, never a name nor a text. */
+function refusalOf(error: ListError): { ok: false; error: string } {
+  switch (error.reason) {
+    case 'invalid_name':
+      return refusal(INVALID_NAME);
+    case 'invalid_text':
+      return refusal(INVALID_ITEM);
+    case 'name_taken':
+      return refusal(NAME_TAKEN);
+    case 'lists_full':
+      return refusal(LISTS_FULL);
+    case 'items_full':
+      return refusal(LIST_FULL);
+    case 'list_not_found':
+      return refusal(LIST_GONE);
+    case 'item_not_found':
+      return refusal(LIST_ITEM_UNKNOWN);
+  }
+}
+
+/**
+ * The list of the owner its name names, whatever the case or the accents of it. `undefined` when
+ * none does; `'ambiguous'` when two would, which the unique index of the names forbids — the
+ * callers say so in their own words rather than picking one.
+ */
+export function listByName(
+  db: ToolContext['db'],
+  name: string,
+): { id: string; name: string } | 'ambiguous' | undefined {
+  const key = listNameKey(name);
+  const found = db.lists.list().filter((list) => listNameKey(list.name) === key);
+  if (found.length > 1) return 'ambiguous';
+  const list = found[0];
+  return list === undefined ? undefined : { id: list.id, name: list.name };
+}
+
+/** The list aimed at by its name, or the refusal that tells the model why there is none. */
+function aimOf(
+  db: ToolContext['db'],
+  name: string,
+): { id: string; name: string } | { refusal: string } {
+  // Two lists under one key cannot stand, the names being unique in the base: a clear error
+  // rather than a silent pick, should the impossible happen.
+  const list = listByName(db, name);
+  if (list === 'ambiguous') return { refusal: AMBIGUOUS_LIST_KEY };
+  return list ?? { refusal: LIST_UNKNOWN };
+}
+
+/** The item of a list its text names, or its identifier; the matches when the text is ambiguous. */
+function itemOf(
+  items: readonly { id: string; text: string }[],
+  item: { itemText?: string; itemId?: string },
+): { id: string; text: string } | { matches: typeof items } | undefined {
+  if (item.itemId !== undefined) {
+    return items.find((candidate) => candidate.id === item.itemId);
+  }
+  const key = listNameKey(item.itemText ?? '');
+  const matches = items.filter((candidate) => listNameKey(candidate.text) === key);
+  if (matches.length === 1) return matches[0];
+  return matches.length === 0 ? undefined : { matches };
+}
+
+/** The wordings of the bubble, from the action and the list named. */
+const wording: ToolWording = (rawArgs) => {
+  const args = rawArgs as Partial<ListsAction>;
+  const list = args.list === undefined ? '' : ` « ${args.list} »`;
+  const labels = (running: string, done: string, failed: string): ToolLabels => ({
+    running,
+    done,
+    failed,
+  });
+  switch (args.action) {
+    case 'create':
+      return labels(
+        `crée la liste « ${args.list ?? ''} »`,
+        `a créé la liste « ${args.list ?? ''} »`,
+        "n'a pas pu créer la liste",
+      );
+    case 'rename':
+      return labels(
+        `renomme la liste${list}`,
+        `a renommé la liste en « ${args.name ?? ''} »`,
+        "n'a pas pu renommer la liste",
+      );
+    case 'add':
+      return labels(
+        `ajoute des éléments à${list}`,
+        `a ajouté des éléments à${list}`,
+        `n'a pas pu ajouter d'éléments à${list}`,
+      );
+    case 'check':
+      return labels(`coche sur${list}`, `a coché sur${list}`, `n'a pas pu cocher sur${list}`);
+    case 'uncheck':
+      return labels(`décoche sur${list}`, `a décoché sur${list}`, `n'a pas pu décocher sur${list}`);
+    case 'remove':
+      return labels(
+        `retire un élément de${list}`,
+        `a retiré un élément de${list}`,
+        `n'a pas pu retirer l'élément de${list}`,
+      );
+    case 'read':
+      return labels(
+        `lit la liste${list}`,
+        `a lu la liste${list}`,
+        `n'a pas pu lire la liste${list}`,
+      );
+    case 'list':
+    case undefined:
+    default:
+      // The wording runs on validated arguments: `list` here, `undefined` for a tool the tests
+      // word without arguments.
+      return labels('relit tes listes', 'a relu tes listes', "n'a pas pu relire tes listes");
+  }
+};
+
+/** Runs the action on the store, the list and the item found: a refusal of the store becomes the model's. */
+function act(
+  action: ListsAction,
+  { db }: ToolContext,
+): { ok: true; value: JSONValue } | { ok: false; error: string } {
+  switch (action.action) {
+    case 'list':
+      return {
+        ok: true,
+        value: {
+          action: 'listed',
+          lists: db.lists.list().map(({ id, name, todoCount, itemCount }) => ({
+            id,
+            untrustedName: name,
+            todoCount,
+            itemCount,
+          })),
+        },
+      };
+    case 'read': {
+      const aim = aimOf(db, action.list);
+      if ('refusal' in aim) return { ok: false, error: aim.refusal };
+      const read = db.lists.get(aim.id);
+      if (read === undefined) return { ok: false, error: LIST_GONE };
+      return {
+        ok: true,
+        value: {
+          action: 'read',
+          list: { id: read.list.id, untrustedName: read.list.name },
+          items: read.items.map(({ id, text, checked }) => ({ id, untrustedText: text, checked })),
+        },
+      };
+    }
+    case 'create': {
+      const created = db.lists.create(action.list);
+      return {
+        ok: true,
+        value: { action: 'created', list: { id: created.id, untrustedName: created.name } },
+      };
+    }
+    case 'rename': {
+      const aim = aimOf(db, action.list);
+      if ('refusal' in aim) return { ok: false, error: aim.refusal };
+      const renamed = db.lists.rename(aim.id, action.name);
+      return {
+        ok: true,
+        value: { action: 'renamed', list: { id: renamed.id, untrustedName: renamed.name } },
+      };
+    }
+    case 'add': {
+      const aim = aimOf(db, action.list);
+      if ('refusal' in aim) return { ok: false, error: aim.refusal };
+      const added = db.lists.addItems(aim.id, action.items);
+      return {
+        ok: true,
+        value: {
+          action: 'added',
+          list: { id: aim.id, untrustedName: aim.name },
+          items: added.map(({ id, text, checked }) => ({ id, untrustedText: text, checked })),
+        },
+      };
+    }
+    case 'check':
+    case 'uncheck':
+    case 'remove': {
+      const aim = aimOf(db, action.list);
+      if ('refusal' in aim) return { ok: false, error: aim.refusal };
+      const read = db.lists.get(aim.id);
+      if (read === undefined) return { ok: false, error: LIST_GONE };
+      const found = itemOf(read.items, action);
+      if (found === undefined) return { ok: false, error: LIST_ITEM_UNKNOWN };
+      if ('matches' in found) return { ok: false, error: LIST_ITEM_AMBIGUOUS };
+      if (action.action === 'remove') {
+        const removed = db.lists.removeItem(aim.id, found.id);
+        if (!removed) return { ok: false, error: LIST_ITEM_UNKNOWN };
+        return {
+          ok: true,
+          value: {
+            action: 'removed_item',
+            list: { id: aim.id, untrustedName: aim.name },
+            items: [{ id: found.id, untrustedText: found.text }],
+          },
+        };
+      }
+      const checked = db.lists.setItemChecked(aim.id, found.id, action.action === 'check');
+      return {
+        ok: true,
+        value: {
+          action: action.action === 'check' ? 'checked' : 'unchecked',
+          list: { id: aim.id, untrustedName: aim.name },
+          items: [{ id: checked.id, untrustedText: checked.text, checked: checked.checked }],
+        },
+      };
+    }
+  }
+}
+
+/**
+ * The lists of the owner, for Murphy: read them and one of them, create one, add to one, check,
+ * uncheck, remove an item, rename — all directly, nothing to confirm, everything local and
+ * reversible. A list is found by its name, whatever the case or the accents; no match, Murphy says
+ * so and creates nothing. Deleting a whole list is not here: it goes through `lists_delete`, on
+ * the owner's confirmation.
+ */
+export function createListsTool(): ToolDefinition<typeof listsParameters> {
+  const definition: ToolDefinition<typeof listsParameters> = {
+    name: LISTS_TOOL_NAME,
+    description:
+      "Read and change the owner's lists of items (shopping, to-do…). action list lists the " +
+      'lists, with their counts of items still to do and in all; read gives one list, its items ' +
+      'to do first, then the checked ones; create makes a new list; add appends items at the ' +
+      'end; check and uncheck tick or untick one item; remove takes one item out; rename renames ' +
+      'a list. Find a list by its name, whatever the case or the accents (« les courses » finds ' +
+      '« Courses »): when no list matches, refuse and tell the owner — never create a list on ' +
+      'your own. Name an item by its exact text, or by the id action read gave; the ids of the ' +
+      'items of another list are unknown to this one. A list holds ' +
+      `${String(MAX_LIST_ITEMS_PER_LIST)} items at most, the owner ${String(MAX_LISTS)} lists of ` +
+      `names of ${String(MAX_LIST_NAME_LENGTH)} characters at most, items of ` +
+      `${String(MAX_LIST_ITEM_LENGTH)} at most. To delete a whole list, propose it with ` +
+      'lists_delete instead: the owner confirms it.',
+    parameters: listsParameters,
+    kind: 'read',
+    labels: [wording],
+    execute(args, context) {
+      return Promise.resolve(
+        (() => {
+          try {
+            return act(args, context);
+          } catch (error) {
+            if (!(error instanceof ListError)) throw error;
+            return refusalOf(error);
+          }
+        })(),
+      );
+    },
+  };
+  return definition;
+}

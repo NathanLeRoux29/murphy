@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import type { ToolResultState } from '@murphy/shared';
+import { listToolResultSchema, type ListToolResult, type ToolResultState } from '@murphy/shared';
 import {
   APICallError,
   generateText,
@@ -80,6 +80,8 @@ export type LlmChunk =
       tool: string;
       label: string;
       state: ToolResultState;
+      /** The structured result of a tool whose result is a card for the app, when it holds together. */
+      list?: ListToolResult;
     };
 
 /** The tools the model may call during one reply, and what they run against. */
@@ -259,6 +261,8 @@ interface ToolRun {
   tool: string;
   /** The wording the call got: the same from its start to its result. */
   labels: ToolLabels;
+  /** Whether the success `value` of the tool is a structured card for the app. */
+  resultCard: boolean;
 }
 
 /**
@@ -287,7 +291,12 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
       if (parsed === undefined || !admit() || definition.bubble === false) return undefined;
       // Built on the validated arguments only, as `execute` gets them.
       const labels = pickLabels(definition, parsed.args, random);
-      const run: ToolRun = { toolCallId: randomUUID(), tool: definition.name, labels };
+      const run: ToolRun = {
+        toolCallId: randomUUID(),
+        tool: definition.name,
+        labels,
+        resultCard: definition.resultCard === true,
+      };
       runs.set(part.toolCallId, run);
       const { toolCallId, tool } = run;
       return { type: 'tool-start', toolCallId, tool, label: labels.running };
@@ -301,9 +310,29 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
       const failed = part.type === 'tool-error' || isOutage(part.output as ToolResult);
       const state: ToolResultState = failed ? 'failed' : 'done';
       const { toolCallId, tool } = run;
-      return { type: 'tool-result', toolCallId, tool, label: run.labels[state], state };
+      const list = part.type === 'tool-result' ? cardOf(run, part.output) : undefined;
+      return {
+        type: 'tool-result',
+        toolCallId,
+        tool,
+        label: run.labels[state],
+        state,
+        ...(list === undefined ? {} : { list }),
+      };
     },
   };
+}
+
+/**
+ * The structured result a success `value` carries, for the app's card, of a tool that says its
+ * result is one: taken only when it holds together, so that a faulty value keeps the bubble whole.
+ */
+function cardOf(run: ToolRun, output: unknown): ListToolResult | undefined {
+  if (!run.resultCard) return undefined;
+  const result = output as ToolResult | undefined;
+  if (!result?.ok) return undefined;
+  const parsed = listToolResultSchema.safeParse(result.value);
+  return parsed.success ? parsed.data : undefined;
 }
 
 function isOutage(result: ToolResult): boolean {

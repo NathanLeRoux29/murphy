@@ -790,7 +790,7 @@ describe('streamChat with tools: rounds and failures', () => {
       }),
     });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       { kind: 'stream', chunks: ['Désolé.'] },
     );
 
@@ -815,7 +815,7 @@ describe('streamChat with tools: rounds and failures', () => {
       ],
     });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       { kind: 'stream', chunks: ['Vert.'] },
     );
 
@@ -971,7 +971,7 @@ describe('streamChat with tools: rounds and failures', () => {
       .fn<Execute>()
       .mockResolvedValue({ ok: false, error: 'Service unavailable.', outage: true });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       { kind: 'stream', chunks: ['Le service est en panne.'] },
     );
 
@@ -1006,7 +1006,7 @@ describe('streamChat with tools: rounds and failures', () => {
       } as ToolSet[string],
     });
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       { kind: 'stream', chunks: ['Une erreur est survenue.'] },
     );
 
@@ -1030,7 +1030,7 @@ describe('streamChat with tools: rounds and failures', () => {
   it('treats a tool that throws as a failure, without sending its message to the model', async () => {
     const execute = vi.fn<Execute>().mockRejectedValue(new Error(PRIVATE_TEXT));
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       { kind: 'stream', chunks: ['Une erreur est survenue.'] },
     );
 
@@ -1155,7 +1155,7 @@ describe('streamChat with tools: rounds and failures', () => {
     const execute = found('vert');
     const memory = replyMemory();
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       { kind: 'stream', chunks: ['Vert.'] },
     );
 
@@ -1169,7 +1169,7 @@ describe('streamChat with tools: rounds and failures', () => {
 
   it('maps a reply that only called tools, without any text, to empty', async () => {
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       { kind: 'stream', chunks: [] },
     );
 
@@ -1182,7 +1182,7 @@ describe('streamChat with tools: rounds and failures', () => {
   it('maps a model error after a tool round as before, after the tool ran', async () => {
     const execute = found('vert');
     fake.enqueueStream(
-      { kind: 'toolCalls', calls: [toolCall('call_a', 'cle')] },
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
       {
         kind: 'error',
         status: 500,
@@ -1196,6 +1196,79 @@ describe('streamChat with tools: rounds and failures', () => {
     expectLlmError(error, 'http', 500);
     expectNoPrivateData(error, fake.baseUrl);
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('streamChat with tools: the card a result carries for the app', () => {
+  const CARD = {
+    action: 'added',
+    list: { id: '22222222-3333-4444-8555-666666666666', untrustedName: 'Courses' },
+    items: [
+      { id: '33333333-4444-4555-8666-777777777777', untrustedText: 'Du lait', checked: false },
+    ],
+  };
+
+  it('rides the tool-result chunk of a tool whose result is a card', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: CARD }), {
+        resultCard: true,
+      }),
+    ]);
+
+    expect(chunks[1]).toEqual({
+      type: 'tool-result',
+      toolCallId: (chunks[0] as { toolCallId: string }).toolCallId,
+      tool: 'lookup',
+      label: 'a cherché cle',
+      state: 'done',
+      list: CARD,
+    });
+  });
+
+  it('rides nothing when the value does not hold together, the bubble staying whole', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: true, value: { action: 'added' } }), {
+        resultCard: true,
+      }),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing on a tool without a card, whatever its value says', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([lookupTool(found(JSON.stringify(CARD)))]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
+  });
+
+  it('rides nothing on a failure, whatever the tool declares', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'No list.' }), {
+        resultCard: true,
+      }),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('list');
   });
 });
 
