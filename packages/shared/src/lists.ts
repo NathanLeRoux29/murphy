@@ -110,6 +110,59 @@ export const listItemsAddResponseSchema = z.object({
   items: z.array(listItemSchema).min(1),
 });
 
+/**
+ * What a card in the conversation shows of a list Murphy acted on: its identifier, and its name as
+ * it is shown. The name may come from anywhere (the owner, or an item Murphy once took from a
+ * page): the app shows it as plain text, never as markup nor as instructions — like the routes
+ * and the card of the agenda do. What the model reads of the same action (`listModelResultSchema`)
+ * stands beside the tool, on the server: its names and texts under `untrusted…` keys, neutralized
+ * of a server note, a shape the app never sees.
+ */
+const listCardListSchema = z.object({ id: z.uuid(), name: listNameSchema });
+
+/**
+ * What a card in the conversation shows of an item Murphy touched: its identifier and its text as
+ * they are shown, as plain text like the name. `checked` says how the item stands after the
+ * action; it is left out when the item is gone (removed).
+ */
+const listCardItemSchema = z.object({
+  id: z.uuid(),
+  text: listItemTextSchema,
+  checked: z.boolean().optional(),
+});
+
+/**
+ * The card of an action of Murphy's lists tool (`lists`), what the app shows as a small card in
+ * the conversation: the list aimed at, the action, the items touched — plain `name` and `text`,
+ * the `untrusted…` marking being for the model alone. Only actions carry a card: the maquette
+ * shows none for a listing nor for a reading, a full list read weighing far too much for one.
+ * The card is absent from a refusal: nothing to show then, the reply's text tells the rest.
+ */
+export const listToolResultSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('created'), list: listCardListSchema }),
+  z.object({ action: z.literal('renamed'), list: listCardListSchema }),
+  z.object({
+    action: z.literal('added'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('checked'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('unchecked'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
+  }),
+  z.object({
+    action: z.literal('removed_item'),
+    list: listCardListSchema,
+    items: z.array(listCardItemSchema).min(1),
+  }),
+]);
+
 export type List = z.infer<typeof listSchema>;
 export type ListSummary = z.infer<typeof listSummarySchema>;
 export type ListItem = z.infer<typeof listItemSchema>;
@@ -120,3 +173,5 @@ export type ListItemTextRequest = z.infer<typeof listItemTextRequestSchema>;
 export type ListItemsAddRequest = z.infer<typeof listItemsAddRequestSchema>;
 export type ListItemCheckedRequest = z.infer<typeof listItemCheckedRequestSchema>;
 export type ListItemsAddResponse = z.infer<typeof listItemsAddResponseSchema>;
+/** The card the app shows of an action on the lists: plain `name` and `text`. */
+export type ListToolResult = z.infer<typeof listToolResultSchema>;

@@ -6,6 +6,7 @@ import {
   type Message,
   type ReplySource,
 } from '@murphy/shared';
+import type { JSONValue } from 'ai';
 import { shortened } from '../text.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import type { ChatContentPart, ChatMessage } from './client.js';
@@ -135,6 +136,22 @@ export function withoutServerNotes(content: string): string {
     cursor = from[end] ?? content.length;
   }
   return result + content.slice(cursor);
+}
+
+/** The text of the note as the model reads it: nothing of a service may instruct it. */
+export function neutralized(value: JSONValue): JSONValue {
+  if (typeof value === 'string') return withoutServerNotes(value);
+  if (Array.isArray(value)) return value.map((item) => neutralized(item as JSONValue));
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      // The keys reach the model as text too: cleaned, like the values.
+      Object.entries(value).map(([key, item]) => [
+        withoutServerNotes(key),
+        neutralized(item as JSONValue),
+      ]),
+    );
+  }
+  return value;
 }
 
 /** The title's first characters, with an ellipsis if cut (`shortened`). */

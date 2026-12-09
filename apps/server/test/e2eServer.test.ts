@@ -12,6 +12,8 @@ import {
 import { GREETING_MARKER, GREETING_REVIEW_INSTRUCTIONS } from '../src/greetings/instructions.js';
 import { MEMORY_CARD_START } from '../src/llm/chatInstructions.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
+import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
+import { LISTS_DELETE_TOOL_NAME } from '../src/tools/listsDelete.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { FAKE_GOOGLE_OUTAGE_WORD } from './fakeGoogle.js';
 import {
@@ -406,6 +408,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'calculate',
       'search_conversations',
       'memory',
+      'lists',
+      'lists_delete',
       'calendar_events',
       CALENDAR_CREATE_TOOL_NAME,
       CALENDAR_UPDATE_TOOL_NAME,
@@ -1149,6 +1153,136 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
 
     expect(text).toBe(E2E_REPLY);
     expect(events.some((event) => event.type === 'sources')).toBe(false);
+  });
+
+  it('ajoute du lait et des œufs aux courses: the fake model adds them, and the card rides the stream and the bubbles', async () => {
+    const { fake, url } = await startWithFake();
+    const created = await call(`${url}/lists`, { method: 'POST', body: { name: 'Courses' } });
+    expect(created.status).toBe(201);
+    const list = (await created.json()) as { id: string; name: string };
+
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [
+        {
+          name: LISTS_TOOL_NAME,
+          arguments: JSON.stringify({
+            action: 'add',
+            list: 'courses',
+            items: ['Du lait', '6 œufs'],
+          }),
+        },
+      ],
+    });
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      'Ajoute du lait et des œufs aux courses',
+    );
+
+    expect(text).toBe(E2E_REPLY);
+    // The model learned what was added, its texts under untrusted keys.
+    expect(JSON.parse(String(toolResult(fake)))).toEqual({
+      ok: true,
+      value: {
+        action: 'added',
+        list: { id: list.id, untrustedName: 'Courses' },
+        items: [
+          { id: expect.any(String) as unknown, untrustedText: 'Du lait', checked: false },
+          { id: expect.any(String) as unknown, untrustedText: '6 œufs', checked: false },
+        ],
+      },
+    });
+    // The card rode the stream, with the bubble of the call.
+    expect(events).toContainEqual({
+      type: 'tool-result',
+      toolCallId: expect.any(String) as unknown,
+      tool: LISTS_TOOL_NAME,
+      label: 'a ajouté des éléments à « courses »',
+      state: 'done',
+      list: {
+        action: 'added',
+        list: { id: list.id, name: 'Courses' },
+        items: expect.any(Array) as unknown,
+      },
+    });
+    // The list holds the items now, in the order asked.
+    const detail = (await (await call(`${url}/lists/${list.id}`)).json()) as {
+      items: { text: string }[];
+    };
+    expect(detail.items.map(({ text }) => text)).toEqual(['Du lait', '6 œufs']);
+    // On reload, the bubbles keep the card with them.
+    const history = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+      messages: { role: string; activity?: { tool?: string; list?: unknown }[] }[];
+    };
+    const reply = history.messages.findLast(({ role }) => role === 'assistant');
+    expect(reply?.activity).toContainEqual(
+      expect.objectContaining({
+        tool: LISTS_TOOL_NAME,
+        list: expect.objectContaining({ action: 'added' }) as unknown,
+      }),
+    );
+  });
+
+  it('a whole list the owner cancels on: the card proposed it, and the list is still there', async () => {
+    const { fake, url } = await startWithFake();
+    const created = await call(`${url}/lists`, { method: 'POST', body: { name: 'Courses' } });
+    const list = (await created.json()) as { id: string };
+    await call(`${url}/lists/${list.id}/items`, { method: 'POST', body: { items: ['Du lait'] } });
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [{ name: LISTS_DELETE_TOOL_NAME, arguments: JSON.stringify({ list: 'courses' }) }],
+    });
+
+    const { events } = await sendInNewConversation(url, 'Supprime la liste courses');
+    const action = onlyAction(events);
+    expect(action).toMatchObject({
+      tool: LISTS_DELETE_TOOL_NAME,
+      state: 'pending',
+      proposal: { title: 'Supprimer la liste « Courses » ?' },
+    });
+    expect(action.proposal.detail).toContain('et son seul élément seront supprimés');
+
+    await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'cancel' },
+    });
+
+    const kept = (await (await call(`${url}/lists`)).json()) as { lists: { id: string }[] };
+    expect(kept.lists.map(({ id: listId }) => listId)).toEqual([list.id]);
+    const detail = (await (await call(`${url}/lists/${list.id}`)).json()) as {
+      items: { text: string }[];
+    };
+    expect(detail.items.map(({ text }) => text)).toEqual(['Du lait']);
+  });
+
+  it('a whole list the owner confirms to delete: the card proposed it, and the list is gone', async () => {
+    const { fake, url } = await startWithFake();
+    const created = await call(`${url}/lists`, { method: 'POST', body: { name: 'Courses' } });
+    expect(created.status).toBe(201);
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [{ name: LISTS_DELETE_TOOL_NAME, arguments: JSON.stringify({ list: 'courses' }) }],
+    });
+
+    const { id, events } = await sendInNewConversation(url, 'Supprime la liste courses');
+    const action = onlyAction(events);
+    expect(action).toMatchObject({ tool: LISTS_DELETE_TOOL_NAME, state: 'pending' });
+
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Liste supprimée' },
+    });
+    expect(await (await call(`${url}/lists`)).json()).toEqual({ lists: [] });
+    const history = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+      messages: { role: string; actions?: { state: string }[] }[];
+    };
+    const reply = history.messages.findLast(({ role }) => role === 'assistant');
+    expect(reply?.actions).toEqual([expect.objectContaining({ state: 'done' }) as unknown]);
   });
 
   it('a photo sent alone: the fake model says it sees 1 photo, and the conversation is « Photo »', async () => {

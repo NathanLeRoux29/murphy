@@ -305,6 +305,8 @@ describe('startServer', { timeout: 20_000 }, () => {
         'calculate',
         'search_conversations',
         'memory',
+        'lists',
+        'lists_delete',
       ]);
     });
 
@@ -338,6 +340,8 @@ describe('startServer', { timeout: 20_000 }, () => {
         'calculate',
         'search_conversations',
         'memory',
+        'lists',
+        'lists_delete',
         'web_search',
         'read_page',
       ]);
@@ -363,6 +367,8 @@ describe('startServer', { timeout: 20_000 }, () => {
         'calculate',
         'search_conversations',
         'memory',
+        'lists',
+        'lists_delete',
       ]);
       expect(createPageReader).not.toHaveBeenCalled();
     });

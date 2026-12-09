@@ -25,7 +25,14 @@ describe('createProductionTools', () => {
     const names = createProductionTools({})
       .all()
       .map((tool) => tool.name);
-    expect(names).toEqual(['datetime', 'calculate', 'search_conversations', 'memory']);
+    expect(names).toEqual([
+      'datetime',
+      'calculate',
+      'search_conversations',
+      'memory',
+      'lists',
+      'lists_delete',
+    ]);
   });
 
   it('adds the reading tool of the agenda and the three writes when it is given the calendar', () => {
@@ -47,6 +54,8 @@ describe('createProductionTools', () => {
       'calculate',
       'search_conversations',
       'memory',
+      'lists',
+      'lists_delete',
       'calendar_events',
       'calendar_create_event',
       'calendar_update_event',
@@ -64,6 +73,8 @@ describe('createProductionTools', () => {
       'calculate',
       'search_conversations',
       'memory',
+      'lists',
+      'lists_delete',
       'report_issue',
     ]);
   });
@@ -80,6 +91,8 @@ describe('createProductionTools', () => {
       'calculate',
       'search_conversations',
       'memory',
+      'lists',
+      'lists_delete',
       'web_search',
       'read_page',
     ]);
