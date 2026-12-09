@@ -1,0 +1,325 @@
+import type { ListSummary } from '@murphy/shared';
+import { fireEvent, render, renderRouter, screen } from 'expo-router/testing-library';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+
+import {
+  dragCloses,
+  TOOLS_DRAWER_WIDTH,
+  ToolsMenu,
+  toolsDragHandlers,
+  type DragMotion,
+} from '../../src/components/ToolsDrawer';
+import { fetch as appFetch } from '../../src/api/fetch';
+import { useSettingsStore } from '../../src/settings/store';
+import { colors, MIN_TOUCH } from '../../src/theme';
+import { CONVERSATION_ID, json } from '../fakeServer';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
+import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
+
+jest.mock(
+  'expo-secure-store/build/ExpoSecureStore',
+  () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
+);
+jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+
+const fetchMock = jest.mocked(appFetch);
+const BASE = TEST_SETTINGS.serverUrl;
+
+const LIST_A: ListSummary = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'Courses',
+  createdAt: '2026-12-08T10:00:00.000Z',
+  updatedAt: '2026-12-08T10:00:00.000Z',
+  todoCount: 2,
+  itemCount: 4,
+};
+const LIST_B: ListSummary = {
+  id: '22222222-2222-4222-8222-222222222222',
+  name: 'À faire',
+  createdAt: '2026-12-08T10:00:00.000Z',
+  updatedAt: '2026-12-08T11:00:00.000Z',
+  todoCount: 3,
+  itemCount: 5,
+};
+
+function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
+  return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
+}
+
+interface Setup {
+  readLists: () => Promise<ListSummary[]>;
+  onOpenLists: () => void;
+}
+
+async function setup(read?: () => Promise<ListSummary[]>): Promise<Setup> {
+  const props: Setup = {
+    readLists: jest.fn(read ?? (() => Promise.resolve([LIST_A, LIST_B]))),
+    onOpenLists: jest.fn(),
+  };
+  await render(<ToolsMenu readLists={props.readLists} onOpenLists={props.onOpenLists} />);
+  return props;
+}
+
+async function openDrawer(): Promise<void> {
+  await fireEvent.press(screen.getByLabelText('Ouvrir les outils'));
+}
+
+function drawer() {
+  return screen.getByTestId('tools-drawer');
+}
+
+/** The panel, which carries the drag gestures of the drawer. */
+function panel() {
+  return screen.getByTestId('tools-drawer-panel', { includeHiddenElements: true });
+}
+
+function entry() {
+  return screen.getByRole('button', { name: 'Listes' });
+}
+
+describe('le menu des outils', () => {
+  it('s’ouvre par son bouton, sur un tiroir intitulé « Outils »', async () => {
+    await setup();
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+
+    await openDrawer();
+
+    expect(screen.getByText('Outils')).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Outils' })).toBeOnTheScreen();
+  });
+
+  it('montre l’entrée « Listes » avec la somme des à faire de toutes les listes', async () => {
+    await setup();
+    await openDrawer();
+
+    expect(entry()).toBeOnTheScreen();
+    expect(screen.getByText('5 à faire')).toBeOnTheScreen();
+  });
+
+  it('relit les listes à chaque ouverture', async () => {
+    const { readLists } = await setup();
+    await openDrawer();
+    expect(readLists).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(screen.getByLabelText('Fermer les outils'));
+    await openDrawer();
+
+    expect(readLists).toHaveBeenCalledTimes(2);
+  });
+
+  it('sans aucune liste, annonce « 0 à faire »', async () => {
+    await setup(() => Promise.resolve([]));
+    await openDrawer();
+
+    expect(screen.getByText('0 à faire')).toBeOnTheScreen();
+  });
+
+  it('garde l’entrée « Listes » ouvrable quand la lecture échoue, et dit l’échec', async () => {
+    await setup(() => Promise.reject(new Error('coupé')));
+    await openDrawer();
+
+    expect(entry()).toBeOnTheScreen();
+    expect(screen.queryByText(/à faire/)).toBeNull();
+    expect(
+      screen.getByText('Murphy fait dodo : impossible de joindre le serveur.'),
+    ).toBeOnTheScreen();
+  });
+
+  it('l’entrée « Listes » ferme le tiroir et ouvre la page des listes', async () => {
+    const { onOpenLists } = await setup();
+    await openDrawer();
+
+    await fireEvent.press(entry());
+
+    expect(onOpenLists).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+  });
+
+  it('se ferme par la croix', async () => {
+    await setup();
+    await openDrawer();
+
+    await fireEvent.press(screen.getByLabelText('Fermer les outils'));
+
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+  });
+
+  it('se ferme en touchant à côté', async () => {
+    await setup();
+    await openDrawer();
+
+    await fireEvent.press(
+      screen.getByTestId('tools-drawer-backdrop', { includeHiddenElements: true }),
+    );
+
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+  });
+
+  it('se ferme au retour d’Android', async () => {
+    await setup();
+    await openDrawer();
+
+    await fireEvent(drawer(), 'requestClose');
+
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+  });
+
+  it('suit le doigt du glissement, et se ferme quand le glissement va assez loin', async () => {
+    await setup();
+    await openDrawer();
+
+    // Le panneau porte les gestionnaires du glissement ; la suite du geste est testée plus bas,
+    // sur les gestionnaires eux-mêmes (l'état du répondeur natif n'est pas rejouable ici).
+    expect(panel()).toHaveProp('onMoveShouldSetResponder');
+    expect(panel()).toHaveProp('onResponderRelease');
+  });
+
+  it('donne au bouton et à l’entrée des zones tactiles d’au moins 44 px', async () => {
+    await setup();
+    await openDrawer();
+
+    expect(flatStyle(screen.getByLabelText('Ouvrir les outils'))).toMatchObject({
+      minWidth: MIN_TOUCH,
+      minHeight: MIN_TOUCH,
+    });
+    expect(flatStyle(entry())).toMatchObject({ minHeight: MIN_TOUCH });
+    expect(flatStyle(screen.getByLabelText('Fermer les outils'))).toMatchObject({
+      minWidth: MIN_TOUCH,
+      minHeight: MIN_TOUCH,
+    });
+  });
+
+  it('laisse l’écran derrière le voile sombre du thème', async () => {
+    await setup();
+    await openDrawer();
+
+    expect(flatStyle(screen.getByTestId('tools-drawer-veil'))).toMatchObject({
+      backgroundColor: colors.backdrop,
+    });
+  });
+});
+
+describe('la décision de fermeture par glissement', () => {
+  it('ferme un glissement franc vers la droite', () => {
+    expect(dragCloses(150, 4, 280)).toBe(true);
+  });
+
+  it('garde un glissement court, un vertical, ou un vers la gauche', () => {
+    expect(dragCloses(40, 0, 280)).toBe(false);
+    expect(dragCloses(120, 120, 280)).toBe(false);
+    expect(dragCloses(-80, 0, 280)).toBe(false);
+  });
+});
+
+describe('les gestionnaires du glissement', () => {
+  /** A motion driven by hand: it remembers where the panel was put, and arrives at once. */
+  function fakeMotion() {
+    const calls: { value: number; gone: number[] } = { value: 0, gone: [] };
+    const motion: DragMotion = {
+      setValue: (x) => {
+        calls.value = x;
+      },
+      go: (x, done) => {
+        calls.gone.push(x);
+        done?.();
+      },
+    };
+    return { motion, calls };
+  }
+
+  function handlers(motion: DragMotion, onClose: () => void) {
+    return toolsDragHandlers(motion, onClose);
+  }
+
+  it('suit le doigt vers la droite, jamais vers la gauche', () => {
+    const { motion, calls } = fakeMotion();
+    const h = handlers(motion, jest.fn());
+
+    h.onPanResponderMove({}, { dx: 60 });
+    expect(calls.value).toBe(60);
+
+    h.onPanResponderMove({}, { dx: -20 });
+    expect(calls.value).toBe(0);
+  });
+
+  it('ferme le tiroir quand le glissement va assez loin à droite', () => {
+    const { motion, calls } = fakeMotion();
+    const onClose = jest.fn();
+    const h = handlers(motion, onClose);
+
+    h.onPanResponderRelease({}, { dx: 200, dy: 2 });
+
+    expect(calls.gone).toEqual([TOOLS_DRAWER_WIDTH]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Prêt pour la prochaine ouverture : le panneau revient à sa place.
+    expect(calls.value).toBe(0);
+  });
+
+  it('reste ouvert, et revient en place, quand le glissement ne va pas assez loin', () => {
+    const { motion, calls } = fakeMotion();
+    const onClose = jest.fn();
+    const h = handlers(motion, onClose);
+
+    h.onPanResponderRelease({}, { dx: 30, dy: 2 });
+
+    expect(calls.gone).toEqual([0]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('ne prend le relais que pour un vrai glissement latéral', () => {
+    const { motion } = fakeMotion();
+    const h = handlers(motion, jest.fn());
+
+    expect(h.onMoveShouldSetPanResponder({}, { dx: 30, dy: 2 })).toBe(true);
+    expect(h.onMoveShouldSetPanResponder({}, { dx: 2, dy: 30 })).toBe(false);
+    expect(h.onMoveShouldSetPanResponder({}, { dx: 2, dy: 2 })).toBe(false);
+  });
+});
+
+describe('le bouton des outils dans les écrans de discussion', () => {
+  beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
+
+  beforeEach(() => {
+    resetSecureStore();
+    seedSettings();
+    fetchMock.mockReset();
+    useSettingsStore.setState({ settings: undefined });
+  });
+
+  /** The app, on the screen of `url`, with a server that answers the usual reads. */
+  async function openApp(url: string): Promise<void> {
+    fetchMock.mockImplementation((input) => {
+      const path = (input as string).slice(TEST_SETTINGS.serverUrl.length);
+      // Sans conversation, l'accueil reste sur place : la règle d'ouverture enverrait ailleurs.
+      if (path === '/conversations') return Promise.resolve(json({ conversations: [] }));
+      if (path.endsWith('/messages')) return Promise.resolve(json({ messages: [] }));
+      return Promise.resolve(json({ lists: [LIST_A] }));
+    });
+    await renderRouter('./src/app', { initialUrl: url });
+    await screen.findByTestId(url === '/' ? 'home-screen' : 'chat-screen');
+  }
+
+  it('l’accueil porte le bouton des outils', async () => {
+    await openApp('/');
+
+    expect(screen.getByLabelText('Ouvrir les outils')).toBeOnTheScreen();
+  });
+
+  it('la discussion porte le bouton des outils', async () => {
+    await openApp(`/c/${CONVERSATION_ID}`);
+
+    expect(screen.getByLabelText('Ouvrir les outils')).toBeOnTheScreen();
+  });
+
+  it('l’ouverture du tiroir depuis la discussion relit les listes du serveur', async () => {
+    await openApp(`/c/${CONVERSATION_ID}`);
+    fetchMock.mockClear();
+
+    await fireEvent.press(screen.getByLabelText('Ouvrir les outils'));
+
+    expect(screen.getByText('2 à faire')).toBeOnTheScreen();
+    expect(fetchMock.mock.calls.map((call) => (call[0] as string).slice(BASE.length))).toContain(
+      '/lists',
+    );
+  });
+});
