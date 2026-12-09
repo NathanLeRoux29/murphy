@@ -123,6 +123,8 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<Send
 async function replayQueue(deps: SyncDeps): Promise<void> {
   const queue = parseQueue(deps.queueStorage);
   const remaining = capQueue(await replayActions(queue, senderOf(deps), () => deps.now()));
+  // Une file vide qui n'existait pas n'a pas à naître : une synchronisation au repos n'écrit rien.
+  if (remaining.length === 0 && deps.queueStorage.get() === null) return;
   const stored = JSON.stringify(remaining);
   if (stored !== deps.queueStorage.get()) await stringifyQueue(deps.queueStorage, remaining);
 }

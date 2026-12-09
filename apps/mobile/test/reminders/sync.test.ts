@@ -221,6 +221,14 @@ describe('la synchronisation', () => {
     },
   );
 
+  it('ne crée pas la file au repos : une synchronisation sans action n’écrit rien', async () => {
+    const built = build();
+    built.queue.value = null;
+    await syncReminders(built.deps);
+    // La file vide n'a pas de raison d'exister sur le téléphone : aucune écriture.
+    expect(built.queue.get()).toBeNull();
+  });
+
   it('plafonne la file à 50 actions : les plus anciennes partent les premières', async () => {
     const built = build();
     built.deps.reminders.doneReminder = () => Promise.reject(new ApiError({ kind: 'offline' }));
