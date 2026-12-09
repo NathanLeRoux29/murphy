@@ -38,10 +38,12 @@ export function timerNotificationContent(timer: Timer) {
 }
 
 /**
- * The content of a report's stand-in, pressed while the server was out of reach: the reminder's
- * own title (the one the touched notification carried), and the hour the stand-in rings at, read
- * in the phone's zone — the stand-in is local, the synchronisation will replace it with the
- * occurrence the server holds, read in the reminder's zone.
+ * The content of a report's stand-in: the reminder's own title (the one the touched notification
+ * carried), and the hour the stand-in rings at, read in the phone's zone — the stand-in is
+ * local, the synchronisation will replace it with the occurrence the server holds, read in the
+ * reminder's zone. The report may have been taken by the server (the stand-in only covers a
+ * synchronisation cut by a dead app) or pressed while the server was out of reach: the text
+ * says neither.
  */
 export function offlineSnoozeContent(
   title: string | undefined,
@@ -49,7 +51,7 @@ export function offlineSnoozeContent(
 ): { title: string; body: string } {
   return {
     title: title ?? 'Rappel',
-    body: `Reporté hors ligne : nouvelle sonnerie vers ${new Intl.DateTimeFormat('fr-FR', {
+    body: `Reporté : nouvelle sonnerie vers ${new Intl.DateTimeFormat('fr-FR', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,

@@ -120,6 +120,31 @@ export function askRemindersPermission(): Promise<void> {
 const runner = createReminderSync(syncDeps);
 
 /**
+ * The longest a touch on a notification waits for the synchronisation that follows its action:
+ * when the app was dead, Android destroys it about two seconds after the background task
+ * returns, so the synchronisation — which programs the ring the report just asked — must be
+ * given a chance to finish, without ever holding the task forever.
+ */
+export const SYNC_WAIT_MS = 20_000;
+
+/** The synchronisation, awaited at most `ms`: past that, the task returns and the phone dies —
+ * the synchronisation in flight is cut, the next start-up will align the notifications. */
+async function awaitedSync(ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      syncAppReminders(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+      }),
+    ]);
+  } finally {
+    // La course finie, le temporisateur perdant ne doit pas retenir le processus tout seul.
+    clearTimeout(timer);
+  }
+}
+
+/**
  * The stand-in of a report pressed while the server was out of reach: a notification rings at
  * `ringsAt`, carrying the reminder's identity so the next synchronisation replaces it with the
  * occurrence the server holds.
@@ -171,7 +196,9 @@ export function respondDeps(): RespondDeps {
       );
       // L'action est prise en compte (envoyée, en file, ou de secours sonnée) : la
       // synchronisation suit, et remplace la sonnerie de secours par l'occurrence du serveur.
-      void syncAppReminders();
+      // Attendue, dans la limite du délai : appli tuée, la tâche ne rend la main qu'après —
+      // Android ne détruit l'appli qu'une fois la tâche finie.
+      await awaitedSync(SYNC_WAIT_MS);
     },
     dismiss: (id) => ExpoNotifications.dismissNotificationAsync(id),
   };

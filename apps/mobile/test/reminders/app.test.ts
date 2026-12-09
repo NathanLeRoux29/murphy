@@ -14,6 +14,7 @@ import {
   remindersSyncDeps,
   respondDeps,
   startReminders,
+  SYNC_WAIT_MS,
   syncAppReminders,
 } from '../../src/reminders/app';
 import { askReminderPermissions } from '../../src/reminders/sync';
@@ -209,6 +210,34 @@ describe('un report pressé sur une notification', () => {
     );
     const queue = JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]') as unknown[];
     expect(queue).toHaveLength(1);
+  });
+
+  it('en ligne : la sonnerie de secours est programmée avant toute synchronisation', async () => {
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    // La lecture du serveur note ce qui est déjà programmé à ce moment : la sonnerie de secours
+    // doit y être, pour sonner même si l'appli meurt avant la fin de la synchronisation.
+    let programméesÀLaLecture = -1;
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/reminders') {
+        programméesÀLaLecture = expoNotificationsMemory.scheduled.size;
+        return Promise.resolve(json({ reminders: [reportée] }));
+      }
+      if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+      if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reportée));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    await respondDeps().act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      { title: 'Appeler le garage' },
+    );
+    await flush();
+    expect(programméesÀLaLecture).toBe(1);
+    // La synchronisation a fini par remplacer la secours par l'occurrence du serveur.
+    const restantes = [...expoNotificationsMemory.scheduled.values()].map((one) => {
+      const data = (one as { content: { data: Record<string, string> } }).content.data;
+      return data['dueAt'];
+    });
+    expect(restantes).toEqual(['2026-12-20T17:40:00.000Z']);
   });
 
   it('la synchronisation suivante remplace la sonnerie de secours par l’occurrence du serveur', async () => {
@@ -478,6 +507,99 @@ describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', 
     // L'action n'est pas restée en file : la tâche a chargé les réglages avant d'agir.
     expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
     expect(JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]')).toEqual([]);
+  });
+
+  it('la tâche ne rend la main qu’après la synchronisation qui suit l’action', async () => {
+    // Appli tuée, Android la détruit environ 2 s après la fin de la tâche : la synchronisation
+    // qui programme la sonnerie du report doit être attendue, pas lancée et abandonnée.
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    let lue = false;
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/reminders') {
+        lue = true;
+        return Promise.resolve(json({ reminders: [reportée] }));
+      }
+      if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+      if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reportée));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'snooze10',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: {
+              dataString: JSON.stringify({
+                murphy: 'reminder',
+                reminderId: REMINDER_ID,
+                dueAt: OCCURRENCE,
+              }),
+            },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    // Le report, puis la synchronisation complète — la lecture du serveur est faite avant que
+    // la tâche ne rende la main.
+    expect(seen.map(pathOf)).toEqual([`/reminders/${REMINDER_ID}/snooze`, '/reminders', '/timers']);
+    expect(lue).toBe(true);
+  });
+
+  it('la tâche rend la main après le délai maximal, même quand le serveur ne répond plus', async () => {
+    jest.useFakeTimers();
+    // La lecture du serveur ne répond jamais : la synchronisation pend. Elle est débloquée à la
+    // fin du test, pour ne pas laisser la chaîne des synchronisations bloquée derrière elle.
+    let libèreLaLecture!: (réponse: Response) => void;
+    try {
+      serve(({ url }) => {
+        if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reminder));
+        if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+        if (new URL(url).pathname === '/reminders') {
+          return new Promise<Response>((resolve) => {
+            libèreLaLecture = resolve;
+          });
+        }
+        throw new Error(`route inattendue : ${url}`);
+      });
+      const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+      const done = executor?.({
+        data: {
+          actionIdentifier: 'snooze10',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: {
+                dataString: JSON.stringify({
+                  murphy: 'reminder',
+                  reminderId: REMINDER_ID,
+                  dueAt: OCCURRENCE,
+                }),
+              },
+            },
+          },
+        },
+        executionInfo: {},
+      });
+      let rendu = false;
+      void done?.then(() => {
+        rendu = true;
+      });
+      // Laisse la chaîne de la tâche descendre jusqu'à la course de la synchronisation, pour que
+      // le temporisateur du délai maximal soit posé (les microtâches ne sont pas factices).
+      for (let index = 0; index < 50; index += 1) await Promise.resolve();
+      // La synchronisation pend : la tâche ne rend pas la main pour autant.
+      expect(rendu).toBe(false);
+      jest.advanceTimersByTime(SYNC_WAIT_MS);
+      await done;
+      expect(rendu).toBe(true);
+    } finally {
+      libèreLaLecture(json({ reminders: [] }));
+      jest.useRealTimers();
+    }
+    await flush();
   });
 
   it('la tâche ignore un `dataString` illisible, sans planter', async () => {
