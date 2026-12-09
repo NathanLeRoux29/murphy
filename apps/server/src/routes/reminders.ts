@@ -28,6 +28,8 @@ const INVALID_REMINDER_BODY = `Le rappel demande un texte d’une ligne (1 à ${
 const INVALID_REMINDER_CHANGE = `La modification demande un texte d’une ligne (1 à ${String(MAX_REMINDER_TEXT_LENGTH)} caractères), une date en UTC, un fuseau ou une répétition valides.`;
 const INVALID_DONE_BODY =
   'Le « Fait » précise l’occurrence acquittée : { "dueAt": "2026-12-14T08:00:00.000Z" }.';
+const INVALID_SNOOZE_BODY =
+  'Le report demande dix minutes ou une heure, avec l’occurrence reportée : { "minutes": 10, "dueAt": "2026-12-14T08:00:00.000Z" }.';
 
 /** A refusal of the reminders or the timers as the HTTP error the app shows. */
 function httpError(error: ReminderError): AppError {
@@ -106,9 +108,11 @@ export const reminderRoutes: FastifyPluginCallback<ReminderRoutesOptions> = (app
 
   app.post('/reminders/:id/snooze', (request): Reminder => {
     const id = parseId(request.params, INVALID_REMINDER_ID);
+    // The occurrence put off, the dueAt the app read when the reminder rang — required: a
+    // reading that moved the reminder on between the ring and the report would lose the day.
     const parsed = snoozeReminderRequestSchema.safeParse(request.body);
-    if (!parsed.success) throw invalidRequest('Le report est de dix minutes ou d’une heure.');
-    return write(() => db.reminders.snooze(id, parsed.data.minutes));
+    if (!parsed.success) throw invalidRequest(INVALID_SNOOZE_BODY);
+    return write(() => db.reminders.snooze(id, parsed.data.minutes, instantOf(parsed.data.dueAt)));
   });
 
   app.post('/reminders/:id/cancel', (request): Reminder => {

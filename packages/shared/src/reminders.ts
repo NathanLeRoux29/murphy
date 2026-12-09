@@ -107,7 +107,8 @@ export const timerSchema = z.object({
  * - `PATCH /reminders/:id`: `updateReminderRequestSchema`, answered with the reminder;
  * - `POST /reminders/:id/done` (`reminderDoneRequestSchema`, the occurrence acknowledged —
  *   required: without a body the route answers `400`),
- *   `POST /reminders/:id/snooze` (`snoozeReminderRequestSchema`) and `POST /reminders/:id/cancel`
+ *   `POST /reminders/:id/snooze` (`snoozeReminderRequestSchema`, the occurrence put off —
+ *   required like the « Fait »'s one) and `POST /reminders/:id/cancel`
  *   (no body for the last), answered with the reminder;
  * - `GET /timers`: `timerListResponseSchema`, the next to end first;
  * - `POST /timers`: `createTimerRequestSchema`, answered with the timer (`201`);
@@ -141,9 +142,12 @@ export const updateReminderRequestSchema = z
   })
   .refine((change) => Object.keys(change).length > 0, { error: 'Nothing to change.' });
 
-/** The two delays a reminder may be put off by: ten minutes or one hour, from now. */
+/** The two delays a reminder may be put off by: ten minutes or one hour, from the occurrence said
+ * — the `dueAt` the app read when the reminder rang, required like the « Fait »'s one, so that a
+ * reading between the ring and the report cannot move the report to the wrong day. */
 export const snoozeReminderRequestSchema = z.object({
   minutes: z.union([z.literal(10), z.literal(60)]),
+  dueAt: z.iso.datetime(),
 });
 
 /** The occurrence a « Fait » acknowledges — required: the `dueAt` the app read when the reminder

@@ -10,9 +10,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDb, type Db } from './client';
-import { ReminderError, type ReminderRefusal } from './reminders';
+import { createDb, type Db, type DrizzleDb } from './client';
+import { createTimerStore, ReminderError, type ReminderRefusal } from './reminders';
+import * as schema from './schema';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
@@ -32,6 +36,35 @@ function refusal(fn: () => unknown): ReminderRefusal {
     throw error;
   }
   throw new Error('Not refused.');
+}
+
+/**
+ * A db whose first read of a row is followed by `flip`, run once: another writer has slipped in
+ * between the read and the write that follows it, the way a second connection would.
+ */
+function dbRacingOnRead(inner: DrizzleDb, flip: () => void): DrizzleDb {
+  const wrap = (built: object): unknown =>
+    new Proxy(built, {
+      get(chain, property): unknown {
+        const value = (chain as Record<string | symbol, unknown>)[property];
+        if (typeof value !== 'function') return value;
+        return (...callArgs: unknown[]) => {
+          const result = (value as (...args: unknown[]) => unknown).apply(chain, callArgs);
+          if (property === 'get' || property === 'all' || property === 'run') {
+            flip();
+            return result;
+          }
+          return result !== null && typeof result === 'object' ? wrap(result) : result;
+        };
+      },
+    });
+  return new Proxy(inner, {
+    get(target, property): unknown {
+      if (property !== 'select') return Reflect.get(target, property);
+      const select = Reflect.get(target, property);
+      return (...selectArgs: unknown[]) => wrap(select.apply(target, selectArgs));
+    },
+  });
 }
 
 describe('ReminderStore', () => {
@@ -346,6 +379,58 @@ describe('ReminderStore', () => {
       expect(done.dueAt).toBe('2026-12-16T13:00:00.000Z');
     });
 
+    it('keeps the hour of the series when the zone and the repetition change together', () => {
+      // The zone reads the hour, the repetition reads the days: a daily 08:00 of Paris made
+      // weekly on the Wednesday and moved to New York rings the Wednesday to come at 08:00 of
+      // New York; a simple one made daily rings this very day at 08:00 of New York; a repeating
+      // one made simple keeps its instant, whose hour of the series follows it.
+      at(Date.parse('2026-12-14T06:00:00.000Z')); // Monday, 07:00 in Paris
+      const daily = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: Date.parse('2026-12-14T07:00:00.000Z'),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      const weekly = db.reminders.update(daily.id, {
+        timeZone: 'America/New_York',
+        repeat: { kind: 'weekly', weekdays: [3] },
+      });
+      // 08:00 in New York reads 13:00 UTC in December; the 14th is a Monday, the 16th a Wednesday.
+      expect(weekly.dueAt).toBe('2026-12-16T13:00:00.000Z');
+      expect(weekly.seriesTime).toBe('08:00');
+
+      at(Date.parse('2026-12-14T07:00:00.000Z')); // Monday, 08:00 in Paris
+      const simple = db.reminders.create({
+        text: 'Simple',
+        dueAt: Date.parse('2026-12-14T07:00:00.000Z'),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      const madeDaily = db.reminders.update(simple.id, {
+        timeZone: 'America/New_York',
+        repeat: { kind: 'daily' },
+      });
+      expect(madeDaily.dueAt).toBe('2026-12-14T13:00:00.000Z');
+      expect(madeDaily.seriesTime).toBe('08:00');
+
+      at(Date.parse('2026-12-14T06:00:00.000Z')); // Monday, 07:00 in Paris
+      const once = db.reminders.create({
+        text: 'Unique',
+        dueAt: Date.parse('2026-12-14T07:00:00.000Z'),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(Date.parse('2026-12-14T07:00:00.000Z')); // Monday, 08:00 in Paris
+      const madeOnce = db.reminders.update(once.id, {
+        timeZone: 'America/New_York',
+        repeat: { kind: 'none' },
+      });
+      expect(madeOnce.dueAt).toBe('2026-12-14T07:00:00.000Z');
+      // A simple one keeps its instant, and the hour of the series follows it, read in the new
+      // zone: 07:00 UTC reads 02:00 in New York.
+      expect(madeOnce.seriesTime).toBe('02:00');
+    });
+
     it('refuses an unknown time zone and an unknown reminder', () => {
       const reminder = db.reminders.create({
         text: 'Rappel',
@@ -479,7 +564,7 @@ describe('ReminderStore', () => {
   });
 
   describe('snooze', () => {
-    it('puts a reminder off, from now, ten minutes or one hour', () => {
+    it('puts the occurrence said off, from now when it is already behind', () => {
       const reminder = db.reminders.create({
         text: 'Rappel',
         dueAt: dueAt('2026-12-14', 7),
@@ -487,10 +572,35 @@ describe('ReminderStore', () => {
         repeat: { kind: 'none' },
       });
       at(dueAt('2026-12-14', 9));
-      expect(db.reminders.snooze(reminder.id, 10).dueAt).toBe('2026-12-14T08:10:00.000Z');
+      expect(db.reminders.snooze(reminder.id, 10, dueAt('2026-12-14', 7)).dueAt).toBe(
+        '2026-12-14T08:10:00.000Z',
+      );
       at(dueAt('2026-12-14', 10));
-      expect(db.reminders.snooze(reminder.id, 60).dueAt).toBe('2026-12-14T10:00:00.000Z');
+      expect(
+        db.reminders.snooze(reminder.id, 60, Date.parse('2026-12-14T08:10:00.000Z')).dueAt,
+      ).toBe('2026-12-14T10:00:00.000Z');
       expect(reminder.status).toBe('active');
+    });
+
+    it('reports the ring a read advanced, the same day, twice sent without adding up', () => {
+      // The daily 08:00 rang, and the read at 08:05 moved the reminder on to the next morning.
+      // The report carries the occurrence that rang: it rings this very day at 08:15, not the
+      // day after at 08:10 — and the same report sent twice does not add the reports up.
+      const reminder = db.reminders.create({
+        text: 'Quotidien',
+        dueAt: dueAt('2026-12-14', 8),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+      });
+      at(dueAt('2026-12-14', 8, 5));
+      expect(db.reminders.list()[0]?.dueAt).toBe('2026-12-15T07:00:00.000Z');
+      const occurrence = dueAt('2026-12-14', 8);
+      expect(db.reminders.snooze(reminder.id, 10, occurrence).dueAt).toBe(
+        '2026-12-14T07:15:00.000Z',
+      );
+      expect(db.reminders.snooze(reminder.id, 10, occurrence).dueAt).toBe(
+        '2026-12-14T07:15:00.000Z',
+      );
     });
 
     it('moves only the next ring: the series keeps its hour', () => {
@@ -503,14 +613,14 @@ describe('ReminderStore', () => {
         repeat: { kind: 'daily' },
       });
       at(dueAt('2026-12-14', 8));
-      const snoozed = db.reminders.snooze(reminder.id, 10);
+      const snoozed = db.reminders.snooze(reminder.id, 10, dueAt('2026-12-14', 7));
       expect(snoozed.dueAt).toBe('2026-12-14T07:10:00.000Z');
       expect(db.reminders.markDone(reminder.id, Date.parse(snoozed.dueAt)).dueAt).toBe(
         '2026-12-15T06:00:00.000Z',
       );
     });
 
-    it('starts a report asked before the hour from the ring to come', () => {
+    it('starts a report asked before the hour from the occurrence to come', () => {
       // A daily 08:00 due at 07:00 UTC, put off by ten minutes at 06:30: the next ring is 07:10,
       // not 06:40 — which would ring twice the same day, at 06:40 and again at 08:00.
       const reminder = db.reminders.create({
@@ -520,7 +630,7 @@ describe('ReminderStore', () => {
         repeat: { kind: 'daily' },
       });
       at(dueAt('2026-12-14', 6, 30));
-      const snoozed = db.reminders.snooze(reminder.id, 10);
+      const snoozed = db.reminders.snooze(reminder.id, 10, dueAt('2026-12-14', 7));
       expect(snoozed.dueAt).toBe('2026-12-14T06:10:00.000Z');
       at(dueAt('2026-12-14', 7) + 10 * 60_000);
       const done = db.reminders.markDone(reminder.id, Date.parse(snoozed.dueAt));
@@ -538,7 +648,7 @@ describe('ReminderStore', () => {
       });
       expect(reminder.seriesTime).toBe('07:00');
       at(dueAt('2026-12-14', 8));
-      const snoozed = db.reminders.snooze(reminder.id, 10);
+      const snoozed = db.reminders.snooze(reminder.id, 10, dueAt('2026-12-14', 7));
       expect(snoozed.dueAt).toBe('2026-12-14T07:10:00.000Z');
       expect(snoozed.seriesTime).toBe('07:00');
     });
@@ -551,8 +661,12 @@ describe('ReminderStore', () => {
         repeat: { kind: 'none' },
       });
       db.reminders.markDone(reminder.id, dueAt('2026-12-14', 7));
-      expect(refusal(() => db.reminders.snooze(reminder.id, 10))).toBe('conflict');
-      expect(refusal(() => db.reminders.snooze(UNKNOWN_ID, 10))).toBe('not_found');
+      expect(refusal(() => db.reminders.snooze(reminder.id, 10, dueAt('2026-12-14', 7)))).toBe(
+        'conflict',
+      );
+      expect(refusal(() => db.reminders.snooze(UNKNOWN_ID, 10, dueAt('2026-12-14', 7)))).toBe(
+        'not_found',
+      );
     });
   });
 
@@ -732,6 +846,38 @@ describe('TimerStore', () => {
       at(1_000 + 120_000);
       expect(refusal(() => db.timers.cancel(timer.id))).toBe('conflict');
       expect(db.timers.get(timer.id)?.status).toBe('done');
+    });
+
+    it('does not write done over a timer cancelled between the read and the write', () => {
+      // Another writer — a second connection, say — turns the running timer cancelled while the
+      // cancel is reading it: the `done` written before the refusal must not bring it back, and
+      // the cancel is refused all the same.
+      const sqlite = new Database(':memory:');
+      sqlite.pragma('journal_mode = WAL');
+      const inner = drizzle(sqlite, { schema });
+      migrate(inner, { migrationsFolder });
+      let raced: string | undefined;
+      const store = createTimerStore(
+        dbRacingOnRead(inner, () => {
+          if (raced === undefined) return;
+          inner
+            .update(schema.timers)
+            .set({ status: 'cancelled', updatedAt: clock })
+            .where(eq(schema.timers.id, raced))
+            .run();
+          raced = undefined;
+        }),
+        () => clock,
+        makeIds(),
+      );
+      const timer = store.create({ label: null, durationMs: 60_000 });
+      raced = timer.id;
+      at(1_000 + 120_000);
+      expect(refusal(() => store.cancel(timer.id))).toBe('conflict');
+      const status = sqlite.prepare('SELECT status FROM timers WHERE id = ?').get(timer.id) as
+        { status: string } | undefined;
+      sqlite.close();
+      expect(status?.status).toBe('cancelled');
     });
 
     it('keeps the timer whose end has passed written done once the base is read again', () => {

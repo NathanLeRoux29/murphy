@@ -164,11 +164,38 @@ describe('updateReminderRequestSchema', () => {
 });
 
 describe('snoozeReminderRequestSchema', () => {
-  it('accepts only ten minutes and one hour', () => {
-    expect(snoozeReminderRequestSchema.parse({ minutes: 10 })).toEqual({ minutes: 10 });
-    expect(snoozeReminderRequestSchema.parse({ minutes: 60 })).toEqual({ minutes: 60 });
-    expect(snoozeReminderRequestSchema.safeParse({ minutes: 5 }).success).toBe(false);
-    expect(snoozeReminderRequestSchema.safeParse({ minutes: 1440 }).success).toBe(false);
+  it('accepts ten minutes or one hour, with the occurrence put off, in UTC', () => {
+    expect(
+      snoozeReminderRequestSchema.parse({
+        minutes: 10,
+        dueAt: '2026-12-14T08:00:00.000Z',
+      }),
+    ).toEqual({ minutes: 10, dueAt: '2026-12-14T08:00:00.000Z' });
+    expect(
+      snoozeReminderRequestSchema.parse({
+        minutes: 60,
+        dueAt: '2026-12-14T08:00:00.000Z',
+      }),
+    ).toEqual({ minutes: 60, dueAt: '2026-12-14T08:00:00.000Z' });
+    expect(
+      snoozeReminderRequestSchema.safeParse({ minutes: 5, dueAt: '2026-12-14T08:00:00.000Z' })
+        .success,
+    ).toBe(false);
+    expect(
+      snoozeReminderRequestSchema.safeParse({ minutes: 1440, dueAt: '2026-12-14T08:00:00.000Z' })
+        .success,
+    ).toBe(false);
+  });
+
+  it('refuses a body without the occurrence said, an offset one or an invalid one', () => {
+    expect(snoozeReminderRequestSchema.safeParse({ minutes: 10 }).success).toBe(false);
+    expect(
+      snoozeReminderRequestSchema.safeParse({ minutes: 10, dueAt: '2026-12-14T08:00:00+01:00' })
+        .success,
+    ).toBe(false);
+    expect(
+      snoozeReminderRequestSchema.safeParse({ minutes: 10, dueAt: 'pas une date' }).success,
+    ).toBe(false);
   });
 });
 

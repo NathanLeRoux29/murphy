@@ -160,9 +160,13 @@ export interface ReminderStore {
    * writes `doneAt`, and the next ring does not skip.
    */
   markDone(id: string, occurrence: number): Reminder;
-  /** Puts the next ring of an active reminder off, from the later of now and the ring to come:
-   * the hour of the series stays. */
-  snooze(id: string, minutes: 10 | 60): Reminder;
+  /**
+   * Puts the next ring of an active reminder off, from the occurrence said — the `dueAt` the app
+   * read when the reminder rang, like « Fait »: one already behind, or one the catch-up has
+   * moved past, starts the report from now; one still to come starts it from itself. The hour
+   * of the series stays.
+   */
+  snooze(id: string, minutes: 10 | 60, occurrence: number): Reminder;
   /** Cancels an active reminder, which both lists leave. */
   cancel(id: string): Reminder;
 }
@@ -407,16 +411,19 @@ export function createReminderStore(
         return requireReminder(writeRow(id, { dueAt: next, doneAt }));
       });
     },
-    snooze(id, minutes) {
+    snooze(id, minutes, occurrence) {
       return db.transaction(() => {
         const row = requireRow(id);
         const current = toReminder(row);
         if (current === undefined) throw new ReminderError('invalid', 'Rappel illisible.');
         if (row.status !== 'active') throw new ReminderError('conflict', REMINDER_CLOSED);
-        // From the ring to come — a report asked before the hour keeps it to come, or the day
-        // would ring twice, once at the reported hour and again at the hour of the series. Only
-        // the next ring moves, the anchor — the hour of the series — stays where it was.
-        const from = Math.max(now(), row.dueAt);
+        // The report carries the occurrence it puts off, like « Fait »: one already behind — the
+        // catch-up moved on between the ring and the report, or the same report sent twice — or
+        // one gone by starts from now; one still to come, asked before the hour, starts from
+        // itself, or the day would ring twice, once at the reported hour and again at the hour
+        // of the series. Only the next ring moves, the anchor — the hour of the series — stays
+        // where it was.
+        const from = occurrence < row.dueAt || occurrence <= now() ? now() : occurrence;
         return requireReminder(writeRow(id, { dueAt: from + minutes * 60_000 }));
       });
     },
@@ -550,8 +557,12 @@ export function createTimerStore(
       if (row.endsAt <= now()) {
         // The end passed while nobody read the timer: it is written done — outside any
         // transaction, so that the refusal cannot take the write back — and refused like the
-        // others that are over.
-        db.update(timers).set({ status: 'done', updatedAt: now() }).where(eq(timers.id, id)).run();
+        // others that are over. Only a running one is written: a timer another writer turned
+        // cancelled between the read and this write keeps its state.
+        db.update(timers)
+          .set({ status: 'done', updatedAt: now() })
+          .where(and(eq(timers.id, id), eq(timers.status, 'running')))
+          .run();
         throw new ReminderError('conflict', TIMER_DONE);
       }
       return db.transaction(() => {

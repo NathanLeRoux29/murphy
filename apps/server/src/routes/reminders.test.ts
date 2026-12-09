@@ -14,6 +14,8 @@ const INVALID_REMINDER_BODY =
   'Le rappel demande un texte d’une ligne (1 à 120 caractères), une date en UTC et une répétition valides.';
 const INVALID_DONE_BODY =
   'Le « Fait » précise l’occurrence acquittée : { "dueAt": "2026-12-14T08:00:00.000Z" }.';
+const INVALID_SNOOZE_BODY =
+  'Le report demande dix minutes ou une heure, avec l’occurrence reportée : { "minutes": 10, "dueAt": "2026-12-14T08:00:00.000Z" }.';
 const CLOSED = 'Ce rappel est fait ou annulé : il ne se change plus.';
 
 function expectError(body: unknown, code: string, message: string): void {
@@ -259,7 +261,7 @@ describe('reminders routes', () => {
         method: 'POST',
         url: `/reminders/${id}/snooze`,
         headers: authHeaders,
-        payload: { minutes: 10 },
+        payload: { minutes: 10, dueAt: '2026-12-14T08:00:00.000Z' },
       });
       expect(snoozed.statusCode).toBe(200);
       const reminder = reminderSchema.parse(snoozed.json());
@@ -336,10 +338,67 @@ describe('reminders routes', () => {
         method: 'POST',
         url: `/reminders/${id}/snooze`,
         headers: authHeaders,
-        payload: { minutes: 10 },
+        payload: { minutes: 10, dueAt: '2026-12-14T08:00:00.000Z' },
       });
       expect(snoozed.statusCode).toBe(200);
       expect(reminderSchema.parse(snoozed.json()).dueAt).toBe('2026-12-14T09:10:00.000Z');
+    });
+
+    it('reports the ring a read advanced, this very day', async () => {
+      // The daily 08:00 rang, the reading at 08:05 moved the reminder on to the next morning,
+      // and the report from the notification carries the occurrence that rang: it rings this
+      // very day at 08:15, not the day after at 08:10.
+      let clock = Date.parse('2026-12-14T08:00:00.000Z');
+      const { app, authHeaders } = await buildTestApp({
+        dbOptions: { now: () => clock },
+      });
+      const id = reminderIdOf(
+        await app.inject({
+          method: 'POST',
+          url: '/reminders',
+          headers: authHeaders,
+          payload: {
+            text: 'Quotidien',
+            dueAt: '2026-12-14T08:00:00.000Z',
+            timeZone: 'UTC',
+            repeat: { kind: 'daily' },
+          },
+        }),
+      );
+      clock = Date.parse('2026-12-14T08:05:00.000Z');
+      const listed = await app.inject({ method: 'GET', url: '/reminders', headers: authHeaders });
+      expect(listed.statusCode).toBe(200);
+      expect(reminderListResponseSchema.parse(listed.json()).reminders[0]?.dueAt).toBe(
+        '2026-12-15T08:00:00.000Z',
+      );
+      const snoozed = await app.inject({
+        method: 'POST',
+        url: `/reminders/${id}/snooze`,
+        headers: authHeaders,
+        payload: { minutes: 10, dueAt: '2026-12-14T08:00:00.000Z' },
+      });
+      expect(snoozed.statusCode).toBe(200);
+      expect(reminderSchema.parse(snoozed.json()).dueAt).toBe('2026-12-14T08:15:00.000Z');
+    });
+
+    it('refuses a report without the occurrence said', async () => {
+      const { app, authHeaders } = await buildTestApp();
+      const id = reminderIdOf(
+        await app.inject({
+          method: 'POST',
+          url: '/reminders',
+          headers: authHeaders,
+          payload: { text: 'Rappel', dueAt: '2026-12-14T08:00:00.000Z' },
+        }),
+      );
+      const done = await app.inject({
+        method: 'POST',
+        url: `/reminders/${id}/snooze`,
+        headers: authHeaders,
+        payload: { minutes: 10 },
+      });
+      expect(done.statusCode).toBe(400);
+      expectError(done.json(), 'invalid_request', INVALID_SNOOZE_BODY);
     });
 
     it('refuses a snooze of another length, and an unknown reminder', async () => {
@@ -348,14 +407,14 @@ describe('reminders routes', () => {
         method: 'POST',
         url: `/reminders/${UNKNOWN_ID}/snooze`,
         headers: authHeaders,
-        payload: { minutes: 5 },
+        payload: { minutes: 5, dueAt: '2026-12-14T08:00:00.000Z' },
       });
       expect(bad.statusCode).toBe(400);
       const unknown = await app.inject({
         method: 'POST',
         url: `/reminders/${UNKNOWN_ID}/snooze`,
         headers: authHeaders,
-        payload: { minutes: 10 },
+        payload: { minutes: 10, dueAt: '2026-12-14T08:00:00.000Z' },
       });
       expect(unknown.statusCode).toBe(404);
     });
