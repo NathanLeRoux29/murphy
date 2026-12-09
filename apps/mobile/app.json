@@ -10,6 +10,10 @@
     "backgroundColor": "#000000",
     "android": {
       "package": "dev.murphy.app",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -49,6 +53,13 @@
         "expo-secure-store",
         {
           "faceIDPermission": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "sounds": ["./assets/sounds/minuteur_alarme.wav"]
         }
       ],
       [

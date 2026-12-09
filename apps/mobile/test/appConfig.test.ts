@@ -62,6 +62,29 @@ describe('app.json', () => {
     ]);
   });
 
+  it('déclare expo-notifications : la mascotte en icône, et la sonnerie du minuteur', () => {
+    // La silhouette blanche de la mascotte (notification-icon.png), cadrée sur le glyphe ; le
+    // son d'environ une minute, embarqué par le greffon dans les ressources brutes d'Android.
+    expect(expo.plugins).toContainEqual([
+      'expo-notifications',
+      {
+        icon: './assets/images/notification-icon.png',
+        sounds: ['./assets/sounds/minuteur_alarme.wav'],
+      },
+    ]);
+  });
+
+  it('demande sur Android l’affichage des notifications et les alarmes exactes', () => {
+    // POST_NOTIFICATIONS est demandé à la première création d'un rappel. Les alarmes exactes
+    // passent par SCHEDULE_EXACT_ALARM : USE_EXACT_ALARM est réservé par le Play Store aux
+    // applis réveil ou agenda, et absent d'Android 12 et 12L. Le refus est demandé comme les
+    // notifications, et la programmation continue sans (horaires alors approximatifs).
+    expect(expo.android.permissions).toEqual([
+      'android.permission.POST_NOTIFICATIONS',
+      'android.permission.SCHEDULE_EXACT_ALARM',
+    ]);
+  });
+
   it('ne demande sur Android aucun accès large au stockage : le sélecteur de photos s’en passe', () => {
     // expo-image-picker et expo-file-system déclarent la lecture et l'écriture du stockage
     // (Android 12 et avant) : le sélecteur de photos du système et le fournisseur de fichiers de

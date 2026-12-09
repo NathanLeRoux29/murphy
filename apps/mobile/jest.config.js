@@ -29,8 +29,10 @@ module.exports = {
   // renderRouter installe une nouvelle horloge à chaque test : des microtâches mises sur l'horloge
   // d'un test précédent ne seraient jamais exécutées (lecture des flux bloquée).
   fakeTimers: { doNotFake: ['nextTick', 'queueMicrotask'] },
-  // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le reste
-  // du menu d'Expo Router est le vrai (voir le fichier). Ajouté aux fichiers de jest-expo.
+  // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le
+  // reste du menu d'Expo Router est le vrai (voir le fichier). Ajouté aux fichiers de jest-expo.
+  // Les modules natifs d'expo-notifications et d'expo-task-manager sont remplacés par doublure
+  // via moduleNameMapper.
   setupFiles: ['<rootDir>/test/drawerLayoutStandIn.tsx'],
   // Les icônes Lucide (issue #273) sont rendues pour de vrai, mais leur build CJS : le preset
   // résout la condition « react-native » du paquet, qui donne ses modules ES (.mjs), que Jest ne
@@ -41,6 +43,8 @@ module.exports = {
       '<rootDir>/node_modules/lucide-react-native/dist/cjs/icons/$1.js',
     '^lucide-react-native$':
       '<rootDir>/node_modules/lucide-react-native/dist/cjs/lucide-react-native.js',
+    '^expo-notifications$': '<rootDir>/test/expoNotificationsStandIn.ts',
+    '^expo-task-manager$': '<rootDir>/test/expoTaskManagerStandIn.ts',
   },
   transformIgnorePatterns: [withFlashList, ...otherPatterns],
   collectCoverageFrom: ['src/**/*.{ts,tsx}'],

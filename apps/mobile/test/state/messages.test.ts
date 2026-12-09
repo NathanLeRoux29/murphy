@@ -68,6 +68,8 @@ interface Harness {
   onFailure: jest.MockedFunction<NonNullable<MessageStoreDeps['onFailure']>>;
   /** Each call to the server that succeeded. */
   onSuccess: jest.MockedFunction<NonNullable<MessageStoreDeps['onSuccess']>>;
+  /** Each reply of Murphy's brought to its end. */
+  onReplyComplete: jest.MockedFunction<NonNullable<MessageStoreDeps['onReplyComplete']>>;
 }
 
 const history = [message('user', 'Une recette de crêpes ?'), message('assistant', 'Voici…')];
@@ -108,6 +110,7 @@ function setup(handler?: (request: Request) => Response | Promise<Response> | un
   const onTitle: Harness['onTitle'] = jest.fn();
   const onFailure: Harness['onFailure'] = jest.fn();
   const onSuccess: Harness['onSuccess'] = jest.fn();
+  const onReplyComplete: Harness['onReplyComplete'] = jest.fn();
   const store = createMessageStore({
     api: createApiClient({ getSettings, fetch: fetchMock, timers }),
     stream,
@@ -115,8 +118,9 @@ function setup(handler?: (request: Request) => Response | Promise<Response> | un
     onTitle,
     onFailure,
     onSuccess,
+    onReplyComplete,
   });
-  return { store, timers, requests, streams, onTitle, onFailure, onSuccess };
+  return { store, timers, requests, streams, onTitle, onFailure, onSuccess, onReplyComplete };
 }
 
 /** The messages as shown, in order: role, text and status. */
@@ -444,6 +448,33 @@ describe('envoi d’un message', () => {
       const { keys, messages } = harness.store.getState();
       expect(keys.slice(-2).map((key) => messages[key]?.id)).toEqual([USER_ID, ASSISTANT_ID]);
     });
+  });
+
+  it('dit qu’une réponse est complète quand son flux touche à sa fin : les notifications suivent', async () => {
+    // Un outil de rappel peut avoir touché les rappels : la synchronisation repart alors.
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    expect(harness.onReplyComplete).not.toHaveBeenCalled();
+
+    stream.push(start, delta('Bien sûr !'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(harness.onReplyComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('ne dit rien quand le flux échoue : rien ne dit que les rappels ont bougé', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(start, { type: 'error', code: 'internal', message: 'Panne.' });
+    stream.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(harness.onReplyComplete).not.toHaveBeenCalled();
   });
 
   it('réactive l’envoi dès « done », sans attendre le titre ni la fin du flux', async () => {

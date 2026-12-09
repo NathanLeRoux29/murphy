@@ -1,0 +1,269 @@
+import * as ExpoNotifications from 'expo-notifications';
+import { router } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
+import { Alert, AppState, Platform } from 'react-native';
+
+import { remindersApi } from '../api';
+import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
+import { REMINDERS_CHANNEL, reminderKey } from './plan';
+import { act, RESPONSE_TASK, respondToResponse, type RespondDeps } from './respond';
+import {
+  askReminderPermissions,
+  createReminderSync,
+  senderOf,
+  type PermissionModule,
+  type SyncDeps,
+} from './sync';
+import { setRemindersExactAlarm, setRemindersPermission } from './state';
+import { snoozeStandInContent, permissionExplanation } from './texts';
+
+/**
+ * The app's own wiring of the reminders' notifications: the real module of `expo-notifications`,
+ * the real client and the real storages, put together once. The screens and the layout only call
+ * `startReminders`, `syncAppReminders` and `handleInitialResponse`.
+ */
+
+const QUEUE_KEY = 'murphy.reminders.queue';
+const ASKED_KEY = 'murphy.reminders.asked';
+const SEEN_KEY = 'murphy.reminders.seen';
+
+/** Same storage options as the settings (`settings/storage.ts`): this phone only. */
+const OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+/** A storage over `expo-secure-store`: an unreadable value reads as absent. */
+function secureStorage(key: string): {
+  get(): string | null;
+  set(value: string): Promise<void>;
+} {
+  return {
+    get: () => {
+      try {
+        const value = SecureStore.getItem(key, OPTIONS);
+        return typeof value === 'string' ? value : null;
+      } catch {
+        return null;
+      }
+    },
+    set: (value) => SecureStore.setItemAsync(key, value, OPTIONS),
+  };
+}
+
+/** The real module, read through the subset the app uses. */
+const notifications = ExpoNotifications as unknown as NotificationsModule;
+const permissions = ExpoNotifications as unknown as PermissionModule;
+
+/**
+ * The exact alarms are their own permission of `expo-notifications` (`SCHEDULE_EXACT_ALARM`), not
+ * the notifications' one: wired to the dedicated functions, since asking the notifications'
+ * module again would reopen its dialog.
+ */
+const exactAlarm: PermissionModule = {
+  getPermissionsAsync: () => ExpoNotifications.getExactAlarmPermissionsAsync(),
+  requestPermissionsAsync: () => ExpoNotifications.requestExactAlarmPermissionsAsync(),
+};
+
+/** Everything one synchronisation needs, wired to the real app. */
+const baseDeps: SyncDeps = {
+  reminders: remindersApi,
+  notifications,
+  queueStorage: secureStorage(QUEUE_KEY),
+  markStorage: secureStorage(ASKED_KEY),
+  permissions,
+  now: () => Date.now(),
+  isForeground: () => AppState.currentState === 'active',
+  explain: () =>
+    new Promise((resolve) => {
+      Alert.alert(
+        'Notifications',
+        permissionExplanation,
+        [
+          {
+            text: 'Continuer',
+            onPress: () => {
+              resolve(true);
+            },
+          },
+          {
+            text: 'Plus tard',
+            style: 'cancel',
+            onPress: () => {
+              resolve(false);
+            },
+          },
+        ],
+        { cancelable: false },
+      );
+    }),
+  onPermission: setRemindersPermission,
+  onExactAlarm: setRemindersExactAlarm,
+};
+
+/**
+ * The dependencies of the synchronisation, by platform: the exact alarms exist on Android only —
+ * elsewhere they are granted from the start, and `expo-notifications` does not even expose the
+ * question. Read as a function so the tests can wire each platform.
+ */
+export function remindersSyncDeps(platform: string): SyncDeps {
+  return platform === 'android' ? { ...baseDeps, exactAlarm } : baseDeps;
+}
+
+/** The app's own wiring of the synchronisation. */
+const syncDeps: SyncDeps = remindersSyncDeps(Platform.OS);
+
+export function askRemindersPermission(): Promise<void> {
+  return askReminderPermissions(syncDeps, { explicit: true });
+}
+
+/** The one synchronisation at a time, shared by the app and the touches on the notifications. */
+const runner = createReminderSync(syncDeps);
+
+/**
+ * The longest a touch on a notification waits for the synchronisation that follows its action:
+ * when the app was dead, Android destroys it about two seconds after the background task
+ * returns, so the synchronisation — which programs the ring the report just asked — must be
+ * given a chance to finish, without ever holding the task forever.
+ */
+export const SYNC_WAIT_MS = 20_000;
+
+/** The synchronisation, awaited at most `ms`: past that, the task returns and the phone dies —
+ * the synchronisation in flight is cut, the next start-up will align the notifications. */
+async function awaitedSync(ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      syncAppReminders(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+      }),
+    ]);
+  } finally {
+    // La course finie, le temporisateur perdant ne doit pas retenir le processus tout seul.
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The stand-in of a report pressed while the server was out of reach: a notification rings at
+ * `ringsAt`, carrying the reminder's identity so the next synchronisation replaces it with the
+ * occurrence the server holds. Gives back how to cancel it: a report the server refuses for good
+ * (a reminder gone, a conflict) must not leave a stand-in behind.
+ */
+async function scheduleSnoozeStandIn(
+  standIn: { reminderId: string; minutes: 10 | 60 },
+  ringsAt: number,
+  title?: string,
+): Promise<() => Promise<void>> {
+  const dueAt = new Date(ringsAt).toISOString();
+  const content = snoozeStandInContent(title, ringsAt);
+  const identifier = reminderKey(standIn.reminderId, dueAt, content.title, content.body);
+  await notifications.scheduleNotificationAsync({
+    identifier,
+    content: {
+      title: content.title,
+      body: content.body,
+      data: {
+        murphy: 'reminder',
+        reminderId: standIn.reminderId,
+        dueAt,
+        title: content.title,
+        body: content.body,
+      },
+      categoryIdentifier: 'rappel',
+    },
+    trigger: {
+      type: ExpoNotifications.SchedulableTriggerInputTypes.DATE,
+      date: ringsAt,
+      channelId: REMINDERS_CHANNEL,
+    },
+  });
+  return () => notifications.cancelScheduledNotificationAsync(identifier);
+}
+
+/** What a touch on a notification does, wired to the real app. */
+export function respondDeps(): RespondDeps {
+  return {
+    openPage: () => {
+      router.push('/reminders');
+    },
+    // Une même réponse n'agit qu'une fois, même sortie deux fois d'expo-notifications.
+    seen: secureStorage(SEEN_KEY),
+    act: async (action, meta) => {
+      await runner.locked(() =>
+        act(action, {
+          queueStorage: syncDeps.queueStorage,
+          send: senderOf(syncDeps),
+          snoozeStandIn: (standIn, ringsAt) => scheduleSnoozeStandIn(standIn, ringsAt, meta?.title),
+        }),
+      );
+      // L'action est prise en compte (envoyée, en file, ou de secours sonnée) : la
+      // synchronisation suit, et remplace la sonnerie de secours par l'occurrence du serveur.
+      // Attendue, dans la limite du délai : appli tuée, la tâche ne rend la main qu'après —
+      // Android ne détruit l'appli qu'une fois la tâche finie.
+      await awaitedSync(SYNC_WAIT_MS);
+    },
+    dismiss: (id) => ExpoNotifications.dismissNotificationAsync(id),
+  };
+}
+
+/**
+ * The task of the buttons when the app is dead is defined in `reminders/task.ts`, the first
+ * module the entry point loads: a launch without a screen evaluates nothing else. `startReminders`
+ * registers it (`registerTaskAsync` below); the touch on the *body* of a notification opens the
+ * app instead and is answered by the initial response.
+ */
+let started = false;
+
+/**
+ * The one-time start: the channels, the categories of the buttons, the behaviour when a
+ * notification arrives while the app is on the fore (shown, with its sound), and the handling of
+ * the touches on the notifications while the app is alive.
+ */
+export function startReminders(): void {
+  if (started) return;
+  started = true;
+  void ensureChannels({ notifications });
+  void ensureCategories({ notifications });
+  ExpoNotifications.setNotificationHandler({
+    handleNotification: () =>
+      Promise.resolve({
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+  });
+  void ExpoNotifications.registerTaskAsync(RESPONSE_TASK);
+  // The listener only serves the foreground: in the background or dead, the task above acts.
+  ExpoNotifications.addNotificationResponseReceivedListener((response) => {
+    if (AppState.currentState !== 'active') return;
+    void respondToResponse(response, respondDeps()).catch(() => {
+      // A touch whose action failed stays queued: nothing to answer to the user here.
+    });
+  });
+}
+
+/** One synchronisation of the scheduled notifications with the server. Never throws: a failure of
+ * the synchronisation is its own business, and is answered at the next one. */
+export async function syncAppReminders(): Promise<void> {
+  try {
+    await runner.sync();
+  } catch {
+    // Jamais au propriétaire : la synchronisation suivante refera l'essai.
+  }
+}
+
+/**
+ * The response the app was opened by, when it was (a touch on the body of a notification while
+ * it was not running): the touch is handled once the screens are ready.
+ */
+export function handleInitialResponse(): void {
+  const response = ExpoNotifications.getLastNotificationResponse();
+  if (response == null) return;
+  void respondToResponse(response, respondDeps()).catch(() => {
+    // Like the listener: nothing to answer to the user here.
+  });
+  // Answered once: the remembered response is cleared, so nothing reads it again.
+  ExpoNotifications.clearLastNotificationResponse();
+}

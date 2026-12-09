@@ -26,6 +26,7 @@ import {
   type StreamHandlers,
 } from '../api/stream';
 import { systemTimers } from '../api/timers';
+import { syncAppReminders } from '../reminders/app';
 import { deletePhotoFile, readPhotoBytes, type LocalPhoto } from '../photos/files';
 import { MESSAGE_PHOTOS_GONE, photosGone } from '../photos/notices';
 import { useConversationStore } from './conversations';
@@ -253,6 +254,8 @@ export interface MessageStoreDeps {
   onFailure?: (failure: ApiFailure, conversationId: string) => void;
   /** Called after each call to the server that succeeded: a read, or a stream that started. */
   onSuccess?: () => void;
+  /** Called once a reply of Murphy's is complete: its tools may have touched the reminders (#281). */
+  onReplyComplete?: () => void;
 }
 
 /**
@@ -995,6 +998,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           cancelRunning();
           patch(replyKey, { status: 'complete' });
           release();
+          deps.onReplyComplete?.();
           if (staleRead) {
             staleRead = false;
             void read(true);
@@ -1483,6 +1487,9 @@ export const useMessageStore = createMessageStore({
   },
   onSuccess() {
     useConversationStore.getState().reportSuccess();
+  },
+  onReplyComplete() {
+    void syncAppReminders();
   },
 });
 

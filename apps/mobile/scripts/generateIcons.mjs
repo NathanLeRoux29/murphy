@@ -18,6 +18,7 @@ const TARGETS = [
   { source: 'adaptive-background.svg', output: 'android-icon-background.png', width: 1024 },
   { source: 'adaptive-monochrome.svg', output: 'android-icon-monochrome.png', width: 1024 },
   { source: 'splash.svg', output: 'splash-icon.png', width: 512 },
+  { source: 'notification.svg', output: 'notification-icon.png', width: 96 },
 ];
 
 mkdirSync(outDir, { recursive: true });

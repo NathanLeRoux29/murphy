@@ -1,0 +1,766 @@
+import * as ExpoNotifications from 'expo-notifications';
+import { router } from 'expo-router';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { expoNotificationsMemory, resetExpoNotifications } from '../expoNotificationsStandIn';
+import { expoTaskManagerMemory } from '../expoTaskManagerStandIn';
+
+// La tâche des boutons est définie au chargement de l'entrée de l'appli (`index.ts` la charge
+// avant le routeur) : le module de la tâche est chargé ici, comme le ferait le point d'entrée.
+import '../../src/reminders/task';
+
+import {
+  handleInitialResponse,
+  remindersSyncDeps,
+  respondDeps,
+  startReminders,
+  SYNC_WAIT_MS,
+  syncAppReminders,
+} from '../../src/reminders/app';
+import { askReminderPermissions } from '../../src/reminders/sync';
+import { respondToResponse } from '../../src/reminders/respond';
+import { useRemindersPermission } from '../../src/reminders/state';
+import { useSettingsStore } from '../../src/settings/store';
+import { AppState } from 'react-native';
+import { resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
+
+/**
+ * L'appli reliée au vrai client et au vrai stockage : le module `expo-notifications` est la
+ * doublure du preset (ce que l'appli demande est enregistré), le client des routes parle à un
+ * serveur simulé que chaque test règle.
+ */
+
+const REMINDER_ID = '11111111-1111-4111-8111-111111111111';
+const TIMER_ID = '22222222-2222-4222-8222-222222222222';
+const OCCURRENCE = '2026-12-20T17:30:00.000Z';
+
+const reminder = {
+  id: REMINDER_ID,
+  text: 'Appeler le garage',
+  dueAt: OCCURRENCE,
+  timeZone: 'Europe/Paris',
+  repeat: { kind: 'none' },
+  status: 'active',
+  doneAt: null,
+  seriesTime: '18:30',
+};
+
+const timer = {
+  id: TIMER_ID,
+  label: 'Pâtes',
+  endsAt: '2026-12-20T18:12:00.000Z',
+  status: 'running',
+};
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  });
+}
+
+interface Call {
+  url: string;
+  init: RequestInit;
+}
+
+const seen: Call[] = [];
+let mockRoute: (call: Call) => Promise<Response> = () =>
+  Promise.reject(new TypeError('Le serveur est injoignable'));
+
+/** Règle le serveur simulé pour ce test ; chaque appel est enregistré. */
+function serve(handler: (call: Call) => Promise<Response>): void {
+  mockRoute = (call) => {
+    seen.push(call);
+    return handler(call);
+  };
+}
+
+/** L'injoignable, par défaut. */
+function offline(): void {
+  mockRoute = () => Promise.reject(new TypeError('Le serveur est injoignable'));
+}
+
+jest.mock('../../src/api', () => {
+  const { createRemindersClient } =
+    jest.requireActual<typeof import('../../src/api/reminders')>('../../src/api/reminders');
+  const { useSettingsStore } = jest.requireActual<typeof import('../../src/settings/store')>(
+    '../../src/settings/store',
+  );
+  return {
+    remindersApi: createRemindersClient({
+      // Comme le vrai client : les réglages viennent du store, lus à chaque demande. Le store
+      // n'est pas chargé, la demande est crue hors ligne — c'est ce que la tâche doit éviter.
+      getSettings: () => {
+        const { settings } = useSettingsStore.getState();
+        if (settings == null) throw new Error('Réglages absents.');
+        return settings;
+      },
+      fetch: (input, init = {}) => mockRoute({ url: input as string, init }),
+      timers: { setTimeout: () => 1, clearTimeout: () => undefined },
+    }),
+  };
+});
+
+jest.mock(
+  'expo-secure-store/build/ExpoSecureStore',
+  () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
+);
+
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+
+beforeEach(() => {
+  resetExpoNotifications();
+  resetSecureStore();
+  seen.length = 0;
+  offline();
+  (router.push as jest.Mock).mockClear();
+  // Les réglages, comme au démarrage de l'appli : le layout racine les charge.
+  seedSettings();
+  useSettingsStore.getState().load();
+});
+
+/** Le chemin d'un appel, sans l'adresse du serveur. */
+function pathOf(call: Call): string {
+  return new URL(call.url).pathname;
+}
+
+/** Laisse les microtâches de la synchronisation se dérouler. */
+async function flush(): Promise<void> {
+  for (let index = 0; index < 10; index += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+// L'écouteur des touches est posé une seule fois par lancement : il est capté au démarrage pour
+// les tests suivants (la mémoire de la doublure est vidée entre deux tests).
+let responseListener: ((response: unknown) => void) | undefined;
+
+describe('le démarrage des rappels', () => {
+  it('crée les canaux et les catégories, et écoute les touches', async () => {
+    startReminders();
+    await flush();
+    expect([...expoNotificationsMemory.channels.keys()]).toContain('rappels');
+    expect(expoNotificationsMemory.categories.has('rappel')).toBe(true);
+    expect(expoNotificationsMemory.categories.get('minuteur')).toEqual([
+      { identifier: 'stop', buttonTitle: 'Arrêter', options: { opensAppToForeground: false } },
+    ]);
+    expect(expoNotificationsMemory.handler).not.toBeNull();
+    expect(expoNotificationsMemory.responses.some((one) => 'listener' in (one as object))).toBe(
+      true,
+    );
+    // La tâche des boutons est enregistrée : Android la déclenche même quand l'appli est tuée.
+    expect(expoNotificationsMemory.registeredTasks).toContain('murphy-reminders-response');
+    responseListener = (
+      expoNotificationsMemory.responses.find((one) => 'listener' in (one as object)) as {
+        listener: (response: unknown) => void;
+      }
+    ).listener;
+    // Le démarrage est unique : un second appel ne redemande rien.
+    startReminders();
+    expect(expoNotificationsMemory.channels.size).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('un report pressé sur une notification', () => {
+  it('en ligne : envoyé au serveur, puis la synchronisation programme la nouvelle occurrence', async () => {
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/reminders') {
+        return Promise.resolve(json({ reminders: [reportée] }));
+      }
+      if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+      if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reportée));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    await respondDeps().act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      { title: 'Appeler le garage' },
+    );
+    await flush();
+    expect(seen.map(pathOf)).toEqual([`/reminders/${REMINDER_ID}/snooze`, '/reminders', '/timers']);
+    // La sonnerie de secours n'a pas été programmée : le serveur a répondu, et la synchronisation
+    // a remplacé l'occurrence passée par la reportée.
+    expect(
+      [...expoNotificationsMemory.scheduled.values()].map((one) => {
+        const data = (one as { content: { data: Record<string, string> } }).content.data;
+        return data['dueAt'];
+      }),
+    ).toEqual(['2026-12-20T17:40:00.000Z']);
+  });
+
+  it('hors ligne : mis en file, et une sonnerie de secours à maintenant + 10 min', async () => {
+    offline();
+    const before = Date.now();
+    await respondDeps().act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      { title: 'Appeler le garage' },
+    );
+    const standIn = [...expoNotificationsMemory.scheduled.values()][0] as unknown as {
+      trigger: { date: number; channelId: string };
+      content: { title: string; body: string; data: Record<string, string> };
+    };
+    expect(standIn.trigger.channelId).toBe('rappels');
+    // À maintenant + 10 minutes, à une seconde près.
+    expect(standIn.trigger.date).toBeGreaterThanOrEqual(before + 10 * 60_000);
+    expect(standIn.trigger.date).toBeLessThanOrEqual(Date.now() + 10 * 60_000 + 1_000);
+    expect(standIn.content.title).toBe('Appeler le garage');
+    expect(standIn.content.data).toEqual(
+      expect.objectContaining({ murphy: 'reminder', reminderId: REMINDER_ID }),
+    );
+    const queue = JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]') as unknown[];
+    expect(queue).toHaveLength(1);
+  });
+
+  it('en ligne : la sonnerie de secours est programmée avant toute synchronisation', async () => {
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    // La lecture du serveur note ce qui est déjà programmé à ce moment : la sonnerie de secours
+    // doit y être, pour sonner même si l'appli meurt avant la fin de la synchronisation.
+    let programméesÀLaLecture = -1;
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/reminders') {
+        programméesÀLaLecture = expoNotificationsMemory.scheduled.size;
+        return Promise.resolve(json({ reminders: [reportée] }));
+      }
+      if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+      if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reportée));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    await respondDeps().act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      { title: 'Appeler le garage' },
+    );
+    await flush();
+    expect(programméesÀLaLecture).toBe(1);
+    // La synchronisation a fini par remplacer la secours par l'occurrence du serveur.
+    const restantes = [...expoNotificationsMemory.scheduled.values()].map((one) => {
+      const data = (one as { content: { data: Record<string, string> } }).content.data;
+      return data['dueAt'];
+    });
+    expect(restantes).toEqual(['2026-12-20T17:40:00.000Z']);
+  });
+
+  it('la synchronisation suivante remplace la sonnerie de secours par l’occurrence du serveur', async () => {
+    // La sonnerie de secours d'un report hors ligne porte la clé de son occurrence.
+    await respondDeps().act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      { title: 'Appeler le garage' },
+    );
+    // Le serveur redevient joignable, et place l'occurrence reportée ailleurs.
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/reminders') {
+        return Promise.resolve(json({ reminders: [reportée] }));
+      }
+      if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+      if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reportée));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    await syncAppReminders();
+    const restantes = [...expoNotificationsMemory.scheduled.values()].map((one) => {
+      const data = (one as { content: { data: Record<string, string> } }).content.data;
+      return data['dueAt'];
+    });
+    // La sonnerie de secours est partie ; l'occurrence du serveur est là.
+    expect(restantes).toEqual(['2026-12-20T17:40:00.000Z']);
+  });
+});
+
+describe('la réponse initiale, appli ouverte par une notification', () => {
+  it('traite la touche qui a ouvert l’appli', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    jest.spyOn(ExpoNotifications, 'getLastNotificationResponse').mockReturnValue({
+      actionIdentifier: 'stop',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    } as never);
+    handleInitialResponse();
+    await flush();
+    // L'arrêt, puis la synchronisation qu'il déclenche.
+    expect(seen.map(pathOf)).toEqual([`/timers/${TIMER_ID}/cancel`, '/reminders', '/timers']);
+    // Traité une fois : la réponse mémorisée est effacée après coup.
+    expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
+  });
+
+  it('sans réponse en mémoire, ne fait rien', () => {
+    expect(() => {
+      handleInitialResponse();
+    }).not.toThrow();
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('la synchronisation avalée par l’appli', () => {
+  it('ne lève jamais, même quand le serveur est injoignable', async () => {
+    await expect(syncAppReminders()).resolves.toBeUndefined();
+  });
+
+  it('après une réponse complète, relit le serveur et aligne les notifications', async () => {
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/reminders') {
+        return Promise.resolve(json({ reminders: [reminder] }));
+      }
+      if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [timer] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    await syncAppReminders();
+    expect(seen.map(pathOf)).toEqual(['/reminders', '/timers']);
+    expect(expoNotificationsMemory.scheduled.size).toBe(2);
+  });
+});
+
+describe('le câblage des alarmes exactes', () => {
+  it('sur Android, passe par les fonctions d’alarme exacte du module, pas par celles des notifications', async () => {
+    const deps = remindersSyncDeps('android');
+    await deps.exactAlarm?.getPermissionsAsync();
+    await deps.exactAlarm?.requestPermissionsAsync();
+    // Les fonctions dédiées des alarmes exactes, pas un second passage par la boîte des
+    // notifications.
+    expect(expoNotificationsMemory.exactAlarmGets).toBe(1);
+    expect(expoNotificationsMemory.exactAlarmRequests).toBe(1);
+  });
+
+  it('hors Android, aucune question d’alarme exacte : elles sont d’emblée accordées', () => {
+    expect(remindersSyncDeps('ios').exactAlarm).toBeUndefined();
+  });
+
+  it('la demande explicite, notifications accordées, demande les alarmes exactes et dit l’état', async () => {
+    // Android 14 : les notifications passent, les alarmes exactes sont refusées par défaut mais
+    // la question reste possible — le bouton de la page Rappels la mène.
+    jest
+      .spyOn(ExpoNotifications, 'getPermissionsAsync')
+      .mockResolvedValue({ granted: true, status: 'granted', canAskAgain: true } as never);
+    jest
+      .spyOn(ExpoNotifications, 'getExactAlarmPermissionsAsync')
+      .mockResolvedValue({ granted: false, status: 'denied', canAskAgain: true } as never);
+    const exactRequest = jest
+      .spyOn(ExpoNotifications, 'requestExactAlarmPermissionsAsync')
+      .mockResolvedValue({ granted: true, status: 'granted', canAskAgain: true } as never);
+    await askReminderPermissions(remindersSyncDeps('android'), { explicit: true });
+    expect(exactRequest).toHaveBeenCalledTimes(1);
+    // La réponse de la demande est dite à qui suit l'état : la page retire sa ligne.
+    expect(useRemindersPermission.getState().exactAlarm).toBe('granted');
+  });
+});
+
+describe('les touches sur les notifications, via les dépendances de réponse', () => {
+  it('« Arrêter » envoie l’arrêt du minuteur et referme la notification', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const deps = respondDeps();
+    const dismissed: string[] = [];
+    deps.dismiss = (id) => {
+      dismissed.push(id);
+      return Promise.resolve();
+    };
+    await respondToResponse(
+      {
+        actionIdentifier: 'stop',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+          },
+        },
+      },
+      deps,
+    );
+    await flush();
+    // L'arrêt est envoyé, la notification refermée, puis la synchronisation suit.
+    expect(seen.map(pathOf)).toEqual([`/timers/${TIMER_ID}/cancel`, '/reminders', '/timers']);
+    expect(dismissed).toEqual(['scheduled-1']);
+  });
+});
+
+describe('une même réponse n’est traitée qu’une fois', () => {
+  it('vue par l’écouteur puis par la réponse initiale : l’action n’est envoyée qu’une fois', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const listener = responseListener;
+    if (listener === undefined) throw new Error('écouteur manquant');
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+    const response = {
+      actionIdentifier: 'stop',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    };
+    listener(response);
+    await flush();
+    expect(seen.filter((call) => pathOf(call) === `/timers/${TIMER_ID}/cancel`)).toHaveLength(1);
+    // La même réponse ressort par la réponse initiale (mémoire d'expo-notifications au
+    // démarrage) : elle n'est pas traitée une seconde fois.
+    const spy = jest
+      .spyOn(ExpoNotifications, 'getLastNotificationResponse')
+      .mockReturnValue(response as never);
+    try {
+      handleInitialResponse();
+      await flush();
+      expect(seen.filter((call) => pathOf(call) === `/timers/${TIMER_ID}/cancel`)).toHaveLength(1);
+      expect(
+        expoNotificationsMemory.responses.filter(
+          (one) => (one as { dismissed?: string }).dismissed === 'scheduled-1',
+        ),
+      ).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', () => {
+  it('est définie au simple chargement de l’entrée de l’appli', () => {
+    expect(expoTaskManagerMemory.tasks.has('murphy-reminders-response')).toBe(true);
+  });
+
+  it('l’entrée charge la tâche avant le routeur, pour les lancements sans écran', () => {
+    const entry = readFileSync(join(__dirname, '..', '..', 'index.ts'), 'utf8');
+    const taskFirst = entry.indexOf('./src/reminders/task');
+    const router = entry.indexOf('expo-router/entry');
+    expect(taskFirst).toBeGreaterThanOrEqual(0);
+    expect(router).toBeGreaterThan(taskFirst);
+  });
+
+  it('la tâche traite « Arrêter » d’un minuteur, et referme la notification', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    // La vraie forme du paquet natif (`NotificationSerializer.toBundle`) : pour une notification
+    // locale, les données arrivent en JSON texte dans `dataString`, sans objet `data`.
+    await executor?.({
+      data: {
+        actionIdentifier: 'stop',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: { dataString: JSON.stringify({ murphy: 'timer', timerId: TIMER_ID }) },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
+    expect(expoNotificationsMemory.responses).toContainEqual({ dismissed: 'scheduled-1' });
+  });
+
+  it('la tâche charge les réglages elle-même : l’action part même sans qu’aucun écran les ait chargés', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    // Appli tuée : aucun écran n'a encore chargé les réglages, le store est vide.
+    useSettingsStore.setState({ settings: undefined });
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'stop',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: { dataString: JSON.stringify({ murphy: 'timer', timerId: TIMER_ID }) },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    // L'action n'est pas restée en file : la tâche a chargé les réglages avant d'agir.
+    expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
+    expect(JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]')).toEqual([]);
+  });
+
+  it('la tâche ne rend la main qu’après la synchronisation qui suit l’action', async () => {
+    // Appli tuée, Android la détruit environ 2 s après la fin de la tâche : la synchronisation
+    // qui programme la sonnerie du report doit être attendue, pas lancée et abandonnée.
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    let lue = false;
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/reminders') {
+        lue = true;
+        return Promise.resolve(json({ reminders: [reportée] }));
+      }
+      if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+      if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reportée));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'snooze10',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: {
+              dataString: JSON.stringify({
+                murphy: 'reminder',
+                reminderId: REMINDER_ID,
+                dueAt: OCCURRENCE,
+              }),
+            },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    // Le report, puis la synchronisation complète — la lecture du serveur est faite avant que
+    // la tâche ne rende la main.
+    expect(seen.map(pathOf)).toEqual([`/reminders/${REMINDER_ID}/snooze`, '/reminders', '/timers']);
+    expect(lue).toBe(true);
+  });
+
+  it('la tâche rend la main après le délai maximal, même quand le serveur ne répond plus', async () => {
+    jest.useFakeTimers();
+    // La lecture du serveur ne répond jamais : la synchronisation pend. Elle est débloquée à la
+    // fin du test, pour ne pas laisser la chaîne des synchronisations bloquée derrière elle.
+    let libèreLaLecture!: (réponse: Response) => void;
+    try {
+      serve(({ url }) => {
+        if (new URL(url).pathname.endsWith('/snooze')) return Promise.resolve(json(reminder));
+        if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+        if (new URL(url).pathname === '/reminders') {
+          return new Promise<Response>((resolve) => {
+            libèreLaLecture = resolve;
+          });
+        }
+        throw new Error(`route inattendue : ${url}`);
+      });
+      const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+      const done = executor?.({
+        data: {
+          actionIdentifier: 'snooze10',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: {
+                dataString: JSON.stringify({
+                  murphy: 'reminder',
+                  reminderId: REMINDER_ID,
+                  dueAt: OCCURRENCE,
+                }),
+              },
+            },
+          },
+        },
+        executionInfo: {},
+      });
+      let rendu = false;
+      void done?.then(() => {
+        rendu = true;
+      });
+      // Laisse la chaîne de la tâche descendre jusqu'à la course de la synchronisation, pour que
+      // le temporisateur du délai maximal soit posé (les microtâches ne sont pas factices).
+      for (let index = 0; index < 50; index += 1) await Promise.resolve();
+      // La synchronisation pend : la tâche ne rend pas la main pour autant.
+      expect(rendu).toBe(false);
+      jest.advanceTimersByTime(SYNC_WAIT_MS);
+      await done;
+      expect(rendu).toBe(true);
+    } finally {
+      libèreLaLecture(json({ reminders: [] }));
+      jest.useRealTimers();
+    }
+    await flush();
+  });
+
+  it('la tâche attend la réponse du serveur, pas seulement un chronomètre', async () => {
+    jest.useFakeTimers();
+    // Le serveur met cinq secondes à répondre : bien moins que le délai maximal, mais pas une
+    // microtâche — la tâche doit attendre la synchronisation jusqu'à la réponse, pas rendre la
+    // main aussitôt.
+    let lue = false;
+    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    try {
+      serve(async ({ url }) => {
+        if (new URL(url).pathname.endsWith('/snooze')) {
+          return Promise.resolve(json(reportée));
+        }
+        if (new URL(url).pathname === '/timers') return Promise.resolve(json({ timers: [] }));
+        if (new URL(url).pathname === '/reminders') {
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          lue = true;
+          return json({ reminders: [reportée] });
+        }
+        throw new Error(`route inattendue : ${url}`);
+      });
+      const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+      const done = executor?.({
+        data: {
+          actionIdentifier: 'snooze10',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: {
+                dataString: JSON.stringify({
+                  murphy: 'reminder',
+                  reminderId: REMINDER_ID,
+                  dueAt: OCCURRENCE,
+                }),
+              },
+            },
+          },
+        },
+        executionInfo: {},
+      });
+      let rendu = false;
+      void done?.then(() => {
+        rendu = true;
+      });
+      // Laisse la chaîne de la tâche descendre jusqu'à la course de la synchronisation, pour que
+      // le temporisateur du délai maximal soit posé (les microtâches ne sont pas factices).
+      for (let index = 0; index < 50; index += 1) await Promise.resolve();
+      // Le serveur n'a toujours pas répondu : la tâche ne rend pas la main pour autant.
+      jest.advanceTimersByTime(1_000);
+      for (let index = 0; index < 50; index += 1) await Promise.resolve();
+      expect(rendu).toBe(false);
+      expect(lue).toBe(false);
+      // La réponse arrive (5 s) : la synchronisation finit, puis la tâche rend la main.
+      jest.advanceTimersByTime(4_000);
+      await done;
+      expect(rendu).toBe(true);
+      expect(lue).toBe(true);
+      expect(seen.map(pathOf)).toEqual([
+        `/reminders/${REMINDER_ID}/snooze`,
+        '/reminders',
+        '/timers',
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+    await flush();
+  });
+
+  it('la tâche ignore un `dataString` illisible, sans planter', async () => {
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    const result = await executor?.({
+      data: {
+        actionIdentifier: 'stop',
+        notification: {
+          request: { identifier: 'scheduled-1', content: { dataString: 'pas du json' } },
+        },
+      },
+      executionInfo: {},
+    });
+    expect(seen).toEqual([]);
+    expect(expoNotificationsMemory.responses).not.toContainEqual({ dismissed: 'scheduled-1' });
+    expect(result).toBe(ExpoNotifications.BackgroundNotificationTaskResult.NoData);
+  });
+
+  it('la tâche laisse le toucher du corps à la réponse initiale : rien n’est traité deux fois', async () => {
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+        notification: {
+          request: {
+            identifier: 'scheduled-1',
+            content: { dataString: JSON.stringify({ murphy: 'timer', timerId: TIMER_ID }) },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    // Rien n'est traité par la tâche : pas d'action envoyée, pas de fermeture, pas de page.
+    expect(seen).toEqual([]);
+    expect(expoNotificationsMemory.responses).toEqual([]);
+    expect(router.push).not.toHaveBeenCalled();
+    // Le toucher du corps est la réponse initiale : l'appli ouvre la page Rappels, une fois.
+    const spy = jest.spyOn(ExpoNotifications, 'getLastNotificationResponse').mockReturnValue({
+      actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    } as never);
+    try {
+      handleInitialResponse();
+      await flush();
+      expect(router.push).toHaveBeenCalledTimes(1);
+      expect(router.push).toHaveBeenCalledWith('/reminders');
+      expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('l’écouteur ne sert qu’au premier plan : en arrière-plan, il ne traite pas la touche', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const listener = responseListener;
+    if (listener === undefined) throw new Error('écouteur manquant');
+    // En arrière-plan : la tâche s'en charge, l'écouteur ne fait rien.
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'background' });
+    listener({
+      actionIdentifier: 'stop',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    });
+    await flush();
+    expect(seen).toEqual([]);
+    // Au premier plan : l'écouteur traite la touche.
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+    listener({
+      actionIdentifier: 'stop',
+      notification: {
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    });
+    await flush();
+    expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
+  });
+});

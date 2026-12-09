@@ -464,7 +464,7 @@ describe('ouverture de l’appli', () => {
 
     expect(screen).toHavePathname('/');
     expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
-    expect(summary(requests)).toEqual(['GET /conversations']);
+    expect(summary(requests)).toEqual(['GET /conversations', 'GET /reminders', 'GET /timers']);
   });
 
   it('ouvre la conversation la plus récente quand il y en a', async () => {
@@ -624,10 +624,13 @@ describe('premier envoi', () => {
     expect(screen.getByText('Bonjour Murphy')).toBeOnTheScreen();
     expect(summary(server.requests)).toEqual([
       'GET /conversations',
+      // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
+      'GET /reminders',
+      'GET /timers',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
-    expect(server.requests[2]?.body).toEqual({ content: 'Bonjour Murphy' });
+    expect(server.requests[4]?.body).toEqual({ content: 'Bonjour Murphy' });
 
     server.streams[0]?.push(delta('content de te voir !'), done);
 
@@ -739,7 +742,12 @@ describe('échec de la création', () => {
     expect(screen.getByRole('button', { name: 'Réessayer l’envoi' })).toBeOnTheScreen();
     expect(screen.getByText(RATE_LIMITED)).toBeOnTheScreen();
     expect(screen).toHavePathname('/');
-    expect(summary(requests)).toEqual(['GET /conversations', 'POST /conversations']);
+    expect(summary(requests)).toEqual([
+      'GET /conversations',
+      'GET /reminders',
+      'GET /timers',
+      'POST /conversations',
+    ]);
   });
 
   it('« Réessayer » recrée la conversation, envoie le message et ouvre la discussion', async () => {
@@ -757,7 +765,7 @@ describe('échec de la création', () => {
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(summary(server.requests).slice(1)).toEqual([
+    expect(summary(server.requests).slice(3)).toEqual([
       'POST /conversations',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,

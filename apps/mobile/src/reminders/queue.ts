@@ -1,0 +1,200 @@
+import { z } from 'zod';
+
+/**
+ * The queue of the actions pressed on the notifications while the server was out of reach: a
+ * « Fait », a report or an « Arrêter » wait here, persisted on the phone like the other local
+ * values, and replayed at each synchronisation. The routes they call are idempotent, so a
+ * replayed action already taken answers the same result instead of applying twice.
+ */
+
+/** One action pressed on a notification, waiting to be sent to the server. `queuedAt` is the
+ * moment it was pressed, set when it enters the file. `refusedAt` is the moment the server first
+ * answered without taking the action — never set by an out-of-reach try: the seven-day expiry
+ * below counts from it, so an action the server never refused stays queued. Actions of a file
+ * written by an older version of the app carry none of these, and never expire. */
+export type QueuedAction =
+  | {
+      kind: 'reminder-done';
+      reminderId: string;
+      dueAt: string;
+      queuedAt?: number | undefined;
+      refusedAt?: number | undefined;
+    }
+  | {
+      kind: 'reminder-snooze';
+      reminderId: string;
+      minutes: 10 | 60;
+      dueAt: string;
+      queuedAt?: number | undefined;
+      refusedAt?: number | undefined;
+    }
+  | {
+      kind: 'timer-cancel';
+      timerId: string;
+      queuedAt?: number | undefined;
+      refusedAt?: number | undefined;
+    };
+
+/** How the queue is kept on the phone: the settings' storage (`settings/storage.ts`). */
+export interface QueueStorage {
+  get(): string | null;
+  set(value: string): Promise<void>;
+}
+
+/** What a stored queue may look like: anything else reads as an empty one. */
+const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('reminder-done'),
+    reminderId: z.string(),
+    dueAt: z.string(),
+    queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
+  }),
+  z.object({
+    kind: z.literal('reminder-snooze'),
+    reminderId: z.string(),
+    minutes: z.union([z.literal(10), z.literal(60)]),
+    dueAt: z.string(),
+    queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
+  }),
+  z.object({
+    kind: z.literal('timer-cancel'),
+    timerId: z.string(),
+    queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
+  }),
+]);
+
+const storedQueueSchema = z.array(storedActionSchema);
+
+/** Whether two queued actions speak of the same occurrence of the same reminder. */
+function sameOccurrence(left: QueuedAction, right: QueuedAction): boolean {
+  if (left.kind === 'timer-cancel' || right.kind === 'timer-cancel') {
+    return (
+      left.kind === 'timer-cancel' &&
+      right.kind === 'timer-cancel' &&
+      left.timerId === right.timerId
+    );
+  }
+  return left.reminderId === right.reminderId && left.dueAt === right.dueAt;
+}
+
+/**
+ * Adds an action to the queue, the last one said winning: a « Fait » replaces a report of the
+ * same occurrence, « Dans 1 h » replaces « Dans 10 min », and one « Arrêter » per timer is
+ * enough. A « Fait » also clears the pending reports of the same reminder, whatever their
+ * occurrence: the reminder is done, its pending snoozes have no reason to ring. The actions of
+ * the other reminders and of the other timers are kept.
+ */
+export function mergeAction(queue: readonly QueuedAction[], action: QueuedAction): QueuedAction[] {
+  const kept = queue.filter((known) => {
+    if (action.kind === 'reminder-done') {
+      return known.kind === 'timer-cancel' || known.reminderId !== action.reminderId;
+    }
+    return !sameOccurrence(known, action);
+  });
+  return [...kept, action];
+}
+
+/**
+ * What a send did, as the replay reads it: `done` — the server took the action, so it leaves
+ * the queue; `gone` — the server refused it for good (a request it cannot accept, a reminder
+ * deleted, a conflicting state — the action is abandoned, and it must not ring a stand-in), so it
+ * leaves the queue as well; `refused` —
+ * the server answered without taking it (a refused access code, too many requests, a failure of
+ * its own, an unreadable answer), so the action waits, and the seven-day count runs from the
+ * first such answer; `unreachable` — the server said nothing (out of reach), the action waits
+ * and the count does not run.
+ */
+export type SendOutcome = 'done' | 'gone' | 'refused' | 'unreachable';
+
+/**
+ * An action the server refused is abandoned after this long: a 401 would otherwise replay it at
+ * every synchronisation, up to 50 requests each time, for an occurrence that is long past
+ * anyway. The count starts at the server's first answer that is not « out of reach »
+ * (`refusedAt`); an action the server never refused stays queued, under the queue's cap.
+ */
+const QUEUE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Sends every queued action to the server, in order, and gives back the ones that stayed: those
+ * the server answered without taking wait for the next synchronisation — dated by the first
+ * refusal, and abandoned without being sent once the count passes seven days — and those the
+ * server never answered stay undated. A failure of the sender itself is caught: the action
+ * stays queued, the replay goes on with the next one.
+ */
+export async function replayActions(
+  queue: readonly QueuedAction[],
+  send: (action: QueuedAction) => Promise<SendOutcome>,
+  now: () => number = () => Date.now(),
+): Promise<QueuedAction[]> {
+  const horizon = now() - QUEUE_TTL_MS;
+  const remaining: QueuedAction[] = [];
+  for (const action of queue) {
+    if (typeof action.refusedAt === 'number' && action.refusedAt < horizon) continue;
+    let outcome: SendOutcome;
+    try {
+      outcome = await send(action);
+    } catch {
+      outcome = 'unreachable';
+    }
+    if (outcome === 'done' || outcome === 'gone') continue;
+    remaining.push(
+      outcome === 'refused' && action.refusedAt === undefined
+        ? { ...action, refusedAt: now() }
+        : action,
+    );
+  }
+  return remaining;
+}
+
+/**
+ * The most actions the queue holds: beyond that, the oldest leave first — the queue stays
+ * bounded on a phone that stays offline for a long time, at the cost of the oldest presses.
+ */
+const QUEUE_LIMIT = 50;
+
+/** Keeps at most the last `QUEUE_LIMIT` actions: the oldest ones leave first. */
+export function capQueue(queue: readonly QueuedAction[]): QueuedAction[] {
+  return queue.length <= QUEUE_LIMIT ? [...queue] : queue.slice(-QUEUE_LIMIT);
+}
+
+/** Writes the queue to the phone's storage. */
+export async function stringifyQueue(
+  storage: QueueStorage,
+  queue: readonly QueuedAction[],
+): Promise<void> {
+  await storage.set(JSON.stringify(queue));
+}
+
+/**
+ * Saves the queue, without touching the phone's storage for nothing: an empty queue that has no
+ * file yet does not create one (a synchronisation at rest writes nothing), and an unchanged value
+ * is not written again.
+ */
+export async function saveQueue(
+  storage: QueueStorage,
+  queue: readonly QueuedAction[],
+): Promise<void> {
+  if (queue.length === 0 && storage.get() === null) return;
+  const stored = JSON.stringify(queue);
+  if (stored !== storage.get()) await stringifyQueue(storage, queue);
+}
+
+/**
+ * The queued actions, or an empty queue when nothing is stored or the stored value is unreadable:
+ * an old app's leftovers or a hand-edited value never break the synchronisation.
+ */
+export function parseQueue(storage: QueueStorage): QueuedAction[] {
+  const value = storage.get();
+  if (typeof value !== 'string') return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return [];
+  }
+  const read = storedQueueSchema.safeParse(parsed);
+  return read.success ? read.data : [];
+}

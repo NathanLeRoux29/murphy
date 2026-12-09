@@ -1,0 +1,283 @@
+import * as ExpoNotifications from 'expo-notifications';
+
+import {
+  capQueue,
+  mergeAction,
+  parseQueue,
+  saveQueue,
+  type QueuedAction,
+  type QueueStorage,
+  type SendOutcome,
+} from './queue';
+
+/**
+ * What a touch on a notification asks: the body opens the Rappels page; a button acts without
+ * opening the app — sent to the server as soon as it can be reached, queued otherwise — and the
+ * notification is closed. The data read here are the ones the app itself put on the
+ * notification, so a foreign notification is left alone.
+ */
+
+/** The name of the background task that answers the buttons while the app is dead. */
+export const RESPONSE_TASK = 'murphy-reminders-response';
+
+/** What the handling of one touch needs: open the page, act, close the notification. */
+export interface RespondDeps {
+  /** Opens the Rappels page (`/reminders`). */
+  openPage(): void;
+  /** Sends the action now, or queues it (`act` below). The title is the notification's own. */
+  act(action: QueuedAction, meta?: { title?: string }): Promise<void>;
+  /** Closes the notification that was touched. */
+  dismiss(notificationId: string): Promise<void>;
+  /**
+   * The memory of the responses already handled, persisted on the phone: the same response can
+   * come twice (through the listener, then out of the remembered initial response) and must act
+   * only once. Absent in the unit tests that do not need it.
+   */
+  seen?: QueueStorage;
+}
+
+/** The shape of a response the app reads: the subset of `expo-notifications`' one. */
+export interface ResponseLike {
+  actionIdentifier?: string | null;
+  notification: {
+    request: { identifier: string; content: { data?: unknown; title?: string | null } };
+  };
+}
+
+/** The reminder the data speak of, when they are the app's own and complete. */
+function reminderOfData(data: unknown): { reminderId: string; dueAt: string } | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { murphy, reminderId, dueAt } = data as Record<string, unknown>;
+  return murphy === 'reminder' && typeof reminderId === 'string' && typeof dueAt === 'string'
+    ? { reminderId, dueAt }
+    : undefined;
+}
+
+/** The timer the data speak of, when they are the app's own and complete. */
+function timerOfData(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { murphy, timerId } = data as Record<string, unknown>;
+  return murphy === 'timer' && typeof timerId === 'string' ? timerId : undefined;
+}
+
+/**
+ * Handles one touch on a notification: a button sends its action and closes the notification,
+ * the body opens the page. Answers what was done, for the tests.
+ */
+export async function respondToData(
+  data: unknown,
+  actionIdentifier: string | null | undefined,
+  deps: RespondDeps,
+  notificationId = '',
+  title?: string,
+): Promise<'opened' | 'acted' | 'ignored'> {
+  const reminder = reminderOfData(data);
+  if (reminder !== undefined) {
+    if (
+      actionIdentifier === 'done' ||
+      actionIdentifier === 'snooze10' ||
+      actionIdentifier === 'snooze60'
+    ) {
+      await deps.act(
+        actionIdentifier === 'done'
+          ? { kind: 'reminder-done', reminderId: reminder.reminderId, dueAt: reminder.dueAt }
+          : {
+              kind: 'reminder-snooze',
+              reminderId: reminder.reminderId,
+              minutes: actionIdentifier === 'snooze10' ? 10 : 60,
+              dueAt: reminder.dueAt,
+            },
+        typeof title === 'string' ? { title } : undefined,
+      );
+      if (notificationId !== '') await deps.dismiss(notificationId);
+      return 'acted';
+    }
+    deps.openPage();
+    return 'opened';
+  }
+  const timerId = timerOfData(data);
+  if (timerId !== undefined) {
+    if (actionIdentifier === 'stop') {
+      await deps.act({ kind: 'timer-cancel', timerId });
+      if (notificationId !== '') await deps.dismiss(notificationId);
+      return 'acted';
+    }
+    deps.openPage();
+    return 'opened';
+  }
+  return 'ignored';
+}
+
+/** The keys of the responses already handled, kept at most this many. */
+const SEEN_LIMIT = 50;
+
+/** The keys of the responses already handled, read loosely: anything unreadable reads as none. */
+function seenKeys(storage: QueueStorage): string[] {
+  const value = storage.get();
+  if (typeof value !== 'string') return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return [];
+  }
+  return Array.isArray(parsed)
+    ? parsed.filter((key): key is string => typeof key === 'string')
+    : [];
+}
+
+/** Remembers one handled response, the oldest forgotten beyond the limit. */
+async function rememberResponse(storage: QueueStorage, key: string): Promise<void> {
+  const keys = seenKeys(storage);
+  keys.push(key);
+  await storage.set(JSON.stringify(keys.slice(-SEEN_LIMIT)));
+}
+
+/** The key of one response: the notification's identifier and the action pressed. */
+function responseKey(response: ResponseLike): string {
+  return `${response.notification.request.identifier}#${response.actionIdentifier ?? ''}`;
+}
+
+/**
+ * The responses being handled right now: the memory persisted on the phone only shows a write
+ * once it is done, so two identical responses launched together (the listener, and the initial
+ * response at start-up) both read an empty memory. This set is checked and filled in the same
+ * synchronous step, before any `await`, and emptied once the response is done — from then on
+ * the persisted memory takes over.
+ */
+const handling = new Set<string>();
+
+/** Handles one response of `expo-notifications`, with the notification's own identifier. */
+export async function respondToResponse(
+  response: ResponseLike,
+  deps: RespondDeps,
+): Promise<'opened' | 'acted' | 'ignored'> {
+  // Une même réponse peut arriver deux fois (l'écouteur, puis la réponse initiale sortie de la
+  // mémoire d'expo-notifications) : elle n'agit qu'une fois — ni en parallèle (le Set ci-dessus,
+  // rempli avant tout `await`), ni de près en près (la mémoire persistée).
+  const key = responseKey(response);
+  if (handling.has(key) || (deps.seen !== undefined && seenKeys(deps.seen).includes(key))) {
+    return 'ignored';
+  }
+  handling.add(key);
+  try {
+    if (deps.seen !== undefined) await rememberResponse(deps.seen, key);
+    return await respondToData(
+      response.notification.request.content.data,
+      response.actionIdentifier,
+      deps,
+      response.notification.request.identifier,
+      response.notification.request.content.title ?? undefined,
+    );
+  } finally {
+    handling.delete(key);
+  }
+}
+
+/**
+ * The touch on a notification that the background task received, read loosely: `undefined` for
+ * anything that is not a press on one of the app's buttons — the touch on the *body* opens the
+ * app, and is answered by the initial response instead.
+ *
+ * Android hands the task a bundle serialised by `NotificationSerializer.toBundle`: for a local
+ * notification, the data are a JSON text under `content.dataString`, and there is no
+ * `content.data` object (only the listener's route converts it). The task therefore reads
+ * `dataString` itself; an unreadable text makes the response ignored, never a crash.
+ */
+export function responseOfTask(payload: unknown): ResponseLike | undefined {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const { actionIdentifier, notification } = payload as {
+    actionIdentifier?: unknown;
+    notification?: unknown;
+  };
+  if (typeof actionIdentifier !== 'string') return undefined;
+  if (notification === null || typeof notification !== 'object') return undefined;
+  const request = (notification as { request?: unknown }).request;
+  if (request === null || typeof request !== 'object') return undefined;
+  const content = (request as { content?: unknown }).content;
+  if (content === null || typeof content !== 'object') return undefined;
+  // Le toucher du corps ouvre l'appli : la réponse initiale le traite, la tâche passe.
+  if (actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER) return undefined;
+  const { data, dataString } = content as { data?: unknown; dataString?: unknown };
+  let read = data;
+  if (read === undefined && typeof dataString === 'string') {
+    try {
+      read = JSON.parse(dataString);
+    } catch {
+      return undefined;
+    }
+  }
+  const readRequest = request as ResponseLike['notification']['request'];
+  return {
+    actionIdentifier,
+    notification: {
+      request: {
+        ...readRequest,
+        content: { ...readRequest.content, data: read },
+      },
+    },
+  };
+}
+
+/**
+ * Handles an action pressed on a notification. The queue is written first, merged (the last
+ * action wins) and capped: once the press is on the phone, a killed app can no longer lose it —
+ * even while the send hangs, the synchronisation will replay it. A report then gets its local
+ * stand-in right away: a notification rings at now + the report's minutes, so the ring exists
+ * even if the app dies before the synchronisation could program the occurrence the server holds;
+ * the next synchronisation replaces it — unless the server answered that the reminder is gone or
+ * in conflict, in which case the stand-in is cancelled: it would ring for a reminder that no
+ * longer exists. Only the pressed action is then sent — the replay of the rest of the queue
+ * belongs to the synchronisation, and an app that is dying has no use for the extra sends.
+ */
+export async function act(
+  action: QueuedAction,
+  deps: {
+    queueStorage: QueueStorage;
+    send: (queued: QueuedAction) => Promise<SendOutcome>;
+    now?: () => number;
+    /** Schedules the stand-in, and gives back how to cancel it. */
+    snoozeStandIn?: (
+      standIn: { reminderId: string; minutes: 10 | 60 },
+      ringsAt: number,
+    ) => Promise<() => Promise<void>>;
+  },
+): Promise<void> {
+  const now = deps.now ?? (() => Date.now());
+  // La date de la presse accompagne l'action : le rejeu saura la dater (et le serveur, la
+  // rejouer à l'identique).
+  const stamped: QueuedAction = { ...action, queuedAt: now() };
+  // Le plafond tient aussi ici : une longue série de presses hors ligne ne dépasse pas 50
+  // entre deux synchronisations.
+  const queue = capQueue(mergeAction(parseQueue(deps.queueStorage), stamped));
+  await saveQueue(deps.queueStorage, queue);
+  let cancelStandIn: (() => Promise<void>) | undefined;
+  if (stamped.kind === 'reminder-snooze') {
+    cancelStandIn = await deps.snoozeStandIn?.(
+      { reminderId: stamped.reminderId, minutes: stamped.minutes },
+      now() + stamped.minutes * 60_000,
+    );
+  }
+  let outcome: SendOutcome;
+  try {
+    outcome = await deps.send(stamped);
+  } catch {
+    outcome = 'unreachable';
+  }
+  if (outcome === 'done' || outcome === 'gone') {
+    // Le serveur a pris l'action, ou ne la prendra jamais (rappel disparu, conflit) : elle
+    // quitte la file que la presse venait d'écrire.
+    await saveQueue(
+      deps.queueStorage,
+      queue.filter((one) => one !== stamped),
+    );
+    if (outcome === 'gone') await cancelStandIn?.();
+  } else if (outcome === 'refused') {
+    // Premier refus du serveur pour cette action : le délai des sept jours part de là.
+    await saveQueue(
+      deps.queueStorage,
+      queue.map((one) => (one === stamped ? { ...one, refusedAt: now() } : one)),
+    );
+  }
+  // Injoignable : la file écrite au début suffit, rien n'est daté.
+}

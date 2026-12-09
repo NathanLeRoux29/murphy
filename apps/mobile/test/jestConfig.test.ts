@@ -1,5 +1,6 @@
 interface JestConfigShape {
   transformIgnorePatterns: string[];
+  moduleNameMapper?: Record<string, string>;
   fakeTimers?: { doNotFake?: string[] };
   setupFiles?: string[];
 }
@@ -52,8 +53,20 @@ describe('jest.config.js', () => {
     );
   });
 
-  it('remplace le panneau animé du menu de côté par une doublure, et lui seul', () => {
-    // Jest ajoute ces fichiers à ceux de jest-expo, qui restent chargés avant.
+  it('remplace les modules natifs des notifications et des tâches par leurs doublures', () => {
+    const config = loadJestConfig();
+
+    expect(config.moduleNameMapper?.['^expo-notifications$']).toBe(
+      '<rootDir>/test/expoNotificationsStandIn.ts',
+    );
+    expect(config.moduleNameMapper?.['^expo-task-manager$']).toBe(
+      '<rootDir>/test/expoTaskManagerStandIn.ts',
+    );
+  });
+
+  it('remplace le panneau animé du menu de côté par sa doublure, et lui seul', () => {
+    // Les doublures des modules natifs se posent par moduleNameMapper : pas besoin de les
+    // charger d'avance.
     expect(loadJestConfig().setupFiles).toEqual(['<rootDir>/test/drawerLayoutStandIn.tsx']);
   });
 

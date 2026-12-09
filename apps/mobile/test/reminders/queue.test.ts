@@ -1,0 +1,301 @@
+import {
+  capQueue,
+  mergeAction,
+  parseQueue,
+  replayActions,
+  stringifyQueue,
+  type QueuedAction,
+  type QueueStorage,
+} from '../../src/reminders/queue';
+
+const REMINDER_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_ID = '33333333-3333-4333-8333-333333333333';
+const TIMER_ID = '22222222-2222-4222-8222-222222222222';
+const OCCURRENCE = '2026-12-07T17:30:00.000Z';
+
+function memoryStorage(initial: string | null = null): QueueStorage & { value: string | null } {
+  const box = { value: initial };
+  return {
+    get value() {
+      return box.value;
+    },
+    get: () => box.value,
+    set: (value) => {
+      box.value = value;
+      return Promise.resolve();
+    },
+  };
+}
+
+function snooze(minutes: 10 | 60, dueAt = OCCURRENCE): QueuedAction {
+  return { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes, dueAt };
+}
+
+describe('la file d’attente : une seule action par occurrence', () => {
+  it('garde la dernière action d’une occurrence : « Fait » remplace un report', () => {
+    const queue = mergeAction([snooze(10)], {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toEqual([{ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE }]);
+  });
+
+  it('« Fait » retire aussi les reports en attente du même rappel, occurrence passée comprise', () => {
+    // Le report d'hier attend encore, le « Fait » porte sur l'occurrence d'aujourd'hui : le
+    // rappel est fait, ses reports en attente n'ont plus de raison de sonner.
+    const queue = mergeAction([snooze(10), snooze(60, '2026-12-06T17:30:00.000Z')], {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toEqual([{ kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE }]);
+  });
+
+  it('« Fait » garde les actions des autres rappels', () => {
+    const queue = mergeAction([snooze(10), { kind: 'timer-cancel', timerId: TIMER_ID }], {
+      kind: 'reminder-done',
+      reminderId: OTHER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toHaveLength(3);
+  });
+
+  it('garde la dernière action : « Dans 1 h » remplace « Dans 10 min »', () => {
+    const queue = mergeAction([snooze(10)], snooze(60));
+    expect(queue).toEqual([snooze(60)]);
+  });
+
+  it('garde les occurrences distinctes d’un même rappel entre deux reports', () => {
+    const queue = mergeAction([snooze(10)], snooze(60, '2026-12-08T17:30:00.000Z'));
+    expect(queue).toHaveLength(2);
+  });
+
+  it('garde les actions des autres rappels', () => {
+    const queue = mergeAction([snooze(10)], {
+      kind: 'reminder-done',
+      reminderId: OTHER_ID,
+      dueAt: OCCURRENCE,
+    });
+    expect(queue).toHaveLength(2);
+  });
+
+  it('ne garde qu’un « Arrêter » par minuteur', () => {
+    const queue = mergeAction([{ kind: 'timer-cancel', timerId: TIMER_ID }], {
+      kind: 'timer-cancel',
+      timerId: TIMER_ID,
+    });
+    expect(queue).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
+  });
+});
+
+describe('le rejeu de la file', () => {
+  it('renvoie chaque action à l’émetteur, dans l’ordre', async () => {
+    const sent: QueuedAction[] = [];
+    const remaining = await replayActions(
+      [snooze(10), { kind: 'timer-cancel', timerId: TIMER_ID }],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve('done');
+      },
+    );
+    expect(sent).toEqual([snooze(10), { kind: 'timer-cancel', timerId: TIMER_ID }]);
+    expect(remaining).toEqual([]);
+  });
+
+  it('garde les actions que le serveur a refusées, et date le premier refus', async () => {
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const remaining = await replayActions(
+      [snooze(10), snooze(60)],
+      () => Promise.resolve('refused'),
+      () => NOW,
+    );
+    expect(remaining).toEqual([
+      { ...snooze(10), refusedAt: NOW },
+      { ...snooze(60), refusedAt: NOW },
+    ]);
+  });
+
+  it('quitte la file pour une action que le serveur refuse pour de bon (« gone »), comme un succès', async () => {
+    const sent: QueuedAction[] = [];
+    const remaining = await replayActions([snooze(10)], (action) => {
+      sent.push(action);
+      return Promise.resolve('gone');
+    });
+    // L'action est abandonnée sans être renvoyée : elle ne reviendra pas à la synchronisation
+    // suivante.
+    expect(sent).toEqual([snooze(10)]);
+    expect(remaining).toEqual([]);
+  });
+
+  it('garde les actions quand le serveur est injoignable, sans dater de refus', async () => {
+    const remaining = await replayActions([snooze(10), snooze(60)], () =>
+      Promise.resolve('unreachable'),
+    );
+    expect(remaining).toEqual([snooze(10), snooze(60)]);
+  });
+
+  it('garde aussi celles dont l’envoi a lancé', async () => {
+    const remaining = await replayActions([snooze(10)], () =>
+      Promise.reject(new Error('réseau coupé')),
+    );
+    expect(remaining).toEqual([snooze(10)]);
+  });
+
+  it('ne renvoie rien pour une file vide', async () => {
+    let calls = 0;
+    await replayActions([], () => {
+      calls += 1;
+      return Promise.resolve('done');
+    });
+    expect(calls).toBe(0);
+  });
+});
+
+describe('la péremption de la file', () => {
+  const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+  const JOUR = 24 * 60 * 60 * 1000;
+
+  it('abandonne une action refusée par le serveur depuis plus de 7 jours, sans la renvoyer', async () => {
+    const vieille: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+      refusedAt: NOW - 8 * JOUR,
+    };
+    const fraîche: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: OTHER_ID,
+      dueAt: OCCURRENCE,
+      refusedAt: NOW - 1_000,
+    };
+    const sent: QueuedAction[] = [];
+    const restée = await replayActions(
+      [vieille, fraîche],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve('unreachable');
+      },
+      () => NOW,
+    );
+    // La vieille n'a pas été renvoyée : elle est abandonnée, pas gardée pour toujours.
+    expect(sent).toEqual([fraîche]);
+    expect(restée).toEqual([fraîche]);
+  });
+
+  it('ne compte le délai que depuis le premier refus : une action jamais refusée reste en file', async () => {
+    // Un « Fait » pressé, puis sept jours sans réseau : le serveur n'a jamais répondu, l'action
+    // reste — le plafond de 50 la borne, pas le délai.
+    const vieille: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+      queuedAt: NOW - 8 * JOUR,
+    };
+    const sent: QueuedAction[] = [];
+    const restée = await replayActions(
+      [vieille],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve('unreachable');
+      },
+      () => NOW,
+    );
+    expect(sent).toEqual([vieille]);
+    expect(restée).toEqual([vieille]);
+  });
+
+  it('garde une action refusée exactement à la limite des 7 jours', async () => {
+    const limite: QueuedAction = {
+      kind: 'timer-cancel',
+      timerId: TIMER_ID,
+      refusedAt: NOW - 7 * JOUR,
+    };
+    const sent: QueuedAction[] = [];
+    const restée = await replayActions(
+      [limite],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve('unreachable');
+      },
+      () => NOW,
+    );
+    expect(sent).toEqual([limite]);
+    expect(restée).toEqual([limite]);
+  });
+
+  it('garde une action sans horodatage : file écrite par une version précédente de l’appli', async () => {
+    const ancienne: QueuedAction = {
+      kind: 'reminder-snooze',
+      reminderId: REMINDER_ID,
+      minutes: 10,
+      dueAt: OCCURRENCE,
+    };
+    const sent: QueuedAction[] = [];
+    const restée = await replayActions(
+      [ancienne],
+      (action) => {
+        sent.push(action);
+        return Promise.resolve('unreachable');
+      },
+      () => NOW,
+    );
+    expect(sent).toEqual([ancienne]);
+    expect(restée).toEqual([ancienne]);
+  });
+
+  it('un refus déjà daté n’est pas écrasé par un nouveau, et l’injoignable ne le touche pas', async () => {
+    const REFUS = NOW - 2 * JOUR;
+    const datée: QueuedAction = {
+      kind: 'reminder-snooze',
+      reminderId: REMINDER_ID,
+      minutes: 10,
+      dueAt: OCCURRENCE,
+      refusedAt: REFUS,
+    };
+    const restéeRefus = await replayActions(
+      [datée],
+      () => Promise.resolve('refused'),
+      () => NOW,
+    );
+    expect(restéeRefus).toEqual([datée]);
+    const restéeHorsLigne = await replayActions(
+      [datée],
+      () => Promise.resolve('unreachable'),
+      () => NOW,
+    );
+    expect(restéeHorsLigne).toEqual([datée]);
+  });
+});
+
+describe('le plafond de la file', () => {
+  it('garde au plus 50 actions : les plus anciennes partent les premières', () => {
+    const fiftyOne = Array.from({ length: 51 }, (_, index) =>
+      snooze(10, `2026-12-${String(10 + index).padStart(2, '0')}T08:00:00.000Z`),
+    );
+    const capped = capQueue(fiftyOne);
+    expect(capped).toHaveLength(50);
+    expect(capped[0]).toEqual(fiftyOne[1]);
+    expect(capped[49]).toEqual(fiftyOne[50]);
+  });
+
+  it('ne change rien sous le plafond', () => {
+    const queue = [snooze(10), snooze(60)];
+    expect(capQueue(queue)).toEqual(queue);
+  });
+});
+
+describe('la persistance de la file', () => {
+  it('fait le tour : écrite, relue, identique', async () => {
+    const storage = memoryStorage();
+    const queue: QueuedAction[] = [snooze(60), { kind: 'timer-cancel', timerId: TIMER_ID }];
+    await stringifyQueue(storage, queue);
+    expect(parseQueue(storage)).toEqual(queue);
+  });
+
+  it('lit une file vide quand la valeur stockée est absente ou illisible', () => {
+    expect(parseQueue(memoryStorage(null))).toEqual([]);
+    expect(parseQueue(memoryStorage('pas-du-json'))).toEqual([]);
+    expect(parseQueue(memoryStorage('[{"kind":"bizarre"}]'))).toEqual([]);
+  });
+});

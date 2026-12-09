@@ -1,0 +1,517 @@
+import {
+  act,
+  respondToData,
+  respondToResponse,
+  responseOfTask,
+  type RespondDeps,
+} from '../../src/reminders/respond';
+import { parseQueue, type QueuedAction, type QueueStorage } from '../../src/reminders/queue';
+
+const REMINDER_ID = '11111111-1111-4111-8111-111111111111';
+const TIMER_ID = '22222222-2222-4222-8222-222222222222';
+const NOTIFICATION_ID = 'scheduled-1';
+const OCCURRENCE = '2026-12-07T17:30:00.000Z';
+
+const reminderData = {
+  murphy: 'reminder',
+  reminderId: REMINDER_ID,
+  dueAt: OCCURRENCE,
+};
+
+function deps(): RespondDeps & {
+  readonly opened: number;
+  readonly actions: QueuedAction[];
+  readonly dismissed: string[];
+  readonly titles: (string | undefined)[];
+} {
+  const state = {
+    opened: 0,
+    actions: [] as QueuedAction[],
+    dismissed: [] as string[],
+    titles: [] as (string | undefined)[],
+  };
+  return {
+    get opened() {
+      return state.opened;
+    },
+    get actions() {
+      return state.actions;
+    },
+    get dismissed() {
+      return state.dismissed;
+    },
+    get titles() {
+      return state.titles;
+    },
+    openPage: () => {
+      state.opened += 1;
+    },
+    act: (action, meta) => {
+      state.actions.push(action);
+      state.titles.push(meta?.title);
+      return Promise.resolve();
+    },
+    dismiss: (id) => {
+      state.dismissed.push(id);
+      return Promise.resolve();
+    },
+  };
+}
+
+describe('toucher une notification de rappel', () => {
+  it('ouvre la page Rappels, sans action à envoyer', async () => {
+    const built = deps();
+    await respondToData(reminderData, null, built);
+    await respondToData(reminderData, undefined, built);
+    expect(built.opened).toBe(2);
+    expect(built.actions).toEqual([]);
+  });
+
+  it('« Fait » envoie l’occurrence de la notification, puis la referme', async () => {
+    const built = deps();
+    await respondToData(reminderData, 'done', built, NOTIFICATION_ID);
+    expect(built.actions).toEqual([
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
+    ]);
+    expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+    expect(built.opened).toBe(0);
+  });
+
+  it('« Dans 10 min » et « Dans 1 h » reportent l’occurrence de la notification', async () => {
+    const ten = deps();
+    await respondToData(reminderData, 'snooze10', ten, NOTIFICATION_ID);
+    expect(ten.actions).toEqual([
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+    ]);
+    const hour = deps();
+    await respondToData(reminderData, 'snooze60', hour, NOTIFICATION_ID);
+    expect(hour.actions).toEqual([
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 60, dueAt: OCCURRENCE },
+    ]);
+  });
+
+  it('laisse les données étrangères ou abîmées sans rien faire', async () => {
+    const built = deps();
+    await respondToData({ autre: 'chose' }, 'done', built);
+    await respondToData({ murphy: 'reminder', reminderId: REMINDER_ID }, 'done', built);
+    await respondToData(undefined, 'done', built);
+    expect(built.opened).toBe(0);
+    expect(built.actions).toEqual([]);
+    expect(built.dismissed).toEqual([]);
+  });
+});
+
+describe('toucher une notification de minuteur', () => {
+  const timerData = { murphy: 'timer', timerId: TIMER_ID };
+
+  it('« Arrêter » arrête le minuteur, sans ouvrir l’appli', async () => {
+    const built = deps();
+    await respondToData(timerData, 'stop', built, NOTIFICATION_ID);
+    expect(built.actions).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
+    expect(built.opened).toBe(0);
+  });
+
+  it('toucher le corps ouvre la page Rappels', async () => {
+    const built = deps();
+    await respondToData(timerData, null, built);
+    expect(built.opened).toBe(1);
+  });
+});
+
+describe('la réponse lue depuis la tâche d’arrière-plan', () => {
+  // La vraie forme du paquet natif (`NotificationSerializer.toBundle`) : pour une notification
+  // locale, Android passe les données en JSON texte (`dataString`), sans objet `data`.
+  const payloadOf = (content: Record<string, unknown>, actionIdentifier = 'stop') => ({
+    actionIdentifier,
+    notification: { request: { identifier: NOTIFICATION_ID, content } },
+  });
+
+  it('lit les données de `dataString` quand `data` manque', () => {
+    const response = responseOfTask(payloadOf({ dataString: JSON.stringify(reminderData) }));
+    expect(response?.notification.request.content.data).toEqual(reminderData);
+    expect(response?.actionIdentifier).toBe('stop');
+    expect(response?.notification.request.identifier).toBe(NOTIFICATION_ID);
+  });
+
+  it('garde un objet `data` présent, et ne touche pas au reste du contenu', () => {
+    const response = responseOfTask(payloadOf({ data: reminderData, title: 'Le titre' }));
+    expect(response?.notification.request.content.data).toEqual(reminderData);
+    expect(response?.notification.request.content.title).toBe('Le titre');
+  });
+
+  it('renvoie `undefined` pour un `dataString` illisible, un corps étranger ou un paquet vide', () => {
+    expect(responseOfTask(payloadOf({ dataString: 'pas du json' }))).toBeUndefined();
+    expect(
+      responseOfTask(payloadOf({ dataString: JSON.stringify({ autre: 'chose' }) })),
+    ).toBeDefined();
+    expect(
+      responseOfTask(payloadOf({}, 'expo.modules.notifications.actions.DEFAULT')),
+    ).toBeUndefined();
+    expect(responseOfTask(null)).toBeUndefined();
+    expect(responseOfTask({ data: {} })).toBeUndefined();
+    expect(responseOfTask({ actionIdentifier: 'stop', notification: {} })).toBeUndefined();
+  });
+});
+
+describe('la réponse lue depuis la notification', () => {
+  it('lit l’identifiant de l’action et les données du contenu', async () => {
+    const built = deps();
+    await respondToResponse(
+      {
+        actionIdentifier: 'done',
+        notification: { request: { identifier: NOTIFICATION_ID, content: { data: reminderData } } },
+      },
+      built,
+    );
+    expect(built.actions).toEqual([
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
+    ]);
+  });
+
+  it('passe le titre de la notification à l’action, pour la sonnerie de secours du report', async () => {
+    const built = deps();
+    await respondToResponse(
+      {
+        actionIdentifier: 'snooze10',
+        notification: {
+          request: {
+            identifier: NOTIFICATION_ID,
+            content: { data: reminderData, title: 'Appeler le garage' },
+          },
+        },
+      },
+      built,
+    );
+    expect(built.actions).toEqual([
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+    ]);
+    expect(built.titles).toEqual(['Appeler le garage']);
+  });
+});
+
+describe('une même réponse n’agit qu’une fois, même en parallèle', () => {
+  it('deux réponses identiques concurrentes : l’écriture du stockage étant asynchrone, l’action ne part qu’une fois', async () => {
+    // Comme SecureStore : la valeur n'est visible qu'une fois l'écriture faite, si bien que
+    // deux réponses lancées en parallèle (l'écouteur, puis la réponse initiale) lisent toutes
+    // deux une mémoire vide. Le dédoublonnage doit donc les départager avant tout `await`.
+    let stored: string | null = null;
+    const seen: QueueStorage = {
+      get: () => stored,
+      set: (value) =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            stored = value;
+            resolve();
+          }, 20);
+        }),
+    };
+    const actions: QueuedAction[] = [];
+    await Promise.all([
+      respondToResponse(
+        {
+          actionIdentifier: 'stop',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+            },
+          },
+        },
+        { ...deps(), act: (action) => (actions.push(action), Promise.resolve()), seen },
+      ),
+      respondToResponse(
+        {
+          actionIdentifier: 'stop',
+          notification: {
+            request: {
+              identifier: 'scheduled-1',
+              content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+            },
+          },
+        },
+        { ...deps(), act: (action) => (actions.push(action), Promise.resolve()), seen },
+      ),
+    ]);
+    expect(actions).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
+  });
+});
+
+describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
+  function storage(): QueueStorage {
+    const box = { value: null as string | null };
+    return { get: () => box.value, set: (value) => ((box.value = value), Promise.resolve()) };
+  }
+
+  it('l’envoi réussi ne laisse rien en file', async () => {
+    const storageBox = storage();
+    const sent: QueuedAction[] = [];
+    await act(
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: (action) => (sent.push(action), Promise.resolve('done')),
+        now: () => 0,
+      },
+    );
+    expect(sent).toEqual([
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE, queuedAt: 0 },
+    ]);
+    expect(parseQueue(storageBox)).toEqual([]);
+  });
+
+  it('l’envoi raté laisse l’action en file, prête pour la synchronisation', async () => {
+    const storageBox = storage();
+    await act(
+      { kind: 'timer-cancel', timerId: TIMER_ID },
+      { queueStorage: storageBox, send: () => Promise.resolve('unreachable'), now: () => 0 },
+    );
+    // L'action porte la date de sa presse : le rejeu saura l'abandonner après 7 jours.
+    expect(parseQueue(storageBox)).toEqual([
+      { kind: 'timer-cancel', timerId: TIMER_ID, queuedAt: 0 },
+    ]);
+  });
+
+  it('un report que le serveur n’a pas pu prendre programme une sonnerie de secours à maintenant + 10 min', async () => {
+    const storageBox = storage();
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const standIns: { reminderId: string; minutes: number; ringsAt: number }[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('unreachable'),
+        now: () => NOW,
+        snoozeStandIn: (standIn, ringsAt) => {
+          standIns.push({ reminderId: standIn.reminderId, minutes: standIn.minutes, ringsAt });
+          return Promise.resolve(() => Promise.resolve());
+        },
+      },
+    );
+    expect(standIns).toEqual([
+      { reminderId: REMINDER_ID, minutes: 10, ringsAt: Date.parse('2026-12-07T10:10:00.000Z') },
+    ]);
+    // L'action reste en file : la synchronisation suivante la rejouera.
+    expect(parseQueue(storageBox)).toEqual([
+      {
+        kind: 'reminder-snooze',
+        reminderId: REMINDER_ID,
+        minutes: 10,
+        dueAt: OCCURRENCE,
+        queuedAt: NOW,
+      },
+    ]);
+  });
+
+  it('un report d’une heure sonne à maintenant + 60 min', async () => {
+    const storageBox = storage();
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const standIns: number[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 60, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('unreachable'),
+        now: () => NOW,
+        snoozeStandIn: (_standIn, ringsAt) => {
+          standIns.push(ringsAt);
+          return Promise.resolve(() => Promise.resolve());
+        },
+      },
+    );
+    expect(standIns).toEqual([Date.parse('2026-12-07T11:00:00.000Z')]);
+  });
+
+  it('la file écrite reste plafonnée à 50 actions, même entre deux synchronisations', async () => {
+    const storageBox = storage();
+    // 50 actions déjà en file, serveur injoignable : la 51ᵉ presse la plus ancienne dehors.
+    const plein: QueuedAction[] = Array.from({ length: 50 }, (_, index) => ({
+      kind: 'timer-cancel',
+      timerId: `timer-${String(index)}`,
+    }));
+    await storageBox.set(JSON.stringify(plein));
+    await act(
+      { kind: 'timer-cancel', timerId: 'timer-nouveau' },
+      { queueStorage: storageBox, send: () => Promise.resolve('unreachable') },
+    );
+    const restée = parseQueue(storageBox);
+    expect(restée).toHaveLength(50);
+    const ids = restée.map((action) => (action.kind === 'timer-cancel' ? action.timerId : ''));
+    expect(ids[0]).toBe('timer-1');
+    expect(ids.at(-1)).toBe('timer-nouveau');
+  });
+
+  it('un report pris par le serveur programme quand même la sonnerie de secours', async () => {
+    // Le serveur a pris le report, mais la synchronisation qui programmera la nouvelle
+    // occurrence peut être coupée (appli tuée) : la sonnerie de secours existe dès la presse.
+    const storageBox = storage();
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const standIns: { reminderId: string; minutes: number; ringsAt: number }[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('done'),
+        now: () => NOW,
+        snoozeStandIn: (standIn, ringsAt) => {
+          standIns.push({ reminderId: standIn.reminderId, minutes: standIn.minutes, ringsAt });
+          return Promise.resolve(() => Promise.resolve());
+        },
+      },
+    );
+    expect(standIns).toEqual([
+      { reminderId: REMINDER_ID, minutes: 10, ringsAt: Date.parse('2026-12-07T10:10:00.000Z') },
+    ]);
+    // Rien en file : le serveur a pris l'action.
+    expect(parseQueue(storageBox)).toEqual([]);
+  });
+
+  it('appli tuée, émetteur muet : la file est écrite et la secours programmée avant le premier envoi', async () => {
+    const storageBox = storage();
+    const events: string[] = [];
+    const watched: QueueStorage = {
+      get: () => storageBox.get(),
+      set: (value) => {
+        events.push('file écrite');
+        return storageBox.set(value);
+      },
+    };
+    const NOW = Date.parse('2026-12-07T10:00:00.000Z');
+    const sent: QueuedAction[] = [];
+    let release!: (outcome: 'unreachable') => void;
+    const muet = new Promise<'unreachable'>((resolve) => {
+      release = resolve;
+    });
+    const enCourse = act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: watched,
+        send: (action) => {
+          events.push('envoi');
+          sent.push(action);
+          return muet;
+        },
+        now: () => NOW,
+        snoozeStandIn: () => {
+          events.push('secours');
+          return Promise.resolve(() => Promise.resolve());
+        },
+      },
+    );
+    // L'émetteur ne répond jamais : les assertions se font pendant que l'envoi pend.
+    for (let index = 0; index < 20; index += 1) await Promise.resolve();
+    // La presse est déjà sur le téléphone, et la secours sonne, avant le premier envoi : l'appli
+    // peut être tuée pendant que l'émetteur attend.
+    expect(events).toEqual(['file écrite', 'secours', 'envoi']);
+    expect(parseQueue(storageBox)).toEqual([
+      {
+        kind: 'reminder-snooze',
+        reminderId: REMINDER_ID,
+        minutes: 10,
+        dueAt: OCCURRENCE,
+        queuedAt: NOW,
+      },
+    ]);
+    expect(sent).toEqual([
+      {
+        kind: 'reminder-snooze',
+        reminderId: REMINDER_ID,
+        minutes: 10,
+        dueAt: OCCURRENCE,
+        queuedAt: NOW,
+      },
+    ]);
+    release('unreachable');
+    await enCourse;
+  });
+
+  it('n’envoie que l’action pressée : le reste de la file attend la synchronisation', async () => {
+    const storageBox = storage();
+    const AUTRE_ID = '33333333-3333-4333-8333-333333333333';
+    await storageBox.set(
+      JSON.stringify([{ kind: 'reminder-done', reminderId: AUTRE_ID, dueAt: OCCURRENCE }]),
+    );
+    const sent: QueuedAction[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: (action) => (sent.push(action), Promise.resolve('unreachable')),
+        now: () => 0,
+      },
+    );
+    // Seul le report pressé part : le « Fait » qui attendait reste en file, pour le rejeu de la
+    // synchronisation.
+    expect(sent).toEqual([
+      {
+        kind: 'reminder-snooze',
+        reminderId: REMINDER_ID,
+        minutes: 10,
+        dueAt: OCCURRENCE,
+        queuedAt: 0,
+      },
+    ]);
+    expect(parseQueue(storageBox)).toEqual([
+      { kind: 'reminder-done', reminderId: AUTRE_ID, dueAt: OCCURRENCE },
+      {
+        kind: 'reminder-snooze',
+        reminderId: REMINDER_ID,
+        minutes: 10,
+        dueAt: OCCURRENCE,
+        queuedAt: 0,
+      },
+    ]);
+  });
+
+  it('un report refusé pour de bon quitte la file, et sa secours est annulée', async () => {
+    // Le rappel a disparu côté serveur (404) ou l'état est en conflit (409) : la secours
+    // sonnerait pour un rappel qui n'existe plus si la synchronisation suivante échouait.
+    const storageBox = storage();
+    const annulées: string[] = [];
+    await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('gone'),
+        now: () => 0,
+        snoozeStandIn: () =>
+          Promise.resolve(() => {
+            annulées.push('secours');
+            return Promise.resolve();
+          }),
+      },
+    );
+    expect(annulées).toEqual(['secours']);
+    // L'action quitte la file comme une action prise : elle ne sera pas renvoyée.
+    expect(parseQueue(storageBox)).toEqual([]);
+  });
+
+  it('un « Fait » ne programme pas de secours, pris ou non par le serveur', async () => {
+    const storageBox = storage();
+    let calls = 0;
+    await act(
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('done'),
+        now: () => 0,
+        snoozeStandIn: () => {
+          calls += 1;
+          return Promise.resolve(() => Promise.resolve());
+        },
+      },
+    );
+    await act(
+      { kind: 'reminder-done', reminderId: REMINDER_ID, dueAt: OCCURRENCE },
+      {
+        queueStorage: storage(),
+        send: () => Promise.resolve('unreachable'),
+        now: () => 0,
+        snoozeStandIn: () => {
+          calls += 1;
+          return Promise.resolve(() => Promise.resolve());
+        },
+      },
+    );
+    expect(calls).toBe(0);
+  });
+});
