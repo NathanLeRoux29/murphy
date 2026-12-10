@@ -7,6 +7,9 @@ import { countedLength } from './textLength';
 /** The tool that proposes an issue on the repository (`report_issue` on the server). */
 const REPORT_ISSUE = 'report_issue';
 
+/** The tool that proposes to delete a whole list of the owner (`lists_delete` on the server). */
+const LISTS_DELETE = 'lists_delete';
+
 /** The longest title of an issue, in code points once trimmed, as the server's tool allows. */
 export const MAX_ISSUE_TITLE_LENGTH = 100;
 
@@ -125,6 +128,25 @@ const ISSUE: Words = {
   doneLead: (result) => (result === undefined ? 'Issue créée' : `${result.label} créée`),
 };
 
+/**
+ * The deletion of a whole list: its own words, a deletion being final (the detail of the card,
+ * the server's, says it). The title is the server's question, « Supprimer la liste « … » ? ».
+ */
+const LISTS_DELETE_WORDS: Words = {
+  heading: 'Supprimer la liste',
+  about: () => '',
+  labels: () => [],
+  notice: null,
+  confirmLabel: 'Supprimer',
+  runningText: 'Suppression…',
+  failedText: 'La liste n’a pas été supprimée. Ta proposition est gardée.',
+  failedAnnouncement: 'La liste n’a pas été supprimée, réessaie.',
+  linkLabel: '',
+  cancelledText: 'Tu as gardé cette liste.',
+  cancelledLead: 'Liste gardée',
+  doneLead: (result) => result?.label ?? 'Liste supprimée',
+};
+
 const GENERIC: Words = {
   heading: 'Action proposée par Murphy',
   about: () => '',
@@ -153,7 +175,7 @@ export function actionContent(action: Action): ActionContent {
   const card = calendarCard(action);
   if (card !== null) return calendarContent(action, card);
   const issue = action.tool === REPORT_ISSUE;
-  const words = issue ? ISSUE : GENERIC;
+  const words = action.tool === LISTS_DELETE ? LISTS_DELETE_WORDS : issue ? ISSUE : GENERIC;
   const { title } = action.proposal;
   const doneLead = words.doneLead(action.result);
   let line: FoldedLine | null = null;

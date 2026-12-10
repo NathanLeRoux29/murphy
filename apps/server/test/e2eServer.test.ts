@@ -66,6 +66,10 @@ import {
   E2E_CALENDAR_UPDATE_TRIGGER,
   E2E_CALENDAR_WRITE_REPLY,
   E2E_CALENDAR_CHANGED_WORD,
+  E2E_LISTS_ADD_REPLY,
+  E2E_LISTS_ADD_TRIGGER,
+  E2E_LISTS_DELETE_REPLY,
+  E2E_LISTS_DELETE_TRIGGER,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
   e2eGreetingsBatch,
@@ -1283,6 +1287,59 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     };
     const reply = history.messages.findLast(({ role }) => role === 'assistant');
     expect(reply?.actions).toEqual([expect.objectContaining({ state: 'done' }) as unknown]);
+  });
+
+  it(`${E2E_LISTS_ADD_TRIGGER}: the fake model reads the lists, creates Courses if no pass left one, adds, and the cards ride the stream`, async () => {
+    const { url } = await startWithFake();
+
+    const { id, events, text } = await sendInNewConversation(url, E2E_LISTS_ADD_TRIGGER);
+
+    // The lists were read first, the list created only if no earlier pass left it, then the two
+    // items were added: the scenario does not depend on what the passes left behind.
+    const results = events.flatMap((event) =>
+      event.type === 'tool-result' && event.tool === LISTS_TOOL_NAME
+        ? [event.list as { action: string } | undefined]
+        : [],
+    );
+    expect(results.map((card) => card?.action)).toEqual(
+      expect.arrayContaining(['added'] as string[]),
+    );
+    expect(text).toBe(E2E_LISTS_ADD_REPLY);
+    // The list holds the items now.
+    const lists = (await (await call(`${url}/lists`)).json()) as {
+      lists: { name: string; itemCount: number }[];
+    };
+    expect(lists.lists).toEqual([
+      expect.objectContaining({ name: 'Courses', itemCount: 2 }) as unknown,
+    ]);
+    // Saved with the cards: the reply reads them again from the activity.
+    const history = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+      messages: { role: string; activity?: { list?: { action: string } }[] }[];
+    };
+    const reply = history.messages.findLast(({ role }) => role === 'assistant');
+    expect(reply?.activity?.map(({ list }) => list?.action)).toContain('added');
+  });
+
+  it(`${E2E_LISTS_DELETE_TRIGGER}: the fake model proposes to delete the whole list, nothing done`, async () => {
+    const { url } = await startWithFake();
+    const created = await call(`${url}/lists`, { method: 'POST', body: { name: 'Courses' } });
+    expect(created.status).toBe(201);
+
+    const { id, events, text } = await sendInNewConversation(url, E2E_LISTS_DELETE_TRIGGER);
+
+    expect(text).toBe(E2E_LISTS_DELETE_REPLY);
+    const proposed = proposedActions(events);
+    expect(proposed).toEqual([
+      expect.objectContaining({
+        tool: LISTS_DELETE_TOOL_NAME,
+        state: 'pending',
+        proposal: expect.objectContaining({ title: 'Supprimer la liste « Courses » ?' }) as unknown,
+      }) as unknown,
+    ]);
+    // Nothing is deleted until the owner confirms: the list is still there.
+    const lists = (await (await call(`${url}/lists`)).json()) as { lists: unknown[] };
+    expect(lists.lists).toHaveLength(1);
+    expect(await lastMessage(url, id)).toMatchObject({ actions: proposed });
   });
 
   it('a photo sent alone: the fake model says it sees 1 photo, and the conversation is « Photo »', async () => {

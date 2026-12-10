@@ -10,7 +10,8 @@
     "signaler": "Signaler : carte d’une issue proposée, « Modifier », création, échec et annulation",
     "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec",
     "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran",
-    "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages"
+    "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages",
+    "listes": "Cartes des listes dans la discussion : carte d’action, « Voir la liste », suppression confirmée, compteur du menu"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -91,7 +92,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/IssueEditPanel.tsx": [
       "discussion",
@@ -111,7 +113,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/format/actionCard.ts": [
       "discussion",
@@ -144,6 +147,17 @@
       "photos",
       "agenda"
     ],
+    "apps/mobile/src/components/ListCards.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "listes"
+    ],
     "apps/mobile/src/components/BackButton.tsx": [
       "discussion",
       "sources",
@@ -152,7 +166,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/Chevron.tsx": [
       "discussion",
@@ -390,7 +405,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/CalendarCardBody.tsx": [
       "discussion",
@@ -433,7 +449,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/app/lists/[id].tsx": [
       "discussion",
@@ -443,7 +460,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/ListNamePanel.tsx": [
       "discussion",
@@ -453,7 +471,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/ListItemPanel.tsx": [
       "discussion",
@@ -463,7 +482,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/ListMenuPanel.tsx": [
       "discussion",
@@ -473,7 +493,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/ToolsDrawer.tsx": [
       "discussion",
@@ -484,7 +505,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "listes"
     ],
     "apps/mobile/src/format/lists.ts": [
       "discussion",
@@ -495,7 +517,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "listes"
     ]
   },
   "e2eServerFiles": [
@@ -519,6 +542,7 @@
     "conversation.yaml": 95,
     "accueil-dodo.yaml": 48,
     "hors-ligne.yaml": 30,
+    "listes-cartes.yaml": 100,
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,
     "message.yaml": 50,

@@ -27,6 +27,8 @@ import {
   envelope,
   fakeStream,
   json,
+  listCard,
+  listId,
   message,
   serve,
   source,
@@ -1566,5 +1568,73 @@ describe('carte de proposition d’issue', () => {
     stream.push(delta('Je te propose cette issue.'), done);
     stream.close();
     expect(await screen.findByText('Je te propose cette issue.')).toBeOnTheScreen();
+  });
+});
+
+describe('les cartes des listes (#277)', () => {
+  it('une action de Murphy sur une liste montre sa carte, et « Voir la liste » ouvre la liste', async () => {
+    const COURSES_ID = listId(1);
+    const server = startServer((request) => {
+      if (request.method === 'GET' && request.path === `/lists/${COURSES_ID}`)
+        return json({
+          list: {
+            id: COURSES_ID,
+            name: 'Courses',
+            createdAt: '2026-12-08T10:00:00.000Z',
+            updatedAt: '2026-12-08T10:00:00.000Z',
+          },
+          items: [
+            {
+              id: 'aaaaaaaa-1111-4111-8111-111111111111',
+              listId: COURSES_ID,
+              text: 'Lait',
+              checked: false,
+              checkedAt: null,
+            },
+          ],
+        });
+      if (request.method === 'GET' && request.path === '/lists')
+        return json({
+          lists: [
+            {
+              id: COURSES_ID,
+              name: 'Courses',
+              createdAt: '2026-12-08T10:00:00.000Z',
+              updatedAt: '2026-12-08T10:00:00.000Z',
+              todoCount: 1,
+              itemCount: 1,
+            },
+          ],
+        });
+      return undefined;
+    });
+    await openChat(OTHER_CONVERSATION_ID);
+    await waitFor(() => {
+      expect(within(header()).getByText('Nouvelle discussion')).toBeOnTheScreen();
+    });
+
+    const stream = await send(server, 'Ajoute du lait aux courses');
+    stream.push(
+      start,
+      toolStart(1, 'ajoute des éléments à « Courses »', 'lists'),
+      toolResult(1, 'a ajouté des éléments à « Courses »', {
+        tool: 'lists',
+        state: 'done',
+        list: listCard('added', 'Courses', [{ text: 'Lait' }]),
+      }),
+      delta('C’est noté, il y a maintenant 1 chose sur ta liste de courses.'),
+      done,
+    );
+    stream.close();
+
+    expect(await screen.findByText('Courses · ajouté')).toBeOnTheScreen();
+    expect(screen.getByText('Lait')).toBeOnTheScreen();
+    // La carte remplace la bulle de l'outil : rien à compter.
+    expect(screen.queryByTestId('steps-button')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Voir la liste' }));
+    expect(await screen.findByTestId('list-screen')).toBeOnTheScreen();
+    expect(screen.getByTestId('list-title')).toHaveTextContent('Courses');
+    expect(screen.getByRole('checkbox', { name: 'Lait' })).toBeOnTheScreen();
   });
 });

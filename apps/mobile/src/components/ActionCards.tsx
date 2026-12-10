@@ -200,6 +200,9 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   }
 
   const running = shown === 'running';
+  // A deletion: a discreet red, on the card and on its main button. The lists' deletion deletes
+  // for good: it reads like the agenda's.
+  const deletion = calendar?.operation === 'delete' || action.tool === 'lists_delete';
   const status: CardStatus | null = running
     ? { text: content.runningText, tone: 'busy' }
     : action.state === 'failed'
@@ -228,7 +231,7 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
         }
       : {
           label: action.state === 'failed' ? 'Réessayer' : content.confirmLabel,
-          kind: calendar?.operation === 'delete' ? 'danger' : 'primary',
+          kind: deletion ? 'danger' : 'primary',
           testID: 'action-card-confirm',
           onPress: () => void send('confirm'),
         },
@@ -291,7 +294,7 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
         error={editing ? null : error}
         buttons={buttons}
         disabled={running || sending !== undefined || changing}
-        danger={calendar?.operation === 'delete'}
+        danger={deletion}
       />
       {editing && calendarFormOrNull !== null && calendar !== null && (
         <CalendarEditPanel

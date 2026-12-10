@@ -15,6 +15,8 @@ import {
   CALENDAR_UPDATE_TOOL_NAME,
 } from '../src/tools/calendarWrite.js';
 import { DATETIME_TOOL_NAME } from '../src/tools/date.js';
+import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
+import { LISTS_DELETE_TOOL_NAME } from '../src/tools/listsDelete.js';
 import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../src/tools/searchConversations.js';
@@ -208,6 +210,34 @@ export const E2E_CALENDAR_WRITE_REPLY =
 const E2E_CALENDAR_WRITE_REFUSED_REPLY = 'Je ne peux pas te proposer cette écriture.';
 
 /**
+ * Words that make the fake model add two items to the Courses list, wherever they stand in the
+ * message, whatever their case: ASCII only, typed as is by the flows. It reads the lists first,
+ * then creates the Courses list if no run left one, then adds: the scenario stays the same
+ * whatever the passes left behind.
+ */
+export const E2E_LISTS_ADD_TRIGGER = 'ajoute du lait a ma liste';
+const LISTS_LIST_ARGUMENTS = JSON.stringify({ action: 'list' });
+const LISTS_CREATE_ARGUMENTS = JSON.stringify({ action: 'create', list: 'Courses' });
+const LISTS_ADD_ARGUMENTS = JSON.stringify({
+  action: 'add',
+  list: 'Courses',
+  items: ['Lait', 'Beurre'],
+});
+/** Murphy's reply once the items were added: the card of the action says the rest. */
+export const E2E_LISTS_ADD_REPLY = 'C’est noté, ta liste de courses est à jour.';
+/** Murphy's reply when an action on the lists was refused. */
+const E2E_LISTS_REFUSED_REPLY = 'Je n’ai pas pu toucher à ta liste.';
+
+/**
+ * Words that make the fake model propose to delete the whole Courses list, its items with it:
+ * the owner confirms it on the card.
+ */
+export const E2E_LISTS_DELETE_TRIGGER = 'supprime ma liste de courses';
+const LISTS_DELETE_ARGUMENTS = JSON.stringify({ list: 'Courses' });
+/** Murphy's reply once the deletion was proposed: the card asks the owner. */
+export const E2E_LISTS_DELETE_REPLY = 'Je te propose de la supprimer : confirme sur la carte.';
+
+/**
  * How long each listing of the events of the fake Google takes: every read of the agenda goes
  * through it, so the status line « Murphy regarde ton agenda… » stays long enough for the flows
  * to see it before the reply comes. Three seconds: the line shows for that long, with a margin
@@ -332,6 +362,28 @@ function actionRequest(body: unknown): StreamScenario | undefined {
     kind: 'toolCalls',
     calls: [{ name: TEST_WRITE_TOOL_NAME, arguments: JSON.stringify(note) }],
   };
+}
+
+/** A call of the lists tool, its arguments as the model writes them. */
+function listsCall(args: string): StreamScenario {
+  return { kind: 'toolCalls', calls: [{ name: LISTS_TOOL_NAME, arguments: args }] };
+}
+
+/** The answer after a result of the lists tool: the next step of the adding, or refused. */
+function afterLists(result: unknown): StreamScenario {
+  const { ok, value } = (typeof result === 'object' && result !== null ? result : {}) as {
+    ok?: unknown;
+    value?: { action?: unknown; lists?: { untrustedName?: unknown }[] };
+  };
+  if (ok !== true) return { kind: 'stream', chunks: [E2E_LISTS_REFUSED_REPLY] };
+  // The names come under `untrusted…` keys, as the model reads them.
+  if (value?.action === 'listed') {
+    const courses = (value.lists ?? []).some((list) => list.untrustedName === 'Courses');
+    return listsCall(courses ? LISTS_ADD_ARGUMENTS : LISTS_CREATE_ARGUMENTS);
+  }
+  if (value?.action === 'created') return listsCall(LISTS_ADD_ARGUMENTS);
+  if (value?.action === 'added') return { kind: 'stream', chunks: [E2E_LISTS_ADD_REPLY] };
+  return { kind: 'stream', chunks: [E2E_LISTS_REFUSED_REPLY] };
 }
 
 /** The answer after the test write tool: the note proposed, or not. */
@@ -647,6 +699,8 @@ function afterSearch(result: unknown): StreamScenario {
 /**
  * The answer of the fake model to a reply's request: after the results of a web search,
  * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a
+ * result of the lists tool, the next step of the adding (`afterLists`); after a result of
+ * `lists_delete`, the proposal said; after a
  * search in the conversations, a text citing the first excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
  * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
@@ -678,6 +732,21 @@ function e2eReply(body: unknown): StreamScenario {
   ]) {
     const written = endingResultOf(body, name);
     if (written !== undefined) return afterCalendarWrite(written);
+  }
+  // Only the replies the triggers started: another scenario's stream, enqueued by a test, that
+  // ends on a result of the lists tool keeps the usual answer.
+  const listAction = endingResultOf(body, LISTS_TOOL_NAME);
+  if (
+    listAction !== undefined &&
+    lastUserText(body).toLowerCase().includes(E2E_LISTS_ADD_TRIGGER)
+  ) {
+    return afterLists(listAction);
+  }
+  if (
+    endingResultOf(body, LISTS_DELETE_TOOL_NAME) !== undefined &&
+    lastUserText(body).toLowerCase().includes(E2E_LISTS_DELETE_TRIGGER)
+  ) {
+    return { kind: 'stream', chunks: [E2E_LISTS_DELETE_REPLY] };
   }
   if (
     endingResultOf(body, DATETIME_TOOL_NAME) !== undefined &&
@@ -713,6 +782,13 @@ function e2eReply(body: unknown): StreamScenario {
   if (asksFor(body, E2E_CALENDAR_UPDATE_TRIGGER)) return calendarCall(E2E_CALENDAR_UPDATE_DAY);
   for (const trigger of [E2E_CALENDAR_DELETE_TRIGGER, E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER]) {
     if (asksFor(body, trigger)) return calendarDaysCall();
+  }
+  if (asksFor(body, E2E_LISTS_ADD_TRIGGER)) return listsCall(LISTS_LIST_ARGUMENTS);
+  if (asksFor(body, E2E_LISTS_DELETE_TRIGGER)) {
+    return {
+      kind: 'toolCalls',
+      calls: [{ name: LISTS_DELETE_TOOL_NAME, arguments: LISTS_DELETE_ARGUMENTS }],
+    };
   }
   if (asksFor(body, E2E_CONVERSATION_SEARCH_TRIGGER)) {
     return {

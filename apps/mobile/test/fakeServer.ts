@@ -3,6 +3,7 @@ import {
   type Action,
   type Conversation,
   type ConversationSource,
+  type ListToolResult,
   type Message,
   type ReplySource,
   type Source,
@@ -123,14 +124,51 @@ export function toolStart(
 
 /**
  * A tool ends, with its label in the past tense. Without `tool` nor `state`, as an older server
- * sends it.
+ * sends it. `list` carries the card of an action of Murphy on the lists (#277).
  */
 export function toolResult(
   n: number,
   label = `a fait l’étape ${String(n)}`,
-  more: { tool?: string; state?: ToolResultState } = {},
+  more: { tool?: string; state?: ToolResultState; list?: ListToolResult } = {},
 ): StreamEvent {
   return { type: 'tool-result', toolCallId: toolCallId(n), label, ...more };
+}
+
+/** The id of the n-th list of the card fixtures, like the lists server's. */
+export function listId(n: number): string {
+  return `${String(n).padStart(8, '0')}-2222-4222-8222-222222222222`;
+}
+
+/** The id of the n-th item of the card fixtures. */
+function cardItemId(n: number): string {
+  return `${String(n).padStart(8, '0')}-3333-4333-8333-333333333333`;
+}
+
+/**
+ * The card of an action of Murphy on the lists, as the server builds it for the app
+ * (`listToolResultSchema`): the list aimed at, the items touched, plain names and texts.
+ */
+export function listCard(
+  action: ListToolResult['action'],
+  name = 'Courses',
+  items: { text: string; checked?: boolean }[] = [],
+): ListToolResult {
+  const list: ListToolResult['list'] = { id: listId(1), name };
+  const touched = items.map((item, index) => ({
+    id: cardItemId(index + 1),
+    text: item.text,
+    ...(item.checked !== undefined && { checked: item.checked }),
+  }));
+  switch (action) {
+    case 'created':
+    case 'renamed':
+      return { action, list };
+    case 'added':
+    case 'checked':
+    case 'unchecked':
+    case 'removed_item':
+      return { action, list, items: touched };
+  }
 }
 
 export const ACTION_ID = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f00000001';
@@ -337,6 +375,25 @@ export function recurringDeleteAction(more: Partial<Action> = {}): Action {
     },
     ...more,
   });
+}
+
+/**
+ * The deletion of a whole list Murphy proposed (`lists_delete`), waiting for the owner: the
+ * title and the detail the server's tool builds, the list named by its name.
+ */
+export function listDeleteAction(more: Partial<Action> = {}): Action {
+  return {
+    id: ACTION_ID,
+    tool: 'lists_delete',
+    state: 'pending',
+    proposal: {
+      title: 'Supprimer la liste « Idées cadeaux » ?',
+      detail:
+        'La liste « Idées cadeaux » et ses 5 éléments seront supprimés. Cette action est définitive.',
+    },
+    args: { list: 'idées cadeaux' },
+    ...more,
+  };
 }
 
 /** An open SSE answer: the test pushes events, then closes it. */
