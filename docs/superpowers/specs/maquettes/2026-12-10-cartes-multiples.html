@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plusieurs propositions dans une réponse</title>
+<!-- Maquette proposée le 2026-12-10 pour les issues #314 (plusieurs cartes dans une réponse) et #313 (événements qui se répètent).
+     Style repris de la maquette de l agenda (2026-12-05-agenda.html). Aucune requête externe. Contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--good:#86EFAC;--good-bg:#052E16;--bad:#F87171;--bad-bg:#2a0f0f;--warn:#FCD34D;--warn-bg:#2a2206}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none !important}
+html,body{margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:72ch}
+.lead b{color:var(--ink);font-weight:600}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.toc a:hover{background:var(--bubble)}
+section.part{margin-top:56px;scroll-margin-top:16px}
+section.part>h2{font-size:clamp(24px,3vw,32px);margin:0 0 6px;color:var(--strong);letter-spacing:-.01em}
+section.part>.intro{margin:0;color:var(--muted);max-width:74ch;font-size:15px}
+section.part>.intro b{color:var(--ink)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:28px;margin-top:24px}
+.opt h3{font-size:19px;margin:0 0 4px;color:var(--strong);font-weight:700}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.tag.prop{background:var(--warn-bg);color:var(--warn)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:390px}
+.tabs{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap;max-width:390px}
+.tabs button{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 13px system-ui,sans-serif;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+.tlab{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 4px}
+
+/* Téléphone */
+.phone{position:relative;background:var(--bg);border:1px solid var(--line2);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;height:740px;max-width:390px;box-shadow:0 0 0 6px #0d0d0d}
+.app{flex:1;display:flex;flex-direction:column;min-height:0}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex:none}
+.burger{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);background:none;border:0;font:inherit;font-size:20px;margin:-10px;cursor:pointer;border-radius:8px}
+.top .t{font-weight:600;color:var(--strong);font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:10px 12px;max-width:85%;color:var(--ink);font-size:15px;overflow-wrap:anywhere}
+.who{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;color:var(--strong);margin-top:4px}
+.who svg{width:22px;height:22px;flex:none}
+.who .status{font-weight:500;color:var(--muted)}
+.ans{font-size:15px;color:var(--ink)}
+.ans p{margin:0 0 8px}
+.ans p:last-child{margin-bottom:0}
+.ans ul,.ans ol{margin:0 0 8px;padding-left:20px}
+.ans li{margin-bottom:2px}
+.ans strong{color:var(--strong)}
+.ans em{color:var(--muted);font-style:normal}
+.sec{margin:0;font-size:15px;color:var(--muted)}
+.mock{margin:0;font-size:13px;color:var(--muted);align-self:flex-end}
+.nw{white-space:nowrap}
+
+/* Étapes des outils (ToolSteps.tsx, maquette B des bulles) */
+.steps-btn{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;min-height:44px;min-width:44px;padding:0 6px;margin:-8px 0 -8px -6px;background:none;border:0;color:var(--muted);font:600 13px system-ui,sans-serif;cursor:pointer;border-radius:8px}
+.steps-btn .bad-dot{width:7px;height:7px;border-radius:50%;background:var(--bad)}
+.steps-btn .chev{display:inline-block;transition:transform .15s}
+.steps-btn[aria-expanded=true] .chev{transform:rotate(180deg)}
+.steplist{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--line)}
+.steplist .h{font-size:13px;font-weight:600;color:var(--muted)}
+.steplist .sr{display:flex;gap:8px;font-size:13px;line-height:20px;color:var(--muted)}
+.steplist .sr.ko{color:var(--bad)}
+.steplist svg{width:14px;height:14px;flex:none;margin-top:3px}
+
+/* Barre de saisie (Composer.tsx : bord borderStrong, rayon composer 12, fond surface, envoi blanc 44&nbsp;px à droite) */
+.foot{flex:none;padding:8px 12px 14px}
+.bar{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:8px;display:flex;align-items:flex-end;gap:8px}
+.bar:focus-within{border-color:#3a3a3a}
+.inp{flex:1;min-height:44px;border:0;background:none;color:var(--ink);font:16px system-ui,sans-serif;padding:12px 8px;outline:none}
+.inp::placeholder{color:var(--muted)}
+.send{width:44px;height:44px;flex:none;border-radius:8px;border:0;background:#fff;color:#000;font:800 22px/1 system-ui,sans-serif;cursor:pointer;display:grid;place-items:center;padding:0}
+.send[disabled]{opacity:.4;cursor:not-allowed}
+
+/* Carte de proposition (ActionCard.tsx, reprise de « signaler ») */
+.icard{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.icard.flat{border:0;padding:0;background:none}
+.icard.danger{border-color:#4a1d1d}
+.icard .ih{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--muted)}
+.icard .ih svg{width:16px;height:16px;color:var(--accent);flex:none}
+.icard.danger .ih svg{color:var(--bad)}
+.icard .ititle{font-size:15px;font-weight:700;color:var(--strong);line-height:1.35;word-break:break-word}
+.icard.frozen{opacity:.6}
+.icard.struck .ititle{text-decoration:line-through;color:var(--muted)}
+.erows{display:flex;flex-direction:column;gap:4px}
+.er{display:flex;gap:8px;align-items:flex-start;font-size:14px;color:var(--ink);line-height:1.4}
+.er>svg,.er>.cdot{width:16px;height:16px;flex:none;margin-top:1px;color:var(--muted)}
+.cdot{display:grid;place-items:center}
+.cdot i{width:10px;height:10px;border-radius:3px}
+.er .q{color:var(--muted)}
+.er .old{display:block;color:var(--muted);text-decoration:line-through}
+.er .new{display:block;color:var(--strong);font-weight:600}
+.warnline{display:flex;gap:8px;align-items:flex-start;background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:8px 10px;font-size:13px;font-weight:600}
+.warnline svg{width:16px;height:16px;flex:none;margin-top:1px}
+.notice{font-size:12px;color:var(--muted)}
+.ibtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.b1,.b2,.b3{min-height:44px;min-width:44px;border-radius:8px;font:600 15px system-ui,sans-serif;padding:0 14px;cursor:pointer}
+.b1{background:#fff;color:#000;border:0}
+.ibtns .b1{flex:1}
+.b1.del{background:var(--bad-bg);color:#FCA5A5;border:1px solid #5a2323}
+.b2{background:none;color:var(--strong);border:1px solid var(--line2)}
+.b3{background:none;color:var(--muted);border:0}
+.b1[disabled],.b2[disabled],.b3[disabled]{opacity:.45;cursor:not-allowed}
+.status{display:flex;align-items:center;gap:8px;font-size:14px;min-height:44px}
+.status.ok{color:var(--good)}
+.status.ko{color:#FCA5A5}
+.status.off{color:var(--muted)}
+.spin{width:16px;height:16px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.mini{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;padding:6px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--muted);font:13px/1.35 system-ui,sans-serif;text-align:left;cursor:pointer}
+.mini:hover{background:var(--bubble)}
+.mini .mk{flex:none;font-weight:800}
+.mini.ok .mk{color:var(--good)}
+.mini b{color:var(--ink);font-weight:600;flex:none}
+.mini .mt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini.struck .mt{text-decoration:line-through}
+.mini .chev{flex:none;font-size:18px;line-height:1}
+.ghlink{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;border-radius:8px;border:0;background:#fff;color:#000;font:700 15px system-ui,sans-serif;cursor:pointer}
+
+/* Option B : mini-calendrier */
+.tl-head{font-size:12px;font-weight:700;color:var(--muted);margin-bottom:2px}
+.tline{position:relative;margin-top:8px;border-bottom:1px solid var(--line)}
+.hr{position:relative;height:40px;border-top:1px solid var(--line)}
+.hl{position:absolute;top:-9px;left:0;font-size:11px;color:var(--muted);background:var(--surface);padding-right:4px;line-height:16px}
+.blk{position:absolute;left:40px;right:4px;border-radius:6px;padding:3px 8px;font-size:12px;line-height:1.3;overflow:hidden}
+.blk b{font-weight:700}
+.blk.new b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.blk.other{background:#161616;color:var(--muted);border:1px solid var(--line2)}
+.blk.new{background:var(--accent-dim);color:var(--strong);border:1px dashed var(--accent);z-index:1}
+.blk.new.clash{left:calc(40px + 34%);border-color:var(--warn)}
+
+/* Choix de la série (suppression d'un événement récurrent) */
+.lab{font-size:13px;font-weight:600;color:var(--muted);margin-top:4px}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;min-height:44px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 14px system-ui,sans-serif;cursor:pointer;padding:0 8px}
+.seg button[aria-pressed=true],.seg button[aria-checked=true]{background:var(--accent-dim);color:var(--accent);border-color:var(--accent-dim)}
+
+/* Panneau du bas (BottomSheet, IssueEditPanel.tsx) */
+.veil{position:absolute;inset:0;background:#000000B3;display:flex;flex-direction:column;z-index:20}
+.backdrop{flex:1;min-height:44px;background:none;border:0;cursor:default}
+.sheet{background:var(--surface);border-top:1px solid var(--line2);border-radius:14px 14px 0 0;padding:16px 16px 20px;display:flex;flex-direction:column;gap:8px;max-height:90%;overflow-y:auto}
+.sheet .sh{margin:0 0 4px;font-size:16px;font-weight:700;color:var(--strong);outline:none}
+.sheet p{margin:0;font-size:14px;color:var(--ink)}
+.sheet ul{margin:0;padding-left:20px;font-size:14px}
+.sheet .meta{font-size:13px;color:var(--muted)}
+.field{min-height:44px;width:100%;padding:8px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+textarea.field{min-height:88px;resize:none;line-height:1.45}
+select.field{appearance:auto}
+.count,.hint{font-size:12px;color:var(--muted)}
+.count{text-align:right}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sw{display:flex;align-items:center;justify-content:space-between;min-height:44px;width:100%;background:none;border:0;padding:0;color:var(--ink);font:15px system-ui,sans-serif;cursor:pointer;margin-top:4px}
+.sw .knob{width:40px;height:24px;border-radius:999px;background:var(--line2);position:relative;flex:none}
+.sw .knob::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:left .15s}
+.sw[aria-checked=true] .knob{background:var(--accent-dim)}
+.sw[aria-checked=true] .knob::after{left:19px;background:var(--accent)}
+.sherr{font-size:13px;color:#FCA5A5;font-weight:600}
+.sherr:empty{display:none}
+.choices{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+
+/* Réglages (settings.tsx) */
+.stop{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex:none}
+.stop .t{font-weight:600;color:var(--strong);font-size:16px}
+.set{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.slab{font-size:13px;font-weight:600;color:var(--muted);margin-top:8px}
+.sfield{min-height:44px;display:flex;align-items:center;justify-content:space-between;padding-left:12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);color:var(--ink);font-size:15px}
+.sfield .ph{color:var(--muted)}
+.lk{min-height:44px;min-width:44px;display:flex;align-items:center;padding:0 12px;background:none;border:0;color:var(--accent);font:600 15px system-ui,sans-serif;cursor:pointer;border-radius:8px}
+.lrow{justify-content:space-between;gap:12px;width:100%;text-align:left}
+.lrow .rs{font:500 13px system-ui,sans-serif;color:var(--muted);display:flex;align-items:center;gap:6px;text-align:right}
+.lrow .rs.on{color:var(--good)}
+.lrow .rs.exp{color:var(--warn)}
+.lrow .rs i{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.sbtn{margin-top:8px;width:100%}
+.snote{border-radius:8px;padding:10px 12px;font-size:14px;margin:-4px 0 0}
+.snote.warn{background:var(--warn-bg);color:var(--warn)}
+.snote.off{background:var(--bubble);color:var(--ink)}
+.ver{margin-top:24px;text-align:center;font-size:13px;color:var(--muted)}
+
+/* Notes */
+.verdict{list-style:none;margin:14px 0 0;padding:0;font-size:14px;max-width:390px}
+.verdict li{padding-left:22px;position:relative;margin-bottom:4px;color:var(--ink)}
+.verdict li::before{position:absolute;left:0;font-weight:800}
+.verdict .p::before{content:"+";color:var(--good)}
+.verdict .m::before{content:"–";color:var(--bad)}
+.note{margin-top:28px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:1240px}
+.note h3{margin:0 0 6px;font-size:17px;color:var(--strong)}
+.note p,.note li{margin:0 0 6px;color:var(--ink);font-size:15px}
+.note ul{margin:0;padding-left:20px}
+.small{margin-top:28px;font-size:13px;color:var(--muted);max-width:90ch}
+.vh,.live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:is(button,a,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.spin{animation:none}.sw .knob::after,.steps-btn .chev{transition:none}}
+#pA,#pB{height:740px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-cal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-murphy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#A78BFA"/><circle cx="8.5" cy="10.5" r="1.6" fill="#000"/><circle cx="15.5" cy="10.5" r="1.6" fill="#000"/><path d="M8.5 15.5c1.8 1.4 5.2 1.4 7 0" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/></symbol>
+</svg>
+<main class="band">
+<h1>Plusieurs propositions dans une réponse</h1>
+<p class="lead">Maquette proposée le 2026-12-10 pour les issues <b>#314</b> (plusieurs cartes à valider dans une seule réponse) et <b>#313</b> (événements d'agenda qui se répètent). Aujourd'hui, Murphy ne peut proposer qu'<b>une seule écriture par réponse</b> : pour caler trois événements, il faut trois échanges. Ici, il en propose <b>jusqu'à cinq d'un coup</b>, et chaque carte se valide, se modifie ou s'annule <b>seule</b>, comme aujourd'hui. Les écrans sont interactifs : touche « Créer » ou « Annuler ».</p>
+<ul class="toc">
+<li><a href="#plusieurs">1 · Plusieurs cartes</a></li>
+<li><a href="#repete">2 · Un événement qui se répète</a></li>
+<li><a href="#etats">3 · Des cartes dans des états différents</a></li>
+<li><a href="#regles">4 · Les règles</a></li>
+</ul>
+
+<section class="part" id="plusieurs">
+<h2>1 · Plusieurs cartes sous une réponse</h2>
+<p class="intro">Tu demandes « cale-moi le garagiste mardi à 14 h, le dentiste jeudi à 9 h et le sport samedi matin ». Murphy répond en une fois, et propose les trois événements. Deux formes possibles : <b>A, les cartes empilées</b> (ma recommandation), ou <b>B, les cartes repliées</b>.</p>
+<div class="row">
+  <div class="opt">
+    <h3>A · Cartes empilées<span class="tag prop">Recommandée</span></h3>
+    <p>Chaque proposition garde la carte de l'agenda telle qu'elle est aujourd'hui, l'une sous l'autre, dans l'ordre où Murphy les cite.</p>
+    <div class="phone" id="pA">
+      <div class="app">
+        <div class="top"><button class="burger" type="button" aria-label="Menu">☰</button><span class="t">Rendez-vous de la semaine</span></div>
+        <div class="chat">
+          <div class="me">Cale-moi le garagiste mardi à 14 h, le dentiste jeudi à 9 h et le sport samedi matin</div>
+          <div class="who"><svg><use href="#i-murphy"/></svg>Murphy</div>
+          <div class="ans"><p>Je te propose les <strong>trois événements</strong> ci-dessous. Attention, mardi à 14 h tu as déjà le <strong>dentiste</strong> : je l'ai signalé sur la carte.</p></div>
+          <div class="icard" data-card>
+            <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 1 sur 3 · Créer un événement</div>
+            <div class="ititle">Garagiste</div>
+            <div class="erows">
+              <div class="er"><svg><use href="#i-clock"/></svg><span>Mardi 15 décembre, 14&nbsp;h – 15&nbsp;h</span></div>
+              <div class="er"><svg><use href="#i-pin"/></svg><span>Garage du Port</span></div>
+              <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+            </div>
+            <div class="warnline"><svg><use href="#i-warn"/></svg><span>Chevauche : Dentiste 14&nbsp;h–15&nbsp;h</span></div>
+            <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
+          </div>
+          <div class="icard" data-card>
+            <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 2 sur 3 · Créer un événement</div>
+            <div class="ititle">Dentiste</div>
+            <div class="erows">
+              <div class="er"><svg><use href="#i-clock"/></svg><span>Jeudi 17 décembre, 9&nbsp;h – 10&nbsp;h</span></div>
+              <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+            </div>
+            <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
+          </div>
+          <div class="icard" data-card>
+            <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 3 sur 3 · Créer un événement</div>
+            <div class="ititle">Sport</div>
+            <div class="erows">
+              <div class="er"><svg><use href="#i-clock"/></svg><span>Samedi 19 décembre, 10&nbsp;h – 11&nbsp;h 30</span></div>
+              <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+            </div>
+            <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
+          </div>
+        </div>
+        <div class="foot"><div class="bar"><input class="inp" placeholder="Écris à Murphy…" aria-label="Message"><button class="send" type="button" aria-label="Envoyer" disabled>↑</button></div></div>
+      </div>
+    </div>
+    <ul class="verdict"><li class="p">Rien de nouveau à apprendre : c'est la carte d'aujourd'hui, en plusieurs exemplaires.</li><li class="p">Tout se lit sans toucher : heures, lieux, conflits.</li><li class="p">« Proposition 1 sur 3 » dit au lecteur d'écran combien il y en a.</li><li class="m">Trois cartes prennent de la place : il faut faire défiler.</li></ul>
+  </div>
+  <div class="opt">
+    <h3>B · Cartes repliées<span class="tag alt">Autre possibilité</span></h3>
+    <p>Une ligne par proposition sous un titre « 3 propositions » ; toucher une ligne déplie sa carte complète, avec ses boutons.</p>
+    <div class="phone" id="pB">
+      <div class="app">
+        <div class="top"><button class="burger" type="button" aria-label="Menu">☰</button><span class="t">Rendez-vous de la semaine</span></div>
+        <div class="chat">
+          <div class="me">Cale-moi le garagiste mardi à 14 h, le dentiste jeudi à 9 h et le sport samedi matin</div>
+          <div class="who"><svg><use href="#i-murphy"/></svg>Murphy</div>
+          <div class="ans"><p>Je te propose les <strong>trois événements</strong> ci-dessous. Attention, mardi à 14 h tu as déjà le <strong>dentiste</strong>.</p></div>
+          <div class="icard">
+            <div class="ih"><svg><use href="#i-cal"/></svg>3 propositions · touche pour voir et créer</div>
+            <button class="mini" type="button" aria-expanded="false" data-fold="b1"><span class="mk" style="color:var(--warn)">!</span><b>Garagiste</b><span class="mt">mar. 15 déc., 14 h – 15 h · chevauche</span><span class="chev">›</span></button>
+            <div id="b1" hidden>
+              <div class="erows" style="padding:4px 2px 0"><div class="er"><svg><use href="#i-pin"/></svg><span>Garage du Port</span></div></div>
+              <div class="warnline" style="margin-top:6px"><svg><use href="#i-warn"/></svg><span>Chevauche : Dentiste 14&nbsp;h–15&nbsp;h</span></div>
+              <div class="ibtns" style="margin-top:8px"><button class="b1" type="button">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button">Annuler</button></div>
+            </div>
+            <button class="mini" type="button" aria-expanded="false" data-fold="b2"><span class="mk"> </span><b>Dentiste</b><span class="mt">jeu. 17 déc., 9 h – 10 h</span><span class="chev">›</span></button>
+            <div id="b2" hidden><div class="ibtns" style="margin-top:4px"><button class="b1" type="button">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button">Annuler</button></div></div>
+            <button class="mini" type="button" aria-expanded="false" data-fold="b3"><span class="mk"> </span><b>Sport</b><span class="mt">sam. 19 déc., 10 h – 11 h 30</span><span class="chev">›</span></button>
+            <div id="b3" hidden><div class="ibtns" style="margin-top:4px"><button class="b1" type="button">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button">Annuler</button></div></div>
+          </div>
+        </div>
+        <div class="foot"><div class="bar"><input class="inp" placeholder="Écris à Murphy…" aria-label="Message"><button class="send" type="button" aria-label="Envoyer" disabled>↑</button></div></div>
+      </div>
+    </div>
+    <ul class="verdict"><li class="p">Compact : trois propositions tiennent sur un écran.</li><li class="m">Un appui de plus pour chaque création.</li><li class="m">Un nouveau composant à écrire, à tester et à rendre accessible.</li><li class="m">Les détails (lieu, agenda) sont cachés tant qu'on n'a pas déplié.</li></ul>
+  </div>
+</div>
+</section>
+
+<section class="part" id="repete">
+<h2>2 · Un événement qui se répète (#313)</h2>
+<p class="intro">« Ajoute le sport chaque lundi de 18 h à 21 h 30 » : la carte de création gagne <b>une ligne de répétition</b>, la même que celle qu'affiche déjà la carte quand on modifie une série. Le panneau « Modifier » gagne un réglage « Répétition ».</p>
+<div class="row">
+  <div class="opt">
+    <h3>La carte</h3>
+    <div class="phone" style="height:auto">
+      <div class="app"><div class="chat">
+        <div class="me">Ajoute le sport chaque lundi de 18 h à 21 h 30</div>
+        <div class="who"><svg><use href="#i-murphy"/></svg>Murphy</div>
+        <div class="ans"><p>Voici l'événement, <strong>chaque lundi</strong> à partir du 14 décembre.</p></div>
+        <div class="icard">
+          <div class="ih"><svg><use href="#i-cal"/></svg>Créer un événement</div>
+          <div class="ititle">Sport</div>
+          <div class="erows">
+            <div class="er"><svg><use href="#i-clock"/></svg><span>À partir du lundi 14 décembre, 18&nbsp;h – 21&nbsp;h 30</span></div>
+            <div class="er"><svg><use href="#i-repeat"/></svg><span>Chaque semaine, le lundi · sans fin</span></div>
+            <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+          </div>
+          <div class="ibtns"><button class="b1" type="button">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button">Annuler</button></div>
+        </div>
+      </div></div>
+    </div>
+  </div>
+  <div class="opt">
+    <h3>Le panneau « Modifier » : la répétition</h3>
+    <div class="phone" style="height:auto">
+      <div class="app"><div class="sheet" style="border-radius:14px;max-height:none">
+        <p class="sh">Modifier l'événement</p>
+        <div class="lab">Répétition</div>
+        <select class="field" aria-label="Répétition"><option>Aucune</option><option>Chaque jour</option><option selected>Chaque semaine</option><option>Chaque mois</option><option>Chaque année</option></select>
+        <div class="lab">Les jours</div>
+        <div class="seg" role="group" aria-label="Jours de la semaine">
+          <button type="button" aria-pressed="true" aria-label="lundi">L</button><button type="button" aria-pressed="false" aria-label="mardi">M</button><button type="button" aria-pressed="false" aria-label="mercredi">M</button><button type="button" aria-pressed="false" aria-label="jeudi">J</button><button type="button" aria-pressed="false" aria-label="vendredi">V</button><button type="button" aria-pressed="false" aria-label="samedi">S</button><button type="button" aria-pressed="false" aria-label="dimanche">D</button>
+        </div>
+        <div class="lab">Toutes les</div>
+        <select class="field" aria-label="Intervalle"><option selected>1 semaine</option><option>2 semaines</option><option>3 semaines</option><option>4 semaines</option></select>
+        <div class="lab">Fin</div>
+        <div class="seg" role="group" aria-label="Fin de la répétition"><button type="button" aria-pressed="true">Jamais</button><button type="button" aria-pressed="false">Le…</button><button type="button" aria-pressed="false">Après…</button></div>
+        <div class="choices"><button class="b3" type="button">Annuler</button><button class="b1" type="button">Enregistrer</button></div>
+      </div></div>
+    </div>
+  </div>
+</div>
+<section class="note">
+<h3>Ce qui se répète</h3>
+<ul>
+<li><b>Chaque jour, chaque semaine (un ou plusieurs jours), chaque mois (même date), chaque année</b>, avec un intervalle (« toutes les 2 semaines »). Fin : jamais par défaut, à une date, ou après un nombre de fois.</li>
+<li>Murphy ne donne que ces réglages simples ; c'est <b>le serveur</b> qui écrit la règle envoyée à Google, jamais le modèle.</li>
+<li>Le contrôle des chevauchements regarde les <b>quatre premières occurrences</b> : « Chevauche : Dentiste lun. 21 déc. 18&nbsp;h–19&nbsp;h ».</li>
+</ul>
+</section>
+</section>
+
+<section class="part" id="etats">
+<h2>3 · Des cartes dans des états différents</h2>
+<p class="intro">Chaque carte vit sa vie : une créée devient la ligne « ✓ Créé » d'aujourd'hui, une annulée la ligne grise barrée, les autres attendent. Revenir demain dans la discussion montre chaque carte dans son état.</p>
+<div class="row">
+  <div class="opt">
+    <div class="phone" style="height:auto">
+      <div class="app"><div class="chat">
+        <div class="who"><svg><use href="#i-murphy"/></svg>Murphy</div>
+        <div class="ans"><p>Je te propose les <strong>trois événements</strong> ci-dessous.</p></div>
+        <button class="mini ok" type="button"><span class="mk">✓</span><b>Créé</b><span class="mt">· Garagiste, mar. 15 déc. 14 h</span><span class="chev">›</span></button>
+        <div class="icard">
+          <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 2 sur 3 · Créer un événement</div>
+          <div class="ititle">Dentiste</div>
+          <div class="erows"><div class="er"><svg><use href="#i-clock"/></svg><span>Jeudi 17 décembre, 9&nbsp;h – 10&nbsp;h</span></div></div>
+          <div class="status"><span class="spin"></span>Création dans Google Agenda…</div>
+        </div>
+        <button class="mini struck" type="button"><span class="mk">⊘</span><b>Annulé</b><span class="mt">· Sport, sam. 19 déc.</span><span class="chev">›</span></button>
+      </div></div>
+    </div>
+  </div>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Ce qui ne change pas</h3>
+    <ul>
+      <li>Les états d'une carte (en attente, en cours, créé, échec avec « Réessayer », annulé) sont ceux d'aujourd'hui, <b>carte par carte</b>.</li>
+      <li>Pendant qu'une carte est en cours, les autres restent utilisables.</li>
+      <li>Une carte peut viser l'agenda (créer, modifier, supprimer) ou une liste (supprimer) : toutes les cartes à confirmer sont concernées.</li>
+    </ul>
+    </section>
+  </div>
+</div>
+</section>
+
+<section class="part" id="regles">
+<h2>4 · Les règles</h2>
+<section class="note" style="margin-top:20px">
+<ul>
+<li><b>Cinq cartes au plus</b> par réponse. Au-delà, Murphy propose les cinq premières et dit qu'il fera le reste ensuite.</li>
+<li><b>Pas de bouton « Tout créer »</b> pour l'instant : chaque carte se confirme seule, comme demandé. Il pourra venir plus tard si l'usage le réclame.</li>
+<li><b>Le contrôle des chevauchements compte aussi les autres propositions de la même réponse</b> : deux créations proposées au même moment se signalent l'une l'autre, « Chevauche : Garagiste (proposition 1) ».</li>
+<li>Les cartes s'affichent <b>dans l'ordre où Murphy les propose</b>, sous sa réponse. Chacune porte « Proposition N sur M », lu par le lecteur d'écran.</li>
+<li>Murphy dit dans sa réponse combien il propose de cartes et ce qui accroche (un conflit, une heure à préciser).</li>
+</ul>
+</section>
+<p class="small">Contenus inventés. Aucune requête externe : police du système, icônes dessinées en SVG.</p>
+</section>
+</main>
+<script>
+document.querySelectorAll('[data-card] [data-do]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var card = b.closest('[data-card]');
+    var title = card.querySelector('.ititle').textContent;
+    var ok = b.getAttribute('data-do') === 'ok';
+    var line = document.createElement('button');
+    line.type = 'button';
+    line.className = 'mini ' + (ok ? 'ok' : 'struck');
+    line.innerHTML = '<span class="mk">' + (ok ? '✓' : '⊘') + '</span><b>' + (ok ? 'Créé' : 'Annulé') + '</b><span class="mt">· ' + title + '</span><span class="chev">›</span>';
+    card.replaceWith(line);
+  });
+});
+document.querySelectorAll('[data-fold]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var panel = document.getElementById(b.getAttribute('data-fold'));
+    var open = b.getAttribute('aria-expanded') === 'true';
+    b.setAttribute('aria-expanded', String(!open));
+    panel.hidden = open;
+  });
+});
+document.querySelectorAll('.seg button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var group = b.parentElement;
+    var multi = group.getAttribute('aria-label') === 'Jours de la semaine';
+    if (multi) { b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); return; }
+    group.querySelectorAll('button').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+  });
+});
+</script>
+</body>
+</html>
