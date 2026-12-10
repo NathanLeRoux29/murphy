@@ -13,7 +13,7 @@ env:
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Enregistrer
-- tapOn: Ouvrir le menu
+- tapOn: Ouvrir les outils
 - tapOn: Listes
 - tapOn: Nouvelle liste
 - tapOn: Nom de la liste
@@ -62,7 +62,7 @@ env:
     timeout: 15000
 - takeScreenshot: listes-suppression-confirmee
 # Le compteur du menu des outils suit : plus rien à faire.
-- tapOn: Ouvrir le menu
+- tapOn: Ouvrir les outils
 - extendedWaitUntil:
     visible: '0 à faire'
     timeout: 10000
