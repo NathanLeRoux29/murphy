@@ -218,6 +218,7 @@ export function instantOfDayTime(day: string, time: string, timeZone: string): n
     if (
       parts.length !== bounds.length ||
       parts.some((part, index) => {
+        /* v8 ignore next -- the pair is always there: the length has been checked already. */
         const [least, most] = bounds[index] ?? [Number.NaN, Number.NaN];
         return !Number.isInteger(part) || part < least || part > most;
       })
