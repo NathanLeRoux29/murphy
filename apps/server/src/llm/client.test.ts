@@ -1230,6 +1230,113 @@ describe('streamChat with tools: the card a result carries for the app', () => {
     });
   });
 
+  it('rides the card of a reminder the same way, under `reminder`', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+    const reminderCard = {
+      action: 'created',
+      reminder: {
+        id: '44444444-5555-4666-8777-888888888888',
+        text: 'Sortir les poubelles',
+        dueAt: '2026-12-14T08:00:00.000Z',
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'weekly', weekdays: [1] },
+        seriesTime: '08:00',
+      },
+    };
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'created',
+            reminder: {
+              ...reminderCard.reminder,
+              text: undefined,
+              untrustedText: reminderCard.reminder.text,
+            },
+          },
+        }),
+        { resultCard: 'reminder' },
+      ),
+    ]);
+
+    expect(chunks[1]).toEqual({
+      type: 'tool-result',
+      toolCallId: (chunks[0] as { toolCallId: string }).toolCallId,
+      tool: 'lookup',
+      label: 'a cherché cle',
+      state: 'done',
+      reminder: reminderCard,
+    });
+  });
+
+  it('rides the card of a timer the same way, under `timer`', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'launched',
+            timer: {
+              id: '44444444-5555-4666-8777-888888888888',
+              untrustedLabel: 'Pâtes',
+              endsAt: '2026-12-14T08:12:00.000Z',
+              durationMs: 720_000,
+            },
+          },
+        }),
+        { resultCard: 'timer' },
+      ),
+    ]);
+
+    expect(chunks[1]).toEqual({
+      type: 'tool-result',
+      toolCallId: (chunks[0] as { toolCallId: string }).toolCallId,
+      tool: 'lookup',
+      label: 'a cherché cle',
+      state: 'done',
+      timer: {
+        action: 'launched',
+        timer: {
+          id: '44444444-5555-4666-8777-888888888888',
+          label: 'Pâtes',
+          endsAt: '2026-12-14T08:12:00.000Z',
+          durationMs: 720_000,
+        },
+      },
+    });
+  });
+
+  it('fails the bubble of a card tool that refuses, like the lists', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'No such reminder.' }), {
+        resultCard: 'reminder',
+      }),
+    ]);
+
+    expect(chunks[1]).toEqual({
+      type: 'tool-result',
+      toolCallId: (chunks[0] as { toolCallId: string }).toolCallId,
+      tool: 'lookup',
+      label: "n'a pas pu chercher cle",
+      state: 'failed',
+    });
+  });
+
   it('rides nothing when the value does not hold together, the bubble staying whole', async () => {
     fake.enqueueStream(
       { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
