@@ -14,6 +14,8 @@ import { MEMORY_CARD_START } from '../src/llm/chatInstructions.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
 import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
 import { LISTS_DELETE_TOOL_NAME } from '../src/tools/listsDelete.js';
+import { REMINDERS_TOOL_NAME } from '../src/tools/reminders.js';
+import { TIMERS_TOOL_NAME } from '../src/tools/timers.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { FAKE_GOOGLE_OUTAGE_WORD } from './fakeGoogle.js';
 import {
@@ -410,6 +412,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'memory',
       'lists',
       'lists_delete',
+      'reminders',
+      'timers',
       'calendar_events',
       CALENDAR_CREATE_TOOL_NAME,
       CALENDAR_UPDATE_TOOL_NAME,
@@ -1283,6 +1287,173 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     };
     const reply = history.messages.findLast(({ role }) => role === 'assistant');
     expect(reply?.actions).toEqual([expect.objectContaining({ state: 'done' }) as unknown]);
+  });
+
+  it('rappelle-moi de sortir les poubelles lundi 8 h: the fake model creates the reminder, and the card rides the stream and the bubbles', async () => {
+    const { fake, url } = await startWithFake();
+    // A day the server's clock has left behind: the Monday after next, at 08:00, its date read
+    // in UTC so that the hour stays to come whatever the zone of the tests.
+    const day = new Date(Date.now() + 9 * 24 * 60 * 60 * 1_000).toISOString().slice(0, 10);
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [
+        {
+          name: REMINDERS_TOOL_NAME,
+          arguments: JSON.stringify({
+            action: 'create',
+            text: 'Sortir les poubelles',
+            day,
+            time: '08:00',
+            repeat: 'weekly',
+            weekdays: [1],
+          }),
+        },
+      ],
+    });
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      'Rappelle-moi de sortir les poubelles lundi à 8 h',
+    );
+
+    expect(text).toBe(E2E_REPLY);
+    // The model learned what was created, its text under an untrusted key.
+    const modelResult = JSON.parse(String(toolResult(fake))) as {
+      ok: boolean;
+      value: {
+        action: string;
+        reminder: { untrustedText: string; dueAt: string; repeat: unknown };
+      };
+    };
+    expect(modelResult.ok).toBe(true);
+    expect(modelResult.value).toMatchObject({
+      action: 'created',
+      reminder: {
+        untrustedText: 'Sortir les poubelles',
+        repeat: { kind: 'weekly', weekdays: [1] },
+      },
+    });
+    // The card rode the stream, with the bubble of the call.
+    expect(events).toContainEqual({
+      type: 'tool-result',
+      toolCallId: expect.any(String) as unknown,
+      tool: REMINDERS_TOOL_NAME,
+      label: expect.stringContaining('a créé le rappel') as unknown,
+      state: 'done',
+      reminder: {
+        action: 'created',
+        reminder: {
+          id: expect.any(String) as unknown,
+          text: 'Sortir les poubelles',
+          dueAt: modelResult.value.reminder.dueAt,
+          timeZone: expect.any(String) as unknown,
+          repeat: { kind: 'weekly', weekdays: [1] },
+          seriesTime: '08:00',
+        },
+      },
+    });
+    // The reminder is there, the next one to ring on a Monday at 08:00.
+    const reminders = (await (await call(`${url}/reminders`)).json()) as {
+      reminders: { text: string; seriesTime: string; repeat: { kind: string } }[];
+    };
+    expect(reminders.reminders).toHaveLength(1);
+    expect(reminders.reminders[0]).toMatchObject({
+      text: 'Sortir les poubelles',
+      seriesTime: '08:00',
+      repeat: { kind: 'weekly', weekdays: [1] },
+    });
+    // On reload, the bubbles keep the card with them.
+    const history = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
+      messages: { role: string; activity?: { tool?: string; reminder?: unknown }[] }[];
+    };
+    const reply = history.messages.findLast(({ role }) => role === 'assistant');
+    expect(reply?.activity).toContainEqual(
+      expect.objectContaining({
+        tool: REMINDERS_TOOL_NAME,
+        reminder: expect.objectContaining({ action: 'created' }) as unknown,
+      }),
+    );
+  });
+
+  it('minuteur 12 minutes pour les pâtes: the fake model launches it, and the card rides the stream', async () => {
+    const { fake, url } = await startWithFake();
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [
+        {
+          name: TIMERS_TOOL_NAME,
+          arguments: JSON.stringify({ action: 'start', minutes: 12, label: 'Pâtes' }),
+        },
+      ],
+    });
+
+    const { events, text } = await sendInNewConversation(url, 'Minuteur 12 minutes pour les pâtes');
+
+    expect(text).toBe(E2E_REPLY);
+    const modelResult = JSON.parse(String(toolResult(fake))) as {
+      ok: boolean;
+      value: { action: string; timer: { untrustedLabel: string; durationMs: number } };
+    };
+    expect(modelResult.ok).toBe(true);
+    expect(modelResult.value).toMatchObject({
+      action: 'launched',
+      timer: { untrustedLabel: 'Pâtes', durationMs: 12 * 60 * 1_000 },
+    });
+    expect(events).toContainEqual({
+      type: 'tool-result',
+      toolCallId: expect.any(String) as unknown,
+      tool: TIMERS_TOOL_NAME,
+      label: expect.stringContaining('a lancé un minuteur de 12 min') as unknown,
+      state: 'done',
+      timer: {
+        action: 'launched',
+        timer: {
+          id: expect.any(String) as unknown,
+          label: 'Pâtes',
+          endsAt: expect.any(String) as unknown,
+          durationMs: 12 * 60 * 1_000,
+        },
+      },
+    });
+    const timers = (await (await call(`${url}/timers`)).json()) as {
+      timers: { label: string; status: string }[];
+    };
+    expect(timers.timers).toHaveLength(1);
+    expect(timers.timers[0]).toMatchObject({ label: 'Pâtes', status: 'running' });
+  });
+
+  it('annule le rappel des poubelles: the fake model cancels it by its text, and the reminder is gone', async () => {
+    const { fake, url } = await startWithFake();
+    const day = new Date(Date.now() + 9 * 24 * 60 * 60 * 1_000).toISOString().slice(0, 10);
+    const created = await call(`${url}/reminders`, {
+      method: 'POST',
+      body: { text: 'Sortir les poubelles', dueAt: `${day}T07:00:00.000Z` },
+    });
+    expect(created.status).toBe(201);
+    fake.enqueueStream({
+      kind: 'toolCalls',
+      calls: [
+        {
+          name: REMINDERS_TOOL_NAME,
+          arguments: JSON.stringify({ action: 'cancel', text: 'sortir les poubelles' }),
+        },
+      ],
+    });
+
+    const { events } = await sendInNewConversation(url, 'Annule le rappel des poubelles');
+
+    expect(events).toContainEqual({
+      type: 'tool-result',
+      toolCallId: expect.any(String) as unknown,
+      tool: REMINDERS_TOOL_NAME,
+      label: expect.stringContaining('a annulé le rappel') as unknown,
+      state: 'done',
+      reminder: expect.objectContaining({ action: 'cancelled' }) as unknown,
+    });
+    const reminders = (await (await call(`${url}/reminders`)).json()) as {
+      reminders: unknown[];
+    };
+    expect(reminders.reminders).toEqual([]);
   });
 
   it('a photo sent alone: the fake model says it sees 1 photo, and the conversation is « Photo »', async () => {

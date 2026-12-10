@@ -67,6 +67,11 @@ export const reminderRepeatSchema = z.discriminatedUnion('kind', [
 export const reminderStatusSchema = z.enum(['active', 'done', 'cancelled']);
 export const timerStatusSchema = z.enum(['running', 'done', 'cancelled']);
 
+/** An hour of the day, as `HH:mm` reads it: the hour of a series, or of a wall time. */
+export const timeOfDaySchema = z
+  .string()
+  .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Heure du jour illisible.');
+
 /**
  * A reminder. `dueAt` is the instant of its next ring, UTC with a `Z` suffix; the hour of the day
  * it rings at is read in `timeZone`, the server's at its creation. A reminder that repeats keeps
@@ -85,7 +90,7 @@ export const reminderSchema = z.object({
   doneAt: z.iso.datetime().nullable(),
   /** The hour of the day the series rings at, in `timeZone`, as `HH:mm` — `dueAt` drifts from it
    * after a report or an hour the change of clock removed, the series does not. */
-  seriesTime: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Heure de la série illisible.'),
+  seriesTime: timeOfDaySchema,
 });
 
 /**
@@ -160,6 +165,54 @@ export const createTimerRequestSchema = z.object({
   durationMs: z.number().int().min(MIN_TIMER_DURATION_MS).max(MAX_TIMER_DURATION_MS),
 });
 
+/**
+ * What a card in the conversation shows of a reminder Murphy acted on: the fields the card
+ * displays — the text, the date and hour (`dueAt`, read in `timeZone`) and the repetition. The
+ * text may come from anywhere (the owner, or a phrase the model wrote): the app shows it as plain
+ * text, never as markup nor as instructions, like every card does. What the model reads of the
+ * same action (`remindersModelResultSchema`, beside the tool) holds the same fields under
+ * `untrusted…` keys, a shape the app never sees.
+ */
+const reminderCardReminderSchema = z.object({
+  id: z.uuid(),
+  text: reminderTextSchema,
+  dueAt: z.iso.datetime(),
+  timeZone: z.string().min(1).max(64),
+  repeat: reminderRepeatSchema,
+  seriesTime: timeOfDaySchema,
+});
+
+/** What a card shows of a timer Murphy launched: its label, when it ends, how long it runs. */
+const reminderCardTimerSchema = z.object({
+  id: z.uuid(),
+  label: reminderTextSchema.nullable(),
+  endsAt: z.iso.datetime(),
+  durationMs: z.number().int().min(MIN_TIMER_DURATION_MS).max(MAX_TIMER_DURATION_MS),
+});
+
+/**
+ * The card of an action of Murphy's reminders tool (`reminders`), what the app shows as a small
+ * card in the conversation: the reminder, created or cancelled. The card is absent from a refusal
+ * and from a listing: nothing to show then, the reply's text tells the rest.
+ */
+export const reminderToolResultSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('created'), reminder: reminderCardReminderSchema }),
+  z.object({ action: z.literal('cancelled'), reminder: reminderCardReminderSchema }),
+]);
+
+/**
+ * The card of an action of Murphy's timers tool (`timers`): the timer, launched with the length
+ * of time it runs, or stopped — what it still shows of a stopped one is what it was, its label
+ * and its end, the length of time it ran being gone with it.
+ */
+export const timerToolResultSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('launched'), timer: reminderCardTimerSchema }),
+  z.object({
+    action: z.literal('cancelled'),
+    timer: reminderCardTimerSchema.pick({ id: true, label: true, endsAt: true }),
+  }),
+]);
+
 export type ReminderRepeat = z.infer<typeof reminderRepeatSchema>;
 export type ReminderStatus = z.infer<typeof reminderStatusSchema>;
 export type Reminder = z.infer<typeof reminderSchema>;
@@ -172,3 +225,7 @@ export type ReminderDoneRequest = z.infer<typeof reminderDoneRequestSchema>;
 export type CreateTimerRequest = z.infer<typeof createTimerRequestSchema>;
 export type ReminderListResponse = z.infer<typeof reminderListResponseSchema>;
 export type TimerListResponse = z.infer<typeof timerListResponseSchema>;
+/** The card the app shows of an action on the reminders: a reminder, created or cancelled. */
+export type ReminderToolResult = z.infer<typeof reminderToolResultSchema>;
+/** The card the app shows of an action on the timers: a timer, launched or stopped. */
+export type TimerToolResult = z.infer<typeof timerToolResultSchema>;

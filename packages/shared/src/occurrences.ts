@@ -201,6 +201,64 @@ export function onOccurrence(instant: number, repeat: ReminderRepeat, zone: stri
 }
 
 /**
+ * The instant a day (`2026-12-14`) and an `HH:mm` time of day stand at in `zone`: the hour of a
+ * reminder the model names in the wall time of the server's zone, before the store ever sees it.
+ * The rules are the occurrences': an hour that exists twice takes the first of the two, an hour
+ * the change of clock removes is carried past the gap. A day or a time that does not parse (the
+ * caller's schema refused them, so this is a bug), or a zone Intl does not know, throws.
+ */
+export function instantOfDayTime(day: string, time: string, timeZone: string): number {
+  const wallOf = (
+    value: string,
+    separator: string,
+    bounds: readonly [number, number][],
+    what: string,
+  ): number[] => {
+    const parts = value.split(separator).map(Number);
+    if (
+      parts.length !== bounds.length ||
+      parts.some((part, index) => {
+        /* v8 ignore next -- the pair is always there: the length has been checked already. */
+        const [least, most] = bounds[index] ?? [Number.NaN, Number.NaN];
+        return !Number.isInteger(part) || part < least || part > most;
+      })
+    ) {
+      throw new Error(`${what} illisible.`);
+    }
+    return parts;
+  };
+  // The defaults never fire: `wallOf` has checked that every part is there.
+  const [year = Number.NaN, month = Number.NaN, dayOfMonth = Number.NaN] = wallOf(
+    day,
+    '-',
+    [
+      [1, 9999],
+      [1, 12],
+      [1, 31],
+    ],
+    'Date du rappel',
+  );
+  const [hour = Number.NaN, minute = Number.NaN] = wallOf(
+    time,
+    ':',
+    [
+      [0, 23],
+      [0, 59],
+    ],
+    'Heure du rappel',
+  );
+  const wall = { year, month, day: dayOfMonth, hour, minute };
+  const instant = wallInstant(wall, timeZone);
+  // A day no calendar holds (the 30th of February) would read as one of the next month, the
+  // arithmetic of `Date.UTC` carrying it: refused, never moved behind the caller's back.
+  const read = zonedWall(instant, timeZone);
+  if (read.year !== year || read.month !== month || read.day !== dayOfMonth) {
+    throw new Error('Date du rappel illisible.');
+  }
+  return instant;
+}
+
+/**
  * The next occurrence of a repeating reminder, strictly after the later of `dueAt` and `now`:
  * after `now` when the reminder is late (one ring, the missed ones are not made up), after
  * `dueAt` when « Fait » comes early. The hour of the day is the series' one, `anchorMinutes`.
