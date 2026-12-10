@@ -3,6 +3,7 @@ import {
   type ClientInfo,
   splitSseBlocks,
   type Action,
+  type ListToolResult,
   type MemoryEvent,
   type ReplySource,
   type StreamErrorCode,
@@ -47,6 +48,8 @@ export interface StreamHandlers {
     tool?: string;
     label: string;
     state?: ToolResultState;
+    /** The card of an action of Murphy on the lists (#277); absent from the other tools. */
+    list?: ListToolResult;
   }): void;
   /** An action Murphy proposed, waiting for the owner (`pending`): the card under the reply. */
   onActionProposed?(action: Action): void;
@@ -274,6 +277,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
           ...(event.tool !== undefined && { tool: event.tool }),
           label: event.label,
           ...(event.state !== undefined && { state: event.state }),
+          ...(event.list !== undefined && { list: event.list }),
         });
         break;
       case 'action-proposed':

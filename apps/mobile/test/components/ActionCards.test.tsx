@@ -15,7 +15,14 @@ import { ActionCards } from '../../src/components/ActionCards';
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
 import type { ActionDecision } from '../../src/state/messages';
 import { MIN_TOUCH } from '../../src/theme';
-import { ACTION_ID, createdIssue, ISSUE_CONTEXT, issueAction } from '../fakeServer';
+import {
+  ACTION_ID,
+  createdIssue,
+  ISSUE_CONTEXT,
+  issueAction,
+  listDeleteAction,
+} from '../fakeServer';
+import { colors } from '../../src/theme';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -554,6 +561,62 @@ describe('outil inconnu', () => {
     expect(screen.queryByTestId('action-card-labels')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Modifier' })).toBeNull();
     await fireEvent.press(button('Confirmer'));
+    expect(handlers.confirm).toHaveBeenCalledWith(ACTION_ID);
+  });
+});
+
+describe('la carte d’une suppression de liste (#277)', () => {
+  const TITLE_DELETE = 'Supprimer la liste « Idées cadeaux » ?';
+
+  it('pose la question du serveur, avec « Supprimer » et « Annuler », sur un cadre rouge', async () => {
+    const handlers = fakeHandlers();
+    await renderCards([listDeleteAction()], handlers);
+
+    const card = screen.getByTestId('action-card');
+    expect(
+      screen.getByRole('header', { name: `Supprimer la liste : ${TITLE_DELETE}` }),
+    ).toBeOnTheScreen();
+    expect(within(card).getByText(TITLE_DELETE, { includeHiddenElements: true })).toBeOnTheScreen();
+    expect(
+      within(card).getByText(
+        'La liste « Idées cadeaux » et ses 5 éléments seront supprimés. Cette action est définitive.',
+      ),
+    ).toBeOnTheScreen();
+    expect(flatStyle(card).borderColor).toBe(colors.dangerBorder);
+    expect(button('Supprimer').props['testID']).toBe('action-card-confirm');
+    expect(button('Annuler')).toBeOnTheScreen();
+    await fireEvent.press(button('Supprimer'));
+    expect(handlers.confirm).toHaveBeenCalledWith(ACTION_ID);
+  });
+
+  it('sans rappel ni « Modifier » : le détail du serveur dit déjà que c’est définitif', async () => {
+    await renderCards([listDeleteAction()]);
+
+    expect(screen.queryByTestId('action-card-labels')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Modifier' })).toBeNull();
+  });
+
+  it('confirmée, elle se replie en « Liste supprimée » ; annulée, « Liste gardée »', async () => {
+    const { update } = await renderCards([listDeleteAction()]);
+    await update([listDeleteAction({ state: 'done', result: { label: 'Liste supprimée' } })]);
+
+    const line = screen.getByTestId('action-line');
+    expect(within(line).getByText('Liste supprimée')).toBeOnTheScreen();
+    expect(within(line).getByText('· ' + TITLE_DELETE)).toBeOnTheScreen();
+
+    await update([listDeleteAction({ state: 'cancelled' })]);
+    expect(within(screen.getByTestId('action-line')).getByText('Liste gardée')).toBeOnTheScreen();
+  });
+
+  it('la liste a disparu entre-temps : l’échec se dit sans reproche, et « Réessayer » renvoie', async () => {
+    const handlers = fakeHandlers({ ok: false, message: 'Aucune liste ne porte ce nom.' });
+    await renderCards([listDeleteAction({ state: 'failed', failure: 'gone' })], handlers);
+
+    expect(
+      screen.getByText('La liste n’a pas été supprimée. Ta proposition est gardée.'),
+    ).toBeOnTheScreen();
+    expect(button('Réessayer')).toBeOnTheScreen();
+    await fireEvent.press(button('Réessayer'));
     expect(handlers.confirm).toHaveBeenCalledWith(ACTION_ID);
   });
 });

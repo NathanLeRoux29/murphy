@@ -1,4 +1,4 @@
-import type { Source } from '@murphy/shared';
+import type { ListToolResult, Source } from '@murphy/shared';
 import { act, fireEvent, render, screen, userEvent, within } from '@testing-library/react-native';
 import {
   AccessibilityInfo,
@@ -16,7 +16,7 @@ import { ACCESSORIES } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
 import type { TestInstance } from 'test-renderer';
-import { ACTION_ID, conversationSource, issueAction, source } from '../fakeServer';
+import { ACTION_ID, conversationSource, issueAction, listCard, source } from '../fakeServer';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
 const mockCitedSourcesRender = jest.fn();
@@ -1835,6 +1835,107 @@ describe('ligne « Murphy a retenu »', () => {
     await screen.rerender(reply('a2', 'complete', [remembered]));
 
     expect(polite).not.toHaveBeenCalledWith(LINE, { queue: true });
+  });
+});
+
+describe('cartes des listes (#277)', () => {
+  const added = listCard('added', 'Courses', [{ text: 'Lait' }, { text: '6 œufs' }]);
+
+  /** The last step of the lists tool: its card comes with its result, or not (a refusal). */
+  function listsDone(
+    label: string,
+    card?: ListToolResult,
+    state: 'done' | 'failed' = 'done',
+  ): ActivityStep {
+    return { tool: 'lists', label, state, ...(card !== undefined && { list: card }) };
+  }
+
+  it('montre la carte de l’action sous la réponse, et pas sa bulle', async () => {
+    await render(
+      <AssistantMessage
+        content="C'est noté, il y a maintenant 4 choses sur ta liste de courses."
+        status="complete"
+        onCopy={jest.fn()}
+        activity={[listsDone('a ajouté des éléments à « Courses »', added)]}
+      />,
+    );
+
+    expect(screen.getByText('Courses · ajouté')).toBeOnTheScreen();
+    expect(screen.getByText('Lait, 6 œufs')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Voir la liste' })).toBeOnTheScreen();
+    // La carte remplace la bulle : rien à compter, pas de « N étapes ».
+    expect(screen.queryByTestId('steps-button')).toBeNull();
+  });
+
+  it('la carte se montre dès le résultat de l’outil, pendant la réponse', async () => {
+    await render(
+      <AssistantMessage
+        content=""
+        status="streaming"
+        onCopy={jest.fn()}
+        activity={[listsDone('a ajouté des éléments à « Courses »', added)]}
+      />,
+    );
+
+    expect(screen.getByText('Courses · ajouté')).toBeOnTheScreen();
+  });
+
+  it('avec un autre outil : la recherche compte et se liste, la carte des listes remplace sa bulle', async () => {
+    await render(
+      <AssistantMessage
+        content="Voilà."
+        status="complete"
+        onCopy={jest.fn()}
+        stepsExpanded
+        activity={[
+          { tool: 'web_search', label: 'a cherché « crêpes » sur internet', state: 'done' },
+          listsDone('a ajouté des éléments à « Courses »', added),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('1 étape')).toBeOnTheScreen();
+    const labels = screen
+      .getAllByTestId('step-label')
+      .map((row) => row.props['children'] as string);
+    expect(labels).toEqual(['A cherché « crêpes » sur internet']);
+    expect(screen.getByText('Courses · ajouté')).toBeOnTheScreen();
+  });
+
+  it('un échec des listes n’a pas de carte : sa bulle reste, en échec', async () => {
+    await render(
+      <AssistantMessage
+        content="Je n'ai pas réussi."
+        status="complete"
+        onCopy={jest.fn()}
+        activity={[listsDone("n'a pas pu ajouter d'éléments à « Courses »", undefined, 'failed')]}
+      />,
+    );
+
+    expect(screen.getByText('1 étape · 1 échec')).toBeOnTheScreen();
+    expect(screen.queryByText('Courses · ajouté')).toBeNull();
+  });
+
+  it('une action de création et une action d’ajout : deux cartes, dans l’ordre des appels', async () => {
+    await render(
+      <AssistantMessage
+        content="Voilà."
+        status="complete"
+        onCopy={jest.fn()}
+        activity={[
+          listsDone('a créé la liste « Courses »', listCard('created', 'Courses')),
+          listsDone(
+            'a ajouté des éléments à « Courses »',
+            listCard('added', 'Courses', [{ text: 'Lait' }]),
+          ),
+        ]}
+      />,
+    );
+
+    const cards = screen
+      .getAllByTestId(/^list-card-\d+$/)
+      .map((key) => key.props['children'] as string);
+    expect(cards).toEqual(['Courses · créée', 'Courses · ajouté']);
   });
 });
 

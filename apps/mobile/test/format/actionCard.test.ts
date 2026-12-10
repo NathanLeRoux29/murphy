@@ -4,7 +4,7 @@ import {
   issueForm,
   MAX_ISSUE_TITLE_LENGTH,
 } from '../../src/format/actionCard';
-import { createdIssue, ISSUE_CONTEXT, issueAction } from '../fakeServer';
+import { createdIssue, ISSUE_CONTEXT, issueAction, listDeleteAction } from '../fakeServer';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -111,6 +111,46 @@ describe('contenu générique', () => {
     expect(actionContent({ ...other, state: 'failed' }).announcement).toBe(
       'Le résultat n’est pas confirmé, réessaie.',
     );
+  });
+});
+
+describe('contenu de la carte d’une suppression de liste (#277)', () => {
+  const action = listDeleteAction();
+
+  it('nomme la carte « Supprimer la liste », avec le titre du serveur, et ses boutons', () => {
+    expect(actionContent(action)).toMatchObject({
+      heading: 'Supprimer la liste',
+      headerLabel: 'Supprimer la liste : Supprimer la liste « Idées cadeaux » ?',
+      labels: [],
+      notice: null,
+      confirmLabel: 'Supprimer',
+      runningText: 'Suppression…',
+      cancelledText: 'Tu as gardé cette liste.',
+      editable: false,
+    });
+  });
+
+  it('une fois faite, elle se replie en « Liste supprimée » ; annulée, « Liste gardée »', () => {
+    expect(
+      actionContent({ ...action, state: 'done', result: { label: 'Liste supprimée' } }).line,
+    ).toMatchObject({ mark: 'done', lead: 'Liste supprimée' });
+    expect(actionContent({ ...action, state: 'cancelled' }).line).toMatchObject({
+      mark: 'cancelled',
+      lead: 'Liste gardée',
+    });
+  });
+
+  it('un échec est dit avec les mots de la liste', () => {
+    expect(actionContent({ ...action, state: 'failed' })).toMatchObject({
+      failedText: 'La liste n’a pas été supprimée. Ta proposition est gardée.',
+      failedAnnouncement: 'La liste n’a pas été supprimée, réessaie.',
+    });
+  });
+
+  it('la liste disparaue entre-temps : l’échec se dit sans reproche', () => {
+    expect(actionContent({ ...action, state: 'failed', failure: 'gone' })).toMatchObject({
+      failedText: 'La liste n’a pas été supprimée. Ta proposition est gardée.',
+    });
   });
 });
 

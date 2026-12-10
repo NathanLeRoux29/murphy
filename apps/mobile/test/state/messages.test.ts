@@ -21,6 +21,7 @@ import {
   type MessageStore,
   type MessageStoreDeps,
 } from '../../src/state/messages';
+import { onListsChanged } from '../../src/state/listsRefresh';
 import {
   ACTION_ID,
   ASSISTANT_ID,
@@ -36,6 +37,7 @@ import {
   fakeStream,
   hang,
   json,
+  listCard,
   message,
   serve,
   conversationSource,
@@ -475,6 +477,40 @@ describe('envoi d’un message', () => {
       expect(harness.store.getState().replying).toBe(false);
     });
     expect(harness.onReplyComplete).not.toHaveBeenCalled();
+  });
+
+  it('prévient que les listes ont pu bouger, à la fin d’une réponse complète (#277)', async () => {
+    const listener = jest.fn();
+    const stop = onListsChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(start, delta('C’est noté.'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+
+    stream.push(delta('Encore ?'), done);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('ne prévient pas d’une réponse qui ne finit pas : rien ne dit que les listes ont bougé', async () => {
+    const listener = jest.fn();
+    const stop = onListsChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(start, { type: 'error', code: 'internal', message: 'Panne.' });
+    stream.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(listener).not.toHaveBeenCalled();
+    stop();
   });
 
   it('réactive l’envoi dès « done », sans attendre le titre ni la fin du flux', async () => {
@@ -2703,6 +2739,34 @@ describe('bulles d’outils', () => {
 
     expect(lastActivity(harness)).toEqual([
       { toolCallId: toolCallId(1), tool: 'weather', label: 'a fait l’étape 1', state: 'done' },
+    ]);
+  });
+
+  it('garde la carte des listes portée par « tool-result » (#277)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    const card = listCard('added', 'Courses', [{ text: 'Lait' }, { text: '6 œufs' }]);
+
+    await push(
+      stream,
+      start,
+      toolStart(1, 'ajoute des éléments à « Courses »', 'lists'),
+      toolResult(1, 'a ajouté des éléments à « Courses »', {
+        tool: 'lists',
+        state: 'done',
+        list: card,
+      }),
+    );
+
+    expect(lastActivity(harness)).toEqual([
+      {
+        toolCallId: toolCallId(1),
+        tool: 'lists',
+        label: 'a ajouté des éléments à « Courses »',
+        state: 'done',
+        list: card,
+      },
     ]);
   });
 

@@ -30,6 +30,7 @@ import { syncAppReminders } from '../reminders/app';
 import { deletePhotoFile, readPhotoBytes, type LocalPhoto } from '../photos/files';
 import { MESSAGE_PHOTOS_GONE, photosGone } from '../photos/notices';
 import { useConversationStore } from './conversations';
+import { notifyListsChanged } from './listsRefresh';
 import { messageContent } from './messageContent';
 
 /**
@@ -984,14 +985,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             { toolCallId, ...(tool !== undefined && { tool }), label, state: 'running' },
           ]);
         },
-        onToolResult({ toolCallId, label, state = 'done' }) {
+        onToolResult({ toolCallId, label, state = 'done', list }) {
           const index =
             steps?.findIndex(
               (step) => step.toolCallId === toolCallId && step.state === 'running',
             ) ?? -1;
           const step = steps?.[index];
           if (steps === null || step === undefined) return;
-          showSteps(steps.with(index, { ...step, label, state }));
+          showSteps(
+            steps.with(index, { ...step, label, state, ...(list !== undefined && { list }) }),
+          );
         },
         onDone() {
           flush();
@@ -999,6 +1002,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           patch(replyKey, { status: 'complete' });
           release();
           deps.onReplyComplete?.();
+          // Les outils de la réponse ont pu toucher les listes : les pages qui les montrent se
+          // relisent (#277).
+          notifyListsChanged();
           if (staleRead) {
             staleRead = false;
             void read(true);

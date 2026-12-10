@@ -7,6 +7,7 @@ import { MAX_LIST_ITEM_LENGTH } from '@murphy/shared';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { notifyListsChanged } from '../../src/state/listsRefresh';
 import { colors, fontFamily, MIN_TOUCH, radii, spacing } from '../../src/theme';
 import { serve } from '../fakeServer';
 import { item, itemId, list, listsServer, stateOf, type ListsState } from '../listsFixtures';
@@ -180,6 +181,20 @@ describe('écran d’une liste', () => {
     await openScreen();
 
     expect(screen.getByTestId('list-title')).toHaveTextContent('Courses');
+  });
+
+  it('relit la liste quand une réponse de Murphy finit, sans attendre le focus (#277)', async () => {
+    const requests = await openScreen();
+    const readsBefore = calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+
+    // La réponse a pu toucher la liste ouverte : l'écran la relit de lui-même.
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
+    });
   });
 
   it('montre « Chargement… » pendant la lecture', async () => {

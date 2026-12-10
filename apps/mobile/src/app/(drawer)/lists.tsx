@@ -13,6 +13,7 @@ import { Icon } from '../../components/Icon';
 import { ListNamePanel } from '../../components/ListNamePanel';
 import { MenuButton } from '../../components/MenuButton';
 import { listCountLabel } from '../../format/lists';
+import { onListsChanged } from '../../state/listsRefresh';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** How the page's read stands: redone each time the screen comes on focus. */
@@ -65,10 +66,14 @@ export default function ListsScreen() {
 
   /** Reads the lists again: a re-read still on its way is cancelled, and this one is registered
       to be cancelled at the screen's closing. */
-  function reread(): void {
+  const reread = useCallback((): void => {
     cancelPendingRead.current?.();
     cancelPendingRead.current = read();
-  }
+  }, [read]);
+
+  // Une réponse de Murphy finie a pu toucher les listes, pendant que l'écran restait ouvert :
+  // il les relit de lui-même, comme au focus (#277).
+  useEffect(() => onListsChanged(reread), [reread]);
 
   /** « Réessayer » : the old message is cleared and the loading comes back. The button leaves
       the screen while it loads, so one more press sends nothing. */

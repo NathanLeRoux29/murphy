@@ -23,6 +23,7 @@ import { Check, EllipsisVertical, Plus } from '../../components/icons';
 import { Icon } from '../../components/Icon';
 import { ListMenuPanel } from '../../components/ListMenuPanel';
 import { ListItemPanel } from '../../components/ListItemPanel';
+import { onListsChanged } from '../../state/listsRefresh';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** How the screen's read stands: redone each time the screen comes on focus. */
@@ -120,12 +121,22 @@ export default function ListScreen() {
 
   /** Reads the list again: a re-read still on its way is cancelled, and this one is registered
       to be cancelled at the screen's closing. The promise says whether the list was read. */
-  function reread(): Promise<boolean> {
+  const reread = useCallback((): Promise<boolean> => {
     cancelPendingRead.current?.();
     const attempt = read();
     cancelPendingRead.current = attempt.cancel;
     return attempt.done;
-  }
+  }, [read]);
+
+  // Une réponse de Murphy finie a pu toucher cette liste, pendant que l'écran restait ouvert :
+  // il la relit de lui-même, comme au focus (#277).
+  useEffect(
+    () =>
+      onListsChanged(() => {
+        void reread();
+      }),
+    [reread],
+  );
 
   /** « Réessayer » : the old message is cleared and the loading comes back. The button leaves
       the screen while it loads, so one more press sends nothing. */

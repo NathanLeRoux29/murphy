@@ -1,12 +1,13 @@
 import type { ListSummary } from '@murphy/shared';
 import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { listsApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import { todoCountLabel } from '../format/lists';
+import { onListsChanged } from '../state/listsRefresh';
 import {
   colors,
   fontFamily,
@@ -210,7 +211,9 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
     });
   }
 
-  useEffect(() => {
+  // The read of the count, redone at the opening and each time the lists may have changed while
+  // the drawer stays open (a reply of Murphy's that touched them just ended, #277).
+  const readCount = useCallback(() => {
     let current = true;
     readLists().then(
       (lists) => {
@@ -230,6 +233,9 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
       current = false;
     };
   }, [readLists]);
+
+  useEffect(() => readCount(), [readCount]);
+  useEffect(() => onListsChanged(readCount), [readCount]);
 
   return (
     <Modal

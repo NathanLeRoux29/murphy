@@ -1,0 +1,68 @@
+# Les cartes des listes dans la discussion (#277). Le faux modèle ajoute deux éléments à la liste
+# Courses (E2E_LISTS_ADD_TRIGGER) : la carte « Courses · ajouté » remplace la bulle de l'outil, et
+# « Voir la liste » ouvre la page de la liste, à jour. Puis la suppression de la liste entière
+# (E2E_LISTS_DELETE_TRIGGER) : la carte de confirmation existante, « Supprimer » la fait
+# disparaître, et le compteur du menu des outils repart à zéro. Le faux modèle relit les listes
+# avant d'ajouter : le parcours ne dépend pas de ce qu'un passage précédent a laissé.
+appId: dev.murphy.app
+name: Cartes des listes
+tags:
+  - listes
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Listes
+- tapOn: Nouvelle liste
+- tapOn: Nom de la liste
+- inputText: Courses
+- tapOn: Créer
+- extendedWaitUntil:
+    visible:
+      id: lists-content
+    timeout: 10000
+- back
+- tapOn: Message pour Murphy
+- inputText: ajoute du lait a ma liste courses
+- tapOn: Envoyer
+# La carte de l'action, sous la réponse ; la bulle de l'outil est remplacée par sa carte.
+- extendedWaitUntil:
+    visible: 'Courses · ajouté'
+    timeout: 30000
+- assertVisible: 'Lait, Beurre'
+# La réponse est complète : la carte a remplacé la bulle, une seule étape (la relecture des listes).
+- extendedWaitUntil:
+    visible: '1 étape'
+    timeout: 15000
+- takeScreenshot: listes-carte-ajout
+# « Voir la liste » ouvre la liste, à jour : les deux éléments y sont.
+- tapOn: Voir la liste
+- extendedWaitUntil:
+    visible:
+      id: list-screen
+    timeout: 10000
+- assertVisible: Lait
+- assertVisible: Beurre
+- takeScreenshot: listes-page-a-jour
+- back
+# La suppression d'une liste entière : la carte de confirmation existante.
+- tapOn: Message pour Murphy
+- inputText: supprime ma liste de courses
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: 'Supprimer la liste « Courses » \?'
+    timeout: 30000
+- takeScreenshot: listes-suppression-proposee
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible: 'Liste supprimée'
+    timeout: 15000
+- takeScreenshot: listes-suppression-confirmee
+# Le compteur du menu des outils suit : plus rien à faire.
+- tapOn: Ouvrir le menu
+- extendedWaitUntil:
+    visible: '0 à faire'
+    timeout: 10000
