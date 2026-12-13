@@ -84,6 +84,26 @@ describe('exercises:import', () => {
     ]);
   });
 
+  it.skipIf(process.getuid?.() === 0)(
+    'points at the rights of the folder of DB_PATH when a file cannot be written',
+    async () => {
+      const data = path.join(root, 'data');
+      // A work folder left behind that the command cannot clear: a folder in it is read-only.
+      const locked = path.join(data, 'exercises.new', 'locked');
+      fs.mkdirSync(locked, { recursive: true });
+      fs.writeFileSync(path.join(locked, 'x.svg'), '');
+      fs.chmodSync(locked, 0o500);
+      try {
+        expect(await run({ DB_PATH: path.join(data, 'murphy.sqlite') })).toBe(1);
+      } finally {
+        fs.chmodSync(locked, 0o700);
+      }
+      expect(lines).toEqual([
+        "Accès refusé à un fichier : vérifie les droits sur le dossier de DB_PATH ; rien n'est importé.",
+      ]);
+    },
+  );
+
   it('says so when the base cannot be opened', async () => {
     const file = path.join(root, 'a-file');
     fs.writeFileSync(file, '');

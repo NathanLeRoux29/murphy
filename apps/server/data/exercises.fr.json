@@ -83,7 +83,7 @@
         "Pousse ta tête contre ta main, sans bouger la tête.",
         "Recommence avec la main droite, sur le côté droit de la tête."
       ],
-      "mistakes": ["Perdre l'angle de 90 degrés entre le menton et le cou."],
+      "mistakes": ["Pencher ou tourner la tête au lieu de la garder droite."],
       "startDrawing": "tension"
     },
     "seated-shoulder-press-machine": {
@@ -1126,7 +1126,7 @@
         "Monte le buste jusqu'à ce que la barre touche le haut de ta poitrine, en tirant les épaules et le haut des bras vers le bas et vers l'arrière. Expire pendant cette phase.",
         "Après une seconde en position contractée, inspire et redescends lentement en position de départ, bras complètement tendus et dorsaux bien étirés.",
         "Répète le mouvement.",
-        "Conseil : concentre-toi sur la contraction des muscles du dos en haut du mouvement. Le haut du corps reste fixe pendant qu'il se déplace et seuls les bras bougent ; les avant-bras ne servent qu'à tenir la barre."
+        "Conseil : concentre-toi sur la contraction des muscles du dos en haut du mouvement. Garde le buste gainé et immobile : seuls les bras travaillent ; les avant-bras ne servent qu'à tenir la barre."
       ],
       "mistakes": [
         "Se balancer ou donner des à-coups avec les jambes pour monter.",
@@ -3291,7 +3291,7 @@
       "name": "Curl biceps avec haltères, une jambe posée en arrière sur ballon de gym (swiss ball)",
       "steps": [
         "Saisis un haltère dans chaque main, les paumes tournées vers le haut.",
-        "Pose le dessus d'un pied derrière toi sur un ballon de gym (swiss ball) (voir l'illustration), comme pour étirer la jambe.",
+        "Pose le dessus d'un pied derrière toi sur un ballon de gym (swiss ball), comme sur l'illustration, pour étirer la jambe.",
         "Garde le dos droit et le ventre rentré.",
         "Descends les bras devant les jambes.",
         "Monte les haltères en fléchissant les bras et en contractant les biceps.",

@@ -113,6 +113,44 @@ describe('importEverkinetic', () => {
     expect(mode('exercises/bench-press-start.svg')).toBe(0o600);
   });
 
+  it('sets the folder back to 700 when it was there already', async () => {
+    fs.mkdirSync(path.join(dataDir, 'exercises'), { mode: 0o755 });
+    fs.chmodSync(path.join(dataDir, 'exercises'), 0o755);
+    await run();
+    expect(fs.statSync(path.join(dataDir, 'exercises')).mode & 0o777).toBe(0o700);
+  });
+
+  it('replaces the drawings of a previous import whole, leaving no work folder', async () => {
+    fs.mkdirSync(path.join(dataDir, 'exercises'));
+    fs.writeFileSync(path.join(dataDir, 'exercises', 'gone-start.svg'), '<svg></svg>');
+    // A work folder a run cut short left behind.
+    fs.mkdirSync(path.join(dataDir, 'exercises.new'));
+    fs.writeFileSync(path.join(dataDir, 'exercises.new', 'half.svg.tmp'), '<sv');
+    await run();
+    expect(writtenFiles()).toHaveLength(4);
+    expect(fs.readdirSync(dataDir).sort()).toEqual(['exercises']);
+  });
+
+  it('keeps the previous drawings when the next import is refused', async () => {
+    await run();
+    const lock = fixtureLock();
+    lock.files['dist/svg/0001-tension.svg'] = '0'.repeat(64);
+    await refusal(run({ lock }));
+    expect(writtenFiles()).toHaveLength(4);
+    expect(fs.readdirSync(dataDir).sort()).toEqual(['exercises']);
+  });
+
+  it('refuses a link put in the place of the folder of the drawings, nothing written', async () => {
+    const elsewhere = path.join(dataDir, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.symlinkSync(elsewhere, path.join(dataDir, 'exercises'));
+    expect(await refusal(run())).toBe(
+      "Everkinetic : le dossier des dessins (exercises) n'est pas un vrai dossier : rien n'est importé.",
+    );
+    expect(fs.readdirSync(elsewhere)).toEqual([]);
+    expect(db.exercises.count()).toBe(0);
+  });
+
   it('gives the same ids when run again, the entries replaced', async () => {
     await run();
     await run();

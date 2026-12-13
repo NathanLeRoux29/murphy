@@ -9,8 +9,8 @@ import type { ExerciseEntry } from '../db/exercises.js';
  * drawings of each exercise, `dist/svg/<id>-relaxation.svg` and `dist/svg/<id>-tension.svg`.
  *
  * Relaxation and tension are not the start and the end: they draw the worked muscle relaxed and
- * contracted. A curl or a row starts relaxed; a squat, a bench press or a push-up starts with the
- * bar up, contracted, and goes down first. The French file says, entry by entry, which drawing is
+ * contracted. A curl or a row starts relaxed; a squat, a bench press or some push-ups start with
+ * the bar or the body up, contracted, and go down first. The French file says, entry by entry, which drawing is
  * the start (`startDrawing`, relaxation by default); the other one is the end.
  */
 
@@ -201,15 +201,53 @@ export function buildCatalog(
 }
 
 /**
- * What a drawing may not hold: a script, a handler, a link or a reference to anything outside it
- * (`href`, `url(`), an embedded document or image, a DTD and its entities.
+ * The elements a drawing may hold: shapes, groups, gradients, clips, a title, a style, and `use`
+ * pointing inside the drawing. A name with a prefix (`s:script`) is none of them: an allow list,
+ * not a deny list, so that no spelling of a forbidden element gets through.
+ */
+const ALLOWED_ELEMENTS = new Set([
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'defs',
+  'title',
+  'desc',
+  'style',
+  'linearGradient',
+  'radialGradient',
+  'stop',
+  'clipPath',
+  'use',
+]);
+
+/** Every element name, opening or closing; `<!…` and `<?…` are left to `UNSAFE_SVG`. */
+const ELEMENT_NAME = /<\/?([^\s/>!?]+)/gu;
+
+/** A `use` element, its start tag whole. */
+const USE_TAG = /<use\b[^>]*>/gu;
+
+/** A link to an element of the drawing itself (`#id`), the only one a drawing may hold. */
+const INTERNAL_HREF = /\s(?:xlink:)?href\s*=\s*(["'])#[A-Za-z0-9_-]+\1/gu;
+
+/**
+ * What a drawing may not hold, once its internal links are set aside: a handler, a link or a
+ * reference to anything outside it (`href`, `src`, `url(`, `image-set`, `@import`), a DTD, its
+ * entities or a CDATA section, and the escapes that would hide one of them from this list (`&#`
+ * in XML, `\` in CSS).
  */
 const UNSAFE_SVG =
-  /<script|<foreignobject|<iframe|<image|<use\b|<a\b|<!doctype|<!entity|\son[a-z]+\s*=|href|url\(|javascript:|@import/iu;
+  /<script|<foreignobject|<iframe|<image|<!doctype|<!entity|<!\[cdata|\son[a-z]+\s*=|href|src|url\(|image-set|javascript:|@import|&#|\\/iu;
 
 /**
  * Whether a file is a plain SVG drawing: UTF-8 text, an `<svg>` root (after an XML declaration,
- * if any) closed at its end, and nothing `UNSAFE_SVG` lists.
+ * if any) closed at its end, every element among `ALLOWED_ELEMENTS`, every `use` pointing inside
+ * the drawing, and nothing `UNSAFE_SVG` lists.
  */
 export function isSafeSvg(data: Buffer): boolean {
   let text: string;
@@ -222,5 +260,12 @@ export function isSafeSvg(data: Buffer): boolean {
     .replace(/^\uFEFF/u, '')
     .trimStart()
     .replace(/^<\?xml[^>]*\?>\s*/u, '');
-  return /^<svg[\s>]/u.test(body) && /<\/svg>\s*$/u.test(body) && !UNSAFE_SVG.test(body);
+  if (!/^<svg[\s>]/u.test(body) || !/<\/svg>\s*$/u.test(body)) return false;
+  for (const [, name] of body.matchAll(ELEMENT_NAME)) {
+    if (name === undefined || !ALLOWED_ELEMENTS.has(name)) return false;
+  }
+  for (const [tag] of body.matchAll(USE_TAG)) {
+    if (!new RegExp(INTERNAL_HREF.source, 'u').test(tag)) return false;
+  }
+  return !UNSAFE_SVG.test(body.replace(INTERNAL_HREF, ' '));
 }

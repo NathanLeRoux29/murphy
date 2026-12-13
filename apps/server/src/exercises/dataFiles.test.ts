@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import {
-  MAX_TRAINING_EXERCISE_STEP_LENGTH,
-  MAX_TRAINING_SHORT_TEXT_LENGTH,
-  MAX_TRAINING_TITLE_LENGTH,
-} from '@murphy/shared';
+import { MAX_TRAINING_SHORT_TEXT_LENGTH, trainingExerciseSchema } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
-import { everkineticLockSchema, exerciseTranslationsSchema } from './everkinetic';
+import {
+  EVERKINETIC_LICENSE,
+  everkineticLockSchema,
+  exerciseIdFor,
+  exerciseTranslationsSchema,
+} from './everkinetic';
 
 /** The files `exercises:import` reads, kept in Git: checked here, never downloaded. */
 function readData(name: string): unknown {
@@ -37,13 +38,28 @@ describe('data/exercises.fr.json', () => {
     const entries = Object.entries(translations.exercises);
     expect(entries.length).toBeGreaterThan(280);
     for (const [slug, entry] of entries) {
-      expect(length(entry.name), slug).toBeLessThanOrEqual(MAX_TRAINING_TITLE_LENGTH);
+      // The French texts, in an entry of the catalog as the import builds it: the shared schema
+      // holds every limit (lengths, how many steps and mistakes).
+      const exercise = {
+        id: exerciseIdFor(slug),
+        slug,
+        name: entry.name,
+        translated: true,
+        primaryMuscles: [],
+        secondaryMuscles: [],
+        equipment: [],
+        level: null,
+        source: 'everkinetic',
+        steps: entry.steps,
+        mistakes: entry.mistakes,
+        images: null,
+        license: EVERKINETIC_LICENSE,
+      };
+      const parsed = trainingExerciseSchema.safeParse(exercise);
+      expect(parsed.success, slug).toBe(true);
+      // Clean already: the schema changed nothing.
+      expect(parsed.data, slug).toEqual(exercise);
       expect(entry.steps.length, slug).toBeGreaterThan(0);
-      expect(entry.steps.length, slug).toBeLessThanOrEqual(20);
-      expect(entry.mistakes.length, slug).toBeLessThanOrEqual(10);
-      for (const text of [...entry.steps, ...entry.mistakes]) {
-        expect(length(text), slug).toBeLessThanOrEqual(MAX_TRAINING_EXERCISE_STEP_LENGTH);
-      }
     }
   });
 

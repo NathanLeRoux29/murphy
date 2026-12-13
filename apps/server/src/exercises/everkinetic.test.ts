@@ -187,6 +187,54 @@ describe('isSafeSvg', () => {
     expect(isSafeSvg(svg('<?xml version="1.0"?>\n<svg><g/></svg>'))).toBe(true);
   });
 
+  it('accepts the elements of a plain drawing, and a use pointing inside the drawing', () => {
+    const body = [
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">',
+      '<title>Squat</title><desc>Départ</desc>',
+      '<defs><linearGradient id="l"><stop offset="0"/></linearGradient>',
+      '<radialGradient id="r"><stop offset="1"/></radialGradient>',
+      '<clipPath id="c"><rect width="1" height="1"/></clipPath>',
+      '<path id="p" d="M0 0"/></defs>',
+      '<style>path { stroke: #000; }</style>',
+      '<g><circle r="1"/><ellipse rx="1" ry="1"/><line x2="1"/>',
+      '<polyline points="0 0 1 1"/><polygon points="0 0 1 1 1 0"/></g>',
+      '<use href="#p"/><use xlink:href="#p"/>',
+      '</svg>',
+    ].join('');
+    expect(isSafeSvg(svg(body))).toBe(true);
+  });
+
+  it('refuses every element outside the plain ones, whatever its prefix or its case', () => {
+    for (const body of [
+      '<svg><s:script xmlns:s="http://www.w3.org/2000/svg">alert(1)</s:script></svg>',
+      '<svg><s:foreignObject><h:iframe src="https://example.org"/></s:foreignObject></svg>',
+      '<svg><s:foreignObject><h:img src="https://example.org/x.png"/></s:foreignObject></svg>',
+      '<svg><SCRIPT>alert(1)</SCRIPT></svg>',
+      '<svg><s:path d="M0 0"/></svg>',
+      '<svg><text>x</text></svg>',
+      '<svg><animate attributeName="href" to="javascript:alert(1)"/></svg>',
+      '<svg><set attributeName="x" to="1"/></svg>',
+      '<svg><use href="https://example.org/x.svg#p"/></svg>',
+      '<svg><use xlink:href="data:image/svg+xml,x"/></svg>',
+      '<svg><use/></svg>',
+    ]) {
+      expect(isSafeSvg(svg(body)), body).toBe(false);
+    }
+  });
+
+  it('refuses the escapes that would hide a reference to the outside', () => {
+    for (const body of [
+      '<svg><style>path { fill: \\75 rl(https://example.org/x); }</style></svg>',
+      '<svg><path style="fill:u&#114;l(https://example.org/x)"/></svg>',
+      '<svg><style>@\\69 mport "https://example.org/x.css";</style></svg>',
+      '<svg><style>path { fill: image-set("https://example.org/x.png" 1x); }</style></svg>',
+      '<svg><path src="https://example.org/x"/></svg>',
+      '<svg><style><![CDATA[@import "https://example.org/x.css";]]></style></svg>',
+    ]) {
+      expect(isSafeSvg(svg(body)), body).toBe(false);
+    }
+  });
+
   it('refuses what is not a drawing, or what could run or fetch something', () => {
     for (const body of [
       '<html><svg></svg></html>',

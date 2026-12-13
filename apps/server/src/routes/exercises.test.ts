@@ -174,12 +174,42 @@ describe('exercises routes', () => {
         "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       );
       expect(start.body).toBe(DRAWING);
+      // Changed by a new import under the same address: the app asks again each time.
+      expect(start.headers['cache-control']).toBe('private, no-cache');
+      expect(start.headers.etag).toMatch(/^"[0-9a-f]{32}"$/);
       const end = await app.inject({
         method: 'GET',
         url: `/exercises/${squat.exercise.id}/images/1`,
         headers: authHeaders,
       });
       expect(end.body).toContain('M1 1');
+    });
+
+    it('answers 304 to an app holding the same drawing, 200 once it changed', async () => {
+      const { app, authHeaders, dataDir } = await catalogApp();
+      const url = `/exercises/${squat.exercise.id}/images/0`;
+      const first = await app.inject({ method: 'GET', url, headers: authHeaders });
+      const etag = String(first.headers.etag);
+      const same = await app.inject({
+        method: 'GET',
+        url,
+        headers: { ...authHeaders, 'if-none-match': etag },
+      });
+      expect(same.statusCode).toBe(304);
+      expect(same.body).toBe('');
+      expect(same.headers.etag).toBe(etag);
+      fs.writeFileSync(
+        path.join(dataDir, 'exercises', 'barbell-squat-start.svg'),
+        DRAWING.replace('M0 0', 'M2 2'),
+      );
+      const changed = await app.inject({
+        method: 'GET',
+        url,
+        headers: { ...authHeaders, 'if-none-match': etag },
+      });
+      expect(changed.statusCode).toBe(200);
+      expect(changed.body).toContain('M2 2');
+      expect(changed.headers.etag).not.toBe(etag);
     });
 
     it('refuses a position other than 0 or 1', async () => {
@@ -220,6 +250,19 @@ describe('exercises routes', () => {
       const response = await app.inject({
         method: 'GET',
         url: `/exercises/${curl.exercise.id}/images/0`,
+        headers: authHeaders,
+      });
+      expect(response.statusCode).toBe(404);
+    });
+
+    it('never reads through a link put in the place of the folder of the drawings', async () => {
+      const { app, authHeaders, dataDir } = await catalogApp();
+      const folder = path.join(dataDir, 'exercises');
+      fs.renameSync(folder, path.join(dataDir, 'elsewhere'));
+      fs.symlinkSync(path.join(dataDir, 'elsewhere'), folder);
+      const response = await app.inject({
+        method: 'GET',
+        url: `/exercises/${squat.exercise.id}/images/0`,
         headers: authHeaders,
       });
       expect(response.statusCode).toBe(404);

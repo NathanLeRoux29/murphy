@@ -13,6 +13,10 @@ import { importEverkinetic } from './import.js';
 const TRANSLATIONS_FILE = fileURLToPath(new URL('../../data/exercises.fr.json', import.meta.url));
 const LOCK_FILE = fileURLToPath(new URL('../../data/everkinetic.lock.json', import.meta.url));
 
+/** A file of the data folder the command may not write or remove; never its path. */
+const RIGHTS_REFUSED =
+  "Accès refusé à un fichier : vérifie les droits sur le dossier de DB_PATH ; rien n'est importé.";
+
 /** A JSON file of `data/` read through its schema; `undefined` when it does not read. */
 function readDataFile<T>(file: string, schema: z.ZodType<T>): T | undefined {
   try {
@@ -69,9 +73,16 @@ export async function runExerciseImport(
     );
     return 0;
   } catch (error) {
-    if (!(error instanceof ImportError)) throw error;
-    print(error.message);
-    return 1;
+    if (error instanceof ImportError) {
+      print(error.message);
+      return 1;
+    }
+    const { code } = error as { code?: unknown };
+    if (code === 'EACCES' || code === 'EPERM') {
+      print(RIGHTS_REFUSED);
+      return 1;
+    }
+    throw error;
   } finally {
     db.close();
   }

@@ -4,6 +4,7 @@ import {
   type TrainingExercise,
   type TrainingExerciseSearchResponse,
 } from '@murphy/shared';
+import { createHash } from 'node:crypto';
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
 import { invalidRequest, notFound } from '../errors.js';
@@ -28,8 +29,26 @@ const DRAWING_NOT_FOUND = 'Dessin introuvable.';
  */
 const DRAWING_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
-/** A drawing changes only with a new import: a day in the app's cache, for itself. */
-const CACHE_CONTROL = 'private, max-age=86400';
+/**
+ * A drawing may change under the same address with a new import: the app keeps it for itself, but
+ * asks again each time, with the tag of what it holds (`If-None-Match`), and gets a `304` when it
+ * did not change.
+ */
+const CACHE_CONTROL = 'private, no-cache';
+
+/** The tag of a drawing: the start of the SHA-256 of its content. */
+function entityTag(data: Buffer): string {
+  return `"${createHash('sha256').update(data).digest('hex').slice(0, 32)}"`;
+}
+
+/** Whether `If-None-Match` names the tag: one tag, a list of them, or `*`. */
+function matchesTag(header: string | undefined, tag: string): boolean {
+  if (header === undefined) return false;
+  return header
+    .split(',')
+    .map((value) => value.trim().replace(/^W\//u, ''))
+    .some((value) => value === '*' || value === tag);
+}
 
 /** `0` for the start, `1` for the end; anything else refused. */
 function parsePosition(params: unknown): 0 | 1 {
@@ -64,9 +83,11 @@ export const exerciseRoutes: FastifyPluginCallback<ExerciseRoutesOptions> = (
     const drawing = db.exercises.imagePath(id, position);
     const data = drawing === undefined ? undefined : await readExerciseDrawing(dataDir, drawing);
     if (data === undefined) throw notFound(DRAWING_NOT_FOUND);
+    const tag = entityTag(data);
+    void reply.header('etag', tag).header('cache-control', CACHE_CONTROL);
+    if (matchesTag(request.headers['if-none-match'], tag)) return reply.code(304).send();
     return reply
       .type('image/svg+xml')
-      .header('cache-control', CACHE_CONTROL)
       .header('content-security-policy', DRAWING_POLICY)
       .header('x-content-type-options', 'nosniff')
       .send(data);

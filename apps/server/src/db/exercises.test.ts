@@ -242,9 +242,16 @@ describe('exercise store', () => {
       expect(db.exercises.search({ q: 'squat', limit: 20 })[0]?.hasImages).toBe(true);
     });
 
-    it('reads the wildcards of LIKE as plain characters', () => {
-      expect(db.exercises.search({ q: '%', limit: 20 })).toEqual([]);
-      expect(db.exercises.search({ q: '_', limit: 20 })).toEqual([]);
+    it('ignores the wildcards of LIKE', () => {
+      // Read as wildcards, each pattern would match: « quadriceps » for the muscle, « barre »
+      // for the equipment, whose criterion is one phrase (a name is searched word by word).
+      expect(db.exercises.search({ muscle: 'quadri%ps', limit: 20 })).toEqual([]);
+      expect(db.exercises.search({ muscle: 'q_adriceps', limit: 20 })).toEqual([]);
+      expect(db.exercises.search({ equipment: 'b%e', limit: 20 })).toEqual([]);
+      expect(db.exercises.search({ equipment: 'ba_re', limit: 20 })).toEqual([]);
+      expect(db.exercises.search({ q: 'squat%', limit: 20 }).map((s) => s.slug)).toEqual([
+        'barbell-squat',
+      ]);
     });
 
     it('finds nothing for a query made of punctuation only', () => {
