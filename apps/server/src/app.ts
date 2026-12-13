@@ -19,6 +19,7 @@ import { memoryRoutes } from './routes/memory.js';
 import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
 import { reminderRoutes } from './routes/reminders.js';
+import { trainingRoutes } from './routes/training.js';
 import { photoRoutes } from './routes/photos.js';
 import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
@@ -193,6 +194,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(memoryRoutes, { db: deps.db });
   await app.register(reminderRoutes, { db: deps.db });
   await app.register(listRoutes, { db: deps.db });
+  await app.register(trainingRoutes, { db: deps.db });
   await app.register(greetingRoutes, { greetings });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
   await app.register(actionRoutes, {
