@@ -14,6 +14,11 @@ env:
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Enregistrer
+# Toujours une discussion neuve : l'appli peut rouvrir celle d'un parcours précédent, où l'envoi
+# laisse le clavier ouvert sur la moitié de l'écran. Depuis « Nouvelle discussion », l'envoi ouvre
+# la discussion créée et le clavier se ferme.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
 - tapOn: Message pour Murphy
 - inputText: construis mon programme
 - tapOn: Envoyer
@@ -21,8 +26,8 @@ env:
     visible:
       id: action-card
     timeout: 30000
-# Pas de hideKeyboard ici : l'envoi a déjà fermé le clavier, et sans clavier ouvert, Android le
-# prend pour un retour, qui ramène à « Nouvelle discussion ».
+# Pas de hideKeyboard : l'envoi a fermé le clavier, et sans clavier ouvert, Android le prend pour
+# un retour, qui ramène à « Nouvelle discussion ».
 # Le bas de la carte d'abord : ses boutons, celui de la semaine type.
 - extendedWaitUntil:
     visible:
