@@ -1638,3 +1638,30 @@ describe('les cartes des listes (#277)', () => {
     expect(screen.getByRole('checkbox', { name: 'Lait' })).toBeOnTheScreen();
   });
 });
+
+describe('les cartes des listes relues avec la discussion (#277)', () => {
+  it('une discussion rouverte montre la carte, sans bulle à compter', async () => {
+    const reply = {
+      ...message('assistant', 'C’est noté.'),
+      activity: [
+        {
+          tool: 'lists',
+          label: 'a ajouté des éléments à « Courses »',
+          state: 'done',
+          list: listCard('added', 'Courses', [{ text: 'Lait' }]),
+        },
+      ],
+    };
+    startServer((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [message('user', 'Ajoute du lait aux courses'), reply] })
+        : undefined,
+    );
+
+    await openChat();
+
+    expect(await screen.findByText('Courses · ajouté')).toBeOnTheScreen();
+    expect(screen.getByText('Lait')).toBeOnTheScreen();
+    expect(screen.queryByTestId('steps-button')).toBeNull();
+  });
+});

@@ -2,6 +2,7 @@ import { MAX_TOOL_CALLS_PER_REPLY } from '@murphy/shared';
 
 import { createApiClient, type ApiClient, type Settings } from '../../src/api/client';
 import { ApiError, type ApiFailure } from '../../src/api/errors';
+import { listCard } from '../fakeServer';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -398,6 +399,40 @@ describe('réponses du serveur', () => {
     const { client } = setup(() => json({ messages: [withTool] }));
 
     await expect(client.listMessages(ID)).resolves.toEqual([withTool]);
+  });
+
+  it('garde la carte d’une action sur les listes, relue avec les messages (#277)', async () => {
+    const withCard = {
+      ...message,
+      activity: [
+        {
+          tool: 'lists',
+          label: 'a ajouté des éléments à « Courses »',
+          state: 'done',
+          list: listCard('added', 'Courses', [{ text: 'Lait' }]),
+        },
+      ],
+    };
+    const { client } = setup(() => json({ messages: [withCard] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withCard]);
+  });
+
+  it('lit une carte de liste illisible comme absente, la bulle gardée', async () => {
+    const { client } = setup(() =>
+      json({
+        messages: [
+          {
+            ...message,
+            activity: [{ tool: 'lists', label: 'a fait', state: 'done', list: { action: 'x' } }],
+          },
+        ],
+      }),
+    );
+
+    const [read] = await client.listMessages(ID);
+
+    expect(read?.activity).toEqual([{ tool: 'lists', label: 'a fait', state: 'done' }]);
   });
 
   it.each([
