@@ -44,3 +44,9 @@ overrides:
   # dont l'API (`require('glob')` appelable) n'existe plus en 14 ; test-exclude 7 est équivalent
   # pour son unique usage (new TestExclude().shouldInstrument).
   'test-exclude@6': 7.0.2
+  # GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4, GHSA-9j36-46c5-8qff (css-what ≤ 8.0.0, sélecteurs
+  # très imbriqués ou délimiteurs bruts) : correctif en 8.1.0. La 8 vient de linkedom (tests du
+  # serveur) ; la 6 de react-native-svg → css-select 5, chargé seulement par l'entrée
+  # `react-native-svg/css`, que l'appli n'importe pas.
+  'css-what@8': ^8.1.0
+  'css-what@6': ^8.1.0
