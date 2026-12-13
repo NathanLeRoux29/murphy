@@ -30,6 +30,9 @@ const TITLE_END = new RegExp(`^${SPACES}(:?)${SPACES}[*_]{0,3}${SPACES}(:?)${SPA
 /** The closing marks of an ATX heading. */
 const CLOSING_HASHES = /^#*[ \t]*$/;
 
+/** A heading: a section that holds one goes on with the reply. */
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+
 /** A thematic break: `---`, `***`, `___`, spaced or not. */
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 
@@ -45,17 +48,18 @@ const ENTRY_MARKS = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?/;
 /** A Markdown link or image, its address apart. */
 const LINK = /(!?)\[([^\]]*)\]\([ \t]*<?([^)\s>]*)>?(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\)/g;
 
-/** An address between angle brackets. */
-const AUTOLINK = /<(https?:\/\/[^>\s]+)>/gi;
-
-/** A bare address. */
-const BARE_URL = /https?:\/\/[^\s<>()[\]]+/gi;
-
-/** What may end a sentence after a bare address, not part of it. */
-const TRAILING_PUNCTUATION = /[.,;:!?'"*_»]+$/;
+/** An address written out: the pill never shows one, the owner may have asked for it. */
+const ADDRESS = /https?:\/\//i;
 
 /** A citation escaped by the renumbering: its number has no source. */
 const ESCAPED_CITATION = /\\\[\s*\d/;
+
+/**
+ * The longest entry read, in characters and in words: a title and a link to its page fit. A
+ * longer one says something else, and its expressions stay cheap.
+ */
+const MAX_ENTRY_LENGTH = 3000;
+const MAX_ENTRY_WORDS = 60;
 
 /** What parts two words. */
 const NOT_WORD = /[^\p{L}\p{N}]+/u;
@@ -105,8 +109,8 @@ const LINKING_WORDS: ReadonlySet<string> = new Set([
 /** Parts of a host name too common to name a site. */
 const COMMON_LABELS: ReadonlySet<string> = new Set(['www', 'com', 'org', 'net', 'fr']);
 
-/** The shortest word read as part of a site's name (« monde » in « lemonde »). */
-const MIN_NAME_PART = 3;
+/** The most words a site's name is cut into (« Météo-France », « Le Monde »). */
+const MAX_NAME_WORDS = 4;
 
 /** Lower case, without accents. */
 function fold(text: string): string {
@@ -121,25 +125,26 @@ function wordsOf(text: string): string[] {
 
 /** An address as compared: no scheme, no `www.`, no fragment, no slash at the end. */
 function comparable(url: string): string {
-  return fold(url)
+  let result = fold(url)
     .replace(/^https?:\/\//, '')
     .replace(/^www\./, '')
-    .replace(/#.*$/, '')
-    .replace(/\/+$/, '');
+    .replace(/#.*$/, '');
+  while (result.endsWith('/')) result = result.slice(0, -1);
+  return result;
 }
 
 function hostOf(url: string): string {
   return /^https?:\/\/([^/?#:]+)/i.exec(url)?.[1] ?? '';
 }
 
-/** What the displayed sources let a line of sources say. */
+/** What the sources cited in the text shown let a line of sources say. */
 interface Known {
   numbers: ReadonlySet<number>;
   urls: ReadonlySet<string>;
   /** The words of their titles, sites and addresses. */
   words: ReadonlySet<string>;
   /** The names of their sites (`lemonde`), which a line may cut into words (« Le Monde »). */
-  names: readonly string[];
+  names: ReadonlySet<string>;
 }
 
 function knownOf(sources: readonly ReplySource[]): Known {
@@ -151,53 +156,72 @@ function knownOf(sources: readonly ReplySource[]): Known {
     if (!isWebSource(source)) continue;
     urls.add(comparable(source.url));
     for (const word of [...wordsOf(source.site), ...wordsOf(source.url)]) words.add(word);
-    for (const label of wordsOf(`${source.site} ${hostOf(source.url)}`)) {
-      if (label.length >= MIN_NAME_PART && !COMMON_LABELS.has(label)) names.add(label);
+    // The labels of the host name whole: `meteofrance`, not cut at its hyphens.
+    for (const label of fold(`${source.site}.${hostOf(source.url)}`).split('.')) {
+      if (!COMMON_LABELS.has(label)) names.add(label.replace(/[^\p{L}\p{N}]+/gu, ''));
     }
   }
-  return { numbers: new Set(sources.map(({ number }) => number)), urls, words, names: [...names] };
+  return { numbers: new Set(sources.map(({ number }) => number)), urls, words, names };
 }
 
 /**
- * Whether an entry of the section only repeats displayed sources: its citations, links and
- * addresses all name one, and its words are those of their titles, sites and addresses, or the
- * few words that link them. An empty entry, or a mere mark, repeats nothing new either.
+ * An entry with its marks of list or quote off, `undefined` if it can never repeat sources
+ * whatever the sources: too long, a heading, an image, an address written out, a citation
+ * without a source. Read while the reply comes, before the sources it cites are all known.
+ */
+function entryShape(entry: string): string | undefined {
+  if (entry.length > MAX_ENTRY_LENGTH || HEADING.test(entry)) return undefined;
+  if (ESCAPED_CITATION.test(entry)) return undefined;
+  const rest = entry.replace(ENTRY_MARKS, '');
+  const links = [...rest.matchAll(LINK)];
+  if (links.some(([, mark]) => mark !== '')) return undefined;
+  // What the entry shows: the addresses of its links aside, none must stand written out.
+  const shown = rest.replace(LINK, ' $2 ');
+  if (ADDRESS.test(shown) || wordsOf(shown).length > MAX_ENTRY_WORDS) return undefined;
+  return rest;
+}
+
+/** Whether all the words are those of the sources, their names cut into words, or linking ones. */
+function onlySourceWords(words: readonly string[], known: Known): boolean {
+  for (let at = 0; at < words.length;) {
+    let next = at + 1;
+    // A site's name cut into words: « Le Monde », « Météo France ».
+    for (let end = Math.min(words.length, at + MAX_NAME_WORDS); end > at + 1; end -= 1) {
+      if (known.names.has(words.slice(at, end).join(''))) {
+        next = end;
+        break;
+      }
+    }
+    const word = words[at] ?? '';
+    if (next === at + 1 && !LINKING_WORDS.has(word) && !known.words.has(word)) return false;
+    at = next;
+  }
+  return true;
+}
+
+/**
+ * Whether an entry of the section only repeats sources the text shown cites: its citations and
+ * links all name one, and its words are those of their titles, sites and addresses, or the few
+ * words that link them. An empty entry, or a mere mark, repeats nothing new either.
  */
 function repeatsSources(entry: string, known: Known): boolean {
-  if (ESCAPED_CITATION.test(entry)) return false;
-  // The addresses it links to; an image never repeats a source.
+  const rest = entryShape(entry);
+  if (rest === undefined) return false;
   const urls: string[] = [];
-  let images = 0;
-  const rest = entry
-    .replace(ENTRY_MARKS, '')
-    .replace(LINK, (_link, image: string, label: string, url: string) => {
-      if (image !== '') images += 1;
-      urls.push(url);
-      return ` ${label} `;
-    })
-    .replace(AUTOLINK, (_link, url: string) => {
-      urls.push(url);
-      return ' ';
-    })
-    .replace(BARE_URL, (url) => {
-      urls.push(url.replace(TRAILING_PUNCTUATION, ''));
-      return ' ';
-    });
-  if (images > 0 || !urls.every((url) => known.urls.has(comparable(url)))) return false;
+  const shown = rest.replace(LINK, (_link, _mark, label: string, url: string) => {
+    urls.push(url);
+    return ` ${label} `;
+  });
+  if (!urls.every((url) => known.urls.has(comparable(url)))) return false;
   let words = '';
   let shownUpTo = 0;
-  for (const { start, end, numbers } of findCitations(rest)) {
+  for (const { start, end, numbers } of findCitations(shown)) {
     if (!numbers.every((number) => known.numbers.has(number))) return false;
-    words += `${rest.slice(shownUpTo, start)} `;
+    words += `${shown.slice(shownUpTo, start)} `;
     shownUpTo = end;
   }
-  words += rest.slice(shownUpTo);
-  return wordsOf(words).every(
-    (word) =>
-      LINKING_WORDS.has(word) ||
-      known.words.has(word) ||
-      (word.length >= MIN_NAME_PART && known.names.some((name) => name.includes(word))),
-  );
+  words += shown.slice(shownUpTo);
+  return onlySourceWords(wordsOf(words), known);
 }
 
 /**
@@ -218,9 +242,14 @@ function titleOf(line: string): { rest: string } | undefined {
   return colon ? { rest } : undefined;
 }
 
-/** Whether a line being written may still become the title of a section, or a break before it. */
+/**
+ * Whether a line being written may still become the title of a section, or a break or a blank
+ * line before it.
+ */
 function mayBecomeTitle(line: string): boolean {
-  if (RULE_IN_PROGRESS.test(line) || titleOf(line) !== undefined) return true;
+  if (line.trim() === '' || RULE_IN_PROGRESS.test(line) || titleOf(line) !== undefined) {
+    return true;
+  }
   const start = fold(line.replace(/^ {0,3}#{0,6}[ \t]*/, '').replace(EMPHASIS, ''));
   return ['sources', 'references'].some((title) => title.startsWith(start));
 }
@@ -252,11 +281,8 @@ function isBlank(line: Line | undefined): boolean {
   return line === undefined || line.text.trim() === '';
 }
 
-/**
- * The text without what starts on line `index`, nor a thematic break standing apart just before
- * it; the text as it is when nothing would remain before, or nothing but spaces would go.
- */
-function cutAt(text: string, lines: readonly Line[], index: number): string {
+/** Where what starts on line `index` goes from: a thematic break standing apart just before goes. */
+function cutStart(lines: readonly Line[], index: number): number {
   let from = index;
   let before = index - 1;
   while (before >= 0 && isBlank(lines[before])) before -= 1;
@@ -264,48 +290,64 @@ function cutAt(text: string, lines: readonly Line[], index: number): string {
   if (rule !== undefined && !rule.inCode && RULE.test(rule.text) && isBlank(lines[before - 1])) {
     from = before;
   }
-  const start = lines[from]?.start ?? text.length;
+  return lines[from]?.start ?? 0;
+}
+
+/** The text up to `start`; the text as it is when nothing would remain, or only spaces would go. */
+function cut(text: string, start: number): string {
   const kept = text.slice(0, start);
   if (kept.trim() === '' || text.slice(start).trim() === '') return text;
   return kept.trimEnd();
 }
 
+/** The numbers the text cites. */
+function citedIn(text: string): Set<number> {
+  return new Set(findCitations(text).flatMap(({ numbers }) => numbers));
+}
+
 /**
  * The text of a reply as the app shows it: without its final section of sources (« Sources : »,
  * « **Sources** », « ## Références »…) when it only repeats sources the app already shows under
- * the reply, and the thematic break that sets it apart. A section that says anything else (a link
- * to another page, a sentence, a number without a source) is kept, and the rest of the reply is
- * never touched.
+ * the reply and the text above already cites, nor the thematic break that sets it apart. A section
+ * that says anything else (a link to another page, an address, a sentence, a source the text does
+ * not cite, a heading) is kept, and the rest of the reply is never touched.
  *
- * While the reply is still coming (`complete` false), its last line is not read yet: in a section
- * that repeats the sources so far it stays hidden, and a line that may still become the title of
- * one (`S`, `**Sour`, `---`) waits too. What shows thus never goes away again: at worst a section
- * shows once it says something new.
+ * While the reply is still coming (`complete` false), the sources it cites are not all known yet:
+ * a final section stays hidden as long as nothing in it rules it out whatever the sources, and is
+ * judged once the reply has ended. Its last line is not read yet, and a line that may still become
+ * the title of one (`S`, `**Sour`, `---`) waits too. What shows thus never goes away again: at
+ * worst a section shows once it says something new, or once the reply has ended.
  */
 export function withoutRepeatedSources(
   text: string,
   sources: readonly ReplySource[],
   complete: boolean,
 ): string {
-  if (sources.length === 0) return text;
+  if (complete && sources.length === 0) return text;
   const lines = linesOf(text);
   const read = complete ? lines.length : lines.length - 1;
-  const known = knownOf(sources);
   for (let index = read - 1; index >= 0; index -= 1) {
     const line = lines[index];
     if (line === undefined || line.inCode) continue;
     const title = titleOf(line.text);
     if (title === undefined) continue;
-    const entries = [title.rest, ...lines.slice(index + 1, read).map((entry) => entry.text)];
-    const inCode = lines.slice(index + 1, read).some((entry) => entry.inCode);
-    if (!inCode && entries.every((entry) => repeatsSources(entry, known))) {
-      return cutAt(text, lines, index);
+    const body = lines.slice(index + 1, read);
+    const entries = [title.rest, ...body.map((entry) => entry.text)];
+    const start = cutStart(lines, index);
+    if (body.some((entry) => entry.inCode)) break;
+    if (!complete && entries.every((entry) => entryShape(entry) !== undefined)) {
+      return cut(text, start);
+    }
+    const cited = citedIn(text.slice(0, start));
+    const known = knownOf(sources.filter(({ number }) => cited.has(number)));
+    if (complete && entries.every((entry) => repeatsSources(entry, known))) {
+      return cut(text, start);
     }
     break;
   }
   const last = lines[lines.length - 1];
   if (!complete && last !== undefined && !last.inCode && mayBecomeTitle(last.text)) {
-    return cutAt(text, lines, lines.length - 1);
+    return cut(text, cutStart(lines, lines.length - 1));
   }
   return text;
 }

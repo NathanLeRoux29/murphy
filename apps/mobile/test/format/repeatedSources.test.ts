@@ -1,4 +1,4 @@
-import type { ReplySource } from '@murphy/shared';
+import { renumberCitations, type ReplySource } from '@murphy/shared';
 
 import { withoutRepeatedSources } from '../../src/format/repeatedSources';
 
@@ -53,18 +53,15 @@ describe('section finale de sources qui ne fait que répéter les sources affich
     ['en italique', '*Sources*\n- [1]\n- [2]'],
     ['soulignés', '__Sources__ :\n[1] Le Monde — Tempête sur la Bretagne'],
     ['en capitales', 'SOURCES :\n- [1]\n- [2]'],
-    ['espace insécable avant les deux-points', 'Sources : [1][2]'],
+    ['espace insécable avant les deux-points', 'Sources\u00a0: [1][2]'],
     [
       'liens vers les pages citées',
       `## Sources\n- [Le Monde](${ARTICLE})\n- [Météo-France](${FORECAST})`,
     ],
-    ['adresses nues', `Sources :\n- ${ARTICLE}\n- ${FORECAST}.`],
-    ['adresses entre chevrons', `Sources :\n- <${ARTICLE}>\n- <${FORECAST}>`],
     [
-      'adresses en http, sans www ni barre finale',
-      'Sources :\n- http://lemonde.fr/planete/article/2026/12/06/tempete-bretagne.html\n- https://meteofrance.com/previsions-meteo-france/brest/29200/',
+      'liens en http, sans www ni barre finale',
+      'Sources :\n- [Le Monde](http://lemonde.fr/planete/article/2026/12/06/tempete-bretagne.html)\n- [Météo-France](https://meteofrance.com/previsions-meteo-france/brest/29200/)',
     ],
-    ['une discussion citée', 'Sources :\n- [3] Discussion « Recette du far breton »'],
     ['les sites seuls, sans numéro', 'Sources :\n- Le Monde\n- Météo-France'],
     ['un tableau', '**Sources**\n\n| N° | Source |\n| --- | --- |\n| [1] | Le Monde |'],
     ['un titre sans rien dessous', '**Sources :**'],
@@ -75,6 +72,11 @@ describe('section finale de sources qui ne fait que répéter les sources affich
   it('masque aussi le trait horizontal posé juste avant', () => {
     expect(done(`${BODY}\n\n---\n\n**Sources :**\n- [1] Le Monde`)).toBe(BODY);
     expect(done(`${BODY}\n\n***\n**Sources :**\n- [1] Le Monde`)).toBe(BODY);
+  });
+
+  it('masque la discussion citée plus haut', () => {
+    const body = 'Le far se fait avec des pruneaux [3].';
+    expect(done(`${body}\n\nSources :\n- [3] Discussion « Recette du far breton »`)).toBe(body);
   });
 
   it('masque une ligne « Sources : » collée au dernier paragraphe', () => {
@@ -100,6 +102,13 @@ describe('section finale de sources gardée', () => {
       '**Sources :**\n- [1] Le Monde\n- [Wikipédia](https://fr.wikipedia.org/wiki/Brest)',
     ],
     ['une adresse nue non citée', 'Sources :\n- [1]\n- https://fr.wikipedia.org/wiki/Brest'],
+    // La pastille ne montre pas les adresses : le propriétaire a pu les demander.
+    ['les adresses des pages citées, écrites en entier', `Sources :\n- ${ARTICLE}\n- ${FORECAST}`],
+    ['des adresses entre chevrons', `Sources :\n- <${ARTICLE}>`],
+    ['une source que le texte au-dessus ne cite pas', 'Sources : [1], [2], [3]'],
+    ['un mot qui n’est qu’un morceau du nom d’un site', 'Sources : [1] l’onde de tempête'],
+    ['un titre Markdown dans la section', '**Sources :** [2]\n\n## Prévisions\n\nMétéo Brest [2]'],
+    ['une entrée trop longue', `Sources :\n- [1] ${'tempête '.repeat(61)}`],
     [
       'un lien vers l’accueil du site seulement',
       'Sources :\n- [Le Monde](https://www.lemonde.fr/)',
@@ -141,6 +150,28 @@ describe('section finale de sources gardée', () => {
     expect(done(open)).toBe(open);
   });
 
+  it('garde une liste de sources que le texte au-dessus ne cite pas', () => {
+    const books: ReplySource[] = [
+      {
+        kind: 'web',
+        number: 1,
+        url: 'https://www.babelio.com/livres/Hugo-Les-Miserables/1',
+        title: 'Les Misérables - Victor Hugo - Babelio',
+        site: 'babelio.com',
+      },
+      {
+        kind: 'web',
+        number: 2,
+        url: 'https://www.babelio.com/livres/Hugo-Notre-Dame-de-Paris/2',
+        title: 'Notre-Dame de Paris - Victor Hugo - Babelio',
+        site: 'babelio.com',
+      },
+    ];
+    const text =
+      'Voici deux classiques à lire :\n\n## Références\n\n1. *Les Misérables*, Victor Hugo [1]\n2. *Notre-Dame de Paris*, Victor Hugo [2]';
+    expect(done(text, books)).toBe(text);
+  });
+
   it('garde tout quand la réponse n’a pas de sources affichées', () => {
     const text = `Une réponse.\n\n**Sources :**\n- Le Monde`;
     expect(done(text, [])).toBe(text);
@@ -179,9 +210,29 @@ describe('pendant que la réponse arrive', () => {
     expect(streaming(text)).toBe(text);
   });
 
-  it('montre une section en cours qui dit autre chose que les sources', () => {
+  it('attend la fin pour juger une section dont les sources ne sont pas toutes connues', () => {
+    // La source d'un lien n'est connue qu'une fois citée : elle peut l'être plus loin.
     const text = `${BODY}\n\nSources :\n- [Wikipédia](https://fr.wikipedia.org/wiki/Brest)\n- [1] Le`;
+    expect(streaming(text)).toBe(BODY);
+    expect(done(text)).toBe(text);
+  });
+
+  it('cache une section en cours avant même que des sources soient citées', () => {
+    expect(streaming('Une tempête.\n\nSources :\n- [1', [])).toBe('Une tempête.');
+  });
+
+  it.each([
+    ['une adresse écrite en entier', `Sources :\n- ${ARTICLE}\n- [2`],
+    ['un titre Markdown', 'Sources : [1]\n\n## Prévisions\n\nMét'],
+    ['un numéro sans source', 'Sources :\n- \\[5] Ouest-France\n- [2'],
+    ['une image', `Sources :\n- ![logo](${ARTICLE})\n- [2`],
+  ])('montre tout de suite une section qui ne répétera jamais les sources : %s', (_case, tail) => {
+    const text = `${BODY}\n\n${tail}`;
     expect(streaming(text)).toBe(text);
+  });
+
+  it('cache un trait suivi d’une ligne d’espaces insécables', () => {
+    expect(streaming(`${BODY}\n\n---\n\u00a0`)).toBe(BODY);
   });
 
   it('ne cache rien dans un bloc de code', () => {
@@ -195,15 +246,18 @@ describe('pendant que la réponse arrive', () => {
   });
 
   /**
-   * What the app shows at each piece of `text`, then once the reply has ended: nothing shown ever
-   * goes away again (the spaces at the end aside), so that the section never blinks.
+   * What the app shows at each piece of `text`, then once the reply has ended, renumbered with the
+   * sources it cites so far as the app does: nothing shown ever goes away again (the spaces at the
+   * end aside), so that the section never blinks.
    */
   function expectNoBlink(text: string): void {
     const shown: string[] = [];
     for (let length = 0; length <= text.length; length += 1) {
-      shown.push(streaming(text.slice(0, length)));
+      const cited = renumberCitations(text.slice(0, length), SOURCES);
+      shown.push(streaming(cited.text, cited.sources));
     }
-    shown.push(done(text));
+    const cited = renumberCitations(text, SOURCES);
+    shown.push(done(cited.text, cited.sources));
     for (let at = 1; at < shown.length; at += 1) {
       const later = shown[at] ?? '';
       for (const before of shown.slice(0, at)) {
@@ -228,6 +282,13 @@ describe('pendant que la réponse arrive', () => {
       `# Sous-titre\n\n${BODY}\n\n---\n\n**Souvenirs** : [2]\n\n***Sources***\n[1]`,
     ],
     ['un bloc de code', `${BODY}\n\n\`\`\`\nSources : [1]\n\`\`\`\n\nSources : [2]`],
+    ['une réponse qui ne cite qu’à la fin', 'Une tempête.\n\nSources :\n- [1] Le Monde\n'],
+    [
+      'une source citée dans la section seulement',
+      `Tempête [1].\n\nSources :\n- [Météo-France](${FORECAST})\n- [2] Météo-France`,
+    ],
+    ['une adresse écrite en entier', `${BODY}\n\nSources :\n- [1] Le Monde\n- ${ARTICLE}`],
+    ['un trait puis des espaces insécables', `${BODY}\n\n---\n\u00a0\n**Sources :**\n- [1]`],
   ])('ne fait jamais clignoter : %s', (_case, text) => {
     expectNoBlink(text);
   });
