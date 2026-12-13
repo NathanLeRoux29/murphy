@@ -6,6 +6,7 @@ import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createActionStore, type ActionStore } from './actions';
 import { createConversationStore, type ConversationStore } from './conversations';
+import { createExerciseStore, type ExerciseStore } from './exercises';
 import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
 import { createListStore, type ListStore } from './lists';
@@ -42,6 +43,8 @@ export interface Db {
   greetings: GreetingStore;
   /** The lists of the owner, and their items. */
   lists: ListStore;
+  /** The catalog of exercises, filled by `exercises:import`. */
+  exercises: ExerciseStore;
   /** The clock every store was built on: the one a service reads, never a second clock. */
   now(): number;
   /**
@@ -146,6 +149,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     googleConnection: createGoogleConnectionStore(db, now, afterErase),
     greetings,
     lists: createListStore(db, now, newId, afterErase),
+    exercises: createExerciseStore(db),
     now,
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),
