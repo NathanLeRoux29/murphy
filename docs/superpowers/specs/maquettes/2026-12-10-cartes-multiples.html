@@ -413,7 +413,12 @@ function lineFor(title, ok) {
   var line = document.createElement('button');
   line.type = 'button';
   line.className = 'mini ' + (ok ? 'ok' : 'struck');
-  line.innerHTML = '<span class="mk">' + (ok ? '✓' : '⊘') + '</span><b>' + (ok ? 'Créé' : 'Annulé') + '</b><span class="mt">· ' + title + '</span><span class="chev">›</span>';
+  [['span', 'mk', ok ? '✓' : '⊘'], ['b', '', ok ? 'Créé' : 'Annulé'], ['span', 'mt', '· ' + title], ['span', 'chev', '›']].forEach(function (part) {
+    var el = document.createElement(part[0]);
+    if (part[1]) el.className = part[1];
+    el.textContent = part[2];
+    line.appendChild(el);
+  });
   return line;
 }
 function settle(card, ok) {
