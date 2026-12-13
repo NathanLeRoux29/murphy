@@ -54,13 +54,15 @@ Toutes les tables sont nouvelles et passent par des migrations Drizzle, comme le
   - `check` : un point fait à la demande, valeur de 0 à 10.
 - **`training_programs`** : `id`, titre, objectif, date de début, nombre de semaines, phases (nom, semaine de début, semaine de fin), statut (`active` ou `archived`). Un seul programme est actif à la fois.
 - **`training_sessions`** : `id`, `programId`, numéro de semaine, jour, heure (facultative), type (`gym`, `home`, `run`, `trail`), titre, durée prévue, « pourquoi cette séance », statut (`planned`, `done` ou `skipped`), jour d'origine si la séance a été déplacée, `calendarEventId` (facultatif), blocs de course, date de mise à jour. Un bloc de course porte : un libellé, une durée ou une distance, un nombre de répétitions (facultatif), une allure minimale et une allure maximale en secondes par kilomètre, et un ressenti attendu.
-- **`training_session_exercises`** : `id`, `sessionId`, position, `exerciseId` (une entrée du catalogue, ou rien pour un exercice libre), nom, séries, répétitions ou durée par série, charge en kg (facultative), repos en secondes, conseil lié à une douleur (facultatif).
+- **`training_session_exercises`** : `id`, `sessionId`, position, `exerciseId` (une entrée du catalogue, ou rien pour un exercice libre ; texte sans clé étrangère tant que la table `exercises` n'existe pas, #326), nom, séries, répétitions ou durée par série, charge en kg (facultative), repos en secondes, conseil lié à une douleur (facultatif).
 - **`training_set_logs`** : `id`, `sessionExerciseId`, numéro de série, répétitions faites, charge, durée, date et heure.
 - **`training_run_logs`** : `sessionId`, distance en mètres, durée en secondes, dénivelé positif, fractions tenues, un mot.
 - **`training_feedback`** : `sessionId`, difficulté de 1 à 10, forme (`tired`, `normal`, `fresh`), un mot, date et heure.
 - **`exercises`** (le catalogue) : `id`, `slug`, nom en français, étapes en français, erreurs à éviter, muscles principaux et secondaires, matériel, niveau, chemins des deux images, source (`everkinetic` ou `murphy`) et licence.
 
-**Plafonds.** 1 programme actif et 20 archivés, 30 douleurs, 14 séances par semaine, 20 exercices par séance, 20 séries par exercice. Au-delà, l'outil ou la route refuse avec un message clair.
+**Plafonds.** 1 programme actif, 30 douleurs actives (les douleurs closes ne comptent pas), 14 séances par semaine et 2 par jour, 20 exercices par séance, 20 séries par exercice, et un même exercice du catalogue une seule fois par séance. Au-delà, l'outil ou la route refuse avec un message clair.
+
+**Programmes archivés.** Ils n'ont pas de plafond : créer un programme n'est jamais bloqué (décision du propriétaire, relecture de #325). Créer un programme archive le précédent.
 
 ## Le catalogue d'exercices
 
@@ -85,8 +87,9 @@ Comme le reste, elles sont toutes derrière le code d'accès.
 - **Déplacer, reporter, sauter.**
   - Ces trois actions faites depuis la page s'appliquent tout de suite : c'est le propriétaire qui les fait.
   - Si la séance a un événement dans l'agenda, son déplacement passe par une carte de proposition de l'agenda, qui existe déjà.
-- **Historique.** Les séances faites, par semaine. Les progrès d'un exercice : la charge de travail par séance.
-- **Lendemain matin.** La réponse de la notification (`better`, `same` ou `worse`) pour une douleur et une séance.
+  - Déplacée sans heure, une séance garde la sienne ; une heure vide l'efface.
+- **Historique.** Les séances faites du programme actif, en détail, par semaine, avec le nombre de séances prévues de chaque semaine. Les progrès d'un exercice : la charge de travail par séance, tous programmes confondus, les séances sautées écartées.
+- **Lendemain matin.** La réponse de la notification (`better`, `same` ou `worse`) pour une douleur notée pendant une séance faite.
 - **Catalogue.** Chercher un exercice, lire sa fiche, lire ses images.
 
 ## Outils de Murphy
