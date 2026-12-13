@@ -24,27 +24,23 @@ export interface TrainingStart {
 }
 
 /**
- * The start of a program, over the three stores of the training, in one transaction of the base.
- * `afterErase` runs once it is committed when a profile was replaced: inside the transaction, the
- * stores' own could not take the text before out of the write-ahead log.
+ * The start of a program, over the three stores of the training, in one transaction of the base
+ * (`transaction`, which takes a profile replaced out of the write-ahead log once committed).
  */
 export function createTrainingStart({
   profile,
   pains,
   programs,
   transaction,
-  afterErase,
 }: {
   profile: TrainingProfileStore;
   pains: TrainingPainStore;
   programs: TrainingProgramStore;
   transaction: <T>(fn: () => T) => T;
-  afterErase: () => void;
 }): TrainingStart {
   return {
     startProgram(input) {
-      const written = transaction(() => {
-        const replaced = profile.getProfile() !== undefined;
+      return transaction(() => {
         profile.putProfile(input.profile);
         const followed = new Set(
           pains
@@ -60,11 +56,8 @@ export function createTrainingStart({
           createdPains.push(pains.createPain({ zone }));
         }
         const program = programs.createProgram(input.program);
-        return { program, createdPains, replaced };
+        return { program, createdPains };
       });
-      // The profile before left the base.
-      if (written.replaced) afterErase();
-      return { program: written.program, createdPains: written.createdPains };
     },
   };
 }

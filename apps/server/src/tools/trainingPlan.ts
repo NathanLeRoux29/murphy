@@ -1,5 +1,7 @@
 import {
   addDays,
+  listNameKey,
+  MAX_TRAINING_CHANGE_LENGTH,
   DAYS_IN_A_WEEK,
   programWeekDays,
   calendarDaySchema,
@@ -16,17 +18,23 @@ import {
   trainingTitleSchema,
   trainingWeekNumberSchema,
   type TrainingLevel,
+  type TrainingPlannedExercise,
   type TrainingPlannedSession,
+  type TrainingRunBlock,
+  type TrainingSessionExercise,
   type TrainingSessionDetail,
 } from '@murphy/shared';
 import { z } from 'zod';
 
 import type { Db } from '../db/client.js';
+import { shortened } from '../text.js';
 import { SESSION_IN_PAST, WEEK_NOT_FOUND } from '../db/trainingError.js';
 import { ProposalGone } from './proposeAction.js';
 import type { ToolDefinition } from './registry.js';
 import {
   cardSession,
+  kg,
+  volume,
   carryCardOut,
   catalogHolds,
   TONES,
@@ -53,6 +61,9 @@ const FIRST_WEEK_PAST =
   'La première semaine du programme est déjà passée : fais-le commencer cette semaine ou plus tard.';
 const PROGRAM_CREATED = 'Programme créé';
 const WEEK_PAST = 'Cette semaine est déjà passée : propose la suivante.';
+const POSTPONED_AND_KEPT =
+  'Une séance ne peut pas être à la fois reportée et prévue de nouveau le même jour : retire-la ' +
+  'des séances prévues ou des séances à reporter.';
 const WEEK_UNCHANGED =
   'Cette semaine ne change rien : dis ce qui change, ou ce qui est reporté ou retiré.';
 
@@ -335,19 +346,117 @@ function weekPrint(db: Db, programId: string, weekNumber: number) {
     .map((session) => ({ id: session.id, updatedAt: session.updatedAt, status: session.status }));
 }
 
-/** The sessions of the week a card replaces, sorted: postponed, kept (planned again) or removed. */
+/** An exercise planned as a line reads it: « 3 × 10 à 16 kg », « 3 × 45 s ». */
+const workload = (exercise: TrainingSessionExercise | TrainingPlannedExercise) =>
+  exercise.loadKg === null ? volume(exercise) : `${volume(exercise)} à ${kg(exercise.loadKg)}`;
+
+/** What names an exercise across the two versions of a session: its entry, or its free name. */
+const exerciseKey = (exercise: { exerciseId: string | null; name: string }) =>
+  exercise.exerciseId ?? `free:${listNameKey(exercise.name)}`;
+
+/** The blocks of a run, their fields only, to compare two versions. */
+const blockPrint = (blocks: readonly TrainingRunBlock[]) =>
+  JSON.stringify(
+    blocks.map((block) => [
+      block.label,
+      block.durationSeconds,
+      block.distanceMeters,
+      block.repetitions,
+      block.paceMinSecondsPerKm,
+      block.paceMaxSecondsPerKm,
+      block.expectedFeeling,
+    ]),
+  );
+
+/**
+ * What changes in a session kept (planned again, same day, same title), one line each: its hour,
+ * its length, its exercises removed, added or changed (name, sets, repetitions, load, rest, tip),
+ * its blocks of run. None for a session kept as it is.
+ */
+function keptChanges(before: TrainingSessionDetail, after: TrainingPlannedSession): string[] {
+  const { title } = after;
+  const hour = (time: string | null) => (time === null ? 'aucune' : frenchTime(time));
+  const lines: string[] = [];
+  if (before.time !== after.time) {
+    lines.push(`${title} : heure ${hour(before.time)} → ${hour(after.time)}`);
+  }
+  if (before.plannedMinutes !== after.plannedMinutes) {
+    lines.push(
+      `${title} : ${String(before.plannedMinutes)} min → ${String(after.plannedMinutes)} min`,
+    );
+  }
+  const added = new Map(after.exercises.map((exercise) => [exerciseKey(exercise), exercise]));
+  const removed: string[] = [];
+  for (const exercise of before.exercises) {
+    const key = exerciseKey(exercise);
+    const again = added.get(key);
+    if (again === undefined) {
+      removed.push(`${title} : ${exercise.name} retiré`);
+      continue;
+    }
+    added.delete(key);
+    if (again.name !== exercise.name) lines.push(`${exercise.name} → ${again.name}`);
+    if (workload(again) !== workload(exercise)) {
+      lines.push(`${again.name} : ${workload(exercise)} → ${workload(again)}`);
+    }
+    if (again.restSeconds !== exercise.restSeconds) {
+      lines.push(
+        `${again.name} : repos ${String(exercise.restSeconds)} s → ${String(again.restSeconds)} s`,
+      );
+    }
+    if (again.painTip !== exercise.painTip) lines.push(`${again.name} : conseil revu`);
+  }
+  lines.push(...removed);
+  for (const exercise of added.values()) {
+    lines.push(`${title} : ${exercise.name} ajouté (${workload(exercise)})`);
+  }
+  if (blockPrint(before.runBlocks) !== blockPrint(after.runBlocks)) {
+    const count = after.runBlocks.length;
+    lines.push(`${title} : blocs de course revus (${String(count)} bloc${count > 1 ? 's' : ''})`);
+  }
+  return lines;
+}
+
+/** The lines of a card, each shortened, the last saying how many more past the cap. */
+function cappedLines(lines: readonly string[]): string[] {
+  const shown = lines.map((line) => shortened(line, MAX_TRAINING_CHANGE_LENGTH));
+  if (shown.length <= MAX_TRAINING_CARD_CHANGES) return shown;
+  const kept = shown.slice(0, MAX_TRAINING_CARD_CHANGES - 1);
+  return [...kept, `Et ${String(shown.length - kept.length)} autres changements`];
+}
+
+/**
+ * The sessions of the week a card replaces, sorted: postponed; kept (planned again, same day,
+ * same title), with what changes in them; or removed. A session both postponed and planned again
+ * is refused: it would be there twice.
+ */
 function weekFate(db: Db, program: { id: string }, args: WeekArgs, from: string) {
   const planned = db.training
     .week(program.id, args.weekNumber)
     .filter((session) => session.status === 'planned' && session.day >= from);
   const toPostpone = new Set(args.postponed);
-  const kept = (session: TrainingSessionDetail) =>
-    args.sessions.some((again) => again.day === session.day && again.title === session.title);
+  const unmatched = [...args.sessions];
+  const takeAgain = (session: TrainingSessionDetail) => {
+    const index = unmatched.findIndex(
+      (again) => again.day === session.day && again.title === session.title,
+    );
+    return index === -1 ? undefined : unmatched.splice(index, 1)[0];
+  };
+  const removed: TrainingSessionDetail[] = [];
+  const revised: string[] = [];
+  for (const session of planned.filter((candidate) => !toPostpone.has(candidate.id))) {
+    const again = takeAgain(session);
+    if (again === undefined) removed.push(session);
+    else revised.push(...keptChanges(session, again));
+  }
+  const postponed = planned.filter((session) => toPostpone.has(session.id));
+  if (postponed.some((session) => takeAgain(session) !== undefined)) {
+    throw trainingProposalRefusal(POSTPONED_AND_KEPT);
+  }
   return {
-    postponed: planned.filter((session) => toPostpone.has(session.id)).map(cardSession),
-    removed: planned
-      .filter((session) => !toPostpone.has(session.id) && !kept(session))
-      .map(cardSession),
+    postponed: postponed.map(cardSession),
+    removed: removed.map(cardSession),
+    revised: cappedLines(revised),
   };
 }
 
@@ -368,6 +477,7 @@ function weekDetail(
       (session) => `→ ${sessionName(session)} : reportée en semaine ${String(args.weekNumber + 1)}`,
     ),
     ...fate.removed.map((session) => `− ${sessionName(session)} : retirée`),
+    ...fate.revised.map((line) => `~ ${line}`),
     args.sessions.length === 0 ? 'Aucune séance prévue.' : 'Séances prévues :',
     ...sessionLines(args.sessions),
     `Les séances déjà faites ou sautées restent ; celles prévues à partir du ${frenchDay(days.from)} sont remplacées par celles-ci.`,
@@ -430,7 +540,13 @@ export function createTrainingWeekTool(): ToolDefinition<typeof weekParameters> 
         requireWritable(db, () =>
           db.training.replaceWeek(program.id, args.weekNumber, args.sessions, from, args.postponed),
         );
-        if (args.changes.length + fate.postponed.length + fate.removed.length === 0) {
+        if (
+          args.changes.length +
+            fate.postponed.length +
+            fate.removed.length +
+            fate.revised.length ===
+          0
+        ) {
           throw trainingProposalRefusal(WEEK_UNCHANGED);
         }
         return {
@@ -445,6 +561,7 @@ export function createTrainingWeekTool(): ToolDefinition<typeof weekParameters> 
             changes: args.changes,
             postponed: fate.postponed,
             removed: fate.removed,
+            revised: fate.revised,
           },
         };
       }),

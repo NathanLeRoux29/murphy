@@ -46,7 +46,6 @@ const program = {
 
 describe('createTrainingStart', () => {
   let sqlite: Database.Database;
-  let erased: number;
   let stores: {
     profile: ReturnType<typeof createTrainingProfileStore>;
     pains: ReturnType<typeof createTrainingPainStore>;
@@ -59,11 +58,7 @@ describe('createTrainingStart', () => {
     sqlite.pragma('foreign_keys = ON');
     const db = drizzle(sqlite, { schema });
     migrate(db, { migrationsFolder });
-    erased = 0;
-    // As the base does it: inside a transaction, nothing is committed yet and it waits.
-    const afterErase = () => {
-      if (!sqlite.inTransaction) erased += 1;
-    };
+    const afterErase = () => undefined;
     let clock = 1_000;
     const now = () => (clock += 1_000);
     let counter = 0;
@@ -76,7 +71,6 @@ describe('createTrainingStart', () => {
     start = createTrainingStart({
       ...stores,
       transaction: (fn) => sqlite.transaction(fn)(),
-      afterErase,
     });
   });
   afterEach(() => {
@@ -115,12 +109,5 @@ describe('createTrainingStart', () => {
       start.startProgram({ profile, painZones: [], program: { ...program, weeks: 0 } }),
     ).toThrow(TrainingError);
     expect(stores.profile.getProfile()).toBeUndefined();
-  });
-
-  it('takes the profile replaced out of the base once all is written', () => {
-    start.startProgram({ profile, painZones: [], program });
-    expect(erased).toBe(0);
-    start.startProgram({ profile, painZones: [], program });
-    expect(erased).toBe(1);
   });
 });

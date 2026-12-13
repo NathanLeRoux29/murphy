@@ -124,6 +124,35 @@ describe('createDb', { timeout: 20_000 }, () => {
       db.close();
     });
 
+    it('leaves no trace of the profile a new program replaced', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      const marker = 'Objectif effacé kwzqvx';
+      const availability = {
+        sessionsPerWeek: 3,
+        maxWeekdayMinutes: 60,
+        maxWeekendMinutes: 120,
+        excludedWeekdays: [],
+      };
+      const program = {
+        title: 'Remise en forme',
+        goal: 'Courir',
+        startDay: '2026-12-14',
+        weeks: 4,
+        phases: [{ name: 'Reprise', startWeek: 1, endWeek: 4 }],
+        sessions: [],
+      };
+      db.training.putProfile({ goal: marker, level: 'beginner', availability });
+      expect(stored(file, marker)).toBe(true);
+      db.training.startProgram({
+        profile: { goal: 'Courir', level: 'beginner', availability },
+        painZones: [],
+        program,
+      });
+      expect(stored(file, marker)).toBe(false);
+      db.close();
+    });
+
     it('leaves no trace of a text rewritten inside a transaction, once it is committed', () => {
       const file = path.join(dir, 'secure.sqlite');
       const db = createDb(file, { migrationsFolder });

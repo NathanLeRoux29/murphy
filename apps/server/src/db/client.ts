@@ -130,7 +130,11 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
    * Once text is erased: the deleted pages, overwritten by `secure_delete`, are copied into the
    * file and the write-ahead log is emptied, so that the text stays in neither while the server
    * runs. Inside a transaction it waits for the commit of the outermost one (`transaction`):
-   * nothing is committed yet.
+   * nothing is committed yet. Only `transaction` runs it on its commit: an erasure asked inside a
+   * transaction opened otherwise (a store's own `db.transaction` of the driver wrapping other
+   * stores) stays pending until the next transaction `transaction` wraps, or the next erasure
+   * outside any. To wrap several stores
+   * in one transaction, always go through `transaction`, never a transaction of the driver.
    */
   let erasePending = false;
   const afterErase = () => {
@@ -198,7 +202,6 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
         pains: trainingPains,
         programs: trainingPrograms,
         transaction,
-        afterErase,
       }),
     },
     now,

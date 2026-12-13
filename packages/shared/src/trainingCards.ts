@@ -142,8 +142,9 @@ function ofTheWeek(
 
 /**
  * « Semaine N »: the week proposed, from its first day to its last (seven days at most), its
- * sessions within those days, two a day at most, what changes, and the sessions planned it
- * postpones to the week after or removes, which the server lists — one line at least in all.
+ * sessions within those days, two a day at most, what changes, the sessions planned it postpones
+ * to the week after or removes, and what changes in those it keeps — the last three listed by the
+ * server; one line at least in all.
  */
 const weekCardSchema = z
   .object({
@@ -155,10 +156,14 @@ const weekCardSchema = z
     changes: z.array(trainingChangeSchema).max(MAX_TRAINING_CARD_CHANGES),
     postponed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
     removed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
+    /** What changes in the sessions it keeps (same day, same title), one line each. */
+    revised: z.array(cleanLineSchema(MAX_TRAINING_CHANGE_LENGTH)).max(MAX_TRAINING_CARD_CHANGES),
   })
-  .refine((card) => card.changes.length + card.postponed.length + card.removed.length > 0, {
-    error: 'A week card that shows no change.',
-  })
+  .refine(
+    (card) =>
+      card.changes.length + card.postponed.length + card.removed.length + card.revised.length > 0,
+    { error: 'A week card that shows no change.' },
+  )
   .refine(
     (card) =>
       ofTheWeek(card, card.postponed) &&

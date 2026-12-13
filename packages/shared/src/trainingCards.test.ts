@@ -197,6 +197,7 @@ describe('trainingCardSchema · week', () => {
     changes,
     postponed: [],
     removed: [],
+    revised: [],
     ...overrides,
   });
 
@@ -219,6 +220,19 @@ describe('trainingCardSchema · week', () => {
     refuses(week({ removed: [planned4({ weekNumber: 3 })] }));
     refuses(week({ postponed: [planned4({ day: '2026-12-20' })] }));
     refuses(week({ postponed: [planned4(), planned4()] }));
+  });
+
+  it('shows what changes in the sessions it keeps, as the server writes it', () => {
+    const revised = ['Squat : 3 × 10 à 16 kg → 8 × 10 à 40 kg'];
+    expect(trainingCardSchema.parse(week({ changes: [], revised }))).toEqual(
+      week({ changes: [], revised }),
+    );
+    refuses(week({ revised: undefined }));
+    refuses(week({ revised: [' \u200B '] }));
+    refuses(week({ revised: ['a'.repeat(MAX_TRAINING_CHANGE_LENGTH + 1)] }));
+    refuses(
+      week({ revised: Array.from({ length: MAX_TRAINING_CARD_CHANGES + 1 }, () => 'Squat') }),
+    );
   });
 
   it('caps the changes, none needed when it postpones or removes a session', () => {

@@ -170,6 +170,29 @@ export function frenchTime(time: string): string {
   return minutes === '00' ? hour : `${hour} ${minutes}`;
 }
 
+const numbers = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+
+/** A number as a card reads it: « 16,5 ». */
+export function frenchNumber(value: number): string {
+  return numbers.format(value);
+}
+
+/** A load as a card reads it: « 16,5 kg », or « sans charge ». */
+export function kg(load: number | null): string {
+  return load === null ? 'sans charge' : `${frenchNumber(load)} kg`;
+}
+
+/** The volume of an exercise as a card reads it: « 3 × 10 », « 3 × 45 s ». */
+export function volume(exercise: {
+  sets: number;
+  reps: number | null;
+  durationSeconds: number | null;
+}): string {
+  const each =
+    exercise.reps === null ? `${String(exercise.durationSeconds ?? 0)} s` : String(exercise.reps);
+  return `${String(exercise.sets)} × ${each}`;
+}
+
 /** A day and its hour when it has one: « lun. 14 déc., 18 h 30 ». */
 export function frenchWhen(day: string, time: string | null): string {
   return time === null ? frenchDay(day) : `${frenchDay(day)}, ${frenchTime(time)}`;

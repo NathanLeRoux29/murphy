@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { toolContext } from '../../test/toolContext.js';
 import {
   gym,
+  LUNGE_ID,
   PROFILE,
   run,
   trainingBench,
@@ -321,6 +322,7 @@ describe('the planning tools of the training', () => {
         changes,
         postponed: [],
         removed: [gymCard(gymId), runCard(runId)],
+        revised: [],
       });
       for (const part of [
         'Du mer. 16 déc. au dim. 20 déc.',
@@ -376,6 +378,68 @@ describe('the planning tools of the training', () => {
       expect(bench.db.training.week(programId, 1).map((session) => session.title)).toEqual([
         'Footing',
       ]);
+    });
+
+    it('lists itself what changes in a session kept, and nothing for one kept as it is', async () => {
+      const { gymId, runId } = bench.seedProgram();
+      const squat = nthExercise(gym(), 0);
+      const kept = gym({
+        time: '19:00',
+        plannedMinutes: 75,
+        exercises: [
+          { ...squat, sets: 8, loadKg: 40, restSeconds: 120 },
+          { ...squat, exerciseId: LUNGE_ID, name: 'Fente avant', loadKg: null },
+        ],
+      });
+      const { action } = await bench.call({ weekNumber: 1, sessions: [kept, run()], changes: [] });
+      const revised = [
+        'Salle · bas du corps : heure 18 h 30 → 19 h',
+        'Salle · bas du corps : 60 min → 75 min',
+        'Squat avec haltères : 3 × 10 à 16 kg → 8 × 10 à 40 kg',
+        'Squat avec haltères : repos 90 s → 120 s',
+        'Salle · bas du corps : Gainage retiré',
+        'Salle · bas du corps : Fente avant ajouté (3 × 10)',
+      ];
+      expect(action?.proposal.training).toMatchObject({ postponed: [], removed: [], revised });
+      for (const line of revised) expect(action?.proposal.detail).toContain(`~ ${line}`);
+      expect(action?.proposal.detail).not.toContain('Footing :');
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      expect(bench.db.training.getSession(gymId)).toBeUndefined();
+      expect(bench.db.training.getSession(runId)).toBeUndefined();
+    });
+
+    it('lists the blocks of a run kept but revised', async () => {
+      bench.seedProgram();
+      const block = run().runBlocks[0];
+      if (block === undefined) throw new Error('No block.');
+      const { action } = await bench.call({
+        weekNumber: 1,
+        sessions: [gym(), run({ runBlocks: [{ ...block, durationSeconds: 3_000 }] })],
+        changes: [],
+      });
+      expect(action?.proposal.training).toMatchObject({
+        revised: ['Footing : blocs de course revus (1 bloc)'],
+      });
+    });
+
+    it('refuses a week that changes nothing, and a session both postponed and kept', async () => {
+      const { gymId } = bench.seedProgram();
+      const same = await bench.call({ weekNumber: 1, sessions: [gym(), run()], changes: [] });
+      expect(same.result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('ne change rien') as unknown,
+      });
+      const both = await bench.call({
+        weekNumber: 1,
+        sessions: [gym(), run()],
+        postponed: [gymId],
+        changes,
+      });
+      expect(both.result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('à la fois reportée et prévue de nouveau') as unknown,
+      });
+      expect(both.action).toBeUndefined();
     });
 
     it('refuses to postpone a session not planned in the week, or past the last week', async () => {

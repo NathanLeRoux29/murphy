@@ -40,6 +40,9 @@ import type { ToolContext, ToolResult } from './registry.js';
 import type { ToolDefinition } from './registry.js';
 import {
   carryCardOut,
+  frenchNumber,
+  kg,
+  volume,
   catalogHolds,
   TONES,
   NO_ACTION,
@@ -90,11 +93,6 @@ const FORMS: Record<TrainingForm, string> = {
   normal: 'normale',
   fresh: 'en forme',
 };
-
-const numbers = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
-
-/** A load as a card reads it: « 16,5 kg », or « sans charge ». */
-const kg = (load: number | null) => (load === null ? 'sans charge' : `${numbers.format(load)} kg`);
 
 /** A length of time in seconds as a card reads it: « 45 s », « 12 min », « 1 h 05 ». */
 function duration(seconds: number): string {
@@ -204,13 +202,6 @@ function adjustmentOf(db: Db, args: ChangeArgs) {
     ...(exercises == null ? {} : { exercises }),
     ...(args.runBlocks == null ? {} : { runBlocks: args.runBlocks }),
   };
-}
-
-/** The volume of an exercise as a card reads it: « 3 × 10 », « 3 × 45 s ». */
-function volume(exercise: { sets: number; reps: number | null; durationSeconds: number | null }) {
-  const each =
-    exercise.reps === null ? `${String(exercise.durationSeconds ?? 0)} s` : String(exercise.reps);
-  return `${String(exercise.sets)} × ${each}`;
 }
 
 /** The tone of a change of a number: more is up, less is down. */
@@ -510,7 +501,7 @@ function setText(set: TrainingSetDone): string {
 /** A run as a card reads it: « 6,5 km en 45 min · D+ 80 m ». */
 function runText(ran: TrainingRunDone): string {
   const distance =
-    ran.distanceMeters === null ? '' : `${numbers.format(ran.distanceMeters / 1_000)} km en `;
+    ran.distanceMeters === null ? '' : `${frenchNumber(ran.distanceMeters / 1_000)} km en `;
   const parts = [`${distance}${duration(ran.durationSeconds)}`];
   if (ran.elevationGainMeters !== null) parts.push(`D+ ${String(ran.elevationGainMeters)} m`);
   if (ran.intervalsDone !== null) parts.push(`${String(ran.intervalsDone)} fractions tenues`);
