@@ -90,7 +90,7 @@ const instantOr = (at: string | undefined, now: () => number) =>
 const plannedSessionsSchema = z.array(trainingPlannedSessionSchema).max(MAX_SESSIONS_PER_WEEK);
 
 /** What a new program holds: the program itself, and the sessions of its first week. */
-export interface TrainingProgramInput {
+interface TrainingProgramInput {
   title: string;
   goal: string;
   startDay: string;
@@ -100,7 +100,7 @@ export interface TrainingProgramInput {
 }
 
 /** A week of the history: its sessions done, with their feeling. */
-export interface TrainingHistoryWeek {
+interface TrainingHistoryWeek {
   weekNumber: number;
   sessions: { session: TrainingSession; feedback: TrainingFeedback | null }[];
 }
