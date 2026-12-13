@@ -523,8 +523,13 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             stream.send({ type: 'tool-start', toolCallId, tool, label });
           }
         } else if (chunk.type === 'tool-result') {
-          const { toolCallId, tool, state, list } = chunk;
-          const label = activity.finish(toolCallId, chunk.label, state, list);
+          const { toolCallId, tool, state } = chunk;
+          const cards = {
+            ...(chunk.list === undefined ? {} : { list: chunk.list }),
+            ...(chunk.reminder === undefined ? {} : { reminder: chunk.reminder }),
+            ...(chunk.timer === undefined ? {} : { timer: chunk.timer }),
+          };
+          const label = activity.finish(toolCallId, chunk.label, state, cards);
           if (label !== undefined) {
             activitySaved = true;
             db.messages.setActivity(assistantMessageId, activity.entries());
@@ -534,7 +539,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
               tool,
               label,
               state,
-              ...(list === undefined ? {} : { list }),
+              ...cards,
             });
           }
         }

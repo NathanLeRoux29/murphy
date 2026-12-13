@@ -4,6 +4,7 @@ import { displayTextSchema, toolNameSchema } from './display';
 import { isKnownMemoryEventKind, memoryEventSchema } from './memory';
 import { isVisibleText } from './text';
 import { listToolResultSchema } from './lists';
+import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 
 const streamErrorCodeSchema = z.enum([
   'llm_error',
@@ -65,9 +66,13 @@ const toolResultEventSchema = z.object({
    * The structured result of an action of Murphy on the lists (`listToolResultSchema`), for the
    * small card the app shows in the conversation; absent from an older server, from a tool
    * without such a result, and read as absent from a card this version cannot read — one a
-   * newer server sends, say. The bubble survives it.
+   * newer server sends, say. The bubble survives it. `reminder` and `timer` hold the cards of
+   * the reminders and the timers (`reminderToolResultSchema`, `timerToolResultSchema`) the same
+   * way.
    */
   list: listToolResultSchema.optional().catch(undefined),
+  reminder: reminderToolResultSchema.optional().catch(undefined),
+  timer: timerToolResultSchema.optional().catch(undefined),
 });
 
 /** Murphy proposed an action: the card, waiting for the owner (`pending`). */

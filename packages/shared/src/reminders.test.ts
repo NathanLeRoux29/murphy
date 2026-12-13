@@ -10,8 +10,10 @@ import {
   reminderDoneRequestSchema,
   reminderListResponseSchema,
   reminderSchema,
+  reminderToolResultSchema,
   snoozeReminderRequestSchema,
   timerListResponseSchema,
+  timerToolResultSchema,
   timerSchema,
   updateReminderRequestSchema,
 } from './reminders';
@@ -263,6 +265,101 @@ describe('lists', () => {
   it('refuses a list without its field, like every response schema', () => {
     expect(reminderListResponseSchema.safeParse({}).success).toBe(false);
     expect(timerListResponseSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('reminderToolResultSchema', () => {
+  /** A reminder card, as the reminders tool returns one (its text plain, for the app). */
+  function card(
+    action = 'created',
+    overrides: Partial<Record<string, unknown>> = {},
+  ): Record<string, unknown> {
+    return {
+      action,
+      reminder: {
+        id: ID,
+        text: 'Sortir les poubelles',
+        dueAt: '2026-12-14T08:00:00.000Z',
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'weekly', weekdays: [1] },
+        seriesTime: '08:00',
+        ...overrides,
+      },
+    };
+  }
+
+  it('accepts the card of a created reminder', () => {
+    expect(reminderToolResultSchema.parse(card())).toEqual(card());
+  });
+
+  it('accepts the card of a cancelled reminder', () => {
+    expect(reminderToolResultSchema.parse(card('cancelled'))).toEqual(card('cancelled'));
+  });
+
+  it('refuses an unknown action', () => {
+    expect(reminderToolResultSchema.safeParse(card('renamed')).success).toBe(false);
+  });
+
+  it('refuses a card whose text carries a hidden character or a line break', () => {
+    expect(
+      reminderToolResultSchema.safeParse(card('created', { text: 'invisi\u200Bble' })).success,
+    ).toBe(false);
+    expect(
+      reminderToolResultSchema.safeParse(card('created', { text: 'deux\nlignes' })).success,
+    ).toBe(false);
+  });
+
+  it('refuses a card whose instant carries an offset, or whose repetition is unknown', () => {
+    expect(
+      reminderToolResultSchema.safeParse(card('created', { dueAt: '2026-12-14T08:00:00+01:00' }))
+        .success,
+    ).toBe(false);
+    expect(
+      reminderToolResultSchema.safeParse(
+        card('created', { repeat: { kind: 'weekly', weekdays: [9] } }),
+      ).success,
+    ).toBe(false);
+  });
+});
+
+describe('timerToolResultSchema', () => {
+  /** A timer card, as the timers tool returns one (its label plain, for the app). */
+  function card(
+    action = 'launched',
+    overrides: Partial<Record<string, unknown>> = {},
+  ): Record<string, unknown> {
+    return {
+      action,
+      timer: {
+        id: ID,
+        label: 'Pâtes',
+        endsAt: '2026-12-14T08:12:00.000Z',
+        durationMs: 12 * 60 * 1_000,
+        ...overrides,
+      },
+    };
+  }
+
+  it('accepts the card of a launched timer, with or without a label', () => {
+    expect(timerToolResultSchema.parse(card())).toEqual(card());
+    expect(timerToolResultSchema.parse(card('launched', { label: null }))).toEqual(
+      card('launched', { label: null }),
+    );
+  });
+
+  it('accepts the card of a stopped timer, without the duration it no longer shows', () => {
+    const stopped = {
+      action: 'cancelled',
+      timer: { id: ID, label: 'Pâtes', endsAt: '2026-12-14T08:12:00.000Z' },
+    };
+    expect(timerToolResultSchema.parse(stopped)).toEqual(stopped);
+  });
+
+  it('refuses an unknown action and a duration out of bounds', () => {
+    expect(timerToolResultSchema.safeParse(card('renamed')).success).toBe(false);
+    expect(timerToolResultSchema.safeParse(card('launched', { durationMs: 999 })).success).toBe(
+      false,
+    );
   });
 });
 

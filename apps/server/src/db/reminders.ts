@@ -8,6 +8,7 @@ import {
   reminderRepeatSchema,
   reminderSchema,
   reminderTextSchema,
+  timeOfDaySchema,
   timerSchema,
   type Reminder,
   type ReminderRepeat,
@@ -108,6 +109,13 @@ function checkedRepeat(repeat: ReminderRepeat): ReminderRepeat {
   return parsed.data;
 }
 
+/** The hour of a series, as `HH:mm` gives it, in minutes from midnight. */
+function checkedSeriesMinutes(seriesTime: string): number {
+  const parsed = timeOfDaySchema.safeParse(seriesTime);
+  if (!parsed.success) throw new ReminderError('invalid', 'Heure de la série invalide.');
+  return Number(parsed.data.slice(0, 2)) * 60 + Number(parsed.data.slice(3));
+}
+
 function checkedDueAt(dueAt: number): number {
   if (!Number.isFinite(dueAt)) throw new ReminderError('invalid', 'Date du rappel invalide.');
   return dueAt;
@@ -136,13 +144,16 @@ export interface ReminderStore {
   count(): number;
   /**
    * A reminder, from its text, the instant of its first ring, its time zone and its repetition.
-   * A repeating one whose instant has gone by is set on its next occurrence at once.
+   * A repeating one whose instant has gone by is set on its next occurrence at once. The hour of
+   * the series is the one of `dueAt` in the zone, unless `seriesTime` says it: the hour asked
+   * when the change of clock carried the first ring past a gap (02:30 rung at 03:30).
    */
   create(input: {
     text: string;
     dueAt: number;
     timeZone: string;
     repeat: ReminderRepeat;
+    seriesTime?: string;
   }): Reminder;
   /**
    * Changes the text, the instant, the time zone or the repetition of an active reminder: the
@@ -266,12 +277,14 @@ export function createReminderStore(
       const text = checkedText(input.text, INVALID_REMINDER_TEXT);
       const repeat = checkedRepeat(input.repeat);
       const dueAt = checkedDueAt(input.dueAt);
+      const seriesMinutes =
+        input.seriesTime === undefined ? undefined : checkedSeriesMinutes(input.seriesTime);
       if (!isValidTimeZone(input.timeZone)) throw new ReminderError('invalid_zone', INVALID_ZONE);
       return db.transaction(() => {
         let dueAtMs = dueAt;
         // The hour of the series is the one asked for, and a repeating one stands on its rule:
         // a Monday-and-Wednesday asked for a Tuesday rings on the Wednesday, at the hour asked.
-        const anchorMinutes = minutesOfDay(dueAtMs, input.timeZone);
+        const anchorMinutes = seriesMinutes ?? minutesOfDay(dueAtMs, input.timeZone);
         if (repeat.kind !== 'none') {
           if (dueAtMs <= now()) {
             // Created late: the first ring is the next occurrence, never a burst of missed ones.

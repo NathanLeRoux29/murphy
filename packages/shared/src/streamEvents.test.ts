@@ -277,6 +277,22 @@ const TOOL_CALL_ID = '11111111-2222-4333-8444-555555555555';
 const LIST_ID = '22222222-3333-4444-8555-666666666666';
 const ITEM_ID = '33333333-4444-4555-8666-777777777777';
 const ITEM = { id: ITEM_ID, text: 'Du lait', checked: false };
+/** The reminder a card of the reminders tool shows, as the event carries it. */
+const REMINDER_CARD = {
+  id: '44444444-5555-4666-8777-888888888888',
+  text: 'Sortir les poubelles',
+  dueAt: '2026-12-14T08:00:00.000Z',
+  timeZone: 'Europe/Paris',
+  repeat: { kind: 'weekly' as const, weekdays: [1] },
+  seriesTime: '08:00',
+};
+/** The timer a card of the timers tool shows. */
+const TIMER_CARD = {
+  id: REMINDER_CARD.id,
+  label: 'Pâtes',
+  endsAt: '2026-12-14T08:12:00.000Z',
+  durationMs: 720_000,
+};
 const ACTION_ID = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 /** An action Murphy proposed, waiting for the owner. */
 const ACTION = {
@@ -349,6 +365,20 @@ describe('decodeStreamEvent', () => {
       label: 'a ajouté des éléments à « Courses »',
       state: 'done',
       list: { action: 'added', list: { id: LIST_ID, name: 'Courses' }, items: [ITEM] },
+    },
+    {
+      type: 'tool-result',
+      toolCallId: TOOL_CALL_ID,
+      label: 'a créé le rappel « Sortir les poubelles »',
+      state: 'done',
+      reminder: { action: 'created', reminder: REMINDER_CARD },
+    },
+    {
+      type: 'tool-result',
+      toolCallId: TOOL_CALL_ID,
+      label: 'a lancé un minuteur de 12 min',
+      state: 'done',
+      timer: { action: 'launched', timer: TIMER_CARD },
     },
     {
       type: 'tool-start',
@@ -568,6 +598,25 @@ describe('decodeStreamEvent', () => {
       state: 'done',
     });
   });
+
+  it.each(['reminder', 'timer'] as const)(
+    'ignores an unreadable %s card of a tool-result, the bubble staying',
+    (field) => {
+      const data = JSON.stringify({
+        type: 'tool-result',
+        toolCallId: TOOL_CALL_ID,
+        label: 'a fini',
+        state: 'done',
+        [field]: { action: 'renamed' },
+      });
+      expect(decodeStreamEvent(`data: ${data}\n\n`)).toEqual({
+        type: 'tool-result',
+        toolCallId: TOOL_CALL_ID,
+        label: 'a fini',
+        state: 'done',
+      });
+    },
+  );
 
   it.each(['', 'a b', 'x'.repeat(65), 'été', 42])(
     'rejects a tool event whose tool name is malformed (%j)',
