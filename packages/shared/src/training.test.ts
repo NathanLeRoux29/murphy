@@ -750,9 +750,9 @@ describe('trainingWeekResponseSchema', () => {
 
   it('reads the program and a week of 14 sessions at most', () => {
     const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, (_, i) => sessionOfWeek(i + 10));
-    accepts(trainingWeekResponseSchema, { program: program(), weekNumber: 3, sessions });
+    accepts(trainingWeekResponseSchema, { program: program({ id: ID2 }), weekNumber: 3, sessions });
     refuses(trainingWeekResponseSchema, {
-      program: program(),
+      program: program({ id: ID2 }),
       weekNumber: 3,
       sessions: [...sessions, sessionOfWeek(99)],
     });
@@ -775,12 +775,33 @@ describe('trainingWeekResponseSchema', () => {
     });
     refuses(trainingWeekResponseSchema, { program: program(), weekNumber: 13, sessions: [] });
   });
+
+  it('refuses a session of another program', () => {
+    accepts(trainingWeekResponseSchema, {
+      program: program({ id: ID2 }),
+      weekNumber: 3,
+      sessions: [sessionOfWeek(1)],
+    });
+    refuses(trainingWeekResponseSchema, {
+      program: program({ id: ID3 }),
+      weekNumber: 3,
+      sessions: [sessionOfWeek(1)],
+    });
+  });
 });
 
 describe('trainingActiveProgramResponseSchema', () => {
   it('reads the active program and its current week', () => {
     accepts(trainingActiveProgramResponseSchema, {
-      program: program(),
+      program: program({ id: ID2 }),
+      currentWeek: 3,
+      sessions: [{ ...detail(), exercises: [] }],
+    });
+  });
+
+  it('refuses a session of another program', () => {
+    refuses(trainingActiveProgramResponseSchema, {
+      program: program({ id: ID3 }),
       currentWeek: 3,
       sessions: [{ ...detail(), exercises: [] }],
     });
@@ -831,6 +852,22 @@ describe('trainingHistoryResponseSchema', () => {
     expect(parsed.weeks[0]?.sessions).toHaveLength(2);
   });
 
+  it('leaves out a session that is not done', () => {
+    expect(
+      trainingHistoryResponseSchema.parse({
+        weeks: [
+          {
+            weekNumber: 3,
+            sessions: [
+              { session: session({ status: 'planned' }), feedback: null },
+              { session: session({ status: 'skipped', id: ID3 }), feedback: null },
+            ],
+          },
+        ],
+      }).weeks[0]?.sessions,
+    ).toEqual([]);
+  });
+
   it('refuses a feeling of another session', () => {
     expect(
       trainingHistoryResponseSchema.parse({
@@ -849,7 +886,9 @@ describe('trainingHistoryResponseSchema', () => {
   it('refuses a session of another week', () => {
     expect(
       trainingHistoryResponseSchema.parse({
-        weeks: [{ weekNumber: 2, sessions: [{ session: session(), feedback: null }] }],
+        weeks: [
+          { weekNumber: 2, sessions: [{ session: session({ status: 'done' }), feedback: null }] },
+        ],
       }).weeks[0]?.sessions,
     ).toEqual([]);
   });
@@ -969,6 +1008,10 @@ describe('trainingRunLogRequestSchema', () => {
     });
     refuses(trainingRunLogRequestSchema, {});
   });
+
+  it('reads an empty note as none', () => {
+    expect(trainingRunLogRequestSchema.parse({ durationSeconds: 2780, note: ' ' }).note).toBe(null);
+  });
 });
 
 describe('trainingFeedbackSchema', () => {
@@ -996,6 +1039,12 @@ describe('trainingFeedbackRequestSchema', () => {
         pains: [{ painId: ID, value: 2 }],
       }),
     ).toEqual({ difficulty: 7, form: 'fresh', note: null, pains: [{ painId: ID, value: 2 }] });
+  });
+
+  it('reads an empty note as none', () => {
+    expect(
+      trainingFeedbackRequestSchema.parse({ difficulty: 5, form: 'tired', note: '\u200B ' }).note,
+    ).toBe(null);
   });
 
   it('takes no pain by default', () => {
@@ -1216,6 +1265,14 @@ describe('trainingExerciseSearchQuerySchema', () => {
       muscle: 'dos',
       limit: 20,
     });
+  });
+
+  it('reads an empty limit as the default', () => {
+    expect(trainingExerciseSearchQuerySchema.parse({ q: 'squat', limit: '' })).toEqual({
+      q: 'squat',
+      limit: 20,
+    });
+    expect(trainingExerciseSearchQuerySchema.parse({ q: 'squat', limit: ' ' }).limit).toBe(20);
   });
 
   it('bounds the number of results, and the length of a criterion', () => {

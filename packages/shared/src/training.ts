@@ -24,7 +24,7 @@ export const MAX_TRAINING_PAINS = 30;
 export const MAX_SESSIONS_PER_WEEK = 14;
 
 /** The sessions of one day: the cap of a week rests on it. */
-const MAX_SESSIONS_PER_DAY = 2;
+export const MAX_SESSIONS_PER_DAY = 2;
 
 /** The exercises of one session. */
 export const MAX_EXERCISES_PER_SESSION = 20;
@@ -198,6 +198,22 @@ export const trainingAvailabilitySchema = z
       MAX_SESSIONS_PER_DAY * (7 - availability.excludedWeekdays.length),
     { error: 'More sessions than the days left can hold.' },
   );
+
+/** Whether no day holds more than two sessions (`MAX_SESSIONS_PER_DAY`). */
+export function trainingSessionsFitDays(sessions: readonly { day: string }[]): boolean {
+  const perDay = new Map<string, number>();
+  for (const { day } of sessions) {
+    const count = (perDay.get(day) ?? 0) + 1;
+    if (count > MAX_SESSIONS_PER_DAY) return false;
+    perDay.set(day, count);
+  }
+  return true;
+}
+
+/** The error of a day holding too many sessions (`trainingSessionsFitDays`). */
+export const TRAINING_SESSIONS_PER_DAY_RULE = {
+  error: 'More than two sessions on one day.',
+} as const;
 
 const profileFields = {
   goal: trainingGoalSchema,
@@ -638,7 +654,7 @@ const weekSessionsSchema = z.array(trainingSessionDetailSchema).max(MAX_SESSIONS
 
 /**
  * Whether a week fits its program: none without a program; with one, a week of the program, its
- * sessions all of that week.
+ * sessions all of that week and of that program.
  */
 function weekFitsProgram(week: {
   program: TrainingProgram | null;
@@ -649,14 +665,18 @@ function weekFitsProgram(week: {
     return week.program === week.weekNumber && week.sessions.length === 0;
   }
   const { weekNumber } = week;
+  const programId = week.program.id;
   return (
     weekNumber <= week.program.weeks &&
-    week.sessions.every((session) => session.weekNumber === weekNumber)
+    week.sessions.every(
+      (session) => session.weekNumber === weekNumber && session.programId === programId,
+    )
   );
 }
 
 const WEEK_RULE = {
-  error: 'A week past its program, a session of another week, or sessions without a program.',
+  error:
+    'A week past its program, a session of another week or program, or sessions without a program.',
 } as const;
 
 /**
@@ -688,16 +708,20 @@ export const trainingActiveProgramResponseSchema = z
   })
   .refine((active) => weekFitsProgram({ ...active, weekNumber: active.currentWeek }), WEEK_RULE);
 
-/** A session done, as the history lists it: with its feeling, `null` when none was given. */
+/**
+ * A session done, as the history lists it: with its feeling, `null` when none was given. The
+ * history holds the sessions `done` alone: a planned or skipped one is not.
+ */
 const historySessionSchema = z
   .object({ session: trainingSessionSchema, feedback: trainingFeedbackSchema.nullable() })
+  .refine((done) => done.session.status === 'done', { error: 'A session not done.' })
   .refine((done) => done.feedback === null || done.feedback.sessionId === done.session.id, {
     error: 'A feeling of another session.',
   });
 
 /**
- * A week of the history: its sessions done read one by one — a damaged one, or one of another
- * week, is left out.
+ * A week of the history: its sessions done read one by one — a damaged one, one not done, or one
+ * of another week, is left out.
  */
 const historyWeekSchema = z
   .object({ weekNumber: trainingWeekNumberSchema, sessions: readEach(historySessionSchema) })
@@ -775,23 +799,23 @@ export const trainingSetLogRequestSchema = z
   })
   .refine(setDoneHasMeasure, SET_DONE_RULE);
 
-/** A run noted: its duration, the rest when known. */
+/** A run noted: its duration, the rest when known (an empty note is none). */
 export const trainingRunLogRequestSchema = z.object({
   distanceMeters: runDoneFields.distanceMeters.default(null),
   durationSeconds: runDoneFields.durationSeconds,
   elevationGainMeters: runDoneFields.elevationGainMeters.default(null),
   intervalsDone: runDoneFields.intervalsDone.default(null),
-  note: runDoneFields.note.default(null),
+  note: optionalNoteSchema.default(null),
 });
 
 /** A pain during the session, as the feeling screen asks it: each pain followed at most once. */
 const painDuringSchema = z.object({ painId: z.uuid(), value: trainingPainIntensitySchema });
 
-/** The feeling at the end of a session, with the pains during it. */
+/** The feeling at the end of a session, with the pains during it (an empty note is none). */
 export const trainingFeedbackRequestSchema = z.object({
   difficulty: trainingDifficultySchema,
   form: trainingFormSchema,
-  note: trainingNoteSchema.nullable().default(null),
+  note: optionalNoteSchema.default(null),
   pains: z
     .array(painDuringSchema)
     .max(MAX_TRAINING_PAINS)
@@ -835,19 +859,22 @@ const criterionSchema = z.preprocess(absentIfBlank, shortTextSchema.optional());
 
 /**
  * A search in the catalog, as its query string gives it: by name (`q`), muscle or equipment, one
- * criterion at least; `limit` results, 20 by default.
+ * criterion at least; `limit` results, 20 by default — an empty `limit` too.
  */
 export const trainingExerciseSearchQuerySchema = z
   .object({
     q: criterionSchema,
     muscle: criterionSchema,
     equipment: criterionSchema,
-    limit: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_TRAINING_EXERCISE_RESULTS)
-      .default(DEFAULT_TRAINING_EXERCISE_RESULTS),
+    limit: z.preprocess(
+      absentIfBlank,
+      z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_TRAINING_EXERCISE_RESULTS)
+        .default(DEFAULT_TRAINING_EXERCISE_RESULTS),
+    ),
   })
   .refine(
     (query) => query.q !== undefined || query.muscle !== undefined || query.equipment !== undefined,
