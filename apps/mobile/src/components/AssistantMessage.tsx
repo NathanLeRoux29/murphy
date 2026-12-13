@@ -1,4 +1,4 @@
-import type { Action, ConversationSource, ReplySource } from '@murphy/shared';
+import type { Action, ConversationSource, ListToolResult, ReplySource } from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -12,6 +12,7 @@ import {
 import { useMarkdown } from 'react-native-marked';
 
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
+import { withoutRepeatedSources } from '../format/repeatedSources';
 import type { ActionCardHandlers } from '../state/actionCard';
 import type { MemoryLineActions } from '../state/memoryLine';
 import {
@@ -25,6 +26,7 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { ActionCards } from './ActionCards';
 import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
+import { ListCards } from './ListCards';
 import { markdownStyles, markdownTheme, REPLY_PADDING, replyMarkdown } from './markdown';
 import { MemoryLines } from './MemoryLines';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
@@ -311,7 +313,8 @@ function actionSource(actionName: string): number | undefined {
 
 /**
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
- * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number.
+ * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number;
+ * a final « Sources » section that only repeats the pill is left out (`withoutRepeatedSources`).
  * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
  * shows the list and highlights its source. While a tool works, the name reads « Murphy cherche
  * « … » sur internet… · étape 2 » (mockup B of #103); once none runs and the text has come,
@@ -353,10 +356,17 @@ export const AssistantMessage = memo(function AssistantMessage({
   const copy = useCallback(() => {
     if (content !== '') onCopy(content);
   }, [content, onCopy]);
+  // The final section of sources the model wrote, when it only repeats the pill (#229), is not
+  // shown; a long press still copies it. Its last line waits while the reply comes in.
+  const complete = status !== 'streaming';
+  const shown = useMemo(
+    () => withoutRepeatedSources(content, sources, complete),
+    [content, sources, complete],
+  );
   // One renderer per text: see `replyMarkdown`.
   const markdown = useMemo(
-    () => replyMarkdown(content, sources, onShowSource, copy),
-    [content, sources, onShowSource, copy],
+    () => replyMarkdown(shown, sources, onShowSource, copy),
+    [shown, sources, onShowSource, copy],
   );
   // The cell is one element for screen readers, which do not reach the numbers in it: it shows
   // each source through an action of its own.
@@ -383,6 +393,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   // The caret waits for the rest of the text while the reply comes in: gone at the end, at the
   // stop and at the error (#261).
   const writing = status === 'streaming' && content !== '';
+  // The cards of the lists Murphy acted on (maquette de l'étape 6, section 3): they come with
+  // their tool result, and take the place of the bubble they ride on — the step no longer counts
+  // in « N étapes » nor shows in the list of what Murphy did.
+  const [bubbles, listCards] = useMemo(() => {
+    const withoutCards: ActivityStep[] = [];
+    const cards: ListToolResult[] = [];
+    for (const step of activity) {
+      if (step.list === undefined) withoutCards.push(step);
+      else cards.push(step.list);
+    }
+    return [withoutCards, cards] as const;
+  }, [activity]);
   const accessory =
     working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
   // While Murphy thinks before the first text of a reply to photos: no tool at work, not even one
@@ -401,15 +423,15 @@ export const AssistantMessage = memo(function AssistantMessage({
         ? `Murphy ${looking}`
         : MURPHY_LABELS[mood];
   // « N étapes » once no tool runs any more and the text has come (or the reply ended).
-  const showSteps = activity.length > 0 && working === undefined && !waiting;
+  const showSteps = bubbles.length > 0 && working === undefined && !waiting;
   // The same element while nothing in it changes: the row of the sources (`memo`) is not drawn
   // again at each piece of text.
   const stepsButton = useMemo(
     () =>
       showSteps ? (
-        <StepsButton steps={activity} expanded={stepsExpanded} onToggle={onToggleSteps} />
+        <StepsButton steps={bubbles} expanded={stepsExpanded} onToggle={onToggleSteps} />
       ) : undefined,
-    [showSteps, activity, stepsExpanded, onToggleSteps],
+    [showSteps, bubbles, stepsExpanded, onToggleSteps],
   );
 
   return (
@@ -471,7 +493,12 @@ export const AssistantMessage = memo(function AssistantMessage({
         deletedConversations={deletedConversations}
         conversationsDisabled={conversationsDisabled}
       />
-      {showSteps && stepsExpanded && <StepList steps={activity} />}
+      {showSteps && stepsExpanded && <StepList steps={bubbles} />}
+      {listCards.length > 0 && (
+        // The cards of the lists, out of the cell like the memory lines: a screen reader reaches
+        // each of them, and their « Voir la liste », on its own.
+        <ListCards cards={listCards} />
+      )}
       {memoryActions !== undefined && (
         // Last under the reply, outside the cell. A recycled cell starts afresh: its panel closed,
         // and nothing of the new message said.

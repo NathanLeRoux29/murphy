@@ -11,6 +11,7 @@ import {
   type ToolKind,
 } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
+import { listCard } from '../fakeServer';
 
 function step(state: ActivityStep['state'], label = 'fait une chose', tool?: string): ActivityStep {
   return tool === undefined ? { label, state } : { label, state, tool };
@@ -58,6 +59,16 @@ describe('étape en cours', () => {
 
     expect(currentStep(steps)).toEqual({ step: search, number: 2 });
     expect(currentStep([step('running', 'regarde l’heure', 'datetime')])).toBeUndefined();
+  });
+
+  it('ne compte pas une étape devenue une carte des listes, comme le total final (#277)', () => {
+    const card = {
+      ...step('done', 'a créé la liste « Courses »', 'lists'),
+      list: listCard('created'),
+    };
+    const search = step('running', 'cherche', 'web_search');
+
+    expect(currentStep([card, search])).toEqual({ step: search, number: 1 });
   });
 });
 

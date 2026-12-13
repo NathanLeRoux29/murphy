@@ -1,12 +1,13 @@
 import type { ListSummary } from '@murphy/shared';
 import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { listsApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import { todoCountLabel } from '../format/lists';
+import { onListsChanged } from '../state/listsRefresh';
 import {
   colors,
   fontFamily,
@@ -210,7 +211,12 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
     });
   }
 
-  useEffect(() => {
+  // The read of the count, redone at the opening and each time the lists changed while the
+  // drawer stays open (a reply of Murphy's that touched them just ended, #277). A new read
+  // cancels the one still on its way: an older answer coming last cannot show an old total.
+  const cancelCountRead = useRef<(() => void) | null>(null);
+  const readCount = useCallback(() => {
+    cancelCountRead.current?.();
     let current = true;
     readLists().then(
       (lists) => {
@@ -226,10 +232,27 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
         if (current) setCount({ stage: 'failed', message: failureMessage(failureOf(error)) });
       },
     );
-    return () => {
+    const cancel = () => {
       current = false;
     };
+    cancelCountRead.current = cancel;
+    return cancel;
   }, [readLists]);
+
+  useEffect(() => readCount(), [readCount]);
+  useEffect(
+    () =>
+      onListsChanged(() => {
+        readCount();
+      }),
+    [readCount],
+  );
+  useEffect(
+    () => () => {
+      cancelCountRead.current?.();
+    },
+    [],
+  );
 
   return (
     <Modal

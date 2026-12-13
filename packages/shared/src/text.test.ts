@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isVisibleText, withoutHiddenCharacters } from './text';
+import { cleanLine, cleanLineSchema, isVisibleText, withoutHiddenCharacters } from './text';
 
 /** Kept: the joiners of Persian, Indic scripts and emoji, and the emoji variation selector. */
 const KEPT = new Set([0x200c, 0x200d, 0xfe0f]);
@@ -68,5 +68,24 @@ describe('withoutHiddenCharacters', () => {
       }
     }
     expect(left).toEqual([]);
+  });
+});
+
+describe('cleanLine', () => {
+  it('makes one line of visible text: separators to spaces, hidden characters out, NFC', () => {
+    expect(cleanLine('  genou\u200B\ndroit\u2800 Cafe\u0301  ')).toBe('genou droit Caf\u00E9');
+  });
+});
+
+describe('cleanLineSchema', () => {
+  it('cleans, then wants 1 to max code points', () => {
+    expect(cleanLineSchema(20).parse('  genou\u200B\ndroit  ')).toBe('genou droit');
+    expect(cleanLineSchema(5).safeParse('abcde').success).toBe(true);
+    expect(cleanLineSchema(5).safeParse('abcdef').success).toBe(false);
+    expect(cleanLineSchema(2).safeParse('\u{1F3C3}\u{1F3C3}').success).toBe(true);
+  });
+
+  it('refuses a text empty once cleaned', () => {
+    expect(cleanLineSchema(5).safeParse(' \u200B\n ').success).toBe(false);
   });
 });

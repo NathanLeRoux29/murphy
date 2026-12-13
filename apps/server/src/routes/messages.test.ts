@@ -38,6 +38,7 @@ import { LlmError, type LlmClient } from '../llm/client.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import {
   CALCULATE_INSTRUCTIONS,
+  CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS,
   CONVERSATION_SEARCH_INSTRUCTIONS,
   LISTS_INSTRUCTIONS,
   REMINDERS_INSTRUCTIONS,
@@ -1374,7 +1375,7 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);

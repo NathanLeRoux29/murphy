@@ -51,6 +51,17 @@ const deleteParameters = z.object({
 type DeleteArgs = z.output<typeof deleteParameters>;
 type Target = z.output<typeof targetSchema>;
 
+/**
+ * The title of the card, as the maquette writes it under « Supprimer la liste » (the app's
+ * heading): the list, then how much it holds — « Idées cadeaux · 5 éléments ».
+ */
+function deleteTitle(target: Target): string {
+  const itemCount = target.items.length;
+  const held =
+    itemCount === 0 ? 'vide' : itemCount === 1 ? '1 élément' : `${String(itemCount)} éléments`;
+  return `${target.name} · ${held}`;
+}
+
 /** What the owner reads of the list that will go: what is removed, then the finality of it. */
 function deleteDetail(target: Target): string {
   const list = `La liste « ${target.name} »`;
@@ -114,7 +125,7 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
       const target = args.target;
       if (target === undefined) throw new Error(`No server arguments: ${LISTS_DELETE_TOOL_NAME}`);
       return {
-        title: `Supprimer la liste « ${target.name} » ?`,
+        title: deleteTitle(target),
         detail: deleteDetail(target),
       };
     },

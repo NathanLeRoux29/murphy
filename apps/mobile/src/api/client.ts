@@ -4,6 +4,7 @@ import {
   conversationSchema,
   displayTextSchema,
   healthResponseSchema,
+  listToolResultSchema,
   MAX_TOOL_CALLS_PER_REPLY,
   messageSchema,
   personalityResponseSchema,
@@ -32,17 +33,25 @@ export interface Timers {
 /**
  * A tool step of a message, read more loosely than the shared schema (`activityEntrySchema`): a
  * server newer than the app may send a state it does not know, read as `done`, and a tool name
- * the app cannot read is left out, the step kept.
+ * the app cannot read is left out, the step kept. The card of an action on the lists (`list`,
+ * #277) is kept, so a conversation read again shows it as the live reply did; one the app cannot
+ * read is left out, the bubble kept.
  */
 const activityStepSchema = z
   .object({
     tool: z.unknown().optional(),
     label: displayTextSchema,
     state: activityStateSchema.catch('done'),
+    list: listToolResultSchema.optional().catch(undefined),
   })
-  .transform(({ tool, label, state }) => {
+  .transform(({ tool, label, state, list }) => {
     const name = toolNameSchema.safeParse(tool);
-    return name.success ? { tool: name.data, label, state } : { label, state };
+    return {
+      ...(name.success && { tool: name.data }),
+      label,
+      state,
+      ...(list !== undefined && { list }),
+    };
   });
 
 /**

@@ -41,14 +41,17 @@ export function isQuietStep(step: Pick<ActivityStep, 'tool'>): boolean {
 
 /**
  * The step the status line shows: the oldest one running, quiet ones aside, and its number among
- * all the steps (from 1). `undefined` when none runs.
+ * the steps (from 1). A step that became a card of the lists (#277) is not counted: like
+ * « N étapes » at the end, the number counts the bubbles. `undefined` when none runs.
  */
 export function currentStep(
   steps: readonly ActivityStep[],
 ): { step: ActivityStep; number: number } | undefined {
   const index = steps.findIndex((step) => step.state === 'running' && !isQuietStep(step));
   const step = steps[index];
-  return step === undefined ? undefined : { step, number: index + 1 };
+  if (step === undefined) return undefined;
+  const cards = steps.slice(0, index).filter((before) => before.list !== undefined).length;
+  return { step, number: index + 1 - cards };
 }
 
 /**

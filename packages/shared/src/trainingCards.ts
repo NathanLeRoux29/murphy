@@ -1,0 +1,276 @@
+import { z } from 'zod';
+import { addDays, calendarDaySchema, daysBetween } from './days';
+import { listNameKey } from './lists';
+import { timeOfDaySchema } from './reminders';
+import { cleanLineSchema } from './text';
+import {
+  MAX_EXERCISES_PER_SESSION,
+  MAX_RUN_BLOCKS_PER_SESSION,
+  MAX_SESSIONS_PER_WEEK,
+  MAX_SETS_PER_EXERCISE,
+  MAX_TRAINING_PAINS,
+  MAX_TRAINING_PHASES,
+  TRAINING_PHASES_RULE,
+  TRAINING_RUN_BLOCKS_RULE,
+  isTrainingRunType,
+  trainingDifficultySchema,
+  trainingFormSchema,
+  trainingGoalSchema,
+  trainingMinutesSchema,
+  trainingNoteSchema,
+  trainingPainFieldsSchema,
+  trainingPainIntensitySchema,
+  trainingPainZoneSchema,
+  trainingPhaseSchema,
+  trainingPhasesFitWeeks,
+  trainingPlannedExerciseSchema,
+  trainingProfileRequestSchema,
+  trainingRunBlockSchema,
+  trainingRunBlocksBelong,
+  trainingRunDoneSchema,
+  trainingSessionTypeSchema,
+  trainingSetDoneSchema,
+  trainingTitleSchema,
+  trainingWeekNumberSchema,
+} from './training';
+
+/*
+ * The cards of Murphy's training tools: the part of an action's card (`actionProposalSchema`,
+ * under `training`) that says what will be written, in the form of the maquette. Murphy proposes,
+ * the owner validates; the detail of the card stays complete for an app that does not know them.
+ * Every text is plain text, one cleaned line: the app shows it as is, never as markup nor as
+ * instructions. What the model reads of the same action stands beside the tool, on the server.
+ */
+
+/** The most changes a card lists. */
+export const MAX_TRAINING_CARD_CHANGES = 20;
+
+/** The longest change, in code points once cleaned: one line of the card. */
+export const MAX_TRAINING_CHANGE_LENGTH = 120;
+
+/** The days a week spans: its first, and six more. */
+const DAYS_IN_A_WEEK = 7;
+
+/**
+ * A change, one line of the card: `up` (green: more, added), `down` (yellow: less, postponed,
+ * removed) or `same` (kept, moved without changing).
+ */
+export const trainingChangeSchema = z.object({
+  tone: z.enum(['up', 'down', 'same']),
+  text: cleanLineSchema(MAX_TRAINING_CHANGE_LENGTH),
+});
+
+const changesSchema = z.array(trainingChangeSchema).min(1).max(MAX_TRAINING_CARD_CHANGES);
+
+/** The session a card points at: its week, its type, its title, its day and hour as planned. */
+const cardSessionSchema = z.object({
+  id: z.uuid(),
+  weekNumber: trainingWeekNumberSchema,
+  type: trainingSessionTypeSchema,
+  title: trainingTitleSchema,
+  day: calendarDaySchema,
+  time: timeOfDaySchema.nullable(),
+});
+
+/**
+ * A session a card plans, which has no id yet: its day and hour, its length, its why, its
+ * exercises in order and, for a run, its blocks — what « Voir la semaine type » and « Voir le
+ * détail » show.
+ */
+export const trainingPlannedSessionSchema = z
+  .object({
+    type: trainingSessionTypeSchema,
+    title: trainingTitleSchema,
+    day: calendarDaySchema,
+    time: timeOfDaySchema.nullable(),
+    plannedMinutes: trainingMinutesSchema,
+    why: trainingNoteSchema.nullable(),
+    exercises: z.array(trainingPlannedExerciseSchema).max(MAX_EXERCISES_PER_SESSION),
+    runBlocks: z.array(trainingRunBlockSchema).max(MAX_RUN_BLOCKS_PER_SESSION),
+  })
+  .refine(trainingRunBlocksBelong, TRAINING_RUN_BLOCKS_RULE);
+
+/** Whether every session falls between two days, both included. */
+const sessionsWithin = (
+  sessions: readonly { day: string }[],
+  firstDay: string,
+  lastDay: string,
+): boolean => sessions.every((session) => session.day >= firstDay && session.day <= lastDay);
+
+/**
+ * « Créer le programme »: its goal, its phases, the profile Murphy gathered while talking (written
+ * when the card is validated, as the route would take it), its first week, one session at least,
+ * and the pains it works on.
+ */
+const programCardSchema = z
+  .object({
+    kind: z.literal('program'),
+    title: trainingTitleSchema,
+    goal: trainingGoalSchema,
+    startDay: calendarDaySchema,
+    weeks: trainingWeekNumberSchema,
+    phases: z.array(trainingPhaseSchema).min(1).max(MAX_TRAINING_PHASES),
+    profile: trainingProfileRequestSchema,
+    sessions: z.array(trainingPlannedSessionSchema).min(1).max(MAX_SESSIONS_PER_WEEK),
+    painZones: z.array(trainingPainZoneSchema).max(MAX_TRAINING_PAINS),
+  })
+  .refine((card) => trainingPhasesFitWeeks(card.phases, card.weeks), TRAINING_PHASES_RULE)
+  .refine(
+    (card) =>
+      sessionsWithin(card.sessions, card.startDay, addDays(card.startDay, DAYS_IN_A_WEEK - 1)),
+    { error: 'A session outside the first week of the program.' },
+  );
+
+/**
+ * « Semaine N »: the week proposed, from its first day to its last (seven days at most), its
+ * sessions within those days, and what changes.
+ */
+const weekCardSchema = z
+  .object({
+    kind: z.literal('week'),
+    weekNumber: trainingWeekNumberSchema,
+    startDay: calendarDaySchema,
+    endDay: calendarDaySchema,
+    sessions: z.array(trainingPlannedSessionSchema).max(MAX_SESSIONS_PER_WEEK),
+    changes: changesSchema,
+  })
+  .refine(
+    (card) => {
+      const span = daysBetween(card.startDay, card.endDay);
+      return span >= 0 && span < DAYS_IN_A_WEEK;
+    },
+    { error: 'A week that ends before it starts, or spans more than seven days.' },
+  )
+  .refine((card) => sessionsWithin(card.sessions, card.startDay, card.endDay), {
+    error: 'A session outside the days of the week.',
+  });
+
+/** « Ajuster une séance »: a session to come, and what changes (load, volume, exercise). */
+const sessionAdjustCardSchema = z.object({
+  kind: z.literal('session_adjust'),
+  session: cardSessionSchema,
+  changes: changesSchema,
+});
+
+/**
+ * « Déplacer une séance »: to another day or hour than its own. `calendarFollows`: the session has
+ * an event in the agenda, whose card follows.
+ */
+const sessionMoveCardSchema = z
+  .object({
+    kind: z.literal('session_move'),
+    session: cardSessionSchema,
+    to: z.object({ day: calendarDaySchema, time: timeOfDaySchema.nullable() }),
+    calendarFollows: z.boolean(),
+  })
+  .refine((card) => card.to.day !== card.session.day || card.to.time !== card.session.time, {
+    error: 'A move to where the session already stands.',
+  });
+
+/**
+ * « Déplacer une séance », postponed: to the same day of the week, the week after, at the same
+ * hour. The server refuses it past the last week of the program.
+ */
+const sessionPostponeCardSchema = z
+  .object({
+    kind: z.literal('session_postpone'),
+    session: cardSessionSchema,
+    to: z.object({ weekNumber: trainingWeekNumberSchema, day: calendarDaySchema }),
+    calendarFollows: z.boolean(),
+  })
+  .refine(
+    (card) =>
+      card.to.weekNumber === card.session.weekNumber + 1 &&
+      card.to.day === addDays(card.session.day, DAYS_IN_A_WEEK),
+    { error: 'A postponement elsewhere than the same day of the week after.' },
+  );
+
+/** « Déplacer une séance », skipped. */
+const sessionSkipCardSchema = z.object({
+  kind: z.literal('session_skip'),
+  session: cardSessionSchema,
+  calendarFollows: z.boolean(),
+});
+
+/** An exercise of a session told to Murphy: its name and its sets done, in order. */
+const cardExerciseDoneSchema = z.object({
+  name: trainingTitleSchema,
+  sets: z.array(trainingSetDoneSchema).min(1).max(MAX_SETS_PER_EXERCISE),
+});
+
+/**
+ * « Enregistrer la séance »: a session told to Murphy — its sets, its run (a run or a trail only),
+ * its feeling, the pains during it (each zone once, whatever its case or accents), a word;
+ * something at least.
+ */
+const sessionLogCardSchema = z
+  .object({
+    kind: z.literal('session_log'),
+    session: cardSessionSchema,
+    exercises: z.array(cardExerciseDoneSchema).max(MAX_EXERCISES_PER_SESSION),
+    run: trainingRunDoneSchema.nullable(),
+    feedback: z
+      .object({ difficulty: trainingDifficultySchema, form: trainingFormSchema })
+      .nullable(),
+    pains: z
+      .array(z.object({ zone: trainingPainZoneSchema, value: trainingPainIntensitySchema }))
+      .max(MAX_TRAINING_PAINS)
+      .refine(
+        (pains) => new Set(pains.map((pain) => listNameKey(pain.zone))).size === pains.length,
+        {
+          error: 'The same zone twice.',
+        },
+      ),
+    note: trainingNoteSchema.nullable(),
+  })
+  .refine((card) => card.run === null || isTrainingRunType(card.session.type), {
+    error: 'A run on a session that is not a run.',
+  })
+  .refine(
+    (card) =>
+      card.exercises.length > 0 ||
+      card.run !== null ||
+      card.feedback !== null ||
+      card.pains.length > 0 ||
+      card.note !== null,
+    { error: 'A session told that records nothing.' },
+  );
+
+/**
+ * « Suivre une douleur »: a pain added (no id yet, nothing before), changed (with the fields it
+ * had before, one at least) or closed (nothing before).
+ */
+const painCardSchema = z
+  .object({
+    kind: z.literal('pain'),
+    operation: z.enum(['create', 'update', 'resolve']),
+    pain: trainingPainFieldsSchema.extend({ id: z.uuid().nullable() }),
+    before: trainingPainFieldsSchema.partial().optional(),
+  })
+  .refine((card) => (card.operation === 'create') === (card.pain.id === null), {
+    error: 'A pain created has no id yet; one changed or closed has its own.',
+  })
+  .refine(
+    (card) =>
+      card.operation === 'update'
+        ? card.before !== undefined && Object.keys(card.before).length > 0
+        : card.before === undefined,
+    { error: 'What came before goes with a change, and with a change only.' },
+  );
+
+/** The card of an action of Murphy's training tools, by `kind`. */
+export const trainingCardSchema = z.discriminatedUnion('kind', [
+  programCardSchema,
+  weekCardSchema,
+  sessionAdjustCardSchema,
+  sessionMoveCardSchema,
+  sessionPostponeCardSchema,
+  sessionSkipCardSchema,
+  sessionLogCardSchema,
+  painCardSchema,
+]);
+
+export type TrainingChange = z.infer<typeof trainingChangeSchema>;
+export type TrainingPlannedSession = z.infer<typeof trainingPlannedSessionSchema>;
+export type TrainingCard = z.infer<typeof trainingCardSchema>;
+export type TrainingCardKind = TrainingCard['kind'];

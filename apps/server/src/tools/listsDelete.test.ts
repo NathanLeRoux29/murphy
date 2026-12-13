@@ -143,7 +143,7 @@ describe('lists_delete', () => {
         },
       });
       expect(saved?.proposal).toEqual({
-        title: 'Supprimer la liste « Idées cadeaux » ?',
+        title: 'Idées cadeaux · 2 éléments',
         detail:
           'La liste « Idées cadeaux » et ses 2 éléments seront supprimés. Cette action est définitive.',
       });
@@ -152,6 +152,7 @@ describe('lists_delete', () => {
     it('tells an empty list apart from one of a single item', async () => {
       seedList('Vide');
       await call({ list: 'vide' });
+      expect(action()?.proposal.title).toBe('Vide · vide');
       expect(action()?.proposal.detail).toBe(
         'La liste « Vide » sera supprimée. Elle est vide. Cette action est définitive.',
       );
@@ -159,6 +160,7 @@ describe('lists_delete', () => {
       newReply();
       seedList('Une seule', ['Du lait']);
       await call({ list: 'une seule' });
+      expect(action()?.proposal.title).toBe('Une seule · 1 élément');
       expect(action()?.proposal.detail).toBe(
         'La liste « Une seule » et son seul élément seront supprimés. Cette action est définitive.',
       );
