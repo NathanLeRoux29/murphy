@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { minutesOfDay, nextOccurrence, onOccurrence } from './occurrences';
+import { instantOfDayTime, minutesOfDay, nextOccurrence, onOccurrence } from './occurrences';
 
 /** `Date.UTC` of a Paris (or other zone) wall time, for the expected values, written by hand. */
 const utc = (year: number, month: number, day: number, hour = 0, minute = 0): number =>
@@ -364,5 +364,45 @@ describe('onOccurrence', () => {
     expect(
       onOccurrence(utc(2026, 1, 31, 22, 0), { kind: 'monthly', monthDay: 31 }, 'Europe/Paris'),
     ).toBe(true);
+  });
+});
+
+describe('instantOfDayTime', () => {
+  it('reads a winter wall time in Paris at its UTC offset of one hour', () => {
+    expect(instantOfDayTime('2026-12-14', '08:00', 'Europe/Paris')).toBe(utc(2026, 12, 14, 7, 0));
+    expect(instantOfDayTime('2026-12-14', '00:00', 'Europe/Paris')).toBe(utc(2026, 12, 13, 23, 0));
+  });
+
+  it('reads a summer wall time at its offset of two hours, and far zones at theirs', () => {
+    expect(instantOfDayTime('2026-07-14', '08:00', 'Europe/Paris')).toBe(utc(2026, 7, 14, 6, 0));
+    expect(instantOfDayTime('2026-12-14', '08:00', 'America/Los_Angeles')).toBe(
+      utc(2026, 12, 14, 16, 0),
+    );
+  });
+
+  it('carries an hour the change of clock removes past the gap', () => {
+    // The night Paris moves forward, 2026-03-29 at 02:00 UTC+1 → 03:00 UTC+2: 02:30 reads 03:30.
+    expect(instantOfDayTime('2026-03-29', '02:30', 'Europe/Paris')).toBe(utc(2026, 3, 29, 1, 30));
+    expect(localWall(instantOfDayTime('2026-03-29', '02:30', 'Europe/Paris'), 'Europe/Paris')).toBe(
+      '2026-03-29 03:30',
+    );
+  });
+
+  it('takes the first of an hour the change of clock repeats', () => {
+    // The night Paris moves back, 2026-10-25 at 03:00 UTC+2 → 02:00 UTC+1: 02:30 comes twice,
+    // the first of the two still on summer time.
+    expect(instantOfDayTime('2026-10-25', '02:30', 'Europe/Paris')).toBe(utc(2026, 10, 25, 0, 30));
+  });
+
+  it('refuses a day or a time that does not parse', () => {
+    expect(() => instantOfDayTime('2026-13-40', '08:00', 'Europe/Paris')).toThrow();
+    expect(() => instantOfDayTime('2026-12-14', '24:00', 'Europe/Paris')).toThrow();
+    expect(() => instantOfDayTime('2026-12-14', '08:00', 'Not/AZone')).toThrow();
+  });
+
+  it('refuses a day no calendar holds, instead of letting it slip to another month', () => {
+    // 2026-02-30 read as UTC would be the 2nd of March: refused, not moved.
+    expect(() => instantOfDayTime('2026-02-30', '08:00', 'Europe/Paris')).toThrow();
+    expect(() => instantOfDayTime('2026-04-31', '08:00', 'Europe/Paris')).toThrow();
   });
 });

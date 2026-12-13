@@ -5,6 +5,7 @@ import { messageMemorySchema } from './memory';
 import { MAX_PHOTOS_PER_MESSAGE, photoSchema } from './photos';
 import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
+import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -32,9 +33,13 @@ export const activityEntrySchema = z.object({
    * The structured result of an action of Murphy on the lists (`listToolResultSchema`), kept with
    * the bubble for the small card the app shows in the conversation; absent from an older server,
    * from a bubble without such a result, and read as absent from a card this version cannot
-   * read — one a newer server saved, say. Like `memory`, the bubble survives it.
+   * read — one a newer server saved, say. Like `memory`, the bubble survives it. `reminder` and
+   * `timer` keep the cards of the reminders and the timers (`reminderToolResultSchema`,
+   * `timerToolResultSchema`) the same way.
    */
   list: listToolResultSchema.optional().catch(undefined),
+  reminder: reminderToolResultSchema.optional().catch(undefined),
+  timer: timerToolResultSchema.optional().catch(undefined),
 });
 /**
  * The most tool calls the server runs for one reply, every tool counted, those without a bubble

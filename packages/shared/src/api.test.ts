@@ -173,6 +173,62 @@ describe('message activity', () => {
     ]);
   });
 
+  it('keeps the cards of the reminders and the timers with the bubble, and drops one it cannot read', () => {
+    const reminderCard = {
+      action: 'created',
+      reminder: {
+        id: OTHER_ID,
+        text: 'Sortir les poubelles',
+        dueAt: '2026-12-14T08:00:00.000Z',
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'weekly', weekdays: [1] },
+        seriesTime: '08:00',
+      },
+    };
+    const timerCard = {
+      action: 'launched',
+      timer: {
+        id: OTHER_ID,
+        label: 'Pâtes',
+        endsAt: '2026-12-14T08:12:00.000Z',
+        durationMs: 720_000,
+      },
+    };
+    const entry = {
+      tool: 'reminders',
+      label: 'a créé le rappel « Sortir les poubelles »',
+      state: 'done',
+      reminder: reminderCard,
+    };
+    expect(messageActivitySchema.parse([entry])).toEqual([entry]);
+    expect(
+      messageActivitySchema.parse([
+        {
+          tool: 'timers',
+          label: 'a lancé un minuteur de 12 min',
+          state: 'done',
+          timer: timerCard,
+        },
+      ]),
+    ).toEqual([
+      { tool: 'timers', label: 'a lancé un minuteur de 12 min', state: 'done', timer: timerCard },
+    ]);
+    // An action a newer server would send, or one this step stopped showing: the bubble stays,
+    // the card goes.
+    const withoutCard = {
+      tool: 'reminders',
+      label: 'a créé le rappel « Sortir les poubelles »',
+      state: 'done',
+    };
+    expect(messageActivitySchema.parse([{ ...entry, reminder: { action: 'renamed' } }])).toEqual([
+      withoutCard,
+    ]);
+    // An unreadable card of one kind leaves the other kind's card in place.
+    expect(messageActivitySchema.parse([{ ...entry, timer: { action: 'renamed' } }])).toEqual([
+      { ...entry, timer: undefined },
+    ]);
+  });
+
   it('rejects a message whose activity is malformed', () => {
     expect(() => messageSchema.parse({ ...message, activity: [{ label: 'a' }] })).toThrow(ZodError);
     expect(() => messageSchema.parse({ ...message, activity: null })).toThrow(ZodError);

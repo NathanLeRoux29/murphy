@@ -2,10 +2,19 @@ import {
   MAX_DISPLAY_TEXT_LENGTH,
   type ActivityEntry,
   type ListToolResult,
+  type ReminderToolResult,
+  type TimerToolResult,
   type ToolResultState,
 } from '@murphy/shared';
 
 import { shortened } from '../text.js';
+
+/** The cards a tool result may carry for the app, one per kind of card. */
+interface ToolResultCards {
+  list?: ListToolResult;
+  reminder?: ReminderToolResult;
+  timer?: TimerToolResult;
+}
 
 /** The bubble texts when a tool's wording gives nothing to show. */
 const FALLBACK_LABEL = 'utilise un outil';
@@ -58,15 +67,15 @@ export class ReplyActivity {
 
   /**
    * The call ended: `done`, or `failed` when the service the tool relies on broke down (a refusal
-   * of the tool itself stays `done`: the reply's text tells it). `list`, when the tool's result is
-   * a card for the app, is kept with the bubble. Returns its result label as shown, or
-   * `undefined` for a call that is not running.
+   * of the tool itself stays `done`: the reply's text tells it). The cards the tool's result
+   * carries for the app (the lists, the reminders, the timers) are kept with the bubble. Returns
+   * its result label as shown, or `undefined` for a call that is not running.
    */
   finish(
     toolCallId: string,
     label: string,
     state: ToolResultState,
-    list?: ListToolResult,
+    cards?: ToolResultCards,
   ): string | undefined {
     const entry = this.#running.get(toolCallId);
     if (entry === undefined) return undefined;
@@ -76,7 +85,9 @@ export class ReplyActivity {
       state === 'failed' ? FALLBACK_FAILURE_LABEL : FALLBACK_RESULT_LABEL,
     );
     entry.state = state;
-    if (list !== undefined) entry.list = list;
+    if (cards?.list !== undefined) entry.list = cards.list;
+    if (cards?.reminder !== undefined) entry.reminder = cards.reminder;
+    if (cards?.timer !== undefined) entry.timer = cards.timer;
     return entry.label;
   }
 

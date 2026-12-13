@@ -32,6 +32,8 @@ describe('createProductionTools', () => {
       'memory',
       'lists',
       'lists_delete',
+      'reminders',
+      'timers',
     ]);
   });
 
@@ -56,6 +58,8 @@ describe('createProductionTools', () => {
       'memory',
       'lists',
       'lists_delete',
+      'reminders',
+      'timers',
       'calendar_events',
       'calendar_create_event',
       'calendar_update_event',
@@ -75,6 +79,8 @@ describe('createProductionTools', () => {
       'memory',
       'lists',
       'lists_delete',
+      'reminders',
+      'timers',
       'report_issue',
     ]);
   });
@@ -93,6 +99,8 @@ describe('createProductionTools', () => {
       'memory',
       'lists',
       'lists_delete',
+      'reminders',
+      'timers',
       'web_search',
       'read_page',
     ]);
