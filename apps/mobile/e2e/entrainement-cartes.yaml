@@ -1,0 +1,103 @@
+# Les cartes de l'entraînement dans la discussion (#330). Le faux modèle propose un programme qui
+# commence le jour même du serveur (E2E_TRAINING_PROGRAM_TRIGGER, dans apps/server/test/e2eServer.ts) :
+# la carte « Créer le programme » dit l'objectif, le matériel, les jours exclus et le bilan,
+# « Voir la semaine type » déplie les séances, puis « Créer le programme » replie la carte en
+# ligne « Programme créé », qui rouvre le détail. Un passage précédent a pu laisser un programme :
+# la carte dit alors qu'elle l'archive, ce que le parcours ne vérifie pas — il ne dépend pas de
+# ce que les passages précédents ont laissé.
+appId: dev.murphy.app
+name: Carte « Créer le programme »
+tags:
+  - entrainement
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Message pour Murphy
+- inputText: construis mon programme
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+- hideKeyboard
+# Le bas de la carte d'abord : ses boutons, celui de la semaine type.
+- extendedWaitUntil:
+    visible:
+      id: action-card-confirm
+      text: Créer le programme
+    timeout: 15000
+- assertVisible:
+    id: action-card-plan-toggle
+    text: Voir la semaine type
+# La réponse et le haut de la carte, au-dessus : la carte est longue, on y remonte.
+- scrollUntilVisible:
+    element: 'Voici ce que je te propose\. On commence doucement : 3 semaines de reprise avant d’augmenter\.'
+    direction: UP
+    timeout: 15000
+- scrollUntilVisible:
+    element: 'Objectif : Courir un trail de 25 km'
+    direction: DOWN
+    timeout: 10000
+- assertVisible: 'Remise en forme → trail 25 km'
+- scrollUntilVisible:
+    element: 'Matériel : salle, haltères'
+    direction: DOWN
+    timeout: 10000
+- assertVisible: 'Jours exclus : mercredi'
+- assertVisible: 'Bilan chaque dimanche à 19 h'
+- assertVisible: 'Semaine 1 : 2 séances · 1 h 40'
+- takeScreenshot: entrainement-carte-programme
+
+# « Voir la semaine type » : les séances, leurs exercices et leurs blocs de course.
+- tapOn:
+    id: action-card-plan-toggle
+- scrollUntilVisible:
+    element: 'Squat avec haltères : 3 séries de 10 à 12 kg, repos 1 min 30'
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element: 'Footing : 40 min, de 6:30 à 7:00 /km · Tu peux parler'
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: action-card-plan-toggle
+    text: Masquer la semaine type
+- takeScreenshot: entrainement-semaine-type
+
+# « Créer le programme » : la carte se replie en ligne.
+- scrollUntilVisible:
+    element:
+      id: action-card-confirm
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Programme créé : Remise en forme → trail 25 km\. Ouvrir le détail'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: entrainement-programme-cree
+
+# La ligne rouvre le détail de la carte.
+- tapOn:
+    id: action-line
+- extendedWaitUntil:
+    visible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-detail-done
+    text: Programme créé
+- tapOn:
+    id: action-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-line

@@ -11,7 +11,8 @@
     "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec",
     "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran",
     "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages",
-    "listes": "Cartes des listes dans la discussion : carte d’action, « Voir la liste », suppression confirmée, compteur du menu"
+    "listes": "Cartes des listes dans la discussion : carte d’action, « Voir la liste », suppression confirmée, compteur du menu",
+    "entrainement": "Cartes de l’entraînement dans la discussion : « Créer le programme », « Voir la semaine type », création confirmée"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -124,7 +125,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "entrainement"
     ],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
@@ -406,7 +408,8 @@
       "outils",
       "photos",
       "agenda",
-      "listes"
+      "listes",
+      "entrainement"
     ],
     "apps/mobile/src/components/CalendarCardBody.tsx": [
       "discussion",
@@ -438,7 +441,30 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "entrainement"
+    ],
+    "apps/mobile/src/components/TrainingCardBody.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "entrainement"
+    ],
+    "apps/mobile/src/format/trainingCard.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "entrainement"
     ],
     "apps/mobile/src/components/Icon.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/lists.tsx": [
@@ -542,6 +568,7 @@
     "conversation.yaml": 95,
     "accueil-dodo.yaml": 48,
     "hors-ligne.yaml": 30,
+    "entrainement-cartes.yaml": 90,
     "listes-cartes.yaml": 100,
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,

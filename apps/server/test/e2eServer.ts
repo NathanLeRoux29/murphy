@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { GREETING_PERIODS, type GreetingPeriod } from '@murphy/shared';
+import { addDays, GREETING_PERIODS, type GreetingPeriod } from '@murphy/shared';
 import type { LogStream } from '../src/app.js';
 import { createDb } from '../src/db/client.js';
 import { GREETING_MARKER } from '../src/greetings/instructions.js';
@@ -14,13 +14,14 @@ import {
   CALENDAR_DELETE_TOOL_NAME,
   CALENDAR_UPDATE_TOOL_NAME,
 } from '../src/tools/calendarWrite.js';
-import { DATETIME_TOOL_NAME } from '../src/tools/date.js';
+import { DATETIME_TOOL_NAME, localDateTime, serverTimeZone } from '../src/tools/date.js';
 import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
 import { LISTS_DELETE_TOOL_NAME } from '../src/tools/listsDelete.js';
 import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../src/tools/searchConversations.js';
 import { SearchError, type SearchService } from '../src/tools/searxng.js';
+import { TRAINING_PROGRAM_TOOL_NAME } from '../src/tools/trainingPlan.js';
 import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import {
   FAKE_GITHUB_OUTAGE_WORD,
@@ -236,6 +237,93 @@ export const E2E_LISTS_DELETE_TRIGGER = 'supprime ma liste de courses';
 const LISTS_DELETE_ARGUMENTS = JSON.stringify({ list: 'Courses' });
 /** Murphy's reply once the deletion was proposed: the card asks the owner. */
 export const E2E_LISTS_DELETE_REPLY = 'Je te propose de la supprimer : confirme sur la carte.';
+
+/**
+ * Words that make the fake model propose a training program on the card « Créer le programme »,
+ * wherever they stand in the message, whatever their case: ASCII only, typed as is by the flows.
+ * The program starts today, on the server's day, its sessions in its first week: the card is
+ * never refused for a day past, whatever the day of the run. Proposed again, it archives the one
+ * a previous pass created, which the card says: the scenario never fails on what passes left.
+ */
+export const E2E_TRAINING_PROGRAM_TRIGGER = 'construis mon programme';
+/** Murphy's reply once the program was proposed: the card says the rest. */
+export const E2E_TRAINING_PROGRAM_REPLY =
+  'Voici ce que je te propose. On commence doucement : 3 semaines de reprise avant d’augmenter.';
+/** Murphy's reply when the program was refused. */
+const E2E_TRAINING_REFUSED_REPLY = 'Je n’ai pas pu te proposer de programme.';
+
+/** The arguments of the program the fake model proposes, from `today` (`YYYY-MM-DD`). */
+function trainingProgramArguments(today: string): string {
+  return JSON.stringify({
+    title: 'Remise en forme → trail 25 km',
+    goal: 'Courir un trail de 25 km',
+    startDay: today,
+    weeks: 12,
+    phases: [
+      { name: 'Reprise', startWeek: 1, endWeek: 3 },
+      { name: 'Développement', startWeek: 4, endWeek: 10 },
+      { name: 'Affûtage', startWeek: 11, endWeek: 12 },
+    ],
+    profile: {
+      goal: 'Courir un trail de 25 km',
+      goalDay: null,
+      level: 'beginner',
+      equipment: ['salle', 'haltères'],
+      availability: {
+        sessionsPerWeek: 3,
+        maxWeekdayMinutes: 60,
+        maxWeekendMinutes: 90,
+        excludedWeekdays: [3],
+      },
+      reviewWeekday: 0,
+      reviewTime: '19:00',
+    },
+    sessions: [
+      {
+        type: 'gym',
+        title: 'Salle · bas du corps',
+        day: addDays(today, 1),
+        time: '18:30',
+        plannedMinutes: 60,
+        why: 'Le renfo du genou.',
+        exercises: [
+          {
+            exerciseId: null,
+            name: 'Squat avec haltères',
+            sets: 3,
+            reps: 10,
+            durationSeconds: null,
+            loadKg: 12,
+            restSeconds: 90,
+            painTip: null,
+          },
+        ],
+        runBlocks: [],
+      },
+      {
+        type: 'run',
+        title: 'Footing',
+        day: addDays(today, 3),
+        time: null,
+        plannedMinutes: 40,
+        why: null,
+        exercises: [],
+        runBlocks: [
+          {
+            label: 'Footing',
+            durationSeconds: 2400,
+            distanceMeters: null,
+            repetitions: null,
+            paceMinSecondsPerKm: 390,
+            paceMaxSecondsPerKm: 420,
+            expectedFeeling: 'Tu peux parler',
+          },
+        ],
+      },
+    ],
+    painZones: ['Genou droit'],
+  });
+}
 
 /**
  * How long each listing of the events of the fake Google takes: every read of the agenda goes
@@ -700,13 +788,15 @@ function afterSearch(result: unknown): StreamScenario {
  * The answer of the fake model to a reply's request: after the results of a web search,
  * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a
  * result of the lists tool, the next step of the adding (`afterLists`); after a result of
- * `lists_delete`, the proposal said; after a search in the conversations, a text citing the first
+ * `lists_delete`, the proposal said; after a result of `training_program_propose`, the reply that
+ * presents it; after a search in the conversations, a text citing the first
  * excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
  * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
  * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`;
  * to one asking for a search, a call to `web_search` or to `search_conversations`; to one asking
- * to remember, update or forget, a call to `memory`; to one asking for a note, a call to the test
+ * to remember, update or forget, a call to `memory`; to one asking to build the program, a call to
+ * `training_program_propose`; to one asking for a note, a call to the test
  * write tool; to one reporting a bug or an idea, a call to `report_issue` (`issueRequest`);
  * otherwise `E2E_REPLY`.
  */
@@ -748,6 +838,19 @@ function e2eReply(body: unknown): StreamScenario {
   ) {
     return { kind: 'stream', chunks: [E2E_LISTS_DELETE_REPLY] };
   }
+  const program = endingResultOf(body, TRAINING_PROGRAM_TOOL_NAME);
+  if (
+    program !== undefined &&
+    lastUserText(body).toLowerCase().includes(E2E_TRAINING_PROGRAM_TRIGGER)
+  ) {
+    const { ok } = (typeof program === 'object' && program !== null ? program : {}) as {
+      ok?: unknown;
+    };
+    return {
+      kind: 'stream',
+      chunks: [ok === true ? E2E_TRAINING_PROGRAM_REPLY : E2E_TRAINING_REFUSED_REPLY],
+    };
+  }
   if (
     endingResultOf(body, DATETIME_TOOL_NAME) !== undefined &&
     lastUserText(body).toLowerCase().includes(E2E_STEPS_TRIGGER)
@@ -788,6 +891,13 @@ function e2eReply(body: unknown): StreamScenario {
     return {
       kind: 'toolCalls',
       calls: [{ name: LISTS_DELETE_TOOL_NAME, arguments: LISTS_DELETE_ARGUMENTS }],
+    };
+  }
+  if (asksFor(body, E2E_TRAINING_PROGRAM_TRIGGER)) {
+    const today = localDateTime(new Date(), serverTimeZone()).day;
+    return {
+      kind: 'toolCalls',
+      calls: [{ name: TRAINING_PROGRAM_TOOL_NAME, arguments: trainingProgramArguments(today) }],
     };
   }
   if (asksFor(body, E2E_CONVERSATION_SEARCH_TRIGGER)) {

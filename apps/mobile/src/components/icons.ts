@@ -6,6 +6,7 @@
  */
 import AlignLeft from 'lucide-react-native/icons/align-left';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
+import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
 import Ban from 'lucide-react-native/icons/ban';
@@ -36,6 +37,7 @@ import X from 'lucide-react-native/icons/x';
 export {
   AlignLeft,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   Ban,
