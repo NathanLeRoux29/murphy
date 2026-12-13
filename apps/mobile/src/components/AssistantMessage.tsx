@@ -12,6 +12,7 @@ import {
 import { useMarkdown } from 'react-native-marked';
 
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
+import { withoutRepeatedSources } from '../format/repeatedSources';
 import type { ActionCardHandlers } from '../state/actionCard';
 import type { MemoryLineActions } from '../state/memoryLine';
 import {
@@ -311,7 +312,8 @@ function actionSource(actionName: string): number | undefined {
 
 /**
  * A reply of Murphy: no bubble, the name above, next to the mascot in its mood. The text is
- * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number.
+ * Markdown, rendered in the cell itself (`useMarkdown`), each citation as a purple source number;
+ * a final « Sources » section that only repeats the pill is left out (`withoutRepeatedSources`).
  * Under it, the pill of the sources it cites, which shows or hides their list: touching a number
  * shows the list and highlights its source. While a tool works, the name reads « Murphy cherche
  * « … » sur internet… · étape 2 » (mockup B of #103); once none runs and the text has come,
@@ -353,10 +355,17 @@ export const AssistantMessage = memo(function AssistantMessage({
   const copy = useCallback(() => {
     if (content !== '') onCopy(content);
   }, [content, onCopy]);
+  // The final section of sources the model wrote, when it only repeats the pill (#229), is not
+  // shown; a long press still copies it. Its last line waits while the reply comes in.
+  const complete = status !== 'streaming';
+  const shown = useMemo(
+    () => withoutRepeatedSources(content, sources, complete),
+    [content, sources, complete],
+  );
   // One renderer per text: see `replyMarkdown`.
   const markdown = useMemo(
-    () => replyMarkdown(content, sources, onShowSource, copy),
-    [content, sources, onShowSource, copy],
+    () => replyMarkdown(shown, sources, onShowSource, copy),
+    [shown, sources, onShowSource, copy],
   );
   // The cell is one element for screen readers, which do not reach the numbers in it: it shows
   // each source through an action of its own.
