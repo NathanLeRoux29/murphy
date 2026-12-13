@@ -150,6 +150,23 @@ describe('section finale de sources gardée', () => {
     expect(done(open)).toBe(open);
   });
 
+  it.each([
+    [
+      'plusieurs sources sur une ligne de la liste',
+      '## Sources\n\n- [1] Le Monde et [2] Météo-France',
+    ],
+    ['des mots d’une autre source que celle de la ligne', 'Sources :\n- [1] Prévisions Brest'],
+    ['un paragraphe après une ligne « Sources : »', 'Sources : [1]\n\nLe Monde [1].'],
+    ['des paragraphes séparés sous le titre', '## Sources\n\nLe Monde [1]\n\nMétéo-France [2]'],
+  ])('garde la section : %s', (_case, section) => {
+    const text = `${BODY}\n\n${section}`;
+    expect(done(text)).toBe(text);
+  });
+
+  it('masque une liste aérée, un élément par paragraphe', () => {
+    expect(done(`${BODY}\n\n## Sources\n\n1. [1] Le Monde\n\n2. [2] Météo-France`)).toBe(BODY);
+  });
+
   it('garde une liste de sources que le texte au-dessus ne cite pas', () => {
     const books: ReplySource[] = [
       {
@@ -231,6 +248,11 @@ describe('pendant que la réponse arrive', () => {
     expect(streaming(text)).toBe(text);
   });
 
+  it('montre la suite d’une ligne « Sources : » au milieu de la réponse dès qu’un paragraphe suit', () => {
+    const text = `# Météo\n\nSources : le vent vient de l’ouest [1].\n\nIl fera`;
+    expect(streaming(text)).toBe(text);
+  });
+
   it('cache un trait suivi d’une ligne d’espaces insécables', () => {
     expect(streaming(`${BODY}\n\n---\n\u00a0`)).toBe(BODY);
   });
@@ -289,6 +311,16 @@ describe('pendant que la réponse arrive', () => {
     ],
     ['une adresse écrite en entier', `${BODY}\n\nSources :\n- [1] Le Monde\n- ${ARTICLE}`],
     ['un trait puis des espaces insécables', `${BODY}\n\n---\n\u00a0\n**Sources :**\n- [1]`],
+    [
+      'une réponse qui commence par « Source : »',
+      'Source : Le Monde [1]\nIl fera beau à Brest demain [1].\n\nSources : [1]',
+    ],
+    [
+      'une ligne « Sources : » au milieu de la réponse',
+      `# Météo\n\nSources : le vent vient de l’ouest [1].\n\nIl fera 12 degrés à Brest [2].\n\nPense au parapluie.`,
+    ],
+    ['une réponse qui commence par une liste de sources', 'Références\n- [1] Le Monde\nSources :'],
+    ['une liste aérée', `${BODY}\n\n## Sources\n\n1. [1] Le Monde\n\n2. [2] Météo-France`],
   ])('ne fait jamais clignoter : %s', (_case, text) => {
     expectNoBlink(text);
   });

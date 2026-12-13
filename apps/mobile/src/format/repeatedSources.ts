@@ -200,28 +200,74 @@ function onlySourceWords(words: readonly string[], known: Known): boolean {
 }
 
 /**
- * Whether an entry of the section only repeats sources the text shown cites: its citations and
- * links all name one, and its words are those of their titles, sites and addresses, or the few
- * words that link them. An empty entry, or a mere mark, repeats nothing new either.
+ * Whether an entry of the section only repeats sources the text shown cites (`cited`): its
+ * citations and links all name one of them, a line of a list one at most (`single`), and its words
+ * are those of their titles, sites and addresses, or the few words that link them; an entry that
+ * names none by number or link may name them by their words. An empty entry, or a mere mark,
+ * repeats nothing new either.
  */
-function repeatsSources(entry: string, known: Known): boolean {
+function repeatsSources(entry: string, cited: readonly ReplySource[], single: boolean): boolean {
   const rest = entryShape(entry);
   if (rest === undefined) return false;
+  const named = new Set<ReplySource>();
   const urls: string[] = [];
   const shown = rest.replace(LINK, (_link, _mark, label: string, url: string) => {
-    urls.push(url);
+    urls.push(comparable(url));
     return ` ${label} `;
   });
-  if (!urls.every((url) => known.urls.has(comparable(url)))) return false;
+  for (const url of urls) {
+    const source = cited.find((item) => isWebSource(item) && comparable(item.url) === url);
+    if (source === undefined) return false;
+    named.add(source);
+  }
   let words = '';
   let shownUpTo = 0;
   for (const { start, end, numbers } of findCitations(shown)) {
-    if (!numbers.every((number) => known.numbers.has(number))) return false;
+    for (const number of numbers) {
+      const source = cited.find((item) => item.number === number);
+      if (source === undefined) return false;
+      named.add(source);
+    }
     words += `${shown.slice(shownUpTo, start)} `;
     shownUpTo = end;
   }
   words += shown.slice(shownUpTo);
-  return onlySourceWords(wordsOf(words), known);
+  if (single && named.size > 1) return false;
+  return onlySourceWords(wordsOf(words), knownOf(named.size > 0 ? [...named] : cited));
+}
+
+/** Whether a line is an item of a list, or may still become one while it is being written. */
+function isListItem(line: string, written: boolean): boolean {
+  return (
+    written
+      ? /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/
+      : /^ {0,3}(?:[-*+]|\d{1,9}[.)]?)$|^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/
+  ).test(line);
+}
+
+/**
+ * Whether the lines under a title are laid out as a list of sources: one entry per line, the title
+ * itself one when a colon opens it (`Sources : [1]`). A blank line may only part two items of a
+ * list: a paragraph after it goes on with the reply. `writing` is the line being written, if any.
+ */
+function laidOutAsList(rest: string, body: readonly Line[], writing: string | undefined): boolean {
+  let previous: string | undefined = rest.trim() === '' ? undefined : rest;
+  let blank = false;
+  const lines = [...body.map(({ text }) => ({ text, written: true }))];
+  if (writing !== undefined) lines.push({ text: writing, written: false });
+  for (const { text, written } of lines) {
+    if (text.trim() === '') {
+      blank = true;
+      continue;
+    }
+    if (blank && previous !== undefined) {
+      const items = previous !== rest && isListItem(previous, true) && isListItem(text, written);
+      if (!items) return false;
+    }
+    previous = text;
+    blank = false;
+  }
+  return true;
 }
 
 /**
@@ -309,8 +355,9 @@ function citedIn(text: string): Set<number> {
  * The text of a reply as the app shows it: without its final section of sources (« Sources : »,
  * « **Sources** », « ## Références »…) when it only repeats sources the app already shows under
  * the reply and the text above already cites, nor the thematic break that sets it apart. A section
- * that says anything else (a link to another page, an address, a sentence, a source the text does
- * not cite, a heading) is kept, and the rest of the reply is never touched.
+ * that says anything else (a link to another page, an address, a source the text does not cite,
+ * a line naming several sources, a heading, paragraphs instead of a list) is kept, and the rest of
+ * the reply is never touched.
  *
  * While the reply is still coming (`complete` false), the sources it cites are not all known yet:
  * a final section stays hidden as long as nothing in it rules it out whatever the sources, and is
@@ -332,15 +379,23 @@ export function withoutRepeatedSources(
     const title = titleOf(line.text);
     if (title === undefined) continue;
     const body = lines.slice(index + 1, read);
-    const entries = [title.rest, ...body.map((entry) => entry.text)];
     const start = cutStart(lines, index);
-    if (body.some((entry) => entry.inCode)) break;
-    if (!complete && entries.every((entry) => entryShape(entry) !== undefined)) {
-      return cut(text, start);
+    const writing = complete ? undefined : lines[lines.length - 1]?.text;
+    // Nothing would remain above it: the line being written may still wait.
+    if (text.slice(0, start).trim() === '' || body.some((entry) => entry.inCode)) break;
+    if (!laidOutAsList(title.rest, body, writing)) break;
+    const entries = [title.rest, ...body.map((entry) => entry.text)];
+    if (!complete) {
+      if (entries.every((entry) => entryShape(entry) !== undefined)) return cut(text, start);
+      break;
     }
-    const cited = citedIn(text.slice(0, start));
-    const known = knownOf(sources.filter(({ number }) => cited.has(number)));
-    if (complete && entries.every((entry) => repeatsSources(entry, known))) {
+    const numbers = citedIn(text.slice(0, start));
+    const cited = sources.filter(({ number }) => numbers.has(number));
+    const [inline, ...items] = entries;
+    if (
+      repeatsSources(inline ?? '', cited, false) &&
+      items.every((entry) => repeatsSources(entry, cited, true))
+    ) {
       return cut(text, start);
     }
     break;
