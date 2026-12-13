@@ -17,19 +17,25 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleDot from 'lucide-react-native/icons/circle-dot';
 import Clock from 'lucide-react-native/icons/clock';
+import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
+import Footprints from 'lucide-react-native/icons/footprints';
+import House from 'lucide-react-native/icons/house';
 import ImageIcon from 'lucide-react-native/icons/image';
 import LayoutGrid from 'lucide-react-native/icons/layout-grid';
 import ListChecks from 'lucide-react-native/icons/list-checks';
 import MapPin from 'lucide-react-native/icons/map-pin';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
+import Moon from 'lucide-react-native/icons/moon';
+import Mountain from 'lucide-react-native/icons/mountain';
 import Plus from 'lucide-react-native/icons/plus';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Settings from 'lucide-react-native/icons/settings';
 import Sparkle from 'lucide-react-native/icons/sparkle';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
+import Target from 'lucide-react-native/icons/target';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import X from 'lucide-react-native/icons/x';
 
@@ -47,19 +53,25 @@ export {
   ChevronRight,
   CircleDot,
   Clock,
+  Dumbbell,
   EllipsisVertical,
+  Footprints,
+  House,
   ImageIcon,
   LayoutGrid,
   ListChecks,
   MapPin,
   Menu,
   MessageSquare,
+  Moon,
+  Mountain,
   Plus,
   Repeat,
   Settings,
   Sparkle,
   Square,
   SquarePen,
+  Target,
   TriangleAlert,
   X,
 };

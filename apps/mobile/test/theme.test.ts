@@ -13,6 +13,7 @@ import {
   radii,
   sourceColors,
   spacing,
+  trainingColors,
 } from '../src/theme';
 
 /** Luminance relative WCAG 2.x d'une couleur `#RRGGBB`. */
@@ -114,6 +115,28 @@ describe('couleurs du thème (spec §3.2)', () => {
   it('l’accent atteint 3:1 sur le fond et sur la surface', () => {
     expect(contrastRatio(colors.accent, colors.background)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(colors.accent, colors.surface)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('couleurs de la page Entraînement (maquette du 2026-12-13)', () => {
+  it('reprend la maquette : carte de l’objectif violette, ligne du jour sombre', () => {
+    expect(trainingColors).toEqual({
+      goalBackground: '#2A2140',
+      goalLine: '#3B2F5C',
+      todayRow: '#120E1F',
+      typeTile: '#1A1A1A',
+    });
+  });
+
+  it('l’objectif se lit sur sa carte, et la barre d’avancée sur son rail', () => {
+    expect(contrastRatio(colors.textStrong, trainingColors.goalBackground)).toBeGreaterThan(4.5);
+    expect(contrastRatio(colors.textSecondary, trainingColors.goalBackground)).toBeGreaterThan(4.5);
+    expect(contrastRatio(colors.accent, trainingColors.goalLine)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('la ligne du jour garde ses textes lisibles', () => {
+    expect(contrastRatio(colors.textSecondary, trainingColors.todayRow)).toBeGreaterThan(4.5);
+    expect(contrastRatio(colors.accent, trainingColors.typeTile)).toBeGreaterThan(4.5);
   });
 });
 

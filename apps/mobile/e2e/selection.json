@@ -519,7 +519,27 @@
       "agenda",
       "hors-ligne",
       "listes"
-    ]
+    ],
+    "apps/mobile/src/format/training.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne",
+      "listes"
+    ],
+    "apps/mobile/src/app/(drawer)/training.tsx": ["listes"],
+    "apps/mobile/src/components/LineChart.tsx": ["listes"],
+    "apps/mobile/src/components/TrainingHistory.tsx": ["listes"],
+    "apps/mobile/src/components/TrainingPainPanel.tsx": ["listes"],
+    "apps/mobile/src/components/TrainingParts.tsx": ["listes"],
+    "apps/mobile/src/components/TrainingProfile.tsx": ["listes"],
+    "apps/mobile/src/components/TrainingWeek.tsx": ["listes"],
+    "apps/mobile/src/components/useFocusLoad.ts": ["listes"]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",
