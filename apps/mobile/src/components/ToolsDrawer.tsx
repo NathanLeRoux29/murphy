@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { listsApi } from '../api';
+import { listsApi, trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import { todoCountLabel } from '../format/lists';
+import { trainingCountLabel } from '../format/training';
 import { onListsChanged } from '../state/listsRefresh';
 import {
   colors,
@@ -19,7 +20,7 @@ import {
   spacing,
 } from '../theme';
 import { Icon } from './Icon';
-import { LayoutGrid, ListChecks, X } from './icons';
+import { Dumbbell, LayoutGrid, ListChecks, X } from './icons';
 
 /** How wide the tools panel is, in px. */
 export const TOOLS_DRAWER_WIDTH = 280;
@@ -113,11 +114,33 @@ function openListsScreen(): void {
   router.push('/lists');
 }
 
+/**
+ * The count of the entry « Entraînement » (#328), read from the server each time the menu opens:
+ * the active program and the profile (for the day of the review). A profile that cannot be read
+ * only leaves the review out; without a program, there is no count.
+ */
+async function readTrainingCountFromServer(): Promise<string | null> {
+  const [active, profile] = await Promise.all([
+    trainingApi.getProgram(),
+    trainingApi.getProfile().catch(() => null),
+  ]);
+  return trainingCountLabel(active, profile);
+}
+
+/** The Entraînement screen, over the screen on show. */
+function openTrainingScreen(): void {
+  router.push('/training');
+}
+
 export interface ToolsMenuProps {
   /** The lists, with their counts; injected by the tests. */
   readLists?: () => Promise<ListSummary[]>;
   /** Opens the Lists screen; injected by the tests. */
   onOpenLists?: () => void;
+  /** The count of the entry « Entraînement », `null` for none; injected by the tests. */
+  readTraining?: () => Promise<string | null>;
+  /** Opens the Entraînement screen; injected by the tests. */
+  onOpenTraining?: () => void;
 }
 
 /**
@@ -129,6 +152,8 @@ export interface ToolsMenuProps {
 export function ToolsMenu({
   readLists = readListsFromServer,
   onOpenLists = openListsScreen,
+  readTraining = readTrainingCountFromServer,
+  onOpenTraining = openTrainingScreen,
 }: ToolsMenuProps) {
   const [open, setOpen] = useState(false);
   return (
@@ -155,6 +180,11 @@ export function ToolsMenu({
             setOpen(false);
             onOpenLists();
           }}
+          readTraining={readTraining}
+          onOpenTraining={() => {
+            setOpen(false);
+            onOpenTraining();
+          }}
           onClose={() => {
             setOpen(false);
           }}
@@ -171,12 +201,23 @@ type Count =
 interface ToolsDrawerProps {
   readLists: () => Promise<ListSummary[]>;
   onOpenLists: () => void;
+  readTraining: () => Promise<string | null>;
+  onOpenTraining: () => void;
   onClose: () => void;
 }
 
-function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
+function ToolsDrawer({
+  readLists,
+  onOpenLists,
+  readTraining,
+  onOpenTraining,
+  onClose,
+}: ToolsDrawerProps) {
   const insets = useSafeAreaInsets();
   const [count, setCount] = useState<Count>({ stage: 'loading' });
+  // The count of « Entraînement »: none until read, and none when its read fails — the
+  // Entraînement page says the failure itself, the drawer says it once, under « Listes ».
+  const [trainingCount, setTrainingCount] = useState<string | null>(null);
   const [motion] = useState(animatedMotion);
   const [veil] = useState(() => new Animated.Value(0));
   const [responder] = useState(() => PanResponder.create(toolsDragHandlers(motion, closeAnimated)));
@@ -239,17 +280,41 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
     return cancel;
   }, [readLists]);
 
+  // The count of « Entraînement », read the same way: a reply of Murphy's may have noted a
+  // session done, or moved one.
+  const cancelTrainingRead = useRef<(() => void) | null>(null);
+  const readTrainingCount = useCallback(() => {
+    cancelTrainingRead.current?.();
+    let current = true;
+    readTraining().then(
+      (label) => {
+        if (current) setTrainingCount(label);
+      },
+      () => {
+        // Left without a count: see `trainingCount`.
+      },
+    );
+    const cancel = () => {
+      current = false;
+    };
+    cancelTrainingRead.current = cancel;
+    return cancel;
+  }, [readTraining]);
+
   useEffect(() => readCount(), [readCount]);
+  useEffect(() => readTrainingCount(), [readTrainingCount]);
   useEffect(
     () =>
       onListsChanged(() => {
         readCount();
+        readTrainingCount();
       }),
-    [readCount],
+    [readCount, readTrainingCount],
   );
   useEffect(
     () => () => {
       cancelCountRead.current?.();
+      cancelTrainingRead.current?.();
     },
     [],
   );
@@ -321,6 +386,23 @@ function ToolsDrawer({ readLists, onOpenLists, onClose }: ToolsDrawerProps) {
                 {count.message}
               </Text>
             )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                trainingCount === null ? 'Entraînement' : `Entraînement, ${trainingCount}`
+              }
+              style={styles.entry}
+              onPress={onOpenTraining}
+            >
+              <Icon
+                icon={Dumbbell}
+                size={iconSize.menu}
+                color={colors.accent}
+                testID="tools-training-icon"
+              />
+              <Text style={styles.entryText}>Entraînement</Text>
+              {trainingCount !== null && <Text style={styles.entryCount}>{trainingCount}</Text>}
+            </Pressable>
           </View>
         </Animated.View>
         <Pressable

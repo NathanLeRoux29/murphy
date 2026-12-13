@@ -17,6 +17,7 @@ import { colors, MIN_TOUCH, radii } from '../../src/theme';
 import { CONVERSATION_ID, json } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
+import { activeProgram, profile } from '../trainingFixtures';
 
 jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
@@ -93,14 +94,21 @@ function firstLabel(node: HostNode): string | undefined {
 interface Setup {
   readLists: () => Promise<ListSummary[]>;
   onOpenLists: () => void;
+  readTraining: () => Promise<string | null>;
+  onOpenTraining: () => void;
 }
 
-async function setup(read?: () => Promise<ListSummary[]>): Promise<Setup> {
+async function setup(
+  read?: () => Promise<ListSummary[]>,
+  readTraining?: () => Promise<string | null>,
+): Promise<Setup> {
   const props: Setup = {
     readLists: jest.fn(read ?? (() => Promise.resolve([LIST_A, LIST_B]))),
     onOpenLists: jest.fn(),
+    readTraining: jest.fn(readTraining ?? (() => Promise.resolve('séance du jour'))),
+    onOpenTraining: jest.fn(),
   };
-  await render(<ToolsMenu readLists={props.readLists} onOpenLists={props.onOpenLists} />);
+  await render(<ToolsMenu {...props} />);
   return props;
 }
 
@@ -119,6 +127,10 @@ function panel() {
 
 function entry() {
   return screen.getByRole('button', { name: /^Listes/ });
+}
+
+function trainingEntry() {
+  return screen.getByRole('button', { name: /^Entraînement/ });
 }
 
 /**
@@ -346,6 +358,135 @@ describe('le menu des outils', () => {
     await fireEvent.press(entry());
 
     expect(onOpenLists).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+  });
+
+  it('montre l’entrée « Entraînement » sous « Listes », avec son compteur (#328)', async () => {
+    await setup();
+    await openDrawer();
+
+    const training = trainingEntry();
+    expect(training).toBeOnTheScreen();
+    expect(screen.getByText('séance du jour')).toBeOnTheScreen();
+    // Le nom et le compteur se disent ensemble, comme pour « Listes ».
+    expect(training.props['accessibilityLabel']).toBe('Entraînement, séance du jour');
+    // Sous « Listes », comme dans la maquette, avec une zone tactile d'au moins 44 px.
+    const labels = screen
+      .getAllByRole('button')
+      .map((button) => button.props['accessibilityLabel'] as unknown);
+    expect(labels.indexOf('Entraînement, séance du jour')).toBeGreaterThan(
+      labels.indexOf('Listes, 5 à faire'),
+    );
+    expect(flatStyle(training)).toMatchObject({ minHeight: MIN_TOUCH });
+  });
+
+  it('pose l’haltère de Lucide sur l’entrée « Entraînement »', async () => {
+    await setup();
+    await openDrawer();
+
+    expect(screen.getByTestId('tools-training-icon', { includeHiddenElements: true })).toBeTruthy();
+  });
+
+  it('laisse l’entrée « Entraînement » sans compteur sans programme', async () => {
+    await setup(undefined, () => Promise.resolve(null));
+    await openDrawer();
+
+    expect(trainingEntry().props['accessibilityLabel']).toBe('Entraînement');
+  });
+
+  it('laisse l’entrée « Entraînement » sans compteur ni message quand sa lecture échoue', async () => {
+    await setup(undefined, () => Promise.reject(new Error('coupé')));
+    await openDrawer();
+
+    expect(trainingEntry().props['accessibilityLabel']).toBe('Entraînement');
+    // La page Entraînement dit l'échec elle-même : le tiroir ne le répète pas sous les listes.
+    expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
+  });
+
+  it('relit le compteur de l’entraînement à chaque ouverture', async () => {
+    const { readTraining } = await setup();
+    await openDrawer();
+    await fireEvent.press(screen.getByLabelText('Fermer les outils'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
+    await openDrawer();
+
+    expect(readTraining).toHaveBeenCalledTimes(2);
+  });
+
+  it('relit le compteur de l’entraînement quand une réponse de Murphy s’est terminée', async () => {
+    let label = 'séance du jour';
+    const { readTraining } = await setup(undefined, () => Promise.resolve(label));
+    await openDrawer();
+    expect(screen.getByText('séance du jour')).toBeOnTheScreen();
+
+    // Murphy vient de noter la séance comme faite.
+    label = 'repos';
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('repos')).toBeOnTheScreen();
+    });
+    expect(readTraining).toHaveBeenCalledTimes(2);
+  });
+
+  it('une lecture de l’entraînement dépassée par une plus récente n’écrit rien', async () => {
+    const answers: ((label: string | null) => void)[] = [];
+    await setup(
+      undefined,
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    await openDrawer();
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    expect(answers).toHaveLength(2);
+
+    await act(async () => {
+      answers[1]?.('repos');
+      await Promise.resolve();
+    });
+    await act(async () => {
+      answers[0]?.('séance du jour');
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('repos')).toBeOnTheScreen();
+    expect(screen.queryByText('séance du jour')).toBeNull();
+  });
+
+  it('une lecture de l’entraînement qui répond après la fermeture n’écrit rien', async () => {
+    let answer: ((label: string | null) => void) | undefined;
+    await setup(undefined, () => new Promise((resolve) => (answer = resolve)));
+    await openDrawer();
+    await fireEvent.press(screen.getByLabelText('Fermer les outils'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('tools-drawer')).toBeNull();
+    });
+
+    await act(async () => {
+      answer?.('repos');
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText('repos')).toBeNull();
+  });
+
+  it('l’entrée « Entraînement » ferme le tiroir et ouvre la page Entraînement', async () => {
+    const { onOpenTraining } = await setup();
+    await openDrawer();
+
+    await fireEvent.press(trainingEntry());
+
+    expect(onOpenTraining).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('tools-drawer')).toBeNull();
   });
 
@@ -577,6 +718,42 @@ describe('le bouton des outils dans les écrans de discussion', () => {
     await openApp(`/c/${CONVERSATION_ID}`);
 
     expect(screen.getByLabelText('Ouvrir les outils')).toBeOnTheScreen();
+  });
+
+  it('l’ouverture du tiroir lit le programme et le profil de l’entraînement (#328)', async () => {
+    await openApp(`/c/${CONVERSATION_ID}`);
+    fetchMock.mockImplementation((input) => {
+      const path = (input as string).slice(BASE.length);
+      if (path === '/training/program') return Promise.resolve(json(activeProgram));
+      if (path === '/training/profile') return Promise.resolve(json({ profile }));
+      return Promise.resolve(json({ lists: [LIST_A] }));
+    });
+    // Le serveur est au mercredi 30 décembre, jour de la salle ; le téléphone, déjà au jeudi 31 :
+    // le compteur suit le jour du serveur.
+    jest.setSystemTime(new Date('2026-12-30T22:00:00Z'));
+
+    await fireEvent.press(screen.getByLabelText('Ouvrir les outils'));
+
+    expect(
+      await screen.findByRole('button', { name: 'Entraînement, séance du jour' }),
+    ).toBeOnTheScreen();
+  });
+
+  it('un profil illisible n’empêche pas le compteur de l’entraînement', async () => {
+    await openApp(`/c/${CONVERSATION_ID}`);
+    fetchMock.mockImplementation((input) => {
+      const path = (input as string).slice(BASE.length);
+      // Dimanche 3 janvier 2027 à 19 h 30 sur le serveur : sans profil lisible, pas de bilan.
+      if (path === '/training/program') {
+        return Promise.resolve(json({ ...activeProgram, today: '2027-01-03', time: '19:30' }));
+      }
+      if (path === '/training/profile') return Promise.resolve(json({ profil: null }));
+      return Promise.resolve(json({ lists: [LIST_A] }));
+    });
+
+    await fireEvent.press(screen.getByLabelText('Ouvrir les outils'));
+
+    expect(await screen.findByRole('button', { name: 'Entraînement, repos' })).toBeOnTheScreen();
   });
 
   it('l’ouverture du tiroir depuis la discussion relit les listes du serveur', async () => {

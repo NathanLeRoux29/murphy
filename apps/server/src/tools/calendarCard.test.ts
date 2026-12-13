@@ -8,6 +8,7 @@ import {
   instantOfStamp,
   overlapsLine,
   overlapsOf,
+  overlapsOfSlots,
   periodOf,
   resultLink,
   writableCalendarsOf,
@@ -15,6 +16,7 @@ import {
   type CalendarSnapshot,
 } from './calendarCard.js';
 import { withUntil, ruleForNewSeries, untilValue } from './calendarWrite.js';
+import type { EventInfo } from '../google/calendar.js';
 import { GoogleError } from '../google/http.js';
 
 /** A snapshot with two writable calendars and one read-only, as the tools hold it. */
@@ -141,6 +143,23 @@ describe('the card helpers', () => {
         }),
       ).toBe('Chevauche : A (14 h–15 h) et 3 autres.');
     });
+
+    it('says the day of each overlap, for an event that repeats', () => {
+      expect(
+        overlapsLine(
+          {
+            count: 2,
+            items: [
+              { title: 'Réunion', start: '2026-12-14T18:30', end: '2026-12-14T19:00' },
+              { title: 'Dentiste', start: '2026-12-21T18:00', end: '2026-12-21T19:00' },
+            ],
+          },
+          true,
+        ),
+      ).toBe(
+        'Chevauche : Réunion (lundi 14 décembre, 18 h 30–19 h), Dentiste (lundi 21 décembre, 18 h–19 h).',
+      );
+    });
   });
 
   describe('recurrenceText', () => {
@@ -158,7 +177,10 @@ describe('the card helpers', () => {
         'Toutes les 2 semaines, le mardi',
       );
       expect(recurrenceText(['RRULE:FREQ=WEEKLY;BYDAY=MO,FR'])).toBe(
-        'Chaque semaine, le lundi et vendredi',
+        'Chaque semaine, le lundi et le vendredi',
+      );
+      expect(recurrenceText(['RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR'])).toBe(
+        'Chaque semaine, le lundi, le mercredi et le vendredi',
       );
       expect(recurrenceText(['RRULE:FREQ=MONTHLY;BYMONTHDAY=15'])).toBe('Chaque mois, le 15');
       expect(recurrenceText(['RRULE:FREQ=YEARLY;INTERVAL=2'])).toBe('Tous les 2 ans');
@@ -491,5 +513,121 @@ describe('overlapsOf, the reads of every calendar', () => {
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ reason: 'disconnected' });
+  });
+
+  it('looks at every slot of an event that repeats, an event crossing two of them counted once', async () => {
+    const listed: EventInfo[] = [
+      {
+        id: 'evt-reunion',
+        status: 'confirmed',
+        summary: 'Réunion',
+        start: { dateTime: '2026-12-14T18:30:00+01:00' },
+        end: { dateTime: '2026-12-14T19:00:00+01:00' },
+      },
+      {
+        id: 'evt-seminaire',
+        status: 'confirmed',
+        summary: 'Séminaire',
+        start: { dateTime: '2026-12-14T08:00:00+01:00' },
+        end: { dateTime: '2026-12-15T20:00:00+01:00' },
+      },
+      {
+        id: 'evt-dentiste',
+        status: 'confirmed',
+        summary: 'Dentiste',
+        start: { dateTime: '2026-12-16T18:00:00+01:00' },
+        end: { dateTime: '2026-12-16T19:00:00+01:00' },
+      },
+    ];
+    const windows: string[] = [];
+    const calendar = {
+      listCalendars: () => Promise.resolve([]),
+      listEvents: (calendarId: string, period: { timeMin?: string }) => {
+        windows.push(`${calendarId} ${period.timeMin ?? ''}`);
+        // Each calendar answers the same events, whatever the window: what the slot keeps counts.
+        return Promise.resolve({
+          events: calendarId === 'perso@exemple.test' ? listed : [],
+          more: false,
+        });
+      },
+    };
+    const { overlaps, unchecked } = await overlapsOfSlots(
+      calendar,
+      SNAPSHOT,
+      [
+        { start: '2026-12-14T18:00', end: '2026-12-14T21:30' },
+        { start: '2026-12-15T18:00', end: '2026-12-15T21:30' },
+        { start: '2026-12-16T18:00', end: '2026-12-16T21:30' },
+      ],
+      false,
+      'Europe/Paris',
+      {},
+      new AbortController().signal,
+    );
+    expect(overlaps).toEqual({
+      count: 3,
+      items: [
+        { title: 'Séminaire', start: '2026-12-14T08:00', end: '2026-12-15T20:00' },
+        { title: 'Réunion', start: '2026-12-14T18:30', end: '2026-12-14T19:00' },
+        { title: 'Dentiste', start: '2026-12-16T18:00', end: '2026-12-16T19:00' },
+      ],
+    });
+    expect(unchecked).toEqual([]);
+    // Every slot is read on every calendar, its own window each time.
+    expect(windows).toHaveLength(6);
+    expect(new Set(windows).size).toBe(6);
+  });
+
+  it('names each calendar a read failed in, once, and still cites what the others hold', async () => {
+    const calendar = {
+      listCalendars: () => Promise.resolve([]),
+      listEvents: (calendarId: string, period: { timeMin?: string }) =>
+        calendarId === 'famille@group.calendar.exemple.test'
+          ? Promise.reject(new GoogleError('unavailable', 403))
+          : Promise.resolve({
+              events: [
+                {
+                  id: 'evt-reunion',
+                  status: 'confirmed' as const,
+                  summary: 'Réunion',
+                  start: { dateTime: `${(period.timeMin ?? '').slice(0, 10)}T18:30:00+01:00` },
+                  end: { dateTime: `${(period.timeMin ?? '').slice(0, 10)}T19:00:00+01:00` },
+                },
+              ],
+              more: false,
+            }),
+    };
+    const { overlaps, unchecked } = await overlapsOfSlots(
+      calendar,
+      SNAPSHOT,
+      [
+        { start: '2026-12-14T18:00', end: '2026-12-14T21:30' },
+        { start: '2026-12-15T18:00', end: '2026-12-15T21:30' },
+      ],
+      false,
+      'Europe/Paris',
+      {},
+      new AbortController().signal,
+    );
+    expect(unchecked).toEqual(['Famille']);
+    expect(overlaps?.count).toBe(2);
+  });
+
+  it('says Google is down when no read at all went through', async () => {
+    const calendar = {
+      listCalendars: () => Promise.resolve([]),
+      listEvents: () => Promise.reject(new GoogleError('unavailable', 403)),
+    };
+    await expect(
+      overlapsOfSlots(
+        calendar,
+        SNAPSHOT,
+        [{ start: '2026-12-14T18:00', end: '2026-12-14T21:30' }],
+        false,
+        'Europe/Paris',
+        {},
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ reason: 'unavailable' });
   });
 });

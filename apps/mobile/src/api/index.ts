@@ -12,6 +12,7 @@ import { createListsClient } from './lists';
 import { createMemoryClient } from './memory';
 import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
+import { createTrainingClient } from './training';
 import { systemSleep, systemTimers } from './timers';
 
 /**
@@ -53,6 +54,12 @@ export const calendarApi = createCalendarClient({ getSettings: currentSettings, 
  * tools menu use it.
  */
 export const listsApi = createListsClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the training's routes (`/training`, #325): the Entraînement page and the
+ * count of its entry in the tools menu use it.
+ */
+export const trainingApi = createTrainingClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the greetings' route (`GET /greetings`): the opening screen's background

@@ -62,6 +62,7 @@ import {
   E2E_STEPS_TRIGGER,
   E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
   E2E_CALENDAR_CREATE_OVERLAP_TRIGGER,
+  E2E_CALENDAR_CREATE_REPEAT_TRIGGER,
   E2E_CALENDAR_CREATE_TRIGGER,
   E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER,
   E2E_CALENDAR_DELETE_TRIGGER,
@@ -811,6 +812,35 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(action.proposal.calendar?.overlaps).toMatchObject({
       count: 1,
       items: [{ title: 'Musculation', start: '2026-01-15T09:00', end: '2026-01-15T10:00' }],
+    });
+    expect(
+      await (
+        await call(`${url}/actions/${action.id}/decision`, {
+          method: 'POST',
+          body: { decision: 'confirm' },
+        })
+      ).json(),
+    ).toMatchObject({ state: 'done' });
+  });
+
+  it('a creation that repeats: the card says the repetition, and the overlaps of its first occurrences', async () => {
+    const { url } = await startWithFake();
+    const { events } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_CREATE_REPEAT_TRIGGER}`,
+    );
+    const action = onlyAction(events);
+    expect(action.args['repeat']).toEqual({ frequency: 'weekly' });
+    expect(action.proposal.calendar).toMatchObject({
+      operation: 'create',
+      event: { title: 'Sport', start: '2026-01-15T18:00', end: '2026-01-15T21:30' },
+      recurrence: 'Chaque semaine, le jeudi · sans fin',
+      overlaps: {
+        count: 1,
+        items: [
+          { title: 'Réunion de quartier', start: '2026-01-15T18:00', end: '2026-01-15T19:00' },
+        ],
+      },
     });
     expect(
       await (

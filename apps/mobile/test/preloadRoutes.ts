@@ -24,5 +24,6 @@ export function preloadRoutes(): void {
   jest.requireActual('../src/app/reminders');
   jest.requireActual('../src/app/(drawer)/c/[id]');
   jest.requireActual('../src/app/(drawer)/lists');
+  jest.requireActual('../src/app/(drawer)/training');
   jest.requireActual('../src/app/lists/[id]');
 }

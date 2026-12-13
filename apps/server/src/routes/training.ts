@@ -65,9 +65,10 @@ function body<S extends z.ZodType>(schema: S, value: unknown, message: string): 
   return parsed.data;
 }
 
-/** The day of the server, in its time zone, on the clock of the base. */
-function today(db: Db): string {
-  return localDateTime(new Date(db.now()), serverTimeZone()).day;
+/** The day and the hour of the server, in its time zone, on the clock of the base. */
+function serverNow(db: Db): { today: string; time: string } {
+  const { day, time } = localDateTime(new Date(db.now()), serverTimeZone());
+  return { today: day, time };
 }
 
 export const trainingRoutes: FastifyPluginCallback<TrainingRoutesOptions> = (app, { db }, done) => {
@@ -113,12 +114,14 @@ export const trainingRoutes: FastifyPluginCallback<TrainingRoutesOptions> = (app
 
   app.get('/training/program', (): TrainingActiveProgramResponse =>
     guarded(() => {
+      // One instant for the week and for what the app calls « today » and the hour: the same day.
+      const now = serverNow(db);
       const program = training.activeProgram();
-      const currentWeek = training.currentWeek(today(db));
+      const currentWeek = training.currentWeek(now.today);
       if (program === undefined || currentWeek === undefined) {
-        return { program: null, currentWeek: null, sessions: [] };
+        return { program: null, currentWeek: null, sessions: [], ...now };
       }
-      return { program, currentWeek, sessions: training.week(program.id, currentWeek) };
+      return { program, currentWeek, sessions: training.week(program.id, currentWeek), ...now };
     }),
   );
 
