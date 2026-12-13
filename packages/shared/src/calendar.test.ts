@@ -122,12 +122,22 @@ describe('calendarCardSchema', () => {
     expect(calendarCardSchema.parse(createCard)).toEqual(createCard);
   });
 
-  it('takes the calendars whose overlaps could not be read, and refuses an empty list', () => {
-    const unchecked = { ...createCard, uncheckedCalendars: ['Famille'] };
+  it('takes the calendars whose overlaps could not be read: counted, three named at most', () => {
+    const unchecked = {
+      ...createCard,
+      uncheckedCalendars: { count: 25, names: ['Club 1', 'Club 2', 'Club 3'] },
+    };
     expect(calendarCardSchema.parse(unchecked)).toEqual(unchecked);
-    expect(() => calendarCardSchema.parse({ ...createCard, uncheckedCalendars: [] })).toThrow(
-      ZodError,
-    );
+    for (const uncheckedCalendars of [
+      { count: 1, names: [] },
+      { count: 4, names: ['A', 'B', 'C', 'D'] },
+      { count: 0, names: ['A'] },
+      ['Famille'],
+    ]) {
+      expect(() => calendarCardSchema.parse({ ...createCard, uncheckedCalendars })).toThrow(
+        ZodError,
+      );
+    }
   });
 
   it('takes an update card with the values before, on the fields that change alone', () => {

@@ -172,13 +172,20 @@ export function overlapsLine(
 
 /**
  * What the card says of the calendars whose overlaps could not be read (a quota, a refusal of
- * Google): named, never taken for free — the words of the server's own detail.
+ * Google): three named at most, the others counted, never taken for free — the words of the
+ * server's own detail.
  */
-export function uncheckedLine(names: readonly string[]): string {
+export function uncheckedLine({
+  count,
+  names,
+}: NonNullable<CalendarCard['uncheckedCalendars']>): string {
+  const rest = count - names.length;
   const list =
-    names.length <= 1
-      ? `l’agenda ${names[0] ?? ''}`
-      : `les agendas ${names.slice(0, -1).join(', ')} et ${names.at(-1) ?? ''}`;
+    rest > 0
+      ? `les agendas ${names.join(', ')} et ${String(rest)} ${rest === 1 ? 'autre' : 'autres'}`
+      : names.length === 1
+        ? `l’agenda ${names[0] ?? ''}`
+        : `les agendas ${names.slice(0, -1).join(', ')} et ${names.at(-1) ?? ''}`;
   return `Chevauchements non vérifiés dans ${list}.`;
 }
 

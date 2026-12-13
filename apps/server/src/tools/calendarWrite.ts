@@ -34,7 +34,9 @@ import {
   overlapsLine,
   overlapsOfSlots,
   uncheckedLine,
+  uncheckedOf,
   type SlotsOverlaps,
+  type UncheckedCalendars,
   periodOf,
   recurrenceText,
   resultLink,
@@ -478,7 +480,7 @@ function createDetail(
   entry: SnapshotEntry,
   overlaps: CalendarCard['overlaps'],
   recurrence: string | undefined,
-  unchecked: readonly string[],
+  unchecked: UncheckedCalendars | undefined,
 ): string {
   const where = args.location === undefined ? '' : `, à ${args.location}`;
   const event = args.allDay
@@ -493,7 +495,7 @@ function createDetail(
     ...(recurrence === undefined ? [] : [`Répétition : ${recurrence}.`]),
     ...(args.description === undefined ? [] : [`Description : ${args.description}`]),
     ...(overlaps === undefined ? [] : [overlapsLine(overlaps, recurrence !== undefined)]),
-    ...(unchecked.length === 0 ? [] : [uncheckedLine(unchecked)]),
+    ...(unchecked === undefined ? [] : [uncheckedLine(unchecked)]),
   ];
   return lines.join('\n');
 }
@@ -574,7 +576,7 @@ export function createCalendarCreateTool({
         repeat === undefined
           ? [{ start: args.start, end: args.end }]
           : firstOccurrences(repeat, args, zone, REPEAT_OVERLAP_OCCURRENCES);
-      const { overlaps, unchecked } = await overlapsForSlots(
+      const { overlaps, unchecked: unread } = await overlapsForSlots(
         calendar,
         snapshot,
         slots,
@@ -583,6 +585,7 @@ export function createCalendarCreateTool({
         signal,
       );
       const recurrence = repeat === undefined ? undefined : repeatText(repeat, args.start);
+      const unchecked = uncheckedOf(unread);
       const event: CalendarCardEvent = {
         title: args.title,
         start: args.start,
@@ -600,7 +603,7 @@ export function createCalendarCreateTool({
           event,
           ...(recurrence === undefined ? {} : { recurrence }),
           ...(overlaps === undefined ? {} : { overlaps }),
-          ...(unchecked.length === 0 ? {} : { uncheckedCalendars: unchecked }),
+          ...(unchecked === undefined ? {} : { uncheckedCalendars: unchecked }),
           writableCalendars: writableCalendarsOf(snapshot),
           timeZone: zone,
         },
@@ -1018,14 +1021,15 @@ async function collectTarget(
 }
 
 /** What the model learns of the calendars whose overlaps could not be read: to say it. */
-function uncheckedNote(unchecked: readonly string[] | undefined): Record<string, string> {
-  return unchecked === undefined
-    ? {}
-    : {
-        untrustedUncheckedCalendars:
-          `The overlaps could not be read in these calendars: ${unchecked.join(', ')}. ` +
-          'Say it to the owner.',
-      };
+function uncheckedNote(unchecked: UncheckedCalendars | undefined): Record<string, string> {
+  if (unchecked === undefined) return {};
+  const rest = unchecked.count - unchecked.names.length;
+  const others = rest === 0 ? '' : ` and ${String(rest)} ${rest === 1 ? 'other' : 'others'}`;
+  return {
+    untrustedUncheckedCalendars:
+      `The overlaps could not be read in these calendars: ${unchecked.names.join(', ')}${others}. ` +
+      'Say it to the owner.',
+  };
 }
 
 /** The overlaps of a period, the breakdown of Google turned into the unavailability of a card. */
@@ -1427,7 +1431,7 @@ export function createCalendarUpdateTool({
         }
       }
       // The overlaps follow the event as it will be, never as it stands.
-      const { overlaps, unchecked } = await overlapsForCard(
+      const { overlaps, unchecked: unread } = await overlapsForCard(
         calendar,
         snapshotOfTarget(snapshot),
         merged.start,
@@ -1436,6 +1440,7 @@ export function createCalendarUpdateTool({
         { calendarId: snapshot.calendarId, eventId: snapshot.eventId, seriesId: series?.id },
         signal,
       );
+      const unchecked = uncheckedOf(unread);
       const before: CalendarCardBefore = {};
       if (merged.title !== snapshot.before.title) before.title = snapshot.before.title;
       if (merged.start !== snapshot.before.start) before.start = snapshot.before.start;
@@ -1475,7 +1480,7 @@ export function createCalendarUpdateTool({
             zone,
             series?.zone ?? zone,
           ),
-          ...(unchecked.length === 0 ? [] : [uncheckedLine(unchecked)]),
+          ...(unchecked === undefined ? [] : [uncheckedLine(unchecked)]),
         ].join('\n'),
         calendar: {
           operation: 'update',
@@ -1484,7 +1489,7 @@ export function createCalendarUpdateTool({
           ...(recurrence === undefined ? {} : { recurrence }),
           ...(series === undefined ? {} : { scope }),
           ...(overlaps === undefined ? {} : { overlaps }),
-          ...(unchecked.length === 0 ? {} : { uncheckedCalendars: unchecked }),
+          ...(unchecked === undefined ? {} : { uncheckedCalendars: unchecked }),
           writableCalendars: writableCalendarsOf(snapshot),
           timeZone: zone,
         },

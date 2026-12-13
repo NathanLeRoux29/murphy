@@ -192,7 +192,10 @@ describe('les agendas dont les chevauchements n’ont pas pu être lus', () => {
         ...action,
         proposal: {
           ...action.proposal,
-          calendar: { ...card, uncheckedCalendars: ['Famille', 'Travail'] },
+          calendar: {
+            ...card,
+            uncheckedCalendars: { count: 5, names: ['Famille', 'Travail', 'Sport'] },
+          },
         },
       },
     ]);
@@ -200,7 +203,9 @@ describe('les agendas dont les chevauchements n’ont pas pu être lus', () => {
     const warn = screen.getByTestId('action-card-warn');
     expect(within(warn).getByText('Chevauche : Dentiste mar. 15 déc. 18 h–19 h')).toBeOnTheScreen();
     expect(
-      within(warn).getByText('Chevauchements non vérifiés dans les agendas Famille et Travail.'),
+      within(warn).getByText(
+        'Chevauchements non vérifiés dans les agendas Famille, Travail, Sport et 2 autres.',
+      ),
     ).toBeOnTheScreen();
   });
 
@@ -211,7 +216,10 @@ describe('les agendas dont les chevauchements n’ont pas pu être lus', () => {
     await renderCards([
       {
         ...action,
-        proposal: { ...action.proposal, calendar: { ...card, uncheckedCalendars: ['Famille'] } },
+        proposal: {
+          ...action.proposal,
+          calendar: { ...card, uncheckedCalendars: { count: 1, names: ['Famille'] } },
+        },
       },
     ]);
 

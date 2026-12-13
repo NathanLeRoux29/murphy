@@ -83,9 +83,15 @@ export const calendarCardSchema = z.object({
   writableCalendars: z.array(cardWritableCalendarSchema).optional(),
   /**
    * The calendars whose events could not be read for the overlaps (a quota, a refusal): the card
-   * says it, rather than read as if they held none. Their names, as the card shows them.
+   * says it, rather than read as if they held none. Counted, like the overlaps, three of them
+   * named at most, as the card shows them.
    */
-  uncheckedCalendars: z.array(displayTextSchema).min(1).max(20).optional(),
+  uncheckedCalendars: z
+    .object({
+      count: z.number().int().min(1),
+      names: z.array(displayTextSchema).min(1).max(3),
+    })
+    .optional(),
   timeZone: z.string().min(1),
 });
 export type CalendarCard = z.infer<typeof calendarCardSchema>;

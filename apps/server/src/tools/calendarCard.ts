@@ -366,12 +366,28 @@ export async function overlapsOfSlots(
   };
 }
 
+/** The calendars left unread, as a card holds them: counted, three named at most. */
+export type UncheckedCalendars = NonNullable<CalendarCard['uncheckedCalendars']>;
+
+/** The calendars a card names among the ones left unread, as for the overlaps. */
+const SHOWN_UNCHECKED = 3;
+
+/** The calendars left unread as a card holds them, `undefined` when none was. */
+export function uncheckedOf(names: readonly string[]): UncheckedCalendars | undefined {
+  const [first, ...others] = names;
+  if (first === undefined) return undefined;
+  return { count: names.length, names: [first, ...others.slice(0, SHOWN_UNCHECKED - 1)] };
+}
+
 /** The line a card and a detail say the calendars left unread with. */
-export function uncheckedLine(unchecked: readonly string[]): string {
+export function uncheckedLine({ count, names }: UncheckedCalendars): string {
+  const rest = count - names.length;
   const list =
-    unchecked.length <= 1
-      ? `l’agenda ${unchecked[0] ?? ''}`
-      : `les agendas ${unchecked.slice(0, -1).join(', ')} et ${unchecked.at(-1) ?? ''}`;
+    rest > 0
+      ? `les agendas ${names.join(', ')} et ${String(rest)} ${rest === 1 ? 'autre' : 'autres'}`
+      : names.length === 1
+        ? `l’agenda ${names[0] ?? ''}`
+        : `les agendas ${names.slice(0, -1).join(', ')} et ${names.at(-1) ?? ''}`;
   return `Chevauchements non vérifiés dans ${list}.`;
 }
 

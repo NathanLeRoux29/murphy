@@ -17,6 +17,7 @@ import {
   repeatForm,
   slotLong,
   slotShort,
+  uncheckedLine,
   type CalendarForm,
   type RepeatForm,
 } from '../../src/format/calendarCard';
@@ -178,6 +179,17 @@ describe('la carte d’agenda d’une action', () => {
       },
     });
     expect(actionContent(action).editable).toBe(false);
+  });
+});
+
+describe('les agendas non vérifiés', () => {
+  it.each([
+    [{ count: 1, names: ['Famille'] }, 'dans l’agenda Famille.'],
+    [{ count: 2, names: ['Famille', 'Sport'] }, 'dans les agendas Famille et Sport.'],
+    [{ count: 4, names: ['A', 'B', 'C'] }, 'dans les agendas A, B, C et 1 autre.'],
+    [{ count: 24, names: ['A', 'B', 'C'] }, 'dans les agendas A, B, C et 21 autres.'],
+  ])('%j : « Chevauchements non vérifiés %s »', (unchecked, end) => {
+    expect(uncheckedLine(unchecked)).toBe(`Chevauchements non vérifiés ${end}`);
   });
 });
 

@@ -1,3 +1,4 @@
+import { calendarCardSchema } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 
 import type {
@@ -942,7 +943,7 @@ describe('the calendar_create_event tool, an event that repeats', () => {
     const { proposal, note } = okOf(
       await propose(createCalendarCreateTool({ calendar: new RefusingCalendar() }), SPORT_ARGS),
     );
-    expect(cardOf(proposal)['uncheckedCalendars']).toEqual(['Famille']);
+    expect(cardOf(proposal)['uncheckedCalendars']).toEqual({ count: 1, names: ['Famille'] });
     expect(cardOf(proposal)).not.toHaveProperty('overlaps');
     expect((proposal as { detail: string }).detail).toContain(
       'Chevauchements non vérifiés dans l’agenda Famille.',
@@ -950,6 +951,45 @@ describe('the calendar_create_event tool, an event that repeats', () => {
     expect(note).toEqual({
       untrustedUncheckedCalendars:
         'The overlaps could not be read in these calendars: Famille. Say it to the owner.',
+    });
+  });
+
+  it('names three of the calendars left unread at most, and counts the others', async () => {
+    // More calendars than a card names: refused all (a quota), the card still builds.
+    const clubs: CalendarInfo[] = Array.from({ length: 24 }, (_, rank) => ({
+      id: `club${String(rank + 1)}@group.calendar.exemple.test`,
+      name: `Club ${String(rank + 1)}`,
+      primary: false,
+      accessRole: 'reader',
+      timeZone: 'Europe/Paris',
+      color: null,
+    }));
+    class QuotaCalendar extends StubCalendar {
+      override listEvents(calendarId: string, period: EventsPeriod): Promise<EventsAnswer> {
+        return calendarId.startsWith('club')
+          ? Promise.reject(new GoogleError('unavailable', 403))
+          : super.listEvents(calendarId, period);
+      }
+    }
+    const { proposal, note } = okOf(
+      await propose(
+        createCalendarCreateTool({ calendar: new QuotaCalendar([...CALENDARS, ...clubs]) }),
+        SPORT_ARGS,
+      ),
+    );
+    const card = cardOf(proposal);
+    expect(card['uncheckedCalendars']).toEqual({
+      count: 24,
+      names: ['Club 1', 'Club 2', 'Club 3'],
+    });
+    expect(() => calendarCardSchema.parse(card)).not.toThrow();
+    expect((proposal as { detail: string }).detail).toContain(
+      'Chevauchements non vérifiés dans les agendas Club 1, Club 2, Club 3 et 21 autres.',
+    );
+    expect(note).toMatchObject({
+      untrustedUncheckedCalendars:
+        'The overlaps could not be read in these calendars: Club 1, Club 2, Club 3 and 21 ' +
+        'others. Say it to the owner.',
     });
   });
 
@@ -1124,7 +1164,7 @@ describe('the calendar_update_event tool, the card', () => {
     const tool = createCalendarUpdateTool({ calendar });
     const { proposal, note } = okOf(await propose(tool, UPDATE_ARGS));
 
-    expect(cardOf(proposal)['uncheckedCalendars']).toEqual(['Famille']);
+    expect(cardOf(proposal)['uncheckedCalendars']).toEqual({ count: 1, names: ['Famille'] });
     expect((proposal as { detail: string }).detail).toContain(
       'Chevauchements non vérifiés dans l’agenda Famille.',
     );
@@ -1132,6 +1172,33 @@ describe('the calendar_update_event tool, the card', () => {
       untrustedUncheckedCalendars:
         'The overlaps could not be read in these calendars: Famille. Say it to the owner.',
     });
+  });
+
+  it('names three of the calendars left unread at most, as the creation does', async () => {
+    const clubs: CalendarInfo[] = Array.from({ length: 4 }, (_, rank) => ({
+      id: `club${String(rank + 1)}@group.calendar.exemple.test`,
+      name: `Club ${String(rank + 1)}`,
+      primary: false,
+      accessRole: 'reader',
+      timeZone: 'Europe/Paris',
+      color: null,
+    }));
+    const calendar = new StubCalendar([...CALENDARS, ...clubs]).put(TARGET);
+    const listEvents = calendar.listEvents.bind(calendar);
+    calendar.listEvents = (calendarId: string, period: EventsPeriod) =>
+      calendarId.startsWith('club')
+        ? Promise.reject(new GoogleError('unavailable', 403))
+        : listEvents(calendarId, period);
+    const { proposal } = okOf(await propose(createCalendarUpdateTool({ calendar }), UPDATE_ARGS));
+
+    expect(cardOf(proposal)['uncheckedCalendars']).toEqual({
+      count: 4,
+      names: ['Club 1', 'Club 2', 'Club 3'],
+    });
+    expect(() => calendarCardSchema.parse(cardOf(proposal))).not.toThrow();
+    expect((proposal as { detail: string }).detail).toContain(
+      'Chevauchements non vérifiés dans les agendas Club 1, Club 2, Club 3 et 1 autre.',
+    );
   });
 
   it('keeps the card to the event it was built for: the calendar and the identifier are frozen', async () => {
