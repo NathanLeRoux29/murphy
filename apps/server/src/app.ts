@@ -12,6 +12,7 @@ import type { LlmClient } from './llm/client.js';
 import { actionRoutes } from './routes/actions.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { conversationRoutes } from './routes/conversations.js';
+import { exerciseRoutes } from './routes/exercises.js';
 import { greetingRoutes } from './routes/greetings.js';
 import { healthRoutes } from './routes/health.js';
 import { listRoutes } from './routes/lists.js';
@@ -59,6 +60,11 @@ export interface AppDeps {
    * created at startup, readable by the server alone.
    */
   photosDir: string;
+  /**
+   * The data folder of the server, the folder of the base (`/data` in the image): the drawings of
+   * the catalog lie in its `exercises/`, written by `exercises:import`.
+   */
+  dataDir: string;
   llm: LlmClient;
   /**
    * The tools the model may call in every reply. No default: the caller decides where web search
@@ -194,6 +200,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(memoryRoutes, { db: deps.db });
   await app.register(reminderRoutes, { db: deps.db });
   await app.register(listRoutes, { db: deps.db });
+  await app.register(exerciseRoutes, { db: deps.db, dataDir: deps.dataDir });
   await app.register(trainingRoutes, { db: deps.db });
   await app.register(greetingRoutes, { greetings });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });

@@ -120,6 +120,13 @@
       "when": 1797175185321,
       "tag": "0016_training_pain_logs_session",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797176236086,
+      "tag": "0017_exercises",
+      "breakpoints": true
     }
   ]
 }

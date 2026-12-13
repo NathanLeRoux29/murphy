@@ -12,6 +12,7 @@ export default defineConfig({
         'src/server.ts',
         'src/google/connectCli.ts',
         'src/google/disconnectCli.ts',
+        'src/exercises/importCli.ts',
         'src/**/*.test.ts',
         'test/**',
         'scripts/**',
