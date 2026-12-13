@@ -35,10 +35,10 @@ import {
   INVALID_SET,
   PAIN_NOT_FOUND,
   SESSION_NOT_FOUND,
-  TrainingError,
+  guarded,
   WEEK_NOT_FOUND,
 } from '../db/trainingError.js';
-import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
+import { invalidRequest, notFound } from '../errors.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import { parseId } from './params.js';
 
@@ -51,39 +51,12 @@ const INVALID_SESSION_ID = 'Identifiant de séance invalide.';
 const INVALID_EXERCISE_ID = "Identifiant d'exercice invalide.";
 const INVALID_WEEK = `Numéro de semaine invalide : de 1 à ${String(MAX_TRAINING_PROGRAM_WEEKS)}.`;
 const EXERCISE_NOT_IN_SESSIONS = 'Aucune séance ne contient cet exercice.';
-/** A failure of the base, said without its own message: it may hold what the owner wrote. */
-const TRAINING_FAILURE = "L'entraînement n'a pas pu être lu ou écrit.";
-
-const weekNumberSchema = z.coerce.number().int().min(1).max(MAX_TRAINING_PROGRAM_WEEKS);
-
-/** A refusal of the training as the HTTP error the app shows. */
-function httpError(error: TrainingError): AppError {
-  switch (error.reason) {
-    case 'invalid':
-      return invalidRequest(error.message);
-    case 'not_found':
-      return notFound(error.message);
-    case 'full':
-    case 'conflict':
-      return conflict(error.message);
-  }
-}
-
-/**
- * Runs a read or a write of the training: its refusal becomes the HTTP error; any other failure
- * a plain error with a fixed message, logged as such. The message of a failure of the base may
- * quote the values it was writing — health data, which no journal may hold.
- */
-function guarded<T>(fn: () => T): T {
-  try {
-    return fn();
-  } catch (error) {
-    if (error instanceof TrainingError) throw httpError(error);
-    if (error instanceof AppError) throw error;
-    // eslint-disable-next-line preserve-caught-error -- its cause may hold health data: no journal may.
-    throw new Error(TRAINING_FAILURE);
-  }
-}
+/** A week of the path: digits alone, no sign, no leading zero, no exponent; then 1 to 52. */
+const weekNumberSchema = z
+  .string()
+  .regex(/^[1-9]\d{0,2}$/)
+  .transform(Number)
+  .pipe(z.int().min(1).max(MAX_TRAINING_PROGRAM_WEEKS));
 
 /** The body, as `schema` makes it, or a 400 with `message`. */
 function body<S extends z.ZodType>(schema: S, value: unknown, message: string): z.output<S> {

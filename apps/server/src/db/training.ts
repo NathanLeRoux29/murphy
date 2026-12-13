@@ -2,7 +2,7 @@ import {
   addDays,
   daysBetween,
   isTrainingRunType,
-  MAX_ARCHIVED_TRAINING_PROGRAMS,
+  MAX_EXERCISES_PER_SESSION,
   MAX_SESSIONS_PER_DAY,
   MAX_SESSIONS_PER_WEEK,
   trainingFeedbackRequestSchema,
@@ -13,17 +13,15 @@ import {
   trainingRunLogRequestSchema,
   trainingSessionDetailSchema,
   trainingSessionRescheduleRequestSchema,
-  trainingSessionSchema,
-  trainingSessionsFitDays,
   trainingSetLogRequestSchema,
   trainingSetLogSchema,
   type TrainingExerciseProgressResponse,
   type TrainingFeedback,
+  type TrainingHistoryResponse,
   type TrainingPainLog,
   type TrainingPhase,
   type TrainingPlannedSession,
   type TrainingProgram,
-  type TrainingSession,
   type TrainingSessionDetail,
   type TrainingSetLog,
 } from '@murphy/shared';
@@ -41,9 +39,10 @@ import {
   trainingSessions,
   trainingSetLogs,
 } from './schema';
+import { checked, iso, readable } from './trainingCommon';
 import {
-  ARCHIVES_FULL,
   DAY_FULL,
+  EXERCISES_FULL,
   INVALID_FEEDBACK,
   INVALID_NEXT_MORNING,
   INVALID_PROGRAM,
@@ -53,19 +52,23 @@ import {
   INVALID_SET,
   LAST_WEEK,
   moveOutsideWeek,
+  NO_PAIN_DURING,
   NOT_A_RUN,
   PAIN_NOT_FOUND,
   PROGRAM_ARCHIVED,
   PROGRAM_NOT_FOUND,
+  SAME_EXERCISE_TWICE,
   SESSION_DONE,
   SESSION_EXERCISE_NOT_FOUND,
+  SESSION_NOT_DONE,
   SESSION_NOT_FOUND,
   SESSION_SKIPPED,
+  setBeyondPlan,
   TrainingError,
   WEEK_FULL,
   WEEK_NOT_FOUND,
 } from './trainingError';
-import { checked, toPainLog } from './trainingPains';
+import { toPainLog } from './trainingPains';
 
 type ProgramRow = typeof trainingPrograms.$inferSelect;
 type SessionRow = typeof trainingSessions.$inferSelect;
@@ -77,8 +80,6 @@ type FeedbackRow = typeof trainingFeedback.$inferSelect;
 /** The days of a week of a program: its first, and six more. */
 const DAYS_IN_A_WEEK = 7;
 
-const iso = (instant: number) => new Date(instant).toISOString();
-
 /** A load in kilograms as stored, in grams: steps of 50 g, never rounded. */
 const gramsOf = (kg: number | null) => (kg === null ? null : Math.round(kg * 1_000));
 const kgOf = (grams: number | null) => (grams === null ? null : grams / 1_000);
@@ -87,7 +88,7 @@ const kgOf = (grams: number | null) => (grams === null ? null : grams / 1_000);
 const instantOr = (at: string | undefined, now: () => number) =>
   at === undefined ? now() : Date.parse(at);
 
-const plannedSessionsSchema = z.array(trainingPlannedSessionSchema).max(MAX_SESSIONS_PER_WEEK);
+const plannedSessionsSchema = z.array(trainingPlannedSessionSchema);
 
 /** What a new program holds: the program itself, and the sessions of its first week. */
 interface TrainingProgramInput {
@@ -97,12 +98,6 @@ interface TrainingProgramInput {
   weeks: number;
   phases: TrainingPhase[];
   sessions: z.input<typeof plannedSessionsSchema>;
-}
-
-/** A week of the history: its sessions done, with their feeling. */
-interface TrainingHistoryWeek {
-  weekNumber: number;
-  sessions: { session: TrainingSession; feedback: TrainingFeedback | null }[];
 }
 
 function toProgram(row: ProgramRow): TrainingProgram | undefined {
@@ -135,11 +130,6 @@ function sessionFields(row: SessionRow) {
     runBlocks: readJson(row.runBlocks),
     updatedAt: iso(row.updatedAt),
   };
-}
-
-function toSession(row: SessionRow): TrainingSession | undefined {
-  const parsed = trainingSessionSchema.safeParse(sessionFields(row));
-  return parsed.success ? parsed.data : undefined;
 }
 
 function exerciseFields(row: ExerciseRow) {
@@ -193,22 +183,45 @@ function toFeedback(row: FeedbackRow): TrainingFeedback | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** A row this code has just written is always readable: if not, it is a bug of its own. */
-function readable<T>(value: T | undefined): T {
-  if (value === undefined) throw new Error("Donnée d'entraînement illisible.");
-  return value;
-}
-
 /** The first and the last day of the week `weekNumber` of a program. */
 function weekDays(program: { startDay: string }, weekNumber: number) {
   const first = addDays(program.startDay, (weekNumber - 1) * DAYS_IN_A_WEEK);
   return { first, last: addDays(first, DAYS_IN_A_WEEK - 1) };
 }
 
-/** The sessions planned, checked whole: valid, 14 at most, two a day at most. */
+/** The items of `value` when it is an array, none otherwise. */
+const itemsOf = (value: unknown): unknown[] => (Array.isArray(value) ? (value as unknown[]) : []);
+
+/** A field of `value` when it is an object. */
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+
+/**
+ * The sessions planned, checked whole. The caps come first, on the input as it is, so that the
+ * refusal names the cap reached (Murphy reads it): 14 a week, two a day, 20 exercises a session.
+ * Then the schema; then one exercise of the catalog at most once a session.
+ */
 function checkedSessions(input: unknown): TrainingPlannedSession[] {
+  const raw = itemsOf(input);
+  if (raw.length > MAX_SESSIONS_PER_WEEK) throw new TrainingError('full', WEEK_FULL);
+  const perDay = new Map<unknown, number>();
+  for (const session of raw) {
+    const day = fieldOf(session, 'day');
+    const total = (perDay.get(day) ?? 0) + 1;
+    if (total > MAX_SESSIONS_PER_DAY) throw new TrainingError('full', DAY_FULL);
+    perDay.set(day, total);
+    if (itemsOf(fieldOf(session, 'exercises')).length > MAX_EXERCISES_PER_SESSION) {
+      throw new TrainingError('full', EXERCISES_FULL);
+    }
+  }
   const sessions = checked(plannedSessionsSchema, input, INVALID_SESSIONS);
-  if (!trainingSessionsFitDays(sessions)) throw new TrainingError('invalid', INVALID_SESSIONS);
+  for (const session of sessions) {
+    const ids = session.exercises.flatMap((exercise) =>
+      exercise.exerciseId === null ? [] : [exercise.exerciseId],
+    );
+    // The same entry twice would split its sets in two, and its progress past 20 sets a session.
+    if (new Set(ids).size !== ids.length) throw new TrainingError('invalid', SAME_EXERCISE_TWICE);
+  }
   return sessions;
 }
 
@@ -224,7 +237,7 @@ function requireWithinWeek(
 export interface TrainingProgramStore {
   /**
    * Creates the active program and the sessions of its first week; the program active before is
-   * archived. Refused when `MAX_ARCHIVED_TRAINING_PROGRAMS` are archived already: nothing written.
+   * archived. The archived ones have no cap: a new program is never refused for them.
    */
   createProgram(input: TrainingProgramInput): TrainingProgram;
   getProgram(id: string): TrainingProgram | undefined;
@@ -236,7 +249,8 @@ export interface TrainingProgramStore {
   currentWeek(today: string): number | undefined;
   /**
    * Adds sessions to the week `weekNumber` of a program still active, within the days of that
-   * week, 14 a week and two a day at most, the sessions skipped not counted for the day.
+   * week, 14 a week and two a day at most, the sessions skipped not counted for the day; each
+   * exercise of the catalog once a session at most.
    */
   planSessions(
     programId: string,
@@ -247,8 +261,8 @@ export interface TrainingProgramStore {
   week(programId: string, weekNumber: number): TrainingSessionDetail[];
   getSession(id: string): TrainingSessionDetail | undefined;
   /**
-   * A set done of an exercise of the session; sent again, the same set is replaced. A set does
-   * not end the session; a skipped one takes none.
+   * A set done of an exercise of the session, within the sets it plans; sent again, the same set
+   * is replaced. A set does not end the session; a skipped one takes none.
    */
   logSet(sessionId: string, input: z.input<typeof trainingSetLogRequestSchema>): TrainingSetLog;
   /** The run noted of a run or a trail, which ends it (`done`); noted again, it is replaced. */
@@ -265,29 +279,37 @@ export interface TrainingProgramStore {
     input: z.input<typeof trainingFeedbackRequestSchema>,
   ): TrainingSessionDetail;
   /**
-   * Moves a session within its week, postpones it to the same day of the week after, or skips
-   * it. Moved or postponed, it keeps the day it was first planned on (`originalDay`, `null` once
-   * back on it), and a skipped one is planned again. A session done, or of an archived program,
-   * stays as it is.
+   * Moves a session within its week (keeping its hour unless `time` is given, `null` taking it
+   * away), postpones it to the same day of the week after, or skips it. Moved or postponed, it
+   * keeps the day it was first planned on (`originalDay`, `null` once back on it), and a skipped
+   * one is planned again. A session done, or of an archived program, stays as it is.
    */
   reschedule(
     sessionId: string,
     input: z.input<typeof trainingSessionRescheduleRequestSchema>,
   ): TrainingSessionDetail;
-  /** The sessions done of the active program, by week, the latest week first. */
-  history(): TrainingHistoryWeek[];
+  /**
+   * The sessions done of the active program, in detail, by week, the latest week first; each
+   * week with the number of sessions it planned, whatever became of them.
+   */
+  history(): TrainingHistoryResponse['weeks'];
   /**
    * The workload of an exercise of the catalog, session by session, the oldest first, every
-   * program together; `undefined` when no session holds it.
+   * program together, the skipped sessions left out; named as the latest session names it;
+   * `undefined` when no session holds it.
    */
   exerciseProgress(exerciseId: string): TrainingExerciseProgressResponse | undefined;
-  /** The answer of the morning after a session, for a pain; answered again, it is replaced. */
+  /**
+   * The answer of the morning after a session done, for a pain noted during it; answered again,
+   * it is replaced.
+   */
   answerNextMorning(input: z.input<typeof trainingNextMorningRequestSchema>): TrainingPainLog;
 }
 
 /**
  * The programs of the training, their sessions and what was done of them. `afterErase` runs once
- * text has left the base (a run noted or a feeling given again), outside any transaction.
+ * text or health data has left the base (a run noted, a feeling or an answer given again),
+ * outside any transaction.
  */
 export function createTrainingProgramStore(
   db: DrizzleDb,
@@ -319,48 +341,95 @@ export function createTrainingProgramStore(
     return row;
   }
 
-  /** The session in detail, `undefined` when a part of it does not parse. */
-  function detail(row: SessionRow): TrainingSessionDetail | undefined {
-    const exercises = db
-      .select()
-      .from(trainingSessionExercises)
-      .where(eq(trainingSessionExercises.sessionId, row.id))
-      .orderBy(asc(trainingSessionExercises.position))
-      .all();
-    const setLogs =
-      exercises.length === 0
-        ? []
-        : db
-            .select()
-            .from(trainingSetLogs)
-            .where(
-              inArray(
-                trainingSetLogs.sessionExerciseId,
-                exercises.map((exercise) => exercise.id),
-              ),
-            )
-            .orderBy(asc(trainingSetLogs.at), sql`rowid`)
-            .all()
-            .map(toSetLog)
-            .filter((set) => set !== undefined);
-    const runLog = db
-      .select()
-      .from(trainingRunLogs)
-      .where(eq(trainingRunLogs.sessionId, row.id))
-      .get();
-    const feedback = db
-      .select()
-      .from(trainingFeedback)
-      .where(eq(trainingFeedback.sessionId, row.id))
-      .get();
-    const parsed = trainingSessionDetailSchema.safeParse({
-      ...sessionFields(row),
-      exercises: exercises.map(exerciseFields),
-      setLogs,
-      runLog: runLog === undefined ? null : runLogFields(runLog),
-      feedback: feedback === undefined ? null : (toFeedback(feedback) ?? null),
+  /**
+   * The sessions in detail, in the order given, those that do not parse left out. Every part is
+   * read once for all of them, by joins on the sessions: a few queries, whatever their number.
+   */
+  function details(rows: readonly SessionRow[]): TrainingSessionDetail[] {
+    if (rows.length === 0) return [];
+    const ids = rows.map((row) => row.id);
+    const group = <T>(items: readonly T[], key: (item: T) => string) => {
+      const groups = new Map<string, T[]>();
+      for (const item of items) {
+        const list = groups.get(key(item)) ?? [];
+        list.push(item);
+        groups.set(key(item), list);
+      }
+      return groups;
+    };
+    const exercises = group(
+      db
+        .select()
+        .from(trainingSessionExercises)
+        .where(inArray(trainingSessionExercises.sessionId, ids))
+        .orderBy(asc(trainingSessionExercises.position))
+        .all(),
+      (exercise) => exercise.sessionId,
+    );
+    const setLogs = group(
+      db
+        .select({ sessionId: trainingSessionExercises.sessionId, set: trainingSetLogs })
+        .from(trainingSetLogs)
+        .innerJoin(
+          trainingSessionExercises,
+          eq(trainingSessionExercises.id, trainingSetLogs.sessionExerciseId),
+        )
+        .where(inArray(trainingSessionExercises.sessionId, ids))
+        .orderBy(asc(trainingSetLogs.at), asc(sql`${trainingSetLogs}.rowid`))
+        .all(),
+      (row) => row.sessionId,
+    );
+    const runLogs = new Map(
+      db
+        .select()
+        .from(trainingRunLogs)
+        .where(inArray(trainingRunLogs.sessionId, ids))
+        .all()
+        .map((row) => [row.sessionId, row]),
+    );
+    const feedback = new Map(
+      db
+        .select()
+        .from(trainingFeedback)
+        .where(inArray(trainingFeedback.sessionId, ids))
+        .all()
+        .map((row) => [row.sessionId, row]),
+    );
+    const painsDuring = group(
+      db
+        .select({
+          sessionId: trainingPainLogs.sessionId,
+          painId: trainingPainLogs.painId,
+          value: trainingPainLogs.intensity,
+        })
+        .from(trainingPainLogs)
+        .where(and(inArray(trainingPainLogs.sessionId, ids), eq(trainingPainLogs.moment, 'during')))
+        .orderBy(asc(trainingPainLogs.at), asc(sql`${trainingPainLogs}.rowid`))
+        .all(),
+      (row) => row.sessionId ?? '',
+    );
+    return rows.flatMap((row) => {
+      const runLog = runLogs.get(row.id);
+      const feeling = feedback.get(row.id);
+      const parsed = trainingSessionDetailSchema.safeParse({
+        ...sessionFields(row),
+        exercises: (exercises.get(row.id) ?? []).map(exerciseFields),
+        setLogs: (setLogs.get(row.id) ?? [])
+          .map(({ set }) => toSetLog(set))
+          .filter((set) => set !== undefined),
+        runLog: runLog === undefined ? null : runLogFields(runLog),
+        feedback: feeling === undefined ? null : (toFeedback(feeling) ?? null),
+        painsDuring: (painsDuring.get(row.id) ?? []).map(({ painId, value }) => ({
+          painId,
+          value,
+        })),
+      });
+      return parsed.success ? [parsed.data] : [];
     });
-    return parsed.success ? parsed.data : undefined;
+  }
+
+  function detail(row: SessionRow): TrainingSessionDetail | undefined {
+    return details([row])[0];
   }
 
   function weekRows(programId: string, weekNumber: number): SessionRow[] {
@@ -486,22 +555,10 @@ export function createTrainingProgramStore(
       const sessions = checkedSessions(input.sessions);
       requireWithinWeek(sessions, weekDays(program, 1));
       return db.transaction(() => {
-        const archived =
-          db
-            .select({ total: count() })
-            .from(trainingPrograms)
-            .where(eq(trainingPrograms.status, 'archived'))
-            .get()?.total ?? 0;
-        const active = activeRow();
-        if (active !== undefined) {
-          if (archived >= MAX_ARCHIVED_TRAINING_PROGRAMS) {
-            throw new TrainingError('full', ARCHIVES_FULL);
-          }
-          db.update(trainingPrograms)
-            .set({ status: 'archived', updatedAt: now() })
-            .where(eq(trainingPrograms.id, active.id))
-            .run();
-        }
+        db.update(trainingPrograms)
+          .set({ status: 'archived', updatedAt: now() })
+          .where(eq(trainingPrograms.status, 'active'))
+          .run();
         const timestamp = now();
         const row = db
           .insert(trainingPrograms)
@@ -561,9 +618,7 @@ export function createTrainingProgramStore(
       });
     },
     week(programId, weekNumber) {
-      return weekRows(programId, weekNumber)
-        .map(detail)
-        .filter((session) => session !== undefined);
+      return details(weekRows(programId, weekNumber));
     },
     getSession(id) {
       const row = sessionRow(id);
@@ -574,7 +629,7 @@ export function createTrainingProgramStore(
       return db.transaction(() => {
         requireNotable(sessionId);
         const exercise = db
-          .select({ id: trainingSessionExercises.id })
+          .select({ id: trainingSessionExercises.id, sets: trainingSessionExercises.sets })
           .from(trainingSessionExercises)
           .where(
             and(
@@ -585,6 +640,9 @@ export function createTrainingProgramStore(
           .get();
         if (exercise === undefined) {
           throw new TrainingError('not_found', SESSION_EXERCISE_NOT_FOUND);
+        }
+        if (set.setNumber > exercise.sets) {
+          throw new TrainingError('invalid', setBeyondPlan(exercise.sets, set.setNumber));
         }
         const values = {
           reps: set.reps,
@@ -701,7 +759,9 @@ export function createTrainingProgramStore(
           if (change.day < days.first || change.day > days.last) {
             throw new TrainingError('invalid', moveOutsideWeek(days.first, days.last));
           }
-          target = { weekNumber: row.weekNumber, day: change.day, time: change.time };
+          // Without an hour, the session keeps its own; `null` takes it away.
+          const time = change.time === undefined ? row.time : change.time;
+          target = { weekNumber: row.weekNumber, day: change.day, time };
         } else {
           if (row.weekNumber >= program.weeks) throw new TrainingError('conflict', LAST_WEEK);
           target = {
@@ -732,6 +792,15 @@ export function createTrainingProgramStore(
     history() {
       const program = activeRow();
       if (program === undefined) return [];
+      const planned = new Map(
+        db
+          .select({ weekNumber: trainingSessions.weekNumber, total: count() })
+          .from(trainingSessions)
+          .where(eq(trainingSessions.programId, program.id))
+          .groupBy(trainingSessions.weekNumber)
+          .all()
+          .map(({ weekNumber, total }) => [weekNumber, total]),
+      );
       const rows = db
         .select()
         .from(trainingSessions)
@@ -743,22 +812,17 @@ export function createTrainingProgramStore(
           sql`rowid`,
         )
         .all();
-      const weeks: TrainingHistoryWeek[] = [];
-      for (const row of rows) {
-        const session = toSession(row);
-        if (session === undefined) continue;
-        const feedbackRow = db
-          .select()
-          .from(trainingFeedback)
-          .where(eq(trainingFeedback.sessionId, row.id))
-          .get();
-        const done = {
-          session,
-          feedback: feedbackRow === undefined ? null : (toFeedback(feedbackRow) ?? null),
-        };
+      const weeks: TrainingHistoryResponse['weeks'] = [];
+      for (const session of details(rows)) {
         const last = weeks.at(-1);
-        if (last?.weekNumber === row.weekNumber) last.sessions.push(done);
-        else weeks.push({ weekNumber: row.weekNumber, sessions: [done] });
+        if (last?.weekNumber === session.weekNumber) last.sessions.push(session);
+        else {
+          weeks.push({
+            weekNumber: session.weekNumber,
+            plannedSessions: planned.get(session.weekNumber) ?? 0,
+            sessions: [session],
+          });
+        }
       }
       return weeks;
     },
@@ -768,7 +832,11 @@ export function createTrainingProgramStore(
         .from(trainingSessionExercises)
         .innerJoin(trainingSessions, eq(trainingSessions.id, trainingSessionExercises.sessionId))
         .where(eq(trainingSessionExercises.exerciseId, exerciseId))
-        .orderBy(desc(trainingSessions.day), desc(sql`${trainingSessions}.rowid`))
+        .orderBy(
+          desc(trainingSessions.day),
+          desc(trainingSessions.time),
+          desc(sql`${trainingSessions}.rowid`),
+        )
         .get();
       if (named === undefined) return undefined;
       const sets = db
@@ -784,7 +852,12 @@ export function createTrainingProgramStore(
           eq(trainingSessionExercises.id, trainingSetLogs.sessionExerciseId),
         )
         .innerJoin(trainingSessions, eq(trainingSessions.id, trainingSessionExercises.sessionId))
-        .where(eq(trainingSessionExercises.exerciseId, exerciseId))
+        .where(
+          and(
+            eq(trainingSessionExercises.exerciseId, exerciseId),
+            ne(trainingSessions.status, 'skipped'),
+          ),
+        )
         .orderBy(
           asc(trainingSessions.day),
           asc(trainingSessions.time),
@@ -825,23 +898,38 @@ export function createTrainingProgramStore(
     },
     answerNextMorning(input) {
       const answer = checked(trainingNextMorningRequestSchema, input, INVALID_NEXT_MORNING);
-      return db.transaction(() => {
+      const written = db.transaction(() => {
         const pain = db
           .select({ id: trainingPains.id })
           .from(trainingPains)
           .where(eq(trainingPains.id, answer.painId))
           .get();
         if (pain === undefined) throw new TrainingError('not_found', PAIN_NOT_FOUND);
-        requireSession(answer.sessionId);
-        db.delete(trainingPainLogs)
+        const session = requireSession(answer.sessionId);
+        if (session.status !== 'done') throw new TrainingError('conflict', SESSION_NOT_DONE);
+        const during = db
+          .select({ id: trainingPainLogs.id })
+          .from(trainingPainLogs)
           .where(
             and(
               eq(trainingPainLogs.painId, answer.painId),
               eq(trainingPainLogs.sessionId, answer.sessionId),
-              eq(trainingPainLogs.moment, 'next_morning'),
+              eq(trainingPainLogs.moment, 'during'),
             ),
           )
-          .run();
+          .get();
+        if (during === undefined) throw new TrainingError('conflict', NO_PAIN_DURING);
+        const replaced =
+          db
+            .delete(trainingPainLogs)
+            .where(
+              and(
+                eq(trainingPainLogs.painId, answer.painId),
+                eq(trainingPainLogs.sessionId, answer.sessionId),
+                eq(trainingPainLogs.moment, 'next_morning'),
+              ),
+            )
+            .run().changes > 0;
         const row = db
           .insert(trainingPainLogs)
           .values({
@@ -855,8 +943,11 @@ export function createTrainingProgramStore(
           })
           .returning()
           .get();
-        return readable(toPainLog(row));
+        return { log: readable(toPainLog(row)), replaced };
       });
+      // The answer given before left the base.
+      if (written.replaced) afterErase();
+      return written.log;
     },
   };
 }

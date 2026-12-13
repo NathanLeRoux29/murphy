@@ -1,6 +1,5 @@
 import {
   apiErrorSchema,
-  MAX_ARCHIVED_TRAINING_PROGRAMS,
   MAX_TRAINING_PAINS,
   trainingActiveProgramResponseSchema,
   trainingExerciseProgressResponseSchema,
@@ -203,11 +202,7 @@ describe('training routes', () => {
       }
       const full = await inject(test, 'POST', '/training/pains', { zone: 'De trop' });
       expect(full.statusCode).toBe(409);
-      expectError(
-        full.json(),
-        'conflict',
-        'Tu as déjà 30 douleurs enregistrées : la limite est atteinte.',
-      );
+      expectError(full.json(), 'conflict', "Tu suis déjà 30 douleurs : clos-en une d'abord.");
       const unknown = await inject(test, 'PATCH', `/training/pains/${UNKNOWN_ID}`, {
         zone: 'Dos',
       });
@@ -260,7 +255,7 @@ describe('training routes', () => {
       const past = await inject(test, 'GET', '/training/weeks/5');
       expect(past.statusCode).toBe(404);
       expectError(past.json(), 'not_found', 'Semaine introuvable dans ce programme.');
-      for (const bad of ['0', 'deux', '1.5', '53']) {
+      for (const bad of ['0', 'deux', '1.5', '53', '01', '+1', '1e0', '0x1', '%201']) {
         const response = await inject(test, 'GET', `/training/weeks/${bad}`);
         expect(response.statusCode).toBe(400);
       }
@@ -363,9 +358,15 @@ describe('training routes', () => {
       expect(moved.statusCode).toBe(200);
       expect(trainingSessionDetailSchema.parse(moved.json())).toMatchObject({
         day: '2026-12-16',
-        time: null,
+        time: '18:30',
         originalDay: '2026-12-14',
       });
+      const noHour = await inject(test, 'POST', `/training/sessions/${test.first.id}/reschedule`, {
+        action: 'move',
+        day: '2026-12-15',
+        time: null,
+      });
+      expect(trainingSessionDetailSchema.parse(noHour.json()).time).toBeNull();
     });
 
     it('postpones to the same day of the week after, and skips', async () => {
@@ -430,6 +431,43 @@ describe('training routes', () => {
       );
       expect(unknownAction.statusCode).toBe(400);
     });
+
+    it('refuses a postponement onto a full day (409)', async () => {
+      const test = await withProgram();
+      test.db.training.planSessions(test.program.id, 2, [
+        gym({ day: '2026-12-21' }),
+        gym({ day: '2026-12-21' }),
+      ]);
+      const full = await inject(test, 'POST', `/training/sessions/${test.first.id}/reschedule`, {
+        action: 'postpone',
+      });
+      expect(full.statusCode).toBe(409);
+      expectError(full.json(), 'conflict', 'Un jour compte 2 séances au plus.');
+    });
+  });
+
+  describe('a session skipped', () => {
+    it('takes neither a run nor a feeling (409)', async () => {
+      const test = await withProgram();
+      test.db.training.reschedule(test.first.id, { action: 'skip' });
+      test.db.training.reschedule(test.firstRun.id, { action: 'skip' });
+      const run = await inject(test, 'POST', `/training/sessions/${test.firstRun.id}/run`, {
+        durationSeconds: 60,
+      });
+      expect(run.statusCode).toBe(409);
+      expectError(run.json(), 'conflict', 'Cette séance est sautée : elle ne se note pas.');
+      const feedback = await inject(test, 'POST', `/training/sessions/${test.first.id}/feedback`, {
+        difficulty: 5,
+        form: 'normal',
+      });
+      expect(feedback.statusCode).toBe(409);
+      const answer = await inject(test, 'POST', '/training/next-morning', {
+        painId: test.db.training.createPain({ zone: 'Genou droit' }).id,
+        sessionId: test.first.id,
+        value: 'same',
+      });
+      expect(answer.statusCode).toBe(409);
+    });
   });
 
   describe('the history, the progress and the next morning', () => {
@@ -438,9 +476,11 @@ describe('training routes', () => {
       test.db.training.giveFeedback(test.first.id, { difficulty: 6, form: 'fresh' });
       const response = await inject(test, 'GET', '/training/history');
       const history = trainingHistoryResponseSchema.parse(response.json());
-      expect(history.weeks.map((week) => week.weekNumber)).toEqual([1]);
+      expect(history.weeks.map((week) => [week.weekNumber, week.plannedSessions])).toEqual([
+        [1, 2],
+      ]);
       expect(
-        history.weeks[0]?.sessions.map((done) => [done.session.id, done.feedback?.difficulty]),
+        history.weeks[0]?.sessions.map((done) => [done.id, done.feedback?.difficulty]),
       ).toEqual([[test.first.id, 6]]);
     });
 
@@ -470,6 +510,11 @@ describe('training routes', () => {
     it('takes the answer of the next morning', async () => {
       const test = await withProgram();
       const pain = test.db.training.createPain({ zone: 'Genou droit' });
+      test.db.training.giveFeedback(test.first.id, {
+        difficulty: 5,
+        form: 'normal',
+        pains: [{ painId: pain.id, value: 2 }],
+      });
       const response = await inject(test, 'POST', '/training/next-morning', {
         painId: pain.id,
         sessionId: test.first.id,
@@ -493,30 +538,6 @@ describe('training routes', () => {
       });
       expect(unknown.statusCode).toBe(404);
     });
-  });
-
-  it(`refuses a program past ${String(MAX_ARCHIVED_TRAINING_PROGRAMS)} archived ones with a clear message`, async () => {
-    const test = await withProgram();
-    for (let i = 0; i < MAX_ARCHIVED_TRAINING_PROGRAMS; i++) {
-      test.db.training.createProgram({
-        title: `Programme ${String(i)}`,
-        goal: 'Courir',
-        startDay: '2026-12-14',
-        weeks: 1,
-        phases: [{ name: 'A', startWeek: 1, endWeek: 1 }],
-        sessions: [gym()],
-      });
-    }
-    expect(() =>
-      test.db.training.createProgram({
-        title: 'De trop',
-        goal: 'Courir',
-        startDay: '2026-12-14',
-        weeks: 1,
-        phases: [{ name: 'A', startWeek: 1, endWeek: 1 }],
-        sessions: [gym()],
-      }),
-    ).toThrow('Tu as déjà 20 programmes archivés : un nouveau programme dépasserait la limite.');
   });
 
   it('keeps the health data out of the logs, refusals and failures included', async () => {

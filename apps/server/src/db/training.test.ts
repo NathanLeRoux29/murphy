@@ -3,7 +3,9 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import {
-  MAX_ARCHIVED_TRAINING_PROGRAMS,
+  MAX_EXERCISES_PER_SESSION,
+  MAX_SESSIONS_PER_WEEK,
+  MAX_SETS_PER_EXERCISE,
   MAX_TRAINING_PAINS,
   type TrainingPlannedSession,
   type TrainingSessionDetail,
@@ -12,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, type Db } from './client';
 import * as schema from './schema';
 import { createTrainingProgramStore } from './training';
-import { createTrainingProfileStore } from './trainingPains';
+import { createTrainingPainStore } from './trainingPains';
+import { createTrainingProfileStore } from './trainingProfile';
 import { TrainingError, type TrainingRefusal } from './trainingError';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
@@ -43,6 +46,23 @@ function refusal(fn: () => unknown): TrainingRefusal {
   }
   throw new Error('Not refused.');
 }
+
+/** The reason and the message of the training error `fn` throws. */
+function refused(fn: () => unknown): { reason: TrainingRefusal; message: string } {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof TrainingError) return { reason: error.reason, message: error.message };
+    throw error;
+  }
+  throw new Error('Not refused.');
+}
+
+const DAY_FULL = 'Un jour compte 2 séances au plus.';
+const WEEK_FULL = 'Une semaine compte 14 séances au plus.';
+const EXERCISES_FULL = 'Une séance compte 20 exercices au plus.';
+const SAME_EXERCISE_TWICE =
+  "Un exercice ne figure qu'une fois par séance : ajoute-lui des séries plutôt.";
 
 /** A gym session planned on Monday 14 December 2026, the first day of the program. */
 function gym(overrides: Partial<TrainingPlannedSession> = {}): TrainingPlannedSession {
@@ -230,13 +250,17 @@ describe('TrainingStore', () => {
       expect(db.training.listPains().map((pain) => pain.id)).toEqual([back.id, ankle.id, knee.id]);
     });
 
-    it(`follows ${String(MAX_TRAINING_PAINS)} pains at most, resolved ones included`, () => {
-      for (let i = 0; i < MAX_TRAINING_PAINS; i++) {
-        const pain = db.training.createPain({ zone: `Zone ${String(i)}` });
-        if (i === 0) db.training.updatePain(pain.id, { status: 'resolved' });
+    it(`follows ${String(MAX_TRAINING_PAINS)} active pains at most, the resolved ones aside`, () => {
+      const first = db.training.createPain({ zone: 'Zone 0' });
+      db.training.updatePain(first.id, { status: 'resolved' });
+      for (let i = 1; i <= MAX_TRAINING_PAINS; i++) {
+        db.training.createPain({ zone: `Zone ${String(i)}` });
       }
+      expect(db.training.listPains()).toHaveLength(MAX_TRAINING_PAINS + 1);
       expect(refusal(() => db.training.createPain({ zone: 'Une de trop' }))).toBe('full');
-      expect(db.training.listPains()).toHaveLength(MAX_TRAINING_PAINS);
+      // Opened again, a resolved pain counts again: refused too.
+      expect(refusal(() => db.training.updatePain(first.id, { status: 'active' }))).toBe('full');
+      expect(db.training.getPain(first.id)?.status).toBe('resolved');
     });
 
     it('changes a pain, closes it, and refuses an unknown one or an empty zone', () => {
@@ -286,29 +310,58 @@ describe('TrainingStore', () => {
       expect(db.training.getProgram(first.id)?.status).toBe('archived');
     });
 
-    it(`keeps ${String(MAX_ARCHIVED_TRAINING_PROGRAMS)} archived programs at most`, () => {
-      for (let i = 0; i <= MAX_ARCHIVED_TRAINING_PROGRAMS; i++) {
+    it('never refuses a new program for the archived ones', () => {
+      for (let i = 0; i < 25; i++) {
         db.training.createProgram(programInput({ title: `Programme ${String(i)}` }));
       }
-      const active = db.training.activeProgram();
-      expect(refusal(() => db.training.createProgram(programInput({ title: 'De trop' })))).toBe(
-        'full',
-      );
-      // Nothing written: the active program stays the same.
-      expect(db.training.activeProgram()).toEqual(active);
+      expect(db.training.activeProgram()?.title).toBe('Programme 24');
     });
 
-    it('refuses a first week outside its days, or more than two sessions a day', () => {
+    it('refuses a first week outside its days', () => {
       expect(
         refusal(() =>
           db.training.createProgram(programInput({ sessions: [gym({ day: '2026-12-21' })] })),
         ),
       ).toBe('invalid');
-      expect(
-        refusal(() => db.training.createProgram(programInput({ sessions: [gym(), gym(), gym()] }))),
-      ).toBe('invalid');
       expect(refusal(() => db.training.createProgram(programInput({ weeks: 2 })))).toBe('invalid');
       expect(db.training.activeProgram()).toBeUndefined();
+    });
+
+    it('refuses a first week past its caps, with the message of the cap', () => {
+      expect(
+        refused(() => db.training.createProgram(programInput({ sessions: [gym(), gym(), gym()] }))),
+      ).toEqual({ reason: 'full', message: DAY_FULL });
+      const fifteen = Array.from({ length: MAX_SESSIONS_PER_WEEK + 1 }, (_, i) =>
+        gym({ day: `2026-12-${String(14 + (i % 7))}` }),
+      );
+      expect(refused(() => db.training.createProgram(programInput({ sessions: fifteen })))).toEqual(
+        { reason: 'full', message: WEEK_FULL },
+      );
+      const exercise = nth(gym().exercises, 1);
+      const many = Array.from({ length: MAX_EXERCISES_PER_SESSION + 1 }, () => exercise);
+      expect(
+        refused(() =>
+          db.training.createProgram(programInput({ sessions: [gym({ exercises: many })] })),
+        ),
+      ).toEqual({ reason: 'full', message: EXERCISES_FULL });
+      expect(db.training.activeProgram()).toBeUndefined();
+    });
+
+    it('refuses the same exercise of the catalog twice in a session', () => {
+      const squat = nth(gym().exercises, 0);
+      const twice = gym({ exercises: [squat, { ...squat, loadKg: 20 }] });
+      expect(refused(() => db.training.createProgram(programInput({ sessions: [twice] })))).toEqual(
+        { reason: 'invalid', message: SAME_EXERCISE_TWICE },
+      );
+      const { program } = seedProgram();
+      expect(
+        refused(() => db.training.planSessions(program.id, 2, [{ ...twice, day: '2026-12-21' }])),
+      ).toEqual({ reason: 'invalid', message: SAME_EXERCISE_TWICE });
+      // Two free exercises may share their lack of an entry.
+      const gainage = nth(gym().exercises, 1);
+      db.training.planSessions(program.id, 2, [
+        gym({ day: '2026-12-21', exercises: [gainage, gainage] }),
+      ]);
     });
 
     it('plans the sessions of another week, within its days and its caps', () => {
@@ -327,7 +380,44 @@ describe('TrainingStore', () => {
         ),
       ).toBe('full');
       expect(refusal(() => db.training.planSessions(program.id, 5, [gym()]))).toBe('not_found');
+      expect(refusal(() => db.training.planSessions(program.id, 0, [gym()]))).toBe('not_found');
+      expect(refusal(() => db.training.planSessions(program.id, 1.5, [gym()]))).toBe('not_found');
       expect(refusal(() => db.training.planSessions(UNKNOWN_ID, 1, [gym()]))).toBe('not_found');
+    });
+
+    it('caps a week at 14 sessions, those already planned counted', () => {
+      const { program } = seedProgram();
+      const days = (count: number) =>
+        Array.from({ length: count }, (_, i) => gym({ day: `2026-12-${String(21 + (i % 7))}` }));
+      db.training.planSessions(program.id, 2, days(MAX_SESSIONS_PER_WEEK - 1));
+      expect(
+        refused(() =>
+          db.training.planSessions(program.id, 2, [
+            gym({ day: '2026-12-27' }),
+            gym({ day: '2026-12-27' }),
+          ]),
+        ),
+      ).toEqual({ reason: 'full', message: WEEK_FULL });
+      db.training.planSessions(program.id, 2, [gym({ day: '2026-12-27' })]);
+      expect(db.training.week(program.id, 2)).toHaveLength(MAX_SESSIONS_PER_WEEK);
+    });
+
+    it('leaves a skipped session out of the two of its day', () => {
+      const { program, gym: planned } = seedProgram();
+      const [other] = db.training.planSessions(program.id, 1, [gym()]);
+      db.training.reschedule(planned.id, { action: 'skip' });
+      db.training.planSessions(program.id, 1, [gym()]);
+      expect(
+        db.training.week(program.id, 1).filter((read) => read.day === '2026-12-14'),
+      ).toHaveLength(3);
+      // Moved onto a day whose two sessions are planned: refused; one skipped there: taken.
+      expect(
+        refusal(() => db.training.reschedule(planned.id, { action: 'move', day: '2026-12-14' })),
+      ).toBe('full');
+      db.training.reschedule(other?.id ?? '', { action: 'skip' });
+      expect(db.training.reschedule(planned.id, { action: 'move', day: '2026-12-14' }).status).toBe(
+        'planned',
+      );
     });
 
     it('refuses to plan a week of an archived program', () => {
@@ -389,6 +479,11 @@ describe('TrainingStore', () => {
       };
       expect(refusal(() => db.training.logSet(other.id, set))).toBe('not_found');
       expect(refusal(() => db.training.logSet(UNKNOWN_ID, set))).toBe('not_found');
+      // The squat plans three sets: a fourth is refused.
+      expect(refused(() => db.training.logSet(planned.id, { ...set, setNumber: 4 }))).toEqual({
+        reason: 'invalid',
+        message: 'Cet exercice prévoit 3 séries : la série 4 ne se note pas.',
+      });
       db.training.reschedule(planned.id, { action: 'skip' });
       expect(refusal(() => db.training.logSet(planned.id, set))).toBe('conflict');
     });
@@ -462,6 +557,44 @@ describe('TrainingStore', () => {
       expect(db.training.painHistory(back.id)?.logs).toEqual([]);
     });
 
+    it('notes neither a run nor a feeling on a skipped session', () => {
+      const { gym: planned, run: running } = seedProgram();
+      db.training.reschedule(planned.id, { action: 'skip' });
+      db.training.reschedule(running.id, { action: 'skip' });
+      expect(refusal(() => db.training.logRun(running.id, { durationSeconds: 60 }))).toBe(
+        'conflict',
+      );
+      expect(
+        refusal(() => db.training.giveFeedback(planned.id, { difficulty: 5, form: 'normal' })),
+      ).toBe('conflict');
+    });
+
+    it('takes a set, a run and a feeling sent late on a session of an archived program', () => {
+      const { gym: planned, run: running } = seedProgram();
+      db.training.createProgram(programInput({ title: 'Trail' }));
+      db.training.logSet(planned.id, {
+        sessionExerciseId: nth(planned.exercises, 0).id,
+        setNumber: 1,
+        reps: 10,
+      });
+      expect(db.training.logRun(running.id, { durationSeconds: 60 }).status).toBe('done');
+      expect(
+        db.training.giveFeedback(planned.id, { difficulty: 5, form: 'normal' }).setLogs,
+      ).toHaveLength(1);
+    });
+
+    it('shows the pains during the session in its detail', () => {
+      const { gym: planned } = seedProgram();
+      const knee = db.training.createPain({ zone: 'Genou droit' });
+      const read = db.training.giveFeedback(planned.id, {
+        difficulty: 5,
+        form: 'normal',
+        pains: [{ painId: knee.id, value: 3 }],
+      });
+      expect(read.painsDuring).toEqual([{ painId: knee.id, value: 3 }]);
+      expect(seedProgram().gym.painsDuring).toEqual([]);
+    });
+
     it('refuses a feeling with an unknown pain, writing nothing', () => {
       const { gym: planned } = seedProgram();
       expect(
@@ -500,6 +633,16 @@ describe('TrainingStore', () => {
         time: '18:30',
       });
       expect(back.originalDay).toBeNull();
+    });
+
+    it('keeps the hour of a session moved without one; `null` takes it away', () => {
+      const { gym: planned } = seedProgram();
+      expect(db.training.reschedule(planned.id, { action: 'move', day: '2026-12-15' }).time).toBe(
+        '18:30',
+      );
+      expect(
+        db.training.reschedule(planned.id, { action: 'move', day: '2026-12-16', time: null }).time,
+      ).toBeNull();
     });
 
     it('refuses a move out of its week, or to a day that holds two sessions', () => {
@@ -549,6 +692,39 @@ describe('TrainingStore', () => {
       expect(db.training.week(planned.programId, 1).map((read) => read.id)).not.toContain(
         planned.id,
       );
+    });
+
+    it('keeps the day first planned on after two postponements', () => {
+      const { gym: planned } = seedProgram();
+      db.training.reschedule(planned.id, { action: 'postpone' });
+      expect(db.training.reschedule(planned.id, { action: 'postpone' })).toMatchObject({
+        weekNumber: 3,
+        day: '2026-12-28',
+        originalDay: '2026-12-14',
+      });
+    });
+
+    it('refuses to postpone onto a day or a week already full', () => {
+      const { program, gym: planned } = seedProgram();
+      db.training.planSessions(program.id, 2, [
+        gym({ day: '2026-12-21' }),
+        gym({ day: '2026-12-21' }),
+      ]);
+      expect(refused(() => db.training.reschedule(planned.id, { action: 'postpone' }))).toEqual({
+        reason: 'full',
+        message: DAY_FULL,
+      });
+      const rest = Array.from({ length: MAX_SESSIONS_PER_WEEK - 2 }, (_, i) =>
+        gym({ day: `2026-12-${String(22 + (i % 6))}` }),
+      );
+      db.training.planSessions(program.id, 2, rest);
+      const [, running] = db.training.week(program.id, 1);
+      expect(
+        refused(() => db.training.reschedule(running?.id ?? '', { action: 'postpone' })),
+      ).toEqual({
+        reason: 'full',
+        message: WEEK_FULL,
+      });
     });
 
     it('refuses to postpone past the last week of the program', () => {
@@ -602,13 +778,47 @@ describe('TrainingStore', () => {
         pains: [],
       });
       const history = db.training.history();
-      expect(history.map((week) => week.weekNumber)).toEqual([2, 1]);
-      expect(
-        nth(history, 1).sessions.map((done) => [done.session.id, done.feedback?.difficulty]),
-      ).toEqual([
+      expect(history.map((week) => [week.weekNumber, week.plannedSessions])).toEqual([
+        [2, 1],
+        [1, 2],
+      ]);
+      expect(nth(history, 1).sessions.map((done) => [done.id, done.feedback?.difficulty])).toEqual([
         [first.id, 7],
         [second.id, undefined],
       ]);
+    });
+
+    it('gives each session done in detail: sets, run, feeling and pains during', () => {
+      const { program, gym: first, run: second } = seedProgram();
+      db.training.planSessions(program.id, 1, [gym({ day: '2026-12-15' })]);
+      const knee = db.training.createPain({ zone: 'Genou droit' });
+      db.training.logSet(first.id, {
+        sessionExerciseId: nth(first.exercises, 0).id,
+        setNumber: 1,
+        reps: 10,
+        loadKg: 16,
+      });
+      db.training.giveFeedback(first.id, {
+        difficulty: 7,
+        form: 'normal',
+        pains: [{ painId: knee.id, value: 2 }],
+      });
+      db.training.logRun(second.id, { durationSeconds: 1_800 });
+      const [week] = db.training.history();
+      // Three sessions planned that week, two done.
+      expect(week?.plannedSessions).toBe(3);
+      expect(week?.sessions.map((done) => done.id)).toEqual([first.id, second.id]);
+      expect(week?.sessions[0]).toEqual(session(first.id));
+      expect(week?.sessions[0]?.painsDuring).toEqual([{ painId: knee.id, value: 2 }]);
+      expect(week?.sessions[0]?.setLogs).toHaveLength(1);
+      expect(week?.sessions[1]?.runLog?.durationSeconds).toBe(1_800);
+    });
+
+    it('holds the sessions of the active program alone', () => {
+      const { gym: first } = seedProgram();
+      db.training.giveFeedback(first.id, { difficulty: 7, form: 'normal' });
+      db.training.createProgram(programInput({ title: 'Trail' }));
+      expect(db.training.history()).toEqual([]);
     });
 
     it('has no history without a program, and leaves out the sessions not done', () => {
@@ -656,6 +866,62 @@ describe('TrainingStore', () => {
       });
     });
 
+    it('leaves the skipped sessions out of the progress', () => {
+      const { program, gym: first } = seedProgram();
+      const [later] = db.training.planSessions(program.id, 2, [gym({ day: '2026-12-21' })]);
+      const laterSession = session(later?.id ?? '');
+      for (const [sessionId, exerciseId] of [
+        [first.id, nth(first.exercises, 0).id],
+        [laterSession.id, nth(laterSession.exercises, 0).id],
+      ] as const) {
+        db.training.logSet(sessionId, { sessionExerciseId: exerciseId, setNumber: 1, reps: 10 });
+      }
+      db.training.reschedule(laterSession.id, { action: 'skip' });
+      expect(
+        db.training.exerciseProgress(CATALOG_ID)?.points.map((point) => point.sessionId),
+      ).toEqual([first.id]);
+    });
+
+    it('follows an exercise across programs, named as the latest session names it', () => {
+      const { gym: first } = seedProgram();
+      db.training.logSet(first.id, {
+        sessionExerciseId: nth(first.exercises, 0).id,
+        setNumber: 1,
+        reps: 10,
+      });
+      const renamed = gym({ day: '2027-01-04' });
+      renamed.exercises = [{ ...nth(renamed.exercises, 0), name: 'Squat gobelet' }];
+      const next = db.training.createProgram(
+        programInput({ startDay: '2027-01-04', sessions: [renamed] }),
+      );
+      const [later] = db.training.week(next.id, 1);
+      db.training.logSet(later?.id ?? '', {
+        sessionExerciseId: later?.exercises[0]?.id ?? '',
+        setNumber: 1,
+        reps: 12,
+      });
+      const progress = db.training.exerciseProgress(CATALOG_ID);
+      expect(progress?.name).toBe('Squat gobelet');
+      expect(progress?.points.map((point) => point.day)).toEqual(['2026-12-14', '2027-01-04']);
+    });
+
+    it('keeps the point of a session whose exercise had all its sets done', () => {
+      const { program } = seedProgram();
+      const full = gym({ day: '2026-12-21' });
+      full.exercises = [{ ...nth(full.exercises, 0), sets: MAX_SETS_PER_EXERCISE }];
+      const [planned] = db.training.planSessions(program.id, 2, [full]);
+      for (let setNumber = 1; setNumber <= MAX_SETS_PER_EXERCISE; setNumber++) {
+        db.training.logSet(planned?.id ?? '', {
+          sessionExerciseId: planned?.exercises[0]?.id ?? '',
+          setNumber,
+          reps: 10,
+        });
+      }
+      expect(db.training.exerciseProgress(CATALOG_ID)?.points).toEqual([
+        expect.objectContaining({ sets: MAX_SETS_PER_EXERCISE }),
+      ]);
+    });
+
     it('knows no progress of an exercise no session holds', () => {
       expect(db.training.exerciseProgress(UNKNOWN_ID)).toBeUndefined();
     });
@@ -665,6 +931,11 @@ describe('TrainingStore', () => {
     it('reads the trend of a pain after a session; answered again, replaced', () => {
       const { gym: planned } = seedProgram();
       const knee = db.training.createPain({ zone: 'Genou droit' });
+      db.training.giveFeedback(planned.id, {
+        difficulty: 5,
+        form: 'normal',
+        pains: [{ painId: knee.id, value: 2 }],
+      });
       db.training.answerNextMorning({ painId: knee.id, sessionId: planned.id, value: 'same' });
       const log = db.training.answerNextMorning({
         painId: knee.id,
@@ -677,7 +948,50 @@ describe('TrainingStore', () => {
         value: 'better',
         at: '2026-12-15T07:15:00.000Z',
       });
-      expect(db.training.painHistory(knee.id)?.logs).toEqual([log]);
+      expect(db.training.painHistory(knee.id)?.logs).toEqual([
+        expect.objectContaining({ moment: 'during', value: 2 }),
+        log,
+      ]);
+    });
+
+    it('lists several readings of a pain in the order of their instants', () => {
+      const { gym: first, run: second } = seedProgram();
+      const knee = db.training.createPain({ zone: 'Genou droit' });
+      db.training.giveFeedback(second.id, {
+        difficulty: 5,
+        form: 'normal',
+        pains: [{ painId: knee.id, value: 4 }],
+      });
+      db.training.giveFeedback(first.id, {
+        difficulty: 5,
+        form: 'normal',
+        pains: [{ painId: knee.id, value: 2 }],
+      });
+      // Answered offline, before the second feeling reached the server.
+      db.training.answerNextMorning({
+        painId: knee.id,
+        sessionId: second.id,
+        value: 'worse',
+        at: '2026-12-14T07:00:00.000Z',
+      });
+      expect(db.training.painHistory(knee.id)?.logs.map((log) => [log.moment, log.value])).toEqual([
+        ['next_morning', 'worse'],
+        ['during', 4],
+        ['during', 2],
+      ]);
+    });
+
+    it('refuses an answer for a session not done, or without that pain during it', () => {
+      const { gym: planned, run: running } = seedProgram();
+      const knee = db.training.createPain({ zone: 'Genou droit' });
+      const answer = { painId: knee.id, sessionId: planned.id, value: 'same' } as const;
+      expect(refusal(() => db.training.answerNextMorning(answer))).toBe('conflict');
+      db.training.reschedule(planned.id, { action: 'skip' });
+      expect(refusal(() => db.training.answerNextMorning(answer))).toBe('conflict');
+      db.training.giveFeedback(running.id, { difficulty: 5, form: 'normal' });
+      expect(
+        refusal(() => db.training.answerNextMorning({ ...answer, sessionId: running.id })),
+      ).toBe('conflict');
     });
 
     it('refuses an unknown pain or session', () => {
@@ -704,7 +1018,8 @@ describe('TrainingStore', () => {
 describe('the training stores, once text has left the base', () => {
   let sqlite: Database.Database;
   let erased: number;
-  let profile: ReturnType<typeof createTrainingProfileStore>;
+  let profile: ReturnType<typeof createTrainingProfileStore> &
+    ReturnType<typeof createTrainingPainStore>;
   let programs: ReturnType<typeof createTrainingProgramStore>;
 
   beforeEach(() => {
@@ -719,7 +1034,10 @@ describe('the training stores, once text has left the base', () => {
     let clock = 1_000;
     const now = () => (clock += 1_000);
     const ids = makeIds();
-    profile = createTrainingProfileStore(db, now, ids, afterErase);
+    profile = {
+      ...createTrainingProfileStore(db, now, afterErase),
+      ...createTrainingPainStore(db, now, ids, afterErase),
+    };
     programs = createTrainingProgramStore(db, now, ids, afterErase);
   });
   afterEach(() => {
@@ -748,6 +1066,21 @@ describe('the training stores, once text has left the base', () => {
     programs.logRun(second?.id ?? '', { durationSeconds: 60 });
     programs.logRun(second?.id ?? '', { durationSeconds: 60 });
     expect(erased).toBe(4);
+
+    programs.giveFeedback(first?.id ?? '', { ...feeling, pains: [{ painId: pain.id, value: 2 }] });
+    expect(erased).toBe(5);
+    const answer = { painId: pain.id, sessionId: first?.id ?? '', value: 'same' } as const;
+    programs.answerNextMorning(answer);
+    expect(erased).toBe(5);
+    programs.answerNextMorning({ ...answer, value: 'better' });
+    expect(erased).toBe(6);
+  });
+
+  it('finds the readings of a session by an index', () => {
+    const plan = sqlite
+      .prepare('EXPLAIN QUERY PLAN SELECT id FROM training_pain_logs WHERE session_id = ?')
+      .all('x') as { detail: string }[];
+    expect(plan.map((step) => step.detail).join(' ')).toContain('training_pain_logs_session_idx');
   });
 
   it('keeps one active program in the base itself', () => {

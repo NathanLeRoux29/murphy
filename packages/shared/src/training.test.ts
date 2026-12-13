@@ -657,6 +657,7 @@ function detail(overrides: Record<string, unknown> = {}): Record<string, unknown
     setLogs: [],
     runLog: null,
     feedback: null,
+    painsDuring: [],
     ...overrides,
   };
 }
@@ -734,6 +735,24 @@ describe('trainingSessionDetailSchema', () => {
       trainingSessionDetailSchema,
       detail({ ...session(), exercises: [], runLog: runLog(), feedback: feedback() }),
     );
+  });
+
+  it('reads the pains during the session, each pain once', () => {
+    accepts(
+      trainingSessionDetailSchema,
+      detail({ status: 'done', feedback: feedback(), painsDuring: [{ painId: ID4, value: 3 }] }),
+    );
+    refuses(
+      trainingSessionDetailSchema,
+      detail({
+        painsDuring: [
+          { painId: ID4, value: 3 },
+          { painId: ID4, value: 2 },
+        ],
+      }),
+    );
+    refuses(trainingSessionDetailSchema, detail({ painsDuring: [{ painId: ID4, value: 11 }] }));
+    refuses(trainingSessionDetailSchema, without(detail(), 'painsDuring'));
   });
 
   it('refuses a run or a feeling of another session', () => {
@@ -836,20 +855,27 @@ describe('trainingActiveProgramResponseSchema', () => {
 });
 
 describe('trainingHistoryResponseSchema', () => {
-  it('reads the sessions done by week, with their feeling', () => {
+  /** A session done, in detail, of the week 3. */
+  const done = (overrides: Record<string, unknown> = {}) =>
+    detail({ status: 'done', exercises: [], ...overrides });
+
+  it('reads the sessions done by week in detail, and how many the week planned', () => {
     const parsed = trainingHistoryResponseSchema.parse({
       weeks: [
         {
           weekNumber: 3,
+          plannedSessions: 5,
           sessions: [
-            { session: session({ status: 'done' }), feedback: feedback() },
-            { session: session({ status: 'done', id: ID3 }), feedback: null },
-            { session: session({ status: 'done', type: 'swim' }), feedback: null },
+            done({ feedback: feedback(), painsDuring: [{ painId: ID4, value: 2 }] }),
+            done({ id: ID3 }),
+            done({ type: 'swim' }),
           ],
         },
       ],
     });
+    expect(parsed.weeks[0]?.plannedSessions).toBe(5);
     expect(parsed.weeks[0]?.sessions).toHaveLength(2);
+    expect(parsed.weeks[0]?.sessions[0]?.painsDuring).toEqual([{ painId: ID4, value: 2 }]);
   });
 
   it('leaves out a session that is not done', () => {
@@ -858,39 +884,40 @@ describe('trainingHistoryResponseSchema', () => {
         weeks: [
           {
             weekNumber: 3,
-            sessions: [
-              { session: session({ status: 'planned' }), feedback: null },
-              { session: session({ status: 'skipped', id: ID3 }), feedback: null },
-            ],
+            plannedSessions: 2,
+            sessions: [done({ status: 'planned' }), done({ status: 'skipped', id: ID3 })],
           },
         ],
       }).weeks[0]?.sessions,
     ).toEqual([]);
   });
 
-  it('refuses a feeling of another session', () => {
+  it('leaves out a feeling of another session, and a session of another week', () => {
     expect(
       trainingHistoryResponseSchema.parse({
         weeks: [
           {
             weekNumber: 3,
-            sessions: [
-              { session: session({ status: 'done' }), feedback: feedback({ sessionId: ID2 }) },
-            ],
+            plannedSessions: 1,
+            sessions: [done({ feedback: feedback({ sessionId: ID2 }) })],
           },
         ],
       }).weeks[0]?.sessions,
     ).toEqual([]);
-  });
-
-  it('refuses a session of another week', () => {
     expect(
       trainingHistoryResponseSchema.parse({
-        weeks: [
-          { weekNumber: 2, sessions: [{ session: session({ status: 'done' }), feedback: null }] },
-        ],
+        weeks: [{ weekNumber: 2, plannedSessions: 1, sessions: [done()] }],
       }).weeks[0]?.sessions,
     ).toEqual([]);
+  });
+
+  it('refuses a count of sessions planned out of bounds', () => {
+    refuses(trainingHistoryResponseSchema, {
+      weeks: [{ weekNumber: 3, plannedSessions: -1, sessions: [] }],
+    });
+    refuses(trainingHistoryResponseSchema, {
+      weeks: [{ weekNumber: 3, plannedSessions: MAX_SESSIONS_PER_WEEK + 1, sessions: [] }],
+    });
   });
 });
 
@@ -1126,8 +1153,17 @@ describe('trainingPainUpdateRequestSchema', () => {
 });
 
 describe('trainingSessionRescheduleRequestSchema', () => {
-  it('moves a session to a day, its hour optional', () => {
-    accepts(trainingSessionRescheduleRequestSchema, { action: 'move', day: '2026-12-17' });
+  it('moves a session to a day: without an hour it keeps its own, `null` takes it away', () => {
+    expect(
+      trainingSessionRescheduleRequestSchema.parse({ action: 'move', day: '2026-12-17' }),
+    ).toEqual({ action: 'move', day: '2026-12-17' });
+    expect(
+      trainingSessionRescheduleRequestSchema.parse({
+        action: 'move',
+        day: '2026-12-17',
+        time: null,
+      }),
+    ).toEqual({ action: 'move', day: '2026-12-17', time: null });
     accepts(trainingSessionRescheduleRequestSchema, {
       action: 'move',
       day: '2026-12-17',

@@ -11,13 +11,13 @@ import { cleanLine, cleanLineSchema } from './text';
  * the calendar holds (`calendarDaySchema`); the hours `HH:mm`, local to the server's time zone.
  */
 
-/** The active program: one at a time. */
+/**
+ * The active program: one at a time. The archived ones have no cap: creating a program is never
+ * blocked.
+ */
 export const MAX_ACTIVE_TRAINING_PROGRAMS = 1;
 
-/** The archived programs kept beside the active one. */
-export const MAX_ARCHIVED_TRAINING_PROGRAMS = 20;
-
-/** The pains followed, active and resolved together. */
+/** The pains followed at once: the active ones, the resolved ones not counted. */
 export const MAX_TRAINING_PAINS = 30;
 
 /** The sessions of one week: two a day at most. */
@@ -526,6 +526,17 @@ export const trainingFeedbackSchema = z.object({
   at: z.iso.datetime(),
 });
 
+/** A pain during the session, as the feeling screen asks it. */
+const painDuringSchema = z.object({ painId: z.uuid(), value: trainingPainIntensitySchema });
+
+/** The pains during a session: each pain followed at most once. */
+const painsDuringSchema = z
+  .array(painDuringSchema)
+  .max(MAX_TRAINING_PAINS)
+  .refine((pains) => new Set(pains.map((pain) => pain.painId)).size === pains.length, {
+    error: 'The same pain twice.',
+  });
+
 /**
  * A session with its exercises in order, each at its own position; the sets done of its
  * exercises; its run noted (a run or a trail only) and its feeling, `null` until given — all of
@@ -538,6 +549,8 @@ export const trainingSessionDetailSchema = z
     setLogs: z.array(trainingSetLogSchema).max(MAX_EXERCISES_PER_SESSION * MAX_SETS_PER_EXERCISE),
     runLog: trainingRunLogSchema.nullable(),
     feedback: trainingFeedbackSchema.nullable(),
+    /** The pains noted during it with the feeling: what the feeling screen shows again. */
+    painsDuring: painsDuringSchema,
   })
   .refine(trainingRunBlocksBelong, TRAINING_RUN_BLOCKS_RULE)
   .refine(
@@ -709,25 +722,28 @@ export const trainingActiveProgramResponseSchema = z
   .refine((active) => weekFitsProgram({ ...active, weekNumber: active.currentWeek }), WEEK_RULE);
 
 /**
- * A session done, as the history lists it: with its feeling, `null` when none was given. The
- * history holds the sessions `done` alone: a planned or skipped one is not.
+ * A session done, as the history lists it: in detail — its exercises and sets done, its run noted,
+ * its feeling and the pains during it. The history holds the sessions `done` alone.
  */
-const historySessionSchema = z
-  .object({ session: trainingSessionSchema, feedback: trainingFeedbackSchema.nullable() })
-  .refine((done) => done.session.status === 'done', { error: 'A session not done.' })
-  .refine((done) => done.feedback === null || done.feedback.sessionId === done.session.id, {
-    error: 'A feeling of another session.',
-  });
+const historySessionSchema = trainingSessionDetailSchema.refine(
+  (session) => session.status === 'done',
+  { error: 'A session not done.' },
+);
 
 /**
- * A week of the history: its sessions done read one by one — a damaged one, one not done, or one
- * of another week, is left out.
+ * A week of the history: how many sessions it planned, whatever became of them (« 2 séances sur
+ * 5 »), and its sessions done read one by one — a damaged one, one not done, or one of another
+ * week, is left out.
  */
 const historyWeekSchema = z
-  .object({ weekNumber: trainingWeekNumberSchema, sessions: readEach(historySessionSchema) })
+  .object({
+    weekNumber: trainingWeekNumberSchema,
+    plannedSessions: z.int().min(0).max(MAX_SESSIONS_PER_WEEK),
+    sessions: readEach(historySessionSchema),
+  })
   .transform((week) => ({
     ...week,
-    sessions: week.sessions.filter((done) => done.session.weekNumber === week.weekNumber),
+    sessions: week.sessions.filter((session) => session.weekNumber === week.weekNumber),
   }));
 
 /** The history of the active program: the sessions done, by week. */
@@ -808,33 +824,25 @@ export const trainingRunLogRequestSchema = z.object({
   note: optionalNoteSchema.default(null),
 });
 
-/** A pain during the session, as the feeling screen asks it: each pain followed at most once. */
-const painDuringSchema = z.object({ painId: z.uuid(), value: trainingPainIntensitySchema });
-
 /** The feeling at the end of a session, with the pains during it (an empty note is none). */
 export const trainingFeedbackRequestSchema = z.object({
   difficulty: trainingDifficultySchema,
   form: trainingFormSchema,
   note: optionalNoteSchema.default(null),
-  pains: z
-    .array(painDuringSchema)
-    .max(MAX_TRAINING_PAINS)
-    .refine((pains) => new Set(pains.map((pain) => pain.painId)).size === pains.length, {
-      error: 'The same pain twice.',
-    })
-    .default([]),
+  pains: painsDuringSchema.default([]),
 });
 
 /**
- * A session moved to another day of its week (its hour optional), postponed, or skipped. From the
- * page, it applies at once: the owner does it. Postponed, it goes to the same day of the week, the
- * week after; the server refuses it past the last week of the program.
+ * A session moved to another day of its week, postponed, or skipped. Moved without an hour, it
+ * keeps its own; `time: null` takes it away. From the page, it applies at once: the owner does
+ * it. Postponed, it goes to the same day of the week, the week after; the server refuses it past
+ * the last week of the program.
  */
 export const trainingSessionRescheduleRequestSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('move'),
     day: calendarDaySchema,
-    time: timeOfDaySchema.nullable().default(null),
+    time: timeOfDaySchema.nullable().optional(),
   }),
   z.object({ action: z.literal('postpone') }),
   z.object({ action: z.literal('skip') }),

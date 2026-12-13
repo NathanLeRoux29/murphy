@@ -570,6 +570,7 @@ export const trainingPainLogs = sqliteTable(
   },
   (table) => [
     index('training_pain_logs_pain_at_idx').on(table.painId, table.at),
+    index('training_pain_logs_session_idx').on(table.sessionId),
     uniqueIndex('training_pain_logs_session_moment_unique')
       .on(table.painId, table.sessionId, table.moment)
       .where(sql`${table.moment} IN ('during', 'next_morning')`),
