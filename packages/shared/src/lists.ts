@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { withoutHiddenCharacters } from './text';
+import { cleanLine, cleanLineSchema } from './text';
 
 /** The most lists the owner keeps. */
 export const MAX_LISTS = 50;
@@ -13,33 +13,17 @@ export const MAX_LIST_NAME_LENGTH = 40;
 /** The longest text of an item, in code points once cleaned. */
 export const MAX_LIST_ITEM_LENGTH = 120;
 
-/** Controls and every separator (spaces, line and paragraph separators). */
-const SPACING = /[\p{Cc}\p{Z}]+/gu;
-
 /**
- * One line of visible text, as a list name or an item must be: controls and separators become
- * spaces, and so do the blank fillers; the other hidden characters are removed
- * (`withoutHiddenCharacters`); the spaces are collapsed and the edges trimmed; last, the text is
- * composed to NFC, so that a letter and its accent split by a hidden character count as one.
- * Empty or beyond the limit after this is the caller's to refuse.
+ * One line of visible text, as a list name or an item must be (`cleanLine`). The tools clean a
+ * name the model gives the same way before comparing it.
  */
-export function cleanListText(value: string): string {
-  return withoutHiddenCharacters(value.replace(SPACING, ' '))
-    .replace(SPACING, ' ')
-    .replace(/ +/gu, ' ')
-    .trim()
-    .normalize('NFC');
-}
-
-/** A name of list, or a text of item: cleaned, one line, 1 to `max` code points. */
-const listLineSchema = (max: number) =>
-  z.string().transform(cleanListText).pipe(z.string().min(1).max(max));
+export const cleanListText = cleanLine;
 
 /** The name of a list, as the owner typed it: its case and accents stay (`listNameKey` compares). */
-export const listNameSchema = listLineSchema(MAX_LIST_NAME_LENGTH);
+export const listNameSchema = cleanLineSchema(MAX_LIST_NAME_LENGTH);
 
 /** The text of an item of a list. */
-export const listItemTextSchema = listLineSchema(MAX_LIST_ITEM_LENGTH);
+export const listItemTextSchema = cleanLineSchema(MAX_LIST_ITEM_LENGTH);
 
 /**
  * The name of a list as it is compared: lowercase, the accents removed by NFD, the spaces

@@ -4,6 +4,7 @@ export * from './api';
 export * from './calendar';
 export * from './citations';
 export * from './clientInfo';
+export * from './days';
 export * from './display';
 export * from './greetings';
 export * from './lists';

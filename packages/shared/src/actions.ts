@@ -40,14 +40,22 @@ const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
  * before deciding, exactly what will be done. The detail may hold several lines. A write in the
  * owner's agenda comes with `calendar`, the part of the card that says what will change (a
  * `calendarCardSchema`); an app that does not know it reads the detail alone, which stays
- * complete. A write of the training comes with `training` (a `trainingCardSchema`), read with
- * tolerance: a card of a kind this version does not know, or a damaged one, reads as none, the
- * detail standing alone.
+ * complete. A write of the training comes with `training`, the same way (a `trainingCardSchema`).
+ * This schema is the one the server builds a card with: a card it cannot read is refused there.
  */
 export const actionProposalSchema = z.object({
   title: displayTextSchema,
   detail: z.string().trim().min(1).max(MAX_ACTION_DETAIL_LENGTH),
   calendar: calendarCardSchema.optional(),
+  training: trainingCardSchema.optional(),
+});
+
+/**
+ * A card as an action is read back (`actionSchema`): its card of the training read with
+ * tolerance — one of a kind this version does not know, or a damaged one, reads as none, the
+ * detail standing alone.
+ */
+const actionProposalReadSchema = actionProposalSchema.extend({
   training: trainingCardSchema.optional().catch(undefined),
 });
 
@@ -73,7 +81,7 @@ export const actionSchema = z.object({
   /** The tool that carries it out. */
   tool: toolNameSchema,
   state: actionStateSchema,
-  proposal: actionProposalSchema,
+  proposal: actionProposalReadSchema,
   args: actionArgsSchema,
   /** Once `done`, when the tool gave one. */
   result: actionResultSchema.optional(),

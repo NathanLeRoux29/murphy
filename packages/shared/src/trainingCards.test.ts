@@ -7,6 +7,7 @@ import {
 } from './trainingCards';
 
 const ID = '00000000-0000-4000-8000-000000000001';
+const ID2 = '00000000-0000-4000-8000-000000000002';
 
 function accepts(value: unknown): void {
   expect(trainingCardSchema.safeParse(value).success).toBe(true);
@@ -19,25 +20,72 @@ function refuses(value: unknown): void {
 /** The session a card points at. */
 const session = {
   id: ID,
+  weekNumber: 3,
   type: 'run',
   title: 'Fractionné court',
   day: '2026-12-18',
   time: '18:30',
 };
 
-/** A session of the first week of a program to create: no id yet. */
-const planned = {
-  type: session.type,
-  title: session.title,
-  day: session.day,
-  time: session.time,
+/** An exercise planned in a session of a card. */
+const exercise = {
+  exerciseId: ID2,
+  name: 'Squat avec haltères',
+  sets: 3,
+  reps: 10,
+  durationSeconds: null,
+  loadKg: 16,
+  restSeconds: 90,
+  painTip: null,
 };
+
+/** A run block planned in a session of a card. */
+const block = {
+  label: 'Échauffement',
+  durationSeconds: 900,
+  distanceMeters: null,
+  repetitions: null,
+  paceMinSecondsPerKm: 410,
+  paceMaxSecondsPerKm: 435,
+  expectedFeeling: 'Tu peux parler',
+};
+
+/** A session planned by a card: it has no id yet. */
+function planned(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    type: 'gym',
+    title: 'Salle · bas du corps',
+    day: '2026-12-16',
+    time: '18:30',
+    plannedMinutes: 60,
+    why: 'Le renfo du genou.',
+    exercises: [exercise],
+    runBlocks: [],
+    ...overrides,
+  };
+}
 
 const changes = [
   { tone: 'up', text: 'Sortie longue : 1 h 10 → 1 h 20' },
   { tone: 'down', text: 'Fractionné de vendredi : reporté' },
   { tone: 'same', text: 'Salle mercredi et trail samedi : gardés' },
 ];
+
+/** The profile a program card writes, as Murphy gathered it. */
+const profile = {
+  goal: 'Remise en forme, puis un trail de 25 km',
+  goalDay: null,
+  level: 'beginner',
+  equipment: ['salle'],
+  availability: {
+    sessionsPerWeek: 4,
+    maxWeekdayMinutes: 60,
+    maxWeekendMinutes: 120,
+    excludedWeekdays: [],
+  },
+  reviewWeekday: 0,
+  reviewTime: '19:00',
+};
 
 describe('trainingCardSchema · program', () => {
   const program = (overrides: Record<string, unknown> = {}) => ({
@@ -51,14 +99,35 @@ describe('trainingCardSchema · program', () => {
       { name: 'Développement', startWeek: 4, endWeek: 10 },
       { name: 'Affûtage', startWeek: 11, endWeek: 12 },
     ],
-    sessions: [{ ...planned, day: '2026-12-15', plannedMinutes: 45 }],
+    profile,
+    sessions: [
+      planned(),
+      planned({
+        type: 'run',
+        title: 'Footing',
+        day: '2026-12-17',
+        exercises: [],
+        runBlocks: [block],
+      }),
+    ],
     painZones: ['Genou droit', 'Bas du dos'],
-    review: { weekday: 0, time: '19:00' },
     ...overrides,
   });
 
-  it('shows the program to create', () => {
+  it('shows the program to create, with the profile it writes and its first week', () => {
     expect(trainingCardSchema.parse(program())).toEqual(program());
+  });
+
+  it('fills the profile it writes as the route does', () => {
+    const parsed = trainingCardSchema.parse(
+      program({ profile: { ...profile, reviewWeekday: undefined, reviewTime: undefined } }),
+    );
+    expect(parsed.kind === 'program' && parsed.profile.reviewTime).toBe('19:00');
+  });
+
+  it('refuses a program without profile, or with a profile the route would refuse', () => {
+    refuses(program({ profile: undefined }));
+    refuses(program({ profile: { ...profile, goal: '' } }));
   });
 
   it('refuses phases that do not fit its weeks', () => {
@@ -73,21 +142,32 @@ describe('trainingCardSchema · program', () => {
     );
   });
 
-  it('caps the sessions of its first week and the pains', () => {
-    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () => ({
-      ...planned,
-      plannedMinutes: 30,
-    }));
+  it('wants sessions in its first week, one at least', () => {
+    refuses(program({ sessions: [] }));
+    accepts(
+      program({ sessions: [planned({ day: '2026-12-14' }), planned({ day: '2026-12-20' })] }),
+    );
+    refuses(program({ sessions: [planned({ day: '2026-12-13' })] }));
+    refuses(program({ sessions: [planned({ day: '2026-12-21' })] }));
+  });
+
+  it('refuses run blocks on a session that is not a run, and a planned exercise unclear', () => {
+    refuses(program({ sessions: [planned({ runBlocks: [block] })] }));
+    refuses(
+      program({ sessions: [planned({ exercises: [{ ...exercise, durationSeconds: 30 }] })] }),
+    );
+  });
+
+  it('caps the sessions, their exercises and the pains', () => {
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () => planned());
     accepts(program({ sessions }));
-    refuses(program({ sessions: [...sessions, sessions[0]] }));
+    refuses(program({ sessions: [...sessions, planned()] }));
+    refuses(
+      program({ sessions: [planned({ exercises: Array.from({ length: 21 }, () => exercise) })] }),
+    );
     const zones = Array.from({ length: MAX_TRAINING_PAINS + 1 }, (_, i) => `Zone ${String(i)}`);
     refuses(program({ painZones: zones }));
     accepts(program({ painZones: zones.slice(1) }));
-  });
-
-  it('refuses a review at an hour out of range', () => {
-    refuses(program({ review: { weekday: 0, time: '19h' } }));
-    refuses(program({ review: { weekday: 7, time: '19:00' } }));
   });
 });
 
@@ -97,13 +177,12 @@ describe('trainingCardSchema · week', () => {
     weekNumber: 4,
     startDay: '2026-12-21',
     endDay: '2026-12-27',
-    sessionCount: 5,
-    totalMinutes: 250,
+    sessions: [planned({ day: '2026-12-23' })],
     changes,
     ...overrides,
   });
 
-  it('shows the week proposed and its changes', () => {
+  it('shows the week proposed, its sessions and its changes', () => {
     expect(trainingCardSchema.parse(week())).toEqual(week());
   });
 
@@ -117,21 +196,31 @@ describe('trainingCardSchema · week', () => {
   it('refuses an unknown tone, and a change too long or empty once cleaned', () => {
     refuses(week({ changes: [{ tone: 'green', text: 'Gainage ajouté' }] }));
     refuses(week({ changes: [{ tone: 'up', text: 'a'.repeat(MAX_TRAINING_CHANGE_LENGTH + 1) }] }));
-    refuses(week({ changes: [{ tone: 'up', text: ' ​ ' }] }));
+    refuses(week({ changes: [{ tone: 'up', text: ' \u200B ' }] }));
   });
 
   it('cleans the text of a change', () => {
     const parsed = trainingCardSchema.parse(
-      week({ changes: [{ tone: 'up', text: 'Gainage​\najouté' }] }),
+      week({ changes: [{ tone: 'up', text: 'Gainage\u200B\najouté' }] }),
     );
     expect(parsed.kind === 'week' && parsed.changes[0]?.text).toBe('Gainage ajouté');
   });
 
-  it('refuses a week that ends before it starts, or holds too much', () => {
+  it('spans seven days at most, never backwards', () => {
     refuses(week({ endDay: '2026-12-20' }));
-    refuses(week({ sessionCount: MAX_SESSIONS_PER_WEEK + 1 }));
-    refuses(week({ totalMinutes: -1 }));
-    accepts(week({ sessionCount: 0, totalMinutes: 0 }));
+    refuses(week({ endDay: '2026-12-28' }));
+    accepts(week({ endDay: '2026-12-23' }));
+  });
+
+  it('holds its sessions within its days, 14 at most, none at all allowed', () => {
+    refuses(week({ sessions: [planned({ day: '2026-12-28' })] }));
+    refuses(week({ sessions: [planned({ day: '2026-12-20' })] }));
+    accepts(week({ sessions: [] }));
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () =>
+      planned({ day: '2026-12-22' }),
+    );
+    accepts(week({ sessions }));
+    refuses(week({ sessions: [...sessions, planned({ day: '2026-12-22' })] }));
   });
 });
 
@@ -154,8 +243,8 @@ describe('trainingCardSchema · a session changed', () => {
     });
     accepts({
       kind: 'session_move',
-      session: { ...session, time: null },
-      to: { day: '2026-12-17', time: null },
+      session,
+      to: { day: '2026-12-18', time: '07:00' },
       calendarFollows: false,
     });
     refuses({
@@ -167,13 +256,56 @@ describe('trainingCardSchema · a session changed', () => {
     refuses({ kind: 'session_move', session, to: { day: '2026-12-17', time: null } });
   });
 
-  it('shows a session postponed to a week, or skipped', () => {
-    accepts({ kind: 'session_postpone', session, toWeekNumber: 4, calendarFollows: true });
-    refuses({ kind: 'session_postpone', session, toWeekNumber: 0, calendarFollows: true });
+  it('refuses a move to where the session already stands', () => {
+    refuses({
+      kind: 'session_move',
+      session,
+      to: { day: '2026-12-18', time: '18:30' },
+      calendarFollows: false,
+    });
+  });
+
+  it('shows a session postponed to the same day of the week after', () => {
+    accepts({
+      kind: 'session_postpone',
+      session,
+      to: { weekNumber: 4, day: '2026-12-25' },
+      calendarFollows: true,
+    });
+    accepts({
+      kind: 'session_postpone',
+      session: { ...session, day: '2026-12-28' },
+      to: { weekNumber: 4, day: '2027-01-04' },
+      calendarFollows: false,
+    });
+  });
+
+  it('refuses a postponement to another week or another day', () => {
+    refuses({
+      kind: 'session_postpone',
+      session,
+      to: { weekNumber: 5, day: '2026-12-25' },
+      calendarFollows: true,
+    });
+    refuses({
+      kind: 'session_postpone',
+      session,
+      to: { weekNumber: 4, day: '2026-12-24' },
+      calendarFollows: true,
+    });
+    refuses({
+      kind: 'session_postpone',
+      session: { ...session, weekNumber: 52 },
+      to: { weekNumber: 53, day: '2026-12-25' },
+      calendarFollows: true,
+    });
+  });
+
+  it('shows a session skipped', () => {
     accepts({ kind: 'session_skip', session, calendarFollows: false });
   });
 
-  it('refuses a session of an unknown type or on a day the calendar does not hold', () => {
+  it('refuses a session of an unknown type, on a day the calendar does not hold, without week', () => {
     refuses({
       kind: 'session_skip',
       session: { ...session, type: 'swim' },
@@ -184,21 +316,27 @@ describe('trainingCardSchema · a session changed', () => {
       session: { ...session, day: '2026-11-31' },
       calendarFollows: false,
     });
+    refuses({
+      kind: 'session_skip',
+      session: { ...session, weekNumber: undefined },
+      calendarFollows: false,
+    });
   });
 });
 
 describe('trainingCardSchema · session_log', () => {
+  const run = {
+    distanceMeters: 7400,
+    durationSeconds: 2780,
+    elevationGainMeters: 40,
+    intervalsDone: 10,
+    note: null,
+  };
   const log = (overrides: Record<string, unknown> = {}) => ({
     kind: 'session_log',
     session,
     exercises: [],
-    run: {
-      distanceMeters: 7400,
-      durationSeconds: 2780,
-      elevationGainMeters: 40,
-      intervalsDone: 10,
-      note: null,
-    },
+    run,
     feedback: { difficulty: 7, form: 'normal' },
     pains: [{ zone: 'Genou droit', value: 2 }],
     note: 'Genou ok',
@@ -228,6 +366,10 @@ describe('trainingCardSchema · session_log', () => {
     );
   });
 
+  it('refuses a run on a session that is not a run', () => {
+    refuses(log({ session: { ...session, type: 'gym' } }));
+  });
+
   it('refuses a set without repetitions nor duration, and an exercise without sets', () => {
     refuses(
       log({
@@ -248,9 +390,28 @@ describe('trainingCardSchema · session_log', () => {
   });
 
   it('refuses a run without duration, a pain out of range, a difficulty out of range', () => {
-    refuses(log({ run: { ...log().run, durationSeconds: null } }));
+    refuses(log({ run: { ...run, durationSeconds: null } }));
     refuses(log({ pains: [{ zone: 'Genou droit', value: 11 }] }));
     refuses(log({ feedback: { difficulty: 0, form: 'normal' } }));
+  });
+
+  it('refuses the same zone twice, whatever its case or accents', () => {
+    refuses(
+      log({
+        pains: [
+          { zone: 'Genou droit', value: 2 },
+          { zone: 'genou  DROIT', value: 3 },
+        ],
+      }),
+    );
+    refuses(
+      log({
+        pains: [
+          { zone: 'Épaule', value: 2 },
+          { zone: 'epaule', value: 3 },
+        ],
+      }),
+    );
   });
 
   it('refuses a card that records nothing', () => {
@@ -279,12 +440,37 @@ describe('trainingCardSchema · pain', () => {
       pain: { id: ID, ...fields },
       before: { trigger: 'La descente' },
     });
-    refuses({ kind: 'pain', operation: 'update', pain: { id: null, ...fields } });
+    refuses({
+      kind: 'pain',
+      operation: 'update',
+      pain: { id: null, ...fields },
+      before: { trigger: 'La descente' },
+    });
   });
 
-  it('shows a pain closed', () => {
+  it('wants what came before on a change, one field at least', () => {
+    refuses({ kind: 'pain', operation: 'update', pain: { id: ID, ...fields } });
+    refuses({ kind: 'pain', operation: 'update', pain: { id: ID, ...fields }, before: {} });
+  });
+
+  it('shows a pain closed, without anything before', () => {
     accepts({ kind: 'pain', operation: 'resolve', pain: { id: ID, ...fields } });
     refuses({ kind: 'pain', operation: 'resolve', pain: { id: null, ...fields } });
+    refuses({
+      kind: 'pain',
+      operation: 'resolve',
+      pain: { id: ID, ...fields },
+      before: { zone: 'Genou' },
+    });
+  });
+
+  it('reads an empty facultative text as none', () => {
+    const parsed = trainingCardSchema.parse({
+      kind: 'pain',
+      operation: 'create',
+      pain: { id: null, ...fields, since: '' },
+    });
+    expect(parsed.kind === 'pain' && parsed.pain.since).toBeNull();
   });
 
   it('refuses a zone too long and an unknown operation', () => {

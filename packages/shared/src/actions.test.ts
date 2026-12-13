@@ -170,14 +170,20 @@ describe('actionProposalSchema', () => {
     expect(actionProposalSchema.parse(withCard)).toEqual(withCard);
   });
 
-  it('reads a card of the training it cannot read as none, the detail kept', () => {
-    const parsed = actionProposalSchema.parse({
-      title: 'T',
-      detail: 'a',
-      training: { kind: 'nutrition' },
+  it('refuses a card of the training that is broken: the server does not propose it', () => {
+    expect(
+      actionProposalSchema.safeParse({ title: 'T', detail: 'a', training: { kind: 'nutrition' } })
+        .success,
+    ).toBe(false);
+  });
+
+  it('reads an action whose card of the training it cannot read without it, the detail kept', () => {
+    const parsed = actionSchema.parse({
+      ...pending,
+      proposal: { title: 'T', detail: 'a', training: { kind: 'nutrition' } },
     });
-    expect(parsed).toEqual({ title: 'T', detail: 'a' });
-    expect(parsed.training).toBeUndefined();
+    expect(parsed.proposal).toEqual({ title: 'T', detail: 'a' });
+    expect(parsed.proposal.training).toBeUndefined();
   });
 });
 

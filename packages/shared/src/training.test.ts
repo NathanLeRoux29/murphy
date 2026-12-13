@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_ARCHIVED_TRAINING_PROGRAMS,
   MAX_EXERCISES_PER_SESSION,
   MAX_SESSIONS_PER_WEEK,
   MAX_SETS_PER_EXERCISE,
   MAX_TRAINING_EQUIPMENT,
+  MAX_TRAINING_EXERCISE_STEP_LENGTH,
   MAX_TRAINING_GOAL_LENGTH,
   MAX_TRAINING_NOTE_LENGTH,
   MAX_TRAINING_PAINS,
@@ -15,10 +15,15 @@ import {
   MAX_RUN_BLOCKS_PER_SESSION,
   MAX_RUN_PACE_SECONDS_PER_KM,
   MIN_RUN_PACE_SECONDS_PER_KM,
-  exerciseSchema,
-  trainingDaySchema,
+  trainingActiveProgramResponseSchema,
+  trainingExerciseProgressResponseSchema,
+  trainingExerciseSchema,
+  trainingExerciseSearchQuerySchema,
+  trainingExerciseSearchResponseSchema,
   trainingFeedbackRequestSchema,
   trainingFeedbackSchema,
+  trainingHistoryResponseSchema,
+  trainingLoadKgSchema,
   trainingNextMorningRequestSchema,
   trainingPainCreateRequestSchema,
   trainingPainHistoryResponseSchema,
@@ -40,13 +45,14 @@ import {
   trainingSessionSchema,
   trainingSetLogRequestSchema,
   trainingSetLogSchema,
-  trainingTextSchema,
+  trainingTitleSchema,
   trainingWeekResponseSchema,
 } from './training';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const ID2 = '00000000-0000-4000-8000-000000000002';
 const ID3 = '00000000-0000-4000-8000-000000000003';
+const ID4 = '00000000-0000-4000-8000-000000000004';
 const AT = '2026-12-13T10:00:00.000Z';
 
 interface Schema {
@@ -66,39 +72,28 @@ function without(value: Record<string, unknown>, ...keys: string[]): Record<stri
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 }
 
-describe('trainingDaySchema', () => {
-  it('accepts a day of the calendar, a leap 29th of February included', () => {
-    accepts(trainingDaySchema, '2026-12-13');
-    accepts(trainingDaySchema, '2028-02-29');
-    accepts(trainingDaySchema, '1970-01-01');
-  });
+/** A uuid numbered `n`. */
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-  it('refuses a day the calendar does not hold', () => {
-    for (const day of ['2026-02-29', '2026-02-30', '2026-04-31', '2026-13-01', '2026-00-10']) {
-      refuses(trainingDaySchema, day);
-    }
-  });
-
-  it('refuses another shape, and a day before 1970', () => {
-    for (const day of ['2026-1-01', '13/12/2026', '2026-12-13T10:00', '', '1969-12-31']) {
-      refuses(trainingDaySchema, day);
-    }
+describe('trainingTitleSchema', () => {
+  it('cleans a title and caps it', () => {
+    expect(trainingTitleSchema.parse('  Squat\u200B avec\nhaltères ')).toBe('Squat avec haltères');
+    accepts(trainingTitleSchema, 'a'.repeat(MAX_TRAINING_TITLE_LENGTH));
+    refuses(trainingTitleSchema, 'a'.repeat(MAX_TRAINING_TITLE_LENGTH + 1));
   });
 });
 
-describe('trainingTextSchema', () => {
-  it('cleans a text like a list: hidden characters removed, line breaks become spaces', () => {
-    expect(trainingTextSchema(20).parse('  genou​\ndroit  ')).toBe('genou droit');
+describe('trainingLoadKgSchema', () => {
+  it('takes a load by steps of 0.05 kg', () => {
+    for (const load of [0, 0.05, 1.25, 12.5, 12.55, 0.1 + 0.2, 500]) {
+      accepts(trainingLoadKgSchema, load);
+    }
   });
 
-  it('counts code points once cleaned, up to the limit', () => {
-    accepts(trainingTextSchema(5), 'abcde');
-    refuses(trainingTextSchema(5), 'abcdef');
-    accepts(trainingTextSchema(2), '\u{1F3C3}\u{1F3C3}');
-  });
-
-  it('refuses a text empty once cleaned', () => {
-    refuses(trainingTextSchema(5), ' ​\n ');
+  it('refuses a finer load, a negative one, one too heavy, and NaN', () => {
+    for (const load of [12.51, 0.001, -0.05, 500.05, Number.NaN, Number.POSITIVE_INFINITY]) {
+      refuses(trainingLoadKgSchema, load);
+    }
   });
 });
 
@@ -133,8 +128,9 @@ describe('trainingProfileSchema', () => {
     accepts(trainingProfileSchema, profile({ goalDay: null }));
   });
 
-  it('refuses a goal day the calendar does not hold', () => {
+  it('refuses a goal day the calendar does not hold, or past 2100', () => {
     refuses(trainingProfileSchema, profile({ goalDay: '2027-02-30' }));
+    refuses(trainingProfileSchema, profile({ goalDay: '2101-01-01' }));
   });
 
   it('refuses an unknown level', () => {
@@ -153,7 +149,10 @@ describe('trainingProfileSchema', () => {
     const availability = (change: Record<string, unknown>) =>
       profile({ availability: { ...(profile()['availability'] as object), ...change } });
     accepts(trainingProfileSchema, availability({ sessionsPerWeek: 1 }));
-    accepts(trainingProfileSchema, availability({ sessionsPerWeek: MAX_SESSIONS_PER_WEEK }));
+    accepts(
+      trainingProfileSchema,
+      availability({ sessionsPerWeek: MAX_SESSIONS_PER_WEEK, excludedWeekdays: [] }),
+    );
     refuses(trainingProfileSchema, availability({ sessionsPerWeek: 0 }));
     refuses(trainingProfileSchema, availability({ sessionsPerWeek: MAX_SESSIONS_PER_WEEK + 1 }));
     refuses(trainingProfileSchema, availability({ sessionsPerWeek: 2.5 }));
@@ -162,8 +161,22 @@ describe('trainingProfileSchema', () => {
     accepts(trainingProfileSchema, availability({ excludedWeekdays: [] }));
     refuses(trainingProfileSchema, availability({ excludedWeekdays: [7] }));
     refuses(trainingProfileSchema, availability({ excludedWeekdays: [1, 1] }));
-    accepts(trainingProfileSchema, availability({ excludedWeekdays: [0, 1, 2, 3, 4, 5] }));
-    refuses(trainingProfileSchema, availability({ excludedWeekdays: [0, 1, 2, 3, 4, 5, 6] }));
+  });
+
+  it('leaves one day free at least, and two sessions a day at most on the days left', () => {
+    const availability = (sessionsPerWeek: number, excludedWeekdays: number[]) =>
+      profile({
+        availability: {
+          ...(profile()['availability'] as object),
+          sessionsPerWeek,
+          excludedWeekdays,
+        },
+      });
+    accepts(trainingProfileSchema, availability(2, [0, 1, 2, 3, 4, 5]));
+    refuses(trainingProfileSchema, availability(3, [0, 1, 2, 3, 4, 5]));
+    refuses(trainingProfileSchema, availability(1, [0, 1, 2, 3, 4, 5, 6]));
+    accepts(trainingProfileSchema, availability(12, [5]));
+    refuses(trainingProfileSchema, availability(13, [5]));
   });
 
   it('refuses a review weekday or hour out of range', () => {
@@ -213,6 +226,14 @@ describe('trainingProfileUpdateRequestSchema', () => {
   it('checks the field it changes', () => {
     refuses(trainingProfileUpdateRequestSchema, { goal: 'a'.repeat(MAX_TRAINING_GOAL_LENGTH + 1) });
     refuses(trainingProfileUpdateRequestSchema, { reviewWeekday: -1 });
+    refuses(trainingProfileUpdateRequestSchema, {
+      availability: {
+        sessionsPerWeek: 5,
+        maxWeekdayMinutes: 60,
+        maxWeekendMinutes: 60,
+        excludedWeekdays: [0, 1, 2, 3, 4],
+      },
+    });
   });
 });
 
@@ -247,6 +268,15 @@ describe('trainingPainSchema', () => {
     refuses(trainingPainSchema, pain({ description: long }));
     refuses(trainingPainSchema, pain({ since: long }));
     refuses(trainingPainSchema, pain({ trigger: long }));
+  });
+
+  it('reads an empty or blank facultative text as none', () => {
+    const parsed = trainingPainSchema.parse(
+      pain({ description: '', since: '  ', trigger: '\u200B' }),
+    );
+    expect(parsed.description).toBeNull();
+    expect(parsed.since).toBeNull();
+    expect(parsed.trigger).toBeNull();
   });
 
   it('refuses an unknown status', () => {
@@ -401,10 +431,6 @@ describe('trainingProgramSchema', () => {
   it('refuses an unknown status or a start day the calendar does not hold', () => {
     refuses(trainingProgramSchema, program({ status: 'paused' }));
     refuses(trainingProgramSchema, program({ startDay: '2026-02-30' }));
-  });
-
-  it('keeps 20 archived programs at most', () => {
-    expect(MAX_ARCHIVED_TRAINING_PROGRAMS).toBe(20);
   });
 });
 
@@ -601,17 +627,17 @@ describe('trainingSessionExerciseSchema', () => {
   it('bounds the load and the rest', () => {
     accepts(trainingSessionExerciseSchema, sessionExercise({ loadKg: 0 }));
     accepts(trainingSessionExerciseSchema, sessionExercise({ loadKg: 12.5 }));
+    refuses(trainingSessionExerciseSchema, sessionExercise({ loadKg: 12.51 }));
     refuses(trainingSessionExerciseSchema, sessionExercise({ loadKg: -1 }));
     refuses(trainingSessionExerciseSchema, sessionExercise({ loadKg: 501 }));
-    refuses(trainingSessionExerciseSchema, sessionExercise({ loadKg: Number.NaN }));
     accepts(trainingSessionExerciseSchema, sessionExercise({ restSeconds: 0 }));
     refuses(trainingSessionExerciseSchema, sessionExercise({ restSeconds: 901 }));
   });
 
   it('cleans and caps the name and the tip', () => {
-    expect(trainingSessionExerciseSchema.parse(sessionExercise({ name: ' Squat​ ' })).name).toBe(
-      'Squat',
-    );
+    expect(
+      trainingSessionExerciseSchema.parse(sessionExercise({ name: ' Squat\u200B ' })).name,
+    ).toBe('Squat');
     refuses(
       trainingSessionExerciseSchema,
       sessionExercise({ name: 'a'.repeat(MAX_TRAINING_TITLE_LENGTH + 1) }),
@@ -623,49 +649,245 @@ describe('trainingSessionExerciseSchema', () => {
   });
 });
 
+/** A gym session in detail: its exercises, nothing done yet. */
+function detail(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ...session({ type: 'gym', runBlocks: [] }),
+    exercises: [sessionExercise()],
+    setLogs: [],
+    runLog: null,
+    feedback: null,
+    ...overrides,
+  };
+}
+
+const setLog = (overrides: Record<string, unknown> = {}) => ({
+  id: ID4,
+  sessionExerciseId: ID3,
+  setNumber: 1,
+  reps: 10,
+  loadKg: 16,
+  durationSeconds: null,
+  at: AT,
+  ...overrides,
+});
+
+const runLog = (overrides: Record<string, unknown> = {}) => ({
+  sessionId: ID,
+  distanceMeters: 7400,
+  durationSeconds: 2780,
+  elevationGainMeters: 40,
+  intervalsDone: 10,
+  note: 'Genou ok',
+  ...overrides,
+});
+
+const feedback = (overrides: Record<string, unknown> = {}) => ({
+  sessionId: ID,
+  difficulty: 7,
+  form: 'normal',
+  note: null,
+  at: AT,
+  ...overrides,
+});
+
 describe('trainingSessionDetailSchema', () => {
   it('reads a session with its exercises, 20 at most', () => {
     const exercises = Array.from({ length: MAX_EXERCISES_PER_SESSION }, (_, i) =>
-      sessionExercise({ position: i }),
+      sessionExercise({ id: uuid(100 + i), position: i }),
     );
-    accepts(trainingSessionDetailSchema, {
-      ...session({ type: 'gym', runBlocks: [] }),
-      exercises,
-    });
-    refuses(trainingSessionDetailSchema, {
-      ...session({ type: 'gym', runBlocks: [] }),
-      exercises: [...exercises, sessionExercise()],
-    });
+    accepts(trainingSessionDetailSchema, detail({ exercises }));
+    refuses(
+      trainingSessionDetailSchema,
+      detail({ exercises: [...exercises, sessionExercise({ id: uuid(99), position: 0 })] }),
+    );
+  });
+
+  it('refuses two exercises at the same position', () => {
+    refuses(
+      trainingSessionDetailSchema,
+      detail({ exercises: [sessionExercise(), sessionExercise({ id: ID4 })] }),
+    );
+  });
+
+  it('refuses an exercise of another session', () => {
+    refuses(
+      trainingSessionDetailSchema,
+      detail({ exercises: [sessionExercise({ sessionId: ID2 })] }),
+    );
+  });
+
+  it('reads the sets done, the feeling, and none of a run on a gym session', () => {
+    accepts(
+      trainingSessionDetailSchema,
+      detail({ status: 'done', setLogs: [setLog()], feedback: feedback() }),
+    );
+    refuses(trainingSessionDetailSchema, detail({ runLog: runLog() }));
+  });
+
+  it('refuses a set done of an exercise the session does not hold', () => {
+    refuses(trainingSessionDetailSchema, detail({ setLogs: [setLog({ sessionExerciseId: ID2 })] }));
+  });
+
+  it('reads the run noted of a run', () => {
+    accepts(
+      trainingSessionDetailSchema,
+      detail({ ...session(), exercises: [], runLog: runLog(), feedback: feedback() }),
+    );
+  });
+
+  it('refuses a run or a feeling of another session', () => {
+    refuses(
+      trainingSessionDetailSchema,
+      detail({ ...session(), exercises: [], runLog: runLog({ sessionId: ID2 }) }),
+    );
+    refuses(trainingSessionDetailSchema, detail({ feedback: feedback({ sessionId: ID2 }) }));
   });
 });
 
 describe('trainingWeekResponseSchema', () => {
+  const sessionOfWeek = (n: number) => ({ ...detail(), id: uuid(n), exercises: [] });
+
   it('reads the program and a week of 14 sessions at most', () => {
-    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () => ({
-      ...session(),
-      exercises: [],
-    }));
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, (_, i) => sessionOfWeek(i + 10));
     accepts(trainingWeekResponseSchema, { program: program(), weekNumber: 3, sessions });
     refuses(trainingWeekResponseSchema, {
       program: program(),
       weekNumber: 3,
-      sessions: [...sessions, { ...session(), exercises: [] }],
+      sessions: [...sessions, sessionOfWeek(99)],
+    });
+  });
+
+  it('reads no program, its week empty', () => {
+    accepts(trainingWeekResponseSchema, { program: null, weekNumber: 1, sessions: [] });
+    refuses(trainingWeekResponseSchema, {
+      program: null,
+      weekNumber: 3,
+      sessions: [sessionOfWeek(1)],
+    });
+  });
+
+  it('refuses a session of another week, and a week past the program', () => {
+    refuses(trainingWeekResponseSchema, {
+      program: program(),
+      weekNumber: 4,
+      sessions: [sessionOfWeek(1)],
+    });
+    refuses(trainingWeekResponseSchema, { program: program(), weekNumber: 13, sessions: [] });
+  });
+});
+
+describe('trainingActiveProgramResponseSchema', () => {
+  it('reads the active program and its current week', () => {
+    accepts(trainingActiveProgramResponseSchema, {
+      program: program(),
+      currentWeek: 3,
+      sessions: [{ ...detail(), exercises: [] }],
+    });
+  });
+
+  it('reads no program: no week, no session — the page shows its empty state', () => {
+    accepts(trainingActiveProgramResponseSchema, {
+      program: null,
+      currentWeek: null,
+      sessions: [],
+    });
+    refuses(trainingActiveProgramResponseSchema, { program: null, currentWeek: 1, sessions: [] });
+    refuses(trainingActiveProgramResponseSchema, {
+      program: program(),
+      currentWeek: null,
+      sessions: [],
+    });
+  });
+
+  it('refuses a current week past the program, or a session of another week', () => {
+    refuses(trainingActiveProgramResponseSchema, {
+      program: program(),
+      currentWeek: 13,
+      sessions: [],
+    });
+    refuses(trainingActiveProgramResponseSchema, {
+      program: program(),
+      currentWeek: 2,
+      sessions: [{ ...detail(), exercises: [] }],
     });
   });
 });
 
-describe('trainingSetLogSchema', () => {
-  const setLog = (overrides: Record<string, unknown> = {}) => ({
-    id: ID,
-    sessionExerciseId: ID2,
-    setNumber: 1,
-    reps: 10,
-    loadKg: 16,
-    durationSeconds: null,
-    at: AT,
+describe('trainingHistoryResponseSchema', () => {
+  it('reads the sessions done by week, with their feeling', () => {
+    const parsed = trainingHistoryResponseSchema.parse({
+      weeks: [
+        {
+          weekNumber: 3,
+          sessions: [
+            { session: session({ status: 'done' }), feedback: feedback() },
+            { session: session({ status: 'done', id: ID3 }), feedback: null },
+            { session: session({ status: 'done', type: 'swim' }), feedback: null },
+          ],
+        },
+      ],
+    });
+    expect(parsed.weeks[0]?.sessions).toHaveLength(2);
+  });
+
+  it('refuses a feeling of another session', () => {
+    expect(
+      trainingHistoryResponseSchema.parse({
+        weeks: [
+          {
+            weekNumber: 3,
+            sessions: [
+              { session: session({ status: 'done' }), feedback: feedback({ sessionId: ID2 }) },
+            ],
+          },
+        ],
+      }).weeks[0]?.sessions,
+    ).toEqual([]);
+  });
+
+  it('refuses a session of another week', () => {
+    expect(
+      trainingHistoryResponseSchema.parse({
+        weeks: [{ weekNumber: 2, sessions: [{ session: session(), feedback: null }] }],
+      }).weeks[0]?.sessions,
+    ).toEqual([]);
+  });
+});
+
+describe('trainingExerciseProgressResponseSchema', () => {
+  const point = (overrides: Record<string, unknown> = {}) => ({
+    sessionId: ID,
+    day: '2026-12-16',
+    sets: 3,
+    reps: 30,
+    workloadKg: 480,
+    maxLoadKg: 16,
     ...overrides,
   });
 
+  it('reads the workload of an exercise session by session', () => {
+    const parsed = trainingExerciseProgressResponseSchema.parse({
+      exerciseId: ID2,
+      name: 'Squat avec haltères',
+      points: [point(), point({ maxLoadKg: null, workloadKg: 0 }), point({ sets: -1 })],
+    });
+    expect(parsed.points).toHaveLength(2);
+  });
+
+  it('refuses a point on a day the calendar does not hold, or of a negative workload', () => {
+    const points = (value: Record<string, unknown>) =>
+      trainingExerciseProgressResponseSchema.parse({
+        exerciseId: ID2,
+        name: 'Squat',
+        points: [value],
+      }).points;
+    expect(points(point({ day: '2026-02-30' }))).toEqual([]);
+    expect(points(point({ workloadKg: -1 }))).toEqual([]);
+  });
+});
+
+describe('trainingSetLogSchema', () => {
   it('accepts a set by repetitions or by duration', () => {
     accepts(trainingSetLogSchema, setLog());
     accepts(trainingSetLogSchema, setLog({ reps: null, durationSeconds: 45, loadKg: null }));
@@ -700,22 +922,18 @@ describe('trainingSetLogRequestSchema', () => {
     });
   });
 
-  it('refuses a set without repetitions nor duration', () => {
+  it('refuses a set without repetitions nor duration, or a load too fine', () => {
     refuses(trainingSetLogRequestSchema, { sessionExerciseId: ID, setNumber: 2 });
+    refuses(trainingSetLogRequestSchema, {
+      sessionExerciseId: ID,
+      setNumber: 2,
+      reps: 8,
+      loadKg: 16.01,
+    });
   });
 });
 
 describe('trainingRunLogSchema', () => {
-  const runLog = (overrides: Record<string, unknown> = {}) => ({
-    sessionId: ID,
-    distanceMeters: 7400,
-    durationSeconds: 2780,
-    elevationGainMeters: 40,
-    intervalsDone: 10,
-    note: 'Genou ok',
-    ...overrides,
-  });
-
   it('accepts a complete run and one with its duration alone', () => {
     accepts(trainingRunLogSchema, runLog());
     accepts(
@@ -754,15 +972,6 @@ describe('trainingRunLogRequestSchema', () => {
 });
 
 describe('trainingFeedbackSchema', () => {
-  const feedback = (overrides: Record<string, unknown> = {}) => ({
-    sessionId: ID,
-    difficulty: 7,
-    form: 'normal',
-    note: null,
-    at: AT,
-    ...overrides,
-  });
-
   it('bounds the difficulty from 1 to 10', () => {
     accepts(trainingFeedbackSchema, feedback({ difficulty: 1 }));
     accepts(trainingFeedbackSchema, feedback({ difficulty: 10 }));
@@ -771,8 +980,9 @@ describe('trainingFeedbackSchema', () => {
   });
 
   it('knows three forms', () => {
-    for (const form of ['tired', 'normal', 'fresh'])
+    for (const form of ['tired', 'normal', 'fresh']) {
       accepts(trainingFeedbackSchema, feedback({ form }));
+    }
     refuses(trainingFeedbackSchema, feedback({ form: 'sick' }));
   });
 });
@@ -807,7 +1017,7 @@ describe('trainingFeedbackRequestSchema', () => {
       pains: [{ painId: ID, value: 11 }],
     });
     const many = Array.from({ length: MAX_TRAINING_PAINS + 1 }, (_, i) => ({
-      painId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      painId: uuid(i),
       value: 1,
     }));
     refuses(trainingFeedbackRequestSchema, { difficulty: 5, form: 'tired', pains: many });
@@ -829,8 +1039,20 @@ describe('trainingPainCreateRequestSchema', () => {
     });
   });
 
+  it('reads an empty field of the form as none', () => {
+    expect(
+      trainingPainCreateRequestSchema.parse({
+        zone: 'Bas du dos',
+        description: '',
+        since: ' ',
+        trigger: 'Assis longtemps',
+      }),
+    ).toEqual({ zone: 'Bas du dos', description: null, since: null, trigger: 'Assis longtemps' });
+  });
+
   it('refuses a pain without zone, or one too long', () => {
     refuses(trainingPainCreateRequestSchema, {});
+    refuses(trainingPainCreateRequestSchema, { zone: '' });
     refuses(trainingPainCreateRequestSchema, {
       zone: 'a'.repeat(MAX_TRAINING_PAIN_ZONE_LENGTH + 1),
     });
@@ -842,6 +1064,10 @@ describe('trainingPainUpdateRequestSchema', () => {
     accepts(trainingPainUpdateRequestSchema, { zone: 'Genou gauche' });
     accepts(trainingPainUpdateRequestSchema, { trigger: null });
     accepts(trainingPainUpdateRequestSchema, { status: 'resolved' });
+  });
+
+  it('reads an emptied field as removed', () => {
+    expect(trainingPainUpdateRequestSchema.parse({ since: '' })).toEqual({ since: null });
   });
 
   it('refuses an empty change and an unknown status', () => {
@@ -910,11 +1136,11 @@ function exercise(overrides: Record<string, unknown> = {}): Record<string, unkno
   };
 }
 
-describe('exerciseSchema', () => {
+describe('trainingExerciseSchema', () => {
   it('accepts an entry of Everkinetic, and one Murphy added without images', () => {
-    expect(exerciseSchema.parse(exercise())).toEqual(exercise());
+    expect(trainingExerciseSchema.parse(exercise())).toEqual(exercise());
     accepts(
-      exerciseSchema,
+      trainingExerciseSchema,
       exercise({
         source: 'murphy',
         images: null,
@@ -926,33 +1152,96 @@ describe('exerciseSchema', () => {
   });
 
   it('wants the license of an entry of Everkinetic', () => {
-    refuses(exerciseSchema, exercise({ license: null }));
+    refuses(trainingExerciseSchema, exercise({ license: null }));
   });
 
   it('refuses images on an entry Murphy added', () => {
-    refuses(exerciseSchema, exercise({ source: 'murphy', license: null }));
+    refuses(trainingExerciseSchema, exercise({ source: 'murphy', license: null }));
   });
 
   it('refuses a slug that is not lowercase words joined by dashes', () => {
     for (const slug of ['Dumbbell-Squat', 'dumbbell squat', '-squat', 'squat-', '../x', '']) {
-      refuses(exerciseSchema, exercise({ slug }));
+      refuses(trainingExerciseSchema, exercise({ slug }));
     }
   });
 
   it('refuses an image path that climbs or is not an SVG', () => {
     for (const start of ['../secret.svg', '/etc/x.svg', 'exercises/x.png', 'a//b.svg', '']) {
-      refuses(exerciseSchema, exercise({ images: { start, end: 'exercises/x.svg' } }));
+      refuses(trainingExerciseSchema, exercise({ images: { start, end: 'exercises/x.svg' } }));
     }
   });
 
+  it('holds a step up to the cap, refuses one beyond', () => {
+    accepts(
+      trainingExerciseSchema,
+      exercise({ steps: ['a'.repeat(MAX_TRAINING_EXERCISE_STEP_LENGTH)] }),
+    );
+    refuses(
+      trainingExerciseSchema,
+      exercise({ steps: ['a'.repeat(MAX_TRAINING_EXERCISE_STEP_LENGTH + 1)] }),
+    );
+  });
+
   it('caps the steps, the mistakes and the muscles', () => {
-    refuses(exerciseSchema, exercise({ steps: Array.from({ length: 21 }, () => 'Pas') }));
-    refuses(exerciseSchema, exercise({ mistakes: Array.from({ length: 11 }, () => 'Faute') }));
-    refuses(exerciseSchema, exercise({ primaryMuscles: Array.from({ length: 11 }, () => 'm') }));
-    refuses(exerciseSchema, exercise({ steps: ['a'.repeat(MAX_TRAINING_NOTE_LENGTH + 1)] }));
+    refuses(trainingExerciseSchema, exercise({ steps: Array.from({ length: 21 }, () => 'Pas') }));
+    refuses(
+      trainingExerciseSchema,
+      exercise({ mistakes: Array.from({ length: 11 }, () => 'Faute') }),
+    );
+    refuses(
+      trainingExerciseSchema,
+      exercise({ primaryMuscles: Array.from({ length: 11 }, () => 'm') }),
+    );
   });
 
   it('refuses an unknown source', () => {
-    refuses(exerciseSchema, exercise({ source: 'web' }));
+    refuses(trainingExerciseSchema, exercise({ source: 'web' }));
+  });
+});
+
+describe('trainingExerciseSearchQuerySchema', () => {
+  it('searches by name, muscle or equipment, 20 results by default', () => {
+    expect(trainingExerciseSearchQuerySchema.parse({ q: ' squat ' })).toEqual({
+      q: 'squat',
+      limit: 20,
+    });
+    accepts(trainingExerciseSearchQuerySchema, { muscle: 'quadriceps' });
+    accepts(trainingExerciseSearchQuerySchema, { equipment: 'haltères', limit: '50' });
+  });
+
+  it('reads an empty criterion as absent, and refuses a search without any', () => {
+    refuses(trainingExerciseSearchQuerySchema, {});
+    refuses(trainingExerciseSearchQuerySchema, { q: '' });
+    expect(trainingExerciseSearchQuerySchema.parse({ q: '', muscle: 'dos' })).toEqual({
+      muscle: 'dos',
+      limit: 20,
+    });
+  });
+
+  it('bounds the number of results, and the length of a criterion', () => {
+    refuses(trainingExerciseSearchQuerySchema, { q: 'squat', limit: '0' });
+    refuses(trainingExerciseSearchQuerySchema, { q: 'squat', limit: '51' });
+    refuses(trainingExerciseSearchQuerySchema, { q: 'squat', limit: 'beaucoup' });
+    refuses(trainingExerciseSearchQuerySchema, { q: 'a'.repeat(61) });
+  });
+});
+
+describe('trainingExerciseSearchResponseSchema', () => {
+  it('reads the entries found one by one', () => {
+    const found = {
+      id: ID,
+      slug: 'dumbbell-squat',
+      name: 'Squat avec haltères',
+      translated: true,
+      primaryMuscles: ['quadriceps'],
+      equipment: ['haltères'],
+      level: null,
+      hasImages: true,
+      source: 'everkinetic',
+    };
+    const parsed = trainingExerciseSearchResponseSchema.parse({
+      exercises: [found, { ...found, slug: 'Bad Slug' }],
+    });
+    expect(parsed.exercises).toEqual([found]);
   });
 });
