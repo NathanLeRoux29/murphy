@@ -90,7 +90,15 @@ function requireNotPast(sessions: readonly TrainingPlannedSession[], today: stri
   }
 }
 
+/** The key the server arguments live under: the model never sends it. */
+const TARGET_KEY = 'target';
+
 const programParameters = z.object({
+  /**
+   * The program active when the card was shown (null: none), frozen at the proposal: another one
+   * active at confirmation, this card's own included, fails as changed, never a second program.
+   */
+  target: z.object({ activeProgramId: z.uuid().nullable() }).optional(),
   title: trainingTitleSchema.describe(
     'The title of the program: « Remise en forme → trail 25 km ».',
   ),
@@ -181,6 +189,11 @@ export function createTrainingProgramTool(): ToolDefinition<typeof programParame
     parameters: programParameters,
     kind: 'write',
     labels: [],
+    serverArgs: {
+      key: TARGET_KEY,
+      collect: ({ db }) =>
+        guardedProposal(() => ({ activeProgramId: db.training.activeProgram()?.id ?? null })),
+    },
     proposal: (rawArgs, { db }) =>
       guardedProposal(() => {
         const args = rawArgs as ProgramArgs;
@@ -194,20 +207,31 @@ export function createTrainingProgramTool(): ToolDefinition<typeof programParame
         return {
           title: 'Créer le programme',
           detail: programDetail(args),
-          training: { kind: 'program' as const, ...args },
+          // The card holds what the owner reads, never the program frozen by the server.
+          training: {
+            kind: 'program' as const,
+            title: args.title,
+            goal: args.goal,
+            startDay: args.startDay,
+            weeks: args.weeks,
+            phases: args.phases,
+            profile: args.profile,
+            sessions: args.sessions,
+            painZones: args.painZones,
+          },
         };
       }),
     execute: (args, { db, actionId }) =>
       settled(() => {
-        if (actionId === undefined) return NO_ACTION;
-        if (!catalogHolds(db, args.sessions)) return changedSince();
+        if (actionId === undefined || args.target === undefined) return NO_ACTION;
+        const active = db.training.activeProgram()?.id ?? null;
+        if (active !== args.target.activeProgramId || !catalogHolds(db, args.sessions)) {
+          return changedSince();
+        }
         return trainingWrite('Programme créé', () => db.training.startProgram(programInput(args)));
       }),
   };
 }
-
-/** The key the server arguments live under: the model never sends it. */
-const WEEK_TARGET_KEY = 'target';
 
 const weekParameters = z.object({
   /** The program the week belongs to, frozen at the proposal. */
@@ -269,7 +293,7 @@ export function createTrainingWeekTool(): ToolDefinition<typeof weekParameters> 
     kind: 'write',
     labels: [],
     serverArgs: {
-      key: WEEK_TARGET_KEY,
+      key: TARGET_KEY,
       collect: ({ db }) =>
         guardedProposal(() => {
           const program = db.training.activeProgram();

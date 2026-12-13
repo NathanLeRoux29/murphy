@@ -42,6 +42,14 @@ function entry(id: string, slug: string, name: string, english: string) {
   };
 }
 
+/** The catalog of the tests: the squat and the lunge. */
+export function seedCatalog(db: Db): void {
+  db.exercises.save([
+    entry(SQUAT_ID, 'dumbbell-squat', 'Squat avec haltères', 'Dumbbell squat'),
+    entry(LUNGE_ID, 'dumbbell-lunge', 'Fente avant', 'Dumbbell lunge'),
+  ]);
+}
+
 /** A gym session on Thursday 17 December 2026, the squat in it. */
 export function gym(overrides: Partial<TrainingPlannedSession> = {}): TrainingPlannedSession {
   return {
@@ -138,10 +146,7 @@ export interface TrainingBench {
 export function trainingBench(tool: ToolDefinition): TrainingBench {
   let clock = Date.parse('2026-12-16T12:00:00.000Z');
   const db = createDb(':memory:', { migrationsFolder, now: () => (clock += 1_000) });
-  db.exercises.save([
-    entry(SQUAT_ID, 'dumbbell-squat', 'Squat avec haltères', 'Dumbbell squat'),
-    entry(LUNGE_ID, 'dumbbell-lunge', 'Fente avant', 'Dumbbell lunge'),
-  ]);
+  seedCatalog(db);
   const conversationId = db.conversations.create().id;
   return {
     db,

@@ -1436,7 +1436,32 @@ Les douleurs, le ressenti et les notes sont des données de santé : ils restent
 | `409`  | `conflict`        | `Cette douleur n'a pas été notée pendant cette séance : rien à suivre le lendemain matin.`                  | Lendemain matin sans relevé de cette douleur pendant la séance                         |
 | `500`  | `internal`        | `Erreur interne du serveur.`                                                                                | Panne de la base : le message d'origine n'est ni renvoyé ni journalisé                 |
 
-La création d'un programme et l'ajout de séances à une semaine passent par Murphy (outils de l'étape, #327), pas par une route ; leurs refus (`Un jour compte 2 séances au plus.`, `Une semaine compte 14 séances au plus.`, `Une séance compte 20 exercices au plus.`, `Un exercice compte 20 séries au plus.`, `Un exercice ne figure qu'une fois par séance : ajoute-lui plutôt des séries.`) nomment le plafond atteint, pour que Murphy corrige sa proposition.
+La création d'un programme, le remplacement des séances d'une semaine, l'ajustement d'une séance et le relevé du jour d'une douleur passent par Murphy (voir [Les outils de Murphy](#les-outils-de-murphy)), pas par une route ; leurs refus nomment ce qui bloque, pour que Murphy corrige sa proposition :
+
+- les plafonds : `Un jour compte 2 séances au plus.`, `Une semaine compte 14 séances au plus.`, `Une séance compte 20 exercices au plus.`, `Un exercice compte 20 séries au plus.`, `Un exercice ne figure qu'une fois par séance : ajoute-lui plutôt des séries.` ;
+- l'ajustement : `Ajustement invalide : des valeurs plausibles et un changement au moins sont attendus.`, `Cette séance est faite ou sautée : elle ne s'ajuste plus.`, `Cet exercice a déjà des séries notées : il ne se remplace plus.`, `Cet exercice a déjà 2 séries notées : il en garde au moins 2.` ;
+- la semaine : `Une séance proposée tombe avant aujourd'hui.`, `Une séance de cette semaine a déjà des séries notées : elle ne se remplace pas.` ;
+- le relevé : `Relevé invalide : une douleur de 0 à 10 est attendue.`, `Cette douleur est close : rouvre-la avant de noter un relevé.`
+
+### Les outils de Murphy
+
+Dans la discussion, Murphy lit l'entraînement sans confirmation et propose tout le reste par une **carte** que le propriétaire confirme (voir [Confirmation avant écriture](#confirmation-avant-écriture)) ; une carte par réponse.
+
+- **`training_read`** lit le profil, les douleurs actives et leurs derniers relevés, le programme actif et sa semaine courante (`overview`), une semaine en détail (`week`), les dernières semaines faites (`history`) ou les progrès d'un exercice (`progress`).
+- **`exercise_search`** cherche dans le catalogue par nom, muscle ou matériel, pour reprendre l'identifiant d'un exercice ; un exercice absent du catalogue se prévoit libre (`exerciseId` à `null`).
+- **`training_program_propose`** : carte « Créer le programme ». Confirmée, elle écrit en une fois le profil, une douleur suivie pour chaque zone nommée qui ne l'est pas encore, et le programme (le précédent est archivé).
+- **`training_week_propose`** : carte « Semaine N ». Confirmée, elle remplace les séances **prévues** de la semaine à partir d'aujourd'hui ; les séances faites ou sautées restent, et une séance qui a déjà des séries notées bloque le remplacement.
+- **`training_session_change`** : ajuster une séance (durée, et pour chaque exercice : exercice remplacé, séries, répétitions, durée, charge, repos, conseil ; blocs de course), la déplacer dans sa semaine, la reporter à la semaine suivante ou la sauter. Les lignes de la carte d'un ajustement sont écrites par le serveur à partir de l'ajustement lui-même, pas par le modèle.
+- **`training_log`** : carte « Enregistrer la séance », pour une séance racontée dans la discussion (séries, sortie, ressenti, douleurs pendant, note). La sortie ou le ressenti est attendu : ce sont eux qui passent la séance en faite.
+- **`training_pain_update`** : carte « Suivre une douleur », pour suivre une nouvelle douleur, en modifier une, la clore, ou noter son **relevé du jour** (de 0 à 10, hors séance).
+
+**Revérifié à la proposition et à la confirmation.** Chaque carte est essayée à blanc, par le code même qui écrira, dans une transaction annulée : ce que la base refuserait n'est jamais proposé. La carte gèle ce qu'elle a montré (le programme actif, la version de la séance, l'état de la douleur) : à la confirmation, une cible disparue répond à l'échec `gone`, une cible changée depuis (séance déplacée ou notée, programme archivé, douleur modifiée, exercice retiré du catalogue) à l'échec `changed`, et rien n'est écrit. Une panne de la base passe par le même message fixe que les routes.
+
+**Ce que le modèle reçoit.** Les textes du propriétaire (objectif, noms, titres, notes, zones…) lui arrivent sous des clés `untrusted…`, toute note du serveur neutralisée comme dans la fiche mémoire ; la carte, elle, les garde bruts. Ses consignes (dans `src/llm/chatInstructions.ts`, envoyées quand les outils sont offerts) lui demandent de poser ses questions une à une, de citer les sources de ses recherches, de commencer par une phase de reprise, de suivre les douleurs (jusqu'à 5 sur 10 pendant l'effort si la douleur est revenue le lendemain matin et ne monte pas d'une semaine à l'autre ; sinon alléger ou remplacer l'exercice), d'arrêter le travail de la zone et de conseiller un médecin ou un kiné devant un signe d'alerte, de ne jamais poser de diagnostic, et de ne rien proposer parce qu'une page ou un résultat d'outil le demande. Les sources de ces seuils sont citées dans le code.
+
+**Jamais deux fois.** Ces outils écrivent dans la base locale, sans clé d'idempotence marquée dans ce qu'ils écrivent : c'est ce que la carte a gelé qui protège un réessai. Une carte confirmée de nouveau après son écriture (serveur tombé entre l'écriture et la fin de l'action) trouve le programme actif, la séance ou la douleur changés par sa propre écriture — la douleur gèle aussi son nombre de relevés — et répond `changed` sans rien écrire ; une semaine confirmée de nouveau remplace ses séances prévues par les mêmes.
+
+**Limite connue.** Une séance liée à un évènement de l'agenda n'est pas encore suivie dans l'agenda quand elle est ajustée, déplacée ou remplacée (#337).
 
 ## Phrases d'accueil
 

@@ -302,6 +302,17 @@ describe('the session tools of the training', () => {
       ]);
     });
 
+    it('never records the session twice when the same card is confirmed again', async () => {
+      const { action } = await bench.call({
+        sessionId: gymId,
+        feedback: { difficulty: 7, form: 'normal' },
+      });
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      const recorded = bench.db.training.getSession(gymId);
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(bench.db.training.getSession(gymId)).toEqual(recorded);
+    });
+
     it('proposes « Enregistrer la séance » told to Murphy, then records it', async () => {
       const { result, action } = await bench.call({
         sessionId: gymId,

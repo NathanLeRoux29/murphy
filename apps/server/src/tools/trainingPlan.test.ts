@@ -180,11 +180,36 @@ describe('the planning tools of the training', () => {
         sessions: [gym({ exercises: [{ ...nthExercise(gym(), 0), exerciseId: UNKNOWN_ID }] })],
       });
       const result = await tool.execute(
-        tool.parameters.parse(args),
+        tool.parameters.parse({ ...args, target: { activeProgramId: null } }),
         toolContext({ db: bench.db, actionId: '6f1c2b8e-4d3a-4f5b-9c7e-1a2b3c4d5e6f' }),
       );
       expect(result).toMatchObject({ ok: false, failure: 'changed' });
       expect(bench.db.training.activeProgram()).toBeUndefined();
+    });
+
+    it('never lets the model name the program it replaces, which the server freezes', async () => {
+      const tool = createTrainingProgramTool();
+      const schema = (await asSchema(
+        toSdkTools([tool], toolContext())[TRAINING_PROGRAM_TOOL_NAME]?.inputSchema,
+      ).jsonSchema) as { properties: Record<string, unknown> };
+      expect(Object.keys(schema.properties)).not.toContain('target');
+      const { action } = await bench.call(programArgs());
+      expect(action?.proposal.training).toEqual({ kind: 'program', ...programArgs() });
+    });
+
+    it('fails as changed when another program became active since the card', async () => {
+      const { action } = await bench.call(programArgs());
+      bench.seedProgram();
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(bench.db.training.activeProgram()?.title).toBe('Remise en forme');
+    });
+
+    it('never writes the program twice when the same card is confirmed again', async () => {
+      const { action } = await bench.call(programArgs());
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      const created = bench.db.training.activeProgram();
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(bench.db.training.activeProgram()).toEqual(created);
     });
   });
 

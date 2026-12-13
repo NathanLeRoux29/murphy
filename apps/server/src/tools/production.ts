@@ -16,6 +16,10 @@ import { createMemoryTool } from './memory.js';
 import { createReadPageTool } from './readPage.js';
 import { createRemindersTool } from './reminders.js';
 import { createTimersTool } from './timers.js';
+import { createTrainingPainTool } from './trainingPain.js';
+import { createTrainingProgramTool, createTrainingWeekTool } from './trainingPlan.js';
+import { createExerciseSearchTool, createTrainingReadTool } from './trainingRead.js';
+import { createTrainingLogTool, createTrainingSessionChangeTool } from './trainingSession.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
 import { createReportIssueTool } from './reportIssue.js';
 import { createSearchConversationsTool } from './searchConversations.js';
@@ -38,7 +42,8 @@ export interface ToolServices {
  * Murphy's tools. The services are given by the caller: SearXNG and the page reader in production,
  * fakes in the tests, which never reach the network. No weather tool: the weather comes from web
  * search (`WEB_SEARCH_INSTRUCTIONS`). The calculation, the search in the earlier conversations,
- * the memory and the lists are always there: they run on nothing but themselves and the database.
+ * the memory, the lists and the training are always there: they run on nothing but themselves and
+ * the database.
  */
 export function createProductionTools({
   web,
@@ -55,6 +60,13 @@ export function createProductionTools({
     createListsDeleteTool(),
     createRemindersTool(),
     createTimersTool(),
+    createTrainingReadTool(),
+    createExerciseSearchTool(),
+    createTrainingProgramTool(),
+    createTrainingWeekTool(),
+    createTrainingSessionChangeTool(),
+    createTrainingLogTool(),
+    createTrainingPainTool(),
     ...(calendar === undefined
       ? []
       : [

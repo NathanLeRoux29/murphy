@@ -198,4 +198,12 @@ describe('training_pain_update', () => {
     bench.db.training.createPain({ zone: 'cheville' });
     expect(await bench.confirm(created.action)).toMatchObject({ ok: false, failure: 'changed' });
   });
+
+  it('never notes the same reading twice when the same card is confirmed again', async () => {
+    const pain = bench.db.training.createPain({ zone: 'Genou droit' });
+    const { action } = await bench.call({ operation: 'check', painId: pain.id, value: 2 });
+    expect(await bench.confirm(action)).toMatchObject({ ok: true });
+    expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+    expect(bench.db.training.painHistory(pain.id)?.logs).toHaveLength(1);
+  });
 });

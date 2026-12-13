@@ -65,6 +65,8 @@ const targetSchema = z.object({
   since: z.string().nullable(),
   trigger: z.string().nullable(),
   status: trainingPainStatusSchema,
+  /** How many readings it had: one more at confirmation, this card's own, fails as changed. */
+  readings: z.number().int().nonnegative(),
 });
 
 /** A text of a pain: absent or `null` keeps it, an empty one clears it. */
@@ -97,13 +99,14 @@ const painParameters = z.object({
 type PainArgs = z.output<typeof painParameters>;
 
 /** The pain as it stands, as the target freezes it. */
-function frozen(pain: TrainingPain) {
+function frozen(db: Db, pain: TrainingPain) {
   return {
     zone: pain.zone,
     description: pain.description,
     since: pain.since,
     trigger: pain.trigger,
     status: pain.status,
+    readings: db.training.painHistory(pain.id)?.logs.length ?? 0,
   };
 }
 
@@ -295,7 +298,7 @@ function carryOut(db: Db, args: PainArgs): ToolResult {
   }
   const pain = args.painId == null ? undefined : db.training.getPain(args.painId);
   if (pain === undefined) return goneSince();
-  if (args.target == null || JSON.stringify(frozen(pain)) !== JSON.stringify(args.target)) {
+  if (args.target == null || JSON.stringify(frozen(db, pain)) !== JSON.stringify(args.target)) {
     return changedSince();
   }
   const { operation } = args;
@@ -350,7 +353,7 @@ export function createTrainingPainTool(): ToolDefinition<typeof painParameters> 
           const args = modelArgs as PainArgs;
           if (args.operation === 'create') return null;
           if (args.painId == null) throw trainingProposalRefusal(PAIN_NEEDED);
-          return frozen(painOf(db, args));
+          return frozen(db, painOf(db, args));
         }),
     },
     proposal: (rawArgs, { db }) => guardedProposal(() => painProposal(db, rawArgs as PainArgs)),
