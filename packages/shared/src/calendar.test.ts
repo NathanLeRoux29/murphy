@@ -122,6 +122,14 @@ describe('calendarCardSchema', () => {
     expect(calendarCardSchema.parse(createCard)).toEqual(createCard);
   });
 
+  it('takes the calendars whose overlaps could not be read, and refuses an empty list', () => {
+    const unchecked = { ...createCard, uncheckedCalendars: ['Famille'] };
+    expect(calendarCardSchema.parse(unchecked)).toEqual(unchecked);
+    expect(() => calendarCardSchema.parse({ ...createCard, uncheckedCalendars: [] })).toThrow(
+      ZodError,
+    );
+  });
+
   it('takes an update card with the values before, on the fields that change alone', () => {
     expect(calendarCardSchema.parse(updateCard)).toEqual(updateCard);
   });
@@ -241,6 +249,7 @@ describe('calendarRepeatSchema', () => {
       { frequency: 'weekly', weekdays: [1, 4], interval: 2 },
     ],
     ['a monthly one that ends at a date', { frequency: 'monthly', until: '2027-06-30' }],
+    ['an end on the last day of 2100', { frequency: 'daily', until: '2100-12-31' }],
     ['a yearly one that ends after ten times', { frequency: 'yearly', count: 10 }],
   ])('takes %s', (_name, repeat) => {
     expect(calendarRepeatSchema.parse(repeat)).toEqual(repeat);
@@ -255,6 +264,8 @@ describe('calendarRepeatSchema', () => {
     ['an end that is no day', { frequency: 'daily', until: '30 juin' }],
     ['an end at a day no calendar holds', { frequency: 'daily', until: '2027-02-30' }],
     ['an end at a month no calendar holds', { frequency: 'daily', until: '2027-13-01' }],
+    ['an end after the year 2100', { frequency: 'daily', until: '2101-01-01' }],
+    ['an end in the year 10000 and more', { frequency: 'daily', until: '99999-01-01' }],
     ['a day of the week twice', { frequency: 'weekly', weekdays: [1, 1] }],
     ['no day of the week at all', { frequency: 'weekly', weekdays: [] }],
     ['a rule written out', { frequency: 'weekly', rule: 'RRULE:FREQ=WEEKLY' }],

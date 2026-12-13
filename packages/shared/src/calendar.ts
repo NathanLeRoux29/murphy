@@ -81,6 +81,11 @@ export const calendarCardSchema = z.object({
     })
     .optional(),
   writableCalendars: z.array(cardWritableCalendarSchema).optional(),
+  /**
+   * The calendars whose events could not be read for the overlaps (a quota, a refusal): the card
+   * says it, rather than read as if they held none. Their names, as the card shows them.
+   */
+  uncheckedCalendars: z.array(displayTextSchema).min(1).max(20).optional(),
   timeZone: z.string().min(1),
 });
 export type CalendarCard = z.infer<typeof calendarCardSchema>;
@@ -91,6 +96,9 @@ export type CalendarCardBefore = Partial<CalendarCardEvent>;
 
 /** The largest « toutes les N » a repetition may take. */
 export const MAX_REPEAT_INTERVAL = 99;
+
+/** The last year a repetition may end in: a rule never reads a year of five digits. */
+export const MAX_REPEAT_UNTIL_YEAR = 2100;
 
 /** The most occurrences a repetition that ends « après N fois » may bring. */
 export const MAX_REPEAT_COUNT = 730;
@@ -130,8 +138,14 @@ export const calendarRepeatSchema = z.strictObject({
       const instant = Date.parse(`${day}T12:00:00Z`);
       return !Number.isNaN(instant) && new Date(instant).toISOString().startsWith(day);
     }, 'A day no calendar holds.')
+    .refine(
+      (day) => Number(day.slice(0, 4)) <= MAX_REPEAT_UNTIL_YEAR,
+      `A day after ${String(MAX_REPEAT_UNTIL_YEAR)}.`,
+    )
     .optional()
-    .describe('The last day it may occur on, YYYY-MM-DD, included. Never with count.'),
+    .describe(
+      `The last day it may occur on, YYYY-MM-DD, included, ${String(MAX_REPEAT_UNTIL_YEAR)} at the latest. Never with count.`,
+    ),
   count: z
     .number()
     .int()

@@ -346,7 +346,8 @@ async function propose(
         ? modelArgs
         : tool.parameters.parse({ ...(modelArgs as object), google: collected });
     const proposal = await tool.proposal?.(args, context);
-    const note = tool.proposedNote === undefined ? undefined : tool.proposedNote(proposal as never);
+    const note =
+      tool.proposedNote === undefined ? undefined : tool.proposedNote(proposal as never, args);
     return { ok: true, args: args as Record<string, unknown>, proposal, note };
   } catch (error) {
     if (error instanceof ProposalRefusal) {
@@ -769,23 +770,42 @@ describe('the calendar_create_event tool, an event that repeats', () => {
   });
 
   it.each([
-    ['days on a daily repetition', { frequency: 'daily', weekdays: [1] }, 'weekly'],
+    [
+      'days on a daily repetition',
+      { frequency: 'daily', weekdays: [1] },
+      'weekly',
+      'La répétition de « Sport » ne tient pas debout : les jours de la semaine ne vont qu’avec « Chaque semaine ».',
+    ],
     [
       'an end at a day and after a number',
       { frequency: 'daily', until: '2027-01-01', count: 2 },
       'never both',
+      'La répétition de « Sport » ne tient pas debout : elle finit à une date ou après un nombre de fois, pas les deux.',
     ],
-    ['an end before the start', { frequency: 'daily', until: '2026-12-01' }, 'before'],
-    ['a start on none of the days', { frequency: 'weekly', weekdays: [2] }, 'day of the start'],
-  ])('refuses %s, in words, before anything is read from Google', async (_name, repeat, words) => {
-    const calendar = new StubCalendar();
-    const tool = createCalendarCreateTool({ calendar });
-    const refused = await propose(tool, { ...SPORT_ARGS, repeat });
-    expect(refused.ok).toBe(false);
-    expect(refused.error).toContain(words);
-    expect(refused.owner).toMatch(/^La répétition de « Sport »/);
-    expect(calendar.periods).toEqual([]);
-  });
+    [
+      'an end before the start',
+      { frequency: 'daily', until: '2026-12-01' },
+      'before',
+      'La répétition de « Sport » ne tient pas debout : sa fin tombe avant le début de l’événement.',
+    ],
+    [
+      'a start on none of the days',
+      { frequency: 'weekly', weekdays: [2] },
+      'day of the start',
+      'La répétition de « Sport » ne tient pas debout : le premier jour de l’événement doit être l’un des jours choisis.',
+    ],
+  ])(
+    'refuses %s, in words, before anything is read from Google',
+    async (_name, repeat, words, owner) => {
+      const calendar = new StubCalendar();
+      const tool = createCalendarCreateTool({ calendar });
+      const refused = await propose(tool, { ...SPORT_ARGS, repeat });
+      expect(refused.ok).toBe(false);
+      expect(refused.error).toContain(words);
+      expect(refused.owner).toBe(owner);
+      expect(calendar.periods).toEqual([]);
+    },
+  );
 
   it('refuses an event longer than the time between two occurrences', async () => {
     const tool = createCalendarCreateTool({ calendar: new StubCalendar() });
@@ -798,7 +818,8 @@ describe('the calendar_create_event tool, an event that repeats', () => {
     });
     expect(refused).toMatchObject({
       ok: false,
-      owner: expect.stringContaining('dure plus longtemps') as unknown,
+      owner:
+        'La répétition de « Stage » ne tient pas debout : l’événement dure plus longtemps que l’écart entre deux répétitions.',
     });
   });
 
@@ -853,6 +874,83 @@ describe('the calendar_create_event tool, an event that repeats', () => {
       '2027-01-04T17:00:00.000Z',
     ]);
     expect(calendar.periods).toHaveLength(4 * CALENDARS.length);
+  });
+
+  it('names as many occurrences as it looked at, when the repetition brings fewer than four', async () => {
+    const listed = [
+      event({
+        id: 'evt-dentiste',
+        summary: 'Dentiste',
+        start: { dateTime: '2026-12-14T18:00:00+01:00' },
+        end: { dateTime: '2026-12-14T19:00:00+01:00' },
+      }),
+    ];
+    const twice = okOf(
+      await propose(
+        createCalendarCreateTool({
+          calendar: new StubCalendar().list('perso@exemple.test', listed),
+        }),
+        { ...SPORT_ARGS, repeat: { frequency: 'weekly', count: 2 } },
+      ),
+    );
+    expect(JSON.stringify(twice.note)).toContain(
+      'The first 2 occurrences of the new event overlap',
+    );
+    const once = okOf(
+      await propose(
+        createCalendarCreateTool({
+          calendar: new StubCalendar().list('perso@exemple.test', listed),
+        }),
+        { ...SPORT_ARGS, repeat: { frequency: 'weekly', count: 1 } },
+      ),
+    );
+    expect(JSON.stringify(once.note)).toContain('The new event overlaps');
+  });
+
+  it('reads the occurrences one after the other: never more reads at once than calendars', async () => {
+    class CountingCalendar extends StubCalendar {
+      active = 0;
+      most = 0;
+      override async listEvents(calendarId: string, period: EventsPeriod): Promise<EventsAnswer> {
+        this.active += 1;
+        this.most = Math.max(this.most, this.active);
+        await Promise.resolve();
+        await Promise.resolve();
+        this.active -= 1;
+        return super.listEvents(calendarId, period);
+      }
+    }
+    const calendar = new CountingCalendar();
+    okOf(await propose(createCalendarCreateTool({ calendar }), SPORT_ARGS));
+    expect(calendar.periods).toHaveLength(4 * CALENDARS.length);
+    expect(calendar.most).toBeLessThanOrEqual(CALENDARS.length);
+  });
+
+  it('says the calendars whose overlaps could not be read, never as if they had none', async () => {
+    class RefusingCalendar extends StubCalendar {
+      override listEvents(calendarId: string, period: EventsPeriod): Promise<EventsAnswer> {
+        // A quota refused (403) on the third occurrence of the family calendar.
+        if (
+          calendarId === 'famille@group.calendar.exemple.test' &&
+          period.timeMin === '2026-12-28T17:00:00.000Z'
+        ) {
+          return Promise.reject(new GoogleError('unavailable', 403));
+        }
+        return super.listEvents(calendarId, period);
+      }
+    }
+    const { proposal, note } = okOf(
+      await propose(createCalendarCreateTool({ calendar: new RefusingCalendar() }), SPORT_ARGS),
+    );
+    expect(cardOf(proposal)['uncheckedCalendars']).toEqual(['Famille']);
+    expect(cardOf(proposal)).not.toHaveProperty('overlaps');
+    expect((proposal as { detail: string }).detail).toContain(
+      'Chevauchements non vérifiés dans l’agenda Famille.',
+    );
+    expect(note).toEqual({
+      untrustedUncheckedCalendars:
+        'The overlaps could not be read in these calendars: Famille. Say it to the owner.',
+    });
   });
 
   it('keeps the wall hour of the occurrences across the change of clock', async () => {
@@ -1014,6 +1112,26 @@ describe('the calendar_update_event tool, the card', () => {
       },
     });
     expect(google).not.toHaveProperty('series');
+  });
+
+  it('says the calendars whose overlaps could not be read, as the creation does', async () => {
+    const calendar = targetCalendar();
+    const listEvents = calendar.listEvents.bind(calendar);
+    calendar.listEvents = (calendarId: string, period: EventsPeriod) =>
+      calendarId === 'famille@group.calendar.exemple.test'
+        ? Promise.reject(new GoogleError('unavailable', 403))
+        : listEvents(calendarId, period);
+    const tool = createCalendarUpdateTool({ calendar });
+    const { proposal, note } = okOf(await propose(tool, UPDATE_ARGS));
+
+    expect(cardOf(proposal)['uncheckedCalendars']).toEqual(['Famille']);
+    expect((proposal as { detail: string }).detail).toContain(
+      'Chevauchements non vérifiés dans l’agenda Famille.',
+    );
+    expect(note).toEqual({
+      untrustedUncheckedCalendars:
+        'The overlaps could not be read in these calendars: Famille. Say it to the owner.',
+    });
   });
 
   it('keeps the card to the event it was built for: the calendar and the identifier are frozen', async () => {

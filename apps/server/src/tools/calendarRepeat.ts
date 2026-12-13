@@ -1,5 +1,6 @@
 import { instantOfDayTime, type CalendarRepeat } from '@murphy/shared';
 
+import { MONTHS } from '../greetings/dates.js';
 import { instantOfStamp, recurrenceText, stampOf } from './calendarCard.js';
 
 /**
@@ -22,21 +23,6 @@ const RULE_FREQUENCIES = {
   monthly: 'MONTHLY',
   yearly: 'YEARLY',
 } as const;
-
-const MONTHS = [
-  'janvier',
-  'février',
-  'mars',
-  'avril',
-  'mai',
-  'juin',
-  'juillet',
-  'août',
-  'septembre',
-  'octobre',
-  'novembre',
-  'décembre',
-] as const;
 
 /** How far the first occurrences are looked for: a 29th of February every 99 years stays bounded. */
 const MAX_RANKS = 400;
@@ -125,9 +111,28 @@ function frenchDate(day: string): string {
   return `${date === 1 ? '1er' : String(date)} ${month} ${day.slice(0, 4)}`;
 }
 
-/** The line of the card: « Chaque semaine, le lundi · sans fin », « Chaque mois, le 14 · 10 fois ». */
+/**
+ * What the line says of the occurrences the rule skips: a monthly one on the 29th, 30th or 31st
+ * leaves out the months without that date, a yearly one on the 29th of February the years that
+ * are not leap years — as RFC 5545 reads it, never moved to another day.
+ */
+function skippedText(repeat: CalendarRepeat, start: string): string {
+  const date = Number(start.slice(8, 10));
+  if (repeat.frequency === 'monthly' && date > 28) return ' (les mois qui en ont un)';
+  if (repeat.frequency === 'yearly' && start.slice(5, 10) === '02-29') {
+    return ' (années bissextiles)';
+  }
+  return '';
+}
+
+/**
+ * The line of the card: « Chaque semaine, le lundi · sans fin », « Chaque mois, le 14 · 10 fois »,
+ * « Chaque mois, le 31 (les mois qui en ont un) · sans fin ».
+ */
 export function repeatText(repeat: CalendarRepeat, start: string): string {
-  const how = recurrenceText([`RRULE:${repeatParts(repeat, start).join(';')}`]) ?? '';
+  const how =
+    (recurrenceText([`RRULE:${repeatParts(repeat, start).join(';')}`]) ?? '') +
+    skippedText(repeat, start);
   const end =
     repeat.count !== undefined
       ? `${String(repeat.count)} fois`

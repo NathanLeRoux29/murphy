@@ -254,7 +254,16 @@ export async function overlapsOf(
   exclude: OverlapExclusion,
   signal: AbortSignal,
 ): Promise<CalendarCard['overlaps'] | undefined> {
-  return overlapsOfSlots(calendar, snapshot, [{ start, end }], allDay, zone, exclude, signal);
+  const { overlaps } = await overlapsOfSlots(
+    calendar,
+    snapshot,
+    [{ start, end }],
+    allDay,
+    zone,
+    exclude,
+    signal,
+  );
+  return overlaps;
 }
 
 /** What does not count as an overlap: the event acted on, and its series. */
@@ -264,9 +273,19 @@ interface OverlapExclusion {
   seriesId?: string | undefined;
 }
 
+/** The overlaps of several slots, and the calendars a read failed in. */
+export interface SlotsOverlaps {
+  overlaps?: CalendarCard['overlaps'];
+  /** The names of the calendars whose events could not be read, each once, in their order. */
+  unchecked: string[];
+}
+
 /**
- * The same, over several slots — the first occurrences of a new event that repeats: every slot
- * read on every calendar, in its own window, and an event that crosses two slots counted once.
+ * The same, over several slots — the first occurrences of a new event that repeats: the slots
+ * one after the other, every calendar of a slot at once — never more reads at the same time
+ * than calendars, as for one event —, and an event that crosses two slots counted once. A read
+ * that fails (a quota or a refusal, 403, as well as a breakdown) loses its calendar, which is
+ * named, never read as empty; every read failed, nothing was read at all: the proposal fails.
  */
 export async function overlapsOfSlots(
   calendar: CalendarClient,
@@ -276,46 +295,47 @@ export async function overlapsOfSlots(
   zone: string,
   exclude: OverlapExclusion,
   signal: AbortSignal,
-): Promise<CalendarCard['overlaps'] | undefined> {
+): Promise<SlotsOverlaps> {
   const reads = slots.flatMap(({ start, end }) => {
     const period = periodOf(start, end, allDay, zone);
     const window = overlapWindow(start, end, allDay, zone);
     return period === undefined || window === undefined ? [] : [{ period, window }];
   });
-  if (reads.length === 0) return undefined;
   const answers: {
     entry: SnapshotEntry;
     period: { startInstant: number; endInstant: number };
     events?: EventsAnswer;
     error?: unknown;
-  }[] = await Promise.all(
-    reads.flatMap(({ period, window }) =>
-      snapshot.calendars.map(async (entry) => {
-        try {
-          return {
-            entry,
-            period,
-            events: await calendar.listEvents(entry.id, { ...window, timeZone: zone }, signal),
-          };
-        } catch (error) {
-          return { entry, period, error };
-        }
-      }),
-    ),
-  );
-  // A calendar Google refuses on its own (404, 403) loses itself; a breakdown of Google fails
-  // the proposal the way the reading does. Every read broken: nothing was read at all.
-  const broken = answers.filter(
-    ({ error }) => error instanceof GoogleError && error.status !== 404 && error.status !== 403,
-  );
+  }[] = [];
+  for (const { period, window } of reads) {
+    answers.push(
+      ...(await Promise.all(
+        snapshot.calendars.map(async (entry) => {
+          try {
+            return {
+              entry,
+              period,
+              events: await calendar.listEvents(entry.id, { ...window, timeZone: zone }, signal),
+            };
+          } catch (error) {
+            return { entry, period, error };
+          }
+        }),
+      )),
+    );
+    // A read the deadline cut short says nothing of its calendar.
+    signal.throwIfAborted();
+  }
+  const broken = answers.filter(({ error }) => error !== undefined);
   if (answers.length > 0 && broken.length === answers.length) {
-    // Every calendar answered the same: the connection is lost when they all say so.
+    // Every read answered the same: the connection is lost when they all say so.
     throw new GoogleError(
       broken.every(({ error }) => error instanceof GoogleError && error.reason === 'disconnected')
         ? 'disconnected'
         : 'unavailable',
     );
   }
+  const unchecked = [...new Set(broken.map(({ entry }) => entry.name))];
   const found = new Map<string, { title: string; start: string; end: string; at: number }>();
   for (const { entry, period, events } of answers) {
     if (events === undefined) continue;
@@ -333,12 +353,26 @@ export async function overlapsOfSlots(
       });
     }
   }
-  if (found.size === 0) return undefined;
+  if (found.size === 0) return { unchecked };
   const sorted = [...found.values()].sort((left, right) => left.at - right.at);
   return {
-    count: sorted.length,
-    items: sorted.slice(0, SHOWN_OVERLAPS).map(({ title, start, end }) => ({ title, start, end })),
+    overlaps: {
+      count: sorted.length,
+      items: sorted
+        .slice(0, SHOWN_OVERLAPS)
+        .map(({ title, start, end }) => ({ title, start, end })),
+    },
+    unchecked,
   };
+}
+
+/** The line a card and a detail say the calendars left unread with. */
+export function uncheckedLine(unchecked: readonly string[]): string {
+  const list =
+    unchecked.length <= 1
+      ? `l’agenda ${unchecked[0] ?? ''}`
+      : `les agendas ${unchecked.slice(0, -1).join(', ')} et ${unchecked.at(-1) ?? ''}`;
+  return `Chevauchements non vérifiés dans ${list}.`;
 }
 
 /** Whether a candidate event does not count as an overlap. */
@@ -432,7 +466,10 @@ export function recurrenceText(recurrence: readonly string[] | undefined): strin
       return interval === 1 ? 'Chaque jour' : `Tous les ${String(interval)} jours`;
     case 'WEEKLY': {
       const base = interval === 1 ? 'Chaque semaine' : `Toutes les ${String(interval)} semaines`;
-      return days === undefined || days.length === 0 ? base : `${base}, le ${list(days)}`;
+      // The article before each day: « le lundi et le jeudi ».
+      return days === undefined || days.length === 0
+        ? base
+        : `${base}, ${list(days.map((day) => `le ${day}`))}`;
     }
     case 'MONTHLY': {
       const dayOfMonth = parts.get('BYMONTHDAY');

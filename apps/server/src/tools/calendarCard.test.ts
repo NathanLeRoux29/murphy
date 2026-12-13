@@ -177,7 +177,10 @@ describe('the card helpers', () => {
         'Toutes les 2 semaines, le mardi',
       );
       expect(recurrenceText(['RRULE:FREQ=WEEKLY;BYDAY=MO,FR'])).toBe(
-        'Chaque semaine, le lundi et vendredi',
+        'Chaque semaine, le lundi et le vendredi',
+      );
+      expect(recurrenceText(['RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR'])).toBe(
+        'Chaque semaine, le lundi, le mercredi et le vendredi',
       );
       expect(recurrenceText(['RRULE:FREQ=MONTHLY;BYMONTHDAY=15'])).toBe('Chaque mois, le 15');
       expect(recurrenceText(['RRULE:FREQ=YEARLY;INTERVAL=2'])).toBe('Tous les 2 ans');
@@ -548,7 +551,7 @@ describe('overlapsOf, the reads of every calendar', () => {
         });
       },
     };
-    const overlaps = await overlapsOfSlots(
+    const { overlaps, unchecked } = await overlapsOfSlots(
       calendar,
       SNAPSHOT,
       [
@@ -569,8 +572,62 @@ describe('overlapsOf, the reads of every calendar', () => {
         { title: 'Dentiste', start: '2026-12-16T18:00', end: '2026-12-16T19:00' },
       ],
     });
+    expect(unchecked).toEqual([]);
     // Every slot is read on every calendar, its own window each time.
     expect(windows).toHaveLength(6);
     expect(new Set(windows).size).toBe(6);
+  });
+
+  it('names each calendar a read failed in, once, and still cites what the others hold', async () => {
+    const calendar = {
+      listCalendars: () => Promise.resolve([]),
+      listEvents: (calendarId: string, period: { timeMin?: string }) =>
+        calendarId === 'famille@group.calendar.exemple.test'
+          ? Promise.reject(new GoogleError('unavailable', 403))
+          : Promise.resolve({
+              events: [
+                {
+                  id: 'evt-reunion',
+                  status: 'confirmed' as const,
+                  summary: 'Réunion',
+                  start: { dateTime: `${(period.timeMin ?? '').slice(0, 10)}T18:30:00+01:00` },
+                  end: { dateTime: `${(period.timeMin ?? '').slice(0, 10)}T19:00:00+01:00` },
+                },
+              ],
+              more: false,
+            }),
+    };
+    const { overlaps, unchecked } = await overlapsOfSlots(
+      calendar,
+      SNAPSHOT,
+      [
+        { start: '2026-12-14T18:00', end: '2026-12-14T21:30' },
+        { start: '2026-12-15T18:00', end: '2026-12-15T21:30' },
+      ],
+      false,
+      'Europe/Paris',
+      {},
+      new AbortController().signal,
+    );
+    expect(unchecked).toEqual(['Famille']);
+    expect(overlaps?.count).toBe(2);
+  });
+
+  it('says Google is down when no read at all went through', async () => {
+    const calendar = {
+      listCalendars: () => Promise.resolve([]),
+      listEvents: () => Promise.reject(new GoogleError('unavailable', 403)),
+    };
+    await expect(
+      overlapsOfSlots(
+        calendar,
+        SNAPSHOT,
+        [{ start: '2026-12-14T18:00', end: '2026-12-14T21:30' }],
+        false,
+        'Europe/Paris',
+        {},
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ reason: 'unavailable' });
   });
 });

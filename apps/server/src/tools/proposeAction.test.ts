@@ -426,6 +426,20 @@ describe('a write tool called by the model', () => {
     });
   });
 
+  it('builds the note from the arguments of the card as well as from the card', async () => {
+    let seen: unknown;
+    const definition: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposedNote: (_proposal, args) => {
+        seen = args;
+        return {};
+      },
+    };
+    await call(NOTE, definition);
+
+    expect(seen).toEqual(NOTE);
+  });
+
   it('neutralizes a server note hidden in the note the tool built, at any depth', async () => {
     const definition: ToolDefinition = {
       ...createTestWriteTool(),

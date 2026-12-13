@@ -37,7 +37,8 @@ export function greetingDateProblem(
 }
 
 const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
-const MONTHS = [
+/** The months in French, January first: the greetings and the card of the agenda share them. */
+export const MONTHS = [
   'janvier',
   'février',
   'mars',

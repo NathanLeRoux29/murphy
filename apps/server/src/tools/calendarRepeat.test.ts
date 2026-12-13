@@ -83,7 +83,7 @@ describe('repeatText, the line of the card', () => {
     [{ frequency: 'weekly' }, 'Chaque semaine, le lundi · sans fin'],
     [
       { frequency: 'weekly', weekdays: [1, 4], interval: 2, until: '2027-06-30' },
-      'Toutes les 2 semaines, le lundi et jeudi · jusqu’au 30 juin 2027',
+      'Toutes les 2 semaines, le lundi et le jeudi · jusqu’au 30 juin 2027',
     ],
     [{ frequency: 'daily' }, 'Chaque jour · sans fin'],
     [{ frequency: 'daily', interval: 3, count: 10 }, 'Tous les 3 jours · 10 fois'],
@@ -91,6 +91,41 @@ describe('repeatText, the line of the card', () => {
     [{ frequency: 'yearly', until: '2030-07-01' }, 'Chaque année · jusqu’au 1er juillet 2030'],
   ])('says %j as « %s »', (repeat, text) => {
     expect(repeatText(repeat, SPORT.start)).toBe(text);
+  });
+
+  it.each<[string, CalendarRepeat, string, string]>([
+    [
+      'a monthly one on the 29th',
+      { frequency: 'monthly' },
+      '2027-01-29T09:00',
+      'Chaque mois, le 29 (les mois qui en ont un) · sans fin',
+    ],
+    [
+      'a monthly one on the 31st',
+      { frequency: 'monthly', count: 3 },
+      '2027-01-31T09:00',
+      'Chaque mois, le 31 (les mois qui en ont un) · 3 fois',
+    ],
+    [
+      'a monthly one on the 28th',
+      { frequency: 'monthly' },
+      '2027-01-28T09:00',
+      'Chaque mois, le 28 · sans fin',
+    ],
+    [
+      'a yearly one on the 29th of February',
+      { frequency: 'yearly' },
+      '2028-02-29',
+      'Chaque année (années bissextiles) · sans fin',
+    ],
+    [
+      'a yearly one on the 28th of February',
+      { frequency: 'yearly' },
+      '2027-02-28',
+      'Chaque année · sans fin',
+    ],
+  ])('says the occurrences it skips: %s', (_name, repeat, start, text) => {
+    expect(repeatText(repeat, start)).toBe(text);
   });
 });
 
