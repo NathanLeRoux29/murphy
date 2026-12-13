@@ -1243,7 +1243,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(action).toMatchObject({
       tool: LISTS_DELETE_TOOL_NAME,
       state: 'pending',
-      proposal: { title: 'Supprimer la liste « Courses » ?' },
+      proposal: { title: 'Courses · 1 élément' },
     });
     expect(action.proposal.detail).toContain('et son seul élément seront supprimés');
 
@@ -1333,7 +1333,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       expect.objectContaining({
         tool: LISTS_DELETE_TOOL_NAME,
         state: 'pending',
-        proposal: expect.objectContaining({ title: 'Supprimer la liste « Courses » ?' }) as unknown,
+        proposal: expect.objectContaining({ title: 'Courses · vide' }) as unknown,
       }) as unknown,
     ]);
     // Nothing is deleted until the owner confirms: the list is still there.

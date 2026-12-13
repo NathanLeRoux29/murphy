@@ -8,7 +8,7 @@ import { countedLength } from './textLength';
 const REPORT_ISSUE = 'report_issue';
 
 /** The tool that proposes to delete a whole list of the owner (`lists_delete` on the server). */
-const LISTS_DELETE = 'lists_delete';
+export const LISTS_DELETE = 'lists_delete';
 
 /** The longest title of an issue, in code points once trimmed, as the server's tool allows. */
 export const MAX_ISSUE_TITLE_LENGTH = 100;
@@ -130,7 +130,8 @@ const ISSUE: Words = {
 
 /**
  * The deletion of a whole list: its own words, a deletion being final (the detail of the card,
- * the server's, says it). The title is the server's question, « Supprimer la liste « … » ? ».
+ * the server's, says it). Under the heading, the server's title names the list and what it holds,
+ * « Idées cadeaux · 5 éléments », as the maquette does.
  */
 const LISTS_DELETE_WORDS: Words = {
   heading: 'Supprimer la liste',

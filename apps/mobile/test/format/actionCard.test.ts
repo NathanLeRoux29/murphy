@@ -117,10 +117,10 @@ describe('contenu générique', () => {
 describe('contenu de la carte d’une suppression de liste (#277)', () => {
   const action = listDeleteAction();
 
-  it('nomme la carte « Supprimer la liste », avec le titre du serveur, et ses boutons', () => {
+  it('nomme la carte « Supprimer la liste », puis la liste et ce qu’elle contient, sans redite', () => {
     expect(actionContent(action)).toMatchObject({
       heading: 'Supprimer la liste',
-      headerLabel: 'Supprimer la liste : Supprimer la liste « Idées cadeaux » ?',
+      headerLabel: 'Supprimer la liste : Idées cadeaux · 5 éléments',
       labels: [],
       notice: null,
       confirmLabel: 'Supprimer',
@@ -140,16 +140,13 @@ describe('contenu de la carte d’une suppression de liste (#277)', () => {
     });
   });
 
-  it('un échec est dit avec les mots de la liste', () => {
-    expect(actionContent({ ...action, state: 'failed' })).toMatchObject({
+  it.each([
+    ['un échec', {}],
+    ['la liste disparue entre-temps', { failure: 'gone' as const }],
+  ])('%s : il est dit avec les mots de la liste, sans reproche', (_case, more) => {
+    expect(actionContent({ ...action, state: 'failed', ...more })).toMatchObject({
       failedText: 'La liste n’a pas été supprimée. Ta proposition est gardée.',
       failedAnnouncement: 'La liste n’a pas été supprimée, réessaie.',
-    });
-  });
-
-  it('la liste disparaue entre-temps : l’échec se dit sans reproche', () => {
-    expect(actionContent({ ...action, state: 'failed', failure: 'gone' })).toMatchObject({
-      failedText: 'La liste n’a pas été supprimée. Ta proposition est gardée.',
     });
   });
 });

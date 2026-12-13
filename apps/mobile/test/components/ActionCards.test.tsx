@@ -566,9 +566,9 @@ describe('outil inconnu', () => {
 });
 
 describe('la carte d’une suppression de liste (#277)', () => {
-  const TITLE_DELETE = 'Supprimer la liste « Idées cadeaux » ?';
+  const TITLE_DELETE = 'Idées cadeaux · 5 éléments';
 
-  it('pose la question du serveur, avec « Supprimer » et « Annuler », sur un cadre rouge', async () => {
+  it('nomme la liste et ce qu’elle contient, avec « Supprimer » et « Annuler », sur un cadre rouge', async () => {
     const handlers = fakeHandlers();
     await renderCards([listDeleteAction()], handlers);
 

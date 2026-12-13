@@ -1,9 +1,10 @@
-# Les cartes des listes dans la discussion (#277). Le faux modèle ajoute deux éléments à la liste
-# Courses (E2E_LISTS_ADD_TRIGGER) : la carte « Courses · ajouté » remplace la bulle de l'outil, et
-# « Voir la liste » ouvre la page de la liste, à jour. Puis la suppression de la liste entière
-# (E2E_LISTS_DELETE_TRIGGER) : la carte de confirmation existante, « Supprimer » la fait
-# disparaître, et le compteur du menu des outils repart à zéro. Le faux modèle relit les listes
-# avant d'ajouter : le parcours ne dépend pas de ce qu'un passage précédent a laissé.
+# Les cartes des listes dans la discussion (#277). Le faux modèle relit les listes, crée Courses
+# si aucun passage précédent ne l'a laissée, puis y ajoute deux éléments (E2E_LISTS_ADD_TRIGGER) :
+# la carte « Courses · ajouté » remplace la bulle de l'outil, reste là quand la discussion est
+# relue, et « Voir la liste » ouvre la page de la liste, à jour. Puis la suppression de la liste
+# entière (E2E_LISTS_DELETE_TRIGGER) : la carte de confirmation existante, « Supprimer » la fait
+# disparaître, et le compteur du menu des outils repart à zéro. Le parcours ne crée rien
+# lui-même : il ne dépend pas de ce qu'un passage précédent a laissé.
 appId: dev.murphy.app
 name: Cartes des listes
 tags:
@@ -13,17 +14,6 @@ env:
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Enregistrer
-- tapOn: Ouvrir les outils
-- tapOn: Listes
-- tapOn: Nouvelle liste
-- tapOn: Nom de la liste
-- inputText: Courses
-- tapOn: Créer
-- extendedWaitUntil:
-    visible:
-      id: lists-content
-    timeout: 10000
-- back
 - tapOn: Message pour Murphy
 - inputText: ajoute du lait a ma liste courses
 - tapOn: Envoyer
@@ -37,6 +27,13 @@ env:
     visible: '1 étape'
     timeout: 15000
 - takeScreenshot: listes-carte-ajout
+# Le menu des discussions relit la discussion : la carte reste, sans revenir en bulle.
+- tapOn: Ouvrir le menu
+- back
+- extendedWaitUntil:
+    visible: 'Courses · ajouté'
+    timeout: 10000
+- assertVisible: '1 étape'
 # « Voir la liste » ouvre la liste, à jour : les deux éléments y sont.
 - tapOn: Voir la liste
 - extendedWaitUntil:
@@ -52,8 +49,10 @@ env:
 - inputText: supprime ma liste de courses
 - tapOn: Envoyer
 - extendedWaitUntil:
-    visible: 'Supprimer la liste « Courses » \?'
+    visible: 'Supprimer la liste'
     timeout: 30000
+# Sous l'en-tête, la liste et ce qu'elle contient : « Courses · 2 éléments ».
+- assertVisible: 'Courses · \d+ éléments?'
 - takeScreenshot: listes-suppression-proposee
 - tapOn:
     id: action-card-confirm

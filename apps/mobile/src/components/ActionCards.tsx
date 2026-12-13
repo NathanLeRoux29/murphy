@@ -2,7 +2,7 @@ import type { Action, CalendarCard } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { actionContent, issueForm, type ActionContent } from '../format/actionCard';
+import { actionContent, issueForm, LISTS_DELETE, type ActionContent } from '../format/actionCard';
 import {
   calendarCard,
   calendarForm,
@@ -202,7 +202,7 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const running = shown === 'running';
   // A deletion: a discreet red, on the card and on its main button. The lists' deletion deletes
   // for good: it reads like the agenda's.
-  const deletion = calendar?.operation === 'delete' || action.tool === 'lists_delete';
+  const deletion = calendar?.operation === 'delete' || action.tool === LISTS_DELETE;
   const status: CardStatus | null = running
     ? { text: content.runningText, tone: 'busy' }
     : action.state === 'failed'

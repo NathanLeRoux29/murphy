@@ -387,7 +387,7 @@ export function listDeleteAction(more: Partial<Action> = {}): Action {
     tool: 'lists_delete',
     state: 'pending',
     proposal: {
-      title: 'Supprimer la liste « Idées cadeaux » ?',
+      title: 'Idées cadeaux · 5 éléments',
       detail:
         'La liste « Idées cadeaux » et ses 5 éléments seront supprimés. Cette action est définitive.',
     },

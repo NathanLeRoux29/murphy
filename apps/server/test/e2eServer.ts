@@ -700,8 +700,8 @@ function afterSearch(result: unknown): StreamScenario {
  * The answer of the fake model to a reply's request: after the results of a web search,
  * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a
  * result of the lists tool, the next step of the adding (`afterLists`); after a result of
- * `lists_delete`, the proposal said; after a
- * search in the conversations, a text citing the first excerpt, or saying nothing was found;
+ * `lists_delete`, the proposal said; after a search in the conversations, a text citing the first
+ * excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
  * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
  * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`;
