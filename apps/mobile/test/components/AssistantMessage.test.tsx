@@ -907,6 +907,66 @@ describe('sources de la réponse', () => {
     await fireEvent.press(screen.getByTestId('source-2'));
     expect(openURL).toHaveBeenCalledWith('https://villefictive.exemple.test/page');
   });
+
+  describe('section « Sources » écrite par Murphy (#229)', () => {
+    const repeated =
+      'Pâte [1], beurre [2].\n\n**Sources :**\n- [1] Recette fictive des crêpes\n- [2]';
+
+    it('est masquée quand elle ne fait que répéter les sources de la pastille', async () => {
+      await render(
+        <AssistantMessage
+          content={repeated}
+          status="complete"
+          sources={sources}
+          onCopy={jest.fn()}
+        />,
+      );
+
+      expect(screen.queryByText(/Sources :/)).toBeNull();
+      expect(screen.queryByText(/Recette fictive des crêpes/)).toBeNull();
+      expect(screen.getByText(/Pâte/)).toBeOnTheScreen();
+      expect(pill()).toBeOnTheScreen();
+    });
+
+    it('reste cachée pendant qu’elle s’écrit', async () => {
+      await render(
+        <AssistantMessage
+          content={'Pâte [1], beurre [2].\n\n**Sources :**\n- [1] Rec'}
+          status="streaming"
+          sources={sources}
+          onCopy={jest.fn()}
+        />,
+      );
+
+      expect(screen.queryByText(/Sources/)).toBeNull();
+      expect(screen.queryByText(/Rec/)).toBeNull();
+    });
+
+    it('est gardée quand elle dit autre chose', async () => {
+      await render(
+        <AssistantMessage
+          content={'Pâte [1].\n\nSources :\n- [Wikipédia](https://fr.wikipedia.org/wiki/Crêpe)'}
+          status="complete"
+          sources={sources}
+          onCopy={jest.fn()}
+        />,
+      );
+
+      expect(screen.getByText(/Sources :/)).toBeOnTheScreen();
+      expect(screen.getByText('Wikipédia')).toBeOnTheScreen();
+    });
+
+    it('part dans la copie : l’appui long copie le texte entier', async () => {
+      const onCopy = jest.fn();
+      await render(
+        <AssistantMessage content={repeated} status="complete" sources={sources} onCopy={onCopy} />,
+      );
+
+      await fireEvent(screen.getByTestId('assistant-message'), 'longPress');
+
+      expect(onCopy).toHaveBeenCalledWith(repeated);
+    });
+  });
 });
 
 describe('numéros des sources dans le texte', () => {
