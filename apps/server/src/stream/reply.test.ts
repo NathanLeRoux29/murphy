@@ -23,6 +23,7 @@ import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
   LISTS_INSTRUCTIONS,
   REMINDERS_INSTRUCTIONS,
+  trainingInstructions,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
   REPORT_ISSUE_INSTRUCTIONS,
@@ -31,6 +32,7 @@ import {
 } from '../llm/chatInstructions.js';
 import { createCalendarEventsTool } from '../tools/calendarEvents.js';
 import type { CalendarClient } from '../google/calendar.js';
+import { createTrainingReadTool } from '../tools/trainingRead.js';
 import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import { createDateTimeTool } from '../tools/date.js';
@@ -810,6 +812,16 @@ describe('streamAssistantReply', () => {
 
     expect(llm.calls[0]?.instructions).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+    );
+  });
+
+  it('adds the rules of the training after the reminders when training_read is offered', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm, { tools: [createTrainingReadTool()] });
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 

@@ -215,6 +215,26 @@ export const TRAINING_SESSIONS_PER_DAY_RULE = {
   error: 'More than two sessions on one day.',
 } as const;
 
+/**
+ * Whether each session holds an exercise of the catalog once at most, as the server keeps it: the
+ * same entry twice would split its sets in two. Free exercises (`exerciseId: null`) never meet.
+ */
+export function trainingSessionsDistinctExercises(
+  sessions: readonly { exercises: readonly { exerciseId: string | null }[] }[],
+): boolean {
+  return sessions.every((session) => {
+    const ids = session.exercises.flatMap(({ exerciseId }) =>
+      exerciseId === null ? [] : [exerciseId],
+    );
+    return new Set(ids).size === ids.length;
+  });
+}
+
+/** The error of a session holding an exercise of the catalog twice. */
+export const TRAINING_SAME_EXERCISE_RULE = {
+  error: 'The same exercise of the catalog twice in a session.',
+} as const;
+
 const profileFields = {
   goal: trainingGoalSchema,
   /** The day the goal aims at (a race), `null` when none. */

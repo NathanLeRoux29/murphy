@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { addDays, calendarDaySchema, daysBetween } from './days';
+import { addDays, calendarDaySchema, DAYS_IN_A_WEEK, daysBetween } from './days';
 import { listNameKey } from './lists';
 import { timeOfDaySchema } from './reminders';
 import { cleanLineSchema } from './text';
@@ -12,6 +12,7 @@ import {
   MAX_TRAINING_PHASES,
   TRAINING_PHASES_RULE,
   TRAINING_RUN_BLOCKS_RULE,
+  TRAINING_SAME_EXERCISE_RULE,
   TRAINING_SESSIONS_PER_DAY_RULE,
   isTrainingRunType,
   trainingDifficultySchema,
@@ -30,6 +31,7 @@ import {
   trainingRunBlocksBelong,
   trainingRunDoneSchema,
   trainingSessionTypeSchema,
+  trainingSessionsDistinctExercises,
   trainingSessionsFitDays,
   trainingSetDoneSchema,
   trainingTitleSchema,
@@ -49,9 +51,6 @@ export const MAX_TRAINING_CARD_CHANGES = 20;
 
 /** The longest change, in code points once cleaned: one line of the card. */
 export const MAX_TRAINING_CHANGE_LENGTH = 120;
-
-/** The days a week spans: its first, and six more. */
-const DAYS_IN_A_WEEK = 7;
 
 /**
  * A change, one line of the card: `up` (green: more, added), `down` (yellow: less, postponed,
@@ -122,11 +121,30 @@ const programCardSchema = z
       sessionsWithin(card.sessions, card.startDay, addDays(card.startDay, DAYS_IN_A_WEEK - 1)),
     { error: 'A session outside the first week of the program.' },
   )
-  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE);
+  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE)
+  .refine((card) => trainingSessionsDistinctExercises(card.sessions), TRAINING_SAME_EXERCISE_RULE);
+
+/** The sessions of the week a card postpones or removes: each of the week, within its days, once. */
+function ofTheWeek(
+  card: { weekNumber: number; startDay: string; endDay: string },
+  sessions: readonly z.output<typeof cardSessionSchema>[],
+): boolean {
+  return (
+    new Set(sessions.map((session) => session.id)).size === sessions.length &&
+    sessions.every(
+      (session) =>
+        session.weekNumber === card.weekNumber &&
+        session.day >= card.startDay &&
+        session.day <= card.endDay,
+    )
+  );
+}
 
 /**
  * « Semaine N »: the week proposed, from its first day to its last (seven days at most), its
- * sessions within those days, two a day at most, and what changes.
+ * sessions within those days, two a day at most, what changes, the sessions planned it postpones
+ * to the week after or removes, and what changes in those it keeps — the last three listed by the
+ * server; one line at least in all.
  */
 const weekCardSchema = z
   .object({
@@ -135,8 +153,24 @@ const weekCardSchema = z
     startDay: calendarDaySchema,
     endDay: calendarDaySchema,
     sessions: z.array(trainingPlannedSessionSchema).max(MAX_SESSIONS_PER_WEEK),
-    changes: changesSchema,
+    changes: z.array(trainingChangeSchema).max(MAX_TRAINING_CARD_CHANGES),
+    postponed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
+    removed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
+    /** What changes in the sessions it keeps (same day, same title), one line each. */
+    revised: z.array(cleanLineSchema(MAX_TRAINING_CHANGE_LENGTH)).max(MAX_TRAINING_CARD_CHANGES),
   })
+  .refine(
+    (card) =>
+      card.changes.length + card.postponed.length + card.removed.length + card.revised.length > 0,
+    { error: 'A week card that shows no change.' },
+  )
+  .refine(
+    (card) =>
+      ofTheWeek(card, card.postponed) &&
+      ofTheWeek(card, card.removed) &&
+      ofTheWeek(card, [...card.postponed, ...card.removed]),
+    { error: 'A session postponed or removed outside the week, or twice.' },
+  )
   .refine(
     (card) => {
       const span = daysBetween(card.startDay, card.endDay);
@@ -147,7 +181,8 @@ const weekCardSchema = z
   .refine((card) => sessionsWithin(card.sessions, card.startDay, card.endDay), {
     error: 'A session outside the days of the week.',
   })
-  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE);
+  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE)
+  .refine((card) => trainingSessionsDistinctExercises(card.sessions), TRAINING_SAME_EXERCISE_RULE);
 
 /** « Ajuster une séance »: a session to come, and what changes (load, volume, exercise). */
 const sessionAdjustCardSchema = z.object({
@@ -242,14 +277,17 @@ const sessionLogCardSchema = z
 
 /**
  * « Suivre une douleur »: a pain added (no id yet, nothing before), changed (with the fields it
- * had before, one at least) or closed (nothing before).
+ * had before, one at least), closed (nothing before), or a reading of it asked any time
+ * (`check`, from 0 to 10, nothing before). A pain added or changed may come with a reading too;
+ * one closed never does.
  */
 const painCardSchema = z
   .object({
     kind: z.literal('pain'),
-    operation: z.enum(['create', 'update', 'resolve']),
+    operation: z.enum(['create', 'update', 'resolve', 'check']),
     pain: trainingPainFieldsSchema.extend({ id: z.uuid().nullable() }),
     before: trainingPainFieldsSchema.partial().optional(),
+    check: trainingPainIntensitySchema.optional(),
   })
   .refine((card) => (card.operation === 'create') === (card.pain.id === null), {
     error: 'A pain created has no id yet; one changed or closed has its own.',
@@ -260,6 +298,13 @@ const painCardSchema = z
         ? card.before !== undefined && Object.keys(card.before).length > 0
         : card.before === undefined,
     { error: 'What came before goes with a change, and with a change only.' },
+  )
+  .refine(
+    (card) =>
+      card.operation === 'check'
+        ? card.check !== undefined
+        : card.operation !== 'resolve' || card.check === undefined,
+    { error: 'A reading goes with a check, and never with a pain closed.' },
   );
 
 /** The card of an action of Murphy's training tools, by `kind`. */
