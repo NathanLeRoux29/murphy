@@ -309,6 +309,13 @@ describe('startServer', { timeout: 20_000 }, () => {
         'lists_delete',
         'reminders',
         'timers',
+        'training_read',
+        'exercise_search',
+        'training_program_propose',
+        'training_week_propose',
+        'training_session_change',
+        'training_log',
+        'training_pain_update',
       ]);
     });
 
@@ -346,6 +353,13 @@ describe('startServer', { timeout: 20_000 }, () => {
         'lists_delete',
         'reminders',
         'timers',
+        'training_read',
+        'exercise_search',
+        'training_program_propose',
+        'training_week_propose',
+        'training_session_change',
+        'training_log',
+        'training_pain_update',
         'web_search',
         'read_page',
       ]);
@@ -375,6 +389,13 @@ describe('startServer', { timeout: 20_000 }, () => {
         'lists_delete',
         'reminders',
         'timers',
+        'training_read',
+        'exercise_search',
+        'training_program_propose',
+        'training_week_propose',
+        'training_session_change',
+        'training_log',
+        'training_pain_update',
       ]);
       expect(createPageReader).not.toHaveBeenCalled();
     });

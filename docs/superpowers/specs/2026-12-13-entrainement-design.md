@@ -54,13 +54,16 @@ Toutes les tables sont nouvelles et passent par des migrations Drizzle, comme le
   - `check` : un point fait à la demande, valeur de 0 à 10.
 - **`training_programs`** : `id`, titre, objectif, date de début, nombre de semaines, phases (nom, semaine de début, semaine de fin), statut (`active` ou `archived`). Un seul programme est actif à la fois.
 - **`training_sessions`** : `id`, `programId`, numéro de semaine, jour, heure (facultative), type (`gym`, `home`, `run`, `trail`), titre, durée prévue, « pourquoi cette séance », statut (`planned`, `done` ou `skipped`), jour d'origine si la séance a été déplacée, `calendarEventId` (facultatif), blocs de course, date de mise à jour. Un bloc de course porte : un libellé, une durée ou une distance, un nombre de répétitions (facultatif), une allure minimale et une allure maximale en secondes par kilomètre, et un ressenti attendu.
-- **`training_session_exercises`** : `id`, `sessionId`, position, `exerciseId` (une entrée du catalogue, ou rien pour un exercice libre), nom, séries, répétitions ou durée par série, charge en kg (facultative), repos en secondes, conseil lié à une douleur (facultatif).
+- **`training_session_exercises`** : `id`, `sessionId`, position, `exerciseId` (une entrée du catalogue, ou rien pour un exercice libre ; texte sans clé étrangère tant que la table `exercises` n'existe pas, #326), nom, séries, répétitions ou durée par série, charge en kg (facultative), repos en secondes, conseil lié à une douleur (facultatif).
 - **`training_set_logs`** : `id`, `sessionExerciseId`, numéro de série, répétitions faites, charge, durée, date et heure.
 - **`training_run_logs`** : `sessionId`, distance en mètres, durée en secondes, dénivelé positif, fractions tenues, un mot.
 - **`training_feedback`** : `sessionId`, difficulté de 1 à 10, forme (`tired`, `normal`, `fresh`), un mot, date et heure.
+- **`training_card_writes`** : `actionId` (l'action d'une carte de Murphy déjà écrite, sa clé d'idempotence), date. Notée dans la même transaction que l'écriture : une carte confirmée de nouveau répond « fait » sans écrire deux fois.
 - **`exercises`** (le catalogue) : `id`, `slug`, nom en français, étapes en français, erreurs à éviter, muscles principaux et secondaires, matériel, niveau, chemins des deux images, source (`everkinetic` ou `murphy`) et licence.
 
-**Plafonds.** 1 programme actif et 20 archivés, 30 douleurs, 14 séances par semaine, 20 exercices par séance, 20 séries par exercice. Au-delà, l'outil ou la route refuse avec un message clair.
+**Plafonds.** 1 programme actif, 30 douleurs actives (les douleurs closes ne comptent pas), 14 séances par semaine et 2 par jour, 20 exercices par séance, 20 séries par exercice, et un même exercice du catalogue une seule fois par séance. Au-delà, l'outil ou la route refuse avec un message clair.
+
+**Programmes archivés.** Ils n'ont pas de plafond : créer un programme n'est jamais bloqué (décision du propriétaire, relecture de #325). Créer un programme archive le précédent.
 
 ## Le catalogue d'exercices
 
@@ -85,8 +88,9 @@ Comme le reste, elles sont toutes derrière le code d'accès.
 - **Déplacer, reporter, sauter.**
   - Ces trois actions faites depuis la page s'appliquent tout de suite : c'est le propriétaire qui les fait.
   - Si la séance a un événement dans l'agenda, son déplacement passe par une carte de proposition de l'agenda, qui existe déjà.
-- **Historique.** Les séances faites, par semaine. Les progrès d'un exercice : la charge de travail par séance.
-- **Lendemain matin.** La réponse de la notification (`better`, `same` ou `worse`) pour une douleur et une séance.
+  - Déplacée sans heure, une séance garde la sienne ; une heure vide l'efface.
+- **Historique.** Les séances faites du programme actif, en détail, par semaine, avec le nombre de séances prévues de chaque semaine. Les progrès d'un exercice : la charge de travail par séance, tous programmes confondus, les séances sautées écartées.
+- **Lendemain matin.** La réponse de la notification (`better`, `same` ou `worse`) pour une douleur notée pendant une séance faite.
 - **Catalogue.** Chercher un exercice, lire sa fiche, lire ses images.
 
 ## Outils de Murphy
@@ -109,12 +113,18 @@ Chaque écriture repose sur la **confirmation asynchrone existante** (`proposeAc
   - Poser les questions une à une : objectif, niveau, matériel, disponibilités et douleurs.
   - Se renseigner avec `web_search` et citer ses sources.
   - Commencer doucement : une phase de reprise.
-- **Douleurs.** Suivre le principe du « suivi de la douleur » utilisé par les kinés.
-  - Une douleur faible pendant l'exercice est acceptable si elle redevient comme d'habitude le lendemain matin et si elle ne monte pas d'une semaine à l'autre.
-  - Sinon, garder la même charge, alléger ou remplacer l'exercice.
-  - Les seuils précis (vers 3/10 et 5/10 dans la maquette) sont **à vérifier dans les publications d'origine** avant d'être écrits dans les consignes ; la consigne cite ses sources dans un commentaire du code.
+- **Douleurs.** Suivre le principe du « suivi de la douleur » utilisé par les kinés, pour une douleur d'effort connue ; sinon, prudence et avis d'un kiné.
+  - Feu vert : jusqu'à 5/10 pendant l'exercice, revenue à son niveau habituel le lendemain matin, stable d'une semaine à l'autre. On garde, puis on augmente un peu.
+  - Feu orange : pas revenue le lendemain matin, ou en hausse d'une semaine à l'autre. On garde la même charge ou on allège.
+  - Feu rouge : au-delà de 5/10. On allège ou on remplace l'exercice, jamais la même charge.
+  - Le seuil de 5/10 vient des publications d'origine du modèle, vérifiées (la consigne les cite aussi dans un commentaire du code) :
+    - « A comprehensive treatment approach for patellofemoral pain syndrome in young women », Phys Ther, 1997, PMID 9413448 (le modèle) ;
+    - « Continued sports activity, using a pain-monitoring model, during rehabilitation in patients with Achilles tendinopathy: a randomized controlled study », Am J Sports Med, 2007, PMID 17307888 (5/10 au plus, revenue le lendemain matin, sans hausse d'une semaine à l'autre) ;
+    - « A proposed return-to-sport program for patients with midportion Achilles tendinopathy: rationale and implementation », J Orthop Sports Phys Ther, 2015, doi:10.2519/jospt.2015.5885 (les mêmes règles pour la reprise de la course).
+  - Le seuil de 3/10 de la première maquette ne figure dans aucune de ces sources : il est écarté.
 - **Signes d'alerte.** Douleur la nuit, gonflement, engourdissement, blocage, ou douleur après une chute.
   - Murphy arrête le travail de la zone et conseille de consulter un médecin ou un kiné.
+  - À l'effort (douleur dans la poitrine, essoufflement anormal, malaise, palpitations, vertige) : arrêter l'effort et appeler le 15 ou le 112.
   - Il ne pose jamais de diagnostic et ne présente jamais son avis comme médical.
 - **Progression.**
   - Monter la charge ou le volume progressivement, et jamais deux grosses séances d'affilée.

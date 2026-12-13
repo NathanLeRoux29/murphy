@@ -1,4 +1,5 @@
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
@@ -109,6 +110,7 @@ export async function startServer(
       config,
       db,
       photosDir: photosDirFor(config.dbPath),
+      dataDir: path.dirname(config.dbPath),
       llm: options.llm ?? createLlmClient(config.llm),
       tools: createToolRegistry([
         ...createProductionTools({

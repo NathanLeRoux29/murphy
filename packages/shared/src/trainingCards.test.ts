@@ -151,6 +151,11 @@ describe('trainingCardSchema · program', () => {
     refuses(program({ sessions: [planned({ day: '2026-12-21' })] }));
   });
 
+  it('holds two sessions a day at most', () => {
+    accepts(program({ sessions: [planned(), planned()] }));
+    refuses(program({ sessions: [planned(), planned(), planned()] }));
+  });
+
   it('refuses run blocks on a session that is not a run, and a planned exercise unclear', () => {
     refuses(program({ sessions: [planned({ runBlocks: [block] })] }));
     refuses(
@@ -159,7 +164,9 @@ describe('trainingCardSchema · program', () => {
   });
 
   it('caps the sessions, their exercises and the pains', () => {
-    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () => planned());
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, (_, i) =>
+      planned({ day: `2026-12-${String(14 + Math.floor(i / 2))}` }),
+    );
     accepts(program({ sessions }));
     refuses(program({ sessions: [...sessions, planned()] }));
     refuses(
@@ -168,6 +175,15 @@ describe('trainingCardSchema · program', () => {
     const zones = Array.from({ length: MAX_TRAINING_PAINS + 1 }, (_, i) => `Zone ${String(i)}`);
     refuses(program({ painZones: zones }));
     accepts(program({ painZones: zones.slice(1) }));
+  });
+
+  it('refuses the same exercise of the catalog twice in a session, as the server does', () => {
+    refuses(program({ sessions: [planned({ exercises: [exercise, { ...exercise, sets: 2 }] })] }));
+    // Free exercises have no entry of the catalog: they never meet.
+    const free = { ...exercise, exerciseId: null };
+    accepts(program({ sessions: [planned({ exercises: [free, free] })] }));
+    // Once in each of two sessions is fine.
+    accepts(program({ sessions: [planned(), planned({ day: '2026-12-15' })] }));
   });
 });
 
@@ -179,6 +195,17 @@ describe('trainingCardSchema · week', () => {
     endDay: '2026-12-27',
     sessions: [planned({ day: '2026-12-23' })],
     changes,
+    postponed: [],
+    removed: [],
+    revised: [],
+    ...overrides,
+  });
+
+  /** A session planned of the week, which the card postpones or removes. */
+  const planned4 = (overrides: Record<string, unknown> = {}) => ({
+    ...session,
+    weekNumber: 4,
+    day: '2026-12-24',
     ...overrides,
   });
 
@@ -186,8 +213,32 @@ describe('trainingCardSchema · week', () => {
     expect(trainingCardSchema.parse(week())).toEqual(week());
   });
 
-  it('wants one change at least, and caps them', () => {
+  it('shows the sessions it postpones to the week after and those it removes', () => {
+    const card = week({ postponed: [planned4()], removed: [planned4({ id: ID2 })] });
+    expect(trainingCardSchema.parse(card)).toEqual(card);
+    refuses(week({ postponed: undefined }));
+    refuses(week({ removed: [planned4({ weekNumber: 3 })] }));
+    refuses(week({ postponed: [planned4({ day: '2026-12-20' })] }));
+    refuses(week({ postponed: [planned4(), planned4()] }));
+  });
+
+  it('shows what changes in the sessions it keeps, as the server writes it', () => {
+    const revised = ['Squat : 3 × 10 à 16 kg → 8 × 10 à 40 kg'];
+    expect(trainingCardSchema.parse(week({ changes: [], revised }))).toEqual(
+      week({ changes: [], revised }),
+    );
+    refuses(week({ revised: undefined }));
+    refuses(week({ revised: [' \u200B '] }));
+    refuses(week({ revised: ['a'.repeat(MAX_TRAINING_CHANGE_LENGTH + 1)] }));
+    refuses(
+      week({ revised: Array.from({ length: MAX_TRAINING_CARD_CHANGES + 1 }, () => 'Squat') }),
+    );
+  });
+
+  it('caps the changes, none needed when it postpones or removes a session', () => {
     refuses(week({ changes: [] }));
+    accepts(week({ changes: [], removed: [planned4()] }));
+    accepts(week({ changes: [], postponed: [planned4()] }));
     const many = Array.from({ length: MAX_TRAINING_CARD_CHANGES }, () => changes[0]);
     accepts(week({ changes: many }));
     refuses(week({ changes: [...many, changes[0]] }));
@@ -216,11 +267,26 @@ describe('trainingCardSchema · week', () => {
     refuses(week({ sessions: [planned({ day: '2026-12-28' })] }));
     refuses(week({ sessions: [planned({ day: '2026-12-20' })] }));
     accepts(week({ sessions: [] }));
-    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () =>
-      planned({ day: '2026-12-22' }),
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, (_, i) =>
+      planned({ day: `2026-12-${String(21 + Math.floor(i / 2))}` }),
     );
     accepts(week({ sessions }));
     refuses(week({ sessions: [...sessions, planned({ day: '2026-12-22' })] }));
+  });
+
+  it('holds two sessions a day at most', () => {
+    const day = planned({ day: '2026-12-22' });
+    accepts(week({ sessions: [day, day] }));
+    refuses(week({ sessions: [day, day, day] }));
+  });
+
+  it('refuses the same exercise of the catalog twice in a session, as the server does', () => {
+    refuses(week({ sessions: [planned({ day: '2026-12-23', exercises: [exercise, exercise] })] }));
+    accepts(
+      week({
+        sessions: [planned({ day: '2026-12-23' }), planned({ day: '2026-12-24' })],
+      }),
+    );
   });
 });
 
@@ -480,6 +546,26 @@ describe('trainingCardSchema · pain', () => {
       pain: { ...fields, id: null, zone: 'a'.repeat(61) },
     });
     refuses({ kind: 'pain', operation: 'delete', pain: { id: ID, ...fields } });
+  });
+
+  it('shows a reading of a pain asked any time, from 0 to 10', () => {
+    accepts({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields }, check: 4 });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields } });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: null, ...fields }, check: 4 });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields }, check: 11 });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields }, check: 2.5 });
+  });
+
+  it('notes a reading with a pain added or changed, never with one closed', () => {
+    accepts({ kind: 'pain', operation: 'create', pain: { id: null, ...fields }, check: 3 });
+    accepts({
+      kind: 'pain',
+      operation: 'update',
+      pain: { id: ID, ...fields },
+      before: { trigger: 'La descente' },
+      check: 0,
+    });
+    refuses({ kind: 'pain', operation: 'resolve', pain: { id: ID, ...fields }, check: 1 });
   });
 
   it('refuses what came before on a creation', () => {

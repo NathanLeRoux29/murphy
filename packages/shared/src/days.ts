@@ -20,6 +20,9 @@ function utcMidnight(day: string): number {
   return Date.UTC(Number(year), Number(month) - 1, Number(dayOfMonth));
 }
 
+/** The days a week spans: its first, and six more. */
+export const DAYS_IN_A_WEEK = 7;
+
 /** The day `count` days after `day` (before, when negative), as `YYYY-MM-DD`. */
 export function addDays(day: string, count: number): string {
   return new Date(utcMidnight(day) + count * DAY_MS).toISOString().slice(0, 10);
@@ -31,3 +34,12 @@ export function daysBetween(from: string, to: string): number {
 }
 
 export type CalendarDay = z.infer<typeof calendarDaySchema>;
+
+/** The days of the week `weekNumber` of a program starting on `startDay`: its first and its last. */
+export function programWeekDays(
+  startDay: string,
+  weekNumber: number,
+): { first: string; last: string } {
+  const first = addDays(startDay, (weekNumber - 1) * DAYS_IN_A_WEEK);
+  return { first, last: addDays(first, DAYS_IN_A_WEEK - 1) };
+}

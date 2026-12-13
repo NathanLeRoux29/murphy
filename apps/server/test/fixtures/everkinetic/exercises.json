@@ -1,0 +1,62 @@
+[
+  {
+    "id": "0001",
+    "name": "bench-press",
+    "title": "Bench Press",
+    "primer": "This is an exercise for the chest.",
+    "type": "compound",
+    "primary": ["pectoralis major"],
+    "secondary": ["triceps brachii"],
+    "equipment": ["barbell", "flat bench"],
+    "steps": ["<h3></h3>", "Lie on a flat bench.", "Lower the bar to your chest."],
+    "tips": [],
+    "references": [],
+    "svg": ["svg/0001-relaxation.svg", "svg/0001-tension.svg"],
+    "png": []
+  },
+  {
+    "id": "0002",
+    "name": "barbell-squat",
+    "title": "Barbell Squat",
+    "primer": "",
+    "type": "compound",
+    "primary": ["quadriceps"],
+    "secondary": ["glutaeus maximus"],
+    "equipment": ["barbell"],
+    "steps": ["Place the bar on your shoulders.", "Squat down."],
+    "tips": [],
+    "references": [],
+    "svg": ["svg/0002-relaxation.svg", "svg/0002-tension.svg"],
+    "png": []
+  },
+  {
+    "id": "0003",
+    "name": "bench-press",
+    "title": "Bench Press (again)",
+    "primer": "",
+    "type": "compound",
+    "primary": ["pectoralis major"],
+    "secondary": [],
+    "equipment": ["barbell"],
+    "steps": ["A duplicate of the bench press."],
+    "tips": [],
+    "references": [],
+    "svg": [],
+    "png": []
+  },
+  {
+    "id": "0004",
+    "name": "seated-curl",
+    "title": "Seated Curl",
+    "primer": "",
+    "type": "isolation",
+    "primary": ["biceps brachii", "Forearm"],
+    "secondary": [],
+    "equipment": ["Dumbbell", "dumbbells"],
+    "steps": ["Sit on a bench.&nbsp;", "&nbsp;", "Curl the dumbbell & squeeze."],
+    "tips": [],
+    "references": [],
+    "svg": ["svg/0004-tension.svg"],
+    "png": []
+  }
+]

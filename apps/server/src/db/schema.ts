@@ -357,3 +357,291 @@ export const greetings = sqliteTable(
     ),
   ],
 );
+
+/**
+ * The catalog of exercises: the entries of Everkinetic, imported by `exercises:import` with their
+ * French texts, and later those Murphy adds (`murphy`, never with a drawing). The lists (steps,
+ * mistakes, muscles, equipment) are JSON arrays of texts, read back through the shared schema.
+ * The `*_key` columns hold the French and English names lowercased and without their accents,
+ * for the search alone.
+ */
+export const exercises = sqliteTable(
+  'exercises',
+  {
+    id: text('id').primaryKey(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    /** Whether the texts are French, or kept in English for want of a translation. */
+    translated: integer('translated', { mode: 'boolean' }).notNull(),
+    steps: text('steps').notNull(),
+    mistakes: text('mistakes').notNull(),
+    primaryMuscles: text('primary_muscles').notNull(),
+    secondaryMuscles: text('secondary_muscles').notNull(),
+    equipment: text('equipment').notNull(),
+    level: text('level', { enum: ['beginner', 'intermediate', 'advanced'] }),
+    /** The drawings of the start and of the end, relative to the data folder: both or none. */
+    imageStart: text('image_start'),
+    imageEnd: text('image_end'),
+    source: text('source', { enum: ['everkinetic', 'murphy'] }).notNull(),
+    license: text('license'),
+    nameKey: text('name_key').notNull(),
+    primaryMusclesKey: text('primary_muscles_key').notNull(),
+    secondaryMusclesKey: text('secondary_muscles_key').notNull(),
+    equipmentKey: text('equipment_key').notNull(),
+  },
+  (table) => [
+    uniqueIndex('exercises_slug_unique').on(table.slug),
+    check('exercises_source_check', sql`${table.source} IN ('everkinetic', 'murphy')`),
+    check(
+      'exercises_level_check',
+      sql`${table.level} IS NULL OR ${table.level} IN ('beginner', 'intermediate', 'advanced')`,
+    ),
+    check(
+      'exercises_images_check',
+      sql`(${table.imageStart} IS NULL) = (${table.imageEnd} IS NULL) AND (${table.source} = 'everkinetic' OR ${table.imageStart} IS NULL)`,
+    ),
+    check(
+      'exercises_license_check',
+      sql`${table.source} = 'murphy' OR ${table.license} IS NOT NULL`,
+    ),
+  ],
+);
+
+/*
+ * The training (#325): the owner's profile, the pains followed, the programs and their sessions,
+ * and what was done of them. The days are `YYYY-MM-DD` and the hours `HH:mm`, local to the
+ * server's time zone; the instants are milliseconds since the epoch. The pains and the feelings
+ * are health data: they stay in the base, out of every journal and every error message. The
+ * catalog of exercises (`exercises`) is another table (#326).
+ */
+
+/**
+ * The training profile of the owner, one row at most (`id` is always 1). Its equipment and its
+ * availability are JSON, as `trainingProfileRequestSchema` validated them.
+ */
+export const trainingProfile = sqliteTable(
+  'training_profile',
+  {
+    id: integer('id').primaryKey(),
+    goal: text('goal').notNull(),
+    goalDay: text('goal_day'),
+    level: text('level', { enum: ['beginner', 'intermediate', 'advanced'] }).notNull(),
+    /** JSON list of short texts. */
+    equipment: text('equipment').notNull(),
+    /** JSON object: sessions a week, longest weekday and weekend, days never available. */
+    availability: text('availability').notNull(),
+    /** The day of the week of the weekly review, `0` for Sunday, and its hour. */
+    reviewWeekday: integer('review_weekday').notNull(),
+    reviewTime: text('review_time').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    check('training_profile_single_row', sql`${table.id} = 1`),
+    check(
+      'training_profile_level_check',
+      sql`${table.level} IN ('beginner', 'intermediate', 'advanced')`,
+    ),
+  ],
+);
+
+/** A pain the training follows, `active` until the owner closes it (`resolved`). */
+export const trainingPains = sqliteTable(
+  'training_pains',
+  {
+    id: text('id').primaryKey(),
+    zone: text('zone').notNull(),
+    description: text('description'),
+    /** Since when, as the owner says it. */
+    since: text('since'),
+    /** What wakes it up, as the owner says it. */
+    wakesUp: text('wakes_up'),
+    status: text('status', { enum: ['active', 'resolved'] }).notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [check('training_pains_status_check', sql`${table.status} IN ('active', 'resolved')`)],
+);
+
+/**
+ * A program: its phases are JSON, as `trainingProgramSchema` validated them. One only is
+ * `active`, which the partial unique index keeps; the others are `archived`.
+ */
+export const trainingPrograms = sqliteTable(
+  'training_programs',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    goal: text('goal').notNull(),
+    startDay: text('start_day').notNull(),
+    weeks: integer('weeks').notNull(),
+    phases: text('phases').notNull(),
+    status: text('status', { enum: ['active', 'archived'] }).notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('training_programs_one_active')
+      .on(table.status)
+      .where(sql`${table.status} = 'active'`),
+    check('training_programs_status_check', sql`${table.status} IN ('active', 'archived')`),
+  ],
+);
+
+/**
+ * A session of a program, in its week. Moved, it keeps the day it was first planned on
+ * (`originalDay`); its run blocks are JSON, as `trainingRunBlockSchema` validated them.
+ */
+export const trainingSessions = sqliteTable(
+  'training_sessions',
+  {
+    id: text('id').primaryKey(),
+    programId: text('program_id')
+      .notNull()
+      .references(() => trainingPrograms.id, { onDelete: 'cascade' }),
+    weekNumber: integer('week_number').notNull(),
+    day: text('day').notNull(),
+    time: text('time'),
+    type: text('type', { enum: ['gym', 'home', 'run', 'trail'] }).notNull(),
+    title: text('title').notNull(),
+    plannedMinutes: integer('planned_minutes').notNull(),
+    why: text('why'),
+    status: text('status', { enum: ['planned', 'done', 'skipped'] }).notNull(),
+    originalDay: text('original_day'),
+    calendarEventId: text('calendar_event_id'),
+    runBlocks: text('run_blocks').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('training_sessions_program_week_idx').on(table.programId, table.weekNumber),
+    check('training_sessions_type_check', sql`${table.type} IN ('gym', 'home', 'run', 'trail')`),
+    check('training_sessions_status_check', sql`${table.status} IN ('planned', 'done', 'skipped')`),
+  ],
+);
+
+/**
+ * An exercise of a session, at its position. `exerciseId` names an entry of the catalog, or
+ * nothing for a free exercise: a plain text without a foreign key, for the catalog (`exercises`,
+ * #326) comes in another migration; the name is kept here all the same. The load is in grams, an
+ * integer: 0.05 kg steps without any rounding.
+ */
+export const trainingSessionExercises = sqliteTable(
+  'training_session_exercises',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => trainingSessions.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    exerciseId: text('exercise_id'),
+    name: text('name').notNull(),
+    sets: integer('sets').notNull(),
+    reps: integer('reps'),
+    durationSeconds: integer('duration_seconds'),
+    loadGrams: integer('load_grams'),
+    restSeconds: integer('rest_seconds').notNull(),
+    painTip: text('pain_tip'),
+  },
+  (table) => [
+    unique('training_session_exercises_session_position_unique').on(
+      table.sessionId,
+      table.position,
+    ),
+    index('training_session_exercises_exercise_id_idx').on(table.exerciseId),
+  ],
+);
+
+/** A set done of an exercise of a session: one per set number, sent again it is replaced. */
+export const trainingSetLogs = sqliteTable(
+  'training_set_logs',
+  {
+    id: text('id').primaryKey(),
+    sessionExerciseId: text('session_exercise_id')
+      .notNull()
+      .references(() => trainingSessionExercises.id, { onDelete: 'cascade' }),
+    setNumber: integer('set_number').notNull(),
+    reps: integer('reps'),
+    loadGrams: integer('load_grams'),
+    durationSeconds: integer('duration_seconds'),
+    at: integer('at').notNull(),
+  },
+  (table) => [
+    unique('training_set_logs_exercise_set_unique').on(table.sessionExerciseId, table.setNumber),
+  ],
+);
+
+/** The run noted of a session, one at most. */
+export const trainingRunLogs = sqliteTable('training_run_logs', {
+  sessionId: text('session_id')
+    .primaryKey()
+    .references(() => trainingSessions.id, { onDelete: 'cascade' }),
+  distanceMeters: integer('distance_meters'),
+  durationSeconds: integer('duration_seconds').notNull(),
+  elevationGainMeters: integer('elevation_gain_meters'),
+  intervalsDone: integer('intervals_done'),
+  note: text('note'),
+});
+
+/** The feeling at the end of a session, one at most. */
+export const trainingFeedback = sqliteTable(
+  'training_feedback',
+  {
+    sessionId: text('session_id')
+      .primaryKey()
+      .references(() => trainingSessions.id, { onDelete: 'cascade' }),
+    difficulty: integer('difficulty').notNull(),
+    form: text('form', { enum: ['tired', 'normal', 'fresh'] }).notNull(),
+    note: text('note'),
+    at: integer('at').notNull(),
+  },
+  (table) => [
+    check('training_feedback_form_check', sql`${table.form} IN ('tired', 'normal', 'fresh')`),
+  ],
+);
+
+/**
+ * A reading of a pain: `during` a session or a `check`, an intensity from 0 to 10; the
+ * `next_morning` after a session, a trend. One reading `during` and one `next_morning` at most
+ * for a pain and a session: sent again, it is replaced.
+ */
+export const trainingPainLogs = sqliteTable(
+  'training_pain_logs',
+  {
+    id: text('id').primaryKey(),
+    painId: text('pain_id')
+      .notNull()
+      .references(() => trainingPains.id, { onDelete: 'cascade' }),
+    at: integer('at').notNull(),
+    moment: text('moment', { enum: ['during', 'next_morning', 'check'] }).notNull(),
+    intensity: integer('intensity'),
+    trend: text('trend', { enum: ['better', 'same', 'worse'] }),
+    sessionId: text('session_id').references(() => trainingSessions.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    index('training_pain_logs_pain_at_idx').on(table.painId, table.at),
+    index('training_pain_logs_session_idx').on(table.sessionId),
+    uniqueIndex('training_pain_logs_session_moment_unique')
+      .on(table.painId, table.sessionId, table.moment)
+      .where(sql`${table.moment} IN ('during', 'next_morning')`),
+    check(
+      'training_pain_logs_value_check',
+      sql`(${table.moment} IN ('during', 'check') AND ${table.intensity} IS NOT NULL AND ${table.trend} IS NULL) OR (${table.moment} = 'next_morning' AND ${table.trend} IN ('better', 'same', 'worse') AND ${table.intensity} IS NULL)`,
+    ),
+    check(
+      'training_pain_logs_session_check',
+      sql`${table.moment} = 'check' OR ${table.sessionId} IS NOT NULL`,
+    ),
+  ],
+);
+
+/**
+ * The cards of the training whose write is done, by their action: written in the same transaction
+ * as the write, so that the action confirmed again (the server stopped before it was finished)
+ * answers done without writing twice. Gone with its action.
+ */
+export const trainingCardWrites = sqliteTable('training_card_writes', {
+  actionId: text('action_id')
+    .primaryKey()
+    .references(() => actions.id, { onDelete: 'cascade' }),
+  createdAt: integer('created_at').notNull(),
+});

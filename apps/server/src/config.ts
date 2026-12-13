@@ -10,6 +10,9 @@ const COMPLETIONS_SUFFIX = '/chat/completions';
 // Node clamps larger timer delays to 1 ms.
 export const MAX_TIMER_MS = 2147483647;
 
+/** The base when `DB_PATH` is not set; the commands of the server read it too. */
+export const DEFAULT_DB_PATH = './data/murphy.sqlite';
+
 type LogLevel = (typeof LOG_LEVELS)[number];
 
 export interface Config {
@@ -135,7 +138,7 @@ const schema = z
     ACCESS_TOKEN: accessToken,
     PORT: integer(0, 65535).default(3000),
     HOST: text.default('0.0.0.0'),
-    DB_PATH: text.default('./data/murphy.sqlite'),
+    DB_PATH: text.default(DEFAULT_DB_PATH),
     LLM_IDLE_TIMEOUT_MS: integer(1, MAX_TIMER_MS).default(60000),
     LOG_LEVEL: z
       .enum(LOG_LEVELS, {

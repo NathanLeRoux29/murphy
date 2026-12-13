@@ -22,6 +22,7 @@ import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
+import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
@@ -496,6 +497,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,
+          training: offered(TRAINING_READ_TOOL_NAME),
         }),
         messages,
         signal: controller.signal,

@@ -32,6 +32,8 @@ export interface TestAppOverrides {
   dbPath?: string;
   /** The folder of the photos; a new temporary folder by default, removed after the test. */
   photosDir?: string;
+  /** The data folder (the drawings of the catalog); a new temporary folder by default. */
+  dataDir?: string;
   /** Environment variables merged into the test config before `loadConfig`. */
   env?: Record<string, string>;
   timers?: Timers;
@@ -52,6 +54,7 @@ export interface TestApp {
   app: FastifyInstance;
   db: Db;
   photosDir: string;
+  dataDir: string;
   authHeaders: { authorization: string };
 }
 
@@ -86,6 +89,15 @@ function temporaryPhotosDir(): string {
   return path.join(root, 'photos');
 }
 
+/** A data folder of its own, created empty, removed after the test. */
+function temporaryDataDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-data-'));
+  onTestFinished(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
 /** Builds the real app on an in-memory database by default; closed automatically after each test. */
 export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<TestApp> {
   const config = testConfig(overrides);
@@ -97,6 +109,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     db.close();
   });
   const photosDir = overrides.photosDir ?? temporaryPhotosDir();
+  const dataDir = overrides.dataDir ?? temporaryDataDir();
   // The calendar reports in the app's log, which comes with the app: nothing is read before.
   const built: { app?: FastifyInstance } = {};
   const calendar =
@@ -113,6 +126,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     config,
     db,
     photosDir,
+    dataDir,
     llm: overrides.llm ?? stubLlm(),
     tools: createToolRegistry([
       ...createProductionTools({ web: overrides.web }).all(),
@@ -127,7 +141,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
   built.app = app;
   // Cleanups run in reverse order: the app closes before the database.
   onTestFinished(() => app.close());
-  return { app, db, photosDir, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };
+  return { app, db, photosDir, dataDir, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };
 }
 
 export interface TestServer extends TestApp {
