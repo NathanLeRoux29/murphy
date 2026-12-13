@@ -358,6 +358,55 @@ export const greetings = sqliteTable(
   ],
 );
 
+/**
+ * The catalog of exercises: the entries of Everkinetic, imported by `exercises:import` with their
+ * French texts, and later those Murphy adds (`murphy`, never with a drawing). The lists (steps,
+ * mistakes, muscles, equipment) are JSON arrays of texts, read back through the shared schema.
+ * The `*_key` columns hold the French and English names lowercased and without their accents,
+ * for the search alone.
+ */
+export const exercises = sqliteTable(
+  'exercises',
+  {
+    id: text('id').primaryKey(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    /** Whether the texts are French, or kept in English for want of a translation. */
+    translated: integer('translated', { mode: 'boolean' }).notNull(),
+    steps: text('steps').notNull(),
+    mistakes: text('mistakes').notNull(),
+    primaryMuscles: text('primary_muscles').notNull(),
+    secondaryMuscles: text('secondary_muscles').notNull(),
+    equipment: text('equipment').notNull(),
+    level: text('level', { enum: ['beginner', 'intermediate', 'advanced'] }),
+    /** The drawings of the start and of the end, relative to the data folder: both or none. */
+    imageStart: text('image_start'),
+    imageEnd: text('image_end'),
+    source: text('source', { enum: ['everkinetic', 'murphy'] }).notNull(),
+    license: text('license'),
+    nameKey: text('name_key').notNull(),
+    primaryMusclesKey: text('primary_muscles_key').notNull(),
+    secondaryMusclesKey: text('secondary_muscles_key').notNull(),
+    equipmentKey: text('equipment_key').notNull(),
+  },
+  (table) => [
+    uniqueIndex('exercises_slug_unique').on(table.slug),
+    check('exercises_source_check', sql`${table.source} IN ('everkinetic', 'murphy')`),
+    check(
+      'exercises_level_check',
+      sql`${table.level} IS NULL OR ${table.level} IN ('beginner', 'intermediate', 'advanced')`,
+    ),
+    check(
+      'exercises_images_check',
+      sql`(${table.imageStart} IS NULL) = (${table.imageEnd} IS NULL) AND (${table.source} = 'everkinetic' OR ${table.imageStart} IS NULL)`,
+    ),
+    check(
+      'exercises_license_check',
+      sql`${table.source} = 'murphy' OR ${table.license} IS NOT NULL`,
+    ),
+  ],
+);
+
 /*
  * The training (#325): the owner's profile, the pains followed, the programs and their sessions,
  * and what was done of them. The days are `YYYY-MM-DD` and the hours `HH:mm`, local to the
