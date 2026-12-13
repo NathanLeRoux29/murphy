@@ -19,6 +19,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Dot,
   SquarePen,
   TriangleAlert,
   X,
@@ -27,10 +28,13 @@ import {
 /**
  * The body of a card of Murphy's training tools (maquette de l'étape Entraînement, sections 4, 5,
  * 7 et 8): the bold line of what it acts on, then its lines — the changes in green when they add,
- * in yellow when they take away, postpone or remove, a pain above 5 out of 10 in red, each with
- * its icon and read as a whole by screen readers, never by its color alone —, a value before
- * struck out above the new one, the note of the agenda, the sessions it plans on demand, and the
- * program it archives written out in yellow above the buttons. Plain text, always.
+ * in yellow when they take away, postpone or remove, a neutral dot when neither, a check for a
+ * session kept, a pain above 5 out of 10 in red, each with its icon and read as a whole by screen
+ * readers, never by its color alone —, a value before struck out above the new one, the note of
+ * the agenda, the sessions it plans on demand, and the profile it replaces and the program it
+ * archives written out in yellow above the buttons. Plain text, always, never cut: the texts that
+ * carry the words of the model or the server (`-title`, `-line-N-text`, `-line-N-old`,
+ * `-plan-text`, `-warn-text`) are shown as written, arrows and signs included.
  */
 
 /** The icon and the color of each tone; `null`: a plain line, no icon. */
@@ -41,7 +45,8 @@ const TONES: Record<
   plain: null,
   up: { icon: ArrowUp, color: colors.success, iconColor: colors.success },
   down: { icon: ArrowDown, color: colors.warning, iconColor: colors.warning },
-  same: { icon: Check, color: colors.text, iconColor: colors.textSecondary },
+  same: { icon: Dot, color: colors.text, iconColor: colors.textSecondary },
+  kept: { icon: Check, color: colors.text, iconColor: colors.textSecondary },
   postponed: { icon: ArrowRight, color: colors.warning, iconColor: colors.warning },
   removed: { icon: X, color: colors.warning, iconColor: colors.warning },
   revised: { icon: SquarePen, color: colors.text, iconColor: colors.textSecondary },
@@ -65,11 +70,20 @@ function Line({ testID, line }: { testID: string; line: TrainingLine }) {
     <View testID={testID} accessible accessibilityLabel={line.label} style={styles.line}>
       {tone !== null && (
         <View style={styles.icon}>
-          <Icon icon={tone.icon} size={iconSize.small} color={tone.iconColor} />
+          <Icon
+            icon={tone.icon}
+            size={iconSize.small}
+            color={tone.iconColor}
+            testID={`${testID}-icon`}
+          />
         </View>
       )}
       <View style={styles.lineText}>
-        {line.old !== undefined && <Text style={[styles.text, styles.old]}>{line.old}</Text>}
+        {line.old !== undefined && (
+          <Text testID={`${testID}-old`} style={[styles.text, styles.old]}>
+            {line.old}
+          </Text>
+        )}
         <Text
           testID={`${testID}-text`}
           style={[styles.text, line.old !== undefined && styles.newText, { color }]}
@@ -81,16 +95,22 @@ function Line({ testID, line }: { testID: string; line: TrainingLine }) {
   );
 }
 
-function PlanSession({ session }: { session: TrainingPlanItem }) {
+/** A session planned; each of its texts is `<testID>-text`: it carries the model's words. */
+function PlanSession({ testID, session }: { testID: string; session: TrainingPlanItem }) {
+  const textID = `${testID}-text`;
   return (
     <View style={styles.session}>
       <View accessible accessibilityLabel={session.label}>
-        <Text style={styles.sessionWhen}>{session.when}</Text>
-        <Text style={styles.sessionTitle}>{session.title}</Text>
+        <Text testID={textID} style={styles.sessionWhen}>
+          {session.when}
+        </Text>
+        <Text testID={textID} style={styles.sessionTitle}>
+          {session.title}
+        </Text>
       </View>
       {session.details.map((detail, index) => (
         // Their place is their key: the plan never changes under a card.
-        <Text key={index} style={styles.sessionDetail}>
+        <Text key={index} testID={textID} style={styles.sessionDetail}>
           {detail}
         </Text>
       ))}
@@ -111,7 +131,11 @@ export function TrainingCardBody({
     plan === null ? '' : open ? plan.toggle.replace(/^Voir/u, 'Masquer') : plan.toggle;
   return (
     <>
-      <Text style={[styles.title, struck && commonStyles.struck]} {...(titleHidden && HIDDEN)}>
+      <Text
+        testID={`${testID}-title`}
+        style={[styles.title, struck && commonStyles.struck]}
+        {...(titleHidden && HIDDEN)}
+      >
         {body.title}
       </Text>
       {body.lines.length > 0 && (
@@ -144,7 +168,7 @@ export function TrainingCardBody({
           {open && (
             <View testID={`${testID}-plan`} style={styles.plan}>
               {plan.sessions.map((session, index) => (
-                <PlanSession key={index} session={session} />
+                <PlanSession key={index} testID={`${testID}-plan`} session={session} />
               ))}
             </View>
           )}
@@ -155,7 +179,9 @@ export function TrainingCardBody({
           <View style={styles.warnIcon}>
             <Icon icon={TriangleAlert} size={iconSize.small} color={colors.warning} />
           </View>
-          <Text style={styles.warnText}>{body.warning}</Text>
+          <Text testID={`${testID}-warn-text`} style={styles.warnText}>
+            {body.warning}
+          </Text>
         </View>
       )}
     </>

@@ -301,7 +301,7 @@ function trainingProgramArguments(today: string): string {
             durationSeconds: null,
             loadKg: 12,
             restSeconds: 90,
-            painTip: null,
+            painTip: 'Descends tant que le genou reste sous 3/10.',
           },
         ],
         runBlocks: [],

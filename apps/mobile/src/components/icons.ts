@@ -18,6 +18,7 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleDot from 'lucide-react-native/icons/circle-dot';
 import Clock from 'lucide-react-native/icons/clock';
+import Dot from 'lucide-react-native/icons/dot';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
 import Footprints from 'lucide-react-native/icons/footprints';
@@ -55,6 +56,7 @@ export {
   ChevronRight,
   CircleDot,
   Clock,
+  Dot,
   Dumbbell,
   EllipsisVertical,
   Footprints,

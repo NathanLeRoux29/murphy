@@ -1,12 +1,12 @@
 import type {
   Action,
   TrainingCard,
+  TrainingChange,
   TrainingFeedback,
   TrainingLevel,
   TrainingPlannedSession,
   TrainingRunBlock,
   TrainingRunDone,
-  TrainingSetDone,
 } from '@murphy/shared';
 
 import type { ActionContent, FoldedLine } from './actionCard';
@@ -20,18 +20,27 @@ import { frenchDateLong, frenchDateShort } from './calendarCard';
  * never Markdown.
  */
 
-/** The card of the training an action carries, `null` for any other action. */
+/**
+ * The card of the training an action carries, `null` for any other action — and for a program
+ * card of a server before `addedPainZones`, which it always writes: such a card told what else
+ * confirming writes (the program archived, the pains added, the profile replaced) in its detail
+ * only, so it is drawn as a generic card, with that detail.
+ */
 export function trainingCard(action: Action): TrainingCard | null {
-  return action.proposal.training ?? null;
+  const card = action.proposal.training;
+  if (card === undefined) return null;
+  return card.kind === 'program' && card.addedPainZones === undefined ? null : card;
 }
 
 /**
- * How a line of a card reads: `plain`; the tones of a change, `up` (green), `down` (yellow) and
- * `same`; a session `postponed` or `removed` (yellow), a session kept and `revised`; a pain
- * `high`, above 5 out of 10 (red). The color only adds to the words.
+ * How a line of a card reads: `plain`; the tones of a change, `up` (green), `down` (yellow),
+ * `same` (neither more nor less: an exercise swapped, a rest changed, a tip revised) and `kept`
+ * (a change `same` that keeps a session as it is, « … : gardée »); a session `postponed` or
+ * `removed` (yellow), a session kept and `revised`; a pain `high`, above 5 out of 10 (red). The
+ * color only adds to the words.
  */
 export type TrainingLineTone =
-  'plain' | 'up' | 'down' | 'same' | 'postponed' | 'removed' | 'revised' | 'high';
+  'plain' | 'up' | 'down' | 'same' | 'kept' | 'postponed' | 'removed' | 'revised' | 'high';
 
 export interface TrainingLine {
   tone: TrainingLineTone;
@@ -56,7 +65,7 @@ export interface TrainingBody {
   /** The bold line: the program, the sessions of the week, the session, the pain. */
   title: string;
   lines: TrainingLine[];
-  /** Written out in yellow above the buttons: the program the new one archives. */
+  /** Written out in yellow above the buttons: the profile replaced, the program archived. */
   warning: string | null;
   /** A discreet line under the others: the agenda that follows, the session that turns done. */
   note: string | null;
@@ -132,8 +141,9 @@ const paceText = (seconds: number) =>
 /** A word counted: « 1 séance », « 2 séances ». */
 const counted = (count: number, word: string) => `${String(count)} ${word}${count > 1 ? 's' : ''}`;
 
-/** The days of a week, for the eye: « du 21 au 27 déc. », « du 28 déc. au 3 janv. ». */
+/** The days of a week, for the eye: « du 21 au 27 déc. », « du 28 déc. au 3 janv. », « le dim. 27 déc. ». */
 function spanShort(first: string, last: string): string {
+  if (first === last) return `le ${frenchDateShort(first)}`;
   const end = frenchDateShort(last).split(' ').slice(1).join(' ');
   const start = frenchDateShort(first).split(' ').slice(1);
   const sameMonth = first.slice(0, 7) === last.slice(0, 7);
@@ -142,15 +152,40 @@ function spanShort(first: string, last: string): string {
 
 /** The days of a week, for screen readers: « du lundi 21 décembre au dimanche 27 décembre ». */
 const spanLong = (first: string, last: string) =>
-  `du ${frenchDateLong(first)} au ${frenchDateLong(last)}`;
+  first === last
+    ? `le ${frenchDateLong(first)}`
+    : `du ${frenchDateLong(first)} au ${frenchDateLong(last)}`;
 
-/** An exercise planned: « Squat avec haltères : 3 séries de 10 à 16 kg, repos 1 min 30 ». */
-function plannedExercise(exercise: TrainingPlannedSession['exercises'][number]): string {
-  const each =
-    exercise.reps === null ? secondsText(exercise.durationSeconds ?? 0) : String(exercise.reps);
-  const load = exercise.loadKg === null ? '' : ` à ${kgText(exercise.loadKg)}`;
+/** The weeks of a phase: « semaine 1 », « semaines 1 à 3 ». */
+const phaseWeeks = (phase: { startWeek: number; endWeek: number }) =>
+  phase.startWeek === phase.endWeek
+    ? `semaine ${String(phase.startWeek)}`
+    : `semaines ${String(phase.startWeek)} à ${String(phase.endWeek)}`;
+
+/**
+ * What a set does, never read as a range: « 10 répétitions », « 0 répétition », « 45 s », then
+ * its load, « à 16 kg ».
+ */
+function setMeasure(set: {
+  reps: number | null;
+  durationSeconds: number | null;
+  loadKg: number | null;
+}): string {
+  const measure =
+    set.reps === null ? secondsText(set.durationSeconds ?? 0) : counted(set.reps, 'répétition');
+  return set.loadKg === null ? measure : `${measure} à ${kgText(set.loadKg)}`;
+}
+
+/**
+ * An exercise planned: « Squat avec haltères : 3 séries de 10 répétitions à 16 kg, repos 1 min 30 »,
+ * then its tip for a pain, « Conseil si douleur : … ».
+ */
+function plannedExercise(exercise: TrainingPlannedSession['exercises'][number]): string[] {
   const rest = exercise.restSeconds === 0 ? '' : `, repos ${secondsText(exercise.restSeconds)}`;
-  return `${exercise.name} : ${counted(exercise.sets, 'série')} de ${each}${load}${rest}`;
+  return [
+    `${exercise.name} : ${counted(exercise.sets, 'série')} de ${setMeasure(exercise)}${rest}`,
+    ...(exercise.painTip === null ? [] : [`Conseil si douleur : ${exercise.painTip}`]),
+  ];
 }
 
 /** A block of a run: « Côtes : 6 fois 400 m, de 5:00 à 5:20 /km · Dur mais tenable ». */
@@ -176,7 +211,7 @@ function planItem(session: TrainingPlannedSession): TrainingPlanItem {
     title: `${session.title} · ${length}`,
     label: `${whenLong(session.day, session.time)} : ${session.title}, ${length}`,
     details: [
-      ...session.exercises.map(plannedExercise),
+      ...session.exercises.flatMap(plannedExercise),
       ...session.runBlocks.map(runBlock),
       ...(session.why === null ? [] : [`Pourquoi : ${session.why}`]),
     ],
@@ -192,8 +227,26 @@ function sessionsSummary(sessions: readonly TrainingPlannedSession[]): string {
 /** A line read as it is written. */
 const plain = (text: string): TrainingLine => ({ tone: 'plain', text, label: text });
 
-/** What screen readers hear before a change, by its tone. */
-const TONE_WORDS = { up: 'En hausse', down: 'En baisse', same: 'Sans changement' } as const;
+/** What screen readers hear before a change, by its tone: neutral when neither more nor less. */
+const TONE_WORDS = {
+  up: 'En hausse',
+  down: 'En baisse',
+  same: 'Changement',
+  kept: 'Sans changement',
+} as const;
+
+/** A change that keeps a session as it is: « Salle mercredi : gardée ». */
+const KEPT = /\bgardée?s?\.?$/u;
+
+/** The line the server writes past the cap of the changes: « Et 3 autres changements ». */
+const MORE_CHANGES = /^Et \d+ autres changements$/u;
+
+/** A change of a card, by its tone; the line past the cap read as it is. */
+function changeOf(change: TrainingChange): TrainingLine {
+  if (MORE_CHANGES.test(change.text)) return plain(change.text);
+  const tone = change.tone === 'same' && KEPT.test(change.text) ? 'kept' : change.tone;
+  return { tone, text: change.text, label: `${TONE_WORDS[tone]} : ${change.text}` };
+}
 
 /** A pain out of 10: red above 5, said in words too. */
 function painLine(text: string, value: number): TrainingLine {
@@ -226,20 +279,22 @@ const calendarNote = (follows: boolean) => (follows ? 'L’événement de l’ag
 
 const NO_PLAN = { warning: null, note: null, plan: null } as const;
 
+/** The sentences of a warning, one after the other; `null` when there is none. */
+function warningOf(sentences: readonly (string | null)[]): string | null {
+  const said = sentences.filter((sentence) => sentence !== null);
+  return said.length === 0 ? null : said.join(' ');
+}
+
 /** The body of « Créer le programme ». */
 function programBody(card: Extract<TrainingCard, { kind: 'program' }>): TrainingBody {
   const { profile } = card;
   const { availability } = profile;
-  const phases = card.phases
-    .map(
-      (phase) => `${phase.name} (semaines ${String(phase.startWeek)} à ${String(phase.endWeek)})`,
-    )
-    .join(', ');
+  const phases = card.phases.map((phase) => `${phase.name} (${phaseWeeks(phase)})`).join(', ');
   const added = card.addedPainZones ?? [];
   const excluded = availability.excludedWeekdays.map((weekday) => WEEKDAYS[weekday] ?? '');
   const lines = [
     `Objectif : ${card.goal}`,
-    `${String(card.weeks)} semaines à partir du ${frenchDateShort(card.startDay)}`,
+    `${counted(card.weeks, 'semaine')} à partir du ${frenchDateShort(card.startDay)}`,
     `${counted(card.phases.length, 'phase')} : ${phases}`,
     `Semaine 1 : ${sessionsSummary(card.sessions)}`,
     ...(card.painZones.length === 0 ? [] : [`Renfo ciblé : ${card.painZones.join(', ')}`]),
@@ -256,7 +311,10 @@ function programBody(card: Extract<TrainingCard, { kind: 'program' }>): Training
   return {
     title: card.title,
     lines: lines.map(plain),
-    warning: card.archivedTitle === undefined ? null : `« ${card.archivedTitle} » sera archivé.`,
+    warning: warningOf([
+      card.profileReplaced === true ? 'Ton profil sera remplacé.' : null,
+      card.archivedTitle === undefined ? null : `« ${card.archivedTitle} » sera archivé.`,
+    ]),
     note: null,
     plan: { toggle: 'Voir la semaine type', sessions: card.sessions.map(planItem) },
   };
@@ -276,11 +334,7 @@ function weekBody(card: Extract<TrainingCard, { kind: 'week' }>): TrainingBody {
   return {
     title: card.sessions.length === 0 ? 'Aucune séance prévue' : sessionsSummary(card.sessions),
     lines: [
-      ...card.changes.map((change) => ({
-        tone: change.tone,
-        text: change.text,
-        label: `${TONE_WORDS[change.tone]} : ${change.text}`,
-      })),
+      ...card.changes.map(changeOf),
       ...card.postponed.map((session) => fate(session, 'postponed', next)),
       ...card.removed.map((session) => fate(session, 'removed', 'retirée')),
       ...card.revised.map((text) => ({
@@ -296,12 +350,6 @@ function weekBody(card: Extract<TrainingCard, { kind: 'week' }>): TrainingBody {
         ? null
         : { toggle: 'Voir le détail', sessions: card.sessions.map(planItem) },
   };
-}
-
-/** A set done: « 10 à 16 kg », « 45 s ». */
-function setDone(set: TrainingSetDone): string {
-  const measure = set.reps === null ? secondsText(set.durationSeconds ?? 0) : String(set.reps);
-  return set.loadKg === null ? measure : `${measure} à ${kgText(set.loadKg)}`;
 }
 
 /** A run noted: « Sortie : 6,5 km en 45 min · D+ 80 m · 6 fractions tenues ». */
@@ -324,7 +372,7 @@ function logBody(card: Extract<TrainingCard, { kind: 'session_log' }>): Training
     title: `${session.title} · ${whenShort(session.day, session.time)}`,
     lines: [
       ...card.exercises.map((exercise) =>
-        plain(`${exercise.name} : ${exercise.sets.map(setDone).join(', ')}`),
+        plain(`${exercise.name} : ${exercise.sets.map(setMeasure).join(', ')}`),
       ),
       ...(card.run === null ? [] : [plain(runDone(card.run))]),
       ...(feedback === null
@@ -408,11 +456,7 @@ export function trainingBody(card: TrainingCard): TrainingBody {
     case 'session_adjust':
       return {
         title: `${card.session.title} · ${whenShort(card.session.day, card.session.time)}`,
-        lines: card.changes.map((change) => ({
-          tone: change.tone,
-          text: change.text,
-          label: `${TONE_WORDS[change.tone]} : ${change.text}`,
-        })),
+        lines: card.changes.map(changeOf),
         ...NO_PLAN,
       };
     case 'session_move': {

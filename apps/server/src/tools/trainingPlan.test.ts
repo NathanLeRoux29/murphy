@@ -70,6 +70,7 @@ describe('the planning tools of the training', () => {
         kind: 'program',
         ...programArgs(),
         addedPainZones: ['Genou droit'],
+        profileReplaced: false,
       });
       const { detail } = action?.proposal ?? { detail: '' };
       for (const part of [
@@ -93,6 +94,7 @@ describe('the planning tools of the training', () => {
     it('lists on its card all that confirming writes: profile, pains added, program archived', async () => {
       bench.db.training.createPain({ zone: 'genou droit' });
       bench.seedProgram();
+      bench.db.training.putProfile(PROFILE);
       const { action } = await bench.call(
         programArgs({
           painZones: ['Genou droit', 'Bas du dos'],
@@ -111,16 +113,36 @@ describe('the planning tools of the training', () => {
         'Matériel : salle, haltères',
         'Jours exclus : mercredi, vendredi',
         'Douleurs suivies ajoutées : Bas du dos',
+        'Le profil est enregistré à la place du précédent.',
         '« Remise en forme » sera archivé.',
       ]) {
         expect(detail).toContain(part);
       }
-      // The same on the card the app draws: the program archived, the pains added.
+      // The same on the card the app draws: the program archived, the pains added, the profile
+      // replaced.
       expect(action?.proposal.training).toMatchObject({
         kind: 'program',
         archivedTitle: 'Remise en forme',
         addedPainZones: ['Bas du dos'],
+        profileReplaced: true,
       });
+    });
+
+    it('counts one week, one phase week and one session a week in the singular', async () => {
+      const { action } = await bench.call(
+        programArgs({
+          weeks: 1,
+          phases: [{ name: 'Reprise', startWeek: 1, endWeek: 1 }],
+          profile: { ...PROFILE, availability: { ...PROFILE.availability, sessionsPerWeek: 1 } },
+          sessions: [gym()],
+        }),
+      );
+      const { detail } = action?.proposal ?? { detail: '' };
+      expect(detail).toContain(
+        '1 semaine à partir du lun. 14 déc. · 1 phase : Reprise (semaine 1)',
+      );
+      expect(detail).toContain('Profil : niveau débutant · 1 séance par semaine ·');
+      expect(detail).not.toMatch(/1 semaines|1 séances|semaines 1 à 1/u);
     });
 
     it('archives nothing and adds no pain on its card when there is none to', async () => {
@@ -132,7 +154,8 @@ describe('the planning tools of the training', () => {
       expect(detail).not.toContain('Jours exclus');
       expect(detail).not.toContain('Date visée');
       const card = action?.proposal.training;
-      expect(card).toMatchObject({ kind: 'program', addedPainZones: [] });
+      expect(card).toMatchObject({ kind: 'program', addedPainZones: [], profileReplaced: false });
+      expect(detail).toContain('Le profil est enregistré.');
       expect(card).not.toHaveProperty('archivedTitle');
     });
 
@@ -259,6 +282,7 @@ describe('the planning tools of the training', () => {
         kind: 'program',
         ...programArgs(),
         addedPainZones: ['Genou droit'],
+        profileReplaced: false,
       });
     });
 

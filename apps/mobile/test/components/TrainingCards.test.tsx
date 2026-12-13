@@ -68,6 +68,15 @@ const card = () => screen.getByTestId('action-card');
 /** The line `n` of the card (from 1), read as a whole by screen readers. */
 const line = (n: number) => screen.getByTestId(`action-card-line-${String(n)}`);
 
+/** The Lucide icon the line `n` draws, by its name: `check`, `dot`… */
+function iconOf(n: number): string | undefined {
+  const svg = screen.getByTestId(`action-card-line-${String(n)}-icon`, {
+    includeHiddenElements: true,
+  });
+  const className = String(svg.props['className'] ?? '');
+  return /\blucide-([a-z-]+)/u.exec(className)?.[1];
+}
+
 /** The color of the text of the line `n`. */
 function lineColor(n: number): unknown {
   return flatStyle(within(line(n)).getByTestId(`action-card-line-${String(n)}-text`)).color;
@@ -102,29 +111,41 @@ describe('la carte « Créer le programme »', () => {
     expect(within(card()).queryByText('Le détail écrit par le serveur.')).toBeNull();
   });
 
-  it('écrit en jaune le programme qu’elle archive, en toutes lettres', async () => {
+  it('écrit en jaune le profil qu’elle remplace et le programme qu’elle archive, en toutes lettres', async () => {
     await renderCards([trainingAction(programCard())]);
 
     const warn = screen.getByTestId('action-card-warn');
-    expect(within(warn).getByText('« Remise en forme » sera archivé.')).toBeOnTheScreen();
-    expect(flatStyle(within(warn).getByText('« Remise en forme » sera archivé.')).color).toBe(
-      colors.warning,
-    );
+    const text = 'Ton profil sera remplacé. « Remise en forme » sera archivé.';
+    expect(within(warn).getByText(text)).toBeOnTheScreen();
+    expect(flatStyle(within(warn).getByText(text)).color).toBe(colors.warning);
+  });
+
+  it('d’un serveur d’avant `addedPainZones` : la carte générique, avec le détail du serveur', async () => {
+    await renderCards([
+      trainingAction(programCard({ archivedTitle: undefined, addedPainZones: undefined })),
+    ]);
+
+    expect(within(card()).getByText('Le détail écrit par le serveur.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('action-card-line-1')).toBeNull();
+    expect(screen.queryByTestId('action-card-plan-toggle')).toBeNull();
   });
 
   it('« Voir la semaine type » déplie les séances, puis « Masquer la semaine type »', async () => {
     await renderCards([trainingAction(programCard())]);
 
-    expect(
-      within(card()).queryByText('Squat avec haltères : 3 séries de 10 à 16 kg, repos 1 min 30'),
-    ).toBeNull();
+    const squat = 'Squat avec haltères : 3 séries de 10 répétitions à 16 kg, repos 1 min 30';
+    expect(within(card()).queryByText(squat)).toBeNull();
     const toggle = button('Voir la semaine type');
     expect(toggle.props['accessibilityState']).toMatchObject({ expanded: false });
     await fireEvent.press(toggle);
 
-    expect(
-      within(card()).getByText('Squat avec haltères : 3 séries de 10 à 16 kg, repos 1 min 30'),
-    ).toBeOnTheScreen();
+    expect(within(card()).getByText(squat)).toBeOnTheScreen();
+    // Le conseil pour la douleur, sous l’exercice qu’il concerne.
+    const plan = within(screen.getByTestId('action-card-plan'))
+      .getAllByTestId('action-card-plan-text')
+      .map((text) => text.props['children'] as unknown);
+    const chair = plan.indexOf('Chaise contre le mur : 3 séries de 45 s, repos 1 min');
+    expect(plan[chair + 1]).toBe('Conseil si douleur : Arrête si le genou dépasse 5 sur 10.');
     expect(screen.getByLabelText('samedi 26 décembre : Sortie longue, 1 h 20')).toBeOnTheScreen();
     expect(button('Masquer la semaine type').props['accessibilityState']).toMatchObject({
       expanded: true,
@@ -182,6 +203,40 @@ describe('la carte « Semaine N »', () => {
     expect(button('Voir le détail')).toBeOnTheScreen();
   });
 
+  it('la coche pour une séance gardée seulement', async () => {
+    await renderCards([trainingAction(weekCard())]);
+
+    expect(line(3).props['accessibilityLabel']).toBe('Sans changement : Salle mercredi : gardée');
+    expect(iconOf(3)).toBe('check');
+    expect(iconOf(1)).toBe('arrow-up');
+  });
+
+  it('aux plafonds du serveur : 20 changements, 14 séances reportées et 14 retirées, toutes là', async () => {
+    const session = (n: number) => ({ ...CARD_SESSION, title: `Séance ${String(n)}` });
+    await renderCards([
+      trainingAction(
+        weekCard({
+          changes: [
+            ...Array.from({ length: 19 }, (_, i) => ({
+              tone: 'down' as const,
+              text: `Changement ${String(i + 1)}`,
+            })),
+            { tone: 'same', text: 'Et 4 autres changements' },
+          ],
+          postponed: Array.from({ length: 14 }, (_, i) => session(i + 1)),
+          removed: Array.from({ length: 14 }, (_, i) => session(i + 15)),
+          revised: [],
+        }),
+      ),
+    ]);
+
+    expect(line(20)).toHaveTextContent('Et 4 autres changements');
+    expect(line(20).props['accessibilityLabel']).toBe('Et 4 autres changements');
+    expect(line(34)).toHaveTextContent('Séance 14 (ven. 18 déc., 18 h 30) : reportée en semaine 5');
+    expect(line(48)).toHaveTextContent('Séance 28 (ven. 18 déc., 18 h 30) : retirée');
+    expect(screen.queryByTestId('action-card-line-49')).toBeNull();
+  });
+
   it('en vert ce qui monte, en jaune ce qui baisse, est reporté ou retiré', async () => {
     await renderCards([trainingAction(weekCard())]);
 
@@ -195,6 +250,58 @@ describe('la carte « Semaine N »', () => {
 });
 
 describe('les cartes d’une séance', () => {
+  it('« Ajuster une séance » : un changement ni en plus ni en moins, neutre, sans coche', async () => {
+    await renderCards([
+      trainingAction({
+        kind: 'session_adjust',
+        session: CARD_SESSION,
+        changes: [
+          { tone: 'same', text: 'Squat avec haltères → Fente avant' },
+          { tone: 'same', text: 'Gainage : conseil revu' },
+        ],
+      }),
+    ]);
+
+    expect(line(1).props['accessibilityLabel']).toBe(
+      'Changement : Squat avec haltères → Fente avant',
+    );
+    for (const n of [1, 2]) {
+      expect(iconOf(n)).toBe('dot');
+    }
+  });
+
+  it('un texte du serveur de 120 caractères passe à la ligne, jamais coupé', async () => {
+    const long = `Squat avec haltères : ${'descends plus lentement, '.repeat(4)}`.slice(0, 120);
+    expect(long).toHaveLength(120);
+    await renderCards([
+      trainingAction({
+        kind: 'session_adjust',
+        session: CARD_SESSION,
+        changes: [{ tone: 'up', text: long }],
+      }),
+    ]);
+
+    const text = within(line(1)).getByTestId('action-card-line-1-text');
+    expect(text).toHaveTextContent(long);
+    expect(text.props['numberOfLines']).toBeUndefined();
+  });
+
+  it('un texte du modèle avec du Markdown ou une adresse reste brut : ni gras, ni lien', async () => {
+    const raw = '**Fente avant** : voir https://exemple.fr/fente';
+    await renderCards([
+      trainingAction({
+        kind: 'session_adjust',
+        session: CARD_SESSION,
+        changes: [{ tone: 'same', text: raw }],
+      }),
+    ]);
+
+    expect(within(line(1)).getByTestId('action-card-line-1-text')).toHaveTextContent(raw, {
+      exact: true,
+    });
+    expect(within(card()).queryByRole('link')).toBeNull();
+  });
+
   it('« Déplacer une séance » : l’ancien jour barré, le nouveau, l’agenda qui suit', async () => {
     await renderCards([
       trainingAction({

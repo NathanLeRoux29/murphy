@@ -126,7 +126,10 @@ export function runSession(
   };
 }
 
-/** « Créer le programme »: twelve weeks from Monday 21 December 2026, an old program archived. */
+/**
+ * « Créer le programme »: twelve weeks from Monday 21 December 2026, an old program archived, the
+ * profile there replaced.
+ */
 export function programCard(
   overrides: Partial<Extract<TrainingCard, { kind: 'program' }>> = {},
 ): TrainingCard {
@@ -159,6 +162,7 @@ export function programCard(
     painZones: ['Genou droit', 'Bas du dos'],
     archivedTitle: 'Remise en forme',
     addedPainZones: ['Bas du dos'],
+    profileReplaced: true,
     ...overrides,
   };
 }

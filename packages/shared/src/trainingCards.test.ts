@@ -118,12 +118,19 @@ describe('trainingCardSchema · program', () => {
     expect(trainingCardSchema.parse(program())).toEqual(program());
   });
 
-  it('says the program it archives and the pains it adds, as the trial found them', () => {
-    const card = program({ archivedTitle: 'Remise en forme', addedPainZones: ['Genou droit'] });
+  it('says the program it archives, the pains it adds and the profile it replaces, as the trial found them', () => {
+    const card = program({
+      archivedTitle: 'Remise en forme',
+      addedPainZones: ['Genou droit'],
+      profileReplaced: true,
+    });
     expect(trainingCardSchema.parse(card)).toEqual(card);
-    // A card of a server before them reads without them: the app falls back on the detail.
+    // A card of a server before them reads without them; the server always writes
+    // `addedPainZones` (empty when no pain is added), so the app knows such a card by its
+    // absence and draws the generic card with the detail instead.
     accepts(program());
     refuses(program({ archivedTitle: '' }));
+    refuses(program({ profileReplaced: 'oui' }));
     refuses(
       program({
         addedPainZones: Array.from({ length: MAX_TRAINING_PAINS + 1 }, (_, i) => `Z${String(i)}`),

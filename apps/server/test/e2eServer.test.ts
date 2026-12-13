@@ -1404,6 +1404,18 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
           kind: 'program',
           title: 'Remise en forme → trail 25 km',
           addedPainZones: ['Genou droit'],
+          profileReplaced: false,
+          sessions: [
+            {
+              exercises: [
+                {
+                  name: 'Squat avec haltères',
+                  painTip: 'Descends tant que le genou reste sous 3/10.',
+                },
+              ],
+            },
+            { title: 'Footing' },
+          ],
         },
       },
     });
@@ -1426,7 +1438,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(after.program?.title).toBe('Remise en forme → trail 25 km');
   });
 
-  it(`${E2E_TRAINING_PROGRAM_TRIGGER} again: the card says the program it archives, and never fails`, async () => {
+  it(`${E2E_TRAINING_PROGRAM_TRIGGER} again: the card says the program it archives and the profile it replaces, and never fails`, async () => {
     const { url } = await startWithFake();
     const first = onlyAction(
       (await sendInNewConversation(url, E2E_TRAINING_PROGRAM_TRIGGER)).events,
@@ -1444,6 +1456,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       kind: 'program',
       archivedTitle: 'Remise en forme → trail 25 km',
       addedPainZones: [],
+      profileReplaced: true,
     });
   });
 

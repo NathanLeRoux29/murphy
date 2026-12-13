@@ -175,22 +175,26 @@ interface ProgramPreview {
   profileReplaced: boolean;
 }
 
+/** A word counted: « 1 semaine », « 12 semaines ». */
+const counted = (count: number, word: string) => `${String(count)} ${word}${count > 1 ? 's' : ''}`;
+
+/** The weeks of a phase: « semaine 1 », « semaines 1 à 3 ». */
+const phaseWeeks = (phase: { startWeek: number; endWeek: number }) =>
+  phase.startWeek === phase.endWeek
+    ? `semaine ${String(phase.startWeek)}`
+    : `semaines ${String(phase.startWeek)} à ${String(phase.endWeek)}`;
+
 /** What the owner reads of the program before creating it: all that confirming writes. */
 function programDetail(args: ProgramArgs, preview: ProgramPreview): string {
   const { profile } = args;
   const { availability } = profile;
-  const phases = args.phases
-    .map(
-      (phase) => `${phase.name} (semaines ${String(phase.startWeek)} à ${String(phase.endWeek)})`,
-    )
-    .join(', ');
-  const count = args.sessions.length;
+  const phases = args.phases.map((phase) => `${phase.name} (${phaseWeeks(phase)})`).join(', ');
   const excluded = availability.excludedWeekdays.map((weekday) => WEEKDAYS[weekday] ?? '');
   return [
     `« ${args.title} »`,
     `Objectif : ${args.goal}`,
-    `${String(args.weeks)} semaines à partir du ${frenchDay(args.startDay)} · ${String(args.phases.length)} phase${args.phases.length > 1 ? 's' : ''} : ${phases}`,
-    `Semaine 1 : ${String(count)} séance${count > 1 ? 's' : ''}`,
+    `${counted(args.weeks, 'semaine')} à partir du ${frenchDay(args.startDay)} · ${counted(args.phases.length, 'phase')} : ${phases}`,
+    `Semaine 1 : ${counted(args.sessions.length, 'séance')}`,
     ...sessionLines(args.sessions),
     ...(args.painZones.length === 0 ? [] : [`Renfo ciblé : ${args.painZones.join(', ')}`]),
     ...(preview.createdPains.length === 0
@@ -201,7 +205,7 @@ function programDetail(args: ProgramArgs, preview: ProgramPreview): string {
     `Bilan chaque ${WEEKDAYS[profile.reviewWeekday] ?? 'dimanche'} à ${frenchTime(profile.reviewTime)}`,
     `Objectif du profil : ${profile.goal}`,
     ...(profile.goalDay == null ? [] : [`Date visée : ${frenchFullDay(profile.goalDay)}`]),
-    `Profil : niveau ${LEVELS[profile.level]} · ${String(availability.sessionsPerWeek)} séances par semaine · ${String(availability.maxWeekdayMinutes)} min au plus en semaine, ${String(availability.maxWeekendMinutes)} le week-end`,
+    `Profil : niveau ${LEVELS[profile.level]} · ${counted(availability.sessionsPerWeek, 'séance')} par semaine · ${String(availability.maxWeekdayMinutes)} min au plus en semaine, ${String(availability.maxWeekendMinutes)} le week-end`,
     `Matériel : ${profile.equipment.length === 0 ? 'aucun' : profile.equipment.join(', ')}`,
     ...(excluded.length === 0 ? [] : [`Jours exclus : ${excluded.join(', ')}`]),
     preview.profileReplaced
@@ -245,13 +249,10 @@ export function createTrainingProgramTool(): ToolDefinition<typeof programParame
         const { createdPains } = requireWritable(db, () =>
           db.training.startProgram(programInput(args)),
         );
+        const profileReplaced = db.training.getProfile() !== undefined;
         return {
           title: 'Créer le programme',
-          detail: programDetail(args, {
-            createdPains,
-            archived,
-            profileReplaced: db.training.getProfile() !== undefined,
-          }),
+          detail: programDetail(args, { createdPains, archived, profileReplaced }),
           // The card holds what the owner reads, never the program frozen by the server.
           training: {
             kind: 'program' as const,
@@ -266,6 +267,7 @@ export function createTrainingProgramTool(): ToolDefinition<typeof programParame
             // What else confirming writes, as the trial found it: the app draws it too.
             ...(archived === undefined ? {} : { archivedTitle: archived.title }),
             addedPainZones: createdPains.map((pain) => pain.zone),
+            profileReplaced,
           },
         };
       }),

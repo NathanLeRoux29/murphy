@@ -48,14 +48,17 @@ describe('trainingBody · Créer le programme', () => {
       'Jours exclus : mercredi, vendredi',
     ]);
     expect(body.lines.every((line) => line.tone === 'plain')).toBe(true);
-    expect(body.warning).toBe('« Remise en forme » sera archivé.');
+    expect(body.warning).toBe('Ton profil sera remplacé. « Remise en forme » sera archivé.');
     expect(body.note).toBeNull();
   });
 
-  it('leaves out what it does not write: no archive, no pain, no day excluded, no goal day', () => {
+  it('leaves out what it does not write: no archive, no profile replaced, no pain, no day excluded, no goal day', () => {
     const card = programCard({
       archivedTitle: undefined,
       addedPainZones: [],
+      profileReplaced: false,
+      weeks: 1,
+      phases: [{ name: 'Reprise', startWeek: 1, endWeek: 1 }],
       painZones: [],
       profile: {
         ...(programCard() as Extract<TrainingCard, { kind: 'program' }>).profile,
@@ -76,8 +79,8 @@ describe('trainingBody · Créer le programme', () => {
     expect(body.warning).toBeNull();
     expect(texts(body.lines)).toEqual([
       'Objectif : Courir un trail de 25 km',
-      '12 semaines à partir du lun. 21 déc.',
-      '3 phases : Reprise (semaines 1 à 3), Développement (semaines 4 à 10), Affûtage (semaines 11 à 12)',
+      '1 semaine à partir du lun. 21 déc.',
+      '1 phase : Reprise (semaine 1)',
       'Semaine 1 : 1 séance · 1 h',
       'Bilan chaque dimanche à 19 h',
       'Niveau débutant · 1 séance par semaine · 45 min au plus en semaine, 45 min le week-end',
@@ -95,8 +98,9 @@ describe('trainingBody · Créer le programme', () => {
         title: 'Salle · bas du corps · 1 h',
         label: 'mercredi 23 décembre, 18 h 30 : Salle · bas du corps, 1 h',
         details: [
-          'Squat avec haltères : 3 séries de 10 à 16 kg, repos 1 min 30',
+          'Squat avec haltères : 3 séries de 10 répétitions à 16 kg, repos 1 min 30',
           'Chaise contre le mur : 3 séries de 45 s, repos 1 min',
+          'Conseil si douleur : Arrête si le genou dépasse 5 sur 10.',
           'Pourquoi : Le renfo du genou.',
         ],
       },
@@ -112,11 +116,22 @@ describe('trainingBody · Créer le programme', () => {
     ]);
   });
 
-  it('reads a card of a server that did not list what it archives: no warning, no pain added', () => {
-    const body = trainingBody(programCard({ archivedTitle: undefined, addedPainZones: undefined }));
+  it('leaves a card of a server before `addedPainZones` to the generic card and its detail', () => {
+    // Such a server listed what confirming writes in the detail only: drawn as a card of the
+    // training, it would hide the program archived, the pains added, the profile replaced.
+    const old = trainingAction(
+      programCard({
+        archivedTitle: undefined,
+        addedPainZones: undefined,
+        profileReplaced: undefined,
+      }),
+    );
 
-    expect(body.warning).toBeNull();
-    expect(texts(body.lines)).not.toContainEqual(expect.stringMatching(/^Douleurs suivies/));
+    expect(trainingCard(old)).toBeNull();
+    expect(actionContent(old).headerLabel).toBe('Action proposée par Murphy : Créer le programme');
+    // Its archive or its profile alone do not make it new: the server always writes the pains.
+    expect(trainingCard(trainingAction(programCard({ addedPainZones: undefined })))).toBeNull();
+    expect(trainingCard(trainingAction(programCard({ addedPainZones: [] })))).not.toBeNull();
   });
 });
 
@@ -133,7 +148,7 @@ describe('trainingBody · Semaine N', () => {
       },
       { tone: 'down', text: 'Moins de fractionné', label: 'En baisse : Moins de fractionné' },
       {
-        tone: 'same',
+        tone: 'kept',
         text: 'Salle mercredi : gardée',
         label: 'Sans changement : Salle mercredi : gardée',
       },
@@ -166,6 +181,47 @@ describe('trainingBody · Semaine N', () => {
   });
 });
 
+describe('trainingBody · the caps of the server', () => {
+  it('lists 20 changes, the last « Et N autres changements », and 14 sessions postponed and removed', () => {
+    const session = (n: number) => ({
+      ...CARD_SESSION,
+      title: `Séance ${String(n)}`,
+      day: '2026-12-24',
+    });
+    const body = trainingBody(
+      weekCard({
+        changes: [
+          ...Array.from({ length: 19 }, (_, i) => ({
+            tone: 'up' as const,
+            text: `Changement ${String(i + 1)}`,
+          })),
+          { tone: 'same', text: 'Et 7 autres changements' },
+        ],
+        postponed: Array.from({ length: 14 }, (_, i) => session(i + 1)),
+        removed: Array.from({ length: 14 }, (_, i) => session(i + 15)),
+        revised: Array.from({ length: 20 }, (_, i) => `Revu ${String(i + 1)}`),
+      }),
+    );
+
+    expect(body.lines).toHaveLength(20 + 14 + 14 + 20);
+    expect(body.lines[18]).toMatchObject({ tone: 'up', text: 'Changement 19' });
+    expect(body.lines[19]).toEqual({
+      tone: 'plain',
+      text: 'Et 7 autres changements',
+      label: 'Et 7 autres changements',
+    });
+    expect(body.lines[33]).toMatchObject({
+      tone: 'postponed',
+      text: 'Séance 14 (jeu. 24 déc., 18 h 30) : reportée en semaine 5',
+    });
+    expect(body.lines[47]).toMatchObject({
+      tone: 'removed',
+      text: 'Séance 28 (jeu. 24 déc., 18 h 30) : retirée',
+    });
+    expect(body.lines[67]).toMatchObject({ tone: 'revised', text: 'Revu 20' });
+  });
+});
+
 describe('trainingBody · a session changed', () => {
   it('« Ajuster une séance »: the session and its changes, by tone', () => {
     const body = trainingBody({
@@ -183,6 +239,39 @@ describe('trainingBody · a session changed', () => {
       },
     ]);
     expect(body.plan).toBeNull();
+  });
+
+  it('« Ajuster une séance »: a change neither more nor less is said neutral, never « Sans changement »', () => {
+    const body = trainingBody({
+      kind: 'session_adjust',
+      session: { ...CARD_SESSION, type: 'gym', title: 'Salle', day: '2026-12-23' },
+      changes: [
+        { tone: 'same', text: 'Squat avec haltères → Fente avant' },
+        { tone: 'same', text: 'Gainage : repos 60 s → 45 s' },
+        { tone: 'same', text: 'Gainage : conseil revu' },
+        { tone: 'same', text: 'Et 3 autres changements' },
+      ],
+    });
+
+    expect(body.lines).toEqual([
+      {
+        tone: 'same',
+        text: 'Squat avec haltères → Fente avant',
+        label: 'Changement : Squat avec haltères → Fente avant',
+      },
+      {
+        tone: 'same',
+        text: 'Gainage : repos 60 s → 45 s',
+        label: 'Changement : Gainage : repos 60 s → 45 s',
+      },
+      {
+        tone: 'same',
+        text: 'Gainage : conseil revu',
+        label: 'Changement : Gainage : conseil revu',
+      },
+      // The line the server writes past the cap reads as it is.
+      { tone: 'plain', text: 'Et 3 autres changements', label: 'Et 3 autres changements' },
+    ]);
   });
 
   it('« Déplacer une séance »: the day before struck out, the new one, the agenda following', () => {
@@ -261,6 +350,8 @@ describe('trainingBody · Enregistrer la séance', () => {
           sets: [
             { reps: 10, loadKg: 16, durationSeconds: null },
             { reps: 8, loadKg: 12.5, durationSeconds: null },
+            { reps: 1, loadKg: null, durationSeconds: null },
+            { reps: 0, loadKg: 20, durationSeconds: null },
           ],
         },
         { name: 'Gainage', sets: [{ reps: null, loadKg: null, durationSeconds: 45 }] },
@@ -284,8 +375,9 @@ describe('trainingBody · Enregistrer la séance', () => {
     expect(body.lines).toEqual([
       {
         tone: 'plain',
-        text: 'Squat avec haltères : 10 à 16 kg, 8 à 12,5 kg',
-        label: 'Squat avec haltères : 10 à 16 kg, 8 à 12,5 kg',
+        text: 'Squat avec haltères : 10 répétitions à 16 kg, 8 répétitions à 12,5 kg, 1 répétition, 0 répétition à 20 kg',
+        label:
+          'Squat avec haltères : 10 répétitions à 16 kg, 8 répétitions à 12,5 kg, 1 répétition, 0 répétition à 20 kg',
       },
       { tone: 'plain', text: 'Gainage : 45 s', label: 'Gainage : 45 s' },
       {
@@ -442,6 +534,14 @@ describe('trainingContent', () => {
       'Suivre une douleur',
       'Noter',
     ]);
+  });
+
+  it('names a week of a single day by its day: « le dim. 27 déc. »', () => {
+    const card = weekCard({ startDay: '2026-12-27', endDay: '2026-12-27', sessions: [] });
+    const content = actionContent(trainingAction(card));
+
+    expect(content.heading).toBe('Semaine 4 · le dim. 27 déc.');
+    expect(content.headerLabel).toBe('Semaine 4, le dimanche 27 décembre : Aucune séance prévue');
   });
 
   it('names the card for screen readers by its heading and what it is about', () => {

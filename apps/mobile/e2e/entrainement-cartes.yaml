@@ -2,9 +2,9 @@
 # commence le jour même du serveur (E2E_TRAINING_PROGRAM_TRIGGER, dans apps/server/test/e2eServer.ts) :
 # la carte « Créer le programme » dit l'objectif, le matériel, les jours exclus et le bilan,
 # « Voir la semaine type » déplie les séances, puis « Créer le programme » replie la carte en
-# ligne « Programme créé », qui rouvre le détail. Un passage précédent a pu laisser un programme :
-# la carte dit alors qu'elle l'archive, ce que le parcours ne vérifie pas — il ne dépend pas de
-# ce que les passages précédents ont laissé.
+# ligne « Programme créé », qui rouvre le détail. Un passage précédent a pu laisser un programme
+# et un profil : la carte dit alors qu'elle les archive et le remplace, ce que le parcours ne
+# vérifie pas — il ne dépend pas de ce que les passages précédents ont laissé.
 appId: dev.murphy.app
 name: Carte « Créer le programme »
 tags:
@@ -56,7 +56,8 @@ env:
 - assertVisible: 'Semaine 1 : 2 séances · 1 h 40'
 - takeScreenshot: entrainement-carte-programme
 
-# « Voir la semaine type » : les séances, leurs exercices et leurs blocs de course.
+# « Voir la semaine type » : les séances, leurs exercices, le conseil pour la douleur et les blocs
+# de course.
 - tapOn:
     id: action-card-plan-toggle
 # Le bouton dit maintenant ce qu'il fait, avant que la liste dépliée ne le pousse vers le haut.
@@ -66,7 +67,11 @@ env:
       text: Masquer la semaine type
     timeout: 10000
 - scrollUntilVisible:
-    element: 'Squat avec haltères : 3 séries de 10 à 12 kg, repos 1 min 30'
+    element: 'Squat avec haltères : 3 séries de 10 répétitions à 12 kg, repos 1 min 30'
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element: 'Conseil si douleur : Descends tant que le genou reste sous 3/10\.'
     direction: DOWN
     timeout: 10000
 - scrollUntilVisible:
