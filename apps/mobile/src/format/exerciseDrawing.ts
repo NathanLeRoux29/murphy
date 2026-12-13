@@ -222,8 +222,15 @@ function repaint(color: string, ink: string): string {
 
 const TAG = /<(\/?)([A-Za-z][\w:-]*)([^>]*?)(\/?)>/gu;
 
+/** Each attribute of a tag: its name, then its value between double quotes. */
+const ATTRIBUTE = /\s([\w:-]+)\s*=\s*"([^"]*)"/gu;
+
+/** The value of one attribute of a tag, by its whole name. */
 function attribute(attributes: string, name: string): string | undefined {
-  return new RegExp(`\\s${name}\\s*=\\s*"([^"]*)"`, 'u').exec(attributes)?.[1];
+  for (const [, key, value] of attributes.matchAll(ATTRIBUTE)) {
+    if (key === name) return value;
+  }
+  return undefined;
 }
 
 /** The fill a style attribute sets, if any. */
