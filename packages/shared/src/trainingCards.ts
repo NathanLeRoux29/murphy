@@ -12,6 +12,7 @@ import {
   MAX_TRAINING_PHASES,
   TRAINING_PHASES_RULE,
   TRAINING_RUN_BLOCKS_RULE,
+  TRAINING_SAME_EXERCISE_RULE,
   TRAINING_SESSIONS_PER_DAY_RULE,
   isTrainingRunType,
   trainingDifficultySchema,
@@ -30,6 +31,7 @@ import {
   trainingRunBlocksBelong,
   trainingRunDoneSchema,
   trainingSessionTypeSchema,
+  trainingSessionsDistinctExercises,
   trainingSessionsFitDays,
   trainingSetDoneSchema,
   trainingTitleSchema,
@@ -122,7 +124,8 @@ const programCardSchema = z
       sessionsWithin(card.sessions, card.startDay, addDays(card.startDay, DAYS_IN_A_WEEK - 1)),
     { error: 'A session outside the first week of the program.' },
   )
-  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE);
+  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE)
+  .refine((card) => trainingSessionsDistinctExercises(card.sessions), TRAINING_SAME_EXERCISE_RULE);
 
 /**
  * « Semaine N »: the week proposed, from its first day to its last (seven days at most), its
@@ -147,7 +150,8 @@ const weekCardSchema = z
   .refine((card) => sessionsWithin(card.sessions, card.startDay, card.endDay), {
     error: 'A session outside the days of the week.',
   })
-  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE);
+  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE)
+  .refine((card) => trainingSessionsDistinctExercises(card.sessions), TRAINING_SAME_EXERCISE_RULE);
 
 /** « Ajuster une séance »: a session to come, and what changes (load, volume, exercise). */
 const sessionAdjustCardSchema = z.object({
@@ -242,14 +246,17 @@ const sessionLogCardSchema = z
 
 /**
  * « Suivre une douleur »: a pain added (no id yet, nothing before), changed (with the fields it
- * had before, one at least) or closed (nothing before).
+ * had before, one at least), closed (nothing before), or a reading of it asked any time
+ * (`check`, from 0 to 10, nothing before). A pain added or changed may come with a reading too;
+ * one closed never does.
  */
 const painCardSchema = z
   .object({
     kind: z.literal('pain'),
-    operation: z.enum(['create', 'update', 'resolve']),
+    operation: z.enum(['create', 'update', 'resolve', 'check']),
     pain: trainingPainFieldsSchema.extend({ id: z.uuid().nullable() }),
     before: trainingPainFieldsSchema.partial().optional(),
+    check: trainingPainIntensitySchema.optional(),
   })
   .refine((card) => (card.operation === 'create') === (card.pain.id === null), {
     error: 'A pain created has no id yet; one changed or closed has its own.',
@@ -260,6 +267,13 @@ const painCardSchema = z
         ? card.before !== undefined && Object.keys(card.before).length > 0
         : card.before === undefined,
     { error: 'What came before goes with a change, and with a change only.' },
+  )
+  .refine(
+    (card) =>
+      card.operation === 'check'
+        ? card.check !== undefined
+        : card.operation !== 'resolve' || card.check === undefined,
+    { error: 'A reading goes with a check, and never with a pain closed.' },
   );
 
 /** The card of an action of Murphy's training tools, by `kind`. */

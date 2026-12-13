@@ -1082,6 +1082,308 @@ describe('TrainingStore', () => {
       ).toBe('not_found');
     });
   });
+
+  describe('a reading of a pain asked any time', () => {
+    it('notes a check from 0 to 10, without session, among the readings of the pain', () => {
+      const pain = db.training.createPain({ zone: 'Genou droit' });
+      const log = db.training.checkPain(pain.id, { value: 4 });
+      expect(log).toMatchObject({ painId: pain.id, moment: 'check', value: 4, sessionId: null });
+      expect(db.training.painHistory(pain.id)?.logs).toEqual([log]);
+      const later = db.training.checkPain(pain.id, { value: 0, at: '2026-12-15T07:30:00.000Z' });
+      expect(later.at).toBe('2026-12-15T07:30:00.000Z');
+    });
+
+    it('refuses a value out of range, an unknown pain, and a pain closed', () => {
+      const pain = db.training.createPain({ zone: 'Genou droit' });
+      for (const value of [-1, 11, 2.5]) {
+        expect(refused(() => db.training.checkPain(pain.id, { value }))).toEqual({
+          reason: 'invalid',
+          message: 'Relevé invalide : une douleur de 0 à 10 est attendue.',
+        });
+      }
+      expect(refusal(() => db.training.checkPain(UNKNOWN_ID, { value: 2 }))).toBe('not_found');
+      db.training.updatePain(pain.id, { status: 'resolved' });
+      expect(refused(() => db.training.checkPain(pain.id, { value: 2 }))).toEqual({
+        reason: 'conflict',
+        message: 'Cette douleur est close : rouvre-la avant de noter un relevé.',
+      });
+      expect(db.training.painHistory(pain.id)?.logs).toEqual([]);
+    });
+  });
+
+  describe('adjusting a session to come', () => {
+    it('changes the load, the volume and the rest of an exercise, the others kept', () => {
+      const { gym: planned } = seedProgram();
+      const [squat, plank] = [nth(planned.exercises, 0), nth(planned.exercises, 1)];
+      const adjusted = db.training.adjustSession(planned.id, {
+        plannedMinutes: 70,
+        exercises: [{ id: squat.id, loadKg: 18, sets: 4, restSeconds: 120 }],
+      });
+      expect(adjusted.plannedMinutes).toBe(70);
+      expect(nth(adjusted.exercises, 0)).toEqual({
+        ...squat,
+        loadKg: 18,
+        sets: 4,
+        restSeconds: 120,
+      });
+      expect(nth(adjusted.exercises, 1)).toEqual(plank);
+      expect(Date.parse(adjusted.updatedAt)).toBeGreaterThan(Date.parse(planned.updatedAt));
+    });
+
+    it('replaces an exercise by another, at its place', () => {
+      const { gym: planned } = seedProgram();
+      const squat = nth(planned.exercises, 0);
+      const other = '00000000-0000-4000-8000-00000000beef';
+      const adjusted = db.training.adjustSession(planned.id, {
+        exercises: [{ id: squat.id, exerciseId: other, name: 'Fente avant', loadKg: 8 }],
+      });
+      expect(nth(adjusted.exercises, 0)).toMatchObject({
+        id: squat.id,
+        position: 0,
+        exerciseId: other,
+        name: 'Fente avant',
+        loadKg: 8,
+      });
+    });
+
+    it('turns repetitions into a duration, one of the two at the end', () => {
+      const { gym: planned } = seedProgram();
+      const squat = nth(planned.exercises, 0);
+      const adjusted = db.training.adjustSession(planned.id, {
+        exercises: [{ id: squat.id, reps: null, durationSeconds: 40 }],
+      });
+      expect(nth(adjusted.exercises, 0)).toMatchObject({ reps: null, durationSeconds: 40 });
+      expect(
+        refused(() =>
+          db.training.adjustSession(planned.id, {
+            exercises: [{ id: squat.id, reps: 10 }],
+          }),
+        ),
+      ).toEqual({
+        reason: 'invalid',
+        message:
+          'Ajustement invalide : des valeurs plausibles et un changement au moins sont attendus.',
+      });
+    });
+
+    it('changes the blocks of a run, never of a session that is not one', () => {
+      const { gym: planned, run: running } = seedProgram();
+      const blocks = [{ ...nth(running.runBlocks, 0), durationSeconds: 3_000 }];
+      expect(db.training.adjustSession(running.id, { runBlocks: blocks }).runBlocks).toEqual(
+        blocks,
+      );
+      expect(refusal(() => db.training.adjustSession(planned.id, { runBlocks: blocks }))).toBe(
+        'invalid',
+      );
+    });
+
+    it('refuses an empty change, an exercise of another session, and one named twice', () => {
+      const { gym: planned, run: running } = seedProgram();
+      const squat = nth(planned.exercises, 0);
+      expect(refusal(() => db.training.adjustSession(planned.id, {}))).toBe('invalid');
+      expect(
+        refusal(() =>
+          db.training.adjustSession(running.id, { exercises: [{ id: squat.id, sets: 2 }] }),
+        ),
+      ).toBe('not_found');
+      expect(
+        refusal(() =>
+          db.training.adjustSession(planned.id, {
+            exercises: [
+              { id: squat.id, sets: 2 },
+              { id: squat.id, sets: 4 },
+            ],
+          }),
+        ),
+      ).toBe('invalid');
+    });
+
+    it('refuses the same exercise of the catalog twice once replaced', () => {
+      const { gym: planned } = seedProgram();
+      const plank = nth(planned.exercises, 1);
+      expect(
+        refused(() =>
+          db.training.adjustSession(planned.id, {
+            exercises: [{ id: plank.id, exerciseId: CATALOG_ID }],
+          }),
+        ),
+      ).toEqual({ reason: 'invalid', message: SAME_EXERCISE_TWICE });
+    });
+
+    it('keeps the sets already noted: no replacement, no fewer sets than noted', () => {
+      const { gym: planned } = seedProgram();
+      const squat = nth(planned.exercises, 0);
+      for (const setNumber of [1, 2]) {
+        db.training.logSet(planned.id, {
+          sessionExerciseId: squat.id,
+          setNumber,
+          reps: 10,
+          loadKg: 16,
+          durationSeconds: null,
+        });
+      }
+      expect(
+        refused(() =>
+          db.training.adjustSession(planned.id, {
+            exercises: [{ id: squat.id, name: 'Fente avant' }],
+          }),
+        ),
+      ).toEqual({
+        reason: 'conflict',
+        message: 'Cet exercice a déjà des séries notées : il ne se remplace plus.',
+      });
+      expect(
+        refused(() =>
+          db.training.adjustSession(planned.id, { exercises: [{ id: squat.id, sets: 1 }] }),
+        ),
+      ).toEqual({
+        reason: 'invalid',
+        message: 'Cet exercice a déjà 2 séries notées : il en garde au moins 2.',
+      });
+      expect(
+        nth(
+          db.training.adjustSession(planned.id, { exercises: [{ id: squat.id, sets: 2 }] })
+            .exercises,
+          0,
+        ).sets,
+      ).toBe(2);
+    });
+
+    it('never adjusts a session done or skipped, of an archived program, or unknown', () => {
+      const { gym: planned, run: running } = seedProgram();
+      const message = "Cette séance est faite ou sautée : elle ne s'ajuste plus.";
+      db.training.giveFeedback(planned.id, { difficulty: 5, form: 'normal' });
+      expect(refused(() => db.training.adjustSession(planned.id, { plannedMinutes: 30 }))).toEqual({
+        reason: 'conflict',
+        message,
+      });
+      db.training.reschedule(running.id, { action: 'skip' });
+      expect(refused(() => db.training.adjustSession(running.id, { plannedMinutes: 30 }))).toEqual({
+        reason: 'conflict',
+        message,
+      });
+      expect(refusal(() => db.training.adjustSession(UNKNOWN_ID, { plannedMinutes: 30 }))).toBe(
+        'not_found',
+      );
+      const next = seedProgram();
+      db.training.createProgram(programInput());
+      expect(refusal(() => db.training.adjustSession(next.gym.id, { plannedMinutes: 30 }))).toBe(
+        'conflict',
+      );
+    });
+  });
+
+  describe('replacing the sessions of a week', () => {
+    it('replaces the sessions planned from a day on, keeping those done, skipped or before', () => {
+      const { program, gym: monday } = seedProgram({
+        sessions: [gym(), gym({ day: '2026-12-15', title: 'Renfo' }), run()],
+      });
+      const [, tuesday, thursday] = db.training.week(program.id, 1);
+      db.training.giveFeedback(monday.id, { difficulty: 5, form: 'normal' });
+      const replaced = db.training.replaceWeek(
+        program.id,
+        1,
+        [run({ day: '2026-12-19', title: 'Sortie longue' })],
+        '2026-12-15',
+      );
+      expect(replaced.map((session) => [session.day, session.title, session.status])).toEqual([
+        ['2026-12-14', 'Salle · bas du corps', 'done'],
+        ['2026-12-19', 'Sortie longue', 'planned'],
+      ]);
+      expect(db.training.getSession(tuesday?.id ?? '')).toBeUndefined();
+      expect(db.training.getSession(thursday?.id ?? '')).toBeUndefined();
+      expect(tuesday?.title).toBe('Renfo');
+      expect(thursday?.title).toBe('Footing');
+    });
+
+    it('keeps a session planned before the day, which is past', () => {
+      const { program, gym: monday } = seedProgram();
+      const replaced = db.training.replaceWeek(program.id, 1, [], '2026-12-15');
+      expect(replaced.map((session) => session.id)).toEqual([monday.id]);
+    });
+
+    it('fills a week not planned yet', () => {
+      const { program } = seedProgram();
+      const replaced = db.training.replaceWeek(
+        program.id,
+        2,
+        [gym({ day: '2026-12-21' }), run({ day: '2026-12-24' })],
+        '2026-12-14',
+      );
+      expect(replaced.map((session) => [session.weekNumber, session.day])).toEqual([
+        [2, '2026-12-21'],
+        [2, '2026-12-24'],
+      ]);
+    });
+
+    it('refuses a session before the day, or outside the week', () => {
+      const { program } = seedProgram();
+      expect(refused(() => db.training.replaceWeek(program.id, 1, [gym()], '2026-12-15'))).toEqual({
+        reason: 'invalid',
+        message: "Une séance proposée tombe avant aujourd'hui.",
+      });
+      expect(
+        refusal(() =>
+          db.training.replaceWeek(program.id, 1, [gym({ day: '2026-12-21' })], '2026-12-14'),
+        ),
+      ).toBe('invalid');
+    });
+
+    it('counts the sessions kept in the caps of the day and of the week', () => {
+      const { program, gym: monday } = seedProgram({
+        sessions: [gym(), gym({ title: 'Deux' })],
+      });
+      db.training.giveFeedback(monday.id, { difficulty: 5, form: 'normal' });
+      // Monday keeps its session done: one more fits, two do not.
+      expect(
+        refused(() =>
+          db.training.replaceWeek(program.id, 1, [gym(), gym({ title: 'Trois' })], '2026-12-14'),
+        ),
+      ).toEqual({ reason: 'full', message: DAY_FULL });
+      expect(db.training.replaceWeek(program.id, 1, [gym()], '2026-12-14')).toHaveLength(2);
+    });
+
+    it('refuses a week whose session to replace has sets noted', () => {
+      const { program, gym: planned } = seedProgram();
+      db.training.logSet(planned.id, {
+        sessionExerciseId: nth(planned.exercises, 0).id,
+        setNumber: 1,
+        reps: 10,
+        loadKg: 16,
+        durationSeconds: null,
+      });
+      expect(refused(() => db.training.replaceWeek(program.id, 1, [], '2026-12-14'))).toEqual({
+        reason: 'conflict',
+        message: 'Une séance de cette semaine a déjà des séries notées : elle ne se remplace pas.',
+      });
+      expect(db.training.week(program.id, 1)).toHaveLength(2);
+    });
+
+    it('refuses the same exercise twice, a week past the program, an archived program', () => {
+      const { program } = seedProgram();
+      const squat = nth(gym().exercises, 0);
+      expect(
+        refused(() =>
+          db.training.replaceWeek(
+            program.id,
+            1,
+            [gym({ exercises: [squat, squat] })],
+            '2026-12-14',
+          ),
+        ),
+      ).toEqual({ reason: 'invalid', message: SAME_EXERCISE_TWICE });
+      expect(refusal(() => db.training.replaceWeek(program.id, 5, [], '2026-12-14'))).toBe(
+        'not_found',
+      );
+      db.training.createProgram(programInput());
+      expect(refusal(() => db.training.replaceWeek(program.id, 1, [], '2026-12-14'))).toBe(
+        'conflict',
+      );
+      expect(refusal(() => db.training.replaceWeek(UNKNOWN_ID, 1, [], '2026-12-14'))).toBe(
+        'not_found',
+      );
+    });
+  });
 });
 
 describe('the training stores, once text has left the base', () => {
@@ -1147,6 +1449,23 @@ describe('the training stores, once text has left the base', () => {
     programs.giveFeedback(first?.id ?? '', feeling);
     expect(erased).toBe(7);
     expect(profile.painHistory(pain.id)?.logs).toEqual([]);
+  });
+
+  it('runs after a session adjusted rewrote a text, or a week replaced removed sessions', () => {
+    const program = programs.createProgram(programInput());
+    const [first] = programs.week(program.id, 1);
+    const squat = first?.exercises[0]?.id ?? '';
+    const plank = first?.exercises[1]?.id ?? '';
+    programs.adjustSession(first?.id ?? '', { exercises: [{ id: squat, loadKg: 18 }] });
+    // A tip where there was none: nothing left the base.
+    programs.adjustSession(first?.id ?? '', { exercises: [{ id: squat, painTip: 'Doucement.' }] });
+    expect(erased).toBe(0);
+    programs.adjustSession(first?.id ?? '', { exercises: [{ id: plank, painTip: 'Doucement.' }] });
+    expect(erased).toBe(1);
+    programs.replaceWeek(program.id, 2, [gym({ day: '2026-12-21' })], '2026-12-14');
+    expect(erased).toBe(1);
+    programs.replaceWeek(program.id, 2, [], '2026-12-14');
+    expect(erased).toBe(2);
   });
 
   it('finds the readings of a session by an index', () => {

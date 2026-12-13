@@ -176,6 +176,15 @@ describe('trainingCardSchema · program', () => {
     refuses(program({ painZones: zones }));
     accepts(program({ painZones: zones.slice(1) }));
   });
+
+  it('refuses the same exercise of the catalog twice in a session, as the server does', () => {
+    refuses(program({ sessions: [planned({ exercises: [exercise, { ...exercise, sets: 2 }] })] }));
+    // Free exercises have no entry of the catalog: they never meet.
+    const free = { ...exercise, exerciseId: null };
+    accepts(program({ sessions: [planned({ exercises: [free, free] })] }));
+    // Once in each of two sessions is fine.
+    accepts(program({ sessions: [planned(), planned({ day: '2026-12-15' })] }));
+  });
 });
 
 describe('trainingCardSchema · week', () => {
@@ -234,6 +243,15 @@ describe('trainingCardSchema · week', () => {
     const day = planned({ day: '2026-12-22' });
     accepts(week({ sessions: [day, day] }));
     refuses(week({ sessions: [day, day, day] }));
+  });
+
+  it('refuses the same exercise of the catalog twice in a session, as the server does', () => {
+    refuses(week({ sessions: [planned({ day: '2026-12-23', exercises: [exercise, exercise] })] }));
+    accepts(
+      week({
+        sessions: [planned({ day: '2026-12-23' }), planned({ day: '2026-12-24' })],
+      }),
+    );
   });
 });
 
@@ -493,6 +511,26 @@ describe('trainingCardSchema · pain', () => {
       pain: { ...fields, id: null, zone: 'a'.repeat(61) },
     });
     refuses({ kind: 'pain', operation: 'delete', pain: { id: ID, ...fields } });
+  });
+
+  it('shows a reading of a pain asked any time, from 0 to 10', () => {
+    accepts({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields }, check: 4 });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields } });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: null, ...fields }, check: 4 });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields }, check: 11 });
+    refuses({ kind: 'pain', operation: 'check', pain: { id: ID, ...fields }, check: 2.5 });
+  });
+
+  it('notes a reading with a pain added or changed, never with one closed', () => {
+    accepts({ kind: 'pain', operation: 'create', pain: { id: null, ...fields }, check: 3 });
+    accepts({
+      kind: 'pain',
+      operation: 'update',
+      pain: { id: ID, ...fields },
+      before: { trigger: 'La descente' },
+      check: 0,
+    });
+    refuses({ kind: 'pain', operation: 'resolve', pain: { id: ID, ...fields }, check: 1 });
   });
 
   it('refuses what came before on a creation', () => {

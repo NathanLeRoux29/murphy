@@ -24,6 +24,7 @@ import { createSettingStore, type SettingStore } from './settings';
 import { createTrainingProgramStore, type TrainingProgramStore } from './training';
 import { createTrainingPainStore, type TrainingPainStore } from './trainingPains';
 import { createTrainingProfileStore, type TrainingProfileStore } from './trainingProfile';
+import { createTrainingStart, type TrainingStart } from './trainingStart';
 
 export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 
@@ -52,7 +53,7 @@ export interface Db {
    * The training: the profile, the pains followed, the programs and their sessions, and what was
    * done of them. The pains and the feelings are health data: never in a journal nor an error.
    */
-  training: TrainingProfileStore & TrainingPainStore & TrainingProgramStore;
+  training: TrainingProfileStore & TrainingPainStore & TrainingProgramStore & TrainingStart;
   /** The clock every store was built on: the one a service reads, never a second clock. */
   now(): number;
   /**
@@ -145,6 +146,11 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     messages.cancelRunningActivity();
     actions.failRunning();
   }
+  // The stores' own transactions become savepoints inside this one.
+  const transaction = <T>(fn: () => T): T => sqlite.transaction(fn)();
+  const trainingProfile = createTrainingProfileStore(db, now, afterErase);
+  const trainingPains = createTrainingPainStore(db, now, newId, afterErase);
+  const trainingPrograms = createTrainingProgramStore(db, now, newId, afterErase);
   return {
     conversations: createConversationStore(db, now, newId, afterErase),
     messages,
@@ -159,13 +165,19 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     lists: createListStore(db, now, newId, afterErase),
     exercises: createExerciseStore(db),
     training: {
-      ...createTrainingProfileStore(db, now, afterErase),
-      ...createTrainingPainStore(db, now, newId, afterErase),
-      ...createTrainingProgramStore(db, now, newId, afterErase),
+      ...trainingProfile,
+      ...trainingPains,
+      ...trainingPrograms,
+      ...createTrainingStart({
+        profile: trainingProfile,
+        pains: trainingPains,
+        programs: trainingPrograms,
+        transaction,
+        afterErase,
+      }),
     },
     now,
-    // The stores' own transactions become savepoints inside this one.
-    transaction: (fn) => sqlite.transaction(fn)(),
+    transaction,
     close: () => {
       sqlite.close();
     },

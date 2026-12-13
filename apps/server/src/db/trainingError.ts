@@ -65,12 +65,26 @@ export const INVALID_RUN = 'Sortie invalide : une durée est attendue, et des va
 export const INVALID_FEEDBACK =
   'Ressenti invalide : une difficulté de 1 à 10 et une forme sont attendues.';
 export const INVALID_RESCHEDULE = 'Changement de séance invalide.';
+export const INVALID_CHECK = 'Relevé invalide : une douleur de 0 à 10 est attendue.';
+export const PAIN_RESOLVED = 'Cette douleur est close : rouvre-la avant de noter un relevé.';
+export const INVALID_ADJUST =
+  'Ajustement invalide : des valeurs plausibles et un changement au moins sont attendus.';
+export const SESSION_NOT_PLANNED = "Cette séance est faite ou sautée : elle ne s'ajuste plus.";
+export const EXERCISE_STARTED = 'Cet exercice a déjà des séries notées : il ne se remplace plus.';
+export const SESSION_IN_PAST = "Une séance proposée tombe avant aujourd'hui.";
+export const WEEK_STARTED =
+  'Une séance de cette semaine a déjà des séries notées : elle ne se remplace pas.';
 export const INVALID_NEXT_MORNING =
   'Réponse invalide : « mieux », « pareil » ou « moins bien » est attendu.';
 
 /** A set past those an exercise plans. */
 export function setBeyondPlan(planned: number, setNumber: number): string {
   return `Cet exercice prévoit ${String(planned)} séries : la série ${String(setNumber)} ne se note pas.`;
+}
+
+/** Fewer sets than those an exercise already has noted. */
+export function setsBelowDone(done: number): string {
+  return `Cet exercice a déjà ${String(done)} séries notées : il en garde au moins ${String(done)}.`;
 }
 
 /** The parts of a day `YYYY-MM-DD` in French: « lundi », « 14 », « décembre », « 2026 ». */
