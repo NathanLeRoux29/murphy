@@ -30,6 +30,7 @@ import { syncAppReminders } from '../reminders/app';
 import { deletePhotoFile, readPhotoBytes, type LocalPhoto } from '../photos/files';
 import { MESSAGE_PHOTOS_GONE, photosGone } from '../photos/notices';
 import { useConversationStore } from './conversations';
+import { notifyListsChanged } from './listsRefresh';
 import { messageContent } from './messageContent';
 
 /**
@@ -852,6 +853,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       /** A retry: the steps of the old reply, which come back with its text if it ends before. */
       const previousSteps = get().messages[replyKey]?.activity ?? [];
       let flushTimer: unknown = null;
+      /** A tool of this reply changed the lists: the pages that show them read them again. */
+      let listsTouched = false;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
 
@@ -930,6 +933,17 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         });
       }
 
+      /**
+       * Once the reply is over, done or not: if one of its tools changed the lists, the pages
+       * that show them read them again (#277) — once, a stopped or failed reply included, the
+       * server keeping what the tool did.
+       */
+      function tellListsChanged(): void {
+        if (!listsTouched) return;
+        listsTouched = false;
+        notifyListsChanged();
+      }
+
       /** The reply is over for the user: the send button comes back. */
       function release(): void {
         if (active !== control) return;
@@ -984,14 +998,18 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             { toolCallId, ...(tool !== undefined && { tool }), label, state: 'running' },
           ]);
         },
-        onToolResult({ toolCallId, label, state = 'done' }) {
+        onToolResult({ toolCallId, label, state = 'done', list }) {
           const index =
             steps?.findIndex(
               (step) => step.toolCallId === toolCallId && step.state === 'running',
             ) ?? -1;
           const step = steps?.[index];
           if (steps === null || step === undefined) return;
-          showSteps(steps.with(index, { ...step, label, state }));
+          if (state === 'done' && (step.tool === 'lists' || list !== undefined))
+            listsTouched = true;
+          showSteps(
+            steps.with(index, { ...step, label, state, ...(list !== undefined && { list }) }),
+          );
         },
         onDone() {
           flush();
@@ -999,6 +1017,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           patch(replyKey, { status: 'complete' });
           release();
           deps.onReplyComplete?.();
+          tellListsChanged();
           if (staleRead) {
             staleRead = false;
             void read(true);
@@ -1023,6 +1042,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           flush();
           cancelRunning();
           release();
+          tellListsChanged();
           if (reason === 'done' || failed) return;
           if (previousStatus !== null && !visible()) {
             // A retry with no visible text yet: the server kept the reply as it was, its steps

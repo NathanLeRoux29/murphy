@@ -1,5 +1,5 @@
 import type { ListSummary } from '@murphy/shared';
-import { render } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { Animated, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -12,6 +12,7 @@ import {
 } from '../../src/components/ToolsDrawer';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
+import { notifyListsChanged } from '../../src/state/listsRefresh';
 import { colors, MIN_TOUCH, radii } from '../../src/theme';
 import { CONVERSATION_ID, json } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -177,6 +178,53 @@ describe('le menu des outils', () => {
 
     // Comme sur les lignes de la page Listes : le nom et le compte se disent ensemble.
     expect(entry().props['accessibilityLabel']).toBe('Listes, 5 à faire');
+  });
+
+  it('relit le compteur quand les listes ont pu bouger pendant que le tiroir est ouvert (#277)', async () => {
+    let lists = [LIST_A];
+    const { readLists } = await setup(() => Promise.resolve(lists));
+    await openDrawer();
+    expect(screen.getByText('2 à faire')).toBeOnTheScreen();
+
+    // Une réponse de Murphy s'est terminée : ses outils ont pu toucher les listes.
+    lists = [LIST_A, LIST_B];
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByText('5 à faire')).toBeOnTheScreen();
+    });
+    expect(readLists).toHaveBeenCalledTimes(2);
+  });
+
+  it('une lecture du compteur dépassée par une plus récente n’écrit rien (#277)', async () => {
+    const answers: ((lists: (typeof LIST_A)[]) => void)[] = [];
+    await setup(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    await openDrawer();
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    expect(answers).toHaveLength(2);
+
+    // La lecture du signal répond d'abord, celle de l'ouverture ensuite, avec l'ancien total.
+    await act(async () => {
+      answers[1]?.([LIST_A, LIST_B]);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      answers[0]?.([LIST_A]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('5 à faire')).toBeOnTheScreen();
+    expect(screen.queryByText('2 à faire')).toBeNull();
   });
 
   it('laisse la place à la barre d’état et à la barre de gestes dans le panneau', async () => {

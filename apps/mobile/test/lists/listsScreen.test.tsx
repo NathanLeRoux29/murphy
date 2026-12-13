@@ -5,6 +5,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { notifyListsChanged } from '../../src/state/listsRefresh';
 import { colors, fontFamily, MIN_TOUCH, spacing } from '../../src/theme';
 import { serve } from '../fakeServer';
 import { item, list, listsServer, stateOf, type ListsState } from '../listsFixtures';
@@ -373,6 +374,48 @@ describe('écran Listes', () => {
     expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists').length).toBe(
       readsOnOpen + 1,
     );
+  });
+
+  it('relit les listes quand une réponse de Murphy finit, sans attendre le focus (#277)', async () => {
+    const requests = await openScreen();
+    const readsOnOpen = requests.filter((r) => r.method === 'GET' && r.path === '/lists').length;
+
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists').length).toBe(
+        readsOnOpen + 1,
+      );
+    });
+  });
+
+  it('garde les listes affichées quand cette relecture de fond échoue (#277)', async () => {
+    let failing = false;
+    const requests = await openScreen(initialState(), (request) =>
+      failing && request.method === 'GET' && request.path === '/lists'
+        ? new Response(JSON.stringify({ error: 'internal', message: 'Panne.' }), {
+            status: 500,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+          })
+        : undefined,
+    );
+    const readsOnOpen = requests.filter((r) => r.method === 'GET' && r.path === '/lists').length;
+    failing = true;
+
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists').length).toBe(
+        readsOnOpen + 1,
+      );
+    });
+
+    expect(screen.getByRole('button', { name: /^Courses,/ })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
   });
 
   it('donne à « Nouvelle liste » une zone tactile d’au moins 44 px', async () => {

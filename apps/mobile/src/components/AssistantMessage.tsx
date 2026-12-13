@@ -1,4 +1,4 @@
-import type { Action, ConversationSource, ReplySource } from '@murphy/shared';
+import type { Action, ConversationSource, ListToolResult, ReplySource } from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -25,6 +25,7 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 import { ActionCards } from './ActionCards';
 import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
+import { ListCards } from './ListCards';
 import { markdownStyles, markdownTheme, REPLY_PADDING, replyMarkdown } from './markdown';
 import { MemoryLines } from './MemoryLines';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
@@ -383,6 +384,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   // The caret waits for the rest of the text while the reply comes in: gone at the end, at the
   // stop and at the error (#261).
   const writing = status === 'streaming' && content !== '';
+  // The cards of the lists Murphy acted on (maquette de l'étape 6, section 3): they come with
+  // their tool result, and take the place of the bubble they ride on — the step no longer counts
+  // in « N étapes » nor shows in the list of what Murphy did.
+  const [bubbles, listCards] = useMemo(() => {
+    const withoutCards: ActivityStep[] = [];
+    const cards: ListToolResult[] = [];
+    for (const step of activity) {
+      if (step.list === undefined) withoutCards.push(step);
+      else cards.push(step.list);
+    }
+    return [withoutCards, cards] as const;
+  }, [activity]);
   const accessory =
     working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
   // While Murphy thinks before the first text of a reply to photos: no tool at work, not even one
@@ -401,15 +414,15 @@ export const AssistantMessage = memo(function AssistantMessage({
         ? `Murphy ${looking}`
         : MURPHY_LABELS[mood];
   // « N étapes » once no tool runs any more and the text has come (or the reply ended).
-  const showSteps = activity.length > 0 && working === undefined && !waiting;
+  const showSteps = bubbles.length > 0 && working === undefined && !waiting;
   // The same element while nothing in it changes: the row of the sources (`memo`) is not drawn
   // again at each piece of text.
   const stepsButton = useMemo(
     () =>
       showSteps ? (
-        <StepsButton steps={activity} expanded={stepsExpanded} onToggle={onToggleSteps} />
+        <StepsButton steps={bubbles} expanded={stepsExpanded} onToggle={onToggleSteps} />
       ) : undefined,
-    [showSteps, activity, stepsExpanded, onToggleSteps],
+    [showSteps, bubbles, stepsExpanded, onToggleSteps],
   );
 
   return (
@@ -471,7 +484,12 @@ export const AssistantMessage = memo(function AssistantMessage({
         deletedConversations={deletedConversations}
         conversationsDisabled={conversationsDisabled}
       />
-      {showSteps && stepsExpanded && <StepList steps={activity} />}
+      {showSteps && stepsExpanded && <StepList steps={bubbles} />}
+      {listCards.length > 0 && (
+        // The cards of the lists, out of the cell like the memory lines: a screen reader reaches
+        // each of them, and their « Voir la liste », on its own.
+        <ListCards cards={listCards} />
+      )}
       {memoryActions !== undefined && (
         // Last under the reply, outside the cell. A recycled cell starts afresh: its panel closed,
         // and nothing of the new message said.

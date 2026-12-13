@@ -3,8 +3,9 @@ import type { ActionState } from '@murphy/shared';
 import type { ActionClient } from '../../src/api/actions';
 import { ApiError } from '../../src/api/errors';
 import { createActionCardHandlers, type ActionCardStore } from '../../src/state/actionCard';
+import { onListsChanged } from '../../src/state/listsRefresh';
 import { createMessageStore } from '../../src/state/messages';
-import { ACTION_ID, createdIssue, issueAction } from '../fakeServer';
+import { ACTION_ID, createdIssue, issueAction, listDeleteAction } from '../fakeServer';
 import { manualTimers } from '../timers';
 
 const CODES = { 400: 'invalid_request', 404: 'not_found', 409: 'conflict' } as const;
@@ -233,5 +234,33 @@ describe('actions de la carte', () => {
       ok: false,
       message: 'Murphy fait dodo : impossible de joindre le serveur.',
     });
+  });
+});
+
+describe('la suppression d’une liste confirmée (#277)', () => {
+  it('prévient les pages des listes une fois la liste supprimée', async () => {
+    const listener = jest.fn();
+    const stop = onListsChanged(listener);
+    const { client, handlers } = setup();
+    client.decideAction.mockResolvedValue(listDeleteAction({ state: 'done' }));
+
+    await handlers.confirm(ACTION_ID);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('ne prévient pas pour une autre action, ni pour une suppression annulée', async () => {
+    const listener = jest.fn();
+    const stop = onListsChanged(listener);
+    const { client, handlers } = setup();
+    client.decideAction.mockResolvedValueOnce(createdIssue());
+    client.decideAction.mockResolvedValueOnce(listDeleteAction({ state: 'cancelled' }));
+
+    await handlers.confirm(ACTION_ID);
+    await handlers.cancel(ACTION_ID);
+
+    expect(listener).not.toHaveBeenCalled();
+    stop();
   });
 });
