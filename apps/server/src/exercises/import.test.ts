@@ -131,6 +131,17 @@ describe('importEverkinetic', () => {
     expect(fs.readdirSync(dataDir).sort()).toEqual(['exercises']);
   });
 
+  it('puts back the drawings a run cut short left in the old folder, even when refused', async () => {
+    // Cut between the two renames: `exercises.old/` holds the only copy of the drawings.
+    fs.mkdirSync(path.join(dataDir, 'exercises.old'));
+    fs.writeFileSync(path.join(dataDir, 'exercises.old', 'bench-press-start.svg'), '<svg></svg>');
+    const lock = fixtureLock();
+    lock.files['dist/exercises.json'] = '0'.repeat(64);
+    await refusal(run({ lock }));
+    expect(fs.readdirSync(dataDir).sort()).toEqual(['exercises']);
+    expect(writtenFiles()).toEqual(['bench-press-start.svg']);
+  });
+
   it('keeps the previous drawings when the next import is refused', async () => {
     await run();
     const lock = fixtureLock();

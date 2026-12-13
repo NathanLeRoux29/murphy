@@ -226,8 +226,32 @@ const ALLOWED_ELEMENTS = new Set([
   'use',
 ]);
 
-/** Every element name, opening or closing; `<!…` and `<?…` are left to `UNSAFE_SVG`. */
-const ELEMENT_NAME = /<\/?([^\s/>!?]+)/gu;
+/**
+ * Every element name, opening or closing, whole: up to a blank of XML (space, tab, line break),
+ * `/` or `>`. Any other character belongs to the name for XML (U+FEFF, U+1680…): the file is
+ * ASCII anyway (`PLAIN_TEXT`). `<!…` and `<?…` are left to `UNSAFE_SVG`.
+ */
+const ELEMENT_NAME = /<\/?([^ \t\r\n/>!?]+)/gu;
+
+/** Printable ASCII, tabs and line breaks: no other character, nor any other control. */
+const PLAIN_TEXT = /^[\t\r\n\x20-\x7E]*$/u;
+
+/**
+ * The XML declaration, the only processing instruction a drawing may start with: `xml` then a
+ * blank (`<?xml-stylesheet` is another one), and UTF-8 if it names an encoding.
+ */
+const XML_DECLARATION = /^<\?xml[ \t\r\n][^>]*\?>/u;
+const DECLARED_ENCODING = /\bencoding[ \t\r\n]*=[ \t\r\n]*(["'])([^"']*)\1/u;
+
+/** The XML declaration set apart, if any: `undefined` when the file starts with another one. */
+function withoutDeclaration(text: string): string | undefined {
+  if (!text.startsWith('<?')) return text;
+  const declaration = XML_DECLARATION.exec(text)?.[0];
+  if (declaration === undefined) return undefined;
+  const encoding = DECLARED_ENCODING.exec(declaration)?.[2];
+  if (encoding !== undefined && encoding.toLowerCase() !== 'utf-8') return undefined;
+  return text.slice(declaration.length);
+}
 
 /** A `use` element, its start tag whole. */
 const USE_TAG = /<use\b[^>]*>/gu;
@@ -238,16 +262,16 @@ const INTERNAL_HREF = /\s(?:xlink:)?href\s*=\s*(["'])#[A-Za-z0-9_-]+\1/gu;
 /**
  * What a drawing may not hold, once its internal links are set aside: a handler, a link or a
  * reference to anything outside it (`href`, `src`, `url(`, `image-set`, `@import`), a DTD, its
- * entities or a CDATA section, and the escapes that would hide one of them from this list (`&#`
+ * entities, a CDATA section or a processing instruction, and the escapes that would hide one of them from this list (`&#`
  * in XML, `\` in CSS).
  */
 const UNSAFE_SVG =
-  /<script|<foreignobject|<iframe|<image|<!doctype|<!entity|<!\[cdata|\son[a-z]+\s*=|href|src|url\(|image-set|javascript:|@import|&#|\\/iu;
+  /<\?|<script|<foreignobject|<iframe|<image|<!doctype|<!entity|<!\[cdata|\son[a-z]+\s*=|href|src|url\(|image-set|javascript:|@import|&#|\\/iu;
 
 /**
- * Whether a file is a plain SVG drawing: UTF-8 text, an `<svg>` root (after an XML declaration,
- * if any) closed at its end, every element among `ALLOWED_ELEMENTS`, every `use` pointing inside
- * the drawing, and nothing `UNSAFE_SVG` lists.
+ * Whether a file is a plain SVG drawing: UTF-8 text in printable ASCII (`PLAIN_TEXT`), an `<svg>`
+ * root (after an XML declaration in UTF-8, if any) closed at its end, every element among
+ * `ALLOWED_ELEMENTS`, every `use` pointing inside the drawing, and nothing `UNSAFE_SVG` lists.
  */
 export function isSafeSvg(data: Buffer): boolean {
   let text: string;
@@ -256,11 +280,12 @@ export function isSafeSvg(data: Buffer): boolean {
   } catch {
     return false;
   }
-  const body = text
-    .replace(/^\uFEFF/u, '')
-    .trimStart()
-    .replace(/^<\?xml[^>]*\?>\s*/u, '');
-  if (!/^<svg[\s>]/u.test(body) || !/<\/svg>\s*$/u.test(body)) return false;
+  // The decoder removed a byte order mark at the start, if any.
+  if (!PLAIN_TEXT.test(text)) return false;
+  const rest = withoutDeclaration(text.replace(/^[ \t\r\n]+/u, ''));
+  if (rest === undefined) return false;
+  const body = rest.replace(/^[ \t\r\n]+/u, '');
+  if (!/^<svg[ \t\r\n>]/u.test(body) || !/<\/svg>[ \t\r\n]*$/u.test(body)) return false;
   for (const [, name] of body.matchAll(ELEMENT_NAME)) {
     if (name === undefined || !ALLOWED_ELEMENTS.has(name)) return false;
   }

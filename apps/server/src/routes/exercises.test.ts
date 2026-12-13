@@ -168,7 +168,7 @@ describe('exercises routes', () => {
         headers: authHeaders,
       });
       expect(start.statusCode).toBe(200);
-      expect(start.headers['content-type']).toBe('image/svg+xml');
+      expect(start.headers['content-type']).toBe('image/svg+xml; charset=utf-8');
       expect(start.headers['x-content-type-options']).toBe('nosniff');
       expect(start.headers['content-security-policy']).toBe(
         "default-src 'none'; style-src 'unsafe-inline'; sandbox",
@@ -210,6 +210,30 @@ describe('exercises routes', () => {
       expect(changed.statusCode).toBe(200);
       expect(changed.body).toContain('M2 2');
       expect(changed.headers.etag).not.toBe(etag);
+    });
+
+    it('reads If-None-Match as a weak tag, a list of tags or a star', async () => {
+      const { app, authHeaders } = await catalogApp();
+      const url = `/exercises/${squat.exercise.id}/images/0`;
+      const etag = String(
+        (await app.inject({ method: 'GET', url, headers: authHeaders })).headers.etag,
+      );
+      const other = '"00000000000000000000000000000000"';
+      for (const [header, status] of [
+        [`W/${etag}`, 304],
+        [`${other}, ${etag}`, 304],
+        [`${other},W/${etag}`, 304],
+        ['*', 304],
+        [other, 200],
+        [`${other}, W/${other}`, 200],
+      ] as const) {
+        const response = await app.inject({
+          method: 'GET',
+          url,
+          headers: { ...authHeaders, 'if-none-match': header },
+        });
+        expect(response.statusCode, header).toBe(status);
+      }
     });
 
     it('refuses a position other than 0 or 1', async () => {

@@ -1,6 +1,6 @@
 # Catalogue d'exercices : source, licence et traduction
 
-Ce dossier contient deux fichiers suivis par Git, lus par la commande `exercises:import` du serveur (voir le README du serveur, section « Catalogue d'exercices »). Le reste du dossier (la base locale, les dessins importés) n'est jamais suivi.
+Ce dossier contient quatre fichiers suivis par Git : `exercises.fr.json` et `everkinetic.lock.json`, lus par la commande `exercises:import` du serveur (voir le README du serveur, section « Catalogue d'exercices »), ce `README.md` et `LICENSE`. Le reste du dossier (la base locale, les dessins importés) n'est jamais suivi.
 
 ## Source
 
@@ -18,7 +18,7 @@ Les modifications par rapport à l'original :
 - les noms, les étapes et les conseils traduits en français, au tutoiement ; les pouces et les pieds convertis en centimètres et en mètres ; les fautes évidentes de l'anglais corrigées ; les restes de balises HTML (`<h3>`, `&nbsp;`) retirés ;
 - les `tips` d'Everkinetic qui mettent en garde contre un défaut d'exécution sont devenus des **erreurs à éviter** ; les autres sont devenus une dernière étape « Conseil : … » ;
 - pour une quarantaine d'exercices très courants (squats, soulevés de terre, développés, pompes, tractions, tirages, rowings, curls, fentes, dips, extensions des triceps à la poulie, crunch, élévations latérales, presse à cuisses), des erreurs à éviter classiques ont été **ajoutées pour Murphy** : Everkinetic n'en donne pas. Les autres exercices n'ont que celles tirées des `tips`, ou aucune ;
-- les mentions de personnes retirées des textes (une attribution d'exercice) ; les noms d'exercices consacrés sont gardés ;
+- aucun nom de personne : les attributions retirées des étapes, et les exercices qui portent le nom d'une personne (et la machine guidée) renommés de façon descriptive, leur slug d'Everkinetic gardé ;
 - deux paires d'exercices identiques chez Everkinetic portent un nom français suivi de « (variante) ».
 
 Un exercice absent de `exercises.fr.json` garde son texte anglais d'Everkinetic, marqué « non traduit » (`translated: false`).

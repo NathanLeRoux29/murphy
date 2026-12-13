@@ -87,7 +87,7 @@ export const exerciseRoutes: FastifyPluginCallback<ExerciseRoutesOptions> = (
     void reply.header('etag', tag).header('cache-control', CACHE_CONTROL);
     if (matchesTag(request.headers['if-none-match'], tag)) return reply.code(304).send();
     return reply
-      .type('image/svg+xml')
+      .type('image/svg+xml; charset=utf-8')
       .header('content-security-policy', DRAWING_POLICY)
       .header('x-content-type-options', 'nosniff')
       .send(data);

@@ -51,7 +51,7 @@
     "medicine ball": "médecine-ball",
     "parallel bars": "barres parallèles",
     "pull-up bar": "barre de traction",
-    "smith machine": "machine guidée (Smith)",
+    "smith machine": "machine guidée",
     "stability ball": "ballon de gym",
     "swiss ball": "ballon de gym",
     "t-bar machine": "machine T-bar",
@@ -124,7 +124,7 @@
       "startDrawing": "relaxation"
     },
     "arnold-press": {
-      "name": "Développé Arnold",
+      "name": "Développé épaules avec rotation des poignets",
       "steps": [
         "Assieds-toi sur un banc plat, les pieds vers l'avant et le ventre rentré.",
         "Prends un haltère dans chaque main, les paumes tournées vers toi.",
@@ -215,10 +215,10 @@
       "mistakes": []
     },
     "smith-machine-upright-row": {
-      "name": "Tirage menton à la machine guidée (Smith)",
+      "name": "Tirage menton à la machine guidée",
       "steps": [
         "Tiens-toi debout, les pieds à l'écartement des épaules et le ventre rentré.",
-        "Place la barre de la machine guidée (Smith) à la hauteur où tes bras sont complètement tendus devant toi.",
+        "Place la barre de la machine guidée à la hauteur où tes bras sont complètement tendus devant toi.",
         "Place tes mains à l'écartement des épaules et monte la barre vers ton menton de façon contrôlée.",
         "Marque une pause en haut et serre les omoplates.",
         "Redescends la barre jusqu'à la position de départ."
@@ -341,7 +341,7 @@
       "startDrawing": "relaxation"
     },
     "smith-machine-rear-deltoid-row": {
-      "name": "Rowing deltoïdes postérieurs à la machine guidée (Smith)",
+      "name": "Rowing deltoïdes postérieurs à la machine guidée",
       "steps": [
         "Cet exercice renforce l'arrière des épaules (deltoïdes postérieurs), les biceps et le dos.",
         "Règle la barre à la position la plus basse.",
@@ -570,7 +570,7 @@
       "mistakes": []
     },
     "smith-machine-shoulder-shrugs": {
-      "name": "Haussements d'épaules à la machine guidée (Smith)",
+      "name": "Haussements d'épaules à la machine guidée",
       "steps": [
         "Place la barre à hauteur de la taille.",
         "Tiens-toi debout, les pieds à l'écartement des épaules et le ventre rentré.",
@@ -1010,9 +1010,9 @@
       "startDrawing": "relaxation"
     },
     "smith-machine-bench-press": {
-      "name": "Développé couché à la machine guidée (Smith)",
+      "name": "Développé couché à la machine guidée",
       "steps": [
-        "Place un banc plat au milieu de la machine guidée (Smith), la barre alignée avec le milieu de ta poitrine.",
+        "Place un banc plat au milieu de la machine guidée, la barre alignée avec le milieu de ta poitrine.",
         "Allongé sur le banc, saisis la barre à l'écartement des épaules.",
         "Décroche la barre et descends-la lentement jusqu'à ta poitrine.",
         "Tends complètement les bras pour remonter la barre en position de départ.",
@@ -1046,9 +1046,9 @@
       "startDrawing": "relaxation"
     },
     "smith-machine-incline-bench-press": {
-      "name": "Développé incliné à la machine guidée (Smith)",
+      "name": "Développé incliné à la machine guidée",
       "steps": [
-        "Place un banc incliné à 45 degrés au milieu de la machine guidée (Smith).",
+        "Place un banc incliné à 45 degrés au milieu de la machine guidée.",
         "Positionne le banc pour que la barre passe au-dessus du haut de ta poitrine.",
         "Saisis la barre à l'écartement des épaules.",
         "Décroche la barre et descends lentement la charge jusqu'à ta poitrine, sans faire rebondir la barre dessus.",
@@ -1272,7 +1272,7 @@
         "Saisis la barre en prise en pronation, les mains écartées d'environ 40 cm.",
         "Redresse le dos en tenant la barre bras tendus.",
         "Penche-toi de nouveau pour redescendre la barre juste au-dessus du sol.",
-        "Conseil : c'est un exercice avancé ; maîtrise d'abord la technique à la machine guidée (Smith)."
+        "Conseil : c'est un exercice avancé ; maîtrise d'abord la technique à la machine guidée."
       ],
       "mistakes": [
         "Arrondir le dos.",
@@ -1281,7 +1281,7 @@
       "startDrawing": "relaxation"
     },
     "smith-machine-dead-lifts": {
-      "name": "Soulevé de terre à la machine guidée (Smith)",
+      "name": "Soulevé de terre à la machine guidée",
       "steps": [
         "Tiens-toi debout, les pieds à l'écartement des épaules, sous la barre.",
         "En gardant le dos droit, penche-toi en avant en pliant les hanches et laisse tes genoux fléchir légèrement.",
@@ -1304,7 +1304,7 @@
       "startDrawing": "relaxation"
     },
     "smith-machine-good-mornings": {
-      "name": "Good morning à la machine guidée (Smith)",
+      "name": "Good morning à la machine guidée",
       "steps": [
         "Place la barre sur tes épaules.",
         "En gardant la tête haute et le dos parfaitement droit, penche-toi en avant en pliant les hanches jusqu'à ce que ton dos soit parallèle au sol.",
@@ -1545,9 +1545,9 @@
       "startDrawing": "tension"
     },
     "smith-machine-squats": {
-      "name": "Squat à la machine guidée (Smith)",
+      "name": "Squat à la machine guidée",
       "steps": [
-        "Cet exercice à la machine guidée (Smith) travaille les quadriceps, les ischio-jambiers, les mollets et les fessiers. C'est un excellent exercice complet pour le bas du corps. Il existe de nombreuses variantes du squat ; voici la version de base à la machine guidée, pour un mouvement plus fluide.",
+        "Cet exercice à la machine guidée travaille les quadriceps, les ischio-jambiers, les mollets et les fessiers. C'est un excellent exercice complet pour le bas du corps. Il existe de nombreuses variantes du squat ; voici la version de base à la machine guidée, pour un mouvement plus fluide.",
         "Règle la barre à hauteur d'épaules.",
         "Place tes pieds un peu plus écartés que les épaules, genoux et pointes de pieds légèrement tournés vers l'extérieur.",
         "En rentrant le ventre, descends lentement en pliant les genoux et les hanches, comme pour t'asseoir (squat).",
@@ -1572,9 +1572,9 @@
       "startDrawing": "tension"
     },
     "smith-machine-hack-squat": {
-      "name": "Hack squat à la machine guidée (Smith)",
+      "name": "Hack squat à la machine guidée",
       "steps": [
-        "Voici une autre variante du squat de base, à la machine guidée (Smith), qui cible surtout les quadriceps (l'avant des cuisses).",
+        "Voici une autre variante du squat de base, à la machine guidée, qui cible surtout les quadriceps (l'avant des cuisses).",
         "Règle la barre en position basse, juste au-dessus de tes chevilles.",
         "Tiens-toi debout, la barre en bas juste derrière tes jambes, les pieds à l'écartement des épaules et les orteils pointés vers l'avant.",
         "Les pieds bien ancrés au sol, descends saisir la barre derrière toi en pronation.",
@@ -1776,7 +1776,7 @@
       "startDrawing": "relaxation"
     },
     "jefferson-squats-with-barbell": {
-      "name": "Jefferson squat à la barre",
+      "name": "Squat à cheval sur la barre",
       "steps": [
         "Cet exercice peu pratiqué est sans doute l'un des meilleurs pour développer et dessiner l'intérieur des cuisses.",
         "Place une barre entre tes jambes, perpendiculaire à tes pieds.",
@@ -1999,7 +1999,7 @@
       "startDrawing": "tension"
     },
     "zecher-squats": {
-      "name": "Squat Zercher à la barre",
+      "name": "Squat barre contre la poitrine, bras croisés",
       "steps": [
         "Cette variante du squat ressemble au squat avant : elle développe le haut des quadriceps (cuisses).",
         "Décroche une barre du rack et place-la en travers de ta poitrine. Tiens la barre en croisant les bras.",
@@ -2160,9 +2160,9 @@
       "startDrawing": "tension"
     },
     "jm-press": {
-      "name": "JM press",
+      "name": "Développé couché hybride pour les triceps (barre vers le sternum)",
       "steps": [
-        "Cet exercice porte le nom de son inventeur, J.M. Blakley. C'est un exercice avancé utilisé par les culturistes et les powerlifters pour développer la puissance explosive des triceps (arrière des bras).",
+        "C'est un exercice avancé utilisé par les culturistes et les powerlifters pour développer la puissance explosive des triceps (arrière des bras).",
         "Allonge-toi sur un banc plat, la tête juste au bout du banc.",
         "Saisis la barre en prise moyenne, en pronation, les coudes près du corps, au-dessus de ton sternum (milieu de la poitrine).",
         "Descends la barre vers ton sternum à un rythme régulier, puis marque une courte pause.",
@@ -2406,9 +2406,9 @@
       "startDrawing": "tension"
     },
     "smith-machine-close-grip-bench-press": {
-      "name": "Développé couché prise serrée à la machine guidée (Smith)",
+      "name": "Développé couché prise serrée à la machine guidée",
       "steps": [
-        "Place un banc plat au milieu de la machine guidée (Smith).",
+        "Place un banc plat au milieu de la machine guidée.",
         "En prise serrée (mains écartées d'environ 15 cm), décroche la barre et descends-la vers ta poitrine.",
         "Marque une pause juste avant que la barre touche ta poitrine, puis remonte-la en tendant les bras jusqu'à la position de départ."
       ],
@@ -2498,7 +2498,7 @@
       "startDrawing": "tension"
     },
     "tate-press-with-dumbbell": {
-      "name": "Tate press avec haltères",
+      "name": "Extension des triceps coudes ouverts avec haltères, allongé",
       "steps": [
         "Allonge-toi sur un banc plat, la tête à une extrémité et les pieds bien à plat au sol.",
         "Tiens un haltère dans chaque main, les paumes tournées vers tes pieds.",
@@ -3138,7 +3138,7 @@
       "startDrawing": "relaxation"
     },
     "zottman-curl-with-dumbbells": {
-      "name": "Curl Zottman avec haltères",
+      "name": "Curl avec rotation des poignets (paumes vers le bas en haut du mouvement) avec haltères",
       "steps": [
         "Tiens-toi debout, les pieds écartés à la largeur des épaules, les genoux légèrement fléchis et le ventre rentré.",
         "Saisis un haltère dans chaque main, les paumes face à face.",
@@ -3150,7 +3150,7 @@
       "startDrawing": "relaxation"
     },
     "zottman-preacher-curl-with-dumbbells": {
-      "name": "Curl Zottman au pupitre avec haltère",
+      "name": "Curl au pupitre avec rotation du poignet (paume vers le bas en haut du mouvement) avec haltère",
       "steps": [
         "Assieds-toi au pupitre à curl.",
         "Saisis un haltère dans la main, la paume tournée vers le haut.",
@@ -3496,9 +3496,9 @@
       "startDrawing": "relaxation"
     },
     "smith-machine-reverse-calf-raises": {
-      "name": "Relevés de pointes de pieds à la machine guidée (Smith)",
+      "name": "Relevés de pointes de pieds à la machine guidée",
       "steps": [
-        "Pose un bloc ou une box basse sous la barre de la machine guidée (Smith).",
+        "Pose un bloc ou une box basse sous la barre de la machine guidée.",
         "Tiens-toi au bord de la box, les orteils dans le vide.",
         "Place la barre en travers de tes épaules, penche-toi légèrement vers l'avant et relève la pointe des pieds en fléchissant les chevilles.",
         "Reviens à la position de départ.",

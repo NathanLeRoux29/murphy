@@ -137,7 +137,18 @@ async function installDrawings(
     await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   }
-  await fs.rm(previous, { recursive: true, force: true });
+  // The import succeeded: a previous folder that would not go is cleared by the next one.
+  await fs.rm(previous, { recursive: true, force: true }).catch(() => undefined);
+}
+
+/**
+ * A run cut short between the two renames of `installDrawings` left the drawings in
+ * `exercises.old/` only, `exercises/` gone: that copy is put back first, before any cleaning.
+ */
+async function recoverDrawings(dataDir: string): Promise<void> {
+  const folder = path.join(dataDir, DRAWINGS_FOLDER);
+  if ((await isRealFolder(folder)) !== undefined) return;
+  if ((await isRealFolder(`${folder}.old`)) === true) await fs.rename(`${folder}.old`, folder);
 }
 
 /**
@@ -148,6 +159,7 @@ async function installDrawings(
  * An entry already there is replaced (its id comes from its slug); none is removed.
  */
 export async function importEverkinetic(options: ImportOptions): Promise<ImportResult> {
+  await recoverDrawings(options.dataDir);
   // Refused before anything is fetched, and checked again before the drawings are put in place.
   await requireRealFolder(path.join(options.dataDir, DRAWINGS_FOLDER));
   const raw = await fetchPinned(options, 'dist/exercises.json', MAX_CATALOG_BYTES);

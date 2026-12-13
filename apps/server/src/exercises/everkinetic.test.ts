@@ -190,7 +190,7 @@ describe('isSafeSvg', () => {
   it('accepts the elements of a plain drawing, and a use pointing inside the drawing', () => {
     const body = [
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">',
-      '<title>Squat</title><desc>Départ</desc>',
+      '<title>Squat</title><desc>Start</desc>',
       '<defs><linearGradient id="l"><stop offset="0"/></linearGradient>',
       '<radialGradient id="r"><stop offset="1"/></radialGradient>',
       '<clipPath id="c"><rect width="1" height="1"/></clipPath>',
@@ -217,6 +217,41 @@ describe('isSafeSvg', () => {
       '<svg><use href="https://example.org/x.svg#p"/></svg>',
       '<svg><use xlink:href="data:image/svg+xml,x"/></svg>',
       '<svg><use/></svg>',
+    ]) {
+      expect(isSafeSvg(svg(body)), body).toBe(false);
+    }
+  });
+
+  it('refuses a name hidden behind a character that is no separator for XML', () => {
+    for (const sep of ['\uFEFF', '\u1680', '\u00A0', '\u2028']) {
+      for (const element of ['script', 'foreignObject', 'iframe']) {
+        const body = `<svg><g${sep}:${element} xmlns:g${sep}="http://www.w3.org/2000/svg">alert(1)</g${sep}:${element}></svg>`;
+        expect(isSafeSvg(svg(body)), JSON.stringify(body)).toBe(false);
+      }
+    }
+  });
+
+  it('refuses any character outside printable ASCII, and the controls but tab and line breaks', () => {
+    expect(isSafeSvg(svg('<svg><title>Départ</title></svg>'))).toBe(false);
+    expect(isSafeSvg(svg('<svg><path d="M0 0"/>\u0000</svg>'))).toBe(false);
+    expect(
+      isSafeSvg(
+        svg('<svg><style>path { fill: ur\u001b(Bl(https://example.org/x); }</style></svg>'),
+      ),
+    ).toBe(false);
+    expect(isSafeSvg(svg('<svg>\t<g/>\r\n</svg>\n'))).toBe(true);
+  });
+
+  it('accepts only an XML declaration in UTF-8, and no other processing instruction', () => {
+    expect(isSafeSvg(svg('<?xml version="1.0" encoding="UTF-8"?>\n<svg><g/></svg>'))).toBe(true);
+    expect(isSafeSvg(svg('<?xml version="1.0" encoding="utf-8"?>\n<svg><g/></svg>'))).toBe(true);
+    for (const body of [
+      '<?xml-stylesheet type="text/xsl" href="https://example.org/x.xsl"?>\n<svg><g/></svg>',
+      '<?xml version="1.0" encoding="ISO-2022-JP"?>\n<svg><g/></svg>',
+      "<?xml version='1.0' encoding='Shift_JIS'?><svg><g/></svg>",
+      '<?xmlfoo?><svg><g/></svg>',
+      '<?xml version="1.0"?><?xml-stylesheet href="x.css"?><svg><g/></svg>',
+      '<svg><?xml-stylesheet href="x.css"?><g/></svg>',
     ]) {
       expect(isSafeSvg(svg(body)), body).toBe(false);
     }
