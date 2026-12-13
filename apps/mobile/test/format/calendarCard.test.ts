@@ -12,15 +12,20 @@ import {
   frenchTime,
   MAX_EVENT_TITLE_LENGTH,
   overlapsLine,
+  repeatAfterMove,
+  repeatEdit,
+  repeatForm,
   slotLong,
   slotShort,
   type CalendarForm,
+  type RepeatForm,
 } from '../../src/format/calendarCard';
 import { actionContent } from '../../src/format/actionCard';
 import {
   CALENDAR_REF,
   calendarAction,
   calendarDeleteAction,
+  calendarRepeatAction,
   calendarUpdateAction,
   createdEvent,
   OTHER_CALENDAR_REF,
@@ -110,6 +115,14 @@ describe('heures et dates en français', () => {
     expect(overlapsLine({ count: 7, items: two.items })).toBe(
       'Chevauche : Dentiste 14 h–15 h et 6 autres',
     );
+  });
+
+  it('dit le jour du chevauchement, pour un événement qui se répète', () => {
+    const one: CalendarCard['overlaps'] = {
+      count: 2,
+      items: [{ title: 'Dentiste', start: '2026-12-21T18:00', end: '2026-12-21T19:00' }],
+    };
+    expect(overlapsLine(one, true)).toBe('Chevauche : Dentiste lun. 21 déc. 18 h–19 h et 1 autre');
   });
 });
 
@@ -569,5 +582,116 @@ describe('la portée d’un événement qui se répète', () => {
       eventId: 'serie-natation_20261208T073000Z',
       scope: 'following',
     });
+  });
+});
+
+describe('la répétition d’une création', () => {
+  const REPEAT = calendarRepeatAction();
+  const CARD = cardOf(REPEAT);
+  /** What the panel starts from on the sport, every Tuesday. */
+  const WEEKLY: RepeatForm = {
+    frequency: 'weekly',
+    weekdays: [2],
+    interval: 1,
+    end: 'never',
+    until: '2027-01-07',
+    count: '10',
+  };
+
+  it('reprend les réglages des arguments, et des valeurs prêtes pour le reste', () => {
+    expect(repeatForm(CARD, REPEAT.args)).toEqual(WEEKLY);
+    expect(
+      repeatForm(CARD, {
+        ...REPEAT.args,
+        repeat: { frequency: 'weekly', weekdays: [2, 4], interval: 2, until: '2027-03-31' },
+      }),
+    ).toEqual({ ...WEEKLY, weekdays: [2, 4], interval: 2, end: 'until', until: '2027-03-31' });
+    expect(
+      repeatForm(CARD, { ...REPEAT.args, repeat: { frequency: 'monthly', count: 6 } }),
+    ).toEqual({ ...WEEKLY, frequency: 'monthly', end: 'count', count: '6' });
+  });
+
+  it('sans répétition, ou illisible : « Aucune », le jour de l’événement prêt', () => {
+    const none = { ...WEEKLY, frequency: 'none' };
+    expect(repeatForm(CARD, calendarAction().args)).toEqual(none);
+    expect(repeatForm(CARD, { ...REPEAT.args, repeat: null })).toEqual(none);
+    expect(repeatForm(CARD, { ...REPEAT.args, repeat: { frequency: 'hourly' } })).toEqual(none);
+  });
+
+  it('seule une création se répète : pas de réglage pour une modification', () => {
+    const update = calendarUpdateAction();
+    expect(repeatForm(cardOf(update), update.args)).toBeNull();
+  });
+
+  it('rien de changé : rien à envoyer de plus', () => {
+    expect(repeatEdit(WEEKLY, WEEKLY, '2026-12-08')).toEqual({
+      repeat: { frequency: 'weekly', weekdays: [2] },
+      changed: false,
+      problem: null,
+    });
+    const none: RepeatForm = { ...WEEKLY, frequency: 'none' };
+    expect(repeatEdit(none, none, '2026-12-08')).toEqual({
+      repeat: undefined,
+      changed: false,
+      problem: null,
+    });
+  });
+
+  it('envoie les réglages choisis, jamais de règle, seulement ce qui sert', () => {
+    expect(
+      repeatEdit(
+        { ...WEEKLY, weekdays: [4, 2], interval: 2, end: 'count', count: ' 6 ' },
+        WEEKLY,
+        '2026-12-08',
+      ),
+    ).toEqual({
+      repeat: { frequency: 'weekly', weekdays: [2, 4], interval: 2, count: 6 },
+      changed: true,
+      problem: null,
+    });
+    expect(
+      repeatEdit({ ...WEEKLY, frequency: 'monthly', end: 'until' }, WEEKLY, '2026-12-08'),
+    ).toEqual({
+      repeat: { frequency: 'monthly', until: '2027-01-07' },
+      changed: true,
+      problem: null,
+    });
+  });
+
+  it('« Aucune » retire la répétition', () => {
+    expect(repeatEdit({ ...WEEKLY, frequency: 'none' }, WEEKLY, '2026-12-08')).toEqual({
+      repeat: null,
+      changed: true,
+      problem: null,
+    });
+  });
+
+  it('ce qui ne va pas ensemble bloque « Enregistrer », et dit pourquoi', () => {
+    expect(repeatEdit({ ...WEEKLY, weekdays: [] }, WEEKLY, '2026-12-08').problem).toBe('weekdays');
+    expect(repeatEdit({ ...WEEKLY, weekdays: [4] }, WEEKLY, '2026-12-08').problem).toBe('startDay');
+    expect(
+      repeatEdit({ ...WEEKLY, end: 'until', until: '2026-12-07' }, WEEKLY, '2026-12-08').problem,
+    ).toBe('until');
+    for (const count of ['0', '731', 'dix', '2.5', '']) {
+      expect(repeatEdit({ ...WEEKLY, end: 'count', count }, WEEKLY, '2026-12-08').problem).toBe(
+        'count',
+      );
+    }
+    // Les jours ne comptent que pour « Chaque semaine ».
+    expect(
+      repeatEdit({ ...WEEKLY, frequency: 'daily', weekdays: [] }, WEEKLY, '2026-12-08').problem,
+    ).toBeNull();
+  });
+
+  it('la date déplacée emporte le jour de la semaine quand il était seul', () => {
+    // Mardi 8 → jeudi 10 : « le mardi » devient « le jeudi ».
+    expect(repeatAfterMove(WEEKLY, '2026-12-08', '2026-12-10').weekdays).toEqual([4]);
+    // Plusieurs jours choisis : ils restent, le choix est celui du propriétaire.
+    const two = { ...WEEKLY, weekdays: [2, 4] };
+    expect(repeatAfterMove(two, '2026-12-08', '2026-12-09')).toBe(two);
+    // Une fin à une date qui tomberait avant le nouveau début la suit.
+    expect(
+      repeatAfterMove({ ...WEEKLY, until: '2026-12-20' }, '2026-12-08', '2026-12-29').until,
+    ).toBe('2027-01-28');
   });
 });

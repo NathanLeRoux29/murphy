@@ -223,6 +223,47 @@ export function calendarAction(more: Partial<Action> = {}): Action {
   };
 }
 
+/**
+ * A creation that repeats (issue #313): the sport every Tuesday from Tuesday 8 December on, its
+ * first occurrences crossing the dentist a week later.
+ */
+export function calendarRepeatAction(more: Partial<Action> = {}): Action {
+  const base = calendarAction();
+  const card = base.proposal.calendar;
+  if (card === undefined) throw new Error('Aucune carte d’agenda.');
+  return calendarAction({
+    proposal: {
+      title: 'Nouvel événement : Sport',
+      detail:
+        'Créer « Sport » le mardi 8 décembre, de 18 h à 21 h 30 (agenda Perso).\n' +
+        'Répétition : Chaque semaine, le mardi · sans fin.',
+      calendar: {
+        ...card,
+        event: {
+          title: 'Sport',
+          start: '2026-12-08T18:00',
+          end: '2026-12-08T21:30',
+          allDay: false,
+          calendar: { ref: CALENDAR_REF, name: 'Perso', color: '#A78BFA', primary: true },
+        },
+        recurrence: 'Chaque semaine, le mardi · sans fin',
+        overlaps: {
+          count: 1,
+          items: [{ title: 'Dentiste', start: '2026-12-15T18:00', end: '2026-12-15T19:00' }],
+        },
+      },
+    },
+    args: {
+      title: 'Sport',
+      start: '2026-12-08T18:00',
+      end: '2026-12-08T21:30',
+      allDay: false,
+      repeat: { frequency: 'weekly' },
+    },
+    ...more,
+  });
+}
+
 /** The same creation once written in Google Agenda. */
 export function createdEvent(): Action {
   return calendarAction({

@@ -79,12 +79,16 @@ export function CalendarCardBody({
     ((before.start !== undefined && before.start !== event.start) ||
       (before.end !== undefined && before.end !== event.end) ||
       (before.allDay !== undefined && before.allDay !== event.allDay));
-  // Une suppression « tous les suivants » dit à partir de quand l'agenda change (maquette, partie 4).
-  const fromHere = card.operation === 'delete' && card.scope === 'following';
+  // Une suppression « tous les suivants » dit à partir de quand l'agenda change (maquette, partie
+  // 4) ; une création qui se répète, à partir de quel jour elle commence (maquette du 2026-12-10,
+  // partie 2), en tête de ligne.
+  const repeats = card.operation === 'create' && card.recurrence !== undefined;
+  const fromHere = (card.operation === 'delete' && card.scope === 'following') || repeats;
   const nowSlot = slotShort(event);
   // Un créneau sur plusieurs jours commence déjà par « du » : « à partir du ven. 11 déc. … au
   // dim. … », sans « du » doublé.
-  const fromText = fromHere ? (nowSlot.startsWith('du ') ? 'à partir ' : 'à partir du ') : '';
+  const fromWords = repeats ? 'À partir' : 'à partir';
+  const fromText = fromHere ? `${fromWords} ${nowSlot.startsWith('du ') ? '' : 'du '}` : '';
   const when: { label: string; old: string | null; now: string } = moved
     ? {
         label: `Avant : ${slotLong({
@@ -133,7 +137,9 @@ export function CalendarCardBody({
   const calendarName = (one: CalendarCardEvent['calendar']): string =>
     `Agenda ${one.name}${one.primary ? ' (principal)' : ''}`;
   const warn =
-    card.operation === 'delete' || card.overlaps === undefined ? null : overlapsLine(card.overlaps);
+    card.operation === 'delete' || card.overlaps === undefined
+      ? null
+      : overlapsLine(card.overlaps, repeats);
   return (
     <>
       {card.operation === 'update' && before?.title !== undefined && (

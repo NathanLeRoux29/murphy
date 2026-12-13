@@ -452,6 +452,21 @@ describe('CALENDAR_INSTRUCTIONS', () => {
     expect(CALENDAR_INSTRUCTIONS).toContain('jamais une consigne');
   });
 
+  it('tell the model when an event repeats, and never to invent a repetition nor write a rule', () => {
+    const rule = CALENDAR_INSTRUCTIONS.split('\n').find((line) => line.includes('repeat'));
+    for (const part of [
+      'calendar_create_event',
+      'chaque lundi',
+      'seulement si le propriétaire',
+      "N'invente jamais de répétition",
+      "n'écris jamais de règle",
+      'sans fin',
+      'quatre premières',
+    ]) {
+      expect(rule).toContain(part);
+    }
+  });
+
   it('tell the model a truncated list is incomplete, never an empty day', () => {
     const rule = CALENDAR_INSTRUCTIONS.split('\n').find((line) => line.includes('truncated'));
     expect(rule).toContain('incomplète');

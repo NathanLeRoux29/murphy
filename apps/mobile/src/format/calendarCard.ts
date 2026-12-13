@@ -1,4 +1,12 @@
-import type { Action, ActionArgs, CalendarCard, CalendarCardEvent } from '@murphy/shared';
+import {
+  calendarRepeatSchema,
+  MAX_REPEAT_COUNT,
+  type Action,
+  type ActionArgs,
+  type CalendarCard,
+  type CalendarCardEvent,
+  type CalendarRepeat,
+} from '@murphy/shared';
 
 import type { ActionContent, FoldedLine } from './actionCard';
 import { countedLength } from './textLength';
@@ -145,12 +153,19 @@ export function slotLong(event: Slot): string {
   return `du ${frenchDateLong(event.start)} ${frenchTime(event.start)} au ${frenchDateLong(event.end)} ${frenchTime(event.end)}`;
 }
 
-/** What the card says of the events the period crosses, written out, never color alone. */
-export function overlapsLine(overlaps: NonNullable<CalendarCard['overlaps']>): string {
+/**
+ * What the card says of the events the period crosses, written out, never color alone. For an
+ * event that repeats, the overlap may fall on another occurrence: its day is said too.
+ */
+export function overlapsLine(
+  overlaps: NonNullable<CalendarCard['overlaps']>,
+  withDay = false,
+): string {
   const first = overlaps.items[0];
   if (first === undefined) return '';
   const rest = overlaps.count - 1;
-  return `Chevauche : ${first.title} ${frenchRange(first)}${
+  const day = withDay ? `${frenchDateShort(first.start)} ` : '';
+  return `Chevauche : ${first.title} ${day}${frenchRange(first)}${
     rest === 1 ? ' et 1 autre' : rest > 1 ? ` et ${String(rest)} autres` : ''
   }`;
 }
@@ -471,4 +486,134 @@ export function calendarEdit(
     before.description.trim() !== description ||
     before.calendar !== form.calendar;
   return { args: next, changed, valid: problem === null, problem };
+}
+
+/** The frequencies the panel offers, « Aucune » first. */
+export type RepeatFrequency = 'none' | CalendarRepeat['frequency'];
+
+/** How the repetition ends: never, at a day, after a number of times. */
+export type RepeatEnd = 'never' | 'until' | 'count';
+
+/**
+ * The réglage « Répétition » of the panel, on a creation alone (issue #313, mockup of the
+ * 2026-12-10, part 2): the frequency, the days of a weekly one (`0` is Sunday), every how many,
+ * and the end. The day and the number of an end not chosen stay ready, should the owner pick it.
+ */
+export interface RepeatForm {
+  frequency: RepeatFrequency;
+  weekdays: number[];
+  interval: number;
+  end: RepeatEnd;
+  /** The last day, `YYYY-MM-DD`, included. */
+  until: string;
+  /** The number of times, as typed. */
+  count: string;
+}
+
+/** What blocks « Enregistrer » in the réglage « Répétition ». */
+export type RepeatProblem = 'weekdays' | 'startDay' | 'until' | 'count';
+
+/** How far the end at a day stands by default, from the start: about a month. */
+const DEFAULT_UNTIL_DAYS = 30;
+
+/** The number of times offered by default. */
+const DEFAULT_COUNT = '10';
+
+/** The day of the week of a day, `0` for Sunday. */
+function weekdayOfDay(day: string): number {
+  return new Date(Date.parse(`${day}T12:00:00Z`)).getUTCDay();
+}
+
+/** The settings of the arguments, the nulls a model sends read as absent; `null` when unreadable. */
+function repeatOfArgs(args: ActionArgs): CalendarRepeat | null {
+  const given = args['repeat'];
+  if (typeof given !== 'object' || given === null || Array.isArray(given)) return null;
+  const parsed = calendarRepeatSchema.safeParse(
+    Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)),
+  );
+  return parsed.success ? parsed.data : null;
+}
+
+/** The réglage of a creation, from its arguments; `null` for a change, a deletion, or nowhere to write. */
+export function repeatForm(card: CalendarCard, args: ActionArgs): RepeatForm | null {
+  if (card.operation !== 'create' || card.writableCalendars === undefined) return null;
+  const date = card.event.start.slice(0, 10);
+  const repeat = repeatOfArgs(args);
+  return {
+    frequency: repeat?.frequency ?? 'none',
+    weekdays: repeat?.weekdays ?? [weekdayOfDay(date)],
+    interval: repeat?.interval ?? 1,
+    end: repeat?.until !== undefined ? 'until' : repeat?.count !== undefined ? 'count' : 'never',
+    until: repeat?.until ?? shiftDay(date, DEFAULT_UNTIL_DAYS),
+    count: repeat?.count === undefined ? DEFAULT_COUNT : String(repeat.count),
+  };
+}
+
+/** The days of the week from Monday on, each once. */
+function mondayFirst(weekdays: readonly number[]): number[] {
+  return [...new Set(weekdays)].sort((left, right) => ((left + 6) % 7) - ((right + 6) % 7));
+}
+
+/** The settings a réglage stands for, and what blocks them, on an event starting on `date`. */
+function settingsOf(
+  form: RepeatForm,
+  date: string,
+): { repeat: ActionArgs | null; problem: RepeatProblem | null } {
+  if (form.frequency === 'none') return { repeat: null, problem: null };
+  const weekdays = mondayFirst(form.weekdays);
+  const count = Number(form.count.trim());
+  const problem: RepeatProblem | null =
+    form.frequency === 'weekly' && weekdays.length === 0
+      ? 'weekdays'
+      : form.frequency === 'weekly' && !weekdays.includes(weekdayOfDay(date))
+        ? 'startDay'
+        : form.end === 'until' && form.until < date
+          ? 'until'
+          : form.end === 'count' &&
+              (!/^\d+$/.test(form.count.trim()) || count < 1 || count > MAX_REPEAT_COUNT)
+            ? 'count'
+            : null;
+  return {
+    repeat: {
+      frequency: form.frequency,
+      ...(form.interval > 1 ? { interval: form.interval } : {}),
+      ...(form.frequency === 'weekly' ? { weekdays } : {}),
+      ...(form.end === 'until' ? { until: form.until } : {}),
+      ...(form.end === 'count' ? { count } : {}),
+    },
+    problem,
+  };
+}
+
+/**
+ * What the réglage adds to the arguments « Enregistrer » sends: the settings, never a rule — the
+ * server writes it; `null` to take a repetition away, nothing (`undefined`) for an event that
+ * never repeated and still does not. Whether it changed from the réglage read `before`, and what
+ * blocks it. The settings are those of `calendarRepeatSchema`, as the arguments carry them.
+ */
+export function repeatEdit(
+  form: RepeatForm,
+  before: RepeatForm,
+  date: string,
+): { repeat: ActionArgs | null | undefined; changed: boolean; problem: RepeatProblem | null } {
+  const now = settingsOf(form, date);
+  const then = settingsOf(before, date);
+  const changed = JSON.stringify(now.repeat) !== JSON.stringify(then.repeat);
+  return {
+    repeat: now.repeat === null && !changed ? undefined : now.repeat,
+    changed,
+    problem: now.problem,
+  };
+}
+
+/**
+ * The réglage once the start moves from `from` to `to`: the day of the week of a weekly event
+ * on one day follows it — several days are the owner's choice, they stay —, and an end at a day
+ * that would fall before the new start moves after it.
+ */
+export function repeatAfterMove(form: RepeatForm, from: string, to: string): RepeatForm {
+  const lone = form.weekdays.length === 1 && form.weekdays[0] === weekdayOfDay(from);
+  const until = form.until < to ? shiftDay(to, DEFAULT_UNTIL_DAYS) : form.until;
+  if (!lone && until === form.until) return form;
+  return { ...form, ...(lone ? { weekdays: [weekdayOfDay(to)] } : {}), until };
 }

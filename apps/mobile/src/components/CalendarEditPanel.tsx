@@ -1,6 +1,6 @@
 import type { ActionArgs, CalendarCard } from '@murphy/shared';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
 import {
@@ -9,7 +9,13 @@ import {
   frenchDateLong,
   frenchTime,
   MAX_EVENT_TITLE_LENGTH,
+  repeatAfterMove,
+  repeatEdit,
+  repeatForm,
   type CalendarForm,
+  type RepeatEnd,
+  type RepeatForm,
+  type RepeatFrequency,
 } from '../format/calendarCard';
 import type { ActionOutcome } from '../state/actionCard';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -30,8 +36,11 @@ import { useSender } from './useSender';
  * Enregistrer » sends the arguments (`PATCH /actions/:id`); the card comes back from the server
  * with its overlaps computed again. Moving the date of the start moves the end by the same
  * number of days — the length of the event is kept — until the user sets the end day themselves.
- * Modal, at the top for the keyboard: the system's back closes
- * it without changing anything, except while the server is answering.
+ * A creation also takes its « Répétition » (mockup of the 2026-12-10, part 2): the frequency, the
+ * days of a weekly one, every how many, and the end — « Jamais », « Le… » a day, « Après… » a
+ * number of times; plain settings, the server writes the rule. The fields scroll when they are
+ * taller than the screen. Modal, at the top for the keyboard: the system's back closes it without
+ * changing anything, except while the server is answering.
  */
 
 /** A wall time or day as the phone's pickers read it: the components as they stand, locally. */
@@ -79,6 +88,58 @@ const PROBLEM_TEXTS = {
   end: 'La fin doit être après le début.',
 } as const;
 
+const REPEAT_PROBLEM_TEXTS = {
+  weekdays: 'Choisis au moins un jour.',
+  startDay: 'Le premier jour de l’événement doit être l’un des jours choisis.',
+  until: 'La fin de la répétition doit venir après le début.',
+  count: 'Le nombre de fois va de 1 à 730.',
+} as const;
+
+/** The frequencies of the réglage « Répétition », as the mockup names them. */
+const FREQUENCIES: readonly (readonly [RepeatFrequency, string])[] = [
+  ['none', 'Aucune'],
+  ['daily', 'Chaque jour'],
+  ['weekly', 'Chaque semaine'],
+  ['monthly', 'Chaque mois'],
+  ['yearly', 'Chaque année'],
+];
+
+/** The days of the week from Monday on, `0` being Sunday: their letter, and their name. */
+const WEEKDAYS: readonly (readonly [number, string, string])[] = [
+  [1, 'L', 'lundi'],
+  [2, 'M', 'mardi'],
+  [3, 'M', 'mercredi'],
+  [4, 'J', 'jeudi'],
+  [5, 'V', 'vendredi'],
+  [6, 'S', 'samedi'],
+  [0, 'D', 'dimanche'],
+];
+
+/** The ends of a repetition, as the mockup names them. */
+const ENDS: readonly (readonly [RepeatEnd, string])[] = [
+  ['never', 'Jamais'],
+  ['until', 'Le…'],
+  ['count', 'Après…'],
+];
+
+/** The units of « Toutes les N », one and several, by frequency. */
+const UNITS = {
+  daily: ['jour', 'jours'],
+  weekly: ['semaine', 'semaines'],
+  monthly: ['mois', 'mois'],
+  yearly: ['an', 'ans'],
+} as const;
+
+/** The intervals offered: 1 to 4, and the one the proposal holds when it is larger. */
+function intervalsOf(current: number): number[] {
+  return current > 4 ? [1, 2, 3, 4, current] : [1, 2, 3, 4];
+}
+
+/** A day with its year, for the end of a repetition: « jeudi 7 janvier 2027 ». */
+function dateWithYear(day: string): string {
+  return `${frenchDateLong(day)} ${day.slice(0, 4)}`;
+}
+
 /** What a breakdown (`503 unavailable`) says, in the issue's own words. */
 const UNAVAILABLE_TEXT = 'Google Agenda ne répond pas. Réessaie dans un instant.';
 
@@ -121,12 +182,34 @@ export function CalendarEditPanel({
   /** Whether the user set the end day themselves: the start day no longer carries it. */
   const [endDateTouched, setEndDateTouched] = useState(false);
   /** The picker shown, `null` for none: one at a time. */
-  const [picker, setPicker] = useState<'date' | 'enddate' | 'start' | 'end' | null>(null);
+  const [picker, setPicker] = useState<'date' | 'enddate' | 'start' | 'end' | 'until' | null>(null);
+  /** The réglage « Répétition » of a creation, `null` on a change. */
+  const [repeatBefore] = useState<RepeatForm | null>(() => repeatForm(card, args));
+  const [repeat, setRepeat] = useState<RepeatForm | null>(repeatBefore);
   const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
 
   /** What « Enregistrer » sends: the fields show exactly it. */
   const shown: CalendarForm = resolvedForm(form, endMode, duration);
-  const edit = calendarEdit(card, args, before, shown);
+  const event = calendarEdit(card, args, before, shown);
+  const repeated =
+    repeat === null || repeatBefore === null ? null : repeatEdit(repeat, repeatBefore, shown.date);
+  const repeatProblem = repeated?.problem ?? null;
+  const edit = {
+    args: repeated?.repeat === undefined ? event.args : { ...event.args, repeat: repeated.repeat },
+    changed: event.changed || repeated?.changed === true,
+    valid: event.valid && repeatProblem === null,
+  };
+  const problemText =
+    !event.valid && event.problem !== null
+      ? PROBLEM_TEXTS[event.problem]
+      : repeatProblem !== null
+        ? REPEAT_PROBLEM_TEXTS[repeatProblem]
+        : null;
+
+  function changeRepeat(next: Partial<RepeatForm>) {
+    setRepeat((current) => (current === null ? current : { ...current, ...next }));
+    setError(null);
+  }
 
   function change(next: Partial<CalendarForm>) {
     setForm((current) => ({ ...current, ...next }));
@@ -164,251 +247,419 @@ export function CalendarEditPanel({
 
   return (
     <BottomSheet testID="action-edit" title="Modifier l’événement" atTop onClose={close}>
-      <CountedField
-        testID="action-edit-title"
-        counterTestID="action-edit-count"
-        label="Titre"
-        value={form.title}
-        max={MAX_EVENT_TITLE_LENGTH}
-        editable={!busy}
-        returnKeyType="done"
-        onChange={(title) => {
-          change({ title });
-        }}
-        onSubmit={() => undefined}
-      />
-      <Text style={styles.label}>Date</Text>
-      <Pressable
-        testID="action-edit-date"
-        accessibilityRole="button"
-        accessibilityLabel={`Date : ${frenchDateLong(form.date)}`}
-        accessibilityState={{ disabled: busy }}
-        disabled={busy}
-        style={[sheetStyles.input, styles.field]}
-        onPress={() => {
-          setPicker('date');
-        }}
+      {/* The fields scroll when the panel is taller than the screen — a creation that repeats
+          brings its réglage —; the error and the buttons stay in sight below them. */}
+      <ScrollView
+        testID="action-edit-fields"
+        style={styles.fields}
+        contentContainerStyle={styles.fieldsContent}
+        keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.fieldText}>{frenchDateLong(form.date)}</Text>
-      </Pressable>
-      {(form.allDay || shown.endDate !== shown.date) && (
-        <>
-          <Text style={styles.label}>Fin</Text>
-          <Pressable
-            testID="action-edit-enddate"
-            accessibilityRole="button"
-            accessibilityLabel={`Fin : ${frenchDateLong(shown.endDate)}`}
-            accessibilityState={{ disabled: busy }}
-            disabled={busy}
-            style={[sheetStyles.input, styles.field]}
-            onPress={() => {
-              setPicker('enddate');
-            }}
-          >
-            <Text style={styles.fieldText}>{frenchDateLong(shown.endDate)}</Text>
-          </Pressable>
-        </>
-      )}
-      <Pressable
-        testID="action-edit-allday"
-        accessibilityRole="switch"
-        accessibilityLabel="Toute la journée"
-        accessibilityState={{ checked: form.allDay, disabled: busy }}
-        disabled={busy}
-        style={styles.switchRow}
-        onPress={() => {
-          // An event that ended at the very next midnight (23 h → 0 h) is one evening: whole
-          // day, it takes the start's day alone, not two. Switching the hours back on, the
-          // evening returns as it was: the end goes back to the day after the start.
-          const next = !form.allDay;
-          if (
-            next &&
-            !form.allDay &&
-            form.endDate === dayShifted(form.date, 1) &&
-            form.end === '00:00'
-          ) {
-            change({ allDay: true, endDate: form.date });
-          } else if (
-            !next &&
-            before.endDate === dayShifted(before.date, 1) &&
-            before.end === '00:00' &&
-            form.end === '00:00' &&
-            form.endDate === form.date
-          ) {
-            change({ allDay: false, endDate: dayShifted(form.date, 1) });
-          } else {
-            change({ allDay: next });
-          }
-        }}
-      >
-        <Text style={styles.switchText}>Toute la journée</Text>
-        <View style={[styles.knob, form.allDay && styles.knobOn]}>
-          <View style={[styles.knobDot, form.allDay && styles.knobDotOn]} />
-        </View>
-      </Pressable>
-      {!form.allDay && (
-        <>
-          <Text style={styles.label}>Début</Text>
-          <Pressable
-            testID="action-edit-start"
-            accessibilityRole="button"
-            accessibilityLabel={`Début : ${frenchTime(`${form.date}T${form.start}`)}`}
-            accessibilityState={{ disabled: busy }}
-            disabled={busy}
-            style={[sheetStyles.input, styles.field]}
-            onPress={() => {
-              setPicker('start');
-            }}
-          >
-            <Text style={styles.fieldText}>{frenchTime(`${form.date}T${form.start}`)}</Text>
-          </Pressable>
-          <View style={styles.endModes}>
-            {(
-              [
-                ['end', 'Heure de fin'],
-                ['dur', 'Durée'],
-              ] as const
-            ).map(([mode, label]) => (
-              <Pressable
-                key={mode}
-                testID={`action-edit-endmode-${mode}`}
-                accessibilityRole="radio"
-                accessibilityLabel={label}
-                accessibilityState={{ checked: endMode === mode, disabled: busy }}
-                disabled={busy}
-                style={[styles.endMode, endMode === mode && styles.choiceChecked]}
-                onPress={() => {
-                  switchEndMode(mode);
-                }}
-              >
-                <Text style={[styles.choiceText, endMode === mode && styles.choiceTextChecked]}>
-                  {label}
-                </Text>
-              </Pressable>
-            ))}
+        <CountedField
+          testID="action-edit-title"
+          counterTestID="action-edit-count"
+          label="Titre"
+          value={form.title}
+          max={MAX_EVENT_TITLE_LENGTH}
+          editable={!busy}
+          returnKeyType="done"
+          onChange={(title) => {
+            change({ title });
+          }}
+          onSubmit={() => undefined}
+        />
+        <Text style={styles.label}>Date</Text>
+        <Pressable
+          testID="action-edit-date"
+          accessibilityRole="button"
+          accessibilityLabel={`Date : ${frenchDateLong(form.date)}`}
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          style={[sheetStyles.input, styles.field]}
+          onPress={() => {
+            setPicker('date');
+          }}
+        >
+          <Text style={styles.fieldText}>{frenchDateLong(form.date)}</Text>
+        </Pressable>
+        {(form.allDay || shown.endDate !== shown.date) && (
+          <>
+            <Text style={styles.label}>Fin</Text>
+            <Pressable
+              testID="action-edit-enddate"
+              accessibilityRole="button"
+              accessibilityLabel={`Fin : ${frenchDateLong(shown.endDate)}`}
+              accessibilityState={{ disabled: busy }}
+              disabled={busy}
+              style={[sheetStyles.input, styles.field]}
+              onPress={() => {
+                setPicker('enddate');
+              }}
+            >
+              <Text style={styles.fieldText}>{frenchDateLong(shown.endDate)}</Text>
+            </Pressable>
+          </>
+        )}
+        <Pressable
+          testID="action-edit-allday"
+          accessibilityRole="switch"
+          accessibilityLabel="Toute la journée"
+          accessibilityState={{ checked: form.allDay, disabled: busy }}
+          disabled={busy}
+          style={styles.switchRow}
+          onPress={() => {
+            // An event that ended at the very next midnight (23 h → 0 h) is one evening: whole
+            // day, it takes the start's day alone, not two. Switching the hours back on, the
+            // evening returns as it was: the end goes back to the day after the start.
+            const next = !form.allDay;
+            if (
+              next &&
+              !form.allDay &&
+              form.endDate === dayShifted(form.date, 1) &&
+              form.end === '00:00'
+            ) {
+              change({ allDay: true, endDate: form.date });
+            } else if (
+              !next &&
+              before.endDate === dayShifted(before.date, 1) &&
+              before.end === '00:00' &&
+              form.end === '00:00' &&
+              form.endDate === form.date
+            ) {
+              change({ allDay: false, endDate: dayShifted(form.date, 1) });
+            } else {
+              change({ allDay: next });
+            }
+          }}
+        >
+          <Text style={styles.switchText}>Toute la journée</Text>
+          <View style={[styles.knob, form.allDay && styles.knobOn]}>
+            <View style={[styles.knobDot, form.allDay && styles.knobDotOn]} />
           </View>
-          {endMode === 'end' ? (
-            <>
-              <Text style={styles.label}>Heure de fin</Text>
-              <Pressable
-                testID="action-edit-end"
-                accessibilityRole="button"
-                accessibilityLabel={`Heure de fin : ${frenchTime(`${form.date}T${form.end}`)}`}
-                accessibilityState={{ disabled: busy }}
-                disabled={busy}
-                style={[sheetStyles.input, styles.field]}
-                onPress={() => {
-                  setPicker('end');
-                }}
-              >
-                <Text style={styles.fieldText}>{frenchTime(`${form.date}T${form.end}`)}</Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              <Text style={styles.label}>Durée</Text>
-              <View
-                accessibilityRole="radiogroup"
-                accessibilityLabel="Durée"
-                style={styles.durations}
-              >
-                {DURATIONS.map(({ minutes, label }) => (
+        </Pressable>
+        {!form.allDay && (
+          <>
+            <Text style={styles.label}>Début</Text>
+            <Pressable
+              testID="action-edit-start"
+              accessibilityRole="button"
+              accessibilityLabel={`Début : ${frenchTime(`${form.date}T${form.start}`)}`}
+              accessibilityState={{ disabled: busy }}
+              disabled={busy}
+              style={[sheetStyles.input, styles.field]}
+              onPress={() => {
+                setPicker('start');
+              }}
+            >
+              <Text style={styles.fieldText}>{frenchTime(`${form.date}T${form.start}`)}</Text>
+            </Pressable>
+            <View style={styles.endModes}>
+              {(
+                [
+                  ['end', 'Heure de fin'],
+                  ['dur', 'Durée'],
+                ] as const
+              ).map(([mode, label]) => (
+                <Pressable
+                  key={mode}
+                  testID={`action-edit-endmode-${mode}`}
+                  accessibilityRole="radio"
+                  accessibilityLabel={label}
+                  accessibilityState={{ checked: endMode === mode, disabled: busy }}
+                  disabled={busy}
+                  style={[styles.endMode, endMode === mode && styles.choiceChecked]}
+                  onPress={() => {
+                    switchEndMode(mode);
+                  }}
+                >
+                  <Text style={[styles.choiceText, endMode === mode && styles.choiceTextChecked]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {endMode === 'end' ? (
+              <>
+                <Text style={styles.label}>Heure de fin</Text>
+                <Pressable
+                  testID="action-edit-end"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Heure de fin : ${frenchTime(`${form.date}T${form.end}`)}`}
+                  accessibilityState={{ disabled: busy }}
+                  disabled={busy}
+                  style={[sheetStyles.input, styles.field]}
+                  onPress={() => {
+                    setPicker('end');
+                  }}
+                >
+                  <Text style={styles.fieldText}>{frenchTime(`${form.date}T${form.end}`)}</Text>
+                </Pressable>
+              </>
+            ) : (
+              <>
+                <Text style={styles.label}>Durée</Text>
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Durée"
+                  style={styles.durations}
+                >
+                  {DURATIONS.map(({ minutes, label }) => (
+                    <Pressable
+                      key={minutes}
+                      testID={`action-edit-duration-${String(minutes)}`}
+                      accessibilityRole="radio"
+                      accessibilityLabel={label}
+                      accessibilityState={{ checked: duration === minutes, disabled: busy }}
+                      disabled={busy}
+                      style={[styles.duration, duration === minutes && styles.choiceChecked]}
+                      onPress={() => {
+                        setDuration(minutes);
+                        // The end the length gives stands in the form at once, its day with it
+                        // when it passes midnight: the card shows what will be sent.
+                        setForm((current) => resolvedForm(current, 'dur', minutes));
+                        setError(null);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.choiceText,
+                          duration === minutes && styles.choiceTextChecked,
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
+          </>
+        )}
+        {repeat !== null && (
+          <>
+            <Text style={styles.label}>Répétition</Text>
+            <View
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Répétition"
+              style={styles.wrap}
+            >
+              {FREQUENCIES.map(([frequency, label]) => {
+                const checked = repeat.frequency === frequency;
+                return (
                   <Pressable
-                    key={minutes}
-                    testID={`action-edit-duration-${String(minutes)}`}
+                    key={frequency}
+                    testID={`action-edit-repeat-${frequency}`}
                     accessibilityRole="radio"
                     accessibilityLabel={label}
-                    accessibilityState={{ checked: duration === minutes, disabled: busy }}
+                    accessibilityState={{ checked, disabled: busy }}
                     disabled={busy}
-                    style={[styles.duration, duration === minutes && styles.choiceChecked]}
+                    style={[styles.duration, checked && styles.choiceChecked]}
                     onPress={() => {
-                      setDuration(minutes);
-                      // The end the length gives stands in the form at once, its day with it
-                      // when it passes midnight: the card shows what will be sent.
-                      setForm((current) => resolvedForm(current, 'dur', minutes));
-                      setError(null);
+                      changeRepeat({ frequency });
                     }}
                   >
-                    <Text
-                      style={[styles.choiceText, duration === minutes && styles.choiceTextChecked]}
-                    >
+                    <Text style={[styles.choiceText, checked && styles.choiceTextChecked]}>
                       {label}
                     </Text>
                   </Pressable>
-                ))}
-              </View>
-            </>
-          )}
-        </>
-      )}
-      <Text style={styles.label}>Lieu</Text>
-      <TextInput
-        testID="action-edit-location"
-        accessibilityLabel="Lieu"
-        style={sheetStyles.input}
-        value={form.location}
-        onChangeText={(location) => {
-          change({ location });
-        }}
-        editable={!busy}
-        returnKeyType="done"
-        placeholder="Facultatif"
-        placeholderTextColor={colors.textSecondary}
-      />
-      <Text style={styles.label}>Agenda</Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel="Agenda" style={styles.calendars}>
-        {(card.writableCalendars ?? []).map((calendar) => {
-          const checked = form.calendar === calendar.ref;
-          return (
-            <Pressable
-              key={calendar.ref}
-              testID={`action-edit-calendar-${calendar.ref}`}
-              accessibilityRole="radio"
-              accessibilityLabel={calendar.name}
-              accessibilityState={{ checked, disabled: busy }}
-              disabled={busy}
-              style={[styles.calendar, checked && styles.choiceChecked]}
-              onPress={() => {
-                change({ calendar: calendar.ref });
-              }}
-            >
-              <View {...HIDDEN}>
+                );
+              })}
+            </View>
+            {repeat.frequency === 'weekly' && (
+              <>
+                <Text style={styles.label}>Les jours</Text>
+                <View accessibilityLabel="Jours de la semaine" style={styles.days}>
+                  {WEEKDAYS.map(([day, letter, name]) => {
+                    const checked = repeat.weekdays.includes(day);
+                    return (
+                      <Pressable
+                        key={day}
+                        testID={`action-edit-repeat-day-${String(day)}`}
+                        accessibilityRole="checkbox"
+                        accessibilityLabel={name}
+                        accessibilityState={{ checked, disabled: busy }}
+                        disabled={busy}
+                        style={[styles.day, checked && styles.choiceChecked]}
+                        onPress={() => {
+                          changeRepeat({
+                            weekdays: checked
+                              ? repeat.weekdays.filter((one) => one !== day)
+                              : [...repeat.weekdays, day],
+                          });
+                        }}
+                      >
+                        <Text style={[styles.choiceText, checked && styles.choiceTextChecked]}>
+                          {letter}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
+            {repeat.frequency !== 'none' && (
+              <>
+                <Text style={styles.label}>
+                  {repeat.frequency === 'weekly' ? 'Toutes les' : 'Tous les'}
+                </Text>
                 <View
-                  style={[
-                    styles.calendarDot,
-                    { backgroundColor: calendar.color ?? colors.textSecondary },
-                  ]}
-                />
-              </View>
-              <Text style={[styles.choiceText, checked && styles.choiceTextChecked]}>
-                {calendar.name}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Text style={styles.hint}>Les agendas en lecture seule ne sont pas dans la liste.</Text>
-      <Text style={styles.label}>Description</Text>
-      <TextInput
-        testID="action-edit-description"
-        accessibilityLabel="Description"
-        style={[sheetStyles.input, styles.description]}
-        value={form.description}
-        onChangeText={(description) => {
-          change({ description });
-        }}
-        editable={!busy}
-        multiline
-        textAlignVertical="top"
-        placeholder="Facultatif"
-        placeholderTextColor={colors.textSecondary}
-      />
-      <SheetError
-        testID="action-edit-error"
-        message={
-          error ?? (!edit.valid && edit.problem !== null ? PROBLEM_TEXTS[edit.problem] : null)
-        }
-      />
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Intervalle"
+                  style={styles.wrap}
+                >
+                  {intervalsOf(repeat.interval).map((interval) => {
+                    const checked = repeat.interval === interval;
+                    const [one, several] = UNITS[repeat.frequency as keyof typeof UNITS];
+                    const label = `${String(interval)} ${interval === 1 ? one : several}`;
+                    return (
+                      <Pressable
+                        key={interval}
+                        testID={`action-edit-repeat-interval-${String(interval)}`}
+                        accessibilityRole="radio"
+                        accessibilityLabel={label}
+                        accessibilityState={{ checked, disabled: busy }}
+                        disabled={busy}
+                        style={[styles.duration, checked && styles.choiceChecked]}
+                        onPress={() => {
+                          changeRepeat({ interval });
+                        }}
+                      >
+                        <Text style={[styles.choiceText, checked && styles.choiceTextChecked]}>
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text style={styles.label}>Fin</Text>
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Fin de la répétition"
+                  style={styles.endModes}
+                >
+                  {ENDS.map(([end, label]) => {
+                    const checked = repeat.end === end;
+                    return (
+                      <Pressable
+                        key={end}
+                        testID={`action-edit-repeat-end-${end}`}
+                        accessibilityRole="radio"
+                        accessibilityLabel={label}
+                        accessibilityState={{ checked, disabled: busy }}
+                        disabled={busy}
+                        style={[styles.endMode, checked && styles.choiceChecked]}
+                        onPress={() => {
+                          changeRepeat({ end });
+                        }}
+                      >
+                        <Text style={[styles.choiceText, checked && styles.choiceTextChecked]}>
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {repeat.end === 'until' && (
+                  <Pressable
+                    testID="action-edit-repeat-until"
+                    accessibilityRole="button"
+                    accessibilityLabel={`Fin le : ${dateWithYear(repeat.until)}`}
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    style={[sheetStyles.input, styles.field]}
+                    onPress={() => {
+                      setPicker('until');
+                    }}
+                  >
+                    <Text style={styles.fieldText}>{dateWithYear(repeat.until)}</Text>
+                  </Pressable>
+                )}
+                {repeat.end === 'count' && (
+                  <View style={styles.countRow}>
+                    <TextInput
+                      testID="action-edit-repeat-count"
+                      accessibilityLabel="Nombre de fois"
+                      style={[sheetStyles.input, styles.count]}
+                      value={repeat.count}
+                      onChangeText={(count) => {
+                        changeRepeat({ count });
+                      }}
+                      editable={!busy}
+                      keyboardType="number-pad"
+                      returnKeyType="done"
+                      maxLength={3}
+                    />
+                    <Text style={styles.fieldText}>fois</Text>
+                  </View>
+                )}
+              </>
+            )}
+          </>
+        )}
+        <Text style={styles.label}>Lieu</Text>
+        <TextInput
+          testID="action-edit-location"
+          accessibilityLabel="Lieu"
+          style={sheetStyles.input}
+          value={form.location}
+          onChangeText={(location) => {
+            change({ location });
+          }}
+          editable={!busy}
+          returnKeyType="done"
+          placeholder="Facultatif"
+          placeholderTextColor={colors.textSecondary}
+        />
+        <Text style={styles.label}>Agenda</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Agenda" style={styles.calendars}>
+          {(card.writableCalendars ?? []).map((calendar) => {
+            const checked = form.calendar === calendar.ref;
+            return (
+              <Pressable
+                key={calendar.ref}
+                testID={`action-edit-calendar-${calendar.ref}`}
+                accessibilityRole="radio"
+                accessibilityLabel={calendar.name}
+                accessibilityState={{ checked, disabled: busy }}
+                disabled={busy}
+                style={[styles.calendar, checked && styles.choiceChecked]}
+                onPress={() => {
+                  change({ calendar: calendar.ref });
+                }}
+              >
+                <View {...HIDDEN}>
+                  <View
+                    style={[
+                      styles.calendarDot,
+                      { backgroundColor: calendar.color ?? colors.textSecondary },
+                    ]}
+                  />
+                </View>
+                <Text style={[styles.choiceText, checked && styles.choiceTextChecked]}>
+                  {calendar.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={styles.hint}>Les agendas en lecture seule ne sont pas dans la liste.</Text>
+        <Text style={styles.label}>Description</Text>
+        <TextInput
+          testID="action-edit-description"
+          accessibilityLabel="Description"
+          style={[sheetStyles.input, styles.description]}
+          value={form.description}
+          onChangeText={(description) => {
+            change({ description });
+          }}
+          editable={!busy}
+          multiline
+          textAlignVertical="top"
+          placeholder="Facultatif"
+          placeholderTextColor={colors.textSecondary}
+        />
+      </ScrollView>
+      <SheetError testID="action-edit-error" message={error ?? problemText} />
       <View style={sheetStyles.choices}>
         <SheetAction testID="action-edit-cancel" label="Annuler" disabled={busy} onPress={close} />
         <SheetAction
@@ -425,13 +676,15 @@ export function CalendarEditPanel({
           value={
             picker === 'date'
               ? wallDate(form.date)
-              : picker === 'end'
-                ? wallDate(form.date, Number(form.end.slice(0, 2)), Number(form.end.slice(3, 5)))
-                : wallDate(
-                    form.date,
-                    Number(form.start.slice(0, 2)),
-                    Number(form.start.slice(3, 5)),
-                  )
+              : picker === 'until'
+                ? wallDate(repeat?.until ?? form.date)
+                : picker === 'end'
+                  ? wallDate(form.date, Number(form.end.slice(0, 2)), Number(form.end.slice(3, 5)))
+                  : wallDate(
+                      form.date,
+                      Number(form.start.slice(0, 2)),
+                      Number(form.start.slice(3, 5)),
+                    )
           }
           mode={picker === 'start' || picker === 'end' ? 'time' : 'date'}
           is24Hour
@@ -442,6 +695,12 @@ export function CalendarEditPanel({
               // length of the event is kept — unless the user set the end day themselves.
               const next = dayOf(date);
               change({ date: next, endDate: endDateAfterMove(form, next, endDateTouched) });
+              // A weekly repetition on the day of the start alone follows the start.
+              setRepeat((current) =>
+                current === null ? current : repeatAfterMove(current, form.date, next),
+              );
+            } else if (picker === 'until') {
+              changeRepeat({ until: dayOf(date) });
             } else if (picker === 'enddate') {
               change({ endDate: dayOf(date) });
               setEndDateTouched(true);
@@ -507,6 +766,8 @@ function resolvedForm(
 }
 
 const styles = StyleSheet.create({
+  fields: { flexShrink: 1 },
+  fieldsContent: { gap: spacing[2] },
   label: {
     color: colors.textSecondary,
     fontFamily: fontFamily.semiBold,
@@ -537,6 +798,19 @@ const styles = StyleSheet.create({
   knobDot: { width: 18, height: 18, borderRadius: 9, backgroundColor: colors.textSecondary },
   knobDotOn: { backgroundColor: colors.accent },
   endModes: { flexDirection: 'row', gap: spacing[1] + 2 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[1] + 2 },
+  days: { flexDirection: 'row', gap: spacing[1] },
+  day: {
+    flex: 1,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+  },
+  countRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
+  count: { width: 88 },
   durations: { flexDirection: 'row', gap: spacing[1] + 2 },
   calendars: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[1] + 2 },
   duration: {

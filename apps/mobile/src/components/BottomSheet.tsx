@@ -151,6 +151,8 @@ const styles = StyleSheet.create({
   veilBottom: { flexDirection: 'column-reverse' },
   backdrop: { flex: 1 },
   sheet: {
+    // Never taller than the screen: a long content shrinks with it, and scrolls when it can.
+    flexShrink: 1,
     gap: spacing[2],
     paddingHorizontal: spacing[4],
     paddingTop: spacing[4],

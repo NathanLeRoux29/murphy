@@ -124,10 +124,19 @@ export function defaultWritableOf(snapshot: CalendarSnapshot): SnapshotEntry | u
   );
 }
 
-/** The line a card and a detail cite the overlaps with: « Dentiste (14 h–15 h) et 1 autre ». */
-export function overlapsLine(overlaps: NonNullable<CalendarCard['overlaps']>): string {
+/**
+ * The line a card and a detail cite the overlaps with: « Dentiste (14 h–15 h) et 1 autre ». For
+ * an event that repeats, the overlaps fall on several days: each one says its day too.
+ */
+export function overlapsLine(
+  overlaps: NonNullable<CalendarCard['overlaps']>,
+  withDays = false,
+): string {
   const shown = overlaps.items
-    .map(({ title, start, end }) => `${title} (${frenchTime(start)}–${frenchTime(end)})`)
+    .map(({ title, start, end }) => {
+      const day = withDays ? `${frenchDay(start.slice(0, 10))}, ` : '';
+      return `${title} (${day}${frenchTime(start)}–${frenchTime(end)})`;
+    })
     .join(', ');
   const others = overlaps.count - overlaps.items.length;
   if (others <= 0) return `Chevauche : ${shown}.`;
@@ -242,36 +251,64 @@ export async function overlapsOf(
   end: string,
   allDay: boolean,
   zone: string,
-  exclude: {
-    calendarId?: string | undefined;
-    eventId?: string | undefined;
-    seriesId?: string | undefined;
-  },
+  exclude: OverlapExclusion,
   signal: AbortSignal,
 ): Promise<CalendarCard['overlaps'] | undefined> {
-  const period = periodOf(start, end, allDay, zone);
-  if (period === undefined) return undefined;
-  const window = overlapWindow(start, end, allDay, zone);
-  if (window === undefined) return undefined;
-  const answers: { entry: SnapshotEntry; events?: EventsAnswer; error?: unknown }[] =
-    await Promise.all(
+  return overlapsOfSlots(calendar, snapshot, [{ start, end }], allDay, zone, exclude, signal);
+}
+
+/** What does not count as an overlap: the event acted on, and its series. */
+interface OverlapExclusion {
+  calendarId?: string | undefined;
+  eventId?: string | undefined;
+  seriesId?: string | undefined;
+}
+
+/**
+ * The same, over several slots — the first occurrences of a new event that repeats: every slot
+ * read on every calendar, in its own window, and an event that crosses two slots counted once.
+ */
+export async function overlapsOfSlots(
+  calendar: CalendarClient,
+  snapshot: CalendarSnapshot,
+  slots: readonly { start: string; end: string }[],
+  allDay: boolean,
+  zone: string,
+  exclude: OverlapExclusion,
+  signal: AbortSignal,
+): Promise<CalendarCard['overlaps'] | undefined> {
+  const reads = slots.flatMap(({ start, end }) => {
+    const period = periodOf(start, end, allDay, zone);
+    const window = overlapWindow(start, end, allDay, zone);
+    return period === undefined || window === undefined ? [] : [{ period, window }];
+  });
+  if (reads.length === 0) return undefined;
+  const answers: {
+    entry: SnapshotEntry;
+    period: { startInstant: number; endInstant: number };
+    events?: EventsAnswer;
+    error?: unknown;
+  }[] = await Promise.all(
+    reads.flatMap(({ period, window }) =>
       snapshot.calendars.map(async (entry) => {
         try {
           return {
             entry,
+            period,
             events: await calendar.listEvents(entry.id, { ...window, timeZone: zone }, signal),
           };
         } catch (error) {
-          return { entry, error };
+          return { entry, period, error };
         }
       }),
-    );
+    ),
+  );
   // A calendar Google refuses on its own (404, 403) loses itself; a breakdown of Google fails
-  // the proposal the way the reading does. Every calendar broken: nothing was read at all.
+  // the proposal the way the reading does. Every read broken: nothing was read at all.
   const broken = answers.filter(
     ({ error }) => error instanceof GoogleError && error.status !== 404 && error.status !== 403,
   );
-  if (snapshot.calendars.length > 0 && broken.length === snapshot.calendars.length) {
+  if (answers.length > 0 && broken.length === answers.length) {
     // Every calendar answered the same: the connection is lost when they all say so.
     throw new GoogleError(
       broken.every(({ error }) => error instanceof GoogleError && error.reason === 'disconnected')
@@ -279,8 +316,8 @@ export async function overlapsOf(
         : 'unavailable',
     );
   }
-  const found: { title: string; start: string; end: string; at: number }[] = [];
-  for (const { entry, events } of answers) {
+  const found = new Map<string, { title: string; start: string; end: string; at: number }>();
+  for (const { entry, period, events } of answers) {
     if (events === undefined) continue;
     for (const candidate of events.events) {
       if (isExcluded(candidate, entry, exclude)) continue;
@@ -288,7 +325,7 @@ export async function overlapsOf(
       const candidateEnd = instantOfEvent(candidate.end);
       if (candidateStart === undefined || candidateEnd === undefined) continue;
       if (candidateStart >= period.endInstant || candidateEnd <= period.startInstant) continue;
-      found.push({
+      found.set(`${entry.id}/${candidate.id}/${String(candidateStart)}`, {
         title: shortened(candidate.summary ?? 'Sans titre', 200),
         start: stampOf(candidate.start.dateTime, zone) ?? '',
         end: stampOf(candidate.end.dateTime, zone) ?? '',
@@ -296,11 +333,11 @@ export async function overlapsOf(
       });
     }
   }
-  if (found.length === 0) return undefined;
-  found.sort((left, right) => left.at - right.at);
+  if (found.size === 0) return undefined;
+  const sorted = [...found.values()].sort((left, right) => left.at - right.at);
   return {
-    count: found.length,
-    items: found.slice(0, SHOWN_OVERLAPS).map(({ title, start, end }) => ({ title, start, end })),
+    count: sorted.length,
+    items: sorted.slice(0, SHOWN_OVERLAPS).map(({ title, start, end }) => ({ title, start, end })),
   };
 }
 
@@ -308,11 +345,7 @@ export async function overlapsOf(
 function isExcluded(
   candidate: EventInfo,
   entry: SnapshotEntry,
-  exclude: {
-    calendarId?: string | undefined;
-    eventId?: string | undefined;
-    seriesId?: string | undefined;
-  },
+  exclude: OverlapExclusion,
 ): boolean {
   if (candidate.status === 'cancelled') return true;
   if (candidate.transparency === 'transparent') return true;

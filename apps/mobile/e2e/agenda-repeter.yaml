@@ -1,0 +1,77 @@
+# Un événement qui se répète (issue #313) : la carte « Nouvel événement » dit « À partir du »
+# premier jour, la ligne de répétition, et ce que chevauchent ses premières occurrences, avec leur
+# jour ; « Modifier » passe la répétition à toutes les 2 semaines, la carte revient avec la
+# nouvelle ligne ; « Créer » replie la carte en ligne « Créé · … ».
+# « ajoute le sport chaque jeudi » fait lire le jour fixé au faux modèle, puis proposer le sport
+# chaque jeudi de 18 h à 21 h 30, qui chevauche la réunion de quartier
+# (E2E_CALENDAR_CREATE_REPEAT_TRIGGER, dans apps/server/test/e2eServer.ts).
+appId: dev.murphy.app
+name: Événement qui se répète
+tags:
+  - agenda
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Ajoute le sport chaque jeudi
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+# La carte : à partir de quand, la répétition, et le chevauchement avec son jour.
+- assertVisible: Nouvel événement
+- assertVisible: Sport
+- assertVisible: 'À partir du jeu\. 15 janv\. · 18 h–21 h 30'
+- assertVisible:
+    id: action-card-recurrence
+- assertVisible: 'Chaque semaine, le jeudi · sans fin'
+- assertVisible: 'Chevauche : Réunion de quartier jeu\. 15 janv\. 18 h–19 h'
+- takeScreenshot: agenda-repetition-carte
+
+# « Modifier » : le réglage « Répétition » est plus bas dans le panneau, qui défile.
+- tapOn:
+    id: action-card-edit
+- extendedWaitUntil:
+    visible:
+      id: action-edit-sheet
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: action-edit-repeat-interval-2
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    id: action-edit-repeat-weekly
+- assertVisible:
+    id: action-edit-repeat-end-never
+- tapOn:
+    id: action-edit-repeat-interval-2
+- takeScreenshot: agenda-repetition-modifier
+- tapOn:
+    id: action-edit-save
+- extendedWaitUntil:
+    notVisible:
+      id: action-edit-sheet
+    timeout: 15000
+# La carte montre ce que le serveur a repris : la nouvelle répétition.
+- extendedWaitUntil:
+    visible: 'Toutes les 2 semaines, le jeudi · sans fin'
+    timeout: 20000
+- assertNotVisible: 'Chaque semaine, le jeudi · sans fin'
+
+# « Créer » : la carte se replie en ligne.
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Créé : Sport, jeudi 15 janvier, de 18 h à 21 h 30.*'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: agenda-repetition-cree

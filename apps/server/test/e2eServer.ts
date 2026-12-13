@@ -182,6 +182,12 @@ export const E2E_CALENDAR_CREATE_TRIGGER = 'ajoute un rendez vous';
 /** The creation overlaps the musculation of the fixed day: the card says it. */
 export const E2E_CALENDAR_CREATE_OVERLAP_TRIGGER = 'ajoute un rendez vous qui chevauche';
 /**
+ * Words that make the fake model propose the sport every Thursday from the fixed day on, 18 h –
+ * 21 h 30, an event that repeats: the card says the repetition, and that its first occurrence
+ * overlaps the meeting of the neighbourhood.
+ */
+export const E2E_CALENDAR_CREATE_REPEAT_TRIGGER = 'ajoute le sport chaque jeudi';
+/**
  * The title of the creation holds the word that makes the fake Google fail the first creation:
  * « Réessayer » then creates it, once.
  */
@@ -414,6 +420,14 @@ function calendarWriteCall(text: string, result: unknown): StreamScenario | unde
   if (lowered.includes(E2E_CALENDAR_CREATE_OVERLAP_TRIGGER)) {
     return createCall({ title: 'Garagiste', start: '2026-01-15T09:30', end: '2026-01-15T10:30' });
   }
+  if (lowered.includes(E2E_CALENDAR_CREATE_REPEAT_TRIGGER)) {
+    return createCall({
+      title: 'Sport',
+      start: `${E2E_CALENDAR_DAY}T18:00`,
+      end: `${E2E_CALENDAR_DAY}T21:30`,
+      repeat: { frequency: 'weekly' },
+    });
+  }
   if (lowered.includes(E2E_CALENDAR_CREATE_TRIGGER)) {
     return createCall({ title: 'Garagiste', start: '2026-01-15T10:30', end: '2026-01-15T11:30' });
   }
@@ -457,17 +471,26 @@ function createCall({
   title,
   start = '2026-01-15T10:30',
   end = '2026-01-15T11:30',
+  repeat,
 }: {
   title: string;
   start?: string;
   end?: string;
+  /** The settings of an event that repeats, as the model gives them. */
+  repeat?: { frequency: string };
 }): StreamScenario {
   return {
     kind: 'toolCalls',
     calls: [
       {
         name: CALENDAR_CREATE_TOOL_NAME,
-        arguments: JSON.stringify({ title, start, end, allDay: false }),
+        arguments: JSON.stringify({
+          title,
+          start,
+          end,
+          allDay: false,
+          ...(repeat === undefined ? {} : { repeat }),
+        }),
       },
     ],
   };
@@ -710,6 +733,7 @@ function e2eReply(body: unknown): StreamScenario {
   }
   if (asksFor(body, E2E_CALENDAR_CREATE_OVERLAP_TRIGGER)) return calendarCall();
   if (asksFor(body, E2E_CALENDAR_CREATE_TRIGGER)) return calendarCall();
+  if (asksFor(body, E2E_CALENDAR_CREATE_REPEAT_TRIGGER)) return calendarCall();
   if (asksFor(body, E2E_CALENDAR_UPDATE_TRIGGER)) return calendarCall(E2E_CALENDAR_UPDATE_DAY);
   for (const trigger of [E2E_CALENDAR_DELETE_TRIGGER, E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER]) {
     if (asksFor(body, trigger)) return calendarDaysCall();
@@ -791,6 +815,8 @@ export function e2eGreetingsBatch(): string {
 
 /** The first word of the titles the creation scenarios leave behind once carried out. */
 const E2E_CREATE_LEFTOVER_PREFIX = 'Garage';
+/** The title the creation of an event that repeats leaves behind. */
+const E2E_REPEAT_LEFTOVER_PREFIX = 'Sport';
 
 /**
  * The scenarios of the agenda each restart from their own fixtures, so that the flows do not
@@ -809,6 +835,9 @@ function resetAgendaScenarios(google: FakeGoogle, body: unknown): void {
   }
   if (asksFor(body, E2E_CALENDAR_CREATE_TRIGGER)) {
     google.forgetEvents(E2E_CREATE_LEFTOVER_PREFIX);
+  }
+  if (asksFor(body, E2E_CALENDAR_CREATE_REPEAT_TRIGGER)) {
+    google.forgetEvents(E2E_REPEAT_LEFTOVER_PREFIX);
   }
 }
 

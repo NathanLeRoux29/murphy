@@ -725,6 +725,210 @@ describe('the calendar_create_event tool, the run', () => {
   });
 });
 
+/** The sport of the mockup, every Monday from Monday 14 December, 18 h – 21 h 30. */
+const SPORT_ARGS = {
+  title: 'Sport',
+  start: '2026-12-14T18:00',
+  end: '2026-12-14T21:30',
+  allDay: false,
+  repeat: { frequency: 'weekly' },
+};
+
+describe('the calendar_create_event tool, an event that repeats', () => {
+  it('proposes the repetition, the card and the detail saying it in words', async () => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { args, proposal } = okOf(await propose(tool, SPORT_ARGS));
+    expect(cardOf(proposal)).toMatchObject({
+      operation: 'create',
+      event: { title: 'Sport', start: '2026-12-14T18:00', end: '2026-12-14T21:30' },
+      recurrence: 'Chaque semaine, le lundi · sans fin',
+    });
+    expect((proposal as { detail: string }).detail).toContain(
+      'Répétition : Chaque semaine, le lundi · sans fin.',
+    );
+    // The settings stay in the arguments, as the model gave them: the panel edits them.
+    expect(args['repeat']).toEqual({ frequency: 'weekly' });
+  });
+
+  it('reads a repetition left null as none, as models often send it', async () => {
+    const tool = createCalendarCreateTool({ calendar: new StubCalendar() });
+    const { proposal } = okOf(await propose(tool, { ...CREATE_ARGS, repeat: null }));
+    expect(cardOf(proposal)).not.toHaveProperty('recurrence');
+  });
+
+  it('reads the settings the model leaves null as absent', async () => {
+    const tool = createCalendarCreateTool({ calendar: new StubCalendar() });
+    const { proposal } = okOf(
+      await propose(tool, {
+        ...SPORT_ARGS,
+        repeat: { frequency: 'weekly', weekdays: null, interval: null, until: null, count: 3 },
+      }),
+    );
+    expect(cardOf(proposal)).toMatchObject({ recurrence: 'Chaque semaine, le lundi · 3 fois' });
+  });
+
+  it.each([
+    ['days on a daily repetition', { frequency: 'daily', weekdays: [1] }, 'weekly'],
+    [
+      'an end at a day and after a number',
+      { frequency: 'daily', until: '2027-01-01', count: 2 },
+      'never both',
+    ],
+    ['an end before the start', { frequency: 'daily', until: '2026-12-01' }, 'before'],
+    ['a start on none of the days', { frequency: 'weekly', weekdays: [2] }, 'day of the start'],
+  ])('refuses %s, in words, before anything is read from Google', async (_name, repeat, words) => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const refused = await propose(tool, { ...SPORT_ARGS, repeat });
+    expect(refused.ok).toBe(false);
+    expect(refused.error).toContain(words);
+    expect(refused.owner).toMatch(/^La répétition de « Sport »/);
+    expect(calendar.periods).toEqual([]);
+  });
+
+  it('refuses an event longer than the time between two occurrences', async () => {
+    const tool = createCalendarCreateTool({ calendar: new StubCalendar() });
+    const refused = await propose(tool, {
+      title: 'Stage',
+      start: '2026-12-14',
+      end: '2026-12-16',
+      allDay: true,
+      repeat: { frequency: 'daily' },
+    });
+    expect(refused).toMatchObject({
+      ok: false,
+      owner: expect.stringContaining('dure plus longtemps') as unknown,
+    });
+  });
+
+  it.each([
+    ['a rule written out', { frequency: 'weekly', rule: 'RRULE:FREQ=WEEKLY' }],
+    ['a frequency the tool does not know', { frequency: 'hourly' }],
+    ['an interval of zero', { frequency: 'daily', interval: 0 }],
+  ])('refuses %s by its schema', async (_name, repeat) => {
+    const tool = createCalendarCreateTool({ calendar: new StubCalendar() });
+    await expect(propose(tool, { ...SPORT_ARGS, repeat })).rejects.toThrow();
+  });
+
+  it('looks for the overlaps on the first four occurrences, and says their days', async () => {
+    const calendar = new StubCalendar().list('perso@exemple.test', [
+      event({
+        id: 'evt-dentiste',
+        summary: 'Dentiste',
+        start: { dateTime: '2026-12-21T18:00:00+01:00' },
+        end: { dateTime: '2026-12-21T19:00:00+01:00' },
+      }),
+      // On a Tuesday: no occurrence there.
+      event({
+        id: 'evt-mardi',
+        summary: 'Mardi',
+        start: { dateTime: '2026-12-15T18:00:00+01:00' },
+        end: { dateTime: '2026-12-15T19:00:00+01:00' },
+      }),
+      // On the fifth Monday: beyond what the card looks at.
+      event({
+        id: 'evt-cinquieme',
+        summary: 'Cinquième',
+        start: { dateTime: '2027-01-11T18:00:00+01:00' },
+        end: { dateTime: '2027-01-11T19:00:00+01:00' },
+      }),
+    ]);
+    const tool = createCalendarCreateTool({ calendar });
+    const { proposal, note } = okOf(await propose(tool, SPORT_ARGS));
+    expect(cardOf(proposal)['overlaps']).toEqual({
+      count: 1,
+      items: [{ title: 'Dentiste', start: '2026-12-21T18:00', end: '2026-12-21T19:00' }],
+    });
+    expect((proposal as { detail: string }).detail).toContain(
+      'Chevauche : Dentiste (lundi 21 décembre, 18 h–19 h).',
+    );
+    expect(JSON.stringify(note)).toContain('first 4 occurrences');
+    // The four Mondays, on each calendar, each in its own window.
+    const starts = new Set(calendar.periods.map(({ period }) => period.timeMin));
+    expect([...starts].sort()).toEqual([
+      '2026-12-14T17:00:00.000Z',
+      '2026-12-21T17:00:00.000Z',
+      '2026-12-28T17:00:00.000Z',
+      '2027-01-04T17:00:00.000Z',
+    ]);
+    expect(calendar.periods).toHaveLength(4 * CALENDARS.length);
+  });
+
+  it('keeps the wall hour of the occurrences across the change of clock', async () => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    okOf(
+      await propose(tool, {
+        ...SPORT_ARGS,
+        start: '2027-03-22T18:00',
+        end: '2027-03-22T19:00',
+        repeat: { frequency: 'weekly', count: 2 },
+      }),
+    );
+    // 18 h in Paris: 17 h UTC in winter, 16 h UTC once the clocks moved forward.
+    const starts = new Set(calendar.periods.map(({ period }) => period.timeMin));
+    expect([...starts].sort()).toEqual(['2027-03-22T17:00:00.000Z', '2027-03-29T16:00:00.000Z']);
+  });
+
+  it('creates the event with the rule the server wrote, in the zone of the calendar', async () => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { args } = okOf(
+      await propose(tool, {
+        ...SPORT_ARGS,
+        repeat: { frequency: 'weekly', weekdays: [4, 1], interval: 2, until: '2027-06-30' },
+      }),
+    );
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    expect(calendar.writes[0]?.body).toEqual({
+      id: '0123456789ab4cde8f0123456789abcd',
+      summary: 'Sport',
+      start: { dateTime: '2026-12-14T18:00:00', timeZone: 'Europe/Paris' },
+      end: { dateTime: '2026-12-14T21:30:00', timeZone: 'Europe/Paris' },
+      recurrence: ['RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=MO;BYDAY=MO,TH;UNTIL=20270630T215959Z'],
+    });
+    // Google brings the occurrences the rule says: Monday and Thursday, every two weeks.
+    const created = calendar.events.get('perso@exemple.test/0123456789ab4cde8f0123456789abcd');
+    if (created === undefined) throw new Error('Nothing was created.');
+    const slots = expandSeries(created, [], {}, false, 'Europe/Paris').slice(0, 4);
+    expect(slots.map(({ start }) => start.dateTime)).toEqual([
+      '2026-12-14T17:00:00.000Z',
+      '2026-12-17T17:00:00.000Z',
+      '2026-12-28T17:00:00.000Z',
+      '2026-12-31T17:00:00.000Z',
+    ]);
+  });
+
+  it('creates an all-day event that repeats, its end a day', async () => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { args } = okOf(
+      await propose(tool, {
+        title: 'Marché',
+        start: '2026-12-15',
+        end: '2026-12-15',
+        allDay: true,
+        repeat: { frequency: 'monthly', count: 6 },
+      }),
+    );
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    expect(calendar.writes[0]?.body).toMatchObject({
+      start: { date: '2026-12-15' },
+      end: { date: '2026-12-16' },
+      recurrence: ['RRULE:FREQ=MONTHLY;BYMONTHDAY=15;COUNT=6'],
+    });
+  });
+
+  it('creates a plain event without any rule', async () => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { args } = okOf(await propose(tool, { ...CREATE_ARGS, repeat: null }));
+    await tool.execute(args as never, toolContext({ actionId: ACTION_ID }));
+    expect(calendar.writes[0]?.body).not.toHaveProperty('recurrence');
+  });
+});
+
 import {
   CALENDAR_DELETE_TOOL_NAME,
   CALENDAR_UPDATE_TOOL_NAME,
