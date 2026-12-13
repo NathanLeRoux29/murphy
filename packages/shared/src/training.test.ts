@@ -809,12 +809,25 @@ describe('trainingWeekResponseSchema', () => {
   });
 });
 
+/** The day and the hour of the server, as `GET /training/program` gives them. */
+const SERVER_NOW = { today: '2026-12-23', time: '18:30' };
+
 describe('trainingActiveProgramResponseSchema', () => {
+  it('carries the day and the hour of the server, the week chosen in its time zone', () => {
+    const empty = { program: null, currentWeek: null, sessions: [] };
+    accepts(trainingActiveProgramResponseSchema, { ...empty, ...SERVER_NOW });
+    refuses(trainingActiveProgramResponseSchema, empty);
+    refuses(trainingActiveProgramResponseSchema, { ...empty, ...SERVER_NOW, today: '2026-02-30' });
+    refuses(trainingActiveProgramResponseSchema, { ...empty, ...SERVER_NOW, time: '24:00' });
+    refuses(trainingActiveProgramResponseSchema, { ...empty, today: '2026-12-23' });
+  });
+
   it('reads the active program and its current week', () => {
     accepts(trainingActiveProgramResponseSchema, {
       program: program({ id: ID2 }),
       currentWeek: 3,
       sessions: [{ ...detail(), exercises: [] }],
+      ...SERVER_NOW,
     });
   });
 
@@ -823,6 +836,7 @@ describe('trainingActiveProgramResponseSchema', () => {
       program: program({ id: ID3 }),
       currentWeek: 3,
       sessions: [{ ...detail(), exercises: [] }],
+      ...SERVER_NOW,
     });
   });
 
@@ -831,12 +845,19 @@ describe('trainingActiveProgramResponseSchema', () => {
       program: null,
       currentWeek: null,
       sessions: [],
+      ...SERVER_NOW,
     });
-    refuses(trainingActiveProgramResponseSchema, { program: null, currentWeek: 1, sessions: [] });
+    refuses(trainingActiveProgramResponseSchema, {
+      program: null,
+      currentWeek: 1,
+      sessions: [],
+      ...SERVER_NOW,
+    });
     refuses(trainingActiveProgramResponseSchema, {
       program: program(),
       currentWeek: null,
       sessions: [],
+      ...SERVER_NOW,
     });
   });
 
@@ -845,11 +866,13 @@ describe('trainingActiveProgramResponseSchema', () => {
       program: program(),
       currentWeek: 13,
       sessions: [],
+      ...SERVER_NOW,
     });
     refuses(trainingActiveProgramResponseSchema, {
       program: program(),
       currentWeek: 2,
       sessions: [{ ...detail(), exercises: [] }],
+      ...SERVER_NOW,
     });
   });
 });
