@@ -303,7 +303,7 @@ export async function proposeAction(
   const note =
     definition.proposedNote === undefined
       ? undefined
-      : checkedNote(definition.proposedNote(proposal), definition.name);
+      : checkedNote(definition.proposedNote(proposal, args), definition.name);
   let action;
   try {
     action = db.actions.propose({

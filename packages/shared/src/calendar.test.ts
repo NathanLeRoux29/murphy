@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import {
   CALENDAR_NAME_MAX_LENGTH,
+  MAX_REPEAT_COUNT,
+  MAX_REPEAT_INTERVAL,
   calendarCardSchema,
   calendarRefSchema,
+  calendarRepeatSchema,
   calendarStatusResponseSchema,
 } from './calendar';
 
@@ -119,6 +122,24 @@ describe('calendarCardSchema', () => {
     expect(calendarCardSchema.parse(createCard)).toEqual(createCard);
   });
 
+  it('takes the calendars whose overlaps could not be read: counted, three named at most', () => {
+    const unchecked = {
+      ...createCard,
+      uncheckedCalendars: { count: 25, names: ['Club 1', 'Club 2', 'Club 3'] },
+    };
+    expect(calendarCardSchema.parse(unchecked)).toEqual(unchecked);
+    for (const uncheckedCalendars of [
+      { count: 1, names: [] },
+      { count: 4, names: ['A', 'B', 'C', 'D'] },
+      { count: 0, names: ['A'] },
+      ['Famille'],
+    ]) {
+      expect(() => calendarCardSchema.parse({ ...createCard, uncheckedCalendars })).toThrow(
+        ZodError,
+      );
+    }
+  });
+
   it('takes an update card with the values before, on the fields that change alone', () => {
     expect(calendarCardSchema.parse(updateCard)).toEqual(updateCard);
   });
@@ -227,5 +248,38 @@ describe('calendarRefSchema', () => {
     for (const notARef of ['Perso', 'proprietaire@exemple.test', 'cal-', 'cal-1234']) {
       expect(calendarRefSchema.safeParse(notARef).success).toBe(false);
     }
+  });
+});
+
+describe('calendarRepeatSchema', () => {
+  it.each([
+    ['a daily repetition', { frequency: 'daily' }],
+    [
+      'a weekly one on two days, every two weeks',
+      { frequency: 'weekly', weekdays: [1, 4], interval: 2 },
+    ],
+    ['a monthly one that ends at a date', { frequency: 'monthly', until: '2027-06-30' }],
+    ['an end on the last day of 2100', { frequency: 'daily', until: '2100-12-31' }],
+    ['a yearly one that ends after ten times', { frequency: 'yearly', count: 10 }],
+  ])('takes %s', (_name, repeat) => {
+    expect(calendarRepeatSchema.parse(repeat)).toEqual(repeat);
+  });
+
+  it.each([
+    ['an unknown frequency', { frequency: 'hourly' }],
+    ['an interval of zero', { frequency: 'daily', interval: 0 }],
+    ['an interval over the limit', { frequency: 'daily', interval: MAX_REPEAT_INTERVAL + 1 }],
+    ['a count of zero', { frequency: 'daily', count: 0 }],
+    ['a count over the limit', { frequency: 'daily', count: MAX_REPEAT_COUNT + 1 }],
+    ['an end that is no day', { frequency: 'daily', until: '30 juin' }],
+    ['an end at a day no calendar holds', { frequency: 'daily', until: '2027-02-30' }],
+    ['an end at a month no calendar holds', { frequency: 'daily', until: '2027-13-01' }],
+    ['an end after the year 2100', { frequency: 'daily', until: '2101-01-01' }],
+    ['an end in the year 10000 and more', { frequency: 'daily', until: '99999-01-01' }],
+    ['a day of the week twice', { frequency: 'weekly', weekdays: [1, 1] }],
+    ['no day of the week at all', { frequency: 'weekly', weekdays: [] }],
+    ['a rule written out', { frequency: 'weekly', rule: 'RRULE:FREQ=WEEKLY' }],
+  ])('refuses %s', (_name, repeat) => {
+    expect(() => calendarRepeatSchema.parse(repeat)).toThrow(ZodError);
   });
 });

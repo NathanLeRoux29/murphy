@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { overlapsLine, slotLong, slotShort } from '../format/calendarCard';
+import { overlapsLine, slotLong, slotShort, uncheckedLine } from '../format/calendarCard';
 import { colors, fontFamily, fontSize, iconSize, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
 import { Icon } from './Icon';
@@ -79,12 +79,16 @@ export function CalendarCardBody({
     ((before.start !== undefined && before.start !== event.start) ||
       (before.end !== undefined && before.end !== event.end) ||
       (before.allDay !== undefined && before.allDay !== event.allDay));
-  // Une suppression « tous les suivants » dit à partir de quand l'agenda change (maquette, partie 4).
-  const fromHere = card.operation === 'delete' && card.scope === 'following';
+  // Une suppression « tous les suivants » dit à partir de quand l'agenda change (maquette, partie
+  // 4) ; une création qui se répète, à partir de quel jour elle commence (maquette du 2026-12-10,
+  // partie 2), en tête de ligne.
+  const repeats = card.operation === 'create' && card.recurrence !== undefined;
+  const fromHere = (card.operation === 'delete' && card.scope === 'following') || repeats;
   const nowSlot = slotShort(event);
   // Un créneau sur plusieurs jours commence déjà par « du » : « à partir du ven. 11 déc. … au
   // dim. … », sans « du » doublé.
-  const fromText = fromHere ? (nowSlot.startsWith('du ') ? 'à partir ' : 'à partir du ') : '';
+  const fromWords = repeats ? 'À partir' : 'à partir';
+  const fromText = fromHere ? `${fromWords} ${nowSlot.startsWith('du ') ? '' : 'du '}` : '';
   const when: { label: string; old: string | null; now: string } = moved
     ? {
         label: `Avant : ${slotLong({
@@ -132,8 +136,16 @@ export function CalendarCardBody({
       : undefined;
   const calendarName = (one: CalendarCardEvent['calendar']): string =>
     `Agenda ${one.name}${one.primary ? ' (principal)' : ''}`;
+  // Ce qui chevauche, puis les agendas qui n'ont pas pu être lus : jamais donnés pour libres.
   const warn =
-    card.operation === 'delete' || card.overlaps === undefined ? null : overlapsLine(card.overlaps);
+    card.operation === 'delete'
+      ? []
+      : [
+          ...(card.overlaps === undefined ? [] : [overlapsLine(card.overlaps, repeats)]),
+          ...(card.uncheckedCalendars === undefined
+            ? []
+            : [uncheckedLine(card.uncheckedCalendars)]),
+        ];
   return (
     <>
       {card.operation === 'update' && before?.title !== undefined && (
@@ -223,12 +235,18 @@ export function CalendarCardBody({
           </Row>
         )}
       </View>
-      {warn !== null && (
+      {warn.length > 0 && (
         <View testID={`${testID}-warn`} accessible style={styles.warn}>
           <View style={styles.warnIcon}>
             <Icon icon={TriangleAlert} size={iconSize.small} color={colors.warning} />
           </View>
-          <Text style={styles.warnText}>{warn}</Text>
+          <View style={styles.warnLines}>
+            {warn.map((line) => (
+              <Text key={line} style={styles.warnText}>
+                {line}
+              </Text>
+            ))}
+          </View>
         </View>
       )}
     </>
@@ -256,6 +274,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing[2],
   },
   warnIcon: { width: iconSize.small, marginTop: 1 },
+  warnLines: { flexShrink: 1, gap: 2 },
   warnText: {
     color: colors.warning,
     fontFamily: fontFamily.semiBold,

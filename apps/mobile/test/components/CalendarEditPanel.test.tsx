@@ -1,10 +1,13 @@
-import type { Action } from '@murphy/shared';
+import { MAX_REPEAT_COUNT, type Action } from '@murphy/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import {
   AccessibilityInfo,
+  DeviceEventEmitter,
+  ScrollView,
   StyleSheet,
   TextInput,
+  type ScrollViewInstance,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
@@ -12,7 +15,14 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ActionCards } from '../../src/components/ActionCards';
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
-import { ACTION_ID, CALENDAR_REF, calendarAction, OTHER_CALENDAR_REF } from '../fakeServer';
+import {
+  ACTION_ID,
+  CALENDAR_REF,
+  calendarAction,
+  calendarRepeatAction,
+  calendarUpdateAction,
+  OTHER_CALENDAR_REF,
+} from '../fakeServer';
 
 // Le sélecteur de date et d'heure est un module natif : une doublure le remplace (voir le
 // fichier partagé), qui répond ce que le téléphone donnerait.
@@ -62,6 +72,51 @@ async function settle(): Promise<void> {
 }
 
 const announcePolitely = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+// The ScrollView of React Native's Jest preset is a class whose methods are mocks, shared by
+// every instance.
+const scrollTo = jest.mocked(
+  (ScrollView as unknown as { prototype: Pick<ScrollViewInstance, 'scrollTo'> }).prototype.scrollTo,
+);
+
+/** Opens the keyboard over the bottom of an 800 px screen (Android listens to `did`). */
+async function showKeyboard(height: number): Promise<void> {
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY: 800 - height, width: 320, height },
+    startCoordinates: { screenX: 0, screenY: 800, width: 320, height },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardWillShow', event);
+    DeviceEventEmitter.emit('keyboardDidShow', event);
+    await Promise.resolve();
+  });
+}
+
+/** Lays an element out at a height of its parent, as the phone would. */
+async function layOut(testID: string, y: number, height: number): Promise<void> {
+  await fireEvent(screen.getByTestId(testID), 'layout', {
+    nativeEvent: { layout: { x: 0, y, width: 320, height } },
+    persist: () => undefined,
+  });
+}
+
+// The keyboard of a test never stays open for the next one.
+afterEach(async () => {
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY: 800, width: 320, height: 0 },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardWillHide', event);
+    DeviceEventEmitter.emit('keyboardDidHide', event);
+    await Promise.resolve();
+  });
+});
 
 beforeEach(() => {
   announcePolitely.mockClear();
@@ -935,6 +990,240 @@ describe('le panneau « Modifier » de l’agenda', () => {
       wrapper: Phone,
     });
     expect(screen.queryByRole('button', { name: 'Modifier' })).toBeNull();
+  });
+});
+
+describe('la répétition dans le panneau « Modifier »', () => {
+  /** Whether a choice of the panel reads as chosen. */
+  function checked(testID: string): boolean {
+    return (
+      (screen.getByTestId(testID).props['accessibilityState'] as { checked?: boolean }).checked ===
+      true
+    );
+  }
+
+  /** What « Enregistrer » sent, once pressed. */
+  async function saved(handlers: ReturnType<typeof fakeHandlers>): Promise<unknown> {
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+    return handlers.edit.mock.calls[0]?.[1];
+  }
+
+  it('une création sans répétition : « Aucune », rien d’autre à régler', async () => {
+    await openEdit();
+
+    expect(screen.getByText('Répétition')).toBeOnTheScreen();
+    expect(checked('action-edit-repeat-none')).toBe(true);
+    for (const [id, label] of [
+      ['daily', 'Chaque jour'],
+      ['weekly', 'Chaque semaine'],
+      ['monthly', 'Chaque mois'],
+      ['yearly', 'Chaque année'],
+    ] as const) {
+      expect(screen.getByTestId(`action-edit-repeat-${id}`)).toHaveProp(
+        'accessibilityLabel',
+        label,
+      );
+    }
+    expect(screen.queryByTestId('action-edit-repeat-day-1')).toBeNull();
+    expect(screen.queryByTestId('action-edit-repeat-end-never')).toBeNull();
+  });
+
+  it('le clavier ouvert, le panneau s’arrête au-dessus de lui : « Enregistrer » reste en vue', async () => {
+    await openEdit(calendarRepeatAction());
+    await layOut('action-edit-veil', 0, 800);
+    await showKeyboard(300);
+
+    // En « padding », le voile laisse au clavier la part de l'écran qu'il couvre.
+    expect(screen.getByTestId('action-edit-veil')).toHaveStyle({ paddingBottom: 300 });
+  });
+
+  it.each([
+    ['la description', 'action-edit-description', 900],
+    ['le lieu', 'action-edit-location', 700],
+  ])('le clavier ouvert, les champs défilent jusqu’à %s', async (_name, testID, y) => {
+    await openEdit(calendarRepeatAction());
+    await layOut(testID, y, 88);
+    scrollTo.mockClear();
+    await fireEvent(screen.getByTestId(testID), 'focus');
+    await showKeyboard(300);
+
+    // Le champ, son intitulé au-dessus de lui, en haut de la zone qui défile.
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: y - 32, animated: true });
+
+    // La zone rétrécie au-dessus du clavier, le champ y est ramené encore.
+    scrollTo.mockClear();
+    await layOut('action-edit-fields', 0, 300);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: y - 32, animated: true });
+  });
+
+  it('le nombre de fois, puis le champ quitté : plus rien ne défile tout seul', async () => {
+    await openEdit(calendarRepeatAction());
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-end-count'));
+    await layOut('action-edit-repeat-count-row', 640, 44);
+    scrollTo.mockClear();
+    await fireEvent(screen.getByTestId('action-edit-repeat-count'), 'focus');
+    await showKeyboard(300);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 608, animated: true });
+
+    // Du nombre de fois au lieu, le clavier resté ouvert : le lieu est ramené à son tour.
+    await layOut('action-edit-location', 700, 44);
+    await fireEvent(screen.getByTestId('action-edit-repeat-count'), 'blur');
+    await fireEvent(screen.getByTestId('action-edit-location'), 'focus');
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 668, animated: true });
+
+    await fireEvent(screen.getByTestId('action-edit-location'), 'blur');
+    scrollTo.mockClear();
+    await layOut('action-edit-fields', 0, 280);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('le panneau, plus long avec la répétition, défile ; « Enregistrer » reste en vue', async () => {
+    await openEdit(calendarRepeatAction());
+
+    const fields = screen.getByTestId('action-edit-fields');
+    expect(fields.type).toBe('RCTScrollView');
+    expect(within(fields).getByTestId('action-edit-title')).toBeOnTheScreen();
+    expect(within(fields).getByTestId('action-edit-repeat-end-never')).toBeOnTheScreen();
+    expect(within(fields).queryByTestId('action-edit-save')).toBeNull();
+    // Le panneau rétrécit à la hauteur de l'écran, pour que les champs défilent en dessous.
+    expect(flatStyle(screen.getByTestId('action-edit-sheet')).flexShrink).toBe(1);
+    expect(flatStyle(fields).flexShrink).toBe(1);
+  });
+
+  it('une modification ne règle pas la répétition', async () => {
+    await openEdit(calendarUpdateAction());
+    expect(screen.queryByText('Répétition')).toBeNull();
+    expect(screen.queryByTestId('action-edit-repeat-none')).toBeNull();
+  });
+
+  it('reprend la répétition proposée : chaque semaine, le mardi, toutes les semaines, sans fin', async () => {
+    await openEdit(calendarRepeatAction());
+
+    expect(checked('action-edit-repeat-weekly')).toBe(true);
+    const tuesday = screen.getByTestId('action-edit-repeat-day-2');
+    expect(tuesday).toHaveProp('accessibilityLabel', 'mardi');
+    expect(tuesday).toHaveTextContent('M');
+    expect(checked('action-edit-repeat-day-2')).toBe(true);
+    expect(checked('action-edit-repeat-day-1')).toBe(false);
+    expect(screen.getByText('Toutes les')).toBeOnTheScreen();
+    expect(checked('action-edit-repeat-interval-1')).toBe(true);
+    expect(screen.getByTestId('action-edit-repeat-interval-2')).toHaveTextContent('2 semaines');
+    expect(checked('action-edit-repeat-end-never')).toBe(true);
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('toutes les 2 semaines, le mardi et le jeudi, après 6 fois : les réglages partent, jamais une règle', async () => {
+    const handlers = await openEdit(calendarRepeatAction());
+
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-interval-2'));
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-day-4'));
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-end-count'));
+    expect(screen.getByTestId('action-edit-repeat-count').props['value']).toBe('10');
+    await fireEvent.changeText(screen.getByTestId('action-edit-repeat-count'), '6');
+
+    expect(await saved(handlers)).toMatchObject({
+      title: 'Sport',
+      start: '2026-12-08T18:00',
+      repeat: { frequency: 'weekly', weekdays: [2, 4], interval: 2, count: 6 },
+    });
+  });
+
+  it('« Aucune » retire la répétition', async () => {
+    const handlers = await openEdit(calendarRepeatAction());
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-none'));
+    expect(screen.queryByTestId('action-edit-repeat-day-2')).toBeNull();
+    expect(await saved(handlers)).toMatchObject({ repeat: null });
+  });
+
+  it('chaque mois, depuis une création qui ne se répétait pas', async () => {
+    const handlers = await openEdit();
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-monthly'));
+    expect(screen.getByText('Tous les')).toBeOnTheScreen();
+    expect(screen.getByTestId('action-edit-repeat-interval-3')).toHaveTextContent('3 mois');
+    expect(screen.queryByTestId('action-edit-repeat-day-2')).toBeNull();
+    expect(await saved(handlers)).toMatchObject({ repeat: { frequency: 'monthly' } });
+  });
+
+  it('« Le… » ouvre le sélecteur de date, et la fin part avec le jour choisi', async () => {
+    const handlers = await openEdit(calendarRepeatAction());
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-end-until'));
+    expect(screen.getByTestId('action-edit-repeat-until')).toHaveTextContent(
+      'jeudi 7 janvier 2027',
+    );
+
+    mockGivenDate.current = new Date(2027, 2, 31, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-until'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.getByTestId('action-edit-repeat-until')).toHaveProp(
+      'accessibilityLabel',
+      'Fin le : mercredi 31 mars 2027',
+    );
+    expect(await saved(handlers)).toMatchObject({
+      repeat: { frequency: 'weekly', weekdays: [2], until: '2027-03-31' },
+    });
+  });
+
+  it('ce qui ne va pas ensemble bloque « Enregistrer », et le dit', async () => {
+    await openEdit(calendarRepeatAction());
+
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-day-4'));
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-day-2'));
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
+      'Le premier jour de l’événement doit être l’un des jours choisis.',
+    );
+
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-day-4'));
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent('Choisis au moins un jour.');
+
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-day-2'));
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-end-count'));
+    await fireEvent.changeText(screen.getByTestId('action-edit-repeat-count'), '0');
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
+      `Le nombre de fois va de 1 à ${String(MAX_REPEAT_COUNT)}.`,
+    );
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('une fin de répétition avant le début bloque « Enregistrer », et le dit', async () => {
+    await openEdit(calendarRepeatAction());
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-end-until'));
+    mockGivenDate.current = new Date(2026, 10, 30, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-until'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
+      'La fin de la répétition ne peut pas tomber avant le début.',
+    );
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('offre l’intervalle proposé quand il passe 4 : « 6 semaines », coché', async () => {
+    const action = calendarRepeatAction();
+    await openEdit({
+      ...action,
+      args: { ...action.args, repeat: { frequency: 'weekly', interval: 6 } },
+    });
+
+    expect(screen.getByTestId('action-edit-repeat-interval-6')).toHaveTextContent('6 semaines');
+    expect(checked('action-edit-repeat-interval-6')).toBe(true);
+    expect(checked('action-edit-repeat-interval-1')).toBe(false);
+  });
+
+  it('la date déplacée emporte le jour de la répétition', async () => {
+    const handlers = await openEdit(calendarRepeatAction());
+    // La doublure donne le mercredi 9 décembre.
+    await fireEvent.press(screen.getByTestId('action-edit-date'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(checked('action-edit-repeat-day-3')).toBe(true);
+    expect(checked('action-edit-repeat-day-2')).toBe(false);
+    expect(await saved(handlers)).toMatchObject({
+      start: '2026-12-09T18:00',
+      repeat: { frequency: 'weekly', weekdays: [3] },
+    });
   });
 });
 

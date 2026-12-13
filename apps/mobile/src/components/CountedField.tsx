@@ -18,12 +18,15 @@ export interface CountedFieldProps {
   returnKeyType: 'next' | 'done';
   onChange: (value: string) => void;
   onSubmit: () => void;
+  /** Whether the field takes the focus as the panel opens: the first field of a panel only. */
+  autoFocus?: boolean;
   ref?: Ref<ComponentRef<typeof TextInput>>;
 }
 
 /**
- * A line of text in a panel, focused as it opens, with its label above and its counter under it,
- * turned red past `max`. The memory panels and the panel « Modifier » of an issue use it.
+ * A line of text in a panel, focused as it opens (unless `autoFocus` is `false`), with its label
+ * above and its counter under it, turned red past `max`. The memory panels and the panel
+ * « Modifier » of an issue use it.
  */
 export function CountedField({
   testID,
@@ -36,6 +39,7 @@ export function CountedField({
   returnKeyType,
   onChange,
   onSubmit,
+  autoFocus = true,
   ref,
 }: CountedFieldProps) {
   const length = countedLength(value);
@@ -53,7 +57,7 @@ export function CountedField({
         onSubmitEditing={onSubmit}
         {...(returnKeyType === 'next' && { submitBehavior: 'submit' as const })}
         editable={editable}
-        autoFocus
+        autoFocus={autoFocus}
         returnKeyType={returnKeyType}
         placeholder={placeholder}
         placeholderTextColor={colors.textSecondary}
