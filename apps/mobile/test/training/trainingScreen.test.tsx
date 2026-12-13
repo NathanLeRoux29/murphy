@@ -25,6 +25,7 @@ import {
   activeProgram,
   back,
   backHistory,
+  fridayIntervals,
   history,
   knee,
   kneeHistory,
@@ -32,6 +33,7 @@ import {
   profile,
   resolvedPain,
   squatProgress,
+  wednesdayGym,
 } from '../trainingFixtures';
 
 jest.mock(
@@ -99,6 +101,13 @@ function answer(state: TrainingServer, method: string, path: string): Response |
     return found === undefined ? undefined : asResponse(found);
   }
   if (path === '/training/history') return asResponse(state.history);
+  // The session opened from the week: as the week holds it.
+  const sessionPath = /^\/training\/sessions\/([^/]+)$/.exec(path)?.[1];
+  const opened =
+    sessionPath === undefined
+      ? undefined
+      : activeProgram.sessions.find((one) => one.id === sessionPath);
+  if (opened !== undefined) return json(opened);
   if (path === `/training/progress/${SQUAT_ID}`) return asResponse(state.progress);
   // The sheet of an exercise opened from the history: its entry and its drawings.
   const exercise = /^\/exercises\/([^/]+)$/.exec(path)?.[1];
@@ -528,7 +537,11 @@ describe('onglet Semaine', () => {
   });
 
   it('montre deux séances d’un même jour sur deux lignes', async () => {
-    const extra = { ...nth(activeProgram.sessions, 2), id: 'a1b2c3d4-0000-4000-8000-0000000000f1' };
+    const extra = {
+      ...nth(activeProgram.sessions, 2),
+      id: 'a1b2c3d4-0000-4000-8000-0000000000f1',
+      exercises: [],
+    };
     await openScreen({
       ...defaultServer(),
       program: {
@@ -566,6 +579,50 @@ describe('onglet Semaine', () => {
     await waitFor(() => {
       expect(reads()).toBe(2);
     });
+  });
+
+  it('« Commencer la séance du jour » ouvre la séance prévue aujourd’hui', async () => {
+    await openScreen();
+
+    await press('Commencer la séance du jour');
+
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/sessions/${wednesdayGym.id}`);
+  });
+
+  it('sans séance prévue aujourd’hui, pas de bouton « Commencer la séance du jour »', async () => {
+    await openScreen({ ...defaultServer(), program: { ...activeProgram, today: '2026-12-31' } });
+    expect(screen.queryByRole('button', { name: 'Commencer la séance du jour' })).toBeNull();
+
+    await openScreen({
+      ...defaultServer(),
+      program: {
+        ...activeProgram,
+        sessions: activeProgram.sessions.map((one) =>
+          one.id === wednesdayGym.id ? { ...one, status: 'done' as const } : one,
+        ),
+      },
+    });
+    expect(screen.queryByRole('button', { name: 'Commencer la séance du jour' })).toBeNull();
+  });
+
+  it('un toucher sur une séance de la semaine l’ouvre', async () => {
+    await openScreen();
+
+    const rows = screen.getAllByTestId('training-day');
+    expect(nth(rows, 4)).toHaveProp('accessibilityRole', 'button');
+    await fireEvent.press(nth(rows, 4));
+
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/sessions/${fridayIntervals.id}`);
+  });
+
+  it('un jour de repos ne s’ouvre pas', async () => {
+    await openScreen();
+
+    expect(
+      nth(screen.getAllByTestId('training-day'), 3).props['accessibilityRole'],
+    ).toBeUndefined();
   });
 });
 

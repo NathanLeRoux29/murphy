@@ -9,6 +9,7 @@ import { drawing, EXERCISE_ID, squat, svgResponse } from '../exerciseFixtures';
 import { json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
+import { session as trainingSession } from '../trainingFixtures';
 
 jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
@@ -108,6 +109,29 @@ function pending(): { promise: Promise<Response>; resolve: (response: Response) 
 
 function segment(name: string) {
   return screen.getByRole('button', { name });
+}
+
+/** A session holding one exercise of the catalog, `exerciseId`, with this tip. */
+function gymSession(painTip: string, exerciseId = EXERCISE_ID) {
+  const base = trainingSession(3, { day: '2026-12-30', title: 'Salle' });
+  return {
+    ...base,
+    exercises: [
+      {
+        id: 'a1b2c3d4-0000-4000-9000-000000000300',
+        sessionId: base.id,
+        position: 0,
+        exerciseId,
+        name: 'Squat avec haltères',
+        sets: 3,
+        reps: 10,
+        durationSeconds: null,
+        loadKg: 16,
+        restSeconds: 90,
+        painTip,
+      },
+    ],
+  };
 }
 
 describe('fiche d’exercice', () => {
@@ -291,18 +315,37 @@ describe('fiche d’exercice', () => {
     expect(await screen.findByTestId('credits-screen')).toBeOnTheScreen();
   });
 
-  it('montre le conseil lié à une douleur qu’on lui passe', async () => {
-    catalog();
+  it('montre le conseil lié à une douleur, lu dans la séance qui l’ouvre', async () => {
     const tip = 'Pour ton genou droit : descends seulement jusqu’où ça reste à 5/10 au plus.';
-    await open(`?painTip=${encodeURIComponent(tip)}`);
+    const session = gymSession(tip);
+    const requests = catalog((request) =>
+      request.path === `/training/sessions/${session.id}` ? json(session) : undefined,
+    );
+    await open(`?session=${session.id}`);
 
-    expect(screen.getByTestId('exercise-pain-tip')).toHaveTextContent(tip);
+    expect(await screen.findByTestId('exercise-pain-tip')).toHaveTextContent(tip);
+    expect(requests.some((request) => request.path === `/training/sessions/${session.id}`)).toBe(
+      true,
+    );
   });
 
-  it('ignore un conseil trop long', async () => {
+  it('ne lit jamais un conseil dans l’adresse : un lien extérieur ne peut pas en écrire', async () => {
     catalog();
-    await open(`?painTip=${'a'.repeat(301)}`);
+    await open(`?painTip=${encodeURIComponent('Conseil venu d’ailleurs.')}`);
 
+    expect(screen.queryByTestId('exercise-pain-tip')).toBeNull();
+    expect(screen.queryByText('Conseil venu d’ailleurs.')).toBeNull();
+  });
+
+  it('sans conseil pour cet exercice dans la séance, ou si elle ne se lit pas, n’en montre pas', async () => {
+    const session = gymSession('Pour un autre exercice.', OTHER_ID);
+    catalog((request) =>
+      request.path === `/training/sessions/${session.id}` ? json(session) : undefined,
+    );
+    await open(`?session=${session.id}`);
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(screen.queryByTestId('exercise-pain-tip')).toBeNull();
   });
 

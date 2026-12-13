@@ -10,6 +10,7 @@ import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
 import Ban from 'lucide-react-native/icons/ban';
 import Bookmark from 'lucide-react-native/icons/bookmark';
+import CalendarDays from 'lucide-react-native/icons/calendar-days';
 import Camera from 'lucide-react-native/icons/camera';
 import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
@@ -31,11 +32,14 @@ import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
 import Plus from 'lucide-react-native/icons/plus';
 import Repeat from 'lucide-react-native/icons/repeat';
+import Redo2 from 'lucide-react-native/icons/redo-2';
 import Settings from 'lucide-react-native/icons/settings';
+import SkipForward from 'lucide-react-native/icons/skip-forward';
 import Sparkle from 'lucide-react-native/icons/sparkle';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
 import Target from 'lucide-react-native/icons/target';
+import Timer from 'lucide-react-native/icons/timer';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import X from 'lucide-react-native/icons/x';
 
@@ -46,6 +50,7 @@ export {
   ArrowUpRight,
   Ban,
   Bookmark,
+  CalendarDays,
   Camera,
   Check,
   ChevronDown,
@@ -66,12 +71,15 @@ export {
   Moon,
   Mountain,
   Plus,
+  Redo2,
   Repeat,
   Settings,
+  SkipForward,
   Sparkle,
   Square,
   SquarePen,
   Target,
+  Timer,
   TriangleAlert,
   X,
 };

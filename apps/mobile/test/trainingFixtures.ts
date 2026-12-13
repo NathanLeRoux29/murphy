@@ -150,14 +150,71 @@ export const tuesdayRun = session(2, {
   feedback: feedback(2, 4),
 });
 
-/** Wednesday: the gym, today, at 18:30. */
+/** The rows of the exercises of Wednesday's gym session: the squat, then the wall sit. */
+export const SQUAT_ROW_ID = exerciseRowId(3, 0);
+export const WALL_SIT_ROW_ID = exerciseRowId(3, 1);
+
+/** The tips Murphy tied to the knee, on Wednesday's exercises. */
+export const SQUAT_TIP =
+  'Pour ton genou droit : descends seulement jusqu’où ça reste à 5/10 au plus.';
+export const WALL_SIT_TIP = 'Pour ton genou droit : remonte un peu si ça dépasse 5/10.';
+
+/**
+ * Wednesday: the gym, today, at 18:30. Squats from the catalog, 3 × 10 at 16 kg, then a free wall
+ * sit, 4 × 30 s without load; nothing done yet.
+ */
 export const wednesdayGym = session(3, {
   day: '2026-12-30',
   time: '18:30',
   type: 'gym',
   title: 'Salle · bas du corps et genou',
   plannedMinutes: 50,
+  exercises: [
+    {
+      id: SQUAT_ROW_ID,
+      sessionId: sessionId(3),
+      position: 0,
+      exerciseId: SQUAT_ID,
+      name: 'Squat avec haltères',
+      sets: 3,
+      reps: 10,
+      durationSeconds: null,
+      loadKg: 16,
+      restSeconds: 90,
+      painTip: SQUAT_TIP,
+    },
+    {
+      id: WALL_SIT_ROW_ID,
+      sessionId: sessionId(3),
+      position: 1,
+      exerciseId: null,
+      name: 'Chaise contre le mur',
+      sets: 4,
+      reps: null,
+      durationSeconds: 30,
+      loadKg: null,
+      restSeconds: 60,
+      painTip: WALL_SIT_TIP,
+    },
+  ],
 });
+
+/** A set of Wednesday's squats, done. */
+export function squatSetDone(
+  setNumber: number,
+  reps: number,
+  loadKg: number,
+): TrainingSessionDetail['setLogs'][number] {
+  return {
+    id: `a1b2c3d4-0000-4000-a000-${(300 + setNumber).toString(16).padStart(12, '0')}`,
+    sessionExerciseId: SQUAT_ROW_ID,
+    setNumber,
+    reps,
+    loadKg,
+    durationSeconds: null,
+    at: '2026-12-30T17:40:00.000Z',
+  };
+}
 
 /** Friday: intervals, moved from Thursday. */
 export const fridayIntervals = session(4, {

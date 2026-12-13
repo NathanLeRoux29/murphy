@@ -4,6 +4,7 @@ import { manualTimers } from '../timers';
 import {
   KNEE_ID,
   SQUAT_ID,
+  SQUAT_ROW_ID,
   activeProgram,
   history,
   knee,
@@ -11,6 +12,8 @@ import {
   noProgram,
   profile,
   squatProgress,
+  squatSetDone,
+  wednesdayGym,
 } from '../trainingFixtures';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -135,6 +138,54 @@ const routes: RouteCase[] = [
     success: () => json(squatProgress),
     expected: squatProgress,
     nonConforming: () => json({ points: [] }),
+  },
+  {
+    name: 'getWeek',
+    args: [3],
+    method: 'GET',
+    path: '/training/weeks/3',
+    success: () =>
+      json({ program: activeProgram.program, weekNumber: 3, sessions: activeProgram.sessions }),
+    expected: { program: activeProgram.program, weekNumber: 3, sessions: activeProgram.sessions },
+    nonConforming: () => json({ weekNumber: 3 }),
+  },
+  {
+    name: 'getSession',
+    args: [wednesdayGym.id],
+    method: 'GET',
+    path: `/training/sessions/${wednesdayGym.id}`,
+    success: () => json(wednesdayGym),
+    expected: wednesdayGym,
+    nonConforming: () => json({ session: wednesdayGym }),
+  },
+  {
+    name: 'logSet',
+    args: [
+      wednesdayGym.id,
+      { sessionExerciseId: SQUAT_ROW_ID, setNumber: 1, reps: 8, loadKg: 16, durationSeconds: null },
+    ],
+    method: 'POST',
+    path: `/training/sessions/${wednesdayGym.id}/sets`,
+    body: {
+      sessionExerciseId: SQUAT_ROW_ID,
+      setNumber: 1,
+      reps: 8,
+      loadKg: 16,
+      durationSeconds: null,
+    },
+    success: () => json(squatSetDone(1, 8, 16)),
+    expected: squatSetDone(1, 8, 16),
+    nonConforming: () => json({ set: squatSetDone(1, 8, 16) }),
+  },
+  {
+    name: 'reschedule',
+    args: [wednesdayGym.id, { action: 'move', day: '2027-01-01', time: '18:30' }],
+    method: 'POST',
+    path: `/training/sessions/${wednesdayGym.id}/reschedule`,
+    body: { action: 'move', day: '2027-01-01', time: '18:30' },
+    success: () => json({ ...wednesdayGym, day: '2027-01-01', originalDay: '2026-12-30' }),
+    expected: { ...wednesdayGym, day: '2027-01-01', originalDay: '2026-12-30' },
+    nonConforming: () => json({ ok: true }),
   },
 ];
 

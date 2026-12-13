@@ -184,6 +184,11 @@ export default function RootLayout() {
             options={{ headerShown: false }}
           />
           <Stack.Screen
+            name="sessions/[id]"
+            // La séance dessine son en-tête : son titre et le menu ⋮.
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
             name="credits"
             options={{
               title: 'Crédits',
