@@ -1,0 +1,324 @@
+import {
+  addDays,
+  calendarDaySchema,
+  MAX_SESSIONS_PER_WEEK,
+  MAX_TRAINING_CARD_CHANGES,
+  MAX_TRAINING_PAINS,
+  MAX_TRAINING_PHASES,
+  trainingChangeSchema,
+  trainingGoalSchema,
+  trainingPainZoneSchema,
+  trainingPhaseSchema,
+  trainingPlannedSessionSchema,
+  trainingProfileRequestSchema,
+  trainingTitleSchema,
+  trainingWeekNumberSchema,
+  type TrainingChange,
+  type TrainingLevel,
+  type TrainingPlannedSession,
+} from '@murphy/shared';
+import { z } from 'zod';
+
+import type { Db } from '../db/client.js';
+import { SESSION_IN_PAST, WEEK_NOT_FOUND } from '../db/trainingError.js';
+import { ProposalGone } from './proposeAction.js';
+import type { ToolDefinition } from './registry.js';
+import {
+  frenchDay,
+  frenchTime,
+  frenchWhen,
+  guardedProposal,
+  NO_ACTION,
+  changedSince,
+  goneSince,
+  requireCatalogEntries,
+  requireWritable,
+  settled,
+  trainingProposalRefusal,
+  trainingToday,
+  trainingWrite,
+} from './trainingCommon.js';
+
+/** The tools' names, as the model calls them. */
+export const TRAINING_PROGRAM_TOOL_NAME = 'training_program_propose';
+export const TRAINING_WEEK_TOOL_NAME = 'training_week_propose';
+
+/** The days of a week of a program: its first, and six more. */
+const DAYS_IN_A_WEEK = 7;
+
+const FIRST_WEEK_PAST =
+  'La première semaine du programme est déjà passée : fais-le commencer cette semaine ou plus tard.';
+const WEEK_PAST = 'Cette semaine est déjà passée : propose la suivante.';
+const NO_PROGRAM_FOR_OWNER = "Aucun programme d'entraînement actif.";
+// For the model, which tells the owner: fixed.
+const NO_PROGRAM =
+  'Not proposed: no active program. Build one with the owner first, then propose it with ' +
+  'training_program_propose.';
+
+const LEVELS: Record<TrainingLevel, string> = {
+  beginner: 'débutant',
+  intermediate: 'intermédiaire',
+  advanced: 'confirmé',
+};
+
+const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+
+/** The sign of a change as the detail writes it, beside its text. */
+const TONES: Record<TrainingChange['tone'], string> = { up: '+', down: '−', same: '=' };
+
+/** The catalog ids the sessions name. */
+const catalogIds = (sessions: readonly TrainingPlannedSession[]) =>
+  sessions.flatMap((session) => session.exercises.map((exercise) => exercise.exerciseId));
+
+/** Whether the catalog still holds every entry the sessions name. */
+function catalogHolds(db: Db, sessions: readonly TrainingPlannedSession[]): boolean {
+  return catalogIds(sessions).every((id) => id === null || db.exercises.get(id) !== undefined);
+}
+
+/** The sessions of a card, one line each: « jeu. 17 déc., 18 h 30 · Salle (60 min) ». */
+function sessionLines(sessions: readonly TrainingPlannedSession[]): string[] {
+  return sessions.map(
+    (session) =>
+      `- ${frenchWhen(session.day, session.time)} · ${session.title} (${String(session.plannedMinutes)} min)`,
+  );
+}
+
+/** Refuses a session before today: a plan never fills the past. */
+function requireNotPast(sessions: readonly TrainingPlannedSession[], today: string): void {
+  if (sessions.some((session) => session.day < today)) {
+    throw trainingProposalRefusal(SESSION_IN_PAST);
+  }
+}
+
+const programParameters = z.object({
+  title: trainingTitleSchema.describe(
+    'The title of the program: « Remise en forme → trail 25 km ».',
+  ),
+  goal: trainingGoalSchema.describe('The goal of the program, in a sentence.'),
+  startDay: calendarDaySchema.describe(
+    'The first day of the program, YYYY-MM-DD: week 1 runs from it for seven days.',
+  ),
+  weeks: trainingWeekNumberSchema.describe('How many weeks the program lasts, 52 at most.'),
+  phases: z
+    .array(trainingPhaseSchema)
+    .min(1)
+    .max(MAX_TRAINING_PHASES)
+    .describe('The phases in order, none overlapping another, a gentle start first.'),
+  profile: trainingProfileRequestSchema.describe(
+    'The profile gathered with the owner: goal, level, equipment, availability, review day.',
+  ),
+  sessions: z
+    .array(trainingPlannedSessionSchema)
+    .min(1)
+    .max(MAX_SESSIONS_PER_WEEK)
+    .describe(
+      'The sessions of the first week, none before today, two a day at most. An exercise of the ' +
+        'catalog (exerciseId from exercise_search) once a session at most; exerciseId null for a ' +
+        'free one. Run blocks for a run or a trail only.',
+    ),
+  painZones: z
+    .array(trainingPainZoneSchema)
+    .max(MAX_TRAINING_PAINS)
+    .describe('The zones of the pains the program works on; a zone not followed yet is added.'),
+});
+
+type ProgramArgs = z.output<typeof programParameters>;
+
+/** The program a card would write, as the store takes it. */
+function programInput(args: ProgramArgs) {
+  return {
+    profile: args.profile,
+    painZones: args.painZones,
+    program: {
+      title: args.title,
+      goal: args.goal,
+      startDay: args.startDay,
+      weeks: args.weeks,
+      phases: args.phases,
+      sessions: args.sessions,
+    },
+  };
+}
+
+/** What the owner reads of the program before creating it. */
+function programDetail(args: ProgramArgs): string {
+  const { profile } = args;
+  const phases = args.phases
+    .map(
+      (phase) => `${phase.name} (semaines ${String(phase.startWeek)} à ${String(phase.endWeek)})`,
+    )
+    .join(', ');
+  const count = args.sessions.length;
+  return [
+    `« ${args.title} »`,
+    `Objectif : ${args.goal}`,
+    `${String(args.weeks)} semaines à partir du ${frenchDay(args.startDay)} · ${String(args.phases.length)} phase${args.phases.length > 1 ? 's' : ''} : ${phases}`,
+    `Semaine 1 : ${String(count)} séance${count > 1 ? 's' : ''}`,
+    ...sessionLines(args.sessions),
+    ...(args.painZones.length === 0 ? [] : [`Renfo ciblé : ${args.painZones.join(', ')}`]),
+    `Bilan chaque ${WEEKDAYS[profile.reviewWeekday] ?? 'dimanche'} à ${frenchTime(profile.reviewTime)}`,
+    `Profil : niveau ${LEVELS[profile.level]} · ${String(profile.availability.sessionsPerWeek)} séances par semaine · ${String(profile.availability.maxWeekdayMinutes)} min au plus en semaine, ${String(profile.availability.maxWeekendMinutes)} le week-end`,
+    'Le profil est enregistré, et le programme actif avant celui-ci est archivé.',
+  ].join('\n');
+}
+
+/**
+ * The tool that proposes a new program: the profile gathered with the owner, the phases, the
+ * first week, the zones of the pains to work on. A `write` tool: the card « Créer le programme »
+ * shows it; confirmed, the profile, the pains not followed yet and the program are written
+ * together (`startProgram`), the program before archived. Checked at the proposal against the
+ * base, by the very write tried then rolled back, and again on confirmation.
+ */
+export function createTrainingProgramTool(): ToolDefinition<typeof programParameters> {
+  return {
+    name: TRAINING_PROGRAM_TOOL_NAME,
+    description:
+      'Propose a new training program to the owner, once the questions are asked one by one ' +
+      '(goal, level, equipment, availability, pains) and the research done: its title, goal, ' +
+      'phases (a gentle restart first), the profile gathered, the sessions of the first week ' +
+      'and the zones of the pains it works on. Nothing is written: the owner reads it on a card ' +
+      '« Créer le programme » and creates it. Never say it is done.',
+    parameters: programParameters,
+    kind: 'write',
+    labels: [],
+    proposal: (rawArgs, { db }) =>
+      guardedProposal(() => {
+        const args = rawArgs as ProgramArgs;
+        const today = trainingToday(db);
+        if (addDays(args.startDay, DAYS_IN_A_WEEK - 1) < today) {
+          throw trainingProposalRefusal(FIRST_WEEK_PAST);
+        }
+        requireNotPast(args.sessions, today);
+        requireCatalogEntries(db, catalogIds(args.sessions));
+        requireWritable(db, () => db.training.startProgram(programInput(args)));
+        return {
+          title: 'Créer le programme',
+          detail: programDetail(args),
+          training: { kind: 'program' as const, ...args },
+        };
+      }),
+    execute: (args, { db, actionId }) =>
+      settled(() => {
+        if (actionId === undefined) return NO_ACTION;
+        if (!catalogHolds(db, args.sessions)) return changedSince();
+        return trainingWrite('Programme créé', () => db.training.startProgram(programInput(args)));
+      }),
+  };
+}
+
+/** The key the server arguments live under: the model never sends it. */
+const WEEK_TARGET_KEY = 'target';
+
+const weekParameters = z.object({
+  /** The program the week belongs to, frozen at the proposal. */
+  target: z.object({ programId: z.uuid() }).optional(),
+  weekNumber: trainingWeekNumberSchema.describe('The week of the active program.'),
+  sessions: z
+    .array(trainingPlannedSessionSchema)
+    .max(MAX_SESSIONS_PER_WEEK)
+    .describe(
+      'Every session planned of the week from today on, as it should stand: those planned now ' +
+        'from today on are replaced by these; those done or skipped stay. None before today, ' +
+        'two a day at most, an exercise of the catalog once a session at most.',
+    ),
+  changes: z
+    .array(trainingChangeSchema)
+    .min(1)
+    .max(MAX_TRAINING_CARD_CHANGES)
+    .describe(
+      'What changes, one short line each, as the card lists them: tone up for more or added, ' +
+        'down for less, postponed or removed, same for kept or moved.',
+    ),
+});
+
+type WeekArgs = z.output<typeof weekParameters>;
+
+/** The days of the week `weekNumber` of a program. */
+function weekDays(startDay: string, weekNumber: number) {
+  const first = addDays(startDay, (weekNumber - 1) * DAYS_IN_A_WEEK);
+  return { first, last: addDays(first, DAYS_IN_A_WEEK - 1) };
+}
+
+/** What the owner reads of the week before validating it. */
+function weekDetail(args: WeekArgs, from: string, to: string): string {
+  return [
+    `Du ${frenchDay(from)} au ${frenchDay(to)}`,
+    ...args.changes.map((change) => `${TONES[change.tone]} ${change.text}`),
+    args.sessions.length === 0 ? 'Aucune séance prévue.' : 'Séances prévues :',
+    ...sessionLines(args.sessions),
+    `Les séances déjà faites ou sautées restent ; celles prévues à partir du ${frenchDay(from)} sont remplacées.`,
+  ].join('\n');
+}
+
+/**
+ * The tool that proposes a week: the next one, or the current one changed (a busy week keeps the
+ * essential). A `write` tool: the card « Semaine N » lists the changes and the sessions;
+ * confirmed, the sessions still planned of the week from today on are replaced by those of the
+ * card, in the program frozen at the proposal, still active.
+ */
+export function createTrainingWeekTool(): ToolDefinition<typeof weekParameters> {
+  return {
+    name: TRAINING_WEEK_TOOL_NAME,
+    description:
+      'Propose a week of the active program: the next one after the weekly review, or the ' +
+      'current one changed (a busy week keeps the essential, the rest postponed to the week ' +
+      'after). Give every session planned of the week from today on as it should stand, and ' +
+      'the changes as the card lists them. Nothing is written: the owner validates it on a card ' +
+      '« Semaine N ». Read the week with training_read first. Never say it is done.',
+    parameters: weekParameters,
+    kind: 'write',
+    labels: [],
+    serverArgs: {
+      key: WEEK_TARGET_KEY,
+      collect: ({ db }) =>
+        guardedProposal(() => {
+          const program = db.training.activeProgram();
+          if (program === undefined) throw new ProposalGone(NO_PROGRAM, NO_PROGRAM_FOR_OWNER);
+          return { programId: program.id };
+        }),
+    },
+    proposal: (rawArgs, { db }) =>
+      guardedProposal(() => {
+        const args = rawArgs as WeekArgs;
+        const program =
+          args.target === undefined ? undefined : db.training.getProgram(args.target.programId);
+        if (program?.status !== 'active') {
+          throw new ProposalGone(NO_PROGRAM, NO_PROGRAM_FOR_OWNER);
+        }
+        if (args.weekNumber > program.weeks) throw trainingProposalRefusal(WEEK_NOT_FOUND);
+        const today = trainingToday(db);
+        const days = weekDays(program.startDay, args.weekNumber);
+        if (days.last < today) throw trainingProposalRefusal(WEEK_PAST);
+        const from = days.first < today ? today : days.first;
+        requireNotPast(args.sessions, today);
+        requireCatalogEntries(db, catalogIds(args.sessions));
+        requireWritable(db, () =>
+          db.training.replaceWeek(program.id, args.weekNumber, args.sessions, today),
+        );
+        return {
+          title: `Semaine ${String(args.weekNumber)}`,
+          detail: weekDetail(args, from, days.last),
+          training: {
+            kind: 'week' as const,
+            weekNumber: args.weekNumber,
+            startDay: from,
+            endDay: days.last,
+            sessions: args.sessions,
+            changes: args.changes,
+          },
+        };
+      }),
+    execute: (args, { db, actionId }) =>
+      settled(() => {
+        if (actionId === undefined || args.target === undefined) return NO_ACTION;
+        const program = db.training.getProgram(args.target.programId);
+        if (program === undefined) return goneSince();
+        if (program.status !== 'active' || !catalogHolds(db, args.sessions)) {
+          return changedSince();
+        }
+        return trainingWrite(`Semaine ${String(args.weekNumber)} validée`, () =>
+          db.training.replaceWeek(program.id, args.weekNumber, args.sessions, trainingToday(db)),
+        );
+      }),
+  };
+}
