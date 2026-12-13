@@ -17,6 +17,7 @@ import {
 } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 import { buildTestApp, type TestApp } from '../../test/helpers.js';
+import { localDateTime, serverTimeZone } from '../tools/date.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const CATALOG_ID = '00000000-0000-4000-8000-00000000cafe';
@@ -65,6 +66,12 @@ function run(overrides: Partial<TrainingPlannedSession> = {}): TrainingPlannedSe
     runBlocks: [],
     ...overrides,
   };
+}
+
+/** The day and the hour of `NOW` in the server's time zone, as `GET /training/program` gives them. */
+function serverNow(): { today: string; time: string } {
+  const { day, time } = localDateTime(new Date(NOW), serverTimeZone());
+  return { today: day, time };
 }
 
 /** The app on the clock `NOW`, a program of four weeks from Monday 14 December 2026. */
@@ -219,12 +226,13 @@ describe('training routes', () => {
 
   describe('the program and its weeks', () => {
     it('shows the empty state without a program', async () => {
-      const test = await buildTestApp();
+      const test = await buildTestApp({ dbOptions: { now: () => NOW } });
       const active = await inject(test, 'GET', '/training/program');
       expect(trainingActiveProgramResponseSchema.parse(active.json())).toEqual({
         program: null,
         currentWeek: null,
         sessions: [],
+        ...serverNow(),
       });
       const week = await inject(test, 'GET', '/training/weeks/2');
       expect(trainingWeekResponseSchema.parse(week.json())).toEqual({
@@ -241,6 +249,8 @@ describe('training routes', () => {
       expect(read.program?.id).toBe(test.program.id);
       expect(read.currentWeek).toBe(2);
       expect(read.sessions.map((session) => session.id)).toEqual([test.second.id]);
+      // Le jour et l'heure du serveur, dans son fuseau, celui qui a choisi la semaine.
+      expect({ today: read.today, time: read.time }).toEqual(serverNow());
 
       const week = await inject(test, 'GET', '/training/weeks/1');
       const first = trainingWeekResponseSchema.parse(week.json());

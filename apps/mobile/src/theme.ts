@@ -85,6 +85,22 @@ export const photoViewerColors = Object.freeze({
   dotCurrent: colors.textStrong,
 } as const);
 
+/**
+ * La page Entraînement (maquette du 2026-12-13, validée par le propriétaire) : la carte de
+ * l'objectif en dégradé du violet sombre au fond des cartes, avec son liseré et le rail de la
+ * barre d'avancée, la ligne du jour un peu plus claire que le fond, la tuile sombre des icônes de
+ * séance, et l'orange des feux des douleurs (le vert et le rouge sont ceux du succès et du danger).
+ */
+export const trainingColors = Object.freeze({
+  goalBackground: colors.accentDim,
+  goalLine: '#3B2F5C',
+  todayRow: '#120E1F',
+  typeTile: colors.userBubble,
+  goalGradientEnd: colors.surface,
+  painOrange: '#F59E0B',
+  painOrangeBackground: '#2A1C05',
+} as const);
+
 export const radii = Object.freeze({
   /** Boutons et champs. */
   control: 8,

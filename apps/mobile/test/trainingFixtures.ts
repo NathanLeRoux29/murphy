@@ -1,0 +1,379 @@
+import type {
+  TrainingActiveProgramResponse,
+  TrainingExerciseProgressResponse,
+  TrainingHistoryResponse,
+  TrainingPain,
+  TrainingPainHistoryResponse,
+  TrainingProfile,
+  TrainingProgram,
+  TrainingSessionDetail,
+} from '@murphy/shared';
+
+/*
+ * The training of the tests: made-up contents, never the owner's (public repo). The program
+ * starts on Monday 14 December 2026; the week on show is its third, from Monday 28 December.
+ */
+
+const PROGRAM_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
+export const KNEE_ID = 'a1b2c3d4-0000-4000-8000-0000000000a1';
+export const BACK_ID = 'a1b2c3d4-0000-4000-8000-0000000000a2';
+export const SQUAT_ID = 'a1b2c3d4-0000-4000-8000-0000000000e1';
+const BENCH_ID = 'a1b2c3d4-0000-4000-8000-0000000000e2';
+
+/** A session id, from its number. */
+function sessionId(n: number): string {
+  return `a1b2c3d4-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+}
+
+/** An id of an exercise of a session, from the session's number and its position. */
+function exerciseRowId(session: number, position: number): string {
+  return `a1b2c3d4-0000-4000-9000-${(session * 100 + position).toString(16).padStart(12, '0')}`;
+}
+
+export const program: TrainingProgram = {
+  id: PROGRAM_ID,
+  title: 'Remise en forme',
+  goal: 'Remise en forme, puis trail de 25 km en avril',
+  startDay: '2026-12-14',
+  weeks: 12,
+  phases: [
+    { name: 'reprise', startWeek: 1, endWeek: 4 },
+    { name: 'développement', startWeek: 5, endWeek: 10 },
+    { name: 'affûtage', startWeek: 11, endWeek: 12 },
+  ],
+  status: 'active',
+};
+
+/** A session of the program, planned, with nothing done; `over` changes what it says. */
+export function session(
+  n: number,
+  over: Partial<TrainingSessionDetail> & Pick<TrainingSessionDetail, 'day' | 'title'>,
+): TrainingSessionDetail {
+  return {
+    id: sessionId(n),
+    programId: PROGRAM_ID,
+    weekNumber: 3,
+    time: null,
+    type: 'gym',
+    plannedMinutes: 50,
+    why: null,
+    status: 'planned',
+    originalDay: null,
+    calendarEventId: null,
+    runBlocks: [],
+    updatedAt: '2026-12-20T10:00:00.000Z',
+    exercises: [],
+    setLogs: [],
+    runLog: null,
+    feedback: null,
+    painsDuring: [],
+    ...over,
+  };
+}
+
+/** The feeling of a session done. */
+function feedback(n: number, difficulty: number): TrainingSessionDetail['feedback'] {
+  return {
+    sessionId: sessionId(n),
+    difficulty,
+    form: 'normal',
+    note: null,
+    at: '2026-12-28T19:00:00.000Z',
+  };
+}
+
+/**
+ * An exercise of the catalog done in the session `n` at `loadKg`, three sets of ten: a squat with
+ * dumbbells unless said otherwise.
+ */
+function lifted(
+  n: number,
+  loadKg: number,
+  exerciseId = SQUAT_ID,
+  name = 'Squat avec haltères',
+): Pick<TrainingSessionDetail, 'exercises' | 'setLogs'> {
+  const rowId = exerciseRowId(n, 0);
+  return {
+    exercises: [
+      {
+        id: rowId,
+        sessionId: sessionId(n),
+        position: 0,
+        exerciseId,
+        name,
+        sets: 3,
+        reps: 10,
+        durationSeconds: null,
+        loadKg,
+        restSeconds: 90,
+        painTip: null,
+      },
+    ],
+    setLogs: [1, 2, 3].map((setNumber) => ({
+      id: `a1b2c3d4-0000-4000-a000-${(n * 10 + setNumber).toString(16).padStart(12, '0')}`,
+      sessionExerciseId: rowId,
+      setNumber,
+      reps: 10,
+      loadKg,
+      durationSeconds: null,
+      at: '2026-12-28T19:00:00.000Z',
+    })),
+  };
+}
+
+/** Monday: home training, done. */
+export const mondayHome = session(1, {
+  day: '2026-12-28',
+  type: 'home',
+  title: 'Renfo maison · haut du corps',
+  plannedMinutes: 35,
+  status: 'done',
+  feedback: feedback(1, 6),
+  painsDuring: [{ painId: KNEE_ID, value: 2 }],
+});
+
+/** Tuesday: a run, done and noted. */
+export const tuesdayRun = session(2, {
+  day: '2026-12-29',
+  type: 'run',
+  title: 'Footing',
+  plannedMinutes: 40,
+  status: 'done',
+  runLog: {
+    sessionId: sessionId(2),
+    distanceMeters: 6100,
+    durationSeconds: 2460,
+    elevationGainMeters: null,
+    intervalsDone: null,
+    note: null,
+  },
+  feedback: feedback(2, 4),
+});
+
+/** Wednesday: the gym, today, at 18:30. */
+export const wednesdayGym = session(3, {
+  day: '2026-12-30',
+  time: '18:30',
+  type: 'gym',
+  title: 'Salle · bas du corps et genou',
+  plannedMinutes: 50,
+});
+
+/** Friday: intervals, moved from Thursday. */
+export const fridayIntervals = session(4, {
+  day: '2027-01-01',
+  type: 'run',
+  title: 'Fractionné court',
+  plannedMinutes: 45,
+  originalDay: '2026-12-31',
+});
+
+/** Saturday: a long trail run, skipped. */
+export const saturdayTrail = session(5, {
+  day: '2027-01-02',
+  type: 'trail',
+  title: 'Sortie longue en trail',
+  plannedMinutes: 70,
+  status: 'skipped',
+});
+
+/** The third week, as the page opens on it. */
+export const activeProgram: TrainingActiveProgramResponse = {
+  program,
+  currentWeek: 3,
+  sessions: [mondayHome, tuesdayRun, wednesdayGym, fridayIntervals, saturdayTrail],
+  // Mercredi 30 décembre à midi, sur le serveur : le jour de la salle.
+  today: '2026-12-30',
+  time: '12:00',
+};
+
+/** No program yet: the empty state of the page. */
+export const noProgram: TrainingActiveProgramResponse = {
+  program: null,
+  currentWeek: null,
+  sessions: [],
+  today: '2026-12-30',
+  time: '12:00',
+};
+
+export const profile: TrainingProfile = {
+  goal: 'Remise en forme, puis trail de 25 km en avril',
+  goalDay: null,
+  level: 'beginner',
+  equipment: ['salle', 'haltères 4–12 kg à la maison'],
+  availability: {
+    sessionsPerWeek: 4,
+    maxWeekdayMinutes: 60,
+    maxWeekendMinutes: 120,
+    excludedWeekdays: [],
+  },
+  reviewWeekday: 0,
+  reviewTime: '19:00',
+  updatedAt: '2026-12-14T10:00:00.000Z',
+};
+
+export const knee: TrainingPain = {
+  id: KNEE_ID,
+  zone: 'Genou droit, sous la rotule',
+  description: null,
+  since: 'Depuis 6 mois',
+  trigger: 'Les escaliers et la descente',
+  status: 'active',
+  createdAt: '2026-12-14T10:00:00.000Z',
+};
+
+export const back: TrainingPain = {
+  id: BACK_ID,
+  zone: 'Bas du dos',
+  description: null,
+  since: null,
+  trigger: null,
+  status: 'active',
+  createdAt: '2026-12-14T10:00:00.000Z',
+};
+
+export const resolvedPain: TrainingPain = {
+  id: 'a1b2c3d4-0000-4000-8000-0000000000a3',
+  zone: 'Épaule gauche',
+  description: null,
+  since: null,
+  trigger: null,
+  status: 'resolved',
+  createdAt: '2026-12-01T10:00:00.000Z',
+};
+
+/** The knee's readings: from 5 to 2, a next-morning answer between them. */
+export const kneeHistory: TrainingPainHistoryResponse = {
+  pain: knee,
+  logs: [
+    {
+      id: 'a1b2c3d4-0000-4000-b000-000000000001',
+      painId: KNEE_ID,
+      at: '2026-12-14T19:00:00.000Z',
+      moment: 'check',
+      value: 5,
+      sessionId: null,
+    },
+    {
+      id: 'a1b2c3d4-0000-4000-b000-000000000002',
+      painId: KNEE_ID,
+      at: '2026-12-21T19:00:00.000Z',
+      moment: 'during',
+      value: 3,
+      sessionId: sessionId(11),
+    },
+    {
+      id: 'a1b2c3d4-0000-4000-b000-000000000003',
+      painId: KNEE_ID,
+      at: '2026-12-22T07:00:00.000Z',
+      moment: 'next_morning',
+      value: 'better',
+      sessionId: sessionId(11),
+    },
+    {
+      id: 'a1b2c3d4-0000-4000-b000-000000000004',
+      painId: KNEE_ID,
+      at: '2026-12-28T19:00:00.000Z',
+      moment: 'during',
+      value: 2,
+      sessionId: sessionId(1),
+    },
+  ],
+};
+
+/** The back: no reading yet. */
+export const backHistory: TrainingPainHistoryResponse = { pain: back, logs: [] };
+
+/** A gym session of the second week, done: squats at 14 kg. */
+export const lastWeekGym = session(12, {
+  day: '2026-12-23',
+  weekNumber: 2,
+  type: 'gym',
+  title: 'Salle',
+  plannedMinutes: 50,
+  status: 'done',
+  feedback: feedback(12, 7),
+  ...lifted(12, 14),
+});
+
+/** A long trail run of the second week, done. */
+export const lastWeekTrail = session(13, {
+  day: '2026-12-26',
+  weekNumber: 2,
+  type: 'trail',
+  title: 'Sortie longue',
+  plannedMinutes: 65,
+  status: 'done',
+  runLog: {
+    sessionId: sessionId(13),
+    distanceMeters: 9400,
+    durationSeconds: 3900,
+    elevationGainMeters: 180,
+    intervalsDone: null,
+    note: null,
+  },
+  feedback: null,
+});
+
+/** A gym session at the start of the second week, done: the bench press at 20 kg. */
+const earlyWeekGym = session(14, {
+  day: '2026-12-21',
+  weekNumber: 2,
+  type: 'gym',
+  title: 'Salle · haut du corps',
+  plannedMinutes: 50,
+  status: 'done',
+  feedback: feedback(14, 6),
+  ...lifted(14, 20, BENCH_ID, 'Développé couché'),
+});
+
+/**
+ * The history, as the server gives it: the most recent week first, the sessions of a week from
+ * the oldest to the most recent. This week's two sessions done, then the second week's three.
+ */
+export const history: TrainingHistoryResponse = {
+  weeks: [
+    { weekNumber: 3, plannedSessions: 5, sessions: [mondayHome, tuesdayRun] },
+    { weekNumber: 2, plannedSessions: 4, sessions: [earlyWeekGym, lastWeekGym, lastWeekTrail] },
+  ],
+};
+
+/** The squat's progress, from 10 to 16 kg. */
+export const squatProgress: TrainingExerciseProgressResponse = {
+  exerciseId: SQUAT_ID,
+  name: 'Squat avec haltères',
+  points: [
+    {
+      sessionId: sessionId(20),
+      day: '2026-12-09',
+      sets: 3,
+      reps: 30,
+      workloadKg: 300,
+      maxLoadKg: 10,
+    },
+    {
+      sessionId: sessionId(21),
+      day: '2026-12-16',
+      sets: 3,
+      reps: 30,
+      workloadKg: 360,
+      maxLoadKg: 12,
+    },
+    {
+      sessionId: sessionId(12),
+      day: '2026-12-23',
+      sets: 3,
+      reps: 30,
+      workloadKg: 420,
+      maxLoadKg: 14,
+    },
+    {
+      sessionId: sessionId(22),
+      day: '2026-12-30',
+      sets: 3,
+      reps: 30,
+      workloadKg: 480,
+      maxLoadKg: 16,
+    },
+  ],
+};

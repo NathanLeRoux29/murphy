@@ -731,13 +731,16 @@ export const trainingWeekResponseSchema = z
 /**
  * The active program and its current week, as the page opens on it: the app does not know the
  * week yet. Without a program, `program` and `currentWeek` are both `null` and there is no
- * session.
+ * session. `today` and `time` are the day and the hour of the server, in its time zone, which
+ * chose the week: the app reads « today » and the hour of the weekly review from them.
  */
 export const trainingActiveProgramResponseSchema = z
   .object({
     program: trainingProgramSchema.nullable(),
     currentWeek: trainingWeekNumberSchema.nullable(),
     sessions: weekSessionsSchema,
+    today: calendarDaySchema,
+    time: timeOfDaySchema,
   })
   .refine((active) => weekFitsProgram({ ...active, weekNumber: active.currentWeek }), WEEK_RULE);
 
