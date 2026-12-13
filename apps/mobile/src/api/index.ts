@@ -6,6 +6,7 @@ import { createActionClient } from './actions';
 import { createCalendarClient } from './calendar';
 import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
+import { createExercisesClient } from './exercises';
 import { fetch } from './fetch';
 import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
 import { createListsClient } from './lists';
@@ -36,6 +37,12 @@ export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetc
 
 /** The app's client of the actions Murphy proposes: the card under a reply (`actionCardHandlers`). */
 export const actionApi = createActionClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the catalog of exercises (`/exercises`, #326): the exercise sheet reads an
+ * entry and its drawings with it. One client for the app, so the drawings it keeps serve again.
+ */
+export const exercisesApi = createExercisesClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the reminders' and timers' routes: the synchronisation of the scheduled

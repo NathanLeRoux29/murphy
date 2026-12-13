@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
-import { StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
+import { Linking, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 
 import * as apiClient from '../../src/api/client';
 import { fetch as appFetch } from '../../src/api/fetch';
@@ -176,6 +176,25 @@ describe('navigation des réglages', () => {
     await press('Personnalité');
 
     await screen.findByLabelText('Texte de la personnalité');
+  });
+
+  it('ouvre l’écran Crédits depuis sa ligne, qui cite Everkinetic et sa licence', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(0) })));
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await openSettings();
+
+    await press('Crédits');
+
+    expect(await screen.findByTestId('credits-screen')).toBeOnTheScreen();
+    expect(screen).toHavePathname('/credits');
+    expect(renderedText()).toContain('Everkinetic');
+    expect(renderedText()).toContain('CC BY-SA 4.0');
+    await fireEvent.press(screen.getByRole('link', { name: 'La licence CC BY-SA 4.0' }));
+    expect(openURL).toHaveBeenCalledWith('https://creativecommons.org/licenses/by-sa/4.0/deed.fr');
+    await fireEvent.press(screen.getByRole('link', { name: 'Everkinetic sur GitHub' }));
+    expect(openURL).toHaveBeenCalledWith('https://github.com/everkinetic/data');
+    openURL.mockRestore();
   });
 
   it('montre « Mémoire  N / 100 » sous Personnalité', async () => {

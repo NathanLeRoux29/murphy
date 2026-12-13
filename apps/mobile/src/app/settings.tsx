@@ -278,6 +278,17 @@ export default function SettingsScreen() {
         </Text>
       )}
 
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Crédits"
+        style={styles.linkButton}
+        onPress={() => {
+          router.push('/credits');
+        }}
+      >
+        <Text style={styles.linkButtonText}>Crédits</Text>
+      </Pressable>
+
       <Text style={styles.version}>Version {version}</Text>
       {detailStatus !== null && detailStatus === calendarStatus && (
         <CalendarPanel

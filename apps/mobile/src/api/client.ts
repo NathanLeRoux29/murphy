@@ -194,11 +194,41 @@ export function validate<T>(schema: Schema<T>, data: unknown): T {
  */
 export type Requester = (endpoint: Endpoint) => Promise<unknown>;
 
+/** A route whose answer is not JSON: several statuses may succeed (a `304`, say). */
+interface RawEndpoint extends Omit<Endpoint, 'status'> {
+  statuses: readonly number[];
+}
+
+/** What a request answered with one of the statuses it allows: the response, its body as text. */
+interface RawAnswer {
+  response: Response;
+  text: string;
+}
+
+/**
+ * Sends a request and gives the response and its body as text when its status is one the route
+ * allows; throws an `ApiError` otherwise, as `createRequester` does. For the answers that are not
+ * JSON: the drawings of the catalog.
+ */
+export type RawRequester = (endpoint: RawEndpoint) => Promise<RawAnswer>;
+
 export function createRequester(deps: ApiClientDeps): Requester {
+  const send = createRawRequester(deps);
+
+  return async function request({ status, ...route }) {
+    const { response, text } = await send({ ...route, statuses: [status] });
+    if (response.status === 204) return undefined;
+    const data = parseJsonBody(response, text);
+    if (data === undefined) throw new ApiError({ kind: 'invalid-response' });
+    return data;
+  };
+}
+
+export function createRawRequester(deps: ApiClientDeps): RawRequester {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const timers = deps.timers ?? systemTimers;
 
-  return async function request(endpoint) {
+  return async function send(endpoint) {
     let settings: Settings;
     try {
       settings = deps.getSettings();
@@ -230,7 +260,7 @@ export function createRequester(deps: ApiClientDeps): Requester {
       signal?.removeEventListener('abort', abort);
     }
 
-    if (response.status !== endpoint.status) {
+    if (!endpoint.statuses.includes(response.status)) {
       throw new ApiError(
         failureFromResponse(response, text, {
           conversationRoute: endpoint.conversationRoute,
@@ -238,10 +268,7 @@ export function createRequester(deps: ApiClientDeps): Requester {
         }),
       );
     }
-    if (response.status === 204) return undefined;
-    const data = parseJsonBody(response, text);
-    if (data === undefined) throw new ApiError({ kind: 'invalid-response' });
-    return data;
+    return { response, text };
   };
 }
 

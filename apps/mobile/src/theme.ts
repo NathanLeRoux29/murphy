@@ -225,3 +225,15 @@ export const headerScreenOptions = Object.freeze({
   headerTintColor: colors.textStrong,
   headerTitleStyle: Object.freeze({ fontFamily: fontFamily.semiBold }),
 } as const);
+
+/**
+ * La fiche d'exercice (#329, maquette de l'entraînement, section 2) : les dessins d'Everkinetic
+ * repeints à l'encre claire sur un cadre un peu plus clair que le fond, pour que le personnage s'en
+ * détache, et le liseré du cadre jaune du conseil lié à une douleur (posé sur `warningBackground`,
+ * écrit en `warning`).
+ */
+export const exerciseColors = Object.freeze({
+  frame: colors.userBubble,
+  ink: colors.text,
+  tipBorder: '#4A3A0A',
+} as const);

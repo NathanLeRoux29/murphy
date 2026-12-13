@@ -178,6 +178,19 @@ export default function RootLayout() {
               headerShown: false,
             }}
           />
+          <Stack.Screen
+            name="exercises/[id]"
+            // La fiche dessine son en-tête : le nom de l'exercice, sur deux lignes au besoin.
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="credits"
+            options={{
+              title: 'Crédits',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
         </Stack>
       </ThemeProvider>
     );
