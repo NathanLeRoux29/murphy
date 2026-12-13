@@ -24,8 +24,9 @@ export interface CountedFieldProps {
 }
 
 /**
- * A line of text in a panel, focused as it opens (unless `autoFocus` is `false`), with its label above and its counter under it,
- * turned red past `max`. The memory panels and the panel « Modifier » of an issue use it.
+ * A line of text in a panel, focused as it opens (unless `autoFocus` is `false`), with its label
+ * above and its counter under it, turned red past `max`. The memory panels and the panel
+ * « Modifier » of an issue use it.
  */
 export function CountedField({
   testID,

@@ -125,7 +125,27 @@ describe('couleurs de la page Entraînement (maquette du 2026-12-13)', () => {
       goalLine: '#3B2F5C',
       todayRow: '#120E1F',
       typeTile: '#1A1A1A',
+      goalGradientEnd: '#0A0A0A',
+      painOrange: '#F59E0B',
+      painOrangeBackground: '#2A1C05',
     });
+  });
+
+  it('le dégradé de l’objectif finit sur le fond des cartes, ses textes lisibles jusqu’au bout', () => {
+    expect(trainingColors.goalGradientEnd).toBe(colors.surface);
+    expect(contrastRatio(colors.textSecondary, trainingColors.goalGradientEnd)).toBeGreaterThan(
+      4.5,
+    );
+  });
+
+  it('les feux des douleurs se lisent sur leur fond : vert, orange et rouge', () => {
+    expect(contrastRatio(colors.success, colors.successBackground)).toBeGreaterThan(4.5);
+    expect(
+      contrastRatio(trainingColors.painOrange, trainingColors.painOrangeBackground),
+    ).toBeGreaterThan(4.5);
+    expect(contrastRatio(colors.danger, colors.dangerBackground)).toBeGreaterThan(4.5);
+    // La courbe orange se voit sur la carte.
+    expect(contrastRatio(trainingColors.painOrange, colors.surface)).toBeGreaterThanOrEqual(3);
   });
 
   it('l’objectif se lit sur sa carte, et la barre d’avancée sur son rail', () => {

@@ -1,19 +1,16 @@
 import type { TrainingActiveProgramResponse, TrainingProfile as Profile } from '@murphy/shared';
-import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../../api';
 import { MenuButton } from '../../components/MenuButton';
 import { TrainingHistory } from '../../components/TrainingHistory';
+import { StartDiscussionButton } from '../../components/StartDiscussionButton';
 import { RetryButton, trainingStyles } from '../../components/TrainingParts';
-import { TrainingProfile } from '../../components/TrainingProfile';
+import { TrainingProfile, type ProfileRead } from '../../components/TrainingProfile';
 import { TrainingWeek } from '../../components/TrainingWeek';
 import { useFocusLoad } from '../../components/useFocusLoad';
-import { localDateOf } from '../../format/greetings';
-import { useConversationStore } from '../../state/conversations';
-import { useMessageStore } from '../../state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** The first message of the discussion that builds the program (mockup section 8). */
@@ -28,26 +25,41 @@ const TABS = [
 
 type Tab = (typeof TABS)[number]['key'];
 
-/** What the page reads as it comes on focus: the active program and its week, and the profile. */
+/**
+ * What the page reads as it comes on focus: the active program and its week, and the profile. A
+ * profile that cannot be read is said in the tab « Profil » only: the week and the history do
+ * without it.
+ */
 interface PageData {
   active: TrainingActiveProgramResponse;
-  profile: Profile | null;
+  profile: ProfileRead;
 }
 
 async function readPage(): Promise<PageData> {
-  const [active, profile] = await Promise.all([trainingApi.getProgram(), trainingApi.getProfile()]);
+  const [active, profile] = await Promise.all([
+    trainingApi.getProgram(),
+    trainingApi.getProfile().then(
+      (value): ProfileRead => ({ ok: true, profile: value }),
+      (): ProfileRead => ({ ok: false }),
+    ),
+  ]);
   return { active, profile };
+}
+
+/** The profile, when it could be read and there is one. */
+function profileOf(read: ProfileRead): Profile | null {
+  return read.ok ? read.profile : null;
 }
 
 /**
  * The Entraînement screen (#328, mockup of the training, sections 1 and 6), opened from the tools
  * menu: three tabs, « Semaine », « Historique » and « Profil ». Without a program, it proposes
  * « Construire mon programme avec Murphy » instead. Read again each time it comes on focus, as
- * the Lists screen is, so that what Murphy changed in the meantime shows.
+ * the Lists screen is, so that what Murphy changed in the meantime shows. Today is the server's.
  */
 export default function TrainingScreen() {
   const insets = useSafeAreaInsets();
-  const { load, retry } = useFocusLoad(readPage);
+  const { load, retry, reread } = useFocusLoad(readPage);
   const [tab, setTab] = useState<Tab>('week');
 
   return (
@@ -98,12 +110,18 @@ export default function TrainingScreen() {
                   program={load.value.active.program}
                   weekNumber={load.value.active.currentWeek}
                   sessions={load.value.active.sessions}
-                  profile={load.value.profile}
-                  today={localDateOf(new Date())}
+                  profile={profileOf(load.value.profile)}
+                  today={load.value.active.today}
                 />
               )}
               {tab === 'history' && <TrainingHistory currentWeek={load.value.active.currentWeek} />}
-              {tab === 'profile' && <TrainingProfile profile={load.value.profile} />}
+              {tab === 'profile' && (
+                <TrainingProfile
+                  profile={load.value.profile}
+                  today={load.value.active.today}
+                  onRetryProfile={reread}
+                />
+              )}
             </View>
           ))}
       </ScrollView>
@@ -134,33 +152,10 @@ function Tabs({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
 }
 
 /**
- * The page without a program (mockup section 8): « Construire mon programme avec Murphy » creates
- * a discussion and sends it a first message, ready made, then opens it; Murphy asks its questions
- * from there. A failed creation is said here, and the page stays.
+ * The page without a program (mockup section 8): « Construire mon programme avec Murphy » opens a
+ * discussion with a first message, ready made; Murphy asks its questions from there.
  */
 function EmptyState() {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  // Set at once: a second press in the same frame, before the button shows it is busy, does
-  // nothing.
-  const starting = useRef(false);
-
-  async function start(): Promise<void> {
-    if (starting.current) return;
-    starting.current = true;
-    setBusy(true);
-    setError(null);
-    const created = await useConversationStore.getState().create();
-    starting.current = false;
-    setBusy(false);
-    if (!created.ok) {
-      setError(created.message);
-      return;
-    }
-    useMessageStore.getState().sendFirst(created.value.id, BUILD_PROGRAM_MESSAGE);
-    router.navigate({ pathname: '/c/[id]', params: { id: created.value.id } });
-  }
-
   return (
     <View testID="training-empty" style={styles.empty}>
       <Text style={styles.emptyTitle}>Pas encore de programme</Text>
@@ -168,27 +163,10 @@ function EmptyState() {
         Murphy te pose ses questions une à une (objectif, niveau, matériel, disponibilités,
         douleurs), se renseigne et cite ses sources, puis te propose un programme.
       </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Construire mon programme avec Murphy"
-        accessibilityState={{ busy }}
-        disabled={busy}
-        style={styles.startButton}
-        onPress={() => {
-          void start();
-        }}
-      >
-        <Text style={styles.startText}>Construire mon programme avec Murphy</Text>
-      </Pressable>
-      {error !== null && (
-        <Text
-          testID="training-start-failed"
-          accessibilityLiveRegion="polite"
-          style={styles.errorText}
-        >
-          {error}
-        </Text>
-      )}
+      <StartDiscussionButton
+        label="Construire mon programme avec Murphy"
+        message={BUILD_PROGRAM_MESSAGE}
+      />
     </View>
   );
 }
@@ -246,20 +224,6 @@ const styles = StyleSheet.create({
   emptyText: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
-    fontSize: fontSize.body,
-    textAlign: 'center',
-  },
-  startButton: {
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing[4],
-    borderRadius: radii.card,
-    backgroundColor: colors.accent,
-  },
-  startText: {
-    color: colors.onPrimaryButton,
-    fontFamily: fontFamily.bold,
     fontSize: fontSize.body,
     textAlign: 'center',
   },

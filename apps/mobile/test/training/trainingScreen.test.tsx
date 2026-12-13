@@ -2,7 +2,11 @@ import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
-import type { TrainingActiveProgramResponse, TrainingPain } from '@murphy/shared';
+import type {
+  TrainingActiveProgramResponse,
+  TrainingPain,
+  TrainingPainHistoryResponse,
+} from '@murphy/shared';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
@@ -43,14 +47,19 @@ jest.mock('react-native-safe-area-context', () => ({
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
 
-/** Wednesday 30 December 2026, 12:00 on the phone (Pacific/Kiritimati, UTC+14). */
-const WEDNESDAY_NOON = new Date('2026-12-29T22:00:00Z');
+/**
+ * Saturday 2 January 2027, 12:00 on the phone (Pacific/Kiritimati, UTC+14), while the server is on
+ * Wednesday 30 December (`activeProgram.today`): the page follows the server's day.
+ */
+const PHONE_NOW = new Date('2027-01-01T22:00:00Z');
 
 /** What the fake server holds; each test changes what it needs. */
 interface TrainingServer {
   program: TrainingActiveProgramResponse | Response;
-  profile: typeof profile | null;
+  profile: typeof profile | null | Response;
   pains: TrainingPain[] | Response;
+  /** The histories of the pains, by id. */
+  painHistories: Record<string, TrainingPainHistoryResponse | Response>;
   history: typeof history | Response;
   progress: typeof squatProgress | Response;
   createPain?: Response;
@@ -61,6 +70,7 @@ function defaultServer(): TrainingServer {
     program: activeProgram,
     profile,
     pains: [knee, back, resolvedPain],
+    painHistories: { [KNEE_ID]: kneeHistory, [BACK_ID]: backHistory },
     history,
     progress: squatProgress,
   };
@@ -72,15 +82,20 @@ const OFFLINE = new Response(null, { status: 599 });
 function answer(state: TrainingServer, method: string, path: string): Response | undefined {
   const asResponse = (value: unknown) => (value instanceof Response ? value : json(value));
   if (path === '/training/program') return asResponse(state.program);
-  if (path === '/training/profile') return json({ profile: state.profile });
+  if (path === '/training/profile') {
+    return state.profile instanceof Response ? state.profile : json({ profile: state.profile });
+  }
   if (path === '/training/pains' && method === 'POST') {
     return state.createPain ?? json({ ...knee, id: 'a1b2c3d4-0000-4000-8000-0000000000a9' }, 201);
   }
   if (path === '/training/pains') {
     return state.pains instanceof Response ? state.pains : json({ pains: state.pains });
   }
-  if (path === `/training/pains/${KNEE_ID}/history`) return json(kneeHistory);
-  if (path === `/training/pains/${BACK_ID}/history`) return json(backHistory);
+  const painHistory = /^\/training\/pains\/([^/]+)\/history$/.exec(path)?.[1];
+  if (painHistory !== undefined) {
+    const found = state.painHistories[painHistory];
+    return found === undefined ? undefined : asResponse(found);
+  }
   if (path === '/training/history') return asResponse(state.history);
   if (path === `/training/progress/${SQUAT_ID}`) return asResponse(state.progress);
   if (path === '/conversations') return json({ conversations: [] });
@@ -100,7 +115,7 @@ async function openScreen(
     if (response === undefined) throw new Error(`Requête inattendue : ${request.path}`);
     return response.clone();
   });
-  jest.setSystemTime(WEDNESDAY_NOON);
+  jest.setSystemTime(PHONE_NOW);
   await renderRouter('./src/app', { initialUrl: '/training' });
   await screen.findByTestId(awaitTestId);
   return requests;
@@ -108,6 +123,29 @@ async function openScreen(
 
 function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
   return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
+}
+
+/** `#RRGGBB` as react-native-svg hands a stop to the native view: an opaque ARGB int32. */
+function argb(hex: string): number {
+  return 0xff_00_00_00 | Number.parseInt(hex.slice(1), 16);
+}
+
+/** The stops of the one gradient drawn on the screen, as the native view receives them. */
+function gradientStops(): unknown {
+  interface HostNode {
+    type: string;
+    props: Record<string, unknown>;
+    children: (HostNode | string)[] | null;
+  }
+  const found: HostNode[] = [];
+  const visit = (node: HostNode | string): void => {
+    if (typeof node === 'string') return;
+    if (node.type === 'RNSVGLinearGradient') found.push(node);
+    node.children?.forEach(visit);
+  };
+  [(screen.toJSON() as HostNode | HostNode[] | null) ?? []].flat().forEach(visit);
+  expect(found).toHaveLength(1);
+  return found[0]?.props['gradient'];
 }
 
 /** The item `index` of a list the test expects to hold it. */
@@ -186,6 +224,30 @@ describe('page Entraînement', () => {
     expect(await screen.findByTestId('training-content')).toBeOnTheScreen();
   });
 
+  it('un profil illisible laisse la semaine et l’historique, et le Profil le dit', async () => {
+    const state: TrainingServer = { ...defaultServer(), profile: OFFLINE };
+    await openScreen(state);
+
+    // La semaine reste, sans la ligne du bilan qui vient du profil.
+    expect(nth(screen.getAllByTestId('training-day'), 6).props['accessibilityLabel']).toBe(
+      'dimanche 3, Repos',
+    );
+    await openTab('Historique');
+    expect(await screen.findByTestId('training-history')).toBeOnTheScreen();
+
+    await openTab('Profil');
+    await screen.findByTestId('training-profile');
+    expect(screen.getByTestId('training-profile-failed')).toHaveTextContent('Profil indisponible.');
+    expect(screen.getAllByTestId('training-pain')).toHaveLength(2);
+    expect(screen.queryByText('Matériel')).toBeNull();
+
+    state.profile = profile;
+    await press('Réessayer');
+
+    expect(await screen.findByText('Matériel')).toBeOnTheScreen();
+    expect(screen.queryByTestId('training-profile-failed')).toBeNull();
+  });
+
   it('donne au bouton « Réessayer » une zone tactile d’au moins 44 px', async () => {
     await openScreen({ ...defaultServer(), program: OFFLINE }, 'training-failed');
 
@@ -254,6 +316,36 @@ describe('état vide', () => {
     expect(screen).toHavePathname('/training');
   });
 
+  it('quitter la page pendant la création n’y ramène pas et n’envoie rien', async () => {
+    let created:
+      ((value: { ok: true; value: ReturnType<typeof conversation> }) => void) | undefined;
+    jest
+      .spyOn(useConversationStore.getState(), 'create')
+      .mockClear()
+      .mockReturnValue(
+        new Promise((resolve) => {
+          created = resolve;
+        }),
+      );
+    const sendFirst = jest
+      .spyOn(useMessageStore.getState(), 'sendFirst')
+      .mockClear()
+      .mockReturnValue(true);
+    await openScreen({ ...defaultServer(), program: noProgram }, 'training-empty');
+
+    await press('Construire mon programme avec Murphy');
+    await act(() => {
+      router.push('/settings');
+    });
+    await act(async () => {
+      created?.({ ok: true, value: conversation(CONVERSATION_ID, null) });
+      await Promise.resolve();
+    });
+
+    expect(sendFirst).not.toHaveBeenCalled();
+    expect(screen).toHavePathname('/settings');
+  });
+
   it('un second appui pendant la création n’en crée pas une autre', async () => {
     const create = jest
       .spyOn(useConversationStore.getState(), 'create')
@@ -291,7 +383,63 @@ describe('onglet Semaine', () => {
     ).toBeOnTheScreen();
     expect(within(goal).getByText('Semaine 3 sur 12 · phase « reprise »')).toBeOnTheScreen();
     expect(flatStyle(screen.getByTestId('training-goal-bar'))).toMatchObject({ width: '25%' });
-    expect(flatStyle(goal)).toMatchObject({ backgroundColor: trainingColors.goalBackground });
+  });
+
+  it('peint la carte de l’objectif en dégradé, du violet sombre au fond des cartes', async () => {
+    await openScreen();
+
+    // react-native-svg hands its stops to the native view as [offset, ARGB, offset, ARGB].
+    expect(gradientStops()).toEqual([
+      0,
+      argb(trainingColors.goalBackground),
+      1,
+      argb(trainingColors.goalGradientEnd),
+    ]);
+    expect(flatStyle(screen.getByTestId('training-goal'))).toMatchObject({
+      overflow: 'hidden',
+      borderColor: trainingColors.goalLine,
+    });
+  });
+
+  it('avant le début du programme, dit le jour où il commence', async () => {
+    await openScreen({
+      ...defaultServer(),
+      program: { ...activeProgram, today: '2026-12-13', currentWeek: 1, sessions: [] },
+    });
+
+    const goal = screen.getByTestId('training-goal');
+    expect(within(goal).getByText('Commence le lundi 14 décembre')).toBeOnTheScreen();
+    expect(flatStyle(screen.getByTestId('training-goal-bar'))).toMatchObject({ width: '0%' });
+  });
+
+  it('après sa fin, dit « Programme terminé » et propose de préparer la suite', async () => {
+    const create = jest
+      .spyOn(useConversationStore.getState(), 'create')
+      .mockClear()
+      .mockResolvedValue({ ok: true, value: conversation(CONVERSATION_ID, null) });
+    const sendFirst = jest
+      .spyOn(useMessageStore.getState(), 'sendFirst')
+      .mockClear()
+      .mockReturnValue(true);
+    await openScreen({
+      ...defaultServer(),
+      program: { ...activeProgram, today: '2027-03-08', currentWeek: 12, sessions: [] },
+    });
+
+    const goal = screen.getByTestId('training-goal');
+    expect(within(goal).getByText('Programme terminé')).toBeOnTheScreen();
+    expect(flatStyle(screen.getByTestId('training-goal-bar'))).toMatchObject({ width: '100%' });
+
+    await press('Préparer la suite avec Murphy');
+
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(sendFirst).toHaveBeenCalledWith(
+      CONVERSATION_ID,
+      'Mon programme d’entraînement est terminé : aide-moi à préparer la suite.',
+    );
   });
 
   it('montre les sept jours, les jours sans séance en repos', async () => {
@@ -338,6 +486,31 @@ describe('onglet Semaine', () => {
       color: colors.onPrimaryButton,
       backgroundColor: colors.accent,
     });
+  });
+
+  it('dit « aujourd’hui » au lecteur d’écran quand aucun badge ne le dit', async () => {
+    await openScreen({
+      ...defaultServer(),
+      program: {
+        ...activeProgram,
+        today: '2026-12-31',
+        sessions: [...activeProgram.sessions.filter((one) => one.day !== '2026-12-28')],
+      },
+    });
+
+    const labels = screen
+      .getAllByTestId('training-day')
+      .map((row) => row.props['accessibilityLabel'] as unknown);
+    expect(labels[3]).toBe('jeudi 31, aujourd’hui, Repos');
+    expect(labels[0]).toBe('lundi 28, Repos');
+  });
+
+  it('dit « aujourd’hui » d’une séance du jour déjà faite', async () => {
+    await openScreen({ ...defaultServer(), program: { ...activeProgram, today: '2026-12-28' } });
+
+    expect(nth(screen.getAllByTestId('training-day'), 0).props['accessibilityLabel']).toBe(
+      'lundi 28, aujourd’hui, Renfo maison · haut du corps, 35 min · difficulté 6/10, Fait',
+    );
   });
 
   it('éclaire la ligne d’aujourd’hui', async () => {
@@ -411,7 +584,7 @@ describe('onglet Historique', () => {
     expect(screen.getByText('Cette semaine')).toBeOnTheScreen();
     expect(screen.getByText('2 séances sur 5')).toBeOnTheScreen();
     expect(screen.getByText('Semaine 2')).toBeOnTheScreen();
-    expect(screen.getByText('2 séances sur 4')).toBeOnTheScreen();
+    expect(screen.getByText('3 séances sur 4')).toBeOnTheScreen();
     expect(screen.getByText('Footing · mar. 29')).toBeOnTheScreen();
     expect(screen.getByText('6,1 km · 41 min · 6:43 /km · ressenti 4/10')).toBeOnTheScreen();
     expect(
@@ -420,12 +593,29 @@ describe('onglet Historique', () => {
     expect(screen.getByText('9,4 km · 1 h 05 · 6:55 /km · 180 m D+')).toBeOnTheScreen();
   });
 
+  it('montre les séances de chaque semaine de la plus récente à la plus ancienne', async () => {
+    await openScreen();
+    await openTab('Historique');
+    await screen.findByTestId('training-history');
+
+    const titles = screen
+      .getAllByText(/ · (lun|mar|mer|jeu|ven|sam|dim)\. \d+$/)
+      .map((title) => title.props['children'] as unknown);
+    expect(titles).toEqual([
+      'Footing · mar. 29',
+      'Renfo maison · haut du corps · lun. 28',
+      'Sortie longue · sam. 26',
+      'Salle · mer. 23',
+      'Salle · haut du corps · lun. 21',
+    ]);
+  });
+
   it('montre la courbe des progrès de l’exercice', async () => {
     await openScreen();
     await openTab('Historique');
 
     expect(await screen.findByText('Progrès')).toBeOnTheScreen();
-    expect(screen.getByText('Squat avec haltères, charge de travail')).toBeOnTheScreen();
+    expect(screen.getByText('Squat avec haltères, charge max')).toBeOnTheScreen();
     expect(screen.getByLabelText('De 10 kg à 16 kg en 4 séances')).toBeOnTheScreen();
     expect(screen.getByText('10 kg')).toBeOnTheScreen();
     expect(screen.getByText('16 kg')).toBeOnTheScreen();
@@ -527,18 +717,113 @@ describe('onglet Profil', () => {
     expect(within(nth(pains, 0)).getByText('Genou droit, sous la rotule')).toBeOnTheScreen();
     expect(within(nth(pains, 0)).getByText('2/10')).toBeOnTheScreen();
     expect(
-      within(nth(pains, 0)).getByText('Depuis 6 mois · Les escaliers et la descente'),
+      within(nth(pains, 0)).getByText(
+        'Depuis 6 mois · réveillée par : les escaliers et la descente',
+      ),
     ).toBeOnTheScreen();
     expect(within(nth(pains, 0)).getByLabelText('De 5/10 à 2/10 en 3 relevés')).toBeOnTheScreen();
-    expect(within(nth(pains, 0)).getByText('15 déc. · 5')).toBeOnTheScreen();
-    expect(within(nth(pains, 0)).getByText('29 déc. · 2')).toBeOnTheScreen();
+    // Les dates sont dites depuis le jour du serveur, le mercredi 30 décembre.
+    expect(within(nth(pains, 0)).getByText('il y a 2 sem. · 5')).toBeOnTheScreen();
+    expect(within(nth(pains, 0)).getByText('hier · 2')).toBeOnTheScreen();
     expect(flatStyle(within(nth(pains, 0)).getByText('2/10'))).toMatchObject({
       color: colors.success,
+      backgroundColor: colors.successBackground,
     });
     expect(within(nth(pains, 1)).getByText('Bas du dos')).toBeOnTheScreen();
     expect(within(nth(pains, 1)).getByText('Pas encore de relevé.')).toBeOnTheScreen();
     // Une douleur close n'est plus suivie : elle n'apparaît pas.
     expect(screen.queryByText('Épaule gauche')).toBeNull();
+  });
+
+  it('passe une douleur à l’orange quand son intensité monte, au rouge au-delà de 5/10', async () => {
+    const up = {
+      ...kneeHistory,
+      // Le genou : 5, 3, puis 4 : le dernier relevé monte.
+      logs: kneeHistory.logs.map((log) =>
+        log.moment === 'during' && log.value === 2 ? { ...log, value: 4 } : log,
+      ),
+    };
+    const high: TrainingPainHistoryResponse = {
+      ...backHistory,
+      logs: [
+        {
+          id: 'a1b2c3d4-0000-4000-b000-0000000000b1',
+          painId: BACK_ID,
+          at: '2026-12-28T19:00:00.000Z',
+          moment: 'check',
+          value: 7,
+          sessionId: null,
+        },
+      ],
+    };
+    await openProfile({ ...defaultServer(), painHistories: { [KNEE_ID]: up, [BACK_ID]: high } });
+
+    const pains = screen.getAllByTestId('training-pain');
+    expect(flatStyle(within(nth(pains, 0)).getByText('4/10'))).toMatchObject({
+      color: trainingColors.painOrange,
+      backgroundColor: trainingColors.painOrangeBackground,
+    });
+    expect(flatStyle(within(nth(pains, 1)).getByText('7/10'))).toMatchObject({
+      color: colors.danger,
+      backgroundColor: colors.dangerBackground,
+    });
+  });
+
+  it('passe une douleur à l’orange quand le lendemain va moins bien', async () => {
+    // Le lendemain de la séance du lundi 28, le genou va moins bien.
+    const worse: TrainingPainHistoryResponse = {
+      ...kneeHistory,
+      logs: [
+        ...kneeHistory.logs,
+        {
+          id: 'a1b2c3d4-0000-4000-b000-000000000005',
+          painId: KNEE_ID,
+          at: '2026-12-29T07:00:00.000Z',
+          moment: 'next_morning',
+          value: 'worse',
+          sessionId: 'a1b2c3d4-0000-4000-8000-000000000101',
+        },
+      ],
+    };
+    await openProfile({
+      ...defaultServer(),
+      painHistories: { ...defaultServer().painHistories, [KNEE_ID]: worse },
+    });
+
+    expect(
+      flatStyle(within(nth(screen.getAllByTestId('training-pain'), 0)).getByText('2/10')),
+    ).toMatchObject({
+      color: trainingColors.painOrange,
+      backgroundColor: trainingColors.painOrangeBackground,
+    });
+  });
+
+  it('montre un seul relevé en un point', async () => {
+    const once = { ...kneeHistory, logs: [nth(kneeHistory.logs, 0)] };
+    await openProfile({
+      ...defaultServer(),
+      painHistories: { ...defaultServer().painHistories, [KNEE_ID]: once },
+    });
+
+    const knees = nth(screen.getAllByTestId('training-pain'), 0);
+    expect(within(knees).getByText('5/10')).toBeOnTheScreen();
+    expect(within(knees).getByLabelText('5/10 en 1 relevé')).toBeOnTheScreen();
+    expect(within(knees).getByText('il y a 2 sem. · 5')).toBeOnTheScreen();
+  });
+
+  it('dit « Relevés indisponibles. » sans niveau quand l’historique d’une douleur est illisible', async () => {
+    await openProfile({
+      ...defaultServer(),
+      painHistories: { ...defaultServer().painHistories, [KNEE_ID]: OFFLINE },
+    });
+
+    const knees = nth(screen.getAllByTestId('training-pain'), 0);
+    expect(within(knees).getByText('Relevés indisponibles.')).toBeOnTheScreen();
+    expect(within(knees).queryByText(/\/10$/)).toBeNull();
+    expect(within(knees).queryByText('Pas encore de relevé.')).toBeNull();
+    expect(
+      within(nth(screen.getAllByTestId('training-pain'), 1)).getByText('Pas encore de relevé.'),
+    ).toBeOnTheScreen();
   });
 
   it('montre le matériel et les disponibilités', async () => {
@@ -629,6 +914,27 @@ describe('onglet Profil', () => {
 
     expect(screen.getByRole('button', { name: 'Suivre' })).toBeDisabled();
     expect(requests.some((request) => request.method === 'POST')).toBe(false);
+  });
+
+  it('« Suivre » refuse une zone de plus de 60 caractères', async () => {
+    await openProfile();
+
+    await press('Ajouter une douleur');
+    await fireEvent.changeText(screen.getByTestId('training-pain-zone'), 'g'.repeat(61));
+    expect(screen.getByRole('button', { name: 'Suivre' })).toBeDisabled();
+
+    await fireEvent.changeText(screen.getByTestId('training-pain-zone'), 'g'.repeat(60));
+    expect(screen.getByRole('button', { name: 'Suivre' })).toBeEnabled();
+  });
+
+  it('invite à en parler à Murphy pour qu’il adapte le programme', async () => {
+    await openProfile();
+
+    await press('Ajouter une douleur');
+
+    expect(
+      screen.getByText('Parle-en à Murphy pour qu’il adapte ton programme.'),
+    ).toBeOnTheScreen();
   });
 
   it('montre le refus du serveur dans le panneau, qui reste ouvert', async () => {

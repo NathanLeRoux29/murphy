@@ -10,10 +10,14 @@ import {
   formatRunDuration,
   historySessionMeta,
   historySessionTitle,
-  painLevelTone,
+  longDate,
+  painDetails,
   painReadings,
+  painTone,
   programProgress,
+  programStage,
   progressExerciseOf,
+  relativeDay,
   sessionBadge,
   sessionsDoneLabel,
   shortDate,
@@ -22,6 +26,8 @@ import {
   weekdayOf,
   weekSessionMeta,
 } from '../../src/format/training';
+import type { TrainingPainLog } from '@murphy/shared';
+
 import {
   activeProgram,
   back,
@@ -41,22 +47,18 @@ import {
   wednesdayGym,
 } from '../trainingFixtures';
 
-// Les tests tournent dans le fuseau Pacific/Kiritimati (UTC+14, jest.config.js) : les instants
-// sont écrits pour tomber sur le bon jour local.
-/** Wednesday 30 December 2026, 12:00 on the phone. */
-const WEDNESDAY_NOON = new Date('2026-12-29T22:00:00Z');
-/** Sunday 3 January 2027, 19:30 on the phone. */
-const SUNDAY_EVENING = new Date('2027-01-03T05:30:00Z');
-/** Sunday 3 January 2027, 18:59 on the phone. */
-const SUNDAY_BEFORE_REVIEW = new Date('2027-01-03T04:59:00Z');
+/** The program on Sunday 3 January 2027 at `time`, on the server: the day of the review. */
+function sundayAt(time: string) {
+  return { ...activeProgram, today: '2027-01-03', time };
+}
 
 describe('le compteur de l’entrée « Entraînement »', () => {
   it('ne dit rien sans programme', () => {
-    expect(trainingCountLabel(noProgram, profile, WEDNESDAY_NOON)).toBeNull();
+    expect(trainingCountLabel(noProgram, profile)).toBeNull();
   });
 
-  it('dit « séance du jour » quand une séance reste prévue aujourd’hui', () => {
-    expect(trainingCountLabel(activeProgram, profile, WEDNESDAY_NOON)).toBe('séance du jour');
+  it('dit « séance du jour » quand une séance reste prévue aujourd’hui, au jour du serveur', () => {
+    expect(trainingCountLabel(activeProgram, profile)).toBe('séance du jour');
   });
 
   it('dit « repos » quand la séance du jour est faite, ou qu’il n’y en a pas', () => {
@@ -64,21 +66,42 @@ describe('le compteur de l’entrée « Entraînement »', () => {
       ...activeProgram,
       sessions: [{ ...wednesdayGym, status: 'done' as const }],
     };
-    expect(trainingCountLabel(done, profile, WEDNESDAY_NOON)).toBe('repos');
-    const thursday = new Date('2026-12-30T22:00:00Z');
-    expect(trainingCountLabel(activeProgram, profile, thursday)).toBe('repos');
+    expect(trainingCountLabel(done, profile)).toBe('repos');
+    expect(trainingCountLabel({ ...activeProgram, today: '2026-12-31' }, profile)).toBe('repos');
   });
 
-  it('dit « bilan prêt » le jour du bilan, à partir de son heure', () => {
-    expect(trainingCountLabel(activeProgram, profile, SUNDAY_EVENING)).toBe('bilan prêt');
-    expect(trainingCountLabel(activeProgram, profile, SUNDAY_BEFORE_REVIEW)).toBe('repos');
-    expect(trainingCountLabel(activeProgram, null, SUNDAY_EVENING)).toBe('repos');
+  it('dit « bilan prêt » le jour du bilan, à partir de son heure sur le serveur', () => {
+    expect(trainingCountLabel(sundayAt('19:30'), profile)).toBe('bilan prêt');
+    expect(trainingCountLabel(sundayAt('19:00'), profile)).toBe('bilan prêt');
+    expect(trainingCountLabel(sundayAt('18:59'), profile)).toBe('repos');
+    expect(trainingCountLabel(sundayAt('19:30'), null)).toBe('repos');
   });
 
   it('préfère la séance du jour au bilan', () => {
     const sunday = session(9, { day: '2027-01-03', title: 'Gainage' });
-    const withSunday = { ...activeProgram, sessions: [sunday] };
-    expect(trainingCountLabel(withSunday, profile, SUNDAY_EVENING)).toBe('séance du jour');
+    expect(trainingCountLabel({ ...sundayAt('19:30'), sessions: [sunday] }, profile)).toBe(
+      'séance du jour',
+    );
+  });
+
+  it('ne dit rien avant le début du programme, ni après sa fin', () => {
+    expect(trainingCountLabel({ ...activeProgram, today: '2026-12-13' }, profile)).toBeNull();
+    expect(trainingCountLabel({ ...activeProgram, today: '2027-03-08' }, profile)).toBeNull();
+  });
+});
+
+describe('le moment du programme', () => {
+  it('dit s’il est à venir, en cours ou terminé, au jour du serveur', () => {
+    expect(programStage(program, '2026-12-13')).toBe('upcoming');
+    expect(programStage(program, '2026-12-14')).toBe('running');
+    // Douze semaines du lundi 14 décembre : la dernière finit le dimanche 7 mars.
+    expect(programStage(program, '2027-03-07')).toBe('running');
+    expect(programStage(program, '2027-03-08')).toBe('finished');
+  });
+
+  it('écrit le jour du début en toutes lettres', () => {
+    expect(longDate('2026-12-14')).toBe('lundi 14 décembre');
+    expect(longDate('2027-01-01')).toBe('vendredi 1er janvier');
   });
 });
 
@@ -205,6 +228,8 @@ describe('l’historique', () => {
   });
 
   it('choisit l’exercice du catalogue le plus récent fait avec une charge', () => {
+    // Le serveur range les séances d'une semaine de la plus ancienne à la plus récente : le
+    // développé couché du lundi 21 est plus ancien que le squat du mercredi 23.
     expect(progressExerciseOf(history)).toBe(lastWeekGym.exercises[0]?.exerciseId);
     expect(progressExerciseOf({ weeks: [] })).toBeNull();
   });
@@ -245,16 +270,95 @@ describe('le profil', () => {
 
   it('garde les relevés d’intensité d’une douleur, sans les réponses du lendemain', () => {
     expect(painReadings(kneeHistory.logs)).toEqual([
-      { value: 5, date: '15 déc.' },
-      { value: 3, date: '22 déc.' },
-      { value: 2, date: '29 déc.' },
+      { value: 5, day: '2026-12-15' },
+      { value: 3, day: '2026-12-22' },
+      { value: 2, day: '2026-12-29' },
     ]);
   });
 
-  it('colore une douleur comme les feux de la maquette', () => {
-    expect(painLevelTone(0)).toBe('good');
-    expect(painLevelTone(3)).toBe('good');
-    expect(painLevelTone(5)).toBe('mid');
-    expect(painLevelTone(6)).toBe('high');
+  it('dit depuis quand et ce qui réveille une douleur', () => {
+    expect(painDetails(knee)).toBe('Depuis 6 mois · réveillée par : les escaliers et la descente');
+    expect(painDetails({ ...knee, since: null })).toBe(
+      'réveillée par : les escaliers et la descente',
+    );
+    expect(painDetails({ ...knee, trigger: null })).toBe('Depuis 6 mois');
+    expect(painDetails(back)).toBe('');
+  });
+});
+
+describe('les feux d’une douleur', () => {
+  let count = 0;
+  /** A reading of the knee, `days` after 1 December 2026. */
+  function log(
+    moment: 'during' | 'check' | 'next_morning',
+    value: number | 'better' | 'same' | 'worse',
+    days: number,
+  ): TrainingPainLog {
+    count += 1;
+    const at = `2026-12-${String(days).padStart(2, '0')}T08:00:00.000Z`;
+    const id = `a1b2c3d4-0000-4000-c000-${count.toString(16).padStart(12, '0')}`;
+    const sessionId = 'a1b2c3d4-0000-4000-8000-000000000001';
+    return { id, painId: knee.id, at, moment, value, sessionId } as TrainingPainLog;
+  }
+
+  it('n’a pas de feu sans relevé d’intensité', () => {
+    expect(painTone([])).toBeNull();
+    expect(painTone([log('next_morning', 'worse', 2)])).toBeNull();
+  });
+
+  it('passe au rouge au-delà de 5/10', () => {
+    expect(painTone([log('during', 6, 1)])).toBe('red');
+    expect(painTone([log('during', 8, 1), log('check', 6, 2)])).toBe('red');
+  });
+
+  it('passe à l’orange quand le lendemain va moins bien que d’habitude', () => {
+    expect(painTone([log('during', 2, 1), log('next_morning', 'worse', 2)])).toBe('orange');
+  });
+
+  it('compte « pareil » le lendemain comme revenue à la normale', () => {
+    expect(painTone([log('during', 2, 1), log('next_morning', 'same', 2)])).toBe('green');
+    expect(painTone([log('during', 2, 1), log('next_morning', 'better', 2)])).toBe('green');
+  });
+
+  it('ne retient que la réponse du lendemain qui suit le dernier relevé pendant', () => {
+    expect(
+      painTone([log('during', 2, 1), log('next_morning', 'worse', 2), log('during', 2, 5)]),
+    ).toBe('green');
+    expect(
+      painTone([
+        log('during', 2, 1),
+        log('next_morning', 'better', 2),
+        log('during', 2, 5),
+        log('next_morning', 'worse', 6),
+      ]),
+    ).toBe('orange');
+  });
+
+  it('passe à l’orange quand l’intensité monte, et reste vert quand elle baisse ou tient', () => {
+    expect(painTone([log('during', 2, 1), log('during', 4, 5)])).toBe('orange');
+    expect(painTone([log('during', 4, 1), log('check', 2, 5)])).toBe('green');
+    expect(painTone([log('during', 4, 1), log('during', 4, 5)])).toBe('green');
+  });
+
+  it('juge une douleur sans réponse du lendemain sur son intensité et sa tendance', () => {
+    expect(painTone([log('check', 5, 1)])).toBe('green');
+    expect(painTone(kneeHistory.logs)).toBe('green');
+  });
+});
+
+describe('les dates relatives des courbes', () => {
+  const today = '2026-12-30';
+
+  it('dit « aujourd’hui », « hier », puis les jours, puis les semaines', () => {
+    expect(relativeDay('2026-12-30', today)).toBe('aujourd’hui');
+    expect(relativeDay('2026-12-29', today)).toBe('hier');
+    expect(relativeDay('2026-12-27', today)).toBe('il y a 3 j');
+    expect(relativeDay('2026-12-24', today)).toBe('il y a 6 j');
+    expect(relativeDay('2026-12-23', today)).toBe('il y a 1 sem.');
+    expect(relativeDay('2026-12-09', today)).toBe('il y a 3 sem.');
+  });
+
+  it('dit « aujourd’hui » d’un relevé daté plus tard que le jour du serveur', () => {
+    expect(relativeDay('2026-12-31', today)).toBe('aujourd’hui');
   });
 });

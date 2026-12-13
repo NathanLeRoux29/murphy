@@ -1,4 +1,4 @@
-import type { TrainingPain, TrainingProfile as Profile } from '@murphy/shared';
+import type { TrainingPain, TrainingPainLog, TrainingProfile as Profile } from '@murphy/shared';
 import { useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -7,26 +7,30 @@ import { failureMessage, failureOf } from '../api/errors';
 import {
   availabilityLabel,
   equipmentLabel,
-  painLevelTone,
+  painDetails,
   painReadings,
-  type PainReading,
+  painTone,
+  relativeDay,
 } from '../format/training';
-import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH, spacing, trainingColors } from '../theme';
 import { LineChart } from './LineChart';
 import { TrainingPainPanel, type NewPain } from './TrainingPainPanel';
 import { SectionHeader, TabFailure, trainingStyles } from './TrainingParts';
 import { useFocusLoad } from './useFocusLoad';
 import type { SendOutcome } from './useSender';
 
-/** A pain followed, with its readings of intensity, the oldest first. */
+/** The profile as the page read it: `ok: false` when it could not be read. */
+export type ProfileRead = { ok: true; profile: Profile | null } | { ok: false };
+
+/** A pain followed, with its logs, the oldest first; `null` when they could not be read. */
 interface FollowedPain {
   pain: TrainingPain;
-  readings: PainReading[];
+  logs: TrainingPainLog[] | null;
 }
 
 /**
- * The pains followed (the active ones; a resolved one is no longer followed) and their readings.
- * A history that cannot be read leaves its pain without a curve, the pain kept.
+ * The pains followed (the active ones; a resolved one is no longer followed) and their logs. A
+ * history that cannot be read leaves its pain without a level nor a curve, the pain kept.
  */
 async function readPains(): Promise<FollowedPain[]> {
   const pains = (await trainingApi.getPains()).filter((pain) => pain.status === 'active');
@@ -35,18 +39,26 @@ async function readPains(): Promise<FollowedPain[]> {
       const logs = await trainingApi
         .getPainHistory(pain.id)
         .then((history) => history.logs)
-        .catch(() => []);
-      return { pain, readings: painReadings(logs) };
+        .catch(() => null);
+      return { pain, logs };
     }),
   );
+}
+
+export interface TrainingProfileProps {
+  profile: ProfileRead;
+  /** The server's day, from which the dates of the curves are said. */
+  today: string;
+  /** « Réessayer » under a profile that could not be read. */
+  onRetryProfile: () => void;
 }
 
 /**
  * The tab « Profil » (#328, mockup section 6): the pains followed, each with its level, what wakes
  * it, and the curve of its intensity; « Ajouter » follows a new one. Then the rest of the profile:
- * the equipment and the availability.
+ * the equipment and the availability, or « Profil indisponible » when it could not be read.
  */
-export function TrainingProfile({ profile }: { profile: Profile | null }) {
+export function TrainingProfile({ profile, today, onRetryProfile }: TrainingProfileProps) {
   const { load, retry, reread } = useFocusLoad(readPains);
   const [adding, setAdding] = useState(false);
 
@@ -83,19 +95,30 @@ export function TrainingProfile({ profile }: { profile: Profile | null }) {
       ) : (
         <View style={trainingStyles.card}>
           {load.value.map((followed) => (
-            <PainCard key={followed.pain.id} {...followed} />
+            <PainCard key={followed.pain.id} {...followed} today={today} />
           ))}
         </View>
       )}
       <SectionHeader title="Le reste du profil" />
-      {profile === null ? (
+      {!profile.ok && (
+        <TabFailure
+          message="Profil indisponible."
+          onRetry={onRetryProfile}
+          testID="training-profile-failed"
+        />
+      )}
+      {profile.ok && profile.profile === null && (
         <Text style={trainingStyles.hint}>
           Pas encore de profil : Murphy le remplit avec toi en construisant ton programme.
         </Text>
-      ) : (
+      )}
+      {profile.ok && profile.profile !== null && (
         <View style={trainingStyles.card}>
-          <ProfileRow name="Matériel" value={equipmentLabel(profile.equipment)} />
-          <ProfileRow name="Disponibilités" value={availabilityLabel(profile.availability)} />
+          <ProfileRow name="Matériel" value={equipmentLabel(profile.profile.equipment)} />
+          <ProfileRow
+            name="Disponibilités"
+            value={availabilityLabel(profile.profile.availability)}
+          />
         </View>
       )}
       {adding && (
@@ -110,31 +133,44 @@ export function TrainingProfile({ profile }: { profile: Profile | null }) {
   );
 }
 
-/** One pain: its zone and level, since when and what wakes it, and its curve. */
-function PainCard({ pain, readings }: FollowedPain) {
+/**
+ * One pain: its zone and its last level, lit by its light (`painTone`), since when and what wakes
+ * it, and the curve of its intensity, its ends dated from the server's day.
+ */
+function PainCard({ pain, logs, today }: FollowedPain & { today: string }) {
+  const readings = logs === null ? [] : painReadings(logs);
+  const tone = logs === null ? null : painTone(logs);
   const first = readings[0];
   const last = readings[readings.length - 1];
-  const tone = last === undefined ? null : painLevelTone(last.value);
-  const details = [pain.since, pain.trigger].filter((text) => text !== null).join(' · ');
+  const details = painDetails(pain);
+  const dated = (reading: { value: number; day: string }) =>
+    `${relativeDay(reading.day, today)} · ${String(reading.value)}`;
   return (
     <View testID="training-pain" style={styles.pain}>
       <View style={styles.painHead}>
         <Text style={[trainingStyles.rowName, trainingStyles.rowTexts]}>{pain.zone}</Text>
         {last !== undefined && tone !== null && (
-          <Text style={[styles.level, levelStyles[tone]]}>{`${String(last.value)}/10`}</Text>
+          <Text style={[styles.level, toneStyles[tone]]}>{`${String(last.value)}/10`}</Text>
         )}
       </View>
       {details !== '' && <Text style={trainingStyles.rowMeta}>{details}</Text>}
-      {first === undefined && <Text style={trainingStyles.rowMeta}>Pas encore de relevé.</Text>}
-      {first !== undefined && last !== undefined && tone !== null && readings.length > 1 && (
+      {logs === null && <Text style={trainingStyles.rowMeta}>Relevés indisponibles.</Text>}
+      {logs !== null && first === undefined && (
+        <Text style={trainingStyles.rowMeta}>Pas encore de relevé.</Text>
+      )}
+      {first !== undefined && last !== undefined && tone !== null && (
         <LineChart
           values={readings.map((reading) => reading.value)}
           min={0}
           max={10}
-          color={levelStyles[tone].color}
-          label={`De ${String(first.value)}/10 à ${String(last.value)}/10 en ${String(readings.length)} relevés`}
-          startLabel={`${first.date} · ${String(first.value)}`}
-          endLabel={`${last.date} · ${String(last.value)}`}
+          color={toneStyles[tone].color}
+          label={
+            readings.length === 1
+              ? `${String(last.value)}/10 en 1 relevé`
+              : `De ${String(first.value)}/10 à ${String(last.value)}/10 en ${String(readings.length)} relevés`
+          }
+          startLabel={dated(first)}
+          endLabel={readings.length > 1 ? dated(last) : undefined}
           height={46}
         />
       )}
@@ -174,8 +210,11 @@ const styles = StyleSheet.create({
   profileValue: { flex: 1, textAlign: 'right' },
 });
 
-const levelStyles = StyleSheet.create({
-  good: { color: colors.success, backgroundColor: colors.successBackground },
-  mid: { color: colors.warning, backgroundColor: colors.warningBackground },
-  high: { color: colors.danger, backgroundColor: colors.dangerBackground },
+const toneStyles = StyleSheet.create({
+  green: { color: colors.success, backgroundColor: colors.successBackground },
+  orange: {
+    color: trainingColors.painOrange,
+    backgroundColor: trainingColors.painOrangeBackground,
+  },
+  red: { color: colors.danger, backgroundColor: colors.dangerBackground },
 });

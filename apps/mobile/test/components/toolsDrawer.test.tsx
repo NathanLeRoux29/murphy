@@ -415,6 +415,54 @@ describe('le menu des outils', () => {
     expect(readTraining).toHaveBeenCalledTimes(2);
   });
 
+  it('relit le compteur de l’entraînement quand une réponse de Murphy s’est terminée', async () => {
+    let label = 'séance du jour';
+    const { readTraining } = await setup(undefined, () => Promise.resolve(label));
+    await openDrawer();
+    expect(screen.getByText('séance du jour')).toBeOnTheScreen();
+
+    // Murphy vient de noter la séance comme faite.
+    label = 'repos';
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('repos')).toBeOnTheScreen();
+    });
+    expect(readTraining).toHaveBeenCalledTimes(2);
+  });
+
+  it('une lecture de l’entraînement dépassée par une plus récente n’écrit rien', async () => {
+    const answers: ((label: string | null) => void)[] = [];
+    await setup(
+      undefined,
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    await openDrawer();
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    expect(answers).toHaveLength(2);
+
+    await act(async () => {
+      answers[1]?.('repos');
+      await Promise.resolve();
+    });
+    await act(async () => {
+      answers[0]?.('séance du jour');
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('repos')).toBeOnTheScreen();
+    expect(screen.queryByText('séance du jour')).toBeNull();
+  });
+
   it('une lecture de l’entraînement qui répond après la fermeture n’écrit rien', async () => {
     let answer: ((label: string | null) => void) | undefined;
     await setup(undefined, () => new Promise((resolve) => (answer = resolve)));
@@ -680,8 +728,9 @@ describe('le bouton des outils dans les écrans de discussion', () => {
       if (path === '/training/profile') return Promise.resolve(json({ profile }));
       return Promise.resolve(json({ lists: [LIST_A] }));
     });
-    // Mercredi 30 décembre 2026 à midi sur le téléphone (UTC+14) : la salle est prévue.
-    jest.setSystemTime(new Date('2026-12-29T22:00:00Z'));
+    // Le serveur est au mercredi 30 décembre, jour de la salle ; le téléphone, déjà au jeudi 31 :
+    // le compteur suit le jour du serveur.
+    jest.setSystemTime(new Date('2026-12-30T22:00:00Z'));
 
     await fireEvent.press(screen.getByLabelText('Ouvrir les outils'));
 
@@ -694,12 +743,13 @@ describe('le bouton des outils dans les écrans de discussion', () => {
     await openApp(`/c/${CONVERSATION_ID}`);
     fetchMock.mockImplementation((input) => {
       const path = (input as string).slice(BASE.length);
-      if (path === '/training/program') return Promise.resolve(json(activeProgram));
+      // Dimanche 3 janvier 2027 à 19 h 30 sur le serveur : sans profil lisible, pas de bilan.
+      if (path === '/training/program') {
+        return Promise.resolve(json({ ...activeProgram, today: '2027-01-03', time: '19:30' }));
+      }
       if (path === '/training/profile') return Promise.resolve(json({ profil: null }));
       return Promise.resolve(json({ lists: [LIST_A] }));
     });
-    // Dimanche 3 janvier 2027 à 19 h 30 : sans profil lisible, pas de bilan, du repos.
-    jest.setSystemTime(new Date('2027-01-03T05:30:00Z'));
 
     await fireEvent.press(screen.getByLabelText('Ouvrir les outils'));
 

@@ -44,7 +44,8 @@ async function readHistory(): Promise<HistoryData> {
 /**
  * The tab « Historique » (#328, mockup section 1): the sessions done of the active program, by
  * week, the most recent first, each week with how many it planned; then the curve of the progress
- * of the exercise most recently done with a load.
+ * of the exercise most recently done with a load. The server sends the weeks the most recent first
+ * but the sessions of a week the oldest first: they are turned round here.
  */
 export function TrainingHistory({ currentWeek }: { currentWeek: number }) {
   const { load, retry } = useFocusLoad(readHistory);
@@ -71,7 +72,7 @@ export function TrainingHistory({ currentWeek }: { currentWeek: number }) {
           </SectionHeader>
           {week.sessions.length > 0 && (
             <View style={trainingStyles.card}>
-              {week.sessions.map((session) => (
+              {[...week.sessions].reverse().map((session) => (
                 <View key={session.id} style={trainingStyles.row}>
                   <SessionTypeIcon type={session.type} />
                   <View style={trainingStyles.rowTexts}>
@@ -102,7 +103,7 @@ function Progress({ progress }: { progress: TrainingExerciseProgressResponse }) 
     <View>
       <SectionHeader title="Progrès" />
       <View style={[trainingStyles.card, styles.chartCard]}>
-        <Text style={trainingStyles.hint}>{`${progress.name}, charge de travail`}</Text>
+        <Text style={trainingStyles.hint}>{`${progress.name}, charge max`}</Text>
         <LineChart
           values={loads}
           min={Math.min(...loads)}

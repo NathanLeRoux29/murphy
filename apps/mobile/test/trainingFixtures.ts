@@ -18,6 +18,7 @@ const PROGRAM_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 export const KNEE_ID = 'a1b2c3d4-0000-4000-8000-0000000000a1';
 export const BACK_ID = 'a1b2c3d4-0000-4000-8000-0000000000a2';
 export const SQUAT_ID = 'a1b2c3d4-0000-4000-8000-0000000000e1';
+const BENCH_ID = 'a1b2c3d4-0000-4000-8000-0000000000e2';
 
 /** A session id, from its number. */
 function sessionId(n: number): string {
@@ -81,8 +82,16 @@ function feedback(n: number, difficulty: number): TrainingSessionDetail['feedbac
   };
 }
 
-/** A squat with dumbbells of the session `n`, done at `loadKg`, three sets of ten. */
-function squat(n: number, loadKg: number): Pick<TrainingSessionDetail, 'exercises' | 'setLogs'> {
+/**
+ * An exercise of the catalog done in the session `n` at `loadKg`, three sets of ten: a squat with
+ * dumbbells unless said otherwise.
+ */
+function lifted(
+  n: number,
+  loadKg: number,
+  exerciseId = SQUAT_ID,
+  name = 'Squat avec haltères',
+): Pick<TrainingSessionDetail, 'exercises' | 'setLogs'> {
   const rowId = exerciseRowId(n, 0);
   return {
     exercises: [
@@ -90,8 +99,8 @@ function squat(n: number, loadKg: number): Pick<TrainingSessionDetail, 'exercise
         id: rowId,
         sessionId: sessionId(n),
         position: 0,
-        exerciseId: SQUAT_ID,
-        name: 'Squat avec haltères',
+        exerciseId,
+        name,
         sets: 3,
         reps: 10,
         durationSeconds: null,
@@ -173,6 +182,9 @@ export const activeProgram: TrainingActiveProgramResponse = {
   program,
   currentWeek: 3,
   sessions: [mondayHome, tuesdayRun, wednesdayGym, fridayIntervals, saturdayTrail],
+  // Mercredi 30 décembre à midi, sur le serveur : le jour de la salle.
+  today: '2026-12-30',
+  time: '12:00',
 };
 
 /** No program yet: the empty state of the page. */
@@ -180,6 +192,8 @@ export const noProgram: TrainingActiveProgramResponse = {
   program: null,
   currentWeek: null,
   sessions: [],
+  today: '2026-12-30',
+  time: '12:00',
 };
 
 export const profile: TrainingProfile = {
@@ -279,7 +293,7 @@ export const lastWeekGym = session(12, {
   plannedMinutes: 50,
   status: 'done',
   feedback: feedback(12, 7),
-  ...squat(12, 14),
+  ...lifted(12, 14),
 });
 
 /** A long trail run of the second week, done. */
@@ -301,11 +315,26 @@ export const lastWeekTrail = session(13, {
   feedback: null,
 });
 
-/** The history: this week's two sessions done, then the second week's two. */
+/** A gym session at the start of the second week, done: the bench press at 20 kg. */
+const earlyWeekGym = session(14, {
+  day: '2026-12-21',
+  weekNumber: 2,
+  type: 'gym',
+  title: 'Salle · haut du corps',
+  plannedMinutes: 50,
+  status: 'done',
+  feedback: feedback(14, 6),
+  ...lifted(14, 20, BENCH_ID, 'Développé couché'),
+});
+
+/**
+ * The history, as the server gives it: the most recent week first, the sessions of a week from
+ * the oldest to the most recent. This week's two sessions done, then the second week's three.
+ */
 export const history: TrainingHistoryResponse = {
   weeks: [
-    { weekNumber: 3, plannedSessions: 5, sessions: [tuesdayRun, mondayHome] },
-    { weekNumber: 2, plannedSessions: 4, sessions: [lastWeekTrail, lastWeekGym] },
+    { weekNumber: 3, plannedSessions: 5, sessions: [mondayHome, tuesdayRun] },
+    { weekNumber: 2, plannedSessions: 4, sessions: [earlyWeekGym, lastWeekGym, lastWeekTrail] },
   ],
 };
 

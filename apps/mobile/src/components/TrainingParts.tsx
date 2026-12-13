@@ -50,11 +50,19 @@ export function SectionHeader({ title, children }: { title: string; children?: R
   );
 }
 
-/** A read of a tab that failed: its message, and « Réessayer ». */
-export function TabFailure({ message, onRetry }: { message: string; onRetry: () => void }) {
+/** A read of a tab, or of a part of it, that failed: its message, and « Réessayer ». */
+export function TabFailure({
+  message,
+  onRetry,
+  testID = 'training-tab-failed',
+}: {
+  message: string;
+  onRetry: () => void;
+  testID?: string;
+}) {
   return (
     <>
-      <Text testID="training-tab-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
+      <Text testID={testID} accessibilityLiveRegion="polite" style={styles.errorText}>
         {message}
       </Text>
       <RetryButton onPress={onRetry} />

@@ -124,7 +124,7 @@ async function readTrainingCountFromServer(): Promise<string | null> {
     trainingApi.getProgram(),
     trainingApi.getProfile().catch(() => null),
   ]);
-  return trainingCountLabel(active, profile, new Date());
+  return trainingCountLabel(active, profile);
 }
 
 /** The Entraînement screen, over the screen on show. */
@@ -280,8 +280,11 @@ function ToolsDrawer({
     return cancel;
   }, [readLists]);
 
-  useEffect(() => readCount(), [readCount]);
-  useEffect(() => {
+  // The count of « Entraînement », read the same way: a reply of Murphy's may have noted a
+  // session done, or moved one.
+  const cancelTrainingRead = useRef<(() => void) | null>(null);
+  const readTrainingCount = useCallback(() => {
+    cancelTrainingRead.current?.();
     let current = true;
     readTraining().then(
       (label) => {
@@ -291,20 +294,27 @@ function ToolsDrawer({
         // Left without a count: see `trainingCount`.
       },
     );
-    return () => {
+    const cancel = () => {
       current = false;
     };
+    cancelTrainingRead.current = cancel;
+    return cancel;
   }, [readTraining]);
+
+  useEffect(() => readCount(), [readCount]);
+  useEffect(() => readTrainingCount(), [readTrainingCount]);
   useEffect(
     () =>
       onListsChanged(() => {
         readCount();
+        readTrainingCount();
       }),
-    [readCount],
+    [readCount, readTrainingCount],
   );
   useEffect(
     () => () => {
       cancelCountRead.current?.();
+      cancelTrainingRead.current?.();
     },
     [],
   );

@@ -534,6 +534,7 @@
     ],
     "apps/mobile/src/app/(drawer)/training.tsx": ["listes"],
     "apps/mobile/src/components/LineChart.tsx": ["listes"],
+    "apps/mobile/src/components/StartDiscussionButton.tsx": ["listes"],
     "apps/mobile/src/components/TrainingHistory.tsx": ["listes"],
     "apps/mobile/src/components/TrainingPainPanel.tsx": ["listes"],
     "apps/mobile/src/components/TrainingParts.tsx": ["listes"],

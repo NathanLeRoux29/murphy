@@ -1,5 +1,6 @@
 import {
   addDays,
+  daysBetween,
   type TrainingActiveProgramResponse,
   type TrainingAvailability,
   type TrainingHistoryResponse,
@@ -20,19 +21,19 @@ import { localDateOf } from './greetings';
 
 const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'] as const;
 const WEEKDAYS_SHORT = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'] as const;
-const MONTHS_SHORT = [
-  'janv.',
-  'févr.',
+const MONTHS = [
+  'janvier',
+  'février',
   'mars',
-  'avr.',
+  'avril',
   'mai',
   'juin',
-  'juil.',
+  'juillet',
   'août',
-  'sept.',
-  'oct.',
-  'nov.',
-  'déc.',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
 ] as const;
 
 /** The parts of a day `YYYY-MM-DD`: its day of the week (`0` is Sunday), month and date. */
@@ -46,30 +47,40 @@ export function weekdayOf(day: string): number {
   return partsOf(day).weekday;
 }
 
-/** `HH:mm` of an instant, on the phone. */
-function clockOf(now: Date): string {
-  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+type ProgramStage = 'upcoming' | 'running' | 'finished';
+
+/** Where a program stands on `today`: not begun yet, running, or past its last week. */
+export function programStage(program: TrainingProgram, today: string): ProgramStage {
+  if (today < program.startDay) return 'upcoming';
+  return today > addDays(program.startDay, program.weeks * 7 - 1) ? 'finished' : 'running';
+}
+
+/** A day in full: « lundi 14 décembre », « vendredi 1er janvier ». */
+export function longDate(day: string): string {
+  const { weekday, month, date } = partsOf(day);
+  const ordinal = date === 1 ? '1er' : String(date);
+  return `${WEEKDAYS[weekday] ?? ''} ${ordinal} ${MONTHS[month - 1] ?? ''}`;
 }
 
 /**
  * The count of the entry « Entraînement » of the tools menu: « séance du jour » while a session
  * stays planned today, « bilan prêt » on the day of the weekly review from its hour, « repos »
- * otherwise; nothing without a program. Today is the phone's.
+ * otherwise; nothing without a program, nor before its start or after its end. Today and the hour
+ * are the server's, as `GET /training/program` gives them.
  */
 export function trainingCountLabel(
   active: TrainingActiveProgramResponse,
   profile: TrainingProfile | null,
-  now: Date,
 ): string | null {
-  if (active.program === null) return null;
-  const today = localDateOf(now);
+  const { program, today, time } = active;
+  if (program === null || programStage(program, today) !== 'running') return null;
   if (active.sessions.some((session) => session.day === today && session.status === 'planned')) {
     return 'séance du jour';
   }
   if (
     profile !== null &&
-    now.getDay() === profile.reviewWeekday &&
-    clockOf(now) >= profile.reviewTime
+    weekdayOf(today) === profile.reviewWeekday &&
+    time >= profile.reviewTime
   ) {
     return 'bilan prêt';
   }
@@ -220,8 +231,9 @@ export function sessionsDoneLabel(done: number, planned: number): string {
  * load. `null` when none.
  */
 export function progressExerciseOf(history: TrainingHistoryResponse): string | null {
+  // The weeks come the most recent first, and the sessions of a week the oldest first.
   for (const week of history.weeks) {
-    for (const session of week.sessions) {
+    for (const session of [...week.sessions].reverse()) {
       for (const exercise of session.exercises) {
         if (exercise.exerciseId === null) continue;
         const loaded = session.setLogs.some(
@@ -265,16 +277,10 @@ export function availabilityLabel(availability: TrainingAvailability): string {
   return `${sessions} · ${weekday} max en semaine · ${formatMinutes(availability.maxWeekendMinutes)} le week-end`;
 }
 
-/** The day of an instant, on the phone: « 15 déc. ». */
-function shortDayOfInstant(at: string): string {
-  const instant = new Date(at);
-  return `${String(instant.getDate())} ${MONTHS_SHORT[instant.getMonth()] ?? ''}`;
-}
-
-/** A reading of the intensity of a pain, from 0 to 10, and its day. */
-export interface PainReading {
+/** A reading of the intensity of a pain, from 0 to 10, and its day on the phone. */
+interface PainReading {
   value: number;
-  date: string;
+  day: string;
 }
 
 /**
@@ -285,15 +291,56 @@ export function painReadings(logs: readonly TrainingPainLog[]): PainReading[] {
   const readings: PainReading[] = [];
   for (const log of logs) {
     if (log.moment !== 'next_morning') {
-      readings.push({ value: log.value, date: shortDayOfInstant(log.at) });
+      readings.push({ value: log.value, day: localDateOf(new Date(log.at)) });
     }
   }
   return readings;
 }
 
-/** The colour of a pain, as the lights of the mockup: up to 3/10, up to 5/10, beyond. */
-export function painLevelTone(value: number): 'good' | 'mid' | 'high' {
-  if (value <= 3) return 'good';
-  if (value <= 5) return 'mid';
-  return 'high';
+/** The light of a pain. */
+type PainTone = 'green' | 'orange' | 'red';
+
+/**
+ * The light of a pain, from its logs the oldest first: red when the last intensity goes beyond
+ * 5/10; orange when the next morning that follows the last reading during a session went worse
+ * than usual, or when the last intensity is higher than the one before; green otherwise (« pareil »
+ * the next morning counts as back to normal). `null` without any intensity.
+ */
+export function painTone(logs: readonly TrainingPainLog[]): PainTone | null {
+  const readings = painReadings(logs);
+  const last = readings.at(-1);
+  if (last === undefined) return null;
+  if (last.value > 5) return 'red';
+  const lastDuring = logs.findLastIndex((log) => log.moment === 'during');
+  const morning =
+    lastDuring === -1
+      ? undefined
+      : logs.slice(lastDuring + 1).findLast((log) => log.moment === 'next_morning');
+  if (morning?.value === 'worse') return 'orange';
+  const previous = readings.at(-2);
+  return previous !== undefined && last.value > previous.value ? 'orange' : 'green';
+}
+
+/** Since when and what wakes a pain: « Depuis 6 mois · réveillée par : les escaliers ». */
+export function painDetails(pain: TrainingPain): string {
+  const parts: string[] = [];
+  if (pain.since !== null) parts.push(pain.since);
+  if (pain.trigger !== null) {
+    parts.push(
+      `réveillée par : ${pain.trigger.charAt(0).toLocaleLowerCase('fr')}${pain.trigger.slice(1)}`,
+    );
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * How long ago a day was, from today: « aujourd’hui », « hier », « il y a 3 j », then in weeks
+ * from 7 days, « il y a 1 sem. ». A day after today (a phone ahead of the server) is today.
+ */
+export function relativeDay(day: string, today: string): string {
+  const days = daysBetween(day, today);
+  if (days <= 0) return 'aujourd’hui';
+  if (days === 1) return 'hier';
+  if (days < 7) return `il y a ${String(days)} j`;
+  return `il y a ${String(Math.floor(days / 7))} sem.`;
 }

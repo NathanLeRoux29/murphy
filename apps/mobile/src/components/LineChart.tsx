@@ -1,11 +1,11 @@
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Polyline } from 'react-native-svg';
 
 import { colors, fontFamily, spacing } from '../theme';
 import { HIDDEN } from './common';
 
-/** The drawing's own units: the chart is scaled to the width of its place, its height kept. */
-const WIDTH = 300;
+/** The room left around the curve, in px, for its line and its dots. */
 const PAD_X = 10;
 const PAD_Y = 8;
 
@@ -20,8 +20,8 @@ export interface LineChartProps {
   /** What the chart shows, said to screen readers: « De 10 kg à 16 kg en 4 séances ». */
   label: string;
   /** Written under the start and the end of the curve: « 10 kg », « 16 kg ». */
-  startLabel?: string;
-  endLabel?: string;
+  startLabel?: string | undefined;
+  endLabel?: string | undefined;
   /** In px. */
   height: number;
   /** Draws a dot on each value, as the curve of the progress in the mockup. */
@@ -30,7 +30,9 @@ export interface LineChartProps {
 
 /**
  * A small curve, as the mockup of the training draws them (sections 1 and 6): one line, a dot per
- * value when asked, and a label under each of its ends. Said to screen readers as one image, by `label`.
+ * value when asked, and a label under each of its ends. Drawn in px over the width its place gives
+ * it, measured once laid out: stretched that way, its dots stay round. Values all equal (or a
+ * single one) sit at mid-height. Said to screen readers as one image, by `label`.
  */
 export function LineChart({
   values,
@@ -43,31 +45,40 @@ export function LineChart({
   height,
   dots = false,
 }: LineChartProps) {
-  const span = max - min || 1;
-  const step = values.length > 1 ? (WIDTH - 2 * PAD_X) / (values.length - 1) : 0;
+  const [width, setWidth] = useState(0);
+  const span = max - min;
+  const step = values.length > 1 ? (width - 2 * PAD_X) / (values.length - 1) : 0;
   const points = values.map((value, index) => ({
-    x: values.length > 1 ? PAD_X + index * step : WIDTH / 2,
-    y: PAD_Y + ((max - value) / span) * (height - 2 * PAD_Y),
+    x: values.length > 1 ? PAD_X + index * step : width / 2,
+    y: span === 0 ? height / 2 : PAD_Y + ((max - value) / span) * (height - 2 * PAD_Y),
   }));
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={label}>
-      <Svg
-        width="100%"
-        height={height}
-        viewBox={`0 0 ${String(WIDTH)} ${String(height)}`}
-        {...HIDDEN}
-      >
-        <Polyline
-          points={points.map(({ x, y }) => `${String(x)},${String(y)}`).join(' ')}
-          fill="none"
-          stroke={color}
-          strokeWidth={3}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        {(dots || points.length === 1) &&
-          points.map(({ x, y }, index) => <Circle key={index} cx={x} cy={y} r={4} fill={color} />)}
-      </Svg>
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={label}
+      onLayout={(event) => {
+        setWidth(event.nativeEvent.layout.width);
+      }}
+    >
+      <View style={{ height }}>
+        {width > 0 && (
+          <Svg width={width} height={height} {...HIDDEN}>
+            <Polyline
+              points={points.map(({ x, y }) => `${String(x)},${String(y)}`).join(' ')}
+              fill="none"
+              stroke={color}
+              strokeWidth={3}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+            {(dots || points.length === 1) &&
+              points.map(({ x, y }, index) => (
+                <Circle key={index} cx={x} cy={y} r={4} fill={color} />
+              ))}
+          </Svg>
+        )}
+      </View>
       {(startLabel !== undefined || endLabel !== undefined) && (
         <View style={styles.labels}>
           <Text style={styles.label}>{startLabel}</Text>

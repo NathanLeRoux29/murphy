@@ -95,9 +95,7 @@ export function TrainingPainPanel({ save, onClose }: TrainingPainPanelProps) {
         onChange={edit(setTrigger)}
         onSubmit={submit}
       />
-      <Text style={sheetStyles.body}>
-        Murphy suit son intensité au fil des séances, et adapte le renfo.
-      </Text>
+      <Text style={sheetStyles.body}>Parle-en à Murphy pour qu’il adapte ton programme.</Text>
       <SheetError message={error} />
       <View style={sheetStyles.choices}>
         <SheetAction label="Annuler" disabled={busy} onPress={close} />
