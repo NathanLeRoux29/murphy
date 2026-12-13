@@ -4,7 +4,7 @@ import type { TrainingPainStore } from './trainingPains';
 import type { TrainingProfileStore } from './trainingProfile';
 
 /** What « Créer le programme » writes: the profile, the zones of the pains, the program. */
-export interface TrainingStartInput {
+interface TrainingStartInput {
   profile: Parameters<TrainingProfileStore['putProfile']>[0];
   /** The zones the program works on: a pain not followed yet is added, by its zone. */
   painZones: readonly string[];

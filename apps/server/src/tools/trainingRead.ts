@@ -28,7 +28,7 @@ const HISTORY_WEEKS = 4;
 const DAYS_IN_A_WEEK = 7;
 
 // For the model, which tells the owner: fixed, without anything the owner wrote.
-export const NO_PROGRAM =
+const NO_PROGRAM =
   'No active program: nothing to read. Build one with the owner first, then propose it with ' +
   'training_program_propose.';
 const NO_PROGRESS =

@@ -121,7 +121,7 @@ const ROLLBACK = Symbol('rollback');
  * with a fixed message. What a card proposes is checked this way against the base as it stands,
  * with the very code that writes it on confirmation.
  */
-export function trainingRefusalOf(db: Db, write: () => unknown): string | undefined {
+function trainingRefusalOf(db: Db, write: () => unknown): string | undefined {
   const attempt = trainingAttempt(() => {
     try {
       db.transaction(() => {
@@ -239,7 +239,7 @@ export function guardedProposal<T>(build: () => T): T {
   }
 }
 
-export const UNKNOWN_EXERCISE =
+const UNKNOWN_EXERCISE =
   "Un exercice n'est pas dans le catalogue : cherche-le avec exercise_search, ou prévois-le " +
   'libre (exerciseId null).';
 
