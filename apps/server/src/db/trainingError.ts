@@ -1,5 +1,6 @@
 import {
   MAX_EXERCISES_PER_SESSION,
+  MAX_SETS_PER_EXERCISE,
   MAX_SESSIONS_PER_DAY,
   MAX_SESSIONS_PER_WEEK,
   MAX_TRAINING_PAINS,
@@ -33,19 +34,20 @@ export const INVALID_PROFILE =
 export const PROFILE_NOT_FOUND = "Aucun profil d'entraînement : crée-le d'abord.";
 export const INVALID_PAIN = 'Douleur invalide : une zone est attendue, et des textes courts.';
 export const PAIN_NOT_FOUND = 'Douleur introuvable.';
-export const PAINS_FULL = `Tu suis déjà ${String(MAX_TRAINING_PAINS)} douleurs : clos-en une d'abord.`;
+export const PAINS_FULL = `Tu suis déjà ${String(MAX_TRAINING_PAINS)} douleurs : ferme-en une d'abord.`;
 export const INVALID_PROGRAM =
   'Programme invalide : ses phases, ses semaines ou ses séances ne tiennent pas.';
 export const PROGRAM_NOT_FOUND = "Programme d'entraînement introuvable.";
 export const PROGRAM_ARCHIVED = 'Ce programme est archivé : ses séances ne changent plus.';
 export const WEEK_NOT_FOUND = 'Semaine introuvable dans ce programme.';
 export const INVALID_SESSIONS =
-  'Séances invalides : chacune tombe dans les jours de sa semaine, avec des exercices valides.';
+  'Séances invalides : chacune doit tomber dans sa semaine, avec des exercices valides.';
 export const WEEK_FULL = `Une semaine compte ${String(MAX_SESSIONS_PER_WEEK)} séances au plus.`;
 export const DAY_FULL = `Un jour compte ${String(MAX_SESSIONS_PER_DAY)} séances au plus.`;
 export const EXERCISES_FULL = `Une séance compte ${String(MAX_EXERCISES_PER_SESSION)} exercices au plus.`;
+export const SETS_FULL = `Un exercice compte ${String(MAX_SETS_PER_EXERCISE)} séries au plus.`;
 export const SAME_EXERCISE_TWICE =
-  "Un exercice ne figure qu'une fois par séance : ajoute-lui des séries plutôt.";
+  "Un exercice ne figure qu'une fois par séance : ajoute-lui plutôt des séries.";
 export const SESSION_NOT_FOUND = 'Séance introuvable.';
 export const SESSION_EXERCISE_NOT_FOUND = 'Exercice introuvable dans cette séance.';
 export const SESSION_DONE =
@@ -64,16 +66,50 @@ export const INVALID_FEEDBACK =
   'Ressenti invalide : une difficulté de 1 à 10 et une forme sont attendues.';
 export const INVALID_RESCHEDULE = 'Changement de séance invalide.';
 export const INVALID_NEXT_MORNING =
-  'Réponse invalide : « better », « same » ou « worse » est attendu.';
+  'Réponse invalide : « mieux », « pareil » ou « moins bien » est attendu.';
 
 /** A set past those an exercise plans. */
 export function setBeyondPlan(planned: number, setNumber: number): string {
   return `Cet exercice prévoit ${String(planned)} séries : la série ${String(setNumber)} ne se note pas.`;
 }
 
-/** The days a move of a session may land on: those of its week. */
+/** The parts of a day `YYYY-MM-DD` in French: « lundi », « 14 », « décembre », « 2026 ». */
+function frenchDay(day: string) {
+  const parts = new Intl.DateTimeFormat('fr-FR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).formatToParts(new Date(`${day}T00:00:00Z`));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((candidate) => candidate.type === type)?.value ?? '';
+  return {
+    weekday: part('weekday'),
+    // The first of the month is said « 1er ».
+    day: part('day') === '1' ? '1er' : part('day'),
+    month: part('month'),
+    year: part('year'),
+  };
+}
+
+/**
+ * The days a move of a session may land on, those of its week, as one reads them: « du lundi 14
+ * au dimanche 20 décembre »; the month of the first day said when it differs, its year too.
+ */
 export function moveOutsideWeek(firstDay: string, lastDay: string): string {
-  return `Une séance se déplace dans sa semaine, du ${firstDay} au ${lastDay}.`;
+  const first = frenchDay(firstDay);
+  const last = frenchDay(lastDay);
+  const sameYear = first.year === last.year;
+  const sameMonth = sameYear && first.month === last.month;
+  const from = [
+    first.weekday,
+    first.day,
+    ...(sameMonth ? [] : [first.month]),
+    ...(sameYear ? [] : [first.year]),
+  ].join(' ');
+  const to = [last.weekday, last.day, last.month, ...(sameYear ? [] : [last.year])].join(' ');
+  return `Une séance se déplace dans sa semaine, du ${from} au ${to}.`;
 }
 
 /** A failure of the base, said without its own message: it may hold what the owner wrote. */

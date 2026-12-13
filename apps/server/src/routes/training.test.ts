@@ -202,7 +202,7 @@ describe('training routes', () => {
       }
       const full = await inject(test, 'POST', '/training/pains', { zone: 'De trop' });
       expect(full.statusCode).toBe(409);
-      expectError(full.json(), 'conflict', "Tu suis déjà 30 douleurs : clos-en une d'abord.");
+      expectError(full.json(), 'conflict', "Tu suis déjà 30 douleurs : ferme-en une d'abord.");
       const unknown = await inject(test, 'PATCH', `/training/pains/${UNKNOWN_ID}`, {
         zone: 'Dos',
       });
@@ -421,7 +421,7 @@ describe('training routes', () => {
       expectError(
         outside.json(),
         'invalid_request',
-        'Une séance se déplace dans sa semaine, du 2026-12-14 au 2026-12-20.',
+        'Une séance se déplace dans sa semaine, du lundi 14 au dimanche 20 décembre.',
       );
       const unknownAction = await inject(
         test,
@@ -531,6 +531,11 @@ describe('training routes', () => {
         value: 3,
       });
       expect(invalid.statusCode).toBe(400);
+      expectError(
+        invalid.json(),
+        'invalid_request',
+        'Réponse invalide : « mieux », « pareil » ou « moins bien » est attendu.',
+      );
       const unknown = await inject(test, 'POST', '/training/next-morning', {
         painId: UNKNOWN_ID,
         sessionId: test.first.id,

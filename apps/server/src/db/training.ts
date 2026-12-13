@@ -5,6 +5,7 @@ import {
   MAX_EXERCISES_PER_SESSION,
   MAX_SESSIONS_PER_DAY,
   MAX_SESSIONS_PER_WEEK,
+  MAX_SETS_PER_EXERCISE,
   trainingFeedbackRequestSchema,
   trainingFeedbackSchema,
   trainingNextMorningRequestSchema,
@@ -25,7 +26,7 @@ import {
   type TrainingSessionDetail,
   type TrainingSetLog,
 } from '@murphy/shared';
-import { and, asc, count, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
@@ -63,6 +64,7 @@ import {
   SESSION_NOT_DONE,
   SESSION_NOT_FOUND,
   SESSION_SKIPPED,
+  SETS_FULL,
   setBeyondPlan,
   TrainingError,
   WEEK_FULL,
@@ -198,7 +200,8 @@ const fieldOf = (value: unknown, key: string): unknown =>
 
 /**
  * The sessions planned, checked whole. The caps come first, on the input as it is, so that the
- * refusal names the cap reached (Murphy reads it): 14 a week, two a day, 20 exercises a session.
+ * refusal names the cap reached (Murphy reads it): 14 a week, two a day, 20 exercises a session,
+ * 20 sets an exercise.
  * Then the schema; then one exercise of the catalog at most once a session.
  */
 function checkedSessions(input: unknown): TrainingPlannedSession[] {
@@ -210,8 +213,15 @@ function checkedSessions(input: unknown): TrainingPlannedSession[] {
     const total = (perDay.get(day) ?? 0) + 1;
     if (total > MAX_SESSIONS_PER_DAY) throw new TrainingError('full', DAY_FULL);
     perDay.set(day, total);
-    if (itemsOf(fieldOf(session, 'exercises')).length > MAX_EXERCISES_PER_SESSION) {
+    const exercises = itemsOf(fieldOf(session, 'exercises'));
+    if (exercises.length > MAX_EXERCISES_PER_SESSION) {
       throw new TrainingError('full', EXERCISES_FULL);
+    }
+    for (const exercise of exercises) {
+      const sets = fieldOf(exercise, 'sets');
+      if (typeof sets === 'number' && sets > MAX_SETS_PER_EXERCISE) {
+        throw new TrainingError('full', SETS_FULL);
+      }
     }
   }
   const sessions = checked(plannedSessionsSchema, input, INVALID_SESSIONS);
@@ -710,6 +720,19 @@ export function createTrainingProgramStore(
               and(eq(trainingPainLogs.sessionId, sessionId), eq(trainingPainLogs.moment, 'during')),
             )
             .run().changes > 0;
+        // A pain left out of the feeling given again was not felt during the session: the
+        // answer of the next morning given for it goes too.
+        const droppedAnswers =
+          db
+            .delete(trainingPainLogs)
+            .where(
+              and(
+                eq(trainingPainLogs.sessionId, sessionId),
+                eq(trainingPainLogs.moment, 'next_morning'),
+                painIds.length === 0 ? undefined : notInArray(trainingPainLogs.painId, painIds),
+              ),
+            )
+            .run().changes > 0;
         db.insert(trainingFeedback)
           .values({
             sessionId,
@@ -733,7 +756,10 @@ export function createTrainingProgramStore(
             .run();
         }
         markDone(sessionId);
-        return { detail: requireDetail(sessionId), replaced: replaced || replacedPains };
+        return {
+          detail: requireDetail(sessionId),
+          replaced: replaced || replacedPains || droppedAnswers,
+        };
       });
       // The feeling and the pains given before left the base.
       if (written.replaced) afterErase();

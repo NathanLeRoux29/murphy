@@ -1360,7 +1360,7 @@ Le serveur garde le programme d'entraînement du propriétaire : son profil, les
 - **Reporter.** Au même jour de la semaine suivante, à la même heure ; refusé dans la dernière semaine du programme.
 - **Séance faite.** Elle ne se déplace pas, ne se reporte pas et ne se saute pas.
 - **Programme archivé.** Ses séances ne se déplacent plus ; une série, une sortie ou un ressenti envoyés en différé (file hors ligne) sont encore acceptés.
-- **Lendemain matin.** La réponse vaut pour une séance faite et une douleur notée pendant cette séance ; renvoyée, elle remplace la précédente.
+- **Lendemain matin.** La réponse (`better`, `same` ou `worse` : mieux, pareil, moins bien) vaut pour une séance faite et une douleur notée pendant cette séance ; renvoyée, elle remplace la précédente. Un ressenti renvoyé sans cette douleur efface aussi sa réponse du lendemain matin.
 
 ### Historique et progrès
 
@@ -1383,15 +1383,15 @@ Les douleurs, le ressenti et les notes sont des données de santé : ils restent
 | `400`  | `invalid_request` | `Sortie invalide : une durée est attendue, et des valeurs plausibles.`                                      | Corps de sortie invalide                                                               |
 | `400`  | `invalid_request` | `Ressenti invalide : une difficulté de 1 à 10 et une forme sont attendues.`                                 | Corps de ressenti invalide                                                             |
 | `400`  | `invalid_request` | `Changement de séance invalide.`                                                                            | Action inconnue, jour ou heure invalides                                               |
-| `400`  | `invalid_request` | `Une séance se déplace dans sa semaine, du 2026-12-14 au 2026-12-20.`                                       | Déplacement hors de la semaine de la séance                                            |
-| `400`  | `invalid_request` | `Réponse invalide : « better », « same » ou « worse » est attendu.`                                         | Corps du lendemain matin invalide                                                      |
+| `400`  | `invalid_request` | `Une séance se déplace dans sa semaine, du lundi 14 au dimanche 20 décembre.`                               | Déplacement hors de la semaine de la séance                                            |
+| `400`  | `invalid_request` | `Réponse invalide : « mieux », « pareil » ou « moins bien » est attendu.`                                   | Corps du lendemain matin invalide                                                      |
 | `404`  | `not_found`       | `Aucun profil d'entraînement : crée-le d'abord.`                                                            | `PATCH /training/profile` sans profil                                                  |
 | `404`  | `not_found`       | `Douleur introuvable.`                                                                                      | Douleur inconnue (aussi dans les douleurs d'un ressenti)                               |
 | `404`  | `not_found`       | `Semaine introuvable dans ce programme.`                                                                    | Semaine au-delà de la dernière du programme                                            |
 | `404`  | `not_found`       | `Séance introuvable.`                                                                                       | Séance inconnue                                                                        |
 | `404`  | `not_found`       | `Exercice introuvable dans cette séance.`                                                                   | Série d'un exercice d'une autre séance                                                 |
 | `404`  | `not_found`       | `Aucune séance ne contient cet exercice.`                                                                   | Progrès d'un exercice qu'aucune séance ne contient                                     |
-| `409`  | `conflict`        | `Tu suis déjà 30 douleurs : clos-en une d'abord.`                                                           | Création ou réouverture d'une 31ᵉ douleur active                                       |
+| `409`  | `conflict`        | `Tu suis déjà 30 douleurs : ferme-en une d'abord.`                                                          | Création ou réouverture d'une 31ᵉ douleur active                                       |
 | `409`  | `conflict`        | `Un jour compte 2 séances au plus.`                                                                         | Déplacement ou report vers un jour plein                                               |
 | `409`  | `conflict`        | `Une semaine compte 14 séances au plus.`                                                                    | Report vers une semaine pleine                                                         |
 | `409`  | `conflict`        | `Cette séance est déjà faite : elle ne se déplace pas, ne se reporte pas et ne se saute pas.`               | Déplacer, reporter ou sauter une séance faite                                          |
@@ -1403,7 +1403,7 @@ Les douleurs, le ressenti et les notes sont des données de santé : ils restent
 | `409`  | `conflict`        | `Cette douleur n'a pas été notée pendant cette séance : rien à suivre le lendemain matin.`                  | Lendemain matin sans relevé de cette douleur pendant la séance                         |
 | `500`  | `internal`        | `Erreur interne du serveur.`                                                                                | Panne de la base : le message d'origine n'est ni renvoyé ni journalisé                 |
 
-La création d'un programme et l'ajout de séances à une semaine passent par Murphy (outils de l'étape, #327), pas par une route ; leurs refus (`Un jour compte 2 séances au plus.`, `Une semaine compte 14 séances au plus.`, `Une séance compte 20 exercices au plus.`, `Un exercice ne figure qu'une fois par séance : ajoute-lui des séries plutôt.`) nomment le plafond atteint, pour que Murphy corrige sa proposition.
+La création d'un programme et l'ajout de séances à une semaine passent par Murphy (outils de l'étape, #327), pas par une route ; leurs refus (`Un jour compte 2 séances au plus.`, `Une semaine compte 14 séances au plus.`, `Une séance compte 20 exercices au plus.`, `Un exercice compte 20 séries au plus.`, `Un exercice ne figure qu'une fois par séance : ajoute-lui plutôt des séries.`) nomment le plafond atteint, pour que Murphy corrige sa proposition.
 
 ## Phrases d'accueil
 
