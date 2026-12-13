@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { timersModelResultSchema } from './timersModelResult.js';
+import { timerModelResultSchema } from './timerModelResult.js';
 
 const TIMER_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -15,15 +15,15 @@ function timer(overrides: Partial<Record<string, unknown>> = {}): Record<string,
   };
 }
 
-describe('timersModelResultSchema', () => {
+describe('timerModelResultSchema', () => {
   it('reads the result of a listing, empty or not', () => {
     const result = { action: 'listed', timers: [timer()] };
-    expect(timersModelResultSchema.parse(result)).toEqual(result);
-    expect(timersModelResultSchema.parse({ action: 'listed', timers: [] })).toEqual({
+    expect(timerModelResultSchema.parse(result)).toEqual(result);
+    expect(timerModelResultSchema.parse({ action: 'listed', timers: [] })).toEqual({
       action: 'listed',
       timers: [],
     });
-    expect(timersModelResultSchema.safeParse({ action: 'listed' }).success).toBe(false);
+    expect(timerModelResultSchema.safeParse({ action: 'listed' }).success).toBe(false);
   });
 
   it('reads the result of a launch: the timer, with the length of time it runs', () => {
@@ -36,8 +36,8 @@ describe('timersModelResultSchema', () => {
         durationMs: 720_000,
       },
     };
-    expect(timersModelResultSchema.parse(result)).toEqual(result);
-    expect(timersModelResultSchema.safeParse({ action: 'launched', timer: timer() }).success).toBe(
+    expect(timerModelResultSchema.parse(result)).toEqual(result);
+    expect(timerModelResultSchema.safeParse({ action: 'launched', timer: timer() }).success).toBe(
       false,
     );
   });
@@ -47,10 +47,10 @@ describe('timersModelResultSchema', () => {
       action: 'cancelled',
       timer: { id: TIMER_ID, untrustedLabel: null, endsAt: '2026-12-14T08:12:00.000Z' },
     };
-    expect(timersModelResultSchema.parse(result)).toEqual(result);
+    expect(timerModelResultSchema.parse(result)).toEqual(result);
     // A status read in would be a key the card does not show: taken out, not refused.
     expect(
-      timersModelResultSchema.parse({
+      timerModelResultSchema.parse({
         action: 'cancelled',
         timer: { ...result.timer, status: 'running' },
       }),
@@ -58,11 +58,11 @@ describe('timersModelResultSchema', () => {
   });
 
   it('refuses an unknown action, and a label beyond its 120 characters', () => {
-    expect(timersModelResultSchema.safeParse({ action: 'renamed', timer: timer() }).success).toBe(
+    expect(timerModelResultSchema.safeParse({ action: 'renamed', timer: timer() }).success).toBe(
       false,
     );
     expect(
-      timersModelResultSchema.safeParse({
+      timerModelResultSchema.safeParse({
         action: 'launched',
         timer: {
           id: TIMER_ID,
@@ -84,6 +84,6 @@ describe('timersModelResultSchema', () => {
         durationMs: 720_000,
       },
     };
-    expect(timersModelResultSchema.parse(JSON.parse(JSON.stringify(result)))).toEqual(result);
+    expect(timerModelResultSchema.parse(JSON.parse(JSON.stringify(result)))).toEqual(result);
   });
 });

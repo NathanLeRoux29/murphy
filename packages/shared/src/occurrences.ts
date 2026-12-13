@@ -204,8 +204,9 @@ export function onOccurrence(instant: number, repeat: ReminderRepeat, zone: stri
  * The instant a day (`2026-12-14`) and an `HH:mm` time of day stand at in `zone`: the hour of a
  * reminder the model names in the wall time of the server's zone, before the store ever sees it.
  * The rules are the occurrences': an hour that exists twice takes the first of the two, an hour
- * the change of clock removes is carried past the gap. A day or a time that does not parse (the
- * caller's schema refused them, so this is a bug), or a zone Intl does not know, throws.
+ * the change of clock removes is carried past the gap. A day or a time that does not parse, a day
+ * the calendar does not hold, or a zone Intl does not know, throws: the reminders tool refuses
+ * such a day in its schema first, so that the model reads a refusal rather than a breakdown.
  */
 export function instantOfDayTime(day: string, time: string, timeZone: string): number {
   const wallOf = (
@@ -217,9 +218,9 @@ export function instantOfDayTime(day: string, time: string, timeZone: string): n
     const parts = value.split(separator).map(Number);
     if (
       parts.length !== bounds.length ||
-      parts.some((part, index) => {
-        /* v8 ignore next -- the pair is always there: the length has been checked already. */
-        const [least, most] = bounds[index] ?? [Number.NaN, Number.NaN];
+      bounds.some(([least, most], index) => {
+        // `Number` of a part the length check has already ruled out would be NaN, refused.
+        const part = Number(parts[index]);
         return !Number.isInteger(part) || part < least || part > most;
       })
     ) {

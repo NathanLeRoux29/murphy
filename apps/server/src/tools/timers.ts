@@ -13,7 +13,7 @@ import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
 import { LABEL_PART_LENGTH } from './labels.js';
 import type { ToolContext, ToolDefinition, ToolLabels, ToolWording } from './registry.js';
-import type { TimersModelResult } from './timersModelResult.js';
+import type { TimerModelResult } from './timerModelResult.js';
 
 /** The tool's name, as the model calls it. */
 export const TIMERS_TOOL_NAME = 'timers';
@@ -41,9 +41,9 @@ const NAMED_TWICE =
 type TimersAction = z.output<typeof timersParameters>;
 
 /** A timer launched, as the model reads it: what `launched` carries. */
-type ModelTimerLaunched = Extract<TimersModelResult, { action: 'launched' }>['timer'];
+type ModelTimerLaunched = Extract<TimerModelResult, { action: 'launched' }>['timer'];
 /** A timer stopped, as the model reads it: what `cancelled` carries. */
-type ModelTimerStopped = Extract<TimersModelResult, { action: 'cancelled' }>['timer'];
+type ModelTimerStopped = Extract<TimerModelResult, { action: 'cancelled' }>['timer'];
 
 /** A refusal of the tool: the model gets the message and tells the owner. */
 function refusal(error: string): { ok: false; error: string } {
@@ -127,12 +127,26 @@ const timersParameters = z
     }
   });
 
-/** The timers still up, that the label may name: the running ones, and those done for less than an hour. */
+/**
+ * The running timers the label names: one already over still shows in the listing for an hour,
+ * but stopping it means nothing, and it would make a running one of the same label ambiguous.
+ */
 function timersByLabel(db: ToolContext['db'], label: string): Timer[] {
   const key = listNameKey(cleanListText(label));
   return db.timers
     .list()
-    .filter((timer) => timer.label !== null && listNameKey(timer.label) === key);
+    .filter(
+      (timer) =>
+        timer.status === 'running' && timer.label !== null && listNameKey(timer.label) === key,
+    );
+}
+
+/** How long a timer the model asks for runs, in milliseconds: its minutes and its seconds. */
+function durationMsOf(action: {
+  minutes?: number | null | undefined;
+  seconds?: number | null | undefined;
+}): number {
+  return (action.minutes ?? 0) * 60_000 + (action.seconds ?? 0) * 1_000;
 }
 
 /** The label of a timer as the bubble shows it: cut like the other texts the server shows. */
@@ -161,7 +175,7 @@ const wording: ToolWording = (rawArgs) => {
   });
   switch (args.action) {
     case 'start': {
-      const duration = durationLabel((args.minutes ?? 0) * 60_000 + (args.seconds ?? 0) * 1_000);
+      const duration = durationLabel(durationMsOf(args));
       return labels(
         `lance un minuteur de ${duration}${shownLabel(args.label)}`,
         `a lancé un minuteur de ${duration}${shownLabel(args.label)}`,
@@ -191,13 +205,13 @@ const wording: ToolWording = (rawArgs) => {
 
 /**
  * Runs the action on the store: a refusal of the store becomes the model's. The value carries the
- * raw label of the timers (typed by `timersModelResultSchema`): the card shows it as it is, and
+ * raw label of the timers (typed by `timerModelResultSchema`): the card shows it as it is, and
  * only the model's copy is neutralized (`neutralized`, through `modelValue` of the definition).
  */
 function act(
   action: TimersAction,
   db: ToolContext['db'],
-): { ok: true; value: TimersModelResult } | { ok: false; error: string } {
+): { ok: true; value: TimerModelResult } | { ok: false; error: string } {
   switch (action.action) {
     case 'list':
       return {
@@ -213,16 +227,14 @@ function act(
         },
       };
     case 'start': {
+      const durationMs = durationMsOf(action);
       try {
-        const launched = db.timers.create({
-          label: action.label ?? null,
-          durationMs: (action.minutes ?? 0) * 60_000 + (action.seconds ?? 0) * 1_000,
-        });
+        const launched = db.timers.create({ label: action.label ?? null, durationMs });
         const timer: ModelTimerLaunched = {
           id: launched.id,
           untrustedLabel: launched.label,
           endsAt: launched.endsAt,
-          durationMs: (action.minutes ?? 0) * 60_000 + (action.seconds ?? 0) * 1_000,
+          durationMs,
         };
         return { ok: true, value: { action: 'launched', timer } };
       } catch (error) {
@@ -258,7 +270,7 @@ function act(
 
 /**
  * The timers of the owner, for Murphy: start one (how long it runs, a label when said), list
- * them, stop one — all directly, nothing to confirm, everything local and reversible. A minuteur
+ * them, stop one — all directly, nothing to confirm, everything local and reversible. A timer
  * rings like an alarm: it wakes the phone up, whatever its silent mode says.
  */
 export function createTimersTool(): ToolDefinition<typeof timersParameters> {
@@ -282,14 +294,7 @@ export function createTimersTool(): ToolDefinition<typeof timersParameters> {
     resultCard: 'timer',
     modelValue: neutralized,
     labels: [wording],
-    execute(args, context) {
-      try {
-        return Promise.resolve(act(args, context.db));
-      } catch (error) {
-        if (!(error instanceof ReminderError)) throw error;
-        return Promise.resolve(refusalOf(error));
-      }
-    },
+    execute: (args, context) => Promise.resolve(act(args, context.db)),
   };
   return definition;
 }

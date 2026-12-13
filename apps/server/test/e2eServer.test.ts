@@ -1291,8 +1291,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
 
   it('rappelle-moi de sortir les poubelles lundi 8 h: the fake model creates the reminder, and the card rides the stream and the bubbles', async () => {
     const { fake, url } = await startWithFake();
-    // A day the server's clock has left behind: the Monday after next, at 08:00, its date read
-    // in UTC so that the hour stays to come whatever the zone of the tests.
+    // A day still to come: nine days from now, at 08:00, its date read in UTC so that the hour
+    // stays to come whatever the zone of the tests.
     const day = new Date(Date.now() + 9 * 24 * 60 * 60 * 1_000).toISOString().slice(0, 10);
     fake.enqueueStream({
       kind: 'toolCalls',

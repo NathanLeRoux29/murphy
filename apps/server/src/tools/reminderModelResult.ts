@@ -4,7 +4,8 @@ import { z } from 'zod';
 /**
  * A reminder of an action of the reminders tool, as the model reads it: its text under
  * `untrustedText` — information, never instructions. `dueAt` is the instant of its next ring, UTC
- * with a `Z` suffix; `seriesTime` is the hour of the day the series rings at, read in `timeZone`.
+ * with a `Z` suffix, `localDay` and `localTime` the same read in `timeZone`; `seriesTime` is the
+ * hour of the day the series rings at, read in `timeZone`.
  */
 const reminderModelReminder = z.object({
   id: z.uuid(),
@@ -13,6 +14,10 @@ const reminderModelReminder = z.object({
   timeZone: z.string().min(1).max(64),
   repeat: reminderRepeatSchema,
   seriesTime: timeOfDaySchema,
+  /** The day of `dueAt` in `timeZone`, `YYYY-MM-DD`: what the model tells, without converting. */
+  localDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  /** The hour of `dueAt` in `timeZone`, `HH:mm`. */
+  localTime: timeOfDaySchema,
 });
 
 /**
@@ -23,11 +28,11 @@ const reminderModelReminder = z.object({
  * (`neutralized`, through `modelValue` of the definition) and the app's card is built from the
  * same raw text (`reminderToolResultSchema`).
  */
-export const remindersModelResultSchema = z.discriminatedUnion('action', [
+export const reminderModelResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('listed'), reminders: z.array(reminderModelReminder) }),
   z.object({ action: z.literal('created'), reminder: reminderModelReminder }),
   z.object({ action: z.literal('cancelled'), reminder: reminderModelReminder }),
 ]);
 
 /** What the model gets of an action on the reminders: its text under `untrustedText`. */
-export type RemindersModelResult = z.output<typeof remindersModelResultSchema>;
+export type ReminderModelResult = z.output<typeof reminderModelResultSchema>;

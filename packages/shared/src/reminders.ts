@@ -170,7 +170,7 @@ export const createTimerRequestSchema = z.object({
  * displays — the text, the date and hour (`dueAt`, read in `timeZone`) and the repetition. The
  * text may come from anywhere (the owner, or a phrase the model wrote): the app shows it as plain
  * text, never as markup nor as instructions, like every card does. What the model reads of the
- * same action (`remindersModelResultSchema`, beside the tool) holds the same fields under
+ * same action (`reminderModelResultSchema`, beside the tool) holds the same fields under
  * `untrusted…` keys, a shape the app never sees.
  */
 const reminderCardReminderSchema = z.object({
@@ -183,7 +183,7 @@ const reminderCardReminderSchema = z.object({
 });
 
 /** What a card shows of a timer Murphy launched: its label, when it ends, how long it runs. */
-const reminderCardTimerSchema = z.object({
+const timerCardTimerSchema = z.object({
   id: z.uuid(),
   label: reminderTextSchema.nullable(),
   endsAt: z.iso.datetime(),
@@ -206,10 +206,10 @@ export const reminderToolResultSchema = z.discriminatedUnion('action', [
  * and its end, the length of time it ran being gone with it.
  */
 export const timerToolResultSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('launched'), timer: reminderCardTimerSchema }),
+  z.object({ action: z.literal('launched'), timer: timerCardTimerSchema }),
   z.object({
     action: z.literal('cancelled'),
-    timer: reminderCardTimerSchema.pick({ id: true, label: true, endsAt: true }),
+    timer: timerCardTimerSchema.pick({ id: true, label: true, endsAt: true }),
   }),
 ]);
 
