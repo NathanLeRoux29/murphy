@@ -16,38 +16,38 @@ Le propriétaire a donné son feu vert le 2026-12-13 (« go lance tout »). Les 
 
 | # | Issue | Dépend de |
 |---|---|---|
-| E1 | `shared` : schémas zod de l'entraînement (profil, douleurs, programme, semaine, séance, exercices, journaux, ressenti, cartes des outils) | — |
-| E2 | `serveur` : tables, migrations et routes (profil, douleurs, programme, semaine, séance, séries, sortie, ressenti, déplacer, reporter, sauter, historique, progrès, réponse du lendemain matin) | E1 |
-| E3 | `serveur` : catalogue d'exercices Everkinetic (script d'import épinglé, table `exercises`, images servies, recherche, `exercises.fr.json` sous CC BY-SA 4.0 avec mention de la source) | E1 |
-| E4 | `serveur` : outils de Murphy (`training_read`, `exercise_search`, `training_program_propose`, `training_week_propose`, `training_session_change`, `training_log`, `training_pain_update`) et consignes en français (prudence avec les douleurs, signes d'alerte, recherches citées) | E2, E3 |
-| E5 | `mobile` : entrée du menu des outils et page Entraînement (onglets Semaine, Historique, Profil ; état vide « Construire mon programme avec Murphy ») | E2 |
-| E6 | `mobile` : fiche d'exercice (dessins inversés, étapes, muscles, conseil lié à une douleur) et écran « Crédits » des Réglages | E3, E5 |
-| E7 | `mobile` : cartes de l'entraînement dans la discussion (programme, semaine, séance, séance enregistrée, douleur) | E4 |
+| #324 | `shared` : schémas zod de l'entraînement (profil, douleurs, programme, semaine, séance, exercices, journaux, ressenti, cartes des outils) | — |
+| #325 | `serveur` : tables, migrations et routes (profil, douleurs, programme, semaine, séance, séries, sortie, ressenti, déplacer, reporter, sauter, historique, progrès, réponse du lendemain matin) | #324 |
+| #326 | `serveur` : catalogue d'exercices Everkinetic (script d'import épinglé, table `exercises`, images servies, recherche, `exercises.fr.json` sous CC BY-SA 4.0 avec mention de la source) | #324 |
+| #327 | `serveur` : outils de Murphy (`training_read`, `exercise_search`, `training_program_propose`, `training_week_propose`, `training_session_change`, `training_log`, `training_pain_update`) et consignes en français (prudence avec les douleurs, signes d'alerte, recherches citées) | #325, #326 |
+| #328 | `mobile` : entrée du menu des outils et page Entraînement (onglets Semaine, Historique, Profil ; état vide « Construire mon programme avec Murphy ») | #325 |
+| #329 | `mobile` : fiche d'exercice (dessins inversés, étapes, muscles, conseil lié à une douleur) et écran « Crédits » des Réglages | #326, #328 |
+| #330 | `mobile` : cartes de l'entraînement dans la discussion (programme, semaine, séance, séance enregistrée, douleur) | #327 |
 
 ## Lot 2 — Séances et ressenti
 
 | # | Issue | Dépend de |
 |---|---|---|
-| E8 | `mobile` : écran de séance de salle ou de maison (séries à cocher, charge et répétitions modifiables, temps de repos, menu ⋮ : déplacer, reporter, sauter, remplacer) | E5, E6 |
-| E9 | `mobile` : sortie de course prévue (blocs) et écran « Ma sortie » | E5 |
-| E10 | `serveur` : tours lancés par l'appli (discussion « Entraînement · semaine N », consigne du serveur sans bulle du propriétaire), testés de bout en bout avec le faux modèle | E4 |
-| E11 | `mobile` : écran de ressenti, puis ouverture de l'après-séance (E10) | E8, E9, E10 |
-| E12 | `mobile` : notification du lendemain matin sur les douleurs, avec les boutons « Mieux », « Pareil », « Moins bien » et la file hors ligne de #311 | E11 |
+| #331 | `mobile` : écran de séance de salle ou de maison (séries à cocher, charge et répétitions modifiables, temps de repos, menu ⋮ : déplacer, reporter, sauter, remplacer) | #328, #329 |
+| #332 | `mobile` : sortie de course prévue (blocs) et écran « Ma sortie » | #328 |
+| #333 | `serveur` : tours lancés par l'appli (discussion « Entraînement · semaine N », consigne du serveur sans bulle du propriétaire), testés de bout en bout avec le faux modèle | #327 |
+| #334 | `mobile` : écran de ressenti, puis ouverture de l'après-séance (#333) | #331, #332, #333 |
+| #335 | `mobile` : notification du lendemain matin sur les douleurs, avec les boutons « Mieux », « Pareil », « Moins bien » et la file hors ligne de #311 | #334 |
 
 ## Lot 3 — Bilan et agenda
 
 | # | Issue | Dépend de |
 |---|---|---|
-| E13 | `mobile` : notification répétée du bilan (jour et heure du profil), qui ouvre le bilan (E10) | E10 |
-| E14 | `serveur` et `mobile` : séances envoyées dans l'agenda à la validation d'une semaine, et événement qui suit un déplacement | E4, #313, #314 |
-| E15 | `mobile` : parcours Maestro de l'entraînement (construire le programme, faire une séance, déplacer, fiche) | E8, E11 |
+| #336 | `mobile` : notification répétée du bilan (jour et heure du profil), qui ouvre le bilan (#333) | #333 |
+| #337 | `serveur` et `mobile` : séances envoyées dans l'agenda à la validation d'une semaine, et événement qui suit un déplacement | #327, #313, #314 |
+| #338 | `mobile` : parcours Maestro de l'entraînement (construire le programme, faire une séance, déplacer, fiche) | #331, #334 |
 
 ## Ordre de lancement
 
-1. E1 seul : tout en dépend.
-2. E2 et E3 en parallèle.
-3. E4 et E5 en parallèle.
-4. E6, E7, puis le lot 2, puis le lot 3. E14 attend que #313 et #314 soient faites.
+1. #324 seul : tout en dépend.
+2. #325 et #326 en parallèle.
+3. #327 et #328 en parallèle.
+4. #329, #330, puis le lot 2, puis le lot 3. #337 attend que #313 et #314 soient faites.
 
 ## Points ouverts, tranchés pendant la réalisation
 
