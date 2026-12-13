@@ -1,10 +1,13 @@
-import type { Action } from '@murphy/shared';
+import { MAX_REPEAT_COUNT, type Action } from '@murphy/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import {
   AccessibilityInfo,
+  DeviceEventEmitter,
+  ScrollView,
   StyleSheet,
   TextInput,
+  type ScrollViewInstance,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
@@ -69,6 +72,51 @@ async function settle(): Promise<void> {
 }
 
 const announcePolitely = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+// The ScrollView of React Native's Jest preset is a class whose methods are mocks, shared by
+// every instance.
+const scrollTo = jest.mocked(
+  (ScrollView as unknown as { prototype: Pick<ScrollViewInstance, 'scrollTo'> }).prototype.scrollTo,
+);
+
+/** Opens the keyboard over the bottom of an 800 px screen (Android listens to `did`). */
+async function showKeyboard(height: number): Promise<void> {
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY: 800 - height, width: 320, height },
+    startCoordinates: { screenX: 0, screenY: 800, width: 320, height },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardWillShow', event);
+    DeviceEventEmitter.emit('keyboardDidShow', event);
+    await Promise.resolve();
+  });
+}
+
+/** Lays an element out at a height of its parent, as the phone would. */
+async function layOut(testID: string, y: number, height: number): Promise<void> {
+  await fireEvent(screen.getByTestId(testID), 'layout', {
+    nativeEvent: { layout: { x: 0, y, width: 320, height } },
+    persist: () => undefined,
+  });
+}
+
+// The keyboard of a test never stays open for the next one.
+afterEach(async () => {
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY: 800, width: 320, height: 0 },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardWillHide', event);
+    DeviceEventEmitter.emit('keyboardDidHide', event);
+    await Promise.resolve();
+  });
+});
 
 beforeEach(() => {
   announcePolitely.mockClear();
@@ -981,6 +1029,55 @@ describe('la répétition dans le panneau « Modifier »', () => {
     expect(screen.queryByTestId('action-edit-repeat-end-never')).toBeNull();
   });
 
+  it('le clavier ouvert, le panneau s’arrête au-dessus de lui : « Enregistrer » reste en vue', async () => {
+    await openEdit(calendarRepeatAction());
+    await layOut('action-edit-veil', 0, 800);
+    await showKeyboard(300);
+
+    // En « padding », le voile laisse au clavier la part de l'écran qu'il couvre.
+    expect(screen.getByTestId('action-edit-veil')).toHaveStyle({ paddingBottom: 300 });
+  });
+
+  it.each([
+    ['la description', 'action-edit-description', 900],
+    ['le lieu', 'action-edit-location', 700],
+  ])('le clavier ouvert, les champs défilent jusqu’à %s', async (_name, testID, y) => {
+    await openEdit(calendarRepeatAction());
+    await layOut(testID, y, 88);
+    scrollTo.mockClear();
+    await fireEvent(screen.getByTestId(testID), 'focus');
+    await showKeyboard(300);
+
+    // Le champ, son intitulé au-dessus de lui, en haut de la zone qui défile.
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: y - 32, animated: true });
+
+    // La zone rétrécie au-dessus du clavier, le champ y est ramené encore.
+    scrollTo.mockClear();
+    await layOut('action-edit-fields', 0, 300);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: y - 32, animated: true });
+  });
+
+  it('le nombre de fois, puis le champ quitté : plus rien ne défile tout seul', async () => {
+    await openEdit(calendarRepeatAction());
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-end-count'));
+    await layOut('action-edit-repeat-count-row', 640, 44);
+    scrollTo.mockClear();
+    await fireEvent(screen.getByTestId('action-edit-repeat-count'), 'focus');
+    await showKeyboard(300);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 608, animated: true });
+
+    // Du nombre de fois au lieu, le clavier resté ouvert : le lieu est ramené à son tour.
+    await layOut('action-edit-location', 700, 44);
+    await fireEvent(screen.getByTestId('action-edit-repeat-count'), 'blur');
+    await fireEvent(screen.getByTestId('action-edit-location'), 'focus');
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 668, animated: true });
+
+    await fireEvent(screen.getByTestId('action-edit-location'), 'blur');
+    scrollTo.mockClear();
+    await layOut('action-edit-fields', 0, 280);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it('le panneau, plus long avec la répétition, défile ; « Enregistrer » reste en vue', async () => {
     await openEdit(calendarRepeatAction());
 
@@ -1085,9 +1182,34 @@ describe('la répétition dans le panneau « Modifier »', () => {
     await fireEvent.press(screen.getByTestId('action-edit-repeat-end-count'));
     await fireEvent.changeText(screen.getByTestId('action-edit-repeat-count'), '0');
     expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
-      'Le nombre de fois va de 1 à 730.',
+      `Le nombre de fois va de 1 à ${String(MAX_REPEAT_COUNT)}.`,
     );
     expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('une fin de répétition avant le début bloque « Enregistrer », et le dit', async () => {
+    await openEdit(calendarRepeatAction());
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-end-until'));
+    mockGivenDate.current = new Date(2026, 10, 30, 12, 0, 0, 0);
+    await fireEvent.press(screen.getByTestId('action-edit-repeat-until'));
+    await fireEvent.press(screen.getByTestId('action-edit-picker-set'));
+
+    expect(screen.getByTestId('action-edit-error')).toHaveTextContent(
+      'La fin de la répétition ne peut pas tomber avant le début.',
+    );
+    expect(screen.getByTestId('action-edit-save')).toBeDisabled();
+  });
+
+  it('offre l’intervalle proposé quand il passe 4 : « 6 semaines », coché', async () => {
+    const action = calendarRepeatAction();
+    await openEdit({
+      ...action,
+      args: { ...action.args, repeat: { frequency: 'weekly', interval: 6 } },
+    });
+
+    expect(screen.getByTestId('action-edit-repeat-interval-6')).toHaveTextContent('6 semaines');
+    expect(checked('action-edit-repeat-interval-6')).toBe(true);
+    expect(checked('action-edit-repeat-interval-1')).toBe(false);
   });
 
   it('la date déplacée emporte le jour de la répétition', async () => {

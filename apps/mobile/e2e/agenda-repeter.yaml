@@ -1,7 +1,9 @@
 # Un événement qui se répète (issue #313) : la carte « Nouvel événement » dit « À partir du »
 # premier jour, la ligne de répétition, et ce que chevauchent ses premières occurrences, avec leur
-# jour ; « Modifier » passe la répétition à toutes les 2 semaines, la carte revient avec la
-# nouvelle ligne ; « Créer » replie la carte en ligne « Créé · … ».
+# jour ; « Modifier » passe la répétition à toutes les 2 semaines, le lundi et le jeudi, et
+# ajoute une description tapée au clavier — « Enregistrer » reste en vue au-dessus de lui —, la
+# carte revient avec la nouvelle ligne ; « Créer » replie la carte en ligne « Créé · … », qui dit
+# la répétition.
 # « ajoute le sport chaque jeudi » fait lire le jour fixé au faux modèle, puis proposer le sport
 # chaque jeudi de 18 h à 21 h 30, qui chevauche la réunion de quartier
 # (E2E_CALENDAR_CREATE_REPEAT_TRIGGER, dans apps/server/test/e2eServer.ts).
@@ -51,7 +53,26 @@ env:
     id: action-edit-repeat-interval-2
 - tapOn:
     id: action-edit-repeat-interval-2
+# Les jours sont plus haut : le lundi s'ajoute au jeudi.
+- scrollUntilVisible:
+    element:
+      id: action-edit-repeat-day-1
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: action-edit-repeat-day-1
 - takeScreenshot: agenda-repetition-modifier
+# La description, tout en bas : tapée au clavier, puis « Enregistrer » touché sans fermer le
+# clavier — le panneau s'arrête au-dessus de lui.
+- scrollUntilVisible:
+    element:
+      id: action-edit-description
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: action-edit-description
+- inputText: Salle du gymnase
+- takeScreenshot: agenda-repetition-clavier
 - tapOn:
     id: action-edit-save
 - extendedWaitUntil:
@@ -60,7 +81,7 @@ env:
     timeout: 15000
 # La carte montre ce que le serveur a repris : la nouvelle répétition.
 - extendedWaitUntil:
-    visible: 'Toutes les 2 semaines, le jeudi · sans fin'
+    visible: 'Toutes les 2 semaines, le lundi et le jeudi · sans fin'
     timeout: 20000
 - assertNotVisible: 'Chaque semaine, le jeudi · sans fin'
 
@@ -70,7 +91,7 @@ env:
 - extendedWaitUntil:
     visible:
       id: action-line
-      text: 'Créé : Sport, jeudi 15 janvier, de 18 h à 21 h 30.*'
+      text: 'Créé : Sport, à partir du jeudi 15 janvier, de 18 h à 21 h 30 · Toutes les 2 semaines, le lundi et le jeudi · sans fin.*'
     timeout: 20000
 - assertNotVisible:
     id: action-card

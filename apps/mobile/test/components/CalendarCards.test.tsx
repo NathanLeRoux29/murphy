@@ -182,6 +182,47 @@ describe('la carte d’une création qui se répète', () => {
   });
 });
 
+describe('les agendas dont les chevauchements n’ont pas pu être lus', () => {
+  it('les nomme dans l’avertissement, avec les chevauchements trouvés ailleurs', async () => {
+    const action = calendarRepeatAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte d’agenda.');
+    await renderCards([
+      {
+        ...action,
+        proposal: {
+          ...action.proposal,
+          calendar: { ...card, uncheckedCalendars: ['Famille', 'Travail'] },
+        },
+      },
+    ]);
+
+    const warn = screen.getByTestId('action-card-warn');
+    expect(within(warn).getByText('Chevauche : Dentiste mar. 15 déc. 18 h–19 h')).toBeOnTheScreen();
+    expect(
+      within(warn).getByText('Chevauchements non vérifiés dans les agendas Famille et Travail.'),
+    ).toBeOnTheScreen();
+  });
+
+  it('avertit même sans chevauchement trouvé : rien n’est donné pour libre à tort', async () => {
+    const action = calendarAction();
+    const card = action.proposal.calendar;
+    if (card === undefined) throw new Error('Aucune carte d’agenda.');
+    await renderCards([
+      {
+        ...action,
+        proposal: { ...action.proposal, calendar: { ...card, uncheckedCalendars: ['Famille'] } },
+      },
+    ]);
+
+    const warn = screen.getByTestId('action-card-warn');
+    expect(
+      within(warn).getByText('Chevauchements non vérifiés dans l’agenda Famille.'),
+    ).toBeOnTheScreen();
+    expect(within(warn).queryByText(/Chevauche :/)).toBeNull();
+  });
+});
+
 describe('la carte d’une modification', () => {
   it('montre l’avant barré en gris, l’après dessous, lu « Avant : … Après : … »', async () => {
     await renderCards([calendarUpdateAction()]);

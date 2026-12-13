@@ -170,6 +170,18 @@ export function overlapsLine(
   }`;
 }
 
+/**
+ * What the card says of the calendars whose overlaps could not be read (a quota, a refusal of
+ * Google): named, never taken for free — the words of the server's own detail.
+ */
+export function uncheckedLine(names: readonly string[]): string {
+  const list =
+    names.length <= 1
+      ? `l’agenda ${names[0] ?? ''}`
+      : `les agendas ${names.slice(0, -1).join(', ')} et ${names.at(-1) ?? ''}`;
+  return `Chevauchements non vérifiés dans ${list}.`;
+}
+
 /** The card of the agenda an action writes with, `null` for any other action. */
 export function calendarCard(action: Action): CalendarCard | null {
   return action.proposal.calendar ?? null;
@@ -251,10 +263,20 @@ function lineTitle(card: CalendarCard): string {
   return `${title}, ${slotShort(shownEvent(card))}`;
 }
 
+/**
+ * The long slot screen readers say, with the repetition of a creation that repeats: « à partir
+ * du jeudi 15 janvier, de 18 h à 21 h 30 · Chaque semaine, le jeudi · sans fin » — a slot over
+ * several days already starts with « du », never doubled.
+ */
+function saidSlot(card: CalendarCard, slot: string): string {
+  if (card.operation !== 'create' || card.recurrence === undefined) return slot;
+  return `à partir ${slot.startsWith('du ') ? '' : 'du '}${slot} · ${card.recurrence}`;
+}
+
 /** What screen readers say of a folded line, after its lead: the long slot. */
 function lineLabel(card: CalendarCard, lead: string): string {
   const title = shownEvent(card).title ?? '(sans titre)';
-  return `${lead} : ${title}, ${slotLong(shownEvent(card))}. Ouvrir le détail`;
+  return `${lead} : ${title}, ${saidSlot(card, slotLong(shownEvent(card)))}. Ouvrir le détail`;
 }
 
 /**
@@ -277,7 +299,7 @@ export function calendarContent(action: Action, card: CalendarCard): ActionConte
         allDay: before.allDay ?? event.allDay,
       })} à ${slotLong(event)}`
     : slotLong(event);
-  const headerLabel = `${words.heading} : ${title}, ${span}`;
+  const headerLabel = `${words.heading} : ${title}, ${saidSlot(card, span)}`;
   const doneLine: FoldedLine = {
     mark: 'done',
     lead: words.doneLead,

@@ -193,6 +193,37 @@ describe('les lignes repliées des cartes de l’agenda', () => {
     expect(content.announcement).toBe('Événement créé');
   });
 
+  it('dit la répétition d’une création qui se répète, dans la ligne comme dans l’en-tête', () => {
+    const content = actionContent(calendarRepeatAction({ state: 'done' }));
+    expect(content.line?.label).toBe(
+      'Créé : Sport, à partir du mardi 8 décembre, de 18 h à 21 h 30 · ' +
+        'Chaque semaine, le mardi · sans fin. Ouvrir le détail',
+    );
+    expect(content.headerLabel).toBe(
+      'Nouvel événement : Sport, à partir du mardi 8 décembre, de 18 h à 21 h 30 · ' +
+        'Chaque semaine, le mardi · sans fin',
+    );
+  });
+
+  it('ne double pas le « du » d’une création sur plusieurs jours qui se répète', () => {
+    const action = calendarRepeatAction({ state: 'done' });
+    const card = cardOf(action);
+    const content = actionContent({
+      ...action,
+      proposal: {
+        ...action.proposal,
+        calendar: {
+          ...card,
+          event: { ...card.event, start: '2026-12-11', end: '2026-12-13', allDay: true },
+        },
+      },
+    });
+    expect(content.line?.label).toBe(
+      'Créé : Sport, à partir du vendredi 11 décembre au dimanche 13 décembre, toute la journée · ' +
+        'Chaque semaine, le mardi · sans fin. Ouvrir le détail',
+    );
+  });
+
   it('modifié et supprimé, avec le créneau visé, annoncé comme la maquette', () => {
     expect(actionContent(calendarUpdateAction({ state: 'done' })).line).toMatchObject({
       lead: 'Modifié',

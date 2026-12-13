@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { overlapsLine, slotLong, slotShort } from '../format/calendarCard';
+import { overlapsLine, slotLong, slotShort, uncheckedLine } from '../format/calendarCard';
 import { colors, fontFamily, fontSize, iconSize, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
 import { Icon } from './Icon';
@@ -136,10 +136,16 @@ export function CalendarCardBody({
       : undefined;
   const calendarName = (one: CalendarCardEvent['calendar']): string =>
     `Agenda ${one.name}${one.primary ? ' (principal)' : ''}`;
+  // Ce qui chevauche, puis les agendas qui n'ont pas pu être lus : jamais donnés pour libres.
   const warn =
-    card.operation === 'delete' || card.overlaps === undefined
-      ? null
-      : overlapsLine(card.overlaps, repeats);
+    card.operation === 'delete'
+      ? []
+      : [
+          ...(card.overlaps === undefined ? [] : [overlapsLine(card.overlaps, repeats)]),
+          ...(card.uncheckedCalendars === undefined
+            ? []
+            : [uncheckedLine(card.uncheckedCalendars)]),
+        ];
   return (
     <>
       {card.operation === 'update' && before?.title !== undefined && (
@@ -229,12 +235,18 @@ export function CalendarCardBody({
           </Row>
         )}
       </View>
-      {warn !== null && (
+      {warn.length > 0 && (
         <View testID={`${testID}-warn`} accessible style={styles.warn}>
           <View style={styles.warnIcon}>
             <Icon icon={TriangleAlert} size={iconSize.small} color={colors.warning} />
           </View>
-          <Text style={styles.warnText}>{warn}</Text>
+          <View style={styles.warnLines}>
+            {warn.map((line) => (
+              <Text key={line} style={styles.warnText}>
+                {line}
+              </Text>
+            ))}
+          </View>
         </View>
       )}
     </>
@@ -262,6 +274,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing[2],
   },
   warnIcon: { width: iconSize.small, marginTop: 1 },
+  warnLines: { flexShrink: 1, gap: 2 },
   warnText: {
     color: colors.warning,
     fontFamily: fontFamily.semiBold,

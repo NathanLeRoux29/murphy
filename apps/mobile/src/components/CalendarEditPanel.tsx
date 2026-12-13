@@ -1,6 +1,15 @@
-import type { ActionArgs, CalendarCard } from '@murphy/shared';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { MAX_REPEAT_COUNT, type ActionArgs, type CalendarCard } from '@murphy/shared';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type LayoutChangeEvent,
+  type ScrollViewInstance,
+} from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
 import {
@@ -23,6 +32,7 @@ import { announcePolitely } from './announcePolitely';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
 import { HIDDEN } from './common';
 import { CountedField } from './CountedField';
+import { useKeyboardShown } from './useKeyboardShown';
 import { useSender } from './useSender';
 
 /**
@@ -88,11 +98,17 @@ const PROBLEM_TEXTS = {
   end: 'La fin doit être après le début.',
 } as const;
 
+/** The text fields brought back in sight above the keyboard, below the title. */
+type TypedField = 'count' | 'location' | 'description';
+
+/** The room left above a field brought back in sight, for its label. */
+const LABEL_ROOM = 32;
+
 const REPEAT_PROBLEM_TEXTS = {
   weekdays: 'Choisis au moins un jour.',
   startDay: 'Le premier jour de l’événement doit être l’un des jours choisis.',
-  until: 'La fin de la répétition doit venir après le début.',
-  count: 'Le nombre de fois va de 1 à 730.',
+  until: 'La fin de la répétition ne peut pas tomber avant le début.',
+  count: `Le nombre de fois va de 1 à ${String(MAX_REPEAT_COUNT)}.`,
 } as const;
 
 /** The frequencies of the réglage « Répétition », as the mockup names them. */
@@ -187,6 +203,36 @@ export function CalendarEditPanel({
   const [repeatBefore] = useState<RepeatForm | null>(() => repeatForm(card, args));
   const [repeat, setRepeat] = useState<RepeatForm | null>(repeatBefore);
   const { busy, error, setError, send, close } = useSender<ActionOutcome>(onClose);
+  /** The fields that scroll, brought back to the one typed in when the keyboard covers it. */
+  const fields = useRef<ScrollViewInstance>(null);
+  /** Where each text field stands in the scrolled content, and the one typed in. */
+  const fieldTops = useRef(new Map<TypedField, number>());
+  const focused = useRef<TypedField | null>(null);
+  const keyboardShown = useKeyboardShown();
+
+  /** Scrolls the field typed in to the top of the scrolled zone, its label above it. */
+  function scrollToFocused() {
+    const top = focused.current === null ? undefined : fieldTops.current.get(focused.current);
+    if (!keyboardShown || top === undefined) return;
+    fields.current?.scrollTo({ y: Math.max(0, top - LABEL_ROOM), animated: true });
+  }
+
+  // The keyboard opens over the panel: the field typed in comes back in sight.
+  useEffect(scrollToFocused, [keyboardShown]);
+
+  function layOutField(field: TypedField, event: LayoutChangeEvent) {
+    fieldTops.current.set(field, event.nativeEvent.layout.y);
+  }
+
+  function focusField(field: TypedField) {
+    focused.current = field;
+    // From one field to another, the keyboard left open: the new one comes in sight too.
+    scrollToFocused();
+  }
+
+  function blurField(field: TypedField) {
+    if (focused.current === field) focused.current = null;
+  }
 
   /** What « Enregistrer » sends: the fields show exactly it. */
   const shown: CalendarForm = resolvedForm(form, endMode, duration);
@@ -250,7 +296,11 @@ export function CalendarEditPanel({
       {/* The fields scroll when the panel is taller than the screen — a creation that repeats
           brings its réglage —; the error and the buttons stay in sight below them. */}
       <ScrollView
+        ref={fields}
         testID="action-edit-fields"
+        onLayout={() => {
+          scrollToFocused();
+        }}
         style={styles.fields}
         contentContainerStyle={styles.fieldsContent}
         keyboardShouldPersistTaps="handled"
@@ -575,9 +625,21 @@ export function CalendarEditPanel({
                   </Pressable>
                 )}
                 {repeat.end === 'count' && (
-                  <View style={styles.countRow}>
+                  <View
+                    testID="action-edit-repeat-count-row"
+                    onLayout={(layout) => {
+                      layOutField('count', layout);
+                    }}
+                    style={styles.countRow}
+                  >
                     <TextInput
                       testID="action-edit-repeat-count"
+                      onFocus={() => {
+                        focusField('count');
+                      }}
+                      onBlur={() => {
+                        blurField('count');
+                      }}
                       accessibilityLabel="Nombre de fois"
                       style={[sheetStyles.input, styles.count]}
                       value={repeat.count}
@@ -599,6 +661,15 @@ export function CalendarEditPanel({
         <Text style={styles.label}>Lieu</Text>
         <TextInput
           testID="action-edit-location"
+          onLayout={(layout) => {
+            layOutField('location', layout);
+          }}
+          onFocus={() => {
+            focusField('location');
+          }}
+          onBlur={() => {
+            blurField('location');
+          }}
           accessibilityLabel="Lieu"
           style={sheetStyles.input}
           value={form.location}
@@ -646,6 +717,15 @@ export function CalendarEditPanel({
         <Text style={styles.label}>Description</Text>
         <TextInput
           testID="action-edit-description"
+          onLayout={(layout) => {
+            layOutField('description', layout);
+          }}
+          onFocus={() => {
+            focusField('description');
+          }}
+          onBlur={() => {
+            blurField('description');
+          }}
           accessibilityLabel="Description"
           style={[sheetStyles.input, styles.description]}
           value={form.description}
