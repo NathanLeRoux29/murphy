@@ -14,13 +14,13 @@ import type {
  * starts on Monday 14 December 2026; the week on show is its third, from Monday 28 December.
  */
 
-export const PROGRAM_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
+const PROGRAM_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 export const KNEE_ID = 'a1b2c3d4-0000-4000-8000-0000000000a1';
 export const BACK_ID = 'a1b2c3d4-0000-4000-8000-0000000000a2';
 export const SQUAT_ID = 'a1b2c3d4-0000-4000-8000-0000000000e1';
 
 /** A session id, from its number. */
-export function sessionId(n: number): string {
+function sessionId(n: number): string {
   return `a1b2c3d4-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 }
 

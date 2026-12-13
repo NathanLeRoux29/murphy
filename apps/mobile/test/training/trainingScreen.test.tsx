@@ -603,6 +603,24 @@ describe('onglet Profil', () => {
     expect(await screen.findByText('Cheville gauche')).toBeOnTheScreen();
   });
 
+  it('« Suivant » passe au champ suivant, « OK » au dernier envoie la douleur', async () => {
+    const requests = await openProfile();
+    const posts = () => requests.filter((request) => request.method === 'POST');
+
+    await press('Ajouter une douleur');
+    await fireEvent.changeText(screen.getByTestId('training-pain-zone'), 'Cheville gauche');
+    await fireEvent(screen.getByTestId('training-pain-zone'), 'submitEditing');
+    await fireEvent(screen.getByTestId('training-pain-since'), 'submitEditing');
+    expect(posts()).toHaveLength(0);
+
+    await fireEvent(screen.getByTestId('training-pain-trigger'), 'submitEditing');
+
+    await waitFor(() => {
+      expect(posts()).toHaveLength(1);
+    });
+    expect(nth(posts(), 0).body).toEqual({ zone: 'Cheville gauche', since: null, trigger: null });
+  });
+
   it('« Suivre » attend une zone', async () => {
     const requests = await openProfile();
 
