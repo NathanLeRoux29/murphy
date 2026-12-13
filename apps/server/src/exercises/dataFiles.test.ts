@@ -63,6 +63,12 @@ describe('data/exercises.fr.json', () => {
     }
   });
 
+  it('gives every exercise its own short name, 70 characters at most', () => {
+    const names = Object.values(translations.exercises).map((entry) => entry.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const name of names) expect(length(name), name).toBeLessThanOrEqual(70);
+  });
+
   it('names the muscles and the equipment in short French', () => {
     for (const term of [
       ...Object.values(translations.muscles),

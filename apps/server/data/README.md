@@ -18,7 +18,7 @@ Les modifications par rapport à l'original :
 - les noms, les étapes et les conseils traduits en français, au tutoiement ; les pouces et les pieds convertis en centimètres et en mètres ; les fautes évidentes de l'anglais corrigées ; les restes de balises HTML (`<h3>`, `&nbsp;`) retirés ;
 - les `tips` d'Everkinetic qui mettent en garde contre un défaut d'exécution sont devenus des **erreurs à éviter** ; les autres sont devenus une dernière étape « Conseil : … » ;
 - pour une quarantaine d'exercices très courants (squats, soulevés de terre, développés, pompes, tractions, tirages, rowings, curls, fentes, dips, extensions des triceps à la poulie, crunch, élévations latérales, presse à cuisses), des erreurs à éviter classiques ont été **ajoutées pour Murphy** : Everkinetic n'en donne pas. Les autres exercices n'ont que celles tirées des `tips`, ou aucune ;
-- aucun nom de personne : les attributions retirées des étapes, et les exercices qui portent le nom d'une personne (et la machine guidée) renommés de façon descriptive, leur slug d'Everkinetic gardé ;
+- aucun nom de personne : les attributions retirées des étapes, et les exercices qui portent le nom d'une personne (et la barre guidée) renommés de façon descriptive, leur slug d'Everkinetic gardé ;
 - deux paires d'exercices identiques chez Everkinetic portent un nom français suivi de « (variante) ».
 
 Un exercice absent de `exercises.fr.json` garde son texte anglais d'Everkinetic, marqué « non traduit » (`translated: false`).
