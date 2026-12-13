@@ -65,6 +65,9 @@ describe('section finale de sources qui ne fait que répéter les sources affich
     ['les sites seuls, sans numéro', 'Sources :\n- Le Monde\n- Météo-France'],
     ['un tableau', '**Sources**\n\n| N° | Source |\n| --- | --- |\n| [1] | Le Monde |'],
     ['un titre sans rien dessous', '**Sources :**'],
+    ['le site et le titre, sans numéro', '**Sources :**\n- Le Monde — Tempête sur la Bretagne'],
+    ['plusieurs sites sur une ligne, sans numéro', 'Sources :\n- Le Monde, Météo-France'],
+    ['des lignes qui commencent par le numéro', '## Sources\n\n[1] Le Monde\n[2] Météo-France'],
   ])('masque la section : %s', (_case, section) => {
     expect(done(`${BODY}\n\n${section}`)).toBe(BODY);
   });
@@ -163,6 +166,37 @@ describe('section finale de sources gardée', () => {
     expect(done(text)).toBe(text);
   });
 
+  it('garde une liste sans numéro qui ne nomme aucun site, même si ses mots sont dans une adresse', () => {
+    const food: ReplySource[] = [
+      {
+        kind: 'web',
+        number: 1,
+        url: 'https://sante.exemple.test/vitamine-d/poissons-gras-oeufs-champignons',
+        title: 'Où trouver la vitamine D',
+        site: 'sante.exemple.test',
+      },
+      {
+        kind: 'web',
+        number: 2,
+        url: 'https://nutrition.exemple.test/vitamine-d',
+        title: 'La vitamine D',
+        site: 'nutrition.exemple.test',
+      },
+    ];
+    const text =
+      'La vitamine D se trouve surtout dans quelques aliments [1][2] :\n\n**Sources :**\n- Poissons gras\n- Oeufs\n- Champignons';
+    expect(done(text, food)).toBe(text);
+  });
+
+  it('lit vite une entrée pleine de crochets ouverts', () => {
+    const entries = Array.from({ length: 100 }, () => `- ${'['.repeat(2900)}](crochets`).join('\n');
+    const text = `${BODY}\n\nSources :\n${entries}`;
+    const before = performance.now();
+    expect(done(text)).toBe(text);
+    expect(streaming(text)).toBe(BODY);
+    expect(performance.now() - before).toBeLessThan(250);
+  });
+
   it('masque une liste aérée, un élément par paragraphe', () => {
     expect(done(`${BODY}\n\n## Sources\n\n1. [1] Le Monde\n\n2. [2] Météo-France`)).toBe(BODY);
   });
@@ -253,6 +287,21 @@ describe('pendant que la réponse arrive', () => {
     expect(streaming(text)).toBe(text);
   });
 
+  it.each([['**Sources**\n\nLes sources du Nil'], ['## Sources\n\nLe Nil Blanc [1]\n']])(
+    'montre aussitôt un paragraphe sous un titre seul : %s',
+    (tail) => {
+      const text = `${BODY}\n\n${tail}`;
+      expect(streaming(text)).toBe(text);
+    },
+  );
+
+  it.each([['- [1'], ['1'], ['[1'], ['|']])(
+    'attend un élément de liste en cours sous un titre seul : %s',
+    (start) => {
+      expect(streaming(`${BODY}\n\n## Sources\n\n${start}`)).toBe(BODY);
+    },
+  );
+
   it('cache un trait suivi d’une ligne d’espaces insécables', () => {
     expect(streaming(`${BODY}\n\n---\n\u00a0`)).toBe(BODY);
   });
@@ -320,6 +369,11 @@ describe('pendant que la réponse arrive', () => {
       `# Météo\n\nSources : le vent vient de l’ouest [1].\n\nIl fera 12 degrés à Brest [2].\n\nPense au parapluie.`,
     ],
     ['une réponse qui commence par une liste de sources', 'Références\n- [1] Le Monde\nSources :'],
+    [
+      'un paragraphe sous un titre seul',
+      `${BODY}\n\n**Sources**\n\nLes sources du Nil sont deux rivières [1].`,
+    ],
+    ['un paragraphe qui commence par un numéro', `${BODY}\n\n## Sources\n\n12 degrés à Brest [2].`],
     ['une liste aérée', `${BODY}\n\n## Sources\n\n1. [1] Le Monde\n\n2. [2] Météo-France`],
   ])('ne fait jamais clignoter : %s', (_case, text) => {
     expectNoBlink(text);

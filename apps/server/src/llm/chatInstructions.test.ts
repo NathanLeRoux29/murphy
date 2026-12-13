@@ -16,6 +16,7 @@ import {
   CALENDAR_INSTRUCTIONS,
   CALENDAR_UNAVAILABLE,
   chatInstructions,
+  CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS,
   CONVERSATION_SEARCH_INSTRUCTIONS,
   LISTS_INSTRUCTIONS,
   MEMORY_CARD_END,
@@ -113,7 +114,7 @@ describe('chatInstructions', () => {
       db.close();
     });
     expect(chatInstructions(db, { webSearch: true, conversationSearch: true })).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS}`,
     );
   });
 
@@ -135,7 +136,7 @@ describe('chatInstructions', () => {
         MEMORY_INSTRUCTIONS,
         memoryCardSection(card),
         WEB_SEARCH_INSTRUCTIONS,
-        CONVERSATION_SEARCH_INSTRUCTIONS,
+        CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS,
       ].join('\n\n'),
     );
   });
@@ -253,6 +254,19 @@ describe('WEB_SEARCH_INSTRUCTIONS', () => {
 });
 
 describe('the list of the sources (#229)', () => {
+  it('is said once when both searches are on: the block of the conversations leaves it out', () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    const both = chatInstructions(db, { webSearch: true, conversationSearch: true });
+    expect(both.split('liste de sources')).toHaveLength(2);
+    expect(CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS).not.toContain('liste de sources');
+    expect(CONVERSATION_SEARCH_INSTRUCTIONS.split('\n')).toEqual(
+      expect.arrayContaining(CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS.split('\n')),
+    );
+  });
+
   // The app shows the cited sources under the reply: a list written by the model shows them
   // twice, with its own numbers.
   for (const [name, block] of [
@@ -262,7 +276,15 @@ describe('the list of the sources (#229)', () => {
     it(`${name} forbids a list of the sources, which the app already shows, and keeps the [n]`, () => {
       const rule = block.split('\n').find((line) => line.includes('liste de sources'));
       expect(rule).toBeDefined();
-      for (const part of ["N'écris jamais", 'déjà', 'sous ta réponse', '[n]', 'dans le texte']) {
+      for (const part of [
+        "N'écris jamais",
+        'déjà',
+        'sous ta réponse',
+        '[n]',
+        'dans le texte',
+        "sauf l'adresse si l'utilisateur la demande",
+        "s'il demande tes sources, renvoie-le à la liste sous ta réponse",
+      ]) {
         expect(rule).toContain(part);
       }
     });
@@ -286,7 +308,7 @@ describe('REPORT_ISSUE_INSTRUCTIONS', () => {
         LISTS_INSTRUCTIONS,
         REMINDERS_INSTRUCTIONS,
         WEB_SEARCH_INSTRUCTIONS,
-        CONVERSATION_SEARCH_INSTRUCTIONS,
+        CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS,
         REPORT_ISSUE_INSTRUCTIONS,
       ].join('\n\n'),
     );
@@ -300,7 +322,7 @@ describe('REPORT_ISSUE_INSTRUCTIONS', () => {
         LISTS_INSTRUCTIONS,
         REMINDERS_INSTRUCTIONS,
         WEB_SEARCH_INSTRUCTIONS,
-        CONVERSATION_SEARCH_INSTRUCTIONS,
+        CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS,
         REPORT_ISSUE_UNAVAILABLE,
       ].join('\n\n'),
     );
@@ -430,7 +452,7 @@ describe('CALENDAR_INSTRUCTIONS', () => {
         LISTS_INSTRUCTIONS,
         REMINDERS_INSTRUCTIONS,
         WEB_SEARCH_INSTRUCTIONS,
-        CONVERSATION_SEARCH_INSTRUCTIONS,
+        CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS,
         CALENDAR_INSTRUCTIONS,
         REPORT_ISSUE_INSTRUCTIONS,
       ].join('\n\n'),

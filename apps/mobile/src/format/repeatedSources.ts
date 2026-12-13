@@ -45,8 +45,12 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /** The marks of a list item or a quote before an entry of the section. */
 const ENTRY_MARKS = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?/;
 
-/** A Markdown link or image, its address apart. */
-const LINK = /(!?)\[([^\]]*)\]\([ \t]*<?([^)\s>]*)>?(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\)/g;
+/**
+ * A Markdown link or image, its address apart. Its text holds no `[`, so that a line full of them
+ * is read in linear time (a citation in a link is already rewritten by `renumberCitations`).
+ */
+const LINK =
+  /(!?)\[([^[\]\n]{0,500})\]\([ \t]*<?([^)\s>]{0,2100})>?(?:[ \t]+(?:"[^"\n]{0,500}"|'[^'\n]{0,500}'))?[ \t]*\)/g;
 
 /** An address written out: the pill never shows one, the owner may have asked for it. */
 const ADDRESS = /https?:\/\//i;
@@ -181,22 +185,41 @@ function entryShape(entry: string): string | undefined {
   return rest;
 }
 
-/** Whether all the words are those of the sources, their names cut into words, or linking ones. */
-function onlySourceWords(words: readonly string[], known: Known): boolean {
+/** How the words of an entry stand against the sources. */
+interface Reading {
+  /** All are those of the sources, their names cut into words, or linking ones. */
+  only: boolean;
+  /** One of them at least names a site of the sources (`lemonde`, « Le Monde »). */
+  site: boolean;
+  /** All are linking ones (`N°`, « Source »): the entry says nothing. */
+  linking: boolean;
+}
+
+function readWords(words: readonly string[], known: Known): Reading {
+  let site = false;
+  let linking = true;
   for (let at = 0; at < words.length;) {
+    const word = words[at] ?? '';
     let next = at + 1;
-    // A site's name cut into words: « Le Monde », « Météo France ».
-    for (let end = Math.min(words.length, at + MAX_NAME_WORDS); end > at + 1; end -= 1) {
+    // A site's name, whole or cut into words: « lemonde », « Le Monde », « Météo France ».
+    for (let end = Math.min(words.length, at + MAX_NAME_WORDS); end > at; end -= 1) {
       if (known.names.has(words.slice(at, end).join(''))) {
         next = end;
+        site = true;
         break;
       }
     }
-    const word = words[at] ?? '';
-    if (next === at + 1 && !LINKING_WORDS.has(word) && !known.words.has(word)) return false;
+    if (next === at + 1 && !known.names.has(word)) {
+      if (!LINKING_WORDS.has(word)) linking = false;
+      if (!LINKING_WORDS.has(word) && !known.words.has(word)) {
+        return { only: false, site, linking: false };
+      }
+    } else {
+      linking = false;
+    }
     at = next;
   }
-  return true;
+  return { only: true, site, linking };
 }
 
 /**
@@ -233,22 +256,29 @@ function repeatsSources(entry: string, cited: readonly ReplySource[], single: bo
   }
   words += shown.slice(shownUpTo);
   if (single && named.size > 1) return false;
-  return onlySourceWords(wordsOf(words), knownOf(named.size > 0 ? [...named] : cited));
+  if (named.size > 0) return readWords(wordsOf(words), knownOf([...named])).only;
+  // Named by its words only: the name of a site must be among them, the words of the titles and
+  // the addresses come only in addition (« Poissons gras » is no source, even in an address).
+  const reading = readWords(wordsOf(words), knownOf(cited));
+  return reading.linking || (reading.only && reading.site);
 }
+
+/** An item of a list: a bullet, a number, a row of a table, or a line opened by a citation. */
+const LIST_ITEM = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]|\||\[\d)/;
+
+/** What an item of a list looks like while its first characters are being written. */
+const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)]?|\[)$/;
 
 /** Whether a line is an item of a list, or may still become one while it is being written. */
 function isListItem(line: string, written: boolean): boolean {
-  return (
-    written
-      ? /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/
-      : /^ {0,3}(?:[-*+]|\d{1,9}[.)]?)$|^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/
-  ).test(line);
+  if (LIST_ITEM.test(line)) return true;
+  return !written && LIST_ITEM_START.test(line);
 }
 
 /**
  * Whether the lines under a title are laid out as a list of sources: one entry per line, the title
- * itself one when a colon opens it (`Sources : [1]`). A blank line may only part two items of a
- * list: a paragraph after it goes on with the reply. `writing` is the line being written, if any.
+ * itself one when a colon opens it (`Sources : [1]`). A blank line may only part a title alone
+ * and an item of a list, or two items: a paragraph after it goes on with the reply. `writing` is the line being written, if any.
  */
 function laidOutAsList(rest: string, body: readonly Line[], writing: string | undefined): boolean {
   let previous: string | undefined = rest.trim() === '' ? undefined : rest;
@@ -260,6 +290,9 @@ function laidOutAsList(rest: string, body: readonly Line[], writing: string | un
       blank = true;
       continue;
     }
+    // Under a title alone, only an item of a list may come after a blank line; after an entry,
+    // only an item after another.
+    if (blank && previous === undefined && !isListItem(text, written)) return false;
     if (blank && previous !== undefined) {
       const items = previous !== rest && isListItem(previous, true) && isListItem(text, written);
       if (!items) return false;
@@ -356,8 +389,9 @@ function citedIn(text: string): Set<number> {
  * « **Sources** », « ## Références »…) when it only repeats sources the app already shows under
  * the reply and the text above already cites, nor the thematic break that sets it apart. A section
  * that says anything else (a link to another page, an address, a source the text does not cite,
- * a line naming several sources, a heading, paragraphs instead of a list) is kept, and the rest of
- * the reply is never touched.
+ * a line of a list citing several sources by number or link, an entry without any that names no
+ * site, a heading, paragraphs instead of a list) is kept, and the rest of the reply is never
+ * touched. A line naming several sites by their names only repeats them: it goes.
  *
  * While the reply is still coming (`complete` false), the sources it cites are not all known yet:
  * a final section stays hidden as long as nothing in it rules it out whatever the sources, and is
