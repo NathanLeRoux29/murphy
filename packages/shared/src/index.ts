@@ -15,3 +15,5 @@ export * from './readEach';
 export * from './reminders';
 export * from './streamEvents';
 export * from './text';
+export * from './training';
+export * from './trainingCards';

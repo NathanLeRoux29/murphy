@@ -41,7 +41,7 @@ export const reminderTextSchema = z
  * A day of the week, as `Date.getDay()` numbers them in the reminder's time zone: `0` is Sunday,
  * `6` is Saturday.
  */
-const weekdaySchema = z.number().int().min(0).max(6);
+export const weekdaySchema = z.number().int().min(0).max(6);
 
 /** The days of the week a weekly reminder rings on, each one at most once. */
 export const reminderWeekdaysSchema = z
