@@ -141,6 +141,109 @@ describe('liste des messages', () => {
     expect(position?.disabled).not.toBe(true);
   });
 
+  describe('la dernière cellule qui grandit', () => {
+    /** The height FlashList measured for each cell, by index. */
+    const heights = new Map<number, number>();
+
+    beforeEach(() => {
+      heights.clear();
+      mockGetLayout.mockImplementation((index) => {
+        const height = heights.get(index);
+        return height === undefined ? undefined : { x: 0, y: index * 300, width: 400, height };
+      });
+    });
+
+    /** FlashList has measured the cells again and committed their layout. */
+    async function commitLayout() {
+      await act(() => {
+        lastProps().onCommitLayoutEffect?.();
+      });
+    }
+
+    /** The list scrolled so that its top edge is `y` px below the top of 3 000 px of content. */
+    async function scrollTo(y: number): Promise<void> {
+      await fireEvent.scroll(screen.getByTestId('message-list'), {
+        nativeEvent: {
+          contentOffset: { x: 0, y },
+          contentSize: { width: 400, height: 3_000 },
+          layoutMeasurement: { width: 400, height: 600 },
+        },
+      });
+    }
+
+    it('suit le bas quand une carte agrandit d’un coup la réponse, la liste étant en bas', async () => {
+      // FlashList ne suit le bas que si la cellule grandit de moins d'un cinquième d'écran, et
+      // seulement loin d'un défilement (100 ms) : une carte qui arrive d'un coup lui échappe.
+      heights.set(1, 200);
+      await render(<MessageList onCopy={jest.fn()} />);
+      await commitLayout();
+      expect(mockScrollToEnd).not.toHaveBeenCalled();
+
+      heights.set(1, 900);
+      await commitLayout();
+
+      expect(mockScrollToEnd).toHaveBeenCalledTimes(1);
+      expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: true });
+      // Une mise en page de plus, sans croissance : rien.
+      await commitLayout();
+      expect(mockScrollToEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it('ne bouge pas quand l’utilisateur est remonté lire plus haut', async () => {
+      heights.set(1, 200);
+      await render(<MessageList onCopy={jest.fn()} />);
+      await commitLayout();
+      await scrollTo(1_000);
+
+      heights.set(1, 900);
+      await commitLayout();
+
+      expect(mockScrollToEnd).not.toHaveBeenCalled();
+    });
+
+    it('ne bouge pas quand c’est une autre cellule qui grandit', async () => {
+      heights.set(0, 100);
+      heights.set(1, 200);
+      await render(<MessageList onCopy={jest.fn()} />);
+      await commitLayout();
+
+      heights.set(0, 700);
+      await commitLayout();
+
+      expect(mockScrollToEnd).not.toHaveBeenCalled();
+    });
+
+    it('laisse en place le message cité, ouvert depuis une autre discussion', async () => {
+      heights.set(1, 200);
+      await render(<MessageList onCopy={jest.fn()} citedMessage="a1" />);
+      await commitLayout();
+
+      heights.set(1, 900);
+      await commitLayout();
+
+      expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+      expect(mockScrollToEnd).not.toHaveBeenCalled();
+    });
+
+    it('un nouveau dernier message n’est pas une croissance : FlashList le suit déjà', async () => {
+      heights.set(1, 200);
+      await render(<MessageList onCopy={jest.fn()} />);
+      await commitLayout();
+
+      await act(() => {
+        showMessages(
+          chat('u1', 'user', 'Question'),
+          chat('a1', 'assistant', 'Réponse'),
+          chat('u2', 'user', 'Autre question'),
+        );
+      });
+      heights.set(2, 900);
+      await commitLayout();
+
+      expect(mockScrollToEnd).not.toHaveBeenCalled();
+    });
+  });
+
   it('range les cellules par rôle, pour ne recycler une bulle qu’en bulle', async () => {
     await render(<MessageList onCopy={jest.fn()} />);
 
@@ -484,11 +587,20 @@ describe('sources sous une réponse', () => {
                 x: 0,
                 y: 300,
                 width: 400,
-                height: screen.queryByTestId('source-1') === null ? 200 : 400,
+                height: sourcesOpen() ? 400 : 200,
               }
             : undefined,
         );
       });
+
+      /** Whether the list of sources is open — closed while the first render is under way. */
+      function sourcesOpen(): boolean {
+        try {
+          return screen.queryByTestId('source-1') !== null;
+        } catch {
+          return false;
+        }
+      }
 
       /** FlashList has measured the cells again and committed their layout. */
       async function commitLayout() {
@@ -508,9 +620,10 @@ describe('sources sous une réponse', () => {
         expect(mockScrollToIndex).toHaveBeenCalledWith(
           expect.objectContaining({ index: 1, viewPosition: 1 }),
         );
-        // Une mise en page suivante ne fait plus défiler.
+        // Une mise en page suivante ne fait plus défiler, et la liste ne file pas tout en bas.
         await commitLayout();
         expect(mockScrollToIndex).toHaveBeenCalledTimes(1);
+        expect(mockScrollToEnd).not.toHaveBeenCalled();
       });
 
       it('ne défile pas quand la liste dépliée est déjà à l’écran', async () => {

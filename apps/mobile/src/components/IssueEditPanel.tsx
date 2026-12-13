@@ -148,5 +148,5 @@ const styles = StyleSheet.create({
     fontSize: fontSize.body,
   },
   kindTextChecked: { color: colors.accent },
-  body: { minHeight: BODY_MIN_HEIGHT, paddingVertical: spacing[2] },
+  body: { flexShrink: 1, minHeight: BODY_MIN_HEIGHT, paddingVertical: spacing[2] },
 });

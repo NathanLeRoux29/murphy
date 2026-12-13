@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -47,9 +47,14 @@ export function BottomSheet({
       onRequestClose={onClose}
     >
       {/* Dims the whole screen, the corners beside the rounded panel too. The panel comes first,
-          for screen readers; at the bottom, the reversed direction draws it there. */}
-      <View
+          for screen readers; at the bottom, the reversed direction draws it there. At the top,
+          the veil leaves the keyboard the part of the screen it covers: a panel taller than
+          what is left shrinks above it, its buttons in sight — whether or not the window makes
+          room for the keyboard, « padding » counts only what it really covers. */}
+      <KeyboardAvoidingView
         testID={`${testID}-veil`}
+        behavior="padding"
+        enabled={atTop}
         style={[styles.veil, atTop ? styles.veilTop : styles.veilBottom]}
       >
         <View
@@ -78,7 +83,7 @@ export function BottomSheet({
           style={styles.backdrop}
           onPress={onClose}
         />
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -151,6 +156,8 @@ const styles = StyleSheet.create({
   veilBottom: { flexDirection: 'column-reverse' },
   backdrop: { flex: 1 },
   sheet: {
+    // Never taller than the screen: a long content shrinks with it, and scrolls when it can.
+    flexShrink: 1,
     gap: spacing[2],
     paddingHorizontal: spacing[4],
     paddingTop: spacing[4],

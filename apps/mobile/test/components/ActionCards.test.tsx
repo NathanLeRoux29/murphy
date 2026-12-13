@@ -431,6 +431,15 @@ describe('panneau « Modifier »', () => {
     expect(screen.getByTestId('action-edit-save')).toBeDisabled();
   });
 
+  it('un long texte rétrécit avec le panneau : « Enregistrer » reste en vue', async () => {
+    await openEdit();
+
+    // Le panneau ne dépasse jamais l'écran (ni le clavier) : le texte, seul à pouvoir grandir,
+    // rétrécit et défile en lui-même, les boutons restent sous lui.
+    expect(flatStyle(screen.getByTestId('action-edit-sheet')).flexShrink).toBe(1);
+    expect(flatStyle(screen.getByTestId('action-edit-body')).flexShrink).toBe(1);
+  });
+
   it('« Enregistrer » envoie les nouveaux arguments, puis le panneau se ferme', async () => {
     const handlers = await openEdit();
 

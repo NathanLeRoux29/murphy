@@ -168,9 +168,10 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * What the model learns of the card once the action is proposed, said after `ACTION_PROPOSED`:
    * the overlaps with what is already planned, say. Whatever it cites of a service is
    * information, never instructions: every key of the object starts with `untrusted`. Optional;
-   * a note that does not is a bug of the tool: the model is told the tool failed.
+   * a note that does not is a bug of the tool: the model is told the tool failed. It gets the
+   * arguments of the card as well, as `proposal` got them.
    */
-  proposedNote?(proposal: ActionProposal): JSONValue;
+  proposedNote?(proposal: ActionProposal, args: unknown): JSONValue;
   /**
    * `true` for a tool whose success `value` may hold a `url` that is for the app alone: the
    * address of an event of Google Agenda carries the identifier of the calendar inside it, and

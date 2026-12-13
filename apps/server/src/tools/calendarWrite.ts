@@ -1,5 +1,6 @@
 import {
   calendarRefSchema,
+  calendarRepeatSchema,
   isVisibleText,
   type CalendarCard,
   type CalendarCardBefore,
@@ -31,7 +32,11 @@ import {
   instantOfEvent,
   instantOfStamp,
   overlapsLine,
-  overlapsOf,
+  overlapsOfSlots,
+  uncheckedLine,
+  uncheckedOf,
+  type SlotsOverlaps,
+  type UncheckedCalendars,
   periodOf,
   recurrenceText,
   resultLink,
@@ -43,6 +48,13 @@ import {
   type SnapshotEntry,
 } from './calendarCard.js';
 import { calendarRefs } from './calendarEvents.js';
+import {
+  firstOccurrences,
+  repeatProblem,
+  repeatRule,
+  repeatText,
+  type RepeatProblem,
+} from './calendarRepeat.js';
 import { absentIfBlank } from './blankArgument.js';
 import { shortened } from '../text.js';
 import { GoogleError } from '../google/http.js';
@@ -139,6 +151,41 @@ const ALL_DAY_SWITCH =
   'step. The owner may do it in Google Calendar.';
 const ALL_DAY_SWITCH_FOR_OWNER =
   'Pour passer toute la série en journée entière ou l’inverse, modifie-la dans Google Agenda.';
+/** What a repetition that does not go together says, to the model and to the owner. */
+const REPEAT_PROBLEMS: Record<RepeatProblem, { forModel: string; forOwner: string }> = {
+  weekdays: {
+    forModel: 'weekdays go with a weekly repetition only.',
+    forOwner: 'les jours de la semaine ne vont qu’avec « Chaque semaine ».',
+  },
+  untilAndCount: {
+    forModel: 'it ends at a day (until) or after a number of times (count), never both.',
+    forOwner: 'elle finit à une date ou après un nombre de fois, pas les deux.',
+  },
+  untilBeforeStart: {
+    forModel: 'its end (until) comes before the start of the event.',
+    forOwner: 'sa fin tombe avant le début de l’événement.',
+  },
+  startDay: {
+    forModel:
+      'the day of the start is none of its weekdays: start the event on one of them, or add ' +
+      'the day of the start to them.',
+    forOwner: 'le premier jour de l’événement doit être l’un des jours choisis.',
+  },
+  longerThanGap: {
+    forModel: 'the event lasts longer than the time between two occurrences.',
+    forOwner: 'l’événement dure plus longtemps que l’écart entre deux répétitions.',
+  },
+};
+
+/** How many occurrences of a new event that repeats the overlaps are looked for on. */
+const REPEAT_OVERLAP_OCCURRENCES = 4;
+
+/** Every null a model sends inside the settings of a repetition, read as absent. */
+function withoutNulls(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null));
+}
+
 const UNREADABLE_CUT =
   'Not carried out: the occurrence the action acts on could not be read back. The series may ' +
   'have been shortened already; check the agenda before asking again.';
@@ -280,6 +327,13 @@ const createParameters = z.object({
     .describe(
       'Reference of the calendar to create the event in (cal-…), one calendar_events listed as ' +
         "writable. The owner's primary calendar when left out.",
+    ),
+  repeat: z
+    .preprocess(withoutNulls, calendarRepeatSchema)
+    .nullish()
+    .describe(
+      'Only when the owner asks for an event that repeats: how it repeats, from the start on. ' +
+        'Plain settings, never a rule: the server writes the rule. Left out, the event happens once.',
     ),
 });
 
@@ -425,6 +479,8 @@ function createDetail(
   args: CreateArgs,
   entry: SnapshotEntry,
   overlaps: CalendarCard['overlaps'],
+  recurrence: string | undefined,
+  unchecked: UncheckedCalendars | undefined,
 ): string {
   const where = args.location === undefined ? '' : `, à ${args.location}`;
   const event = args.allDay
@@ -436,8 +492,10 @@ function createDetail(
       : `le ${frenchDay(args.start.slice(0, 10))}`;
   const lines = [
     `Créer « ${args.title} » ${day}, ${event}${where} (agenda ${entry.name}).`,
+    ...(recurrence === undefined ? [] : [`Répétition : ${recurrence}.`]),
     ...(args.description === undefined ? [] : [`Description : ${args.description}`]),
-    ...(overlaps === undefined ? [] : [overlapsLine(overlaps)]),
+    ...(overlaps === undefined ? [] : [overlapsLine(overlaps, recurrence !== undefined)]),
+    ...(unchecked === undefined ? [] : [uncheckedLine(unchecked)]),
   ];
   return lines.join('\n');
 }
@@ -504,15 +562,30 @@ export function createCalendarCreateTool({
         `Not proposed: the event « ${args.title} » does not hold together.`,
         `L'événement « ${args.title} » ne tient pas debout.`,
       );
-      const overlaps = await overlapsForCard(
+      const repeat = args.repeat ?? undefined;
+      const problem =
+        repeat === undefined ? undefined : repeatProblem(repeat, args.start, args.end, args.allDay);
+      if (problem !== undefined) {
+        throw new ProposalRefusal(
+          `Not proposed: the repetition of « ${args.title} » does not hold together: ${REPEAT_PROBLEMS[problem].forModel}`,
+          `La répétition de « ${args.title} » ne tient pas debout : ${REPEAT_PROBLEMS[problem].forOwner}`,
+        );
+      }
+      // An event that repeats: the overlaps are looked for on its first occurrences.
+      const slots =
+        repeat === undefined
+          ? [{ start: args.start, end: args.end }]
+          : firstOccurrences(repeat, args, zone, REPEAT_OVERLAP_OCCURRENCES);
+      const { overlaps, unchecked: unread } = await overlapsForSlots(
         calendar,
         snapshot,
-        args.start,
-        args.end,
+        slots,
         args.allDay,
         {},
         signal,
       );
+      const recurrence = repeat === undefined ? undefined : repeatText(repeat, args.start);
+      const unchecked = uncheckedOf(unread);
       const event: CalendarCardEvent = {
         title: args.title,
         start: args.start,
@@ -524,24 +597,45 @@ export function createCalendarCreateTool({
       };
       return {
         title: `Nouvel événement : ${args.title}`,
-        detail: createDetail(args, entry, overlaps),
+        detail: createDetail(args, entry, overlaps, recurrence, unchecked),
         calendar: {
           operation: 'create',
           event,
+          ...(recurrence === undefined ? {} : { recurrence }),
           ...(overlaps === undefined ? {} : { overlaps }),
+          ...(unchecked === undefined ? {} : { uncheckedCalendars: unchecked }),
           writableCalendars: writableCalendarsOf(snapshot),
           timeZone: zone,
         },
       };
     },
-    proposedNote: (proposal) => {
-      const overlaps = (proposal as { calendar?: CalendarCard }).calendar?.overlaps;
-      if (overlaps === undefined) return {};
+    proposedNote: (proposal, rawArgs) => {
+      const card = (proposal as { calendar?: CalendarCard }).calendar;
+      const overlaps = card?.overlaps;
+      const args = rawArgs as CreateArgs;
+      const repeat = args.repeat ?? undefined;
+      // As many occurrences as the card looked at: four at most, fewer when the repetition
+      // stops sooner.
+      const looked =
+        repeat === undefined || args.google === undefined
+          ? 1
+          : firstOccurrences(repeat, args, args.google.timeZone, REPEAT_OVERLAP_OCCURRENCES).length;
+      const what =
+        looked === 1
+          ? 'The new event overlaps'
+          : `The first ${String(looked)} occurrences of the new event overlap`;
       return {
-        untrustedOverlaps:
-          `The new event overlaps ${String(overlaps.count)} event(s) in the calendars: ` +
-          overlaps.items.map(({ title, start, end }) => `${title} (${start}–${end})`).join(', ') +
-          '. Say it to the owner; it never blocks the creation.',
+        ...(overlaps === undefined
+          ? {}
+          : {
+              untrustedOverlaps:
+                `${what} ${String(overlaps.count)} event(s) in the calendars: ` +
+                overlaps.items
+                  .map(({ title, start, end }) => `${title} (${start}–${end})`)
+                  .join(', ') +
+                '. Say it to the owner; it never blocks the creation.',
+            }),
+        ...uncheckedNote(card?.uncheckedCalendars),
       };
     },
     execute: async (args, context): Promise<ToolResult> => {
@@ -558,6 +652,7 @@ export function createCalendarCreateTool({
           return { ok: false, error: 'The calendar of the action is unknown.' };
         }
         const id = eventIdForAction(actionId);
+        const repeat = args.repeat ?? undefined;
         const body = {
           id,
           summary: args.title,
@@ -569,6 +664,9 @@ export function createCalendarCreateTool({
             : { dateTime: `${args.end}:00`, timeZone: snapshot.timeZone },
           ...(args.location === undefined ? {} : { location: args.location }),
           ...(args.description === undefined ? {} : { description: args.description }),
+          ...(repeat === undefined
+            ? {}
+            : { recurrence: [repeatRule(repeat, args.start, args.allDay, snapshot.timeZone)] }),
         };
         try {
           const created = await calendar.insertEvent(entry.id, body, signal);
@@ -922,6 +1020,18 @@ async function collectTarget(
   }
 }
 
+/** What the model learns of the calendars whose overlaps could not be read: to say it. */
+function uncheckedNote(unchecked: UncheckedCalendars | undefined): Record<string, string> {
+  if (unchecked === undefined) return {};
+  const rest = unchecked.count - unchecked.names.length;
+  const others = rest === 0 ? '' : ` and ${String(rest)} ${rest === 1 ? 'other' : 'others'}`;
+  return {
+    untrustedUncheckedCalendars:
+      `The overlaps could not be read in these calendars: ${unchecked.names.join(', ')}${others}. ` +
+      'Say it to the owner.',
+  };
+}
+
 /** The overlaps of a period, the breakdown of Google turned into the unavailability of a card. */
 async function overlapsForCard(
   calendar: WritableCalendarClient,
@@ -935,13 +1045,24 @@ async function overlapsForCard(
     seriesId?: string | undefined;
   },
   signal: AbortSignal,
-): Promise<CalendarCard['overlaps'] | undefined> {
+): Promise<SlotsOverlaps> {
+  return overlapsForSlots(calendar, snapshot, [{ start, end }], allDay, exclude, signal);
+}
+
+/** The same, over several slots: the first occurrences of a new event that repeats. */
+async function overlapsForSlots(
+  calendar: WritableCalendarClient,
+  snapshot: CalendarSnapshot,
+  slots: readonly { start: string; end: string }[],
+  allDay: boolean,
+  exclude: Parameters<typeof overlapsOfSlots>[5],
+  signal: AbortSignal,
+): Promise<SlotsOverlaps> {
   try {
-    return await overlapsOf(
+    return await overlapsOfSlots(
       calendar,
       snapshot,
-      start,
-      end,
+      slots,
       allDay,
       snapshot.timeZone,
       exclude,
@@ -1310,7 +1431,7 @@ export function createCalendarUpdateTool({
         }
       }
       // The overlaps follow the event as it will be, never as it stands.
-      const overlaps = await overlapsForCard(
+      const { overlaps, unchecked: unread } = await overlapsForCard(
         calendar,
         snapshotOfTarget(snapshot),
         merged.start,
@@ -1319,6 +1440,7 @@ export function createCalendarUpdateTool({
         { calendarId: snapshot.calendarId, eventId: snapshot.eventId, seriesId: series?.id },
         signal,
       );
+      const unchecked = uncheckedOf(unread);
       const before: CalendarCardBefore = {};
       if (merged.title !== snapshot.before.title) before.title = snapshot.before.title;
       if (merged.start !== snapshot.before.start) before.start = snapshot.before.start;
@@ -1345,18 +1467,21 @@ export function createCalendarUpdateTool({
       );
       return {
         title: `Modifier l'événement : ${merged.title ?? '(sans titre)'}`,
-        detail: updateDetail(
-          merged,
-          entry,
-          destination,
-          snapshot.before,
-          recurrence,
-          scope,
-          series?.movedAfter === true,
-          overlaps,
-          zone,
-          series?.zone ?? zone,
-        ),
+        detail: [
+          updateDetail(
+            merged,
+            entry,
+            destination,
+            snapshot.before,
+            recurrence,
+            scope,
+            series?.movedAfter === true,
+            overlaps,
+            zone,
+            series?.zone ?? zone,
+          ),
+          ...(unchecked === undefined ? [] : [uncheckedLine(unchecked)]),
+        ].join('\n'),
         calendar: {
           operation: 'update',
           event: after,
@@ -1364,19 +1489,27 @@ export function createCalendarUpdateTool({
           ...(recurrence === undefined ? {} : { recurrence }),
           ...(series === undefined ? {} : { scope }),
           ...(overlaps === undefined ? {} : { overlaps }),
+          ...(unchecked === undefined ? {} : { uncheckedCalendars: unchecked }),
           writableCalendars: writableCalendarsOf(snapshot),
           timeZone: zone,
         },
       };
     },
     proposedNote: (proposal) => {
-      const overlaps = (proposal as { calendar?: CalendarCard }).calendar?.overlaps;
-      if (overlaps === undefined) return {};
+      const card = (proposal as { calendar?: CalendarCard }).calendar;
+      const overlaps = card?.overlaps;
       return {
-        untrustedOverlaps:
-          `The event would overlap ${String(overlaps.count)} event(s) after the change: ` +
-          overlaps.items.map(({ title, start, end }) => `${title} (${start}–${end})`).join(', ') +
-          '. Say it to the owner; it never blocks the change.',
+        ...(overlaps === undefined
+          ? {}
+          : {
+              untrustedOverlaps:
+                `The event would overlap ${String(overlaps.count)} event(s) after the change: ` +
+                overlaps.items
+                  .map(({ title, start, end }) => `${title} (${start}–${end})`)
+                  .join(', ') +
+                '. Say it to the owner; it never blocks the change.',
+            }),
+        ...uncheckedNote(card?.uncheckedCalendars),
       };
     },
     execute: async (args, context): Promise<ToolResult> => {

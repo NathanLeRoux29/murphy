@@ -319,7 +319,7 @@ function useCitedMessage(
  */
 function useRevealSources(
   list: RefObject<FlashListRef<string> | null>,
-): [(messageKey: string, opening: boolean) => void, () => void] {
+): [(messageKey: string, opening: boolean) => void, () => boolean] {
   const reduceMotion = useReducedMotion();
   // The reply whose list is opening, until its cell is measured again.
   const opening = useRef<string | null>(null);
@@ -347,13 +347,51 @@ function useRevealSources(
     },
     [reveal],
   );
+  /** Whether it brought a list of sources into view: the layout then needs nothing else. */
   const onCommitLayout = useCallback(() => {
     const messageKey = opening.current;
-    if (messageKey === null) return;
+    if (messageKey === null) return false;
     opening.current = null;
     reveal(messageKey);
+    return true;
   }, [reveal]);
   return [revealSources, onCommitLayout];
+}
+
+/**
+ * Keeps the view at the bottom when the last message grows — a card that arrives under a reply,
+ * all at once — while the view was at the bottom. FlashList follows the bottom alone only when
+ * the content grows by less than `AUTOSCROLL_THRESHOLD` of a screen, and only away from a
+ * scroll by 100 ms: a card of half a screen, or one that lands just after the text, is left
+ * under the screen. A new message is not a growth (FlashList follows it), nor is the first
+ * measure of a cell. It is told whether the user scrolled up at each scroll, and called at each
+ * layout FlashList commits, `skip` when something else already places the view.
+ */
+function useFollowBottom(
+  list: RefObject<FlashListRef<string> | null>,
+): [(isAway: boolean) => void, (skip: boolean) => void] {
+  const away = useRef(false);
+  const lastCell = useRef<{ key: string; height: number } | null>(null);
+  const scrolled = useCallback((isAway: boolean) => {
+    away.current = isAway;
+  }, []);
+  const follow = useCallback(
+    (skip: boolean) => {
+      const current = list.current;
+      if (current === null) return;
+      const { keys } = useMessageStore.getState();
+      const index = keys.length - 1;
+      const key = keys[index];
+      const layout = key === undefined ? undefined : current.getLayout(index);
+      if (key === undefined || layout === undefined) return;
+      const before = lastCell.current;
+      lastCell.current = { key, height: layout.height };
+      if (skip || away.current || before?.key !== key || layout.height <= before.height) return;
+      current.scrollToEnd({ animated: true });
+    },
+    [list],
+  );
+  return [scrolled, follow];
 }
 
 /**
@@ -374,7 +412,13 @@ export const MessageList = memo(function MessageList({
   const list = useRef<FlashListRef<string>>(null);
   const [away, setAway] = useState(false);
   const [shownOut, onCitedShown] = useCitedMessage(list, keys, citedMessage);
-  const [revealSources, onCommitLayout] = useRevealSources(list);
+  const [revealSources, onRevealCommit] = useRevealSources(list);
+  const [scrolledAway, followBottom] = useFollowBottom(list);
+  // A list of sources brought into view, or a message cited being shown out, keeps its place.
+  const onCommitLayout = useCallback(() => {
+    const revealed = onRevealCommit();
+    followBottom(revealed || shownOut !== null);
+  }, [onRevealCommit, followBottom, shownOut]);
   // Only the cell shown out, and the one it leaves, render again: the others keep their props.
   const renderItem: ListRenderItem<string> = useCallback(
     ({ item }) => (
@@ -389,9 +433,14 @@ export const MessageList = memo(function MessageList({
     [onCopy, shownOut, onCitedShown, revealSources],
   );
   // Same value, no render: scrolling renders the list only when the button shows or hides.
-  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    setAway(isAwayFromBottom(event.nativeEvent));
-  }, []);
+  const onScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const isAway = isAwayFromBottom(event.nativeEvent);
+      scrolledAway(isAway);
+      setAway(isAway);
+    },
+    [scrolledAway],
+  );
   const toBottom = useCallback(() => {
     list.current?.scrollToEnd({ animated: true });
   }, []);

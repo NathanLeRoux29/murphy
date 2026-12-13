@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { displayTextSchema } from './display';
+import { reminderWeekdaysSchema } from './reminders';
 
 /** The longest name of a calendar the server gives, in code points: a longer one is cut. */
 export const CALENDAR_NAME_MAX_LENGTH = 200;
@@ -80,6 +81,17 @@ export const calendarCardSchema = z.object({
     })
     .optional(),
   writableCalendars: z.array(cardWritableCalendarSchema).optional(),
+  /**
+   * The calendars whose events could not be read for the overlaps (a quota, a refusal): the card
+   * says it, rather than read as if they held none. Counted, like the overlaps, three of them
+   * named at most, as the card shows them.
+   */
+  uncheckedCalendars: z
+    .object({
+      count: z.number().int().min(1),
+      names: z.array(displayTextSchema).min(1).max(3),
+    })
+    .optional(),
   timeZone: z.string().min(1),
 });
 export type CalendarCard = z.infer<typeof calendarCardSchema>;
@@ -87,6 +99,68 @@ export type CalendarCard = z.infer<typeof calendarCardSchema>;
 export type CalendarCardEvent = z.infer<typeof cardEventSchema>;
 /** The values before, on the fields that change alone. */
 export type CalendarCardBefore = Partial<CalendarCardEvent>;
+
+/** The largest « toutes les N » a repetition may take. */
+export const MAX_REPEAT_INTERVAL = 99;
+
+/** The last year a repetition may end in: a rule never reads a year of five digits. */
+export const MAX_REPEAT_UNTIL_YEAR = 2100;
+
+/** The most occurrences a repetition that ends « après N fois » may bring. */
+export const MAX_REPEAT_COUNT = 730;
+
+/**
+ * How a new event repeats, as the model and the panel « Modifier » give it: a frequency, every
+ * `interval` of them (1 when left out), the days of the week of a weekly one (`0` is Sunday, the
+ * day of the start when left out), and its end — never by default, at a day (`until`, included),
+ * or after a number of occurrences (`count`). Plain settings, never a rule: the server writes the
+ * RFC 5545 rule Google reads from them. What does not go together (days on a repetition that is
+ * not weekly, an end at a day and after a number at once) is refused by the server, with words.
+ */
+export const calendarRepeatSchema = z.strictObject({
+  frequency: z
+    .enum(['daily', 'weekly', 'monthly', 'yearly'])
+    .describe(
+      'daily, weekly (on one or several days), monthly (the same date) or yearly (the same date).',
+    ),
+  interval: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_REPEAT_INTERVAL)
+    .optional()
+    .describe('Every how many days, weeks, months or years: 1 when left out.'),
+  weekdays: reminderWeekdaysSchema
+    .optional()
+    .describe(
+      'weekly only: the days of the week, 0 is Sunday, 6 Saturday, each at most once; the day ' +
+        'of the start must be one of them. The day of the start alone when left out.',
+    ),
+  until: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((day) => {
+      // A day no calendar holds (the 30th of February) would be carried to another one.
+      const instant = Date.parse(`${day}T12:00:00Z`);
+      return !Number.isNaN(instant) && new Date(instant).toISOString().startsWith(day);
+    }, 'A day no calendar holds.')
+    .refine(
+      (day) => Number(day.slice(0, 4)) <= MAX_REPEAT_UNTIL_YEAR,
+      `A day after ${String(MAX_REPEAT_UNTIL_YEAR)}.`,
+    )
+    .optional()
+    .describe(
+      `The last day it may occur on, YYYY-MM-DD, included, ${String(MAX_REPEAT_UNTIL_YEAR)} at the latest. Never with count.`,
+    ),
+  count: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_REPEAT_COUNT)
+    .optional()
+    .describe('How many times it occurs in all, the first included. Never with until.'),
+});
+export type CalendarRepeat = z.infer<typeof calendarRepeatSchema>;
 
 /** A calendar of the owner's Google account, as the Settings list it. */
 const calendarSummarySchema = z.object({
