@@ -20,12 +20,11 @@ export function listCountLabel(todoCount: number, itemCount: number): string {
 }
 
 /**
- * The small card of an action of Murphy on a list (maquette de l'étape 6, section 3): its key
- * line reads « Courses · ajouté », its value line the items touched, « Lait, 6 œufs ». The name
- * and the texts come from anywhere: shown as plain text, never as markup nor as instructions.
+ * What the action is called on the small card of an action of Murphy on a list (maquette de
+ * l'étape 6, section 3), after the name of the list: its key line reads « Courses · ajouté », its
+ * value line the items touched, « Lait, 6 œufs ». The name and the texts come from anywhere:
+ * shown as plain text, never as markup nor as instructions.
  */
-
-/** What the action is called on the card, after the name of the list. */
 const CARD_VERBS: Readonly<Record<ListToolResult['action'], string>> = {
   created: 'créée',
   renamed: 'renommée',
@@ -40,7 +39,7 @@ export function listCardKey(card: ListToolResult): string {
   return `${card.list.name} · ${CARD_VERBS[card.action]}`;
 }
 
-/** The value line of the card: the items touched, at the suite; nothing for the others. */
+/** The value line of the card: the items touched, one after the other; nothing for the others. */
 export function listCardValue(card: ListToolResult): string | undefined {
   if (!('items' in card)) return undefined;
   return card.items.map(({ text }) => text).join(', ');

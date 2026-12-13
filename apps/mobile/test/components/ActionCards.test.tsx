@@ -14,7 +14,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ActionCards } from '../../src/components/ActionCards';
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
 import type { ActionDecision } from '../../src/state/messages';
-import { MIN_TOUCH } from '../../src/theme';
+import { colors, MIN_TOUCH } from '../../src/theme';
 import {
   ACTION_ID,
   createdIssue,
@@ -22,7 +22,6 @@ import {
   issueAction,
   listDeleteAction,
 } from '../fakeServer';
-import { colors } from '../../src/theme';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 

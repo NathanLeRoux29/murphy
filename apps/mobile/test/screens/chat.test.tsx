@@ -1632,7 +1632,7 @@ describe('les cartes des listes (#277)', () => {
     // La carte remplace la bulle de l'outil : rien à compter.
     expect(screen.queryByTestId('steps-button')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Voir la liste' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Voir la liste Courses' }));
     expect(await screen.findByTestId('list-screen')).toBeOnTheScreen();
     expect(screen.getByTestId('list-title')).toHaveTextContent('Courses');
     expect(screen.getByRole('checkbox', { name: 'Lait' })).toBeOnTheScreen();

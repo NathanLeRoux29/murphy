@@ -1862,7 +1862,7 @@ describe('cartes des listes (#277)', () => {
 
     expect(screen.getByText('Courses · ajouté')).toBeOnTheScreen();
     expect(screen.getByText('Lait, 6 œufs')).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Voir la liste' })).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: /^Voir la liste / })).toBeOnTheScreen();
     // La carte remplace la bulle : rien à compter, pas de « N étapes ».
     expect(screen.queryByTestId('steps-button')).toBeNull();
   });

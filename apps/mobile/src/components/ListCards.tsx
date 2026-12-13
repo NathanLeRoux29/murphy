@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { listCardKey, listCardValue } from '../format/lists';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 
-/** Opens a list's page; injected by the tests. */
+/** Opens a list's page: what « Voir la liste » does, unless the tests give their own. */
 function openListScreen(id: string): void {
   router.push(`/lists/${id}`);
 }
@@ -30,32 +30,36 @@ export const ListCards = memo(function ListCards({
   if (cards.length === 0) return null;
   return (
     <View testID="list-cards">
-      {cards.map((card, index) => (
-        // The cards are only ever added at the end: their place is their key. Not `accessible`
-        // as a whole: the pill would disappear from screen readers — the key line, the items and
-        // the button are read in order, which says the whole card.
-        <View key={index} testID="list-card" style={styles.card}>
-          <Text testID={`list-card-${String(index + 1)}`} style={styles.key}>
-            {listCardKey(card)}
-          </Text>
-          {listCardValue(card) !== undefined && (
-            <Text testID={`list-card-value-${String(index + 1)}`} style={styles.value}>
-              {listCardValue(card)}
+      {cards.map((card, index) => {
+        const value = listCardValue(card);
+        return (
+          // The cards are only ever added at the end: their place is their key. Not `accessible`
+          // as a whole: the pill would disappear from screen readers — the key line, the items
+          // and the button are read in order, which says the whole card. The button names its
+          // list: with several cards, a screen reader tells their « Voir la liste » apart.
+          <View key={index} testID="list-card" style={styles.card}>
+            <Text testID={`list-card-${String(index + 1)}`} style={styles.key}>
+              {listCardKey(card)}
             </Text>
-          )}
-          <Pressable
-            testID={`list-card-open-${String(index + 1)}`}
-            accessibilityRole="button"
-            accessibilityLabel="Voir la liste"
-            style={styles.pill}
-            onPress={() => {
-              onOpenList(card.list.id);
-            }}
-          >
-            <Text style={styles.pillText}>Voir la liste</Text>
-          </Pressable>
-        </View>
-      ))}
+            {value !== undefined && (
+              <Text testID={`list-card-value-${String(index + 1)}`} style={styles.value}>
+                {value}
+              </Text>
+            )}
+            <Pressable
+              testID={`list-card-open-${String(index + 1)}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Voir la liste ${card.list.name}`}
+              style={styles.pill}
+              onPress={() => {
+                onOpenList(card.list.id);
+              }}
+            >
+              <Text style={styles.pillText}>Voir la liste</Text>
+            </Pressable>
+          </View>
+        );
+      })}
     </View>
   );
 });
@@ -94,5 +98,5 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     borderRadius: radii.control,
   },
-  pillText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  pillText: { color: colors.textStrong, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
 });
