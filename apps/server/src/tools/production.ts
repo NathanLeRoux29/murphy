@@ -14,6 +14,8 @@ import { createListsTool } from './lists.js';
 import { createListsDeleteTool } from './listsDelete.js';
 import { createMemoryTool } from './memory.js';
 import { createReadPageTool } from './readPage.js';
+import { createRemindersTool } from './reminders.js';
+import { createTimersTool } from './timers.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
 import { createReportIssueTool } from './reportIssue.js';
 import { createSearchConversationsTool } from './searchConversations.js';
@@ -51,6 +53,8 @@ export function createProductionTools({
     createMemoryTool(),
     createListsTool(),
     createListsDeleteTool(),
+    createRemindersTool(),
+    createTimersTool(),
     ...(calendar === undefined
       ? []
       : [

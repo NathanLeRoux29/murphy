@@ -121,7 +121,7 @@ describe('ReplyActivity', () => {
       items: [{ id: '33333333-4444-4555-8666-777777777777', text: 'Du lait', checked: false }],
     };
     activity.start(A, 'lists', 'ajoute des éléments à « Courses »');
-    activity.finish(A, 'a ajouté des éléments à « Courses »', 'done', card);
+    activity.finish(A, 'a ajouté des éléments à « Courses »', 'done', { list: card });
     expect(activity.entries()).toEqual([
       {
         tool: 'lists',
@@ -134,6 +134,50 @@ describe('ReplyActivity', () => {
     const entries = activity.entries();
     if (entries[0] !== undefined) entries[0].list = undefined;
     expect(activity.entries()[0]?.list).toEqual(card);
+  });
+
+  it('keeps the cards of the reminders and the timers with the bubble, like the lists', () => {
+    const activity = new ReplyActivity();
+    const reminderCard = {
+      action: 'created' as const,
+      reminder: {
+        id: '44444444-5555-4666-8777-888888888888',
+        text: 'Sortir les poubelles',
+        dueAt: '2026-12-14T08:00:00.000Z',
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'weekly' as const, weekdays: [1] },
+        seriesTime: '08:00',
+      },
+    };
+    const timerCard = {
+      action: 'launched' as const,
+      timer: {
+        id: '44444444-5555-4666-8777-888888888888',
+        label: 'Pâtes',
+        endsAt: '2026-12-14T08:12:00.000Z',
+        durationMs: 720_000,
+      },
+    };
+    activity.start(A, 'reminders', 'crée le rappel « Sortir les poubelles »');
+    activity.finish(A, 'a créé le rappel « Sortir les poubelles »', 'done', {
+      reminder: reminderCard,
+    });
+    activity.start(B, 'timers', 'lance un minuteur de 12 min');
+    activity.finish(B, 'a lancé un minuteur de 12 min', 'done', { timer: timerCard });
+    expect(activity.entries()).toEqual([
+      {
+        tool: 'reminders',
+        label: 'a créé le rappel « Sortir les poubelles »',
+        state: 'done',
+        reminder: reminderCard,
+      },
+      {
+        tool: 'timers',
+        label: 'a lancé un minuteur de 12 min',
+        state: 'done',
+        timer: timerCard,
+      },
+    ]);
   });
 
   it('keeps no card when the result brings none', () => {

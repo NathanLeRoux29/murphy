@@ -120,6 +120,34 @@ describe('ReminderStore', () => {
       });
     });
 
+    it('keeps the hour of the series it is given, when the change of clock moved the first ring', () => {
+      // 02:30 does not exist in Paris on 2027-03-28: the first ring stands at 03:30 (01:30 UTC),
+      // the series stays at 02:30.
+      at(Date.UTC(2027, 2, 1));
+      const reminder = db.reminders.create({
+        text: 'Prendre le médicament',
+        dueAt: Date.UTC(2027, 2, 28, 1, 30),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'daily' },
+        seriesTime: '02:30',
+      });
+      expect(reminder).toMatchObject({ dueAt: '2027-03-28T01:30:00.000Z', seriesTime: '02:30' });
+    });
+
+    it('refuses an hour of the series it cannot read', () => {
+      expect(
+        refusal(() =>
+          db.reminders.create({
+            text: 'Prendre le médicament',
+            dueAt: dueAt('2026-12-14', 7),
+            timeZone: 'Europe/Paris',
+            repeat: { kind: 'daily' },
+            seriesTime: '25:00',
+          }),
+        ),
+      ).toBe('invalid');
+    });
+
     it('refuses a text that is empty, over-long or holds a hidden character', () => {
       const due = dueAt('2026-12-14', 7);
       expect(

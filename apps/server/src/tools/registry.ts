@@ -180,12 +180,14 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
   urlForAppOnly?: boolean;
   /**
    * The kind of structured result the success `value` carries for the app: `'list'` for the
-   * lists (`listToolResultSchema`). It rides the `tool-result` event and the bubble it is kept
-   * with, and the model gets it as is, its names and texts under `untrusted…` keys. A value that
-   * does not hold together rides nothing: the bubble stays whole, and a refusal of the tool
-   * shows as a failure. Ready for the kinds the next cards bring.
+   * lists (`listToolResultSchema`), `'reminder'` for the reminders (`reminderToolResultSchema`)
+   * and `'timer'` for the timers (`timerToolResultSchema`). It rides the `tool-result` event and
+   * the bubble it is kept with, and the model gets it as is, its names and texts under
+   * `untrusted…` keys. A value that does not hold together rides nothing: the bubble stays
+   * whole, and a refusal of the tool shows as a failure. Ready for the kinds the next cards
+   * bring.
    */
-  resultCard?: 'list';
+  resultCard?: 'list' | 'reminder' | 'timer';
   /**
    * The success `value` as the model reads it, when it must differ from what the app keeps of the
    * same call: the lists return the raw names and texts of the lists, the card shows them as they

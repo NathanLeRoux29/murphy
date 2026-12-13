@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { listToolResultSchema, type ListToolResult, type ToolResultState } from '@murphy/shared';
+import {
+  listToolResultSchema,
+  reminderToolResultSchema,
+  timerToolResultSchema,
+  type ListToolResult,
+  type ReminderToolResult,
+  type TimerToolResult,
+  type ToolResultState,
+} from '@murphy/shared';
 import {
   APICallError,
   generateText,
@@ -80,8 +88,11 @@ export type LlmChunk =
       tool: string;
       label: string;
       state: ToolResultState;
-      /** The structured result of a tool whose result is a card for the app, when it holds together. */
+      /** The structured result of a tool whose result is a card for the app, when it holds together:
+       * the lists under `list`, the reminders under `reminder`, the timers under `timer`. */
       list?: ListToolResult;
+      reminder?: ReminderToolResult;
+      timer?: TimerToolResult;
     };
 
 /** The tools the model may call during one reply, and what they run against. */
@@ -262,7 +273,7 @@ interface ToolRun {
   /** The wording the call got: the same from its start to its result. */
   labels: ToolLabels;
   /** The kind of structured card the success `value` of the tool carries, when it carries one. */
-  resultCard: 'list' | undefined;
+  resultCard: 'list' | 'reminder' | 'timer' | undefined;
 }
 
 /**
@@ -318,15 +329,18 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
         (run.resultCard !== undefined && result?.ok !== true);
       const state: ToolResultState = failed ? 'failed' : 'done';
       const { toolCallId, tool } = run;
-      const list = part.type === 'tool-result' ? cardOf(run, part.output) : undefined;
-      return {
-        type: 'tool-result',
+      const card = part.type === 'tool-result' ? cardOf(run, part.output) : undefined;
+      const base = {
+        type: 'tool-result' as const,
         toolCallId,
         tool,
         label: run.labels[state],
         state,
-        ...(list === undefined ? {} : { list }),
       };
+      if (card === undefined) return base;
+      if (run.resultCard === 'list') return { ...base, list: card as ListToolResult };
+      if (run.resultCard === 'reminder') return { ...base, reminder: card as ReminderToolResult };
+      return { ...base, timer: card as TimerToolResult };
     },
   };
 }
@@ -335,13 +349,23 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
  * The structured result a success `value` carries, for the app's card, of a tool that says its
  * result is one: taken only when it holds together, so that a faulty value keeps the bubble whole.
  * The `untrusted…` keys the model reads are the card's plain ones: the marking is for the model,
- * the app shows the same data under `name` and `text`, like the routes do.
+ * the app shows the same data under `name` and `text`, like the routes do. The kind of the card
+ * (`resultCard`) says which schema reads it.
  */
-function cardOf(run: ToolRun, output: unknown): ListToolResult | undefined {
+function cardOf(
+  run: ToolRun,
+  output: unknown,
+): ListToolResult | ReminderToolResult | TimerToolResult | undefined {
   if (run.resultCard === undefined) return undefined;
   const result = output as ToolResult | undefined;
   if (!result?.ok) return undefined;
-  const parsed = listToolResultSchema.safeParse(withoutUntrustedKeys(result.value));
+  const value = withoutUntrustedKeys(result.value);
+  const parsed =
+    run.resultCard === 'list'
+      ? listToolResultSchema.safeParse(value)
+      : run.resultCard === 'reminder'
+        ? reminderToolResultSchema.safeParse(value)
+        : timerToolResultSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
 
