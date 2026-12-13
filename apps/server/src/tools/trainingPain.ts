@@ -14,12 +14,11 @@ import { absentIfBlank } from './blankArgument.js';
 import { ProposalGone, ProposalRefusal } from './proposeAction.js';
 import type { ToolDefinition, ToolResult } from './registry.js';
 import {
+  carryCardOut,
   changedSince,
   goneSince,
   guardedProposal,
-  NO_ACTION,
   requireWritable,
-  settled,
   trainingProposalRefusal,
   trainingWrite,
 } from './trainingCommon.js';
@@ -120,7 +119,6 @@ function requireFitting(args: PainArgs): void {
     return;
   }
   if (args.painId == null) refuse(PAIN_NEEDED);
-  if (args.operation === 'check' && args.value == null) refuse(CHECK_NEEDS_VALUE);
   if (args.operation === 'resolve' && args.value != null) refuse(RESOLVE_WITHOUT_VALUE);
 }
 
@@ -257,7 +255,8 @@ function painProposal(db: Db, args: PainArgs) {
         },
       };
     case 'check': {
-      const value = args.value ?? 0;
+      const { value } = args;
+      if (value == null) throw trainingProposalRefusal(CHECK_NEEDS_VALUE);
       requireWritable(db, () => db.training.checkPain(pain.id, { value }));
       return {
         title,
@@ -287,7 +286,9 @@ function carryOut(db: Db, args: PainArgs): ToolResult {
       ...safeFields(args),
       zone: args.zone,
     });
-    if (!parsed.success) return { ok: false, error: `Not done: ${INVALID_PAIN}` };
+    if (!parsed.success) {
+      return { ok: false, error: `Not done: ${INVALID_PAIN}`, failure: 'changed' };
+    }
     if (followed(db, parsed.data.zone)) return changedSince();
     return trainingWrite(LABELS.create, () => {
       db.transaction(() => {
@@ -301,19 +302,22 @@ function carryOut(db: Db, args: PainArgs): ToolResult {
   if (args.target == null || JSON.stringify(frozen(db, pain)) !== JSON.stringify(args.target)) {
     return changedSince();
   }
-  const { operation } = args;
+  const { operation, value } = args;
+  if (operation === 'check') {
+    if (value == null) {
+      return { ok: false, error: `Not done: ${CHECK_NEEDS_VALUE}`, failure: 'changed' };
+    }
+    return trainingWrite(LABELS.check, () => db.training.checkPain(pain.id, { value }));
+  }
   return trainingWrite(LABELS[operation], () => {
     db.transaction(() => {
       switch (operation) {
         case 'update':
           db.training.updatePain(pain.id, changesOf(pain, args).change);
-          if (args.value != null) db.training.checkPain(pain.id, { value: args.value });
+          if (value != null) db.training.checkPain(pain.id, { value });
           return;
         case 'resolve':
           db.training.updatePain(pain.id, { status: 'resolved' });
-          return;
-        case 'check':
-          db.training.checkPain(pain.id, { value: args.value ?? 0 });
       }
     });
   });
@@ -358,6 +362,6 @@ export function createTrainingPainTool(): ToolDefinition<typeof painParameters> 
     },
     proposal: (rawArgs, { db }) => guardedProposal(() => painProposal(db, rawArgs as PainArgs)),
     execute: (args, { db, actionId }) =>
-      settled(() => (actionId === undefined ? NO_ACTION : carryOut(db, args))),
+      carryCardOut(db, actionId, LABELS[args.operation], () => carryOut(db, args)),
   };
 }

@@ -59,6 +59,10 @@ function refused(fn: () => unknown): { reason: TrainingRefusal; message: string 
 }
 
 const DAY_FULL = 'Un jour compte 2 séances au plus.';
+const POSTPONED_NOT_PLANNED =
+  "Une séance à reporter n'est pas une séance prévue de cette semaine, à partir d'aujourd'hui.";
+const LAST_WEEK =
+  'Cette séance est dans la dernière semaine du programme : elle ne se reporte pas plus loin.';
 const WEEK_FULL = 'Une semaine compte 14 séances au plus.';
 const EXERCISES_FULL = 'Une séance compte 20 exercices au plus.';
 const SAME_EXERCISE_TWICE =
@@ -472,6 +476,19 @@ describe('TrainingStore', () => {
       expect(read.setLogs).toEqual([again]);
       // A set does not end the session.
       expect(read.status).toBe('planned');
+    });
+
+    it('changes the version of the session with each set noted', () => {
+      const { gym: planned } = seedProgram();
+      const before = session(planned.id).updatedAt;
+      db.training.logSet(planned.id, {
+        sessionExerciseId: nth(planned.exercises, 0).id,
+        setNumber: 1,
+        reps: 10,
+        loadKg: 16,
+        durationSeconds: null,
+      });
+      expect(session(planned.id).updatedAt).not.toBe(before);
     });
 
     it('refuses a set of an exercise of another session, or of a session unknown or skipped', () => {
@@ -1296,6 +1313,62 @@ describe('TrainingStore', () => {
       expect(thursday?.title).toBe('Footing');
     });
 
+    it('postpones the sessions named to the same day of the week after, in the same write', () => {
+      const { program, gym: monday, run: thursday } = seedProgram();
+      // Postponed, a session with a set noted is no session replaced: no refusal.
+      db.training.logSet(monday.id, {
+        sessionExerciseId: nth(monday.exercises, 0).id,
+        setNumber: 1,
+        reps: 10,
+        loadKg: 16,
+        durationSeconds: null,
+      });
+      const replaced = db.training.replaceWeek(
+        program.id,
+        1,
+        [run({ day: '2026-12-19', title: 'Sortie longue' })],
+        '2026-12-14',
+        [monday.id],
+      );
+      expect(replaced.map((session) => session.title)).toEqual(['Sortie longue']);
+      expect(session(monday.id)).toMatchObject({
+        weekNumber: 2,
+        day: '2026-12-21',
+        status: 'planned',
+        originalDay: '2026-12-14',
+      });
+      expect(db.training.getSession(thursday.id)).toBeUndefined();
+    });
+
+    it('refuses to postpone a session not planned in the week from the day on, or past the last week', () => {
+      const { program, gym: monday, run: thursday } = seedProgram();
+      const [nextWeek] = db.training.replaceWeek(
+        program.id,
+        2,
+        [gym({ day: '2026-12-21' })],
+        '2026-12-14',
+      );
+      db.training.giveFeedback(thursday.id, { difficulty: 5, form: 'normal' });
+      for (const [id, fromDay] of [
+        [nextWeek?.id ?? '', '2026-12-14'],
+        [thursday.id, '2026-12-14'],
+        [monday.id, '2026-12-15'],
+      ] as const) {
+        expect(refused(() => db.training.replaceWeek(program.id, 1, [], fromDay, [id]))).toEqual({
+          reason: 'invalid',
+          message: POSTPONED_NOT_PLANNED,
+        });
+      }
+      const last = db.training.createProgram(
+        programInput({ weeks: 1, phases: [{ name: 'Reprise', startWeek: 1, endWeek: 1 }] }),
+      );
+      const [lastGym] = db.training.week(last.id, 1);
+      expect(
+        refused(() => db.training.replaceWeek(last.id, 1, [], '2026-12-14', [lastGym?.id ?? ''])),
+      ).toEqual({ reason: 'conflict', message: LAST_WEEK });
+      expect(db.training.week(last.id, 1)).toHaveLength(2);
+    });
+
     it('keeps a session planned before the day, which is past', () => {
       const { program, gym: monday } = seedProgram();
       const replaced = db.training.replaceWeek(program.id, 1, [], '2026-12-15');
@@ -1449,6 +1522,19 @@ describe('the training stores, once text has left the base', () => {
     programs.giveFeedback(first?.id ?? '', feeling);
     expect(erased).toBe(7);
     expect(profile.painHistory(pain.id)?.logs).toEqual([]);
+  });
+
+  it('runs after the blocks of a run are replaced, their texts gone', () => {
+    const program = programs.createProgram(programInput());
+    const [, second] = programs.week(program.id, 1);
+    const blocks = second?.runBlocks ?? [];
+    expect(blocks.length).toBeGreaterThan(0);
+    programs.adjustSession(second?.id ?? '', { plannedMinutes: 50 });
+    expect(erased).toBe(0);
+    programs.adjustSession(second?.id ?? '', {
+      runBlocks: blocks.map((block) => ({ ...block, label: 'Autre' })),
+    });
+    expect(erased).toBe(1);
   });
 
   it('runs after a session adjusted rewrote a text, or a week replaced removed sessions', () => {

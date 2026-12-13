@@ -127,6 +127,13 @@
       "when": 1797176236086,
       "tag": "0017_exercises",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797179456708,
+      "tag": "0018_training_card_writes",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import {
   addDays,
+  DAYS_IN_A_WEEK,
   calendarDaySchema,
   isTrainingRunType,
   MAX_EXERCISES_PER_SESSION,
@@ -38,16 +39,18 @@ import { ProposalGone, ProposalRefusal } from './proposeAction.js';
 import type { ToolContext, ToolResult } from './registry.js';
 import type { ToolDefinition } from './registry.js';
 import {
+  carryCardOut,
+  catalogHolds,
+  TONES,
+  NO_ACTION,
   cardSession,
   changedSince,
   frenchDay,
   frenchWhen,
   goneSince,
   guardedProposal,
-  NO_ACTION,
   requireCatalogEntries,
   requireWritable,
-  settled,
   trainingProposalRefusal,
   trainingWrite,
 } from './trainingCommon.js';
@@ -60,7 +63,6 @@ export const TRAINING_LOG_TOOL_NAME = 'training_log';
 const TARGET_KEY = 'target';
 
 /** The days of a week of a program. */
-const DAYS_IN_A_WEEK = 7;
 
 // For the model, which tells the owner: fixed, without anything the owner wrote.
 const SESSION_UNKNOWN =
@@ -80,7 +82,7 @@ const LOG_UNFINISHED =
   'notée (run).';
 const LOG_PAINS_ALONE =
   'Les douleurs pendant la séance et la note vont avec le ressenti (feedback) : donne-le aussi.';
-const SAME_EXERCISE_TWICE = 'Le même exercice deux fois : regroupe ses séries.';
+const LOG_SAME_EXERCISE_TWICE = 'Le même exercice deux fois : regroupe ses séries.';
 const SAME_PAIN_TWICE = 'La même douleur deux fois.';
 
 const FORMS: Record<TrainingForm, string> = {
@@ -181,11 +183,25 @@ const changeParameters = z.object({
 
 type ChangeArgs = z.output<typeof changeParameters>;
 
-/** The adjustment the store takes, from the arguments: what is given only. */
-function adjustmentOf(args: ChangeArgs) {
+/**
+ * The adjustment the store takes, from the arguments: what is given only. An exercise of the
+ * catalog, given or kept, is named as the catalog names it: the card never shows one exercise
+ * while the session gets another.
+ */
+function adjustmentOf(db: Db, args: ChangeArgs) {
+  const current = db.training.getSession(args.sessionId)?.exercises ?? [];
+  const exercises = args.exercises?.map((exercise) => {
+    if (exercise.exerciseId === undefined && exercise.name === undefined) return exercise;
+    const exerciseId =
+      exercise.exerciseId === undefined
+        ? current.find((candidate) => candidate.id === exercise.id)?.exerciseId
+        : exercise.exerciseId;
+    const entry = exerciseId == null ? undefined : db.exercises.get(exerciseId);
+    return entry === undefined ? exercise : { ...exercise, name: entry.name };
+  });
   return {
     ...(args.plannedMinutes == null ? {} : { plannedMinutes: args.plannedMinutes }),
-    ...(args.exercises == null ? {} : { exercises: args.exercises }),
+    ...(exercises == null ? {} : { exercises }),
     ...(args.runBlocks == null ? {} : { runBlocks: args.runBlocks }),
   };
 }
@@ -275,15 +291,10 @@ function adjustChanges(
  * back. Its refusal is the proposal's.
  */
 function adjustedPreview(db: Db, args: ChangeArgs): TrainingSessionDetail {
-  let preview: TrainingSessionDetail | undefined;
-  requireWritable(db, () => {
-    preview = db.training.adjustSession(args.sessionId, adjustmentOf(args));
-  });
-  if (preview === undefined) throw new Error('No preview of the adjustment.');
-  return preview;
+  return requireWritable(db, () =>
+    db.training.adjustSession(args.sessionId, adjustmentOf(db, args)),
+  );
 }
-
-const TONES: Record<TrainingChange['tone'], string> = { up: '+', down: '−', same: '=' };
 
 /** The card of a change of a session, after its checks against the base. */
 function changeProposal(db: Db, args: ChangeArgs) {
@@ -294,7 +305,7 @@ function changeProposal(db: Db, args: ChangeArgs) {
   const calendarLine = calendarFollows ? ['Son événement dans l’agenda suivra.'] : [];
   switch (args.action) {
     case 'adjust': {
-      const adjustment = adjustmentOf(args);
+      const adjustment = adjustmentOf(db, args);
       if (Object.keys(adjustment).length === 0) throw trainingProposalRefusal(ADJUST_EMPTY);
       requireCatalogEntries(
         db,
@@ -396,18 +407,15 @@ export function createTrainingSessionChangeTool(): ToolDefinition<typeof changeP
     serverArgs: sessionTarget,
     proposal: (rawArgs, { db }) => guardedProposal(() => changeProposal(db, rawArgs as ChangeArgs)),
     execute: (args, { db, actionId }) =>
-      settled(() => {
-        if (actionId === undefined) return NO_ACTION;
+      carryCardOut(db, actionId, CHANGE_LABELS[args.action], () => {
         const session = frozenSession(db, args.sessionId, args.target);
         if ('ok' in session) return session;
         const exerciseIds = (args.exercises ?? []).map((exercise) => exercise.exerciseId ?? null);
-        if (exerciseIds.some((id) => id !== null && db.exercises.get(id) === undefined)) {
-          return changedSince();
-        }
+        if (!catalogHolds(db, exerciseIds)) return changedSince();
         return trainingWrite(CHANGE_LABELS[args.action], () => {
           switch (args.action) {
             case 'adjust':
-              return db.training.adjustSession(session.id, adjustmentOf(args));
+              return db.training.adjustSession(session.id, adjustmentOf(db, args));
             case 'move':
               return db.training.reschedule(session.id, {
                 action: 'move',
@@ -422,6 +430,8 @@ export function createTrainingSessionChangeTool(): ToolDefinition<typeof changeP
       }),
   };
 }
+
+const LOG_LABEL = 'Séance enregistrée';
 
 const logParameters = z.object({
   target: targetSchema.optional(),
@@ -462,7 +472,7 @@ function logRuleBroken(args: LogArgs): string | undefined {
     return LOG_PAINS_ALONE;
   }
   const exercises = (args.exercises ?? []).map((exercise) => exercise.sessionExerciseId);
-  if (new Set(exercises).size !== exercises.length) return SAME_EXERCISE_TWICE;
+  if (new Set(exercises).size !== exercises.length) return LOG_SAME_EXERCISE_TWICE;
   const pains = (args.pains ?? []).map((pain) => pain.painId);
   if (new Set(pains).size !== pains.length) return SAME_PAIN_TWICE;
   return undefined;
@@ -579,8 +589,7 @@ export function createTrainingLogTool(): ToolDefinition<typeof logParameters> {
     serverArgs: sessionTarget,
     proposal: (rawArgs, { db }) => guardedProposal(() => logProposal(db, rawArgs as LogArgs)),
     execute: (args, { db, actionId }) =>
-      settled(() => {
-        if (actionId === undefined) return NO_ACTION;
+      carryCardOut(db, actionId, LOG_LABEL, () => {
         const session = frozenSession(db, args.sessionId, args.target);
         if ('ok' in session) return session;
         const broken = logRuleBroken(args);
@@ -591,7 +600,7 @@ export function createTrainingLogTool(): ToolDefinition<typeof logParameters> {
         ) {
           return changedSince();
         }
-        return trainingWrite('Séance enregistrée', () => {
+        return trainingWrite(LOG_LABEL, () => {
           writeLog(db, args);
         });
       }),

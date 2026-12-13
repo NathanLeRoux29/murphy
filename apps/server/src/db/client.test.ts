@@ -124,6 +124,20 @@ describe('createDb', { timeout: 20_000 }, () => {
       db.close();
     });
 
+    it('leaves no trace of a text rewritten inside a transaction, once it is committed', () => {
+      const file = path.join(dir, 'secure.sqlite');
+      const db = createDb(file, { migrationsFolder });
+      const marker = 'Douleur effacée qzwvkx';
+      const pain = db.training.createPain({ zone: 'Genou droit', description: marker });
+      expect(stored(file, marker)).toBe(true);
+      db.transaction(() => {
+        db.training.updatePain(pain.id, { description: 'Sous la rotule' });
+        db.training.checkPain(pain.id, { value: 3 });
+      });
+      expect(stored(file, marker)).toBe(false);
+      db.close();
+    });
+
     it('leaves no trace of a deleted conversation', () => {
       const file = path.join(dir, 'secure.sqlite');
       const db = createDb(file, { migrationsFolder });

@@ -25,6 +25,7 @@ import { createTrainingProgramStore, type TrainingProgramStore } from './trainin
 import { createTrainingPainStore, type TrainingPainStore } from './trainingPains';
 import { createTrainingProfileStore, type TrainingProfileStore } from './trainingProfile';
 import { createTrainingStart, type TrainingStart } from './trainingStart';
+import { createTrainingCardStore, type TrainingCardStore } from './trainingCards';
 
 export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 
@@ -53,7 +54,11 @@ export interface Db {
    * The training: the profile, the pains followed, the programs and their sessions, and what was
    * done of them. The pains and the feelings are health data: never in a journal nor an error.
    */
-  training: TrainingProfileStore & TrainingPainStore & TrainingProgramStore & TrainingStart;
+  training: TrainingProfileStore &
+    TrainingPainStore &
+    TrainingProgramStore &
+    TrainingCardStore &
+    TrainingStart;
   /** The clock every store was built on: the one a service reads, never a second clock. */
   now(): number;
   /**
@@ -124,10 +129,17 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   /**
    * Once text is erased: the deleted pages, overwritten by `secure_delete`, are copied into the
    * file and the write-ahead log is emptied, so that the text stays in neither while the server
-   * runs. Inside a transaction it waits: nothing is committed yet.
+   * runs. Inside a transaction it waits for the commit of the outermost one (`transaction`):
+   * nothing is committed yet.
    */
+  let erasePending = false;
   const afterErase = () => {
-    if (!sqlite.inTransaction) sqlite.pragma('wal_checkpoint(TRUNCATE)');
+    if (sqlite.inTransaction) {
+      erasePending = true;
+      return;
+    }
+    erasePending = false;
+    sqlite.pragma('wal_checkpoint(TRUNCATE)');
   };
   const greetings = createGreetingStore(db, now, newId);
   const memory = createMemoryStore(db, now, newId, () => {
@@ -146,8 +158,20 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     messages.cancelRunningActivity();
     actions.failRunning();
   }
-  // The stores' own transactions become savepoints inside this one.
-  const transaction = <T>(fn: () => T): T => sqlite.transaction(fn)();
+  // The stores' own transactions become savepoints inside this one. An erasure inside waits for
+  // its commit; rolled back, nothing was erased.
+  const transaction = <T>(fn: () => T): T => {
+    if (sqlite.inTransaction) return sqlite.transaction(fn)();
+    let result: T;
+    try {
+      result = sqlite.transaction(fn)();
+    } catch (error) {
+      erasePending = false;
+      throw error;
+    }
+    if (erasePending) afterErase();
+    return result;
+  };
   const trainingProfile = createTrainingProfileStore(db, now, afterErase);
   const trainingPains = createTrainingPainStore(db, now, newId, afterErase);
   const trainingPrograms = createTrainingProgramStore(db, now, newId, afterErase);
@@ -168,6 +192,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
       ...trainingProfile,
       ...trainingPains,
       ...trainingPrograms,
+      ...createTrainingCardStore(db, now),
       ...createTrainingStart({
         profile: trainingProfile,
         pains: trainingPains,

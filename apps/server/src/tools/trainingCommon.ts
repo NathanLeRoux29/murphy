@@ -1,4 +1,4 @@
-import type { ActionFailure, TrainingSessionDetail } from '@murphy/shared';
+import type { ActionFailure, TrainingChange, TrainingSessionDetail } from '@murphy/shared';
 
 import type { Db } from '../db/client.js';
 import { guarded } from '../db/trainingError.js';
@@ -116,16 +116,20 @@ export function settled<T>(fn: () => T): Promise<T> {
 const ROLLBACK = Symbol('rollback');
 
 /**
- * Whether the training would take a write now: it runs in a transaction that is always rolled
- * back. `undefined` when it would, its refusal (French) when not; a failure of the base throws,
+ * Tries a write of the training in a transaction that is always rolled back: what it would give,
+ * or its refusal (French) when the training would not take it now; a failure of the base throws,
  * with a fixed message. What a card proposes is checked this way against the base as it stands,
  * with the very code that writes it on confirmation.
  */
-function trainingRefusalOf(db: Db, write: () => unknown): string | undefined {
+function trainingTrial<T>(
+  db: Db,
+  write: () => T,
+): { ok: true; value: T } | { ok: false; message: string } {
+  let value: { written: T } | undefined;
   const attempt = trainingAttempt(() => {
     try {
       db.transaction(() => {
-        write();
+        value = { written: write() };
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- a marker, never an error.
         throw ROLLBACK;
       });
@@ -133,7 +137,9 @@ function trainingRefusalOf(db: Db, write: () => unknown): string | undefined {
       if (error !== ROLLBACK) throw error;
     }
   });
-  return attempt.ok ? undefined : attempt.message;
+  if (!attempt.ok) return { ok: false, message: attempt.message };
+  if (value === undefined) throw new Error('The trial wrote nothing.');
+  return { ok: true, value: value.written };
 }
 
 /** A day `YYYY-MM-DD` as a card reads it: « lun. 14 déc. ». */
@@ -142,6 +148,17 @@ export function frenchDay(day: string): string {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
+    timeZone: 'UTC',
+  }).format(new Date(`${day}T00:00:00Z`));
+}
+
+/** A day `YYYY-MM-DD` with its year: « sam. 12 juin 2027 ». */
+export function frenchFullDay(day: string): string {
+  return new Intl.DateTimeFormat('fr-FR', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
     timeZone: 'UTC',
   }).format(new Date(`${day}T00:00:00Z`));
 }
@@ -178,10 +195,14 @@ export function trainingProposalRefusal(message: string): ProposalRefusal {
   return new ProposalRefusal(`Not proposed: ${message} Nothing was done.`, message);
 }
 
-/** Throws the refusal when the training would not take the write now (`trainingRefusalOf`). */
-export function requireWritable(db: Db, write: () => unknown): void {
-  const refusal = trainingRefusalOf(db, write);
-  if (refusal !== undefined) throw trainingProposalRefusal(refusal);
+/**
+ * What the write would give, tried then rolled back (`trainingTrial`); throws the refusal when the
+ * training would not take it now.
+ */
+export function requireWritable<T>(db: Db, write: () => T): T {
+  const trial = trainingTrial(db, write);
+  if (!trial.ok) throw trainingProposalRefusal(trial.message);
+  return trial.value;
 }
 
 /**
@@ -195,6 +216,38 @@ export function trainingWrite(label: string, write: () => unknown): ToolResult {
   if (attempt.ok) return { ok: true, value: { label } };
   const failure: ActionFailure = attempt.status === 404 ? 'gone' : 'changed';
   return { ok: false, error: `Not done: ${attempt.message} Nothing was written.`, failure };
+}
+
+/** The refusal of a run without its action, a bug of the caller. */
+export const NO_ACTION: ToolResult = Object.freeze({
+  ok: false,
+  error: 'Not carried out: no action to carry out.',
+});
+
+/**
+ * Carries a confirmed card of the training out, once: the action's id, its idempotence key, is
+ * noted (`markCardWritten`) in the same transaction as the write. Confirmed again — the server
+ * stopped before the action was finished, then « Revoir » — a card already written answers done
+ * with `label`, writing nothing; one whose write failed is carried out anew. A failure of the base
+ * throws, with a fixed message, and rolls everything back.
+ */
+export function carryCardOut(
+  db: Db,
+  actionId: string | undefined,
+  label: string,
+  carry: () => ToolResult,
+): Promise<ToolResult> {
+  return settled(() => {
+    if (actionId === undefined) return NO_ACTION;
+    return guarded(() =>
+      db.transaction((): ToolResult => {
+        if (db.training.cardWritten(actionId)) return { ok: true, value: { label } };
+        const result = carry();
+        if (result.ok) db.training.markCardWritten(actionId);
+        return result;
+      }),
+    );
+  });
 }
 
 /** The refusal of a confirmed write whose target changed since the card. */
@@ -217,12 +270,6 @@ export function goneSince(): ToolResult {
   };
 }
 
-/** The refusal of a run without its action, a bug of the caller. */
-export const NO_ACTION: ToolResult = Object.freeze({
-  ok: false,
-  error: 'Not carried out: no action to carry out.',
-});
-
 /**
  * Builds a card of the training: its refusals (`ProposalRefusal`, `ProposalGone`) go through as
  * they are; any other failure through `guarded` — a failure of the base becomes a plain error with
@@ -239,15 +286,19 @@ export function guardedProposal<T>(build: () => T): T {
   }
 }
 
+/** Whether the catalog still holds every entry named (`exerciseId`, `null` for a free one). */
+export function catalogHolds(db: Db, exerciseIds: readonly (string | null)[]): boolean {
+  return exerciseIds.every((id) => id === null || db.exercises.get(id) !== undefined);
+}
+
+/** The sign of a change as the detail of a card writes it, beside its text. */
+export const TONES: Record<TrainingChange['tone'], string> = { up: '+', down: '−', same: '=' };
+
 const UNKNOWN_EXERCISE =
   "Un exercice n'est pas dans le catalogue : cherche-le avec exercise_search, ou prévois-le " +
   'libre (exerciseId null).';
 
 /** Refuses a card naming an exercise the catalog does not hold (`exerciseId` not `null`). */
 export function requireCatalogEntries(db: Db, exerciseIds: readonly (string | null)[]): void {
-  for (const id of exerciseIds) {
-    if (id !== null && db.exercises.get(id) === undefined) {
-      throw trainingProposalRefusal(UNKNOWN_EXERCISE);
-    }
-  }
+  if (!catalogHolds(db, exerciseIds)) throw trainingProposalRefusal(UNKNOWN_EXERCISE);
 }

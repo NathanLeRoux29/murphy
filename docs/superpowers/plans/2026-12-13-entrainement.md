@@ -51,5 +51,5 @@ Le propriétaire a donné son feu vert le 2026-12-13 (« go lance tout »). Les 
 
 ## Points ouverts, tranchés pendant la réalisation
 
-- **Seuils de douleur.** Ils sont vérifiés dans les publications d'origine (Thomeé, Silbernagel) avant d'entrer dans les consignes, avec les sources en commentaire.
+- **Seuils de douleur.** Ils sont vérifiés dans les publications d'origine du modèle de suivi de la douleur avant d'entrer dans les consignes, avec les sources en commentaire.
 - **Temps de repos.** Sonnerie ou simple affichage : on décide à l'essai sur le téléphone.

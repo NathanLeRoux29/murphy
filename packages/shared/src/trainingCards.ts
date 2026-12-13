@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { addDays, calendarDaySchema, daysBetween } from './days';
+import { addDays, calendarDaySchema, DAYS_IN_A_WEEK, daysBetween } from './days';
 import { listNameKey } from './lists';
 import { timeOfDaySchema } from './reminders';
 import { cleanLineSchema } from './text';
@@ -51,9 +51,6 @@ export const MAX_TRAINING_CARD_CHANGES = 20;
 
 /** The longest change, in code points once cleaned: one line of the card. */
 export const MAX_TRAINING_CHANGE_LENGTH = 120;
-
-/** The days a week spans: its first, and six more. */
-const DAYS_IN_A_WEEK = 7;
 
 /**
  * A change, one line of the card: `up` (green: more, added), `down` (yellow: less, postponed,
@@ -127,9 +124,26 @@ const programCardSchema = z
   .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE)
   .refine((card) => trainingSessionsDistinctExercises(card.sessions), TRAINING_SAME_EXERCISE_RULE);
 
+/** The sessions of the week a card postpones or removes: each of the week, within its days, once. */
+function ofTheWeek(
+  card: { weekNumber: number; startDay: string; endDay: string },
+  sessions: readonly z.output<typeof cardSessionSchema>[],
+): boolean {
+  return (
+    new Set(sessions.map((session) => session.id)).size === sessions.length &&
+    sessions.every(
+      (session) =>
+        session.weekNumber === card.weekNumber &&
+        session.day >= card.startDay &&
+        session.day <= card.endDay,
+    )
+  );
+}
+
 /**
  * « Semaine N »: the week proposed, from its first day to its last (seven days at most), its
- * sessions within those days, two a day at most, and what changes.
+ * sessions within those days, two a day at most, what changes, and the sessions planned it
+ * postpones to the week after or removes, which the server lists — one line at least in all.
  */
 const weekCardSchema = z
   .object({
@@ -138,8 +152,20 @@ const weekCardSchema = z
     startDay: calendarDaySchema,
     endDay: calendarDaySchema,
     sessions: z.array(trainingPlannedSessionSchema).max(MAX_SESSIONS_PER_WEEK),
-    changes: changesSchema,
+    changes: z.array(trainingChangeSchema).max(MAX_TRAINING_CARD_CHANGES),
+    postponed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
+    removed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
   })
+  .refine((card) => card.changes.length + card.postponed.length + card.removed.length > 0, {
+    error: 'A week card that shows no change.',
+  })
+  .refine(
+    (card) =>
+      ofTheWeek(card, card.postponed) &&
+      ofTheWeek(card, card.removed) &&
+      ofTheWeek(card, [...card.postponed, ...card.removed]),
+    { error: 'A session postponed or removed outside the week, or twice.' },
+  )
   .refine(
     (card) => {
       const span = daysBetween(card.startDay, card.endDay);

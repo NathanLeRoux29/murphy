@@ -199,11 +199,21 @@ describe('training_pain_update', () => {
     expect(await bench.confirm(created.action)).toMatchObject({ ok: false, failure: 'changed' });
   });
 
-  it('never notes the same reading twice when the same card is confirmed again', async () => {
+  it('fails as changed, never as an outage, when a pain to create no longer holds', async () => {
+    const result = await bench.confirm({
+      id: '6f1c2b8e-4d3a-4f5b-9c7e-1a2b3c4d5e6f',
+      args: { operation: 'create', target: null },
+    } as never);
+    expect(result).toMatchObject({ ok: false, failure: 'changed' });
+  });
+
+  it('never notes the same reading twice: confirmed again after a stop, then reviewed', async () => {
     const pain = bench.db.training.createPain({ zone: 'Genou droit' });
     const { action } = await bench.call({ operation: 'check', painId: pain.id, value: 2 });
     expect(await bench.confirm(action)).toMatchObject({ ok: true });
-    expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+    const done = { ok: true, value: { label: 'Relevé noté' } };
+    expect(await bench.confirm(action)).toEqual(done);
+    expect(await bench.confirm(await bench.review(action))).toEqual(done);
     expect(bench.db.training.painHistory(pain.id)?.logs).toHaveLength(1);
   });
 });

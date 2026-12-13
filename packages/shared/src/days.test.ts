@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, calendarDaySchema, daysBetween } from './days';
+import { addDays, calendarDaySchema, daysBetween, programWeekDays } from './days';
 
 describe('calendarDaySchema', () => {
   it('accepts a day of the calendar, from 1970 to 2100, a leap 29th of February included', () => {
@@ -42,5 +42,12 @@ describe('daysBetween', () => {
     expect(daysBetween('2026-12-21', '2026-12-27')).toBe(6);
     expect(daysBetween('2026-12-27', '2026-12-21')).toBe(-6);
     expect(daysBetween('2026-10-24', '2026-10-26')).toBe(2);
+  });
+});
+
+describe('programWeekDays', () => {
+  it('gives the first and the last day of a week of a program', () => {
+    expect(programWeekDays('2026-12-14', 1)).toEqual({ first: '2026-12-14', last: '2026-12-20' });
+    expect(programWeekDays('2026-12-14', 3)).toEqual({ first: '2026-12-28', last: '2027-01-03' });
   });
 });

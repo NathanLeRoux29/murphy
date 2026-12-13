@@ -2,9 +2,10 @@ import { actionSchema, type Action, type StreamEvent } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 
 import { readSse, startTestServer, type TestServer } from '../../test/helpers.js';
+import { toolContext } from '../../test/toolContext.js';
 import { gym, PROFILE, run, seedCatalog } from '../../test/trainingTools.js';
 import { trainingInstructions } from '../llm/chatInstructions.js';
-import { TRAINING_PROGRAM_TOOL_NAME } from './trainingPlan.js';
+import { createTrainingProgramTool, TRAINING_PROGRAM_TOOL_NAME } from './trainingPlan.js';
 import { TRAINING_READ_TOOL_NAME } from './trainingRead.js';
 import { TRAINING_SESSION_CHANGE_TOOL_NAME } from './trainingSession.js';
 
@@ -109,6 +110,35 @@ describe('the training tools in a conversation with the fake model', () => {
     expect(server.db.training.activeProgram()).toMatchObject({ title: PROGRAM.title, weeks: 12 });
     expect(server.db.training.getProfile()).toMatchObject({ goal: PROFILE.goal });
     expect(server.db.training.listPains().map((pain) => pain.zone)).toEqual(['Genou droit']);
+  });
+
+  it('never creates the program twice when the server stopped after its write', async () => {
+    const server = await trainingServer();
+    server.fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [{ name: TRAINING_PROGRAM_TOOL_NAME, arguments: JSON.stringify(PROGRAM) }],
+      },
+      { kind: 'stream', chunks: ['Valide la carte.'] },
+    );
+    const proposed = proposedIn(await ask(server, 'Prépare-moi un programme.'));
+    // The write is done, then the server stops before the action is finished.
+    server.db.actions.start(proposed.id);
+    const tool = createTrainingProgramTool();
+    const stored = server.db.actions.get(proposed.id);
+    expect(
+      await tool.execute(
+        tool.parameters.parse(stored?.args),
+        toolContext({ db: server.db, actionId: proposed.id }),
+      ),
+    ).toMatchObject({ ok: true });
+    server.db.actions.failRunning();
+    const created = server.db.training.activeProgram();
+
+    const decided = await decide(server, proposed, 'confirm');
+
+    expect(decided).toMatchObject({ state: 'done', result: { label: 'Programme créé' } });
+    expect(server.db.training.activeProgram()).toEqual(created);
   });
 
   it('gives the model the texts of the owner neutralized, under untrusted keys', async () => {

@@ -85,6 +85,43 @@ describe('the planning tools of the training', () => {
       expect(bench.db.training.activeProgram()).toBeUndefined();
     });
 
+    it('lists on its card all that confirming writes: profile, pains added, program archived', async () => {
+      bench.db.training.createPain({ zone: 'genou droit' });
+      bench.seedProgram();
+      const { action } = await bench.call(
+        programArgs({
+          painZones: ['Genou droit', 'Bas du dos'],
+          profile: {
+            ...PROFILE,
+            goalDay: '2027-06-12',
+            equipment: ['salle', 'haltères'],
+            availability: { ...PROFILE.availability, excludedWeekdays: [3, 5] },
+          },
+        }),
+      );
+      const { detail } = action?.proposal ?? { detail: '' };
+      for (const part of [
+        'Objectif du profil : Remise en forme, puis un trail',
+        'Date visée : sam. 12 juin 2027',
+        'Matériel : salle, haltères',
+        'Jours exclus : mercredi, vendredi',
+        'Douleurs suivies ajoutées : Bas du dos',
+        '« Remise en forme » sera archivé.',
+      ]) {
+        expect(detail).toContain(part);
+      }
+    });
+
+    it('archives nothing and adds no pain on its card when there is none to', async () => {
+      const { action } = await bench.call(programArgs({ painZones: [] }));
+      const { detail } = action?.proposal ?? { detail: '' };
+      expect(detail).toContain('Matériel : salle');
+      expect(detail).not.toContain('archivé');
+      expect(detail).not.toContain('Douleurs suivies ajoutées');
+      expect(detail).not.toContain('Jours exclus');
+      expect(detail).not.toContain('Date visée');
+    });
+
     it('writes the profile, the pains not followed yet and the program on confirmation', async () => {
       const knee = bench.db.training.createPain({ zone: 'genou droit' });
       const { action } = await bench.call(
@@ -187,6 +224,16 @@ describe('the planning tools of the training', () => {
       expect(bench.db.training.activeProgram()).toBeUndefined();
     });
 
+    it('fails as changed when a session, or the first week, is past at confirmation', async () => {
+      const { action } = await bench.call(programArgs());
+      bench.travel('2026-12-18T12:00:00.000Z');
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      const later = await bench.call(programArgs({ sessions: [run()] }));
+      bench.travel('2026-12-21T12:00:00.000Z');
+      expect(await bench.confirm(later.action)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(bench.db.training.activeProgram()).toBeUndefined();
+    });
+
     it('never lets the model name the program it replaces, which the server freezes', async () => {
       const tool = createTrainingProgramTool();
       const schema = (await asSchema(
@@ -204,11 +251,16 @@ describe('the planning tools of the training', () => {
       expect(bench.db.training.activeProgram()?.title).toBe('Remise en forme');
     });
 
-    it('never writes the program twice when the same card is confirmed again', async () => {
+    it('never writes the program twice: confirmed again after a stop, then reviewed, it is done', async () => {
       const { action } = await bench.call(programArgs());
       expect(await bench.confirm(action)).toMatchObject({ ok: true });
       const created = bench.db.training.activeProgram();
-      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      // The server stopped before the action was finished: the owner confirms it again.
+      expect(await bench.confirm(action)).toEqual({ ok: true, value: { label: 'Programme créé' } });
+      expect(await bench.confirm(await bench.review(action))).toEqual({
+        ok: true,
+        value: { label: 'Programme créé' },
+      });
       expect(bench.db.training.activeProgram()).toEqual(created);
     });
   });
@@ -222,21 +274,40 @@ describe('the planning tools of the training', () => {
       bench.close();
     });
 
-    const changes = [
-      { tone: 'up', text: 'Sortie longue : 45 min → 1 h' },
-      { tone: 'down', text: 'Salle de jeudi : reportée' },
-    ];
+    const changes = [{ tone: 'up', text: 'Sortie longue : 45 min → 1 h' }];
+    /** The gym session of the seeded week as a card shows it. */
+    const gymCard = (id: string) => ({
+      id,
+      weekNumber: 1,
+      type: 'gym',
+      title: 'Salle · bas du corps',
+      day: '2026-12-17',
+      time: '18:30',
+    });
+    const runCard = (id: string) => ({
+      id,
+      weekNumber: 1,
+      type: 'run',
+      title: 'Footing',
+      day: '2026-12-19',
+      time: null,
+    });
 
     it('never lets the model name the program, which the server freezes', async () => {
       const tool = createTrainingWeekTool();
       const schema = (await asSchema(
         toSdkTools([tool], toolContext())[TRAINING_WEEK_TOOL_NAME]?.inputSchema,
       ).jsonSchema) as { properties: Record<string, unknown> };
-      expect(Object.keys(schema.properties).sort()).toEqual(['changes', 'sessions', 'weekNumber']);
+      expect(Object.keys(schema.properties).sort()).toEqual([
+        'changes',
+        'postponed',
+        'sessions',
+        'weekNumber',
+      ]);
     });
 
-    it('proposes « Semaine N » from today on, its sessions and its changes', async () => {
-      bench.seedProgram();
+    it('proposes « Semaine N » from today on, listing itself the sessions it removes', async () => {
+      const { gymId, runId } = bench.seedProgram();
       const sessions = [run({ day: '2026-12-20', title: 'Sortie longue', plannedMinutes: 60 })];
       const { result, action } = await bench.call({ weekNumber: 1, sessions, changes });
       expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
@@ -248,11 +319,14 @@ describe('the planning tools of the training', () => {
         endDay: '2026-12-20',
         sessions,
         changes,
+        postponed: [],
+        removed: [gymCard(gymId), runCard(runId)],
       });
       for (const part of [
         'Du mer. 16 déc. au dim. 20 déc.',
         '+ Sortie longue : 45 min → 1 h',
-        '− Salle de jeudi : reportée',
+        '− Salle · bas du corps (jeu. 17 déc., 18 h 30) : retirée',
+        '− Footing (sam. 19 déc.) : retirée',
         'dim. 20 déc. · Sortie longue (60 min)',
         'Les séances déjà faites ou sautées restent',
       ]) {
@@ -275,6 +349,63 @@ describe('the planning tools of the training', () => {
         'Sortie longue',
       ]);
       expect(bench.db.training.getSession(gymId)).toBeUndefined();
+    });
+
+    it('postpones the sessions named to the week after, and keeps those planned again', async () => {
+      const { programId, gymId, runId } = bench.seedProgram();
+      const { action } = await bench.call({
+        weekNumber: 1,
+        sessions: [run()],
+        postponed: [gymId],
+        changes: [],
+      });
+      expect(action?.proposal.training).toMatchObject({
+        postponed: [gymCard(gymId)],
+        removed: [],
+      });
+      expect(action?.proposal.detail).toContain(
+        '→ Salle · bas du corps (jeu. 17 déc., 18 h 30) : reportée en semaine 2',
+      );
+      expect(action?.proposal.detail).not.toContain('retirée');
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      expect(bench.db.training.getSession(gymId)).toMatchObject({
+        weekNumber: 2,
+        day: '2026-12-24',
+      });
+      expect(bench.db.training.getSession(runId)).toBeUndefined();
+      expect(bench.db.training.week(programId, 1).map((session) => session.title)).toEqual([
+        'Footing',
+      ]);
+    });
+
+    it('refuses to postpone a session not planned in the week, or past the last week', async () => {
+      const { programId } = bench.seedProgram();
+      const unknown = await bench.call({
+        weekNumber: 1,
+        sessions: [],
+        postponed: [UNKNOWN_ID],
+        changes,
+      });
+      expect(unknown.result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("n'est pas une séance prévue de cette semaine") as unknown,
+      });
+      const [last] = bench.db.training.replaceWeek(
+        programId,
+        4,
+        [gym({ day: '2027-01-07' })],
+        '2026-12-16',
+      );
+      const beyond = await bench.call({
+        weekNumber: 4,
+        sessions: [],
+        postponed: [last?.id ?? ''],
+        changes,
+      });
+      expect(beyond.result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('dernière semaine du programme') as unknown,
+      });
     });
 
     it('proposes the week after, from its first day', async () => {
@@ -330,22 +461,60 @@ describe('the planning tools of the training', () => {
       expect(bench.db.training.getProgram(programId)?.status).toBe('archived');
     });
 
-    it('fails as changed when a session to replace has sets noted since', async () => {
-      const { gymId } = bench.seedProgram();
-      const { action } = await bench.call({ weekNumber: 1, sessions: [], changes });
-      const squat = bench.db.training.getSession(gymId)?.exercises[0]?.id ?? '';
-      bench.db.training.logSet(gymId, {
-        sessionExerciseId: squat,
-        setNumber: 1,
-        reps: 10,
-        loadKg: 16,
-        durationSeconds: null,
+    it('fails as changed when a session of the week was noted, done or adjusted since', async () => {
+      const since: ((ids: { gymId: string; runId: string }) => unknown)[] = [
+        ({ gymId }) =>
+          bench.db.training.logSet(gymId, {
+            sessionExerciseId: bench.db.training.getSession(gymId)?.exercises[0]?.id ?? '',
+            setNumber: 1,
+            reps: 10,
+            loadKg: 16,
+            durationSeconds: null,
+          }),
+        ({ runId }) => bench.db.training.logRun(runId, { durationSeconds: 1_800 }),
+        ({ gymId }) => bench.db.training.adjustSession(gymId, { plannedMinutes: 50 }),
+      ];
+      for (const change of since) {
+        const { programId, gymId, runId } = bench.seedProgram();
+        const { action } = await bench.call({ weekNumber: 1, sessions: [], changes });
+        change({ gymId, runId });
+        expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+        expect(bench.db.training.week(programId, 1).map((session) => session.id)).toEqual([
+          gymId,
+          runId,
+        ]);
+      }
+    });
+
+    it('fails as changed when another week card was confirmed first, or a day passed', async () => {
+      const { programId } = bench.seedProgram();
+      const first = await bench.call({ weekNumber: 1, sessions: [run()], changes });
+      const second = await bench.call({ weekNumber: 1, sessions: [], changes });
+      expect(await bench.confirm(first.action)).toMatchObject({ ok: true });
+      expect(await bench.confirm(second.action)).toMatchObject({ ok: false, failure: 'changed' });
+      const later = await bench.call({ weekNumber: 1, sessions: [run()], changes });
+      bench.travel('2026-12-17T12:00:00.000Z');
+      expect(await bench.confirm(later.action)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(bench.db.training.week(programId, 1).map((session) => session.title)).toEqual([
+        'Footing',
+      ]);
+    });
+
+    it('writes the week once: confirmed again after a stop, then reviewed, it is done', async () => {
+      const { programId, gymId } = bench.seedProgram();
+      const { action } = await bench.call({
+        weekNumber: 1,
+        sessions: [run()],
+        postponed: [gymId],
+        changes: [],
       });
-      expect(await bench.confirm(action)).toMatchObject({
-        ok: false,
-        failure: 'changed',
-        error: expect.stringContaining('déjà des séries notées') as unknown,
-      });
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      const written = bench.db.training.week(programId, 1);
+      const done = { ok: true, value: { label: 'Semaine 1 validée' } };
+      expect(await bench.confirm(action)).toEqual(done);
+      expect(await bench.confirm(await bench.review(action))).toEqual(done);
+      expect(bench.db.training.week(programId, 1)).toEqual(written);
+      expect(bench.db.training.getSession(gymId)?.weekNumber).toBe(2);
     });
   });
 });

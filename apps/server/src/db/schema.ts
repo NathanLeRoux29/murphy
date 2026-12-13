@@ -633,3 +633,15 @@ export const trainingPainLogs = sqliteTable(
     ),
   ],
 );
+
+/**
+ * The cards of the training whose write is done, by their action: written in the same transaction
+ * as the write, so that the action confirmed again (the server stopped before it was finished)
+ * answers done without writing twice. Gone with its action.
+ */
+export const trainingCardWrites = sqliteTable('training_card_writes', {
+  actionId: text('action_id')
+    .primaryKey()
+    .references(() => actions.id, { onDelete: 'cascade' }),
+  createdAt: integer('created_at').notNull(),
+});

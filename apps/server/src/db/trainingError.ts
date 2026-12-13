@@ -72,6 +72,8 @@ export const INVALID_ADJUST =
 export const SESSION_NOT_PLANNED = "Cette séance est faite ou sautée : elle ne s'ajuste plus.";
 export const EXERCISE_STARTED = 'Cet exercice a déjà des séries notées : il ne se remplace plus.';
 export const SESSION_IN_PAST = "Une séance proposée tombe avant aujourd'hui.";
+export const POSTPONED_NOT_PLANNED =
+  "Une séance à reporter n'est pas une séance prévue de cette semaine, à partir d'aujourd'hui.";
 export const WEEK_STARTED =
   'Une séance de cette semaine a déjà des séries notées : elle ne se remplace pas.';
 export const INVALID_NEXT_MORNING =

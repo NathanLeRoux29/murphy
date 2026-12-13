@@ -195,6 +195,16 @@ describe('trainingCardSchema · week', () => {
     endDay: '2026-12-27',
     sessions: [planned({ day: '2026-12-23' })],
     changes,
+    postponed: [],
+    removed: [],
+    ...overrides,
+  });
+
+  /** A session planned of the week, which the card postpones or removes. */
+  const planned4 = (overrides: Record<string, unknown> = {}) => ({
+    ...session,
+    weekNumber: 4,
+    day: '2026-12-24',
     ...overrides,
   });
 
@@ -202,8 +212,19 @@ describe('trainingCardSchema · week', () => {
     expect(trainingCardSchema.parse(week())).toEqual(week());
   });
 
-  it('wants one change at least, and caps them', () => {
+  it('shows the sessions it postpones to the week after and those it removes', () => {
+    const card = week({ postponed: [planned4()], removed: [planned4({ id: ID2 })] });
+    expect(trainingCardSchema.parse(card)).toEqual(card);
+    refuses(week({ postponed: undefined }));
+    refuses(week({ removed: [planned4({ weekNumber: 3 })] }));
+    refuses(week({ postponed: [planned4({ day: '2026-12-20' })] }));
+    refuses(week({ postponed: [planned4(), planned4()] }));
+  });
+
+  it('caps the changes, none needed when it postpones or removes a session', () => {
     refuses(week({ changes: [] }));
+    accepts(week({ changes: [], removed: [planned4()] }));
+    accepts(week({ changes: [], postponed: [planned4()] }));
     const many = Array.from({ length: MAX_TRAINING_CARD_CHANGES }, () => changes[0]);
     accepts(week({ changes: many }));
     refuses(week({ changes: [...many, changes[0]] }));

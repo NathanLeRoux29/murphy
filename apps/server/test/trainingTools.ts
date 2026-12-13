@@ -15,7 +15,6 @@ import { toolContext } from './toolContext.js';
 export const SQUAT_ID = '00000000-0000-4000-8000-00000000cafe';
 export const LUNGE_ID = '00000000-0000-4000-8000-00000000beef';
 export const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
-const ACTION_ID = '6f1c2b8e-4d3a-4f5b-9c7e-1a2b3c4d5e6f';
 
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
@@ -131,14 +130,21 @@ export interface TrainingBench {
   db: Db;
   /** The model calls the tool in a fresh reply: what it reads, and the action proposed. */
   call(input: unknown): Promise<{ result: unknown; action: Action | undefined }>;
-  /** The owner confirms the action: the tool runs on its saved arguments. */
+  /** The owner confirms the action: the tool runs on its saved arguments, under its id. */
   confirm(action: Action | undefined): Promise<ToolResult>;
+  /**
+   * « Revoir »: the server arguments collected again, as the review of an action failed as
+   * changed does; the action keeps its id.
+   */
+  review(action: Action | undefined): Promise<Action>;
   /** An active program of four weeks from Monday 14 December, the gym and the run in its first. */
   seedProgram(sessions?: TrainingPlannedSession[]): {
     programId: string;
     gymId: string;
     runId: string;
   };
+  /** The clock of the base set to `instant` (ISO), as days pass between a card and its answer. */
+  travel(instant: string): void;
   close(): void;
 }
 
@@ -178,8 +184,21 @@ export function trainingBench(tool: ToolDefinition): TrainingBench {
       if (action === undefined) throw new Error('No action proposed.');
       return tool.execute(
         tool.parameters.parse(action.args),
-        toolContext({ db, conversationId, actionId: ACTION_ID }),
+        toolContext({ db, conversationId, actionId: action.id }),
       );
+    },
+    async review(action) {
+      if (action === undefined) throw new Error('No action proposed.');
+      if (tool.serverArgs === undefined) return action;
+      const { key } = tool.serverArgs;
+      const modelArgs = Object.fromEntries(
+        Object.entries(action.args).filter(([name]) => name !== key),
+      );
+      const collected = await tool.serverArgs.collect(
+        toolContext({ db, conversationId }),
+        modelArgs,
+      );
+      return { ...action, args: { ...modelArgs, [key]: collected } as Action['args'] };
     },
     seedProgram(sessions = [gym(), run()]) {
       const program = db.training.createProgram({
@@ -192,6 +211,9 @@ export function trainingBench(tool: ToolDefinition): TrainingBench {
       });
       const week = db.training.week(program.id, 1);
       return { programId: program.id, gymId: week[0]?.id ?? '', runId: week[1]?.id ?? '' };
+    },
+    travel(instant) {
+      clock = Date.parse(instant);
     },
     close() {
       db.close();

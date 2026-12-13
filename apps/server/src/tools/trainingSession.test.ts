@@ -117,6 +117,22 @@ describe('the session tools of the training', () => {
       });
     });
 
+    it('names an exercise replaced as the catalog names it, whatever the model wrote', async () => {
+      const { action } = await bench.call({
+        sessionId: gymId,
+        action: 'adjust',
+        exercises: [{ id: squatId, exerciseId: LUNGE_ID, name: 'Squat avec haltères' }],
+      });
+      expect(action?.proposal.training).toMatchObject({
+        changes: [{ tone: 'same', text: 'Squat avec haltères → Fente avant' }],
+      });
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      expect(bench.db.training.getSession(gymId)?.exercises[0]).toMatchObject({
+        exerciseId: LUNGE_ID,
+        name: 'Fente avant',
+      });
+    });
+
     it('adjusts the blocks of a run', async () => {
       const blocks = [{ ...run().runBlocks[0], durationSeconds: 3_000 }];
       const { action } = await bench.call({
@@ -234,6 +250,18 @@ describe('the session tools of the training', () => {
       });
     });
 
+    it('never postpones twice: confirmed again after a stop, then reviewed, it is done', async () => {
+      const { action } = await bench.call({ sessionId: gymId, action: 'postpone' });
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      const done = { ok: true, value: { label: 'Séance reportée' } };
+      expect(await bench.confirm(action)).toEqual(done);
+      expect(await bench.confirm(await bench.review(action))).toEqual(done);
+      expect(bench.db.training.getSession(gymId)).toMatchObject({
+        weekNumber: 2,
+        day: '2026-12-24',
+      });
+    });
+
     it('proposes a session skipped', async () => {
       const { action } = await bench.call({ sessionId: runId, action: 'skip' });
       expect(action?.proposal.training).toMatchObject({
@@ -302,14 +330,35 @@ describe('the session tools of the training', () => {
       ]);
     });
 
-    it('never records the session twice when the same card is confirmed again', async () => {
+    it('fails as changed when a set was noted in the app since the card', async () => {
+      const { action } = await bench.call({
+        sessionId: gymId,
+        exercises: [{ sessionExerciseId: squatId, sets }],
+        feedback: { difficulty: 7, form: 'normal' },
+      });
+      bench.db.training.logSet(gymId, {
+        sessionExerciseId: squatId,
+        setNumber: 1,
+        reps: 12,
+        loadKg: 20,
+        durationSeconds: null,
+      });
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(bench.db.training.getSession(gymId)?.setLogs).toMatchObject([
+        { reps: 12, loadKg: 20 },
+      ]);
+    });
+
+    it('never records the session twice: confirmed again after a stop, then reviewed', async () => {
       const { action } = await bench.call({
         sessionId: gymId,
         feedback: { difficulty: 7, form: 'normal' },
       });
       expect(await bench.confirm(action)).toMatchObject({ ok: true });
       const recorded = bench.db.training.getSession(gymId);
-      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      const done = { ok: true, value: { label: 'Séance enregistrée' } };
+      expect(await bench.confirm(action)).toEqual(done);
+      expect(await bench.confirm(await bench.review(action))).toEqual(done);
       expect(bench.db.training.getSession(gymId)).toEqual(recorded);
     });
 

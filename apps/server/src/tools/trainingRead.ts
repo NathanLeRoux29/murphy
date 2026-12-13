@@ -1,5 +1,5 @@
 import {
-  addDays,
+  programWeekDays,
   MAX_TRAINING_EXERCISE_RESULTS,
   MAX_TRAINING_PROGRAM_WEEKS,
   type TrainingPainLog,
@@ -23,9 +23,6 @@ const RECENT_READINGS = 6;
 
 /** The weeks of the history the model reads, the latest first: a month. */
 const HISTORY_WEEKS = 4;
-
-/** The days of a week of a program: its first, and six more. */
-const DAYS_IN_A_WEEK = 7;
 
 // For the model, which tells the owner: fixed, without anything the owner wrote.
 const NO_PROGRAM =
@@ -159,15 +156,15 @@ function readPart(args: ReadArgs, db: Db): ToolResult {
       const today = trainingToday(db);
       const weekNumber = args.weekNumber ?? training.currentWeek(today) ?? 1;
       if (weekNumber > program.weeks) return { ok: false, error: weekPastProgram(program.weeks) };
-      const firstDay = addDays(program.startDay, (weekNumber - 1) * DAYS_IN_A_WEEK);
+      const days = programWeekDays(program.startDay, weekNumber);
       return {
         ok: true,
         value: {
           part: 'week',
           today,
           weekNumber,
-          firstDay,
-          lastDay: addDays(firstDay, DAYS_IN_A_WEEK - 1),
+          firstDay: days.first,
+          lastDay: days.last,
           sessions: training.week(program.id, weekNumber).map(sessionForModel),
         },
       };
