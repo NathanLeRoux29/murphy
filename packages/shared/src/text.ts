@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * What a reader cannot see, though a model reads it: other characters (controls, line breaks
  * included, formats such as bidi overrides and zero-width spaces, private use, surrogates,
@@ -32,4 +34,26 @@ export function isVisibleText(value: string): boolean {
  */
 export function withoutHiddenCharacters(value: string): string {
   return value.replace(BLANK_FILLERS, ' ').replace(HIDDEN_CHARACTERS, '');
+}
+
+/** Controls and every separator (spaces, line and paragraph separators). */
+const SPACING = /[\p{Cc}\p{Z}]+/gu;
+
+/**
+ * One line of visible text: controls and separators become spaces, and so do the blank fillers;
+ * the other hidden characters are removed (`withoutHiddenCharacters`); the spaces are collapsed
+ * and the edges trimmed; last, the text is composed to NFC, so that a letter and its accent split
+ * by a hidden character count as one. Empty or beyond a limit after this is the caller's to refuse.
+ */
+export function cleanLine(value: string): string {
+  return withoutHiddenCharacters(value.replace(SPACING, ' '))
+    .replace(SPACING, ' ')
+    .replace(/ +/gu, ' ')
+    .trim()
+    .normalize('NFC');
+}
+
+/** A one-line text, cleaned (`cleanLine`), then 1 to `max` code points. */
+export function cleanLineSchema(max: number) {
+  return z.string().transform(cleanLine).pipe(z.string().min(1).max(max));
 }

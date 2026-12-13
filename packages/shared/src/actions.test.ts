@@ -156,6 +156,35 @@ describe('actionProposalSchema', () => {
       }),
     ).toThrow(ZodError);
   });
+
+  it('takes the card of the training as a facultative field', () => {
+    const withCard = {
+      title: 'Suivre une douleur',
+      detail: 'Suivre « Genou droit ».',
+      training: {
+        kind: 'pain',
+        operation: 'create',
+        pain: { id: null, zone: 'Genou droit', description: null, since: null, trigger: null },
+      },
+    };
+    expect(actionProposalSchema.parse(withCard)).toEqual(withCard);
+  });
+
+  it('refuses a card of the training that is broken: the server does not propose it', () => {
+    expect(
+      actionProposalSchema.safeParse({ title: 'T', detail: 'a', training: { kind: 'nutrition' } })
+        .success,
+    ).toBe(false);
+  });
+
+  it('reads an action whose card of the training it cannot read without it, the detail kept', () => {
+    const parsed = actionSchema.parse({
+      ...pending,
+      proposal: { title: 'T', detail: 'a', training: { kind: 'nutrition' } },
+    });
+    expect(parsed.proposal).toEqual({ title: 'T', detail: 'a' });
+    expect(parsed.proposal.training).toBeUndefined();
+  });
 });
 
 describe('actionResultSchema', () => {
