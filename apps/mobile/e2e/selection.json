@@ -47,6 +47,7 @@
     "apps/mobile/src/components/ExerciseDrawings.tsx": ["reglages"],
     "apps/mobile/src/components/ExerciseSheet.tsx": ["reglages"],
     "apps/mobile/src/format/exerciseDrawing.ts": ["reglages"],
+    "apps/mobile/src/components/useScreenReader.ts": ["reglages"],
     "apps/mobile/src/app/(drawer)/index.tsx": [
       "discussion",
       "sources",

@@ -1,5 +1,7 @@
 import {
   cropViewBox,
+  DEFAULT_FRAME_RATIO,
+  frameRatio,
   pathBounds,
   prepareDrawing,
   type Bounds,
@@ -125,5 +127,23 @@ describe('cropViewBox', () => {
 
   it('ne rend rien sans boîte : le dessin garde son propre cadre', () => {
     expect(cropViewBox([])).toBeUndefined();
+  });
+});
+
+describe('frameRatio', () => {
+  it('suit la proportion du cadrage : le personnage remplit le cadre', () => {
+    expect(frameRatio('0 0 110 100')).toBeCloseTo(1.1);
+    expect(frameRatio('5 5 90 100')).toBeCloseTo(0.9);
+  });
+
+  it('reste entre 0,8 (debout) et 1,4 (allongé)', () => {
+    expect(frameRatio('54 34 42 162')).toBe(0.8);
+    expect(frameRatio('0 0 300 100')).toBe(1.4);
+  });
+
+  it('garde la proportion par défaut sans cadrage lisible', () => {
+    expect(frameRatio(undefined)).toBe(DEFAULT_FRAME_RATIO);
+    expect(frameRatio('0 0 0 0')).toBe(DEFAULT_FRAME_RATIO);
+    expect(frameRatio('n’importe quoi')).toBe(DEFAULT_FRAME_RATIO);
   });
 });

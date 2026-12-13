@@ -18,7 +18,7 @@ const PROGRAM_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 export const KNEE_ID = 'a1b2c3d4-0000-4000-8000-0000000000a1';
 export const BACK_ID = 'a1b2c3d4-0000-4000-8000-0000000000a2';
 export const SQUAT_ID = 'a1b2c3d4-0000-4000-8000-0000000000e1';
-const BENCH_ID = 'a1b2c3d4-0000-4000-8000-0000000000e2';
+export const BENCH_ID = 'a1b2c3d4-0000-4000-8000-0000000000e2';
 
 /** A session id, from its number. */
 function sessionId(n: number): string {

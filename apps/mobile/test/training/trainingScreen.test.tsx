@@ -16,8 +16,10 @@ import { colors, fontFamily, MIN_TOUCH, spacing, trainingColors } from '../../sr
 import { CONVERSATION_ID, conversation, envelope, json, serve } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
+import { drawing, squat, svgResponse } from '../exerciseFixtures';
 import {
   BACK_ID,
+  BENCH_ID,
   KNEE_ID,
   SQUAT_ID,
   activeProgram,
@@ -98,6 +100,10 @@ function answer(state: TrainingServer, method: string, path: string): Response |
   }
   if (path === '/training/history') return asResponse(state.history);
   if (path === `/training/progress/${SQUAT_ID}`) return asResponse(state.progress);
+  // The sheet of an exercise opened from the history: its entry and its drawings.
+  const exercise = /^\/exercises\/([^/]+)$/.exec(path)?.[1];
+  if (exercise !== undefined) return json(squat({ id: exercise }));
+  if (/^\/exercises\/[^/]+\/images\/[01]$/.test(path)) return svgResponse(drawing(100));
   if (path === '/conversations') return json({ conversations: [] });
   if (path.endsWith('/messages')) return json({ messages: [] });
   if (path === '/lists') return json({ lists: [] });
@@ -619,6 +625,63 @@ describe('onglet Historique', () => {
     expect(screen.getByLabelText('De 10 kg à 16 kg en 4 séances')).toBeOnTheScreen();
     expect(screen.getByText('10 kg')).toBeOnTheScreen();
     expect(screen.getByText('16 kg')).toBeOnTheScreen();
+  });
+
+  it('montre les exercices d’une séance faite ; un exercice du catalogue ouvre sa fiche', async () => {
+    const requests = await openScreen();
+    await openTab('Historique');
+    await screen.findByTestId('training-history');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Développé couché' }));
+
+    expect(await screen.findByTestId('exercise-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/exercises/${BENCH_ID}`);
+    expect(requests.map((request) => request.path)).toContain(`/exercises/${BENCH_ID}`);
+  });
+
+  it('montre un exercice libre comme du texte, sans fiche', async () => {
+    const [week] = history.weeks;
+    const [home] = week?.sessions ?? [];
+    if (week === undefined || home === undefined) throw new Error('historique de test incomplet');
+    const free = {
+      ...home,
+      exercises: [
+        {
+          id: 'a1b2c3d4-0000-4000-9000-0000000000f1',
+          sessionId: home.id,
+          position: 0,
+          exerciseId: null,
+          name: 'Gainage sur les coudes',
+          sets: 3,
+          reps: null,
+          durationSeconds: 30,
+          loadKg: null,
+          restSeconds: 45,
+          painTip: null,
+        },
+      ],
+    };
+    await openScreen({
+      ...defaultServer(),
+      history: { weeks: [{ ...week, sessions: [free] }, ...history.weeks.slice(1)] },
+    });
+    await openTab('Historique');
+    await screen.findByTestId('training-history');
+
+    expect(screen.getByText('Gainage sur les coudes')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Gainage sur les coudes' })).toBeNull();
+  });
+
+  it('ouvre la fiche de l’exercice des progrès', async () => {
+    await openScreen();
+    await openTab('Historique');
+
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Squat avec haltères, charge max' }),
+    );
+
+    expect(await screen.findByTestId('exercise-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/exercises/${SQUAT_ID}`);
   });
 
   it('montre un seul point de progrès, et tait les séances sans charge', async () => {

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { DRAWING_HOLD_MS } from '../../src/components/ExerciseDrawings';
@@ -30,6 +30,11 @@ jest.mock('react-native-svg', () => {
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
 const reduceMotion = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled');
+const screenReader = jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled');
+const addEventListener = jest.spyOn(AccessibilityInfo, 'addEventListener');
+/** The listeners of the system's accessibility events, by event. */
+let listeners: Record<string, ((enabled: boolean) => void) | undefined> = {};
+const OTHER_ID = '7c2e4d6f-8a9b-4c1d-9e2f-3a4b5c6d7e8f';
 
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
@@ -38,9 +43,15 @@ beforeEach(() => {
   seedSettings();
   fetchMock.mockReset();
   reduceMotion.mockResolvedValue(false);
+  screenReader.mockResolvedValue(false);
+  listeners = {};
+  addEventListener.mockImplementation((event: string, handler: (enabled: boolean) => void) => {
+    listeners[event] = handler;
+    return { remove: jest.fn() };
+  });
 });
 
-type Handler = (request: Request) => Response | undefined;
+type Handler = (request: Request) => Response | Promise<Response> | undefined;
 
 /** The catalog: the squat, its start 100 high and its end 150 high, unless `override` answers. */
 function catalog(override: Handler = () => undefined): Request[] {
@@ -80,6 +91,19 @@ function hostNode(testId: string): HostNode {
     pending.push(...(host.children ?? []));
   }
   throw new Error(`Aucun élément ${testId} dans l’arbre rendu`);
+}
+
+function flatStyle(element: { props: { style?: unknown } }): ViewStyle {
+  return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle>) ?? {};
+}
+
+/** A promise the test settles when it wants: an answer of the server that waits. */
+function pending(): { promise: Promise<Response>; resolve: (response: Response) => void } {
+  let resolve: (response: Response) => void = () => undefined;
+  const promise = new Promise<Response>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
 }
 
 function segment(name: string) {
@@ -128,6 +152,91 @@ describe('fiche d’exercice', () => {
     );
   });
 
+  it('donne au cadre la proportion du personnage, entre 0,8 et 1,4', async () => {
+    catalog();
+    await open();
+    await screen.findByTestId('exercise-drawing-start');
+
+    // Cadrage de 42 × 162 : un personnage debout, le cadre le plus haut permis.
+    const frame = screen.getByLabelText('Dessins de l’exercice : départ et fin');
+    expect(flatStyle(frame).aspectRatio).toBe(0.8);
+  });
+
+  it('dit « Chargement des dessins… » tant qu’ils n’ont pas répondu', async () => {
+    const start = pending();
+    catalog((request) => (request.path.endsWith('/images/0') ? start.promise : undefined));
+    await open();
+
+    expect(screen.getByText('Chargement des dessins…')).toBeOnTheScreen();
+    await act(async () => {
+      start.resolve(svgResponse(drawing(100)));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('exercise-drawing-start')).toBeOnTheScreen();
+  });
+
+  it('« Réessayer » relit des dessins indisponibles', async () => {
+    let fail = true;
+    catalog((request) =>
+      fail && request.path.endsWith('/images/1')
+        ? json({ error: { code: 'internal', message: 'Erreur du serveur.' } }, 500)
+        : undefined,
+    );
+    await open();
+    await screen.findByText('Dessins indisponibles.');
+
+    fail = false;
+    await fireEvent.press(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByTestId('exercise-drawing-start')).toBeOnTheScreen();
+    expect(screen.queryByText('Dessins indisponibles.')).toBeNull();
+  });
+
+  it('ne bouge pas seul avec un lecteur d’écran', async () => {
+    screenReader.mockResolvedValue(true);
+    catalog();
+    await open();
+    await screen.findByTestId('exercise-drawing-start');
+
+    await act(() => {
+      jest.advanceTimersByTime(DRAWING_HOLD_MS);
+    });
+    expect(segment('Départ')).toBeSelected();
+  });
+
+  it('s’arrête quand un lecteur d’écran s’allume', async () => {
+    catalog();
+    await open();
+    await screen.findByTestId('exercise-drawing-start');
+
+    await act(() => {
+      listeners['screenReaderChanged']?.(true);
+    });
+    await act(() => {
+      jest.advanceTimersByTime(DRAWING_HOLD_MS);
+    });
+    expect(segment('Départ')).toBeSelected();
+  });
+
+  it('repart du chargement pour un autre exercice', async () => {
+    const other = pending();
+    catalog((request) => (request.path === `/exercises/${OTHER_ID}` ? other.promise : undefined));
+    await open();
+    expect(screen.getByRole('header', { name: 'Squat avec haltères' })).toBeOnTheScreen();
+
+    await act(() => {
+      router.setParams({ id: OTHER_ID });
+    });
+    expect(screen.getByText('Chargement…')).toBeOnTheScreen();
+    expect(screen.queryByTestId('exercise-content')).toBeNull();
+    expect(screen.getByRole('header', { name: 'Exercice' })).toBeOnTheScreen();
+
+    await act(async () => {
+      other.resolve(json(squat({ id: OTHER_ID, name: 'Fente arrière', images: null })));
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole('header', { name: 'Fente arrière' })).toBeOnTheScreen();
+  });
+
   it('passe seul du départ à la fin, puis revient', async () => {
     catalog();
     await open();
@@ -167,7 +276,7 @@ describe('fiche d’exercice', () => {
     await screen.findByTestId('exercise-drawing-start');
 
     await act(() => {
-      jest.advanceTimersByTime(DRAWING_HOLD_MS * 2);
+      jest.advanceTimersByTime(DRAWING_HOLD_MS);
     });
     expect(segment('Départ')).toBeSelected();
   });

@@ -72,6 +72,13 @@ export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
   const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  // Another exercise on the same screen (its address changed): nothing of the previous one stays
+  // on screen while the new one is read.
+  const [loadedId, setLoadedId] = useState(exerciseId);
+  if (loadedId !== exerciseId) {
+    setLoadedId(exerciseId);
+    setLoad({ stage: 'loading' });
+  }
 
   useEffect(() => {
     if (exerciseId === undefined) return undefined;

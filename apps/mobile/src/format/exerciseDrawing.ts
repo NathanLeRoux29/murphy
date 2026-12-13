@@ -331,3 +331,23 @@ export function cropViewBox(boxes: readonly Bounds[]): string | undefined {
     .map(rounded)
     .join(' ');
 }
+
+/** The width over the height of a frame without a crop: a figure lying down fits, standing too. */
+export const DEFAULT_FRAME_RATIO = 1.15;
+
+/**
+ * The narrowest and widest frames: a figure standing gets a frame taller than wide, one lying down
+ * a wide one, without the frame ever filling the screen nor shrinking to a strip.
+ */
+const MIN_FRAME_RATIO = 0.8;
+const MAX_FRAME_RATIO = 1.4;
+
+/**
+ * The width over the height of the frame of an exercise: the shape of its crop (`cropViewBox`), so
+ * that the figure fills the frame, kept between `MIN_FRAME_RATIO` and `MAX_FRAME_RATIO`.
+ */
+export function frameRatio(viewBox: string | undefined): number {
+  const [, , width = 0, height = 0] = (viewBox ?? '').split(' ').map(Number);
+  if (!(width > 0 && height > 0)) return DEFAULT_FRAME_RATIO;
+  return Math.min(MAX_FRAME_RATIO, Math.max(MIN_FRAME_RATIO, width / height));
+}

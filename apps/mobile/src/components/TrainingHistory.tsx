@@ -2,8 +2,10 @@ import type {
   TrainingExerciseProgressResponse,
   TrainingHistoryResponse,
   TrainingPain,
+  TrainingSessionDetail,
 } from '@murphy/shared';
-import { StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { trainingApi } from '../api';
 import {
@@ -13,10 +15,54 @@ import {
   progressExerciseOf,
   sessionsDoneLabel,
 } from '../format/training';
-import { colors, spacing } from '../theme';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { Icon } from './Icon';
+import { ChevronRight } from './icons';
 import { LineChart } from './LineChart';
 import { SectionHeader, SessionTypeIcon, TabFailure, trainingStyles } from './TrainingParts';
 import { useFocusLoad } from './useFocusLoad';
+
+/** Opens the sheet of an exercise of the catalog (#329). */
+function openExercise(exerciseId: string): void {
+  router.push({ pathname: '/exercises/[id]', params: { id: exerciseId } });
+}
+
+/** What a chip needs around it to be touched: 44 px tall, as any touch target. */
+const CHIP_HEIGHT = 32;
+const CHIP_SLOP = (MIN_TOUCH - CHIP_HEIGHT) / 2;
+
+/**
+ * The exercises of a session done, in order: one of the catalog opens its sheet, a free one (found
+ * by Murphy, without a sheet) is plain text.
+ */
+function SessionExercises({ exercises }: { exercises: TrainingSessionDetail['exercises'] }) {
+  if (exercises.length === 0) return null;
+  return (
+    <View style={styles.exercises}>
+      {exercises.map(({ id, exerciseId, name }) =>
+        exerciseId === null ? (
+          <Text key={id} style={[styles.chip, styles.freeChip]}>
+            {name}
+          </Text>
+        ) : (
+          <Pressable
+            key={id}
+            accessibilityRole="button"
+            accessibilityLabel={name}
+            accessibilityHint="Ouvre la fiche de l’exercice"
+            hitSlop={{ top: CHIP_SLOP, bottom: CHIP_SLOP }}
+            style={[styles.chip, styles.linkChip]}
+            onPress={() => {
+              openExercise(exerciseId);
+            }}
+          >
+            <Text style={styles.linkChipText}>{name}</Text>
+          </Pressable>
+        ),
+      )}
+    </View>
+  );
+}
 
 /** What the tab shows: the history, the pains by id (to name them), and the progress. */
 interface HistoryData {
@@ -78,6 +124,7 @@ export function TrainingHistory({ currentWeek }: { currentWeek: number }) {
                   <View style={trainingStyles.rowTexts}>
                     <Text style={trainingStyles.rowName}>{historySessionTitle(session)}</Text>
                     <Text style={trainingStyles.rowMeta}>{historySessionMeta(session, pains)}</Text>
+                    <SessionExercises exercises={session.exercises} />
                   </View>
                 </View>
               ))}
@@ -103,7 +150,18 @@ function Progress({ progress }: { progress: TrainingExerciseProgressResponse }) 
     <View>
       <SectionHeader title="Progrès" />
       <View style={[trainingStyles.card, styles.chartCard]}>
-        <Text style={trainingStyles.hint}>{`${progress.name}, charge max`}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${progress.name}, charge max`}
+          accessibilityHint="Ouvre la fiche de l’exercice"
+          style={styles.progressTitle}
+          onPress={() => {
+            openExercise(progress.exerciseId);
+          }}
+        >
+          <Text style={trainingStyles.hint}>{`${progress.name}, charge max`}</Text>
+          <Icon icon={ChevronRight} size={iconSize.small} color={colors.textSecondary} />
+        </Pressable>
         <LineChart
           values={loads}
           min={Math.min(...loads)}
@@ -122,4 +180,27 @@ function Progress({ progress }: { progress: TrainingExerciseProgressResponse }) 
 
 const styles = StyleSheet.create({
   chartCard: { padding: spacing[3], gap: spacing[1] },
+  progressTitle: {
+    minHeight: MIN_TOUCH,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[1],
+  },
+  exercises: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2], marginTop: spacing[2] },
+  chip: {
+    minHeight: CHIP_HEIGHT,
+    borderWidth: 1,
+    borderRadius: radii.card,
+    paddingHorizontal: spacing[3],
+    overflow: 'hidden',
+  },
+  freeChip: {
+    borderColor: colors.borderStrong,
+    color: colors.textSecondary,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.caption,
+    lineHeight: CHIP_HEIGHT - 2,
+  },
+  linkChip: { justifyContent: 'center', borderColor: colors.accentDim },
+  linkChipText: { color: colors.accent, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
 });
