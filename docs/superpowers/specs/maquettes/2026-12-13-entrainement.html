@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entraînement : maquette</title>
+<!-- Maquette de l'étape « Muscu et préparation physique » (#321), d'après la discussion du 2026-12-13 avec le propriétaire.
+     Décidé : plusieurs sports (salle, renfo maison, course et trail) ; objectif + semaine type qui évolue ; approche A (données
+     structurées, outils de Murphy avec cartes à valider, page Entraînement dans le menu des outils) ; vraies recherches sur Internet ;
+     séance cochée dans l'appli ou racontée à Murphy ; bilan hebdomadaire automatique + ajustements après chaque séance ; séances
+     de la semaine validée envoyées dans l'agenda ; course : allure cible + ressenti attendu ; déplacer, reporter, sauter une séance ;
+     douleurs travaillées par le renfo, avec suivi et prudence. Aucune requête externe. Contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--cheek:#F9A8D4;--danger:#F87171;--ok:#86EFAC}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.tag.alt{background:var(--line2);color:var(--ink)}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:520px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.phone.short{min-height:0}
+/* menu latéral */
+.drawer{background:var(--surface);margin:-18px -16px;padding:18px 12px;min-height:520px;display:flex;flex-direction:column;width:280px}
+.dh{display:flex;align-items:center;gap:10px;padding:4px 6px 10px;font-weight:800;font-size:20px;color:var(--strong)}
+.btn{display:flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;color:var(--strong);font-weight:600;font-size:15px;margin:4px 0}
+.entry{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:10px;color:var(--ink);font-size:15px;font-weight:600}
+.entry .ct{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px}
+.grp{color:var(--muted);font-size:12px;font-weight:600;padding:10px 12px 2px}
+.conv{min-height:40px;display:flex;align-items:center;padding:0 12px;border-radius:10px;font-size:15px}
+.conv.on{background:var(--bubble);color:var(--strong)}
+.sep{height:1px;background:var(--line2);margin:8px 4px}
+.grow{flex:1}
+/* pages */
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:20px;font-weight:800;color:var(--strong)}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);font-size:20px}
+.top .right{margin-left:auto}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:4px 0}
+.li{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 14px;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li .n{font-weight:600;color:var(--strong)}
+.li .s{margin-left:auto;color:var(--muted);font-size:13px}
+.li .chev{color:var(--muted)}
+.add{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 14px;border:1px solid var(--line2);border-radius:12px;color:var(--muted);font-size:15px}
+.add .plus{color:var(--accent);font-weight:800;font-size:20px}
+.item{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 6px;font-size:16px}
+.box{width:22px;height:22px;border:2px solid var(--line2);border-radius:6px;flex:none}
+.box.on{background:var(--accent);border-color:var(--accent);display:grid;place-items:center;color:#000;font-size:14px;font-weight:900}
+.item.done{color:var(--muted);text-decoration:line-through}
+.sub{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px;font-weight:600;padding:12px 6px 2px}
+.link{color:var(--accent);font-weight:600;font-size:14px}
+.big{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:12px;background:var(--accent);color:#000;font-weight:700}
+/* discussion */
+.ubub{align-self:flex-end;background:var(--bubble);border-radius:18px;padding:9px 14px;max-width:80%;font-size:15px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;color:var(--strong)}
+.reply .txt{margin:6px 0 0;font-size:15px}
+.mini{border:1px solid var(--line2);border-radius:12px;padding:10px 12px;margin-top:8px;font-size:14px}
+.mini .k{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.mini .v{color:var(--strong);font-weight:600;margin-top:2px}
+.mini .acts{display:flex;gap:8px;margin-top:10px}
+.pill{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);font-weight:600;font-size:14px;color:var(--ink)}
+.pill.pri{background:var(--accent);border-color:var(--accent);color:#000}
+.pill.dan{border-color:#5b2323;color:var(--danger)}
+/* rappels */
+.timer{display:flex;align-items:center;gap:12px;background:var(--accent-dim);border-radius:14px;padding:12px 14px}
+.timer .cd{font-size:28px;font-weight:800;color:var(--strong);font-variant-numeric:tabular-nums}
+.timer .lb{color:var(--ink);font-size:14px}
+.timer .pill{margin-left:auto}
+.rm{display:flex;gap:12px;align-items:flex-start;padding:10px 14px;border-bottom:1px solid var(--line)}
+.rm:last-child{border-bottom:0}
+.rm .when{min-width:70px;color:var(--accent);font-weight:700;font-size:14px;line-height:1.3}
+.rm .when small{display:block;color:var(--muted);font-weight:400;font-size:12px}
+.rm .what{color:var(--strong);font-size:15px}
+.rm .rep{color:var(--muted);font-size:12px}
+.fold{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 6px;color:var(--muted);font-size:14px;font-weight:600}
+/* notifications */
+.lock{background:linear-gradient(160deg,#1b1530,#000 60%);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;width:340px;max-width:100%;padding:18px 12px;display:flex;flex-direction:column;gap:12px}
+.clock{text-align:center;font-size:54px;font-weight:300;color:var(--strong);line-height:1}
+.date{text-align:center;color:var(--muted);font-size:14px;margin-bottom:8px}
+.notif{background:#1c1c1e;border-radius:18px;padding:12px 14px}
+.notif .app{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.notif .ti{color:var(--strong);font-weight:700;margin-top:4px;font-size:15px}
+.notif .bd{color:var(--ink);font-size:14px}
+.notif .na{display:flex;gap:18px;margin-top:10px;color:var(--accent);font-weight:700;font-size:14px}
+.notif.alarm{background:#2A2140}
+.notif.alarm .na{justify-content:center}
+.notif.alarm .stop{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:12px;background:var(--accent);color:#000;font-weight:800;width:100%}
+/* sélecteur */
+.choice{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+.ic .i{width:20px;height:20px}
+.ic.on{color:var(--accent)}
+.ib{display:inline-flex;color:var(--ink)}
+.ei{display:inline-flex;width:22px;justify-content:center;color:var(--accent)}
+.ei .i{width:18px;height:18px}
+.btn .ei{margin-right:10px}
+.ri{display:inline-flex;margin-right:6px;color:var(--muted)}
+.ri .i{width:12px;height:12px}
+.chev .i,.plus .i{width:14px;height:14px}
+.box.on .i{width:14px;height:14px;stroke-width:3}
+.entry.dim{color:#5c5c5c}.entry.dim .ei{color:#5c5c5c}
+.scrim{position:absolute;inset:0;background:#000a}
+.tools{position:absolute;top:0;right:0;bottom:0;width:250px;background:var(--surface);border-left:1px solid var(--line2);padding:18px 12px;display:flex;flex-direction:column;gap:2px}
+.th{display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:20px;color:var(--strong);padding:0 0 8px 6px}
+.th .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--muted)}
+.phone.tall{min-height:700px}
+.tabs{display:flex;gap:4px;background:var(--surface);border-radius:12px;padding:4px}
+.tabs span{flex:1;text-align:center;min-height:36px;display:grid;place-items:center;border-radius:9px;font-size:14px;font-weight:600;color:var(--muted)}
+.tabs .on{background:var(--bubble);color:var(--strong)}
+.goal{background:linear-gradient(135deg,#2A2140,#0A0A0A);border:1px solid #3b2f5c;border-radius:14px;padding:12px 14px}
+.gk{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.gv{color:var(--strong);font-weight:700;font-size:16px;margin-top:2px}
+.gm{color:var(--muted);font-size:13px}
+.bar{height:6px;background:#ffffff1a;border-radius:9px;overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.day{display:flex;align-items:center;gap:10px;min-height:56px;padding:6px 12px;border-bottom:1px solid var(--line)}
+.day:last-child{border-bottom:0}
+.day .d{width:34px;text-align:center;color:var(--muted);font-size:11px;font-weight:700;line-height:1.15;flex:none}
+.day .d b{display:block;font-size:17px;color:var(--strong)}
+.sic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--bubble);color:var(--accent);flex:none}
+.sic .i{width:18px;height:18px}
+.w{flex:1;min-width:0}
+.w .n{font-weight:600;color:var(--strong);font-size:15px;line-height:1.3}
+.w .m{color:var(--muted);font-size:13px;line-height:1.3}
+.st{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;flex:none}
+.st.ok{color:var(--ok);background:#14301f}
+.st.today{color:#000;background:var(--accent)}
+.st.moved{color:#FCD34D;background:#3a2e0a}
+.day.rest .n{color:var(--muted);font-weight:500}
+.day.rest .sic{color:var(--muted)}
+.day.today{background:#120e1f}
+.li .w{margin-left:0}
+.restbar{display:flex;align-items:center;gap:8px;background:var(--accent-dim);border-radius:12px;padding:6px 12px;font-size:14px;color:var(--ink)}
+.restbar b{font-size:18px;color:var(--strong);font-variant-numeric:tabular-nums}
+.ex{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.ex.dim{opacity:.6}
+.exh{display:flex;gap:10px;align-items:center}
+.exh .n{font-weight:700;color:var(--strong)}
+.exh .m{font-size:13px;color:var(--muted)}
+.thumb{width:50px;height:50px;border-radius:10px;background:#141414;display:grid;place-items:center;flex:none}
+.sets{margin-top:6px;display:flex;flex-direction:column}
+.set{display:grid;grid-template-columns:24px 1fr 1fr 44px;align-items:center;gap:8px;font-size:14px;min-height:46px}
+.set .no{color:var(--muted);font-weight:700;text-align:center}
+.val{border:1px solid var(--line2);border-radius:8px;min-height:36px;display:grid;place-items:center;color:var(--strong);font-variant-numeric:tabular-nums}
+.set.done .val{color:var(--muted);border-color:var(--line)}
+.cb{width:44px;height:44px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:pointer}
+.frames{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.frame{background:#111;border-radius:12px;aspect-ratio:1;display:grid;place-items:center;position:relative}
+.frame span{position:absolute;bottom:6px;left:8px;font-size:11px;color:var(--muted)}
+.steps{margin:0;padding-left:20px;font-size:14px}
+.steps li{margin:2px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;border:1px solid var(--line2);border-radius:999px;padding:2px 10px;color:var(--ink)}
+.warnbox{background:#2a1f05;border:1px solid #4a3a0a;border-radius:12px;padding:10px 12px;font-size:14px;color:#FDE68A}
+.blk{display:flex;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.blk:last-child{border-bottom:0}
+.blk .bt{min-width:56px;color:var(--accent);font-weight:800;font-size:15px}
+.blk .n{color:var(--strong);font-weight:600;font-size:15px}
+.blk .m{color:var(--muted);font-size:13px}
+.blk.hot{background:#160f24}
+.fld{display:flex;justify-content:space-between;align-items:center;min-height:48px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;font-size:15px}
+.fld b{color:var(--strong)}
+.fld .u{color:var(--muted);font-size:13px}
+.lbl{font-size:13px;color:var(--muted);font-weight:600;margin-top:4px}
+.scale{display:grid;grid-template-columns:repeat(10,1fr);gap:3px}
+.scale button,.seg3 button{min-height:40px;border-radius:8px;border:1px solid var(--line2);background:none;color:var(--ink);font:600 13px system-ui,sans-serif;cursor:pointer;padding:0}
+.scale button[aria-pressed=true],.seg3 button[aria-pressed=true]{background:var(--accent);color:#000;border-color:var(--accent)}
+.seg3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.ends{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:-4px}
+.sheetw{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line2);border-radius:18px 18px 0 0;padding:12px 14px 18px;display:flex;flex-direction:column;gap:6px}
+.grab{width:36px;height:4px;border-radius:9px;background:var(--line2);margin:0 auto 4px}
+.optrow{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 4px;font-size:15px;color:var(--ink);font-weight:600}
+.days7{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.days7 span{min-height:44px;border-radius:10px;border:1px solid var(--line2);display:grid;place-items:center;font-size:13px;font-weight:700}
+.days7 .on{background:var(--accent);color:#000;border-color:var(--accent)}
+.days7 .busy{color:#4a4a4a;border-color:var(--line)}
+.days7 .cur{border-style:dashed;color:var(--muted)}
+.hint{font-size:12px;color:var(--muted)}
+.chg{margin:6px 0 0;padding-left:18px;font-size:14px}
+.chg li{margin:2px 0}
+.chg .up{color:var(--ok)}
+.chg .down{color:#FCD34D}
+.pain{padding:10px 14px;border-bottom:1px solid var(--line)}
+.pain:last-child{border-bottom:0}
+.ph{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pain .n{font-weight:600;color:var(--strong);font-size:15px}
+.pm{color:var(--muted);font-size:13px}
+.lv{font-weight:800;font-size:13px;border-radius:999px;padding:1px 8px}
+.lv.good{color:var(--ok);background:#14301f}
+.lv.mid{color:#FCD34D;background:#3a2e0a}
+.lights{display:grid;gap:8px}
+.light{display:flex;gap:10px;align-items:flex-start;border-radius:12px;padding:10px 12px;font-size:14px}
+.light i{width:12px;height:12px;border-radius:50%;flex:none;margin-top:5px}
+.light.g{background:#0f2418}.light.g i{background:#22C55E}
+.light.o{background:#2a1f05}.light.o i{background:#F59E0B}
+.light.r{background:#2a0f0f}.light.r i{background:#EF4444}
+.car{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -16px;padding:0 16px;scrollbar-width:none}
+.car::-webkit-scrollbar{display:none}
+.car .mini{flex:0 0 84%;scroll-snap-align:center;margin-top:0}
+.em{display:flex;align-items:center;gap:6px;font-size:14px;margin-top:4px}
+.em .i{color:var(--muted)}
+.dots{display:flex;justify-content:center;gap:6px}
+.dots i{width:7px;height:7px;border-radius:50%;background:var(--line2)}
+.dots i.on{background:var(--accent)}
+.step{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-top:6px}
+.src{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.src span{font-size:12px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:2px 8px}
+.reply .head svg{flex:none}
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.opt>p b{color:var(--ink)}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="lists" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+<symbol id="dumbbell" viewBox="0 0 24 24"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/></symbol>
+<symbol id="house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="run" viewBox="0 0 24 24"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></symbol>
+<symbol id="mountain" viewBox="0 0 24 24"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+<symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+<symbol id="timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+<symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+<symbol id="move" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></symbol>
+<symbol id="skip" viewBox="0 0 24 24"><path d="M5 4v16l10-8z"/><path d="M19 5v14"/></symbol>
+<symbol id="later" viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 3v18l14-9z"/></symbol>
+<symbol id="warn" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></symbol>
+<symbol id="murphy" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="#2E1065"/><circle cx="62" cy="38" r="7" fill="#2E1065"/><path d="M41 50 Q50 60 59 50" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/></symbol>
+<!-- silhouettes du squat goblet : départ et bas du mouvement -->
+<symbol id="sq1" viewBox="0 0 100 100"><g fill="none" stroke="#EDEDED" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><circle cx="50" cy="14" r="7"/><path d="M50 22v32"/><path d="M50 30l-8 10h16l-8-10"/><path d="M50 54l-8 34M50 54l8 34"/></g><rect x="44" y="38" width="12" height="9" rx="2" fill="#A78BFA"/><path d="M20 92h60" stroke="#333" stroke-width="3"/></symbol>
+<symbol id="sq2" viewBox="0 0 100 100"><g fill="none" stroke="#EDEDED" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><circle cx="46" cy="32" r="7"/><path d="M46 40l4 26"/><path d="M48 48l10 8"/><path d="M50 66h20l-6 22"/><path d="M50 66l-4 4 14 2-2 16"/></g><rect x="54" y="50" width="12" height="9" rx="2" fill="#A78BFA"/><path d="M20 92h60" stroke="#333" stroke-width="3"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Entraînement</h1>
+<p class="lead">Maquette de l'étape <b>Muscu et préparation physique</b> (#321), d'après notre discussion du 13 décembre. Un <b>objectif</b> (remise en forme, puis tes objectifs de course), une <b>semaine type</b> qui évolue, des séances de <b>salle</b>, de <b>renfo à la maison</b> et de <b>course / trail</b>. Tu coches ta séance ou tu la racontes à Murphy ; il fait un <b>bilan chaque semaine</b>, ajuste après chaque séance selon ton <b>ressenti</b> et tes <b>douleurs</b>, et envoie les séances dans ton agenda. Certains écrans réagissent : coche une série, choisis un ressenti, fais défiler les cartes. Contenus inventés.</p>
+<ul class="toc">
+<li><a href="#page">1. La page Entraînement</a></li>
+<li><a href="#salle">2. Une séance de salle</a></li>
+<li><a href="#course">3. Une sortie de course</a></li>
+<li><a href="#ressenti">4. Le ressenti</a></li>
+<li><a href="#deplacer">5. Déplacer, reporter, sauter</a></li>
+<li><a href="#douleurs">6. Les douleurs</a></li>
+<li><a href="#bilan">7. Le bilan de la semaine</a></li>
+<li><a href="#depart">8. Construire le programme</a></li>
+<li><a href="#hors">9. Ce qui reste à décider</a></li>
+</ul>
+
+<!-- ======================= 1. PAGE ======================= -->
+<h2 id="page">1. La page Entraînement</h2>
+<p class="lead">Elle s'ouvre depuis le <b>menu des outils</b>, à droite, à côté de Listes et Rappels. Trois onglets : <b>Semaine</b> (ce qui est prévu), <b>Historique</b> (ce que tu as fait), <b>Profil</b> (objectif, matériel, disponibilités, douleurs). En haut, l'objectif et l'avancée du cycle.</p>
+<div class="row">
+<div class="opt"><h3>Le menu des outils</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t" style="font-size:16px">Séance de mercredi</span><span class="ic right on"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="scrim"></div>
+<div class="tools">
+<div class="th"><span>Outils</span><span class="ic"><svg class="i"><use href="#x"/></svg></span></div>
+<div class="entry"><span class="ei"><svg class="i"><use href="#lists"/></svg></span>Listes<span class="ct">5 à faire</span></div>
+<div class="entry"><span class="ei"><svg class="i"><use href="#bell"/></svg></span>Rappels<span class="ct">2 aujourd'hui</span></div>
+<div class="entry" style="background:var(--bubble)"><span class="ei"><svg class="i"><use href="#dumbbell"/></svg></span>Entraînement<span class="ct">séance du jour</span></div>
+</div>
+</div>
+<p class="note">Le compteur dit ce qui t'attend : « séance du jour », « repos », ou « bilan prêt » le dimanche soir.</p>
+</div>
+
+<div class="opt"><h3>Onglet Semaine</h3>
+<div class="phone tall">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span><span class="ic right"><svg class="i"><use href="#more"/></svg></span></div>
+<div class="tabs" role="tablist"><span class="on" role="tab" aria-selected="true">Semaine</span><span role="tab">Historique</span><span role="tab">Profil</span></div>
+<div class="goal">
+<div class="gk"><svg class="i"><use href="#target"/></svg>Objectif</div>
+<div class="gv">Remise en forme, puis trail de 25 km en avril</div>
+<div class="gm">Semaine 3 sur 12 · phase « reprise »</div>
+<div class="bar"><i style="width:22%"></i></div>
+</div>
+<div class="card">
+<div class="day"><div class="d">LUN<b>14</b></div><span class="sic"><svg class="i"><use href="#house"/></svg></span><div class="w"><div class="n">Renfo maison · haut du corps</div><div class="m">35 min · difficulté 6/10</div></div><span class="st ok">Fait</span></div>
+<div class="day"><div class="d">MAR<b>15</b></div><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Footing</div><div class="m">6,1 km · 41 min · 6:43 /km</div></div><span class="st ok">Fait</span></div>
+<div class="day today"><div class="d">MER<b>16</b></div><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Salle · bas du corps et genou</div><div class="m">50 min · 18 h 30</div></div><span class="st today">Aujourd'hui</span></div>
+<div class="day rest"><div class="d">JEU<b>17</b></div><span class="sic"><svg class="i"><use href="#moon"/></svg></span><div class="w"><div class="n">Repos</div></div></div>
+<div class="day"><div class="d">VEN<b>18</b></div><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Fractionné court</div><div class="m">10 × 1 min vite · 45 min</div></div><span class="st moved">Déplacé</span></div>
+<div class="day"><div class="d">SAM<b>19</b></div><span class="sic"><svg class="i"><use href="#mountain"/></svg></span><div class="w"><div class="n">Sortie longue en trail</div><div class="m">1 h 10 · facile · 250 m D+</div></div></div>
+<div class="day rest"><div class="d">DIM<b>20</b></div><span class="sic"><svg class="i"><use href="#moon"/></svg></span><div class="w"><div class="n">Repos</div><div class="m">Bilan de la semaine à 19 h</div></div></div>
+</div>
+<div class="big"><svg class="i" style="margin-right:8px"><use href="#play"/></svg>Commencer la séance du jour</div>
+</div>
+<p class="note">Toucher un jour ouvre sa séance. « Déplacé » : la séance a changé de jour (section 5). L'icône dit le type : salle, maison, course, trail, repos.</p>
+</div>
+
+<div class="opt"><h3>Onglet Historique</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+<div class="tabs"><span>Semaine</span><span class="on">Historique</span><span>Profil</span></div>
+<div class="sub" style="padding-top:4px"><span>Cette semaine</span><span>2 séances sur 5</span></div>
+<div class="card">
+<div class="li"><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Footing · mar. 15</div><div class="m">6,1 km · 6:43 /km · ressenti 4/10</div></div></div>
+<div class="li"><span class="sic"><svg class="i"><use href="#house"/></svg></span><div class="w"><div class="n">Renfo maison · lun. 14</div><div class="m">35 min · ressenti 6/10 · genou 2/10</div></div></div>
+</div>
+<div class="sub"><span>Semaine 2</span><span>4 séances sur 4</span></div>
+<div class="card">
+<div class="li"><span class="sic"><svg class="i"><use href="#mountain"/></svg></span><div class="w"><div class="n">Sortie longue · sam. 12</div><div class="m">9,4 km · 1 h 05 · 180 m D+</div></div></div>
+<div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Salle · mer. 9</div><div class="m">Squat goblet 3 × 10 à 14 kg</div></div></div>
+</div>
+<div class="sub"><span>Progrès</span></div>
+<div class="card" style="padding:12px 14px">
+<div class="m" style="color:var(--muted);font-size:13px">Squat goblet, charge de travail</div>
+<svg viewBox="0 0 300 70" width="100%" height="70" aria-label="De 10 kg à 16 kg en 3 semaines"><polyline points="10,60 100,45 190,30 290,18" fill="none" stroke="#A78BFA" stroke-width="3"/><g fill="#A78BFA"><circle cx="10" cy="60" r="4"/><circle cx="100" cy="45" r="4"/><circle cx="190" cy="30" r="4"/><circle cx="290" cy="18" r="4"/></g><g fill="#A1A1A1" font-size="11"><text x="10" y="52">10 kg</text><text x="262" y="12">16 kg</text></g></svg>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ======================= 2. SALLE ======================= -->
+<h2 id="salle">2. Une séance de salle (ou de renfo à la maison)</h2>
+<p class="lead">La séance du jour, exercice par exercice. Chaque série se <b>coche</b> ; la charge et les répétitions sont <b>pré-remplies</b> et se corrigent d'un toucher. Cocher lance le <b>temps de repos</b>. Toucher l'image ouvre la <b>fiche de l'exercice</b>. Une séance à la maison est la même, avec des exercices sans machine.</p>
+<div class="row">
+<div class="opt"><h3>La séance en cours</h3>
+<div class="phone tall" id="seance">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t" style="font-size:17px">Bas du corps et genou</span><span class="ic right"><svg class="i"><use href="#more"/></svg></span></div>
+<div class="m" style="color:var(--muted);font-size:13px;margin-top:-6px">Mer. 16 déc. · 5 exercices · 50 min</div>
+<div class="restbar"><svg class="i"><use href="#timer"/></svg><span>Repos</span><b>1:12</b><span class="pill" style="margin-left:auto;min-height:34px">Passer</span></div>
+<div class="ex">
+<div class="exh"><span class="thumb"><svg width="44" height="44"><use href="#sq2"/></svg></span><div><div class="n">Squat goblet</div><div class="m">3 × 10 · repos 1 min 30</div></div><span class="chev" style="margin-left:auto"><svg class="i"><use href="#chev"/></svg></span></div>
+<div class="sets">
+<div class="set done"><span class="no">1</span><span class="val">16 kg</span><span class="val">10</span><button class="cb on" type="button" aria-label="Série 1 faite" aria-pressed="true"><span class="box on"><svg class="i"><use href="#check"/></svg></span></button></div>
+<div class="set"><span class="no">2</span><span class="val">16 kg</span><span class="val">10</span><button class="cb" type="button" aria-label="Série 2 faite" aria-pressed="false"><span class="box"></span></button></div>
+<div class="set"><span class="no">3</span><span class="val">16 kg</span><span class="val">10</span><button class="cb" type="button" aria-label="Série 3 faite" aria-pressed="false"><span class="box"></span></button></div>
+</div>
+</div>
+<div class="ex">
+<div class="exh"><span class="thumb"><svg class="i" style="width:22px;height:22px;color:var(--accent)"><use href="#pulse"/></svg></span><div><div class="n">Chaise contre le mur</div><div class="m">4 × 30 s · pour le genou</div></div><span class="chev" style="margin-left:auto"><svg class="i"><use href="#chev"/></svg></span></div>
+</div>
+<div class="ex dim"><div class="exh"><span class="thumb"></span><div><div class="n">Fente arrière</div><div class="m">3 × 8 par jambe</div></div></div></div>
+<div class="ex dim"><div class="exh"><span class="thumb"></span><div><div class="n">Pont fessier</div><div class="m">3 × 12</div></div></div></div>
+<div class="big" style="background:none;border:1px solid var(--line2);color:var(--strong)">Terminer la séance</div>
+</div>
+<p class="note">Si tu fais 8 répétitions au lieu de 10, tu touches « 10 » et tu mets 8 : Murphy en tiendra compte au bilan. Un exercice qui réveille une douleur : « Remplacer » dans son menu, Murphy propose une variante.</p>
+</div>
+
+<div class="opt"><h3>La fiche de l'exercice</h3>
+<div class="phone tall">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t" style="font-size:17px">Squat goblet</span></div>
+<div class="frames">
+<div class="frame"><svg width="88%" height="88%"><use href="#sq1"/></svg><span>1 · Départ</span></div>
+<div class="frame"><svg width="88%" height="88%"><use href="#sq2"/></svg><span>2 · En bas</span></div>
+</div>
+<div class="chips"><span class="chip">Cuisses</span><span class="chip">Fessiers</span><span class="chip">Haltère ou kettlebell</span><span class="chip">Débutant</span></div>
+<div class="sub" style="padding:4px 0 0"><span>Le mouvement</span></div>
+<ol class="steps">
+<li>Pieds un peu plus larges que les hanches, pointes légèrement vers l'extérieur ; l'haltère tenu contre la poitrine.</li>
+<li>Descends en poussant les hanches en arrière, le dos droit, les genoux dans l'axe des pieds.</li>
+<li>Va aussi bas que possible sans que le dos s'arrondisse, puis remonte en poussant dans le sol.</li>
+</ol>
+<div class="sub" style="padding:4px 0 0"><span>À éviter</span></div>
+<ul class="steps"><li>Les genoux qui rentrent vers l'intérieur.</li><li>Les talons qui décollent.</li></ul>
+<div class="warnbox"><b>Pour ton genou droit</b> : descends seulement jusqu'où ça reste sous 3/10. Si ça pique, passe à la <u>chaise contre le mur</u>.</div>
+</div>
+<p class="note">Images, étapes et muscles viennent d'une <b>base d'exercices libre</b> (photos réelles dans l'appli, pas ces silhouettes). Le cadre jaune est écrit par Murphy d'après <b>tes</b> douleurs.</p>
+</div>
+</div>
+
+<!-- ======================= 3. COURSE ======================= -->
+<h2 id="course">3. Une sortie de course ou de trail</h2>
+<p class="lead">Chaque sortie a un <b>type</b>, une <b>durée ou une distance</b>, une <b>allure cible</b> en min/km et un <b>ressenti attendu</b>. Pas de suivi en direct : tu cours avec ta montre ou ton téléphone, puis tu <b>notes la sortie</b> (ou tu la racontes à Murphy). Plus tard, Garmin pourra la remplir tout seul.</p>
+<div class="row">
+<div class="opt"><h3>La sortie prévue</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t" style="font-size:17px">Fractionné court</span><span class="ic right"><svg class="i"><use href="#more"/></svg></span></div>
+<div class="m" style="color:var(--muted);font-size:13px;margin-top:-6px">Ven. 18 déc. · 45 min</div>
+<div class="card" style="padding:4px 0">
+<div class="blk"><span class="bt">15 min</span><div><div class="n">Échauffement</div><div class="m">6:50 – 7:15 /km · tu peux parler</div></div></div>
+<div class="blk hot"><span class="bt">10 ×</span><div><div class="n">1 min vite, 1 min trot</div><div class="m">5:20 – 5:40 /km · dur mais contrôlé, 7/10</div></div></div>
+<div class="blk"><span class="bt">10 min</span><div><div class="n">Retour au calme</div><div class="m">7:00 /km ou marche</div></div></div>
+</div>
+<div class="mini" style="margin-top:0"><div class="k">Pourquoi cette séance</div><div class="v" style="font-weight:400;font-size:14px">Réveiller la vitesse sans trop de fatigue : 10 minutes vite au total, en petits morceaux.</div></div>
+<div class="big">Noter ma sortie</div>
+</div></div>
+
+<div class="opt"><h3>Noter la sortie</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#x"/></svg></span><span class="t" style="font-size:17px">Ma sortie</span></div>
+<div class="fld"><span>Distance</span><span><b>7,4</b> <span class="u">km</span></span></div>
+<div class="fld"><span>Durée</span><span><b>46:20</b></span></div>
+<div class="fld"><span>Dénivelé positif</span><span><b>40</b> <span class="u">m</span></span></div>
+<div class="fld" style="border-style:dashed"><span>Allure moyenne</span><span><b>6:16</b> <span class="u">/km · calculée</span></span></div>
+<div class="fld"><span>Fractions tenues</span><span><b>10 sur 10</b></span></div>
+<div class="add" style="min-height:44px"><span class="plus"><svg class="i"><use href="#pencil"/></svg></span>Un mot sur la sortie (facultatif)</div>
+<div class="big">Suivant : mon ressenti</div>
+</div>
+<p class="note">Tout est facultatif sauf la durée. Raconté à Murphy (« 7 km en 46 min, fractions toutes tenues, genou ok »), il remplit ces champs et te montre une carte à valider.</p>
+</div>
+</div>
+
+<!-- ======================= 4. RESSENTI ======================= -->
+<h2 id="ressenti">4. Le ressenti, en fin de séance</h2>
+<p class="lead">Trois réponses rapides, puis tes douleurs suivies. C'est ce qui permet à Murphy d'<b>ajuster les séances suivantes</b> tout de suite, sans attendre le bilan. Le <b>lendemain matin</b>, une notification demande comment vont tes douleurs : c'est le signal le plus fiable (section 6).</p>
+<div class="row">
+<div class="opt"><h3>Fin de séance</h3>
+<div class="phone tall" id="feel">
+<div class="top"><span class="t" style="font-size:18px">C'était comment ?</span></div>
+<div class="lbl">Difficulté de la séance</div>
+<div class="scale" data-scale><button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button">4</button><button type="button">5</button><button type="button">6</button><button type="button" aria-pressed="true">7</button><button type="button">8</button><button type="button">9</button><button type="button">10</button></div>
+<div class="ends"><span>très facile</span><span>maximale</span></div>
+<div class="lbl">Ta forme avant de commencer</div>
+<div class="seg3" data-seg><button type="button">Fatigué</button><button type="button" aria-pressed="true">Normale</button><button type="button">En forme</button></div>
+<div class="lbl">Genou droit, pendant la séance</div>
+<div class="scale" data-scale><button type="button">0</button><button type="button">1</button><button type="button" aria-pressed="true">2</button><button type="button">3</button><button type="button">4</button><button type="button">5</button><button type="button">6</button><button type="button">7</button><button type="button">8</button><button type="button">9+</button></div>
+<div class="ends"><span>aucune douleur</span><span>forte</span></div>
+<div class="lbl">Bas du dos, pendant la séance</div>
+<div class="scale" data-scale><button type="button" aria-pressed="true">0</button><button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button">4</button><button type="button">5</button><button type="button">6</button><button type="button">7</button><button type="button">8</button><button type="button">9+</button></div>
+<div class="add" style="min-height:44px"><span class="plus"><svg class="i"><use href="#pencil"/></svg></span>Autre chose à dire ? (facultatif)</div>
+<div class="big">Enregistrer</div>
+</div>
+<p class="note">Seules les douleurs de ton profil sont demandées. Une nouvelle douleur : « Autre chose à dire ? », ou dis-le à Murphy.</p>
+</div>
+
+<div class="opt"><h3>Juste après, dans la discussion</h3>
+<div class="phone">
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<p class="txt">Bien joué : 7/10 de difficulté avec le genou à 2/10, c'est la bonne zone. Les squats étaient faciles à la fin ? Je te propose de passer à 18 kg la prochaine fois.</p>
+<div class="mini"><div class="k">Ajuster une séance</div><div class="v">Salle · mer. 23 déc.</div><div style="font-size:14px;margin-top:4px">Squat goblet : 16 kg → <b>18 kg</b></div><div class="acts"><span class="pill pri">Valider</span><span class="pill">Non merci</span></div></div>
+</div>
+</div>
+<p class="note">Un ajustement après une séance ne touche que les séances suivantes, toujours avec ta validation.</p>
+</div>
+
+<div class="opt"><h3>Le lendemain matin</h3>
+<div class="lock">
+<div class="clock">8:15</div><div class="date">jeudi 17 décembre</div>
+<div class="notif"><div class="app"><svg width="14" height="14"><use href="#murphy"/></svg>Murphy · Entraînement</div><div class="ti">Ton genou ce matin ?</div><div class="bd">Après la séance d'hier : comme d'habitude, mieux ou moins bien ?</div><div class="na"><span>Mieux</span><span>Pareil</span><span>Moins bien</span></div></div>
+</div>
+<p class="note">Une seule question, réponse depuis la notification. « Moins bien » : Murphy allège la prochaine séance qui sollicite cette zone et te le dit.</p>
+</div>
+</div>
+
+<!-- ======================= 5. DEPLACER ======================= -->
+<h2 id="deplacer">5. Déplacer, reporter, sauter une séance</h2>
+<p class="lead">Un empêchement ? Depuis la séance (menu <span class="ib"><svg class="i"><use href="#more"/></svg></span>) ou en le disant à Murphy. <b>Déplacer</b> la met un autre jour de la semaine ; <b>reporter</b> la pousse à la semaine suivante ; <b>sauter</b> l'abandonne. L'<b>événement de l'agenda suit</b>, et Murphy vérifie que ça ne colle pas deux grosses séances d'affilée.</p>
+<div class="row">
+<div class="opt"><h3>Depuis la page</h3>
+<div class="phone tall">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t" style="font-size:17px">Fractionné court</span></div>
+<div class="m" style="color:var(--muted);font-size:13px;margin-top:-6px">Ven. 18 déc. · 45 min</div>
+<div class="scrim" style="z-index:1"></div>
+<div class="sheetw" style="z-index:2">
+<div class="grab"></div>
+<div class="optrow"><span class="ei"><svg class="i"><use href="#move"/></svg></span>Déplacer à un autre jour</div>
+<div class="days7"><span class="busy">L</span><span class="busy">M</span><span class="busy">M</span><span class="on">J</span><span class="cur">V</span><span>S</span><span>D</span></div>
+<div class="hint">Jeudi : à la place du repos. Samedi : la veille du trail, Murphy le déconseille.</div>
+<div class="fld" style="min-height:44px"><span>Heure</span><span><b>18:30</b></span></div>
+<div class="sep"></div>
+<div class="optrow"><span class="ei"><svg class="i"><use href="#later"/></svg></span>Reporter à la semaine prochaine</div>
+<div class="optrow"><span class="ei"><svg class="i"><use href="#skip"/></svg></span>Sauter cette séance</div>
+<div class="big" style="margin-top:6px">Déplacer à jeudi 18 h 30</div>
+</div>
+</div>
+<p class="note">Les jours grisés sont passés ou déjà pris par une séance. Les sélecteurs de date et d'heure sont ceux du téléphone, comme pour l'agenda.</p>
+</div>
+
+<div class="opt"><h3>En le disant à Murphy</h3>
+<div class="phone">
+<div class="ubub">Je pourrai pas vendredi, j'ai un repas de boulot</div>
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<p class="txt">Pas de souci. Je te propose jeudi 18 h 30, à la place du repos : samedi tu as la sortie longue, mieux vaut garder la veille légère.</p>
+<div class="mini"><div class="k">Déplacer une séance</div><div class="v">Fractionné court</div><div style="font-size:14px;margin-top:4px">ven. 18 déc. → <b>jeu. 17 déc., 18 h 30</b></div><div style="font-size:13px;color:var(--muted);margin-top:2px">L'événement de l'agenda suit.</div><div class="acts"><span class="pill pri">Déplacer</span><span class="pill">Autre jour</span><span class="pill">Annuler</span></div></div>
+</div>
+</div>
+</div>
+
+<div class="opt"><h3>Une semaine chargée</h3>
+<div class="phone">
+<div class="ubub">Semaine de fou, je n'aurai le temps que deux fois</div>
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<p class="txt">On garde l'essentiel : la salle (pour le genou) et la sortie longue. Le footing et le fractionné passent à la semaine prochaine, sans tout décaler.</p>
+<div class="mini"><div class="k">Modifier la semaine</div><div class="v">Semaine 3</div><ul class="chg"><li class="down">Footing de jeudi : reporté</li><li class="down">Fractionné de vendredi : reporté</li><li>Salle mercredi et trail samedi : gardés</li></ul><div class="acts"><span class="pill pri">Valider</span><span class="pill">Annuler</span></div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ======================= 6. DOULEURS ======================= -->
+<h2 id="douleurs">6. Les douleurs : les travailler pour qu'elles partent</h2>
+<p class="lead">Chaque douleur que tu signales devient une <b>fiche suivie</b> : où, depuis quand, ce qui la réveille, et son intensité de 0 à 10 au fil des semaines. Le programme y ajoute du <b>renfo ciblé</b> (Murphy se renseigne sur Internet pour chaque cas et cite ses sources), avec une <b>charge qui monte doucement</b> tant que la douleur le permet.</p>
+<div class="row">
+<div class="opt"><h3>Onglet Profil · Douleurs</h3>
+<div class="phone tall">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+<div class="tabs"><span>Semaine</span><span>Historique</span><span class="on">Profil</span></div>
+<div class="sub" style="padding-top:2px"><span>Mes douleurs</span><span class="link">Ajouter</span></div>
+<div class="card">
+<div class="pain"><div class="ph"><span class="n">Genou droit, sous la rotule</span><span class="lv good">2/10</span></div><div class="pm">Depuis 6 mois · réveillée par les escaliers et la descente</div>
+<svg viewBox="0 0 280 46" width="100%" height="46" aria-label="De 5 sur 10 à 2 sur 10 en 3 semaines"><polyline points="6,10 70,14 140,22 210,30 274,34" fill="none" stroke="#86EFAC" stroke-width="3"/><g fill="#A1A1A1" font-size="10"><text x="6" y="44">il y a 3 sem. · 5</text><text x="214" y="44">ce matin · 2</text></g></svg>
+<div class="pm">Travail en cours : chaise contre le mur, squat goblet, montée de marche</div></div>
+<div class="pain"><div class="ph"><span class="n">Bas du dos</span><span class="lv mid">3/10</span></div><div class="pm">Après les longues journées assis · stable</div>
+<svg viewBox="0 0 280 46" width="100%" height="46" aria-label="Stable autour de 3 sur 10"><polyline points="6,26 70,24 140,28 210,25 274,26" fill="none" stroke="#FCD34D" stroke-width="3"/></svg>
+<div class="pm">Travail en cours : gainage, pont fessier, oiseau-chien</div></div>
+</div>
+<div class="sub"><span>Le reste du profil</span></div>
+<div class="card">
+<div class="li"><span class="n">Matériel</span><span class="s">salle · haltères 4–12 kg à la maison</span></div>
+<div class="li"><span class="n">Disponibilités</span><span class="s">4 séances · 1 h max en semaine</span></div>
+</div>
+</div>
+<p class="note">Exemples inventés : Murphy te demandera les tiennes au départ (section 8). Elles restent sur ton serveur.</p>
+</div>
+
+<div class="opt"><h3>Les règles que Murphy suit</h3>
+<p>Le principe des kinés pour le renfo avec douleur (« suivi de la douleur ») : un peu de douleur pendant l'exercice est acceptable si elle <b>retombe le lendemain matin</b> et <b>ne monte pas d'une semaine à l'autre</b>. Les seuils exacts seront fixés après une vraie recherche, pendant la conception.</p>
+<div class="lights">
+<div class="light g"><i></i><div><b>Feu vert</b> · douleur faible pendant (vers 0–3/10), revenue à la normale le lendemain : on garde, puis on augmente un peu.</div></div>
+<div class="light o"><i></i><div><b>Feu orange</b> · plus forte pendant, ou encore là le lendemain : on garde la même charge, ou on allège la séance suivante.</div></div>
+<div class="light r"><i></i><div><b>Feu rouge</b> · forte (au-delà de 5/10 environ), qui empire de semaine en semaine : on remplace l'exercice et on en parle.</div></div>
+</div>
+<div class="warnbox" style="margin-top:12px"><b>Signes d'alerte</b> : douleur la nuit, gonflement, engourdissement, blocage, après une chute. Murphy arrête le travail de cette zone et te conseille de <b>consulter</b> (médecin, kiné). Il ne pose pas de diagnostic.</div>
+</div>
+</div>
+
+<!-- ======================= 7. BILAN ======================= -->
+<h2 id="bilan">7. Le bilan de la semaine</h2>
+<p class="lead">Chaque <b>dimanche à 19 h</b> (réglable), une notification : le bilan est prêt. Murphy résume la semaine, explique ce qu'il change et pourquoi, puis propose la semaine suivante. Tu en discutes, tu valides, et ses séances arrivent dans l'<b>agenda</b> avec les cartes à faire défiler et « Tout créer ».</p>
+<div class="row">
+<div class="opt"><h3>Le bilan dans la discussion</h3>
+<div class="phone tall">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t" style="font-size:16px">Bilan · semaine 3</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<p class="txt"><b>4 séances sur 5</b> (le fractionné a été reporté). Difficulté moyenne 6/10, rien d'excessif. Ton <b>genou est passé de 3 à 2/10</b> le matin : le renfo fonctionne. Le dos reste à 3/10.</p>
+<p class="txt">Pour la semaine 4, je monte doucement la course et j'ajoute du gainage pour le dos.</p>
+<div class="mini"><div class="k">Semaine 4 · 21 au 27 déc.</div><div class="v">5 séances · 4 h 10</div>
+<ul class="chg"><li class="up">Sortie longue : 1 h 10 → 1 h 20</li><li class="up">Squat goblet : 18 kg</li><li class="up">Gainage ajouté au renfo du lundi</li><li>Fractionné reporté : remis jeudi</li></ul>
+<div class="acts"><span class="pill pri">Valider la semaine</span><span class="pill">Voir le détail</span></div></div>
+</div>
+</div>
+<p class="note">« Voir le détail » ouvre la semaine proposée dans la page Entraînement. Tu peux répondre « mets le trail dimanche plutôt » : Murphy refait la proposition.</p>
+</div>
+
+<div class="opt"><h3>Après validation : l'agenda</h3>
+<div class="phone">
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<p class="txt">C'est validé. Je te propose les <b>5 séances</b> dans ton agenda :</p></div>
+<div class="car" data-car>
+<div class="mini"><div class="k">Proposition 1 sur 5 · Créer un événement</div><div class="v">Renfo maison</div><div class="em"><svg class="i"><use href="#clock"/></svg>Lun. 21 déc., 7 h – 7 h 40</div><div class="acts"><span class="pill pri">Créer</span><span class="pill">Modifier</span></div></div>
+<div class="mini"><div class="k">Proposition 2 sur 5 · Créer un événement</div><div class="v">Salle · bas du corps</div><div class="em"><svg class="i"><use href="#clock"/></svg>Mer. 23 déc., 18 h 30 – 19 h 30</div><div class="acts"><span class="pill pri">Créer</span><span class="pill">Modifier</span></div></div>
+<div class="mini"><div class="k">Proposition 3 sur 5 · Créer un événement</div><div class="v">Fractionné court</div><div class="em"><svg class="i"><use href="#clock"/></svg>Jeu. 24 déc., 18 h 30 – 19 h 15</div><div class="acts"><span class="pill pri">Créer</span><span class="pill">Modifier</span></div></div>
+</div>
+<div class="dots"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+<div class="pill" style="justify-content:center;border-radius:10px">Tout créer (5)</div>
+</div>
+<p class="note">Ce sont les cartes de #314. Une séance déplacée plus tard dans la semaine déplace son événement (section 5).</p>
+</div>
+
+<div class="opt"><h3>La notification</h3>
+<div class="lock">
+<div class="clock">19:00</div><div class="date">dimanche 20 décembre</div>
+<div class="notif"><div class="app"><svg width="14" height="14"><use href="#murphy"/></svg>Murphy · Entraînement</div><div class="ti">Ton bilan de la semaine est prêt</div><div class="bd">4 séances sur 5, genou en progrès. On regarde la semaine 4 ?</div><div class="na"><span>Ouvrir</span><span>Plus tard</span></div></div>
+</div>
+<p class="note">Murphy prépare le bilan avant la notification : en ouvrant, la réponse est déjà là. Sans réponse, la semaine en cours continue telle quelle.</p>
+</div>
+</div>
+
+<!-- ======================= 8. DEPART ======================= -->
+<h2 id="depart">8. Construire le programme avec Murphy</h2>
+<p class="lead">Au départ, la page est vide et propose « Construire mon programme avec Murphy ». Murphy pose ses questions <b>une à une</b> (objectif, niveau, matériel, disponibilités, douleurs), <b>se renseigne sur Internet</b> et cite ses sources, puis propose le cycle et la semaine type sur une carte. Le même chemin sert plus tard pour changer d'objectif.</p>
+<div class="row">
+<div class="opt"><h3>Les questions</h3>
+<div class="phone">
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<p class="txt">Ton genou : la douleur est plutôt <b>sous la rotule</b>, ou sur le <b>côté</b> ? Et elle monte surtout en <b>descente</b>, dans les escaliers, ou après être resté assis ?</p></div>
+<div class="ubub">Sous la rotule, surtout en descente et dans les escaliers</div>
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<div class="step"><svg class="i"><use href="#search"/></svg>A cherché « renforcement genou douleur rotule course »</div>
+<p class="txt">Ça ressemble à ce que les kinés appellent une douleur fémoro-patellaire. Le renfo des cuisses et des hanches aide beaucoup, avec une charge qui monte doucement. Je ne pose pas de diagnostic : si ça dure, un kiné pourra confirmer.</p>
+<div class="src"><span>1 · revue scientifique</span><span>2 · guide de kinés</span></div>
+</div>
+</div></div>
+
+<div class="opt"><h3>La proposition</h3>
+<div class="phone">
+<div class="reply"><div class="head"><svg width="22" height="22"><use href="#murphy"/></svg>Murphy</div>
+<p class="txt">Voici ce que je te propose. On commence doucement : 3 semaines de reprise avant d'augmenter.</p>
+<div class="mini"><div class="k">Créer le programme</div><div class="v">Remise en forme → trail 25 km</div>
+<ul class="chg"><li>12 semaines · 3 phases : reprise, développement, affûtage</li><li>Semaine type : 2 renfo (dont 1 salle), 2 courses, 1 sortie longue</li><li>Renfo ciblé : genou droit, bas du dos</li><li>Bilan chaque dimanche à 19 h</li></ul>
+<div class="acts"><span class="pill pri">Créer le programme</span><span class="pill">Voir la semaine type</span></div></div>
+</div>
+</div></div>
+</div>
+
+<!-- ======================= 9. HORS ======================= -->
+<h2 id="hors">9. Ce qui reste à décider</h2>
+<div class="note2">
+<ul>
+<li><b>La base d'exercices</b> pour les images et les fiches : je compare les bases libres (licence, qualité des images, français). Je te montrerai deux ou trois fiches réelles avant de choisir.</li>
+<li><b>Le chronomètre de repos</b> en séance : sonne-t-il (comme un minuteur) ou s'affiche-t-il seulement ?</li>
+<li><b>Garmin</b> pour les sorties de course : plus tard, avec l'étape 8 « Intégrations ».</li>
+<li><b>Les seuils de douleur</b> exacts : fixés après une recherche sérieuse, écrits dans le design.</li>
+</ul>
+</div>
+<p class="note">Aucune requête externe : police du système, icônes Lucide (ISC) dessinées en SVG, silhouettes dessinées à la main pour la maquette.</p>
+</main>
+<script>
+document.querySelectorAll('#seance .cb').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var on = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', String(on));
+    b.closest('.set').classList.toggle('done', on);
+    var box = b.querySelector('.box');
+    box.classList.toggle('on', on);
+    box.innerHTML = on ? '<svg class="i"><use href="#check"/></svg>' : '';
+  });
+});
+document.querySelectorAll('[data-scale], [data-seg]').forEach(function (g) {
+  g.querySelectorAll('button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      g.querySelectorAll('button').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+    });
+  });
+});
+</script>
+</body>
+</html>
