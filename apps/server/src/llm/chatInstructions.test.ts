@@ -252,6 +252,23 @@ describe('WEB_SEARCH_INSTRUCTIONS', () => {
   });
 });
 
+describe('the list of the sources (#229)', () => {
+  // The app shows the cited sources under the reply: a list written by the model shows them
+  // twice, with its own numbers.
+  for (const [name, block] of [
+    ['WEB_SEARCH_INSTRUCTIONS', WEB_SEARCH_INSTRUCTIONS],
+    ['CONVERSATION_SEARCH_INSTRUCTIONS', CONVERSATION_SEARCH_INSTRUCTIONS],
+  ] as const) {
+    it(`${name} forbids a list of the sources, which the app already shows, and keeps the [n]`, () => {
+      const rule = block.split('\n').find((line) => line.includes('liste de sources'));
+      expect(rule).toBeDefined();
+      for (const part of ["N'écris jamais", 'déjà', 'sous ta réponse', '[n]', 'dans le texte']) {
+        expect(rule).toContain(part);
+      }
+    });
+  }
+});
+
 describe('REPORT_ISSUE_INSTRUCTIONS', () => {
   function instructions(reportIssue: boolean | undefined): string {
     const db = createDb(':memory:', { migrationsFolder });
