@@ -1,6 +1,7 @@
 import {
   MAX_TRAINING_PAINS,
   trainingPainCreateRequestSchema,
+  trainingPainIntensitySchema,
   trainingPainLogSchema,
   trainingPainSchema,
   trainingPainUpdateRequestSchema,
@@ -9,14 +10,27 @@ import {
   type TrainingPainLog,
 } from '@murphy/shared';
 import { asc, count, eq, sql } from 'drizzle-orm';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { DrizzleDb } from './client';
 import { trainingPainLogs, trainingPains } from './schema';
 import { checked, iso, readable } from './trainingCommon';
-import { INVALID_PAIN, PAIN_NOT_FOUND, PAINS_FULL, TrainingError } from './trainingError';
+import {
+  INVALID_CHECK,
+  INVALID_PAIN,
+  PAIN_NOT_FOUND,
+  PAIN_RESOLVED,
+  PAINS_FULL,
+  TrainingError,
+} from './trainingError';
 
 type PainRow = typeof trainingPains.$inferSelect;
 type PainLogRow = typeof trainingPainLogs.$inferSelect;
+
+/** A reading of a pain asked any time: from 0 to 10, at `at` when given (now otherwise). */
+const painCheckSchema = z.object({
+  value: trainingPainIntensitySchema,
+  at: z.iso.datetime().optional(),
+});
 
 /** The pain as the app reads it, `undefined` when a column does not parse. */
 function toPain(row: PainRow): TrainingPain | undefined {
@@ -55,6 +69,8 @@ export interface TrainingPainStore {
   updatePain(id: string, change: z.input<typeof trainingPainUpdateRequestSchema>): TrainingPain;
   /** A pain and its readings, the oldest first; `undefined` for an unknown pain. */
   painHistory(id: string): TrainingPainHistoryResponse | undefined;
+  /** A reading of an active pain asked any time (`check`), from 0 to 10, of no session. */
+  checkPain(id: string, input: z.input<typeof painCheckSchema>): TrainingPainLog;
 }
 
 /**
@@ -172,6 +188,28 @@ export function createTrainingPainStore(
         .map(toPainLog)
         .filter((log) => log !== undefined);
       return { pain, logs };
+    },
+    checkPain(id, input) {
+      const check = checked(painCheckSchema, input, INVALID_CHECK);
+      return db.transaction(() => {
+        const row = painRow(id);
+        if (row === undefined) throw new TrainingError('not_found', PAIN_NOT_FOUND);
+        if (row.status !== 'active') throw new TrainingError('conflict', PAIN_RESOLVED);
+        const log = db
+          .insert(trainingPainLogs)
+          .values({
+            id: newId(),
+            painId: id,
+            at: check.at === undefined ? now() : Date.parse(check.at),
+            moment: 'check',
+            intensity: check.value,
+            trend: null,
+            sessionId: null,
+          })
+          .returning()
+          .get();
+        return readable(toPainLog(log));
+      });
     },
   };
 }

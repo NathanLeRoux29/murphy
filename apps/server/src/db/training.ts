@@ -1,5 +1,7 @@
 import {
   addDays,
+  DAYS_IN_A_WEEK,
+  programWeekDays,
   daysBetween,
   isTrainingRunType,
   MAX_EXERCISES_PER_SESSION,
@@ -11,7 +13,13 @@ import {
   trainingNextMorningRequestSchema,
   trainingPlannedSessionSchema,
   trainingProgramSchema,
+  trainingRunBlockSchema,
+  trainingRunBlocksBelong,
   trainingRunLogRequestSchema,
+  MAX_RUN_BLOCKS_PER_SESSION,
+  trainingMinutesSchema,
+  trainingPlannedExerciseSchema,
+  trainingSessionExerciseSchema,
   trainingSessionDetailSchema,
   trainingSessionRescheduleRequestSchema,
   trainingSetLogRequestSchema,
@@ -43,7 +51,9 @@ import {
 import { checked, iso, readable } from './trainingCommon';
 import {
   DAY_FULL,
+  EXERCISE_STARTED,
   EXERCISES_FULL,
+  INVALID_ADJUST,
   INVALID_FEEDBACK,
   INVALID_NEXT_MORNING,
   INVALID_PROGRAM,
@@ -61,14 +71,19 @@ import {
   SAME_EXERCISE_TWICE,
   SESSION_DONE,
   SESSION_EXERCISE_NOT_FOUND,
+  SESSION_IN_PAST,
   SESSION_NOT_DONE,
   SESSION_NOT_FOUND,
+  SESSION_NOT_PLANNED,
   SESSION_SKIPPED,
   SETS_FULL,
   setBeyondPlan,
+  setsBelowDone,
   TrainingError,
   WEEK_FULL,
   WEEK_NOT_FOUND,
+  POSTPONED_NOT_PLANNED,
+  WEEK_STARTED,
 } from './trainingError';
 import { toPainLog } from './trainingPains';
 
@@ -79,9 +94,6 @@ type SetLogRow = typeof trainingSetLogs.$inferSelect;
 type RunLogRow = typeof trainingRunLogs.$inferSelect;
 type FeedbackRow = typeof trainingFeedback.$inferSelect;
 
-/** The days of a week of a program: its first, and six more. */
-const DAYS_IN_A_WEEK = 7;
-
 /** A load in kilograms as stored, in grams: steps of 50 g, never rounded. */
 const gramsOf = (kg: number | null) => (kg === null ? null : Math.round(kg * 1_000));
 const kgOf = (grams: number | null) => (grams === null ? null : grams / 1_000);
@@ -91,6 +103,49 @@ const instantOr = (at: string | undefined, now: () => number) =>
   at === undefined ? now() : Date.parse(at);
 
 const plannedSessionsSchema = z.array(trainingPlannedSessionSchema);
+
+const plannedShape = trainingPlannedExerciseSchema.shape;
+
+/**
+ * An exercise of a session adjusted, by its id in the session: the fields given change, the others
+ * stay. A new entry of the catalog, or a new name, replaces it at its place.
+ */
+const exerciseAdjustSchema = z.object({
+  id: z.uuid(),
+  exerciseId: plannedShape.exerciseId.optional(),
+  name: plannedShape.name.optional(),
+  sets: plannedShape.sets.optional(),
+  reps: plannedShape.reps.optional(),
+  durationSeconds: plannedShape.durationSeconds.optional(),
+  loadKg: plannedShape.loadKg.optional(),
+  restSeconds: plannedShape.restSeconds.optional(),
+  painTip: plannedShape.painTip.optional(),
+});
+
+/**
+ * A session to come adjusted: its length, some of its exercises (each once), the blocks of a run
+ * (all of them); one change at least, and every exercise named with one change at least.
+ */
+export const trainingSessionAdjustSchema = z
+  .object({
+    plannedMinutes: trainingMinutesSchema.optional(),
+    exercises: z.array(exerciseAdjustSchema).min(1).max(MAX_EXERCISES_PER_SESSION).optional(),
+    runBlocks: z.array(trainingRunBlockSchema).max(MAX_RUN_BLOCKS_PER_SESSION).optional(),
+  })
+  .refine(
+    (change) =>
+      change.plannedMinutes !== undefined ||
+      change.runBlocks !== undefined ||
+      change.exercises !== undefined,
+    { error: 'Nothing to change.' },
+  )
+  .refine(
+    (change) =>
+      (change.exercises ?? []).every((exercise) =>
+        Object.entries(exercise).some(([key, value]) => key !== 'id' && value !== undefined),
+      ),
+    { error: 'An exercise named without any change.' },
+  );
 
 /** What a new program holds: the program itself, and the sessions of its first week. */
 interface TrainingProgramInput {
@@ -183,12 +238,6 @@ function toFeedback(row: FeedbackRow): TrainingFeedback | undefined {
     at: iso(row.at),
   });
   return parsed.success ? parsed.data : undefined;
-}
-
-/** The first and the last day of the week `weekNumber` of a program. */
-function weekDays(program: { startDay: string }, weekNumber: number) {
-  const first = addDays(program.startDay, (weekNumber - 1) * DAYS_IN_A_WEEK);
-  return { first, last: addDays(first, DAYS_IN_A_WEEK - 1) };
 }
 
 /** The items of `value` when it is an array, none otherwise. */
@@ -314,6 +363,31 @@ export interface TrainingProgramStore {
    * it is replaced.
    */
   answerNextMorning(input: z.input<typeof trainingNextMorningRequestSchema>): TrainingPainLog;
+  /**
+   * Adjusts a session still planned of the active program: its length, the load, the volume or
+   * the rest of some exercises, an exercise replaced at its place, the blocks of a run. The sets
+   * already noted stay: an exercise that has some is not replaced, nor cut below them.
+   */
+  adjustSession(
+    sessionId: string,
+    input: z.input<typeof trainingSessionAdjustSchema>,
+  ): TrainingSessionDetail;
+  /**
+   * Replaces the sessions still planned of the week `weekNumber` of a program still active, from
+   * `fromDay` on (today: the days before are past), by those given, all on or after `fromDay`; the
+   * sessions done or skipped, and those planned before `fromDay`, stay and count in the caps.
+   * Refused when a session to replace has sets noted. The sessions `postponed`, planned in the
+   * week from `fromDay` on, go to the same day of the week after instead, in the same write, as
+   * `reschedule` postpones them (its caps, never past the last week). The week afterwards, in
+   * detail.
+   */
+  replaceWeek(
+    programId: string,
+    weekNumber: number,
+    sessions: z.input<typeof plannedSessionsSchema>,
+    fromDay: string,
+    postponed?: readonly string[],
+  ): TrainingSessionDetail[];
 }
 
 /**
@@ -546,7 +620,35 @@ export function createTrainingProgramStore(
     return readable(detail(requireSession(sessionId)));
   }
 
-  return {
+  /** A program still active, or the refusal. */
+  function requireActive(id: string): ProgramRow {
+    const program = requireProgram(id);
+    if (program.status !== 'active') throw new TrainingError('conflict', PROGRAM_ARCHIVED);
+    return program;
+  }
+
+  /** The highest set noted of each exercise of the sessions given, by exercise. */
+  function setsNoted(sessionIds: readonly string[]): Map<string, number> {
+    if (sessionIds.length === 0) return new Map();
+    return new Map(
+      db
+        .select({
+          id: trainingSessionExercises.id,
+          last: sql<number>`max(${trainingSetLogs.setNumber})`,
+        })
+        .from(trainingSetLogs)
+        .innerJoin(
+          trainingSessionExercises,
+          eq(trainingSessionExercises.id, trainingSetLogs.sessionExerciseId),
+        )
+        .where(inArray(trainingSessionExercises.sessionId, sessionIds))
+        .groupBy(trainingSessionExercises.id)
+        .all()
+        .map(({ id, last }) => [id, last]),
+    );
+  }
+
+  const store: TrainingProgramStore = {
     createProgram(input) {
       const id = newId();
       const program = checked(
@@ -563,7 +665,7 @@ export function createTrainingProgramStore(
         INVALID_PROGRAM,
       );
       const sessions = checkedSessions(input.sessions);
-      requireWithinWeek(sessions, weekDays(program, 1));
+      requireWithinWeek(sessions, programWeekDays(program.startDay, 1));
       return db.transaction(() => {
         db.update(trainingPrograms)
           .set({ status: 'archived', updatedAt: now() })
@@ -613,7 +715,7 @@ export function createTrainingProgramStore(
         if (!Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > program.weeks) {
           throw new TrainingError('not_found', WEEK_NOT_FOUND);
         }
-        requireWithinWeek(sessions, weekDays(program, weekNumber));
+        requireWithinWeek(sessions, programWeekDays(program.startDay, weekNumber));
         if (weekCount(programId, weekNumber) + sessions.length > MAX_SESSIONS_PER_WEEK) {
           throw new TrainingError('full', WEEK_FULL);
         }
@@ -674,6 +776,11 @@ export function createTrainingProgramStore(
           })
           .returning()
           .get();
+        // A set noted is a new version of the session: a card shown before no longer holds.
+        db.update(trainingSessions)
+          .set({ updatedAt: now() })
+          .where(eq(trainingSessions.id, sessionId))
+          .run();
         return readable(toSetLog(row));
       });
     },
@@ -781,7 +888,7 @@ export function createTrainingProgramStore(
         }
         let target: { weekNumber: number; day: string; time: string | null };
         if (change.action === 'move') {
-          const days = weekDays(program, row.weekNumber);
+          const days = programWeekDays(program.startDay, row.weekNumber);
           if (change.day < days.first || change.day > days.last) {
             throw new TrainingError('invalid', moveOutsideWeek(days.first, days.last));
           }
@@ -975,5 +1082,139 @@ export function createTrainingProgramStore(
       if (written.replaced) afterErase();
       return written.log;
     },
+    adjustSession(sessionId, input) {
+      const change = checked(trainingSessionAdjustSchema, input, INVALID_ADJUST);
+      const written = db.transaction(() => {
+        const row = requireSession(sessionId);
+        requireActive(row.programId);
+        if (row.status !== 'planned') throw new TrainingError('conflict', SESSION_NOT_PLANNED);
+        if (
+          change.runBlocks !== undefined &&
+          !trainingRunBlocksBelong({ type: row.type, runBlocks: change.runBlocks })
+        ) {
+          throw new TrainingError('invalid', INVALID_ADJUST);
+        }
+        const rows = db
+          .select()
+          .from(trainingSessionExercises)
+          .where(eq(trainingSessionExercises.sessionId, sessionId))
+          .orderBy(asc(trainingSessionExercises.position))
+          .all();
+        const current = new Map(rows.map((exercise) => [exercise.id, exercise]));
+        const noted = setsNoted([sessionId]);
+        const merged = new Map<string, ReturnType<typeof exerciseFields>>();
+        let rewritten = false;
+        for (const { id, ...fields } of change.exercises ?? []) {
+          if (merged.has(id)) throw new TrainingError('invalid', INVALID_ADJUST);
+          const before = current.get(id);
+          if (before === undefined) {
+            throw new TrainingError('not_found', SESSION_EXERCISE_NOT_FOUND);
+          }
+          const given = Object.fromEntries(
+            Object.entries(fields).filter(([, value]) => value !== undefined),
+          );
+          const after = { ...exerciseFields(before), ...given };
+          if (!trainingSessionExerciseSchema.safeParse(after).success) {
+            throw new TrainingError('invalid', INVALID_ADJUST);
+          }
+          const done = noted.get(id) ?? 0;
+          const replaced = after.exerciseId !== before.exerciseId || after.name !== before.name;
+          if (replaced && done > 0) throw new TrainingError('conflict', EXERCISE_STARTED);
+          if (after.sets < done) throw new TrainingError('invalid', setsBelowDone(done));
+          // A name or a tip that was there and is no more: its text left the base.
+          if (after.name !== before.name) rewritten = true;
+          if (before.painTip !== null && after.painTip !== before.painTip) rewritten = true;
+          merged.set(id, after);
+        }
+        // Blocks of a run replaced by others: their labels and feelings left the base.
+        if (change.runBlocks !== undefined && JSON.stringify(change.runBlocks) !== row.runBlocks) {
+          rewritten = true;
+        }
+        const catalogIds = rows.flatMap((exercise) => {
+          const { exerciseId } = merged.get(exercise.id) ?? exercise;
+          return exerciseId === null ? [] : [exerciseId];
+        });
+        if (new Set(catalogIds).size !== catalogIds.length) {
+          throw new TrainingError('invalid', SAME_EXERCISE_TWICE);
+        }
+        for (const [id, after] of merged) {
+          db.update(trainingSessionExercises)
+            .set({
+              exerciseId: after.exerciseId,
+              name: after.name,
+              sets: after.sets,
+              reps: after.reps,
+              durationSeconds: after.durationSeconds,
+              loadGrams: gramsOf(after.loadKg),
+              restSeconds: after.restSeconds,
+              painTip: after.painTip,
+            })
+            .where(eq(trainingSessionExercises.id, id))
+            .run();
+        }
+        db.update(trainingSessions)
+          .set({
+            ...(change.plannedMinutes === undefined
+              ? {}
+              : { plannedMinutes: change.plannedMinutes }),
+            ...(change.runBlocks === undefined
+              ? {}
+              : { runBlocks: JSON.stringify(change.runBlocks) }),
+            updatedAt: now(),
+          })
+          .where(eq(trainingSessions.id, sessionId))
+          .run();
+        return { detail: requireDetail(sessionId), rewritten };
+      });
+      // The name, the tip or the blocks before left the base.
+      if (written.rewritten) afterErase();
+      return written.detail;
+    },
+    replaceWeek(programId, weekNumber, input, fromDay, postponed = []) {
+      const sessions = checkedSessions(input);
+      const written = db.transaction(() => {
+        const program = requireActive(programId);
+        if (!Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > program.weeks) {
+          throw new TrainingError('not_found', WEEK_NOT_FOUND);
+        }
+        requireWithinWeek(sessions, programWeekDays(program.startDay, weekNumber));
+        if (sessions.some((session) => session.day < fromDay)) {
+          throw new TrainingError('invalid', SESSION_IN_PAST);
+        }
+        const planned = weekRows(programId, weekNumber).filter(
+          (row) => row.status === 'planned' && row.day >= fromDay,
+        );
+        const toPostpone = new Set(postponed);
+        if (
+          toPostpone.size !== postponed.length ||
+          postponed.some((id) => !planned.some((row) => row.id === id))
+        ) {
+          throw new TrainingError('invalid', POSTPONED_NOT_PLANNED);
+        }
+        // Postponed first: to the same day of the week after, as « Reporter » does, its caps and
+        // the last week of the program included.
+        for (const id of postponed) store.reschedule(id, { action: 'postpone' });
+        const replaced = planned.filter((row) => !toPostpone.has(row.id)).map((row) => row.id);
+        if (setsNoted(replaced).size > 0) throw new TrainingError('conflict', WEEK_STARTED);
+        if (replaced.length > 0) {
+          db.delete(trainingSessions).where(inArray(trainingSessions.id, replaced)).run();
+        }
+        if (weekCount(programId, weekNumber) + sessions.length > MAX_SESSIONS_PER_WEEK) {
+          throw new TrainingError('full', WEEK_FULL);
+        }
+        const added = new Map<string, number>();
+        for (const { day } of sessions) {
+          const total = (added.get(day) ?? dayCount(programId, day)) + 1;
+          if (total > MAX_SESSIONS_PER_DAY) throw new TrainingError('full', DAY_FULL);
+          added.set(day, total);
+        }
+        for (const planned of sessions) insertSession(programId, weekNumber, planned);
+        return { week: details(weekRows(programId, weekNumber)), erased: replaced.length > 0 };
+      });
+      // The sessions replaced left the base, with their texts.
+      if (written.erased) afterErase();
+      return written.week;
+    },
   };
+  return store;
 }
