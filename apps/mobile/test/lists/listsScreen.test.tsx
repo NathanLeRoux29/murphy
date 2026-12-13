@@ -391,6 +391,33 @@ describe('écran Listes', () => {
     });
   });
 
+  it('garde les listes affichées quand cette relecture de fond échoue (#277)', async () => {
+    let failing = false;
+    const requests = await openScreen(initialState(), (request) =>
+      failing && request.method === 'GET' && request.path === '/lists'
+        ? new Response(JSON.stringify({ error: 'internal', message: 'Panne.' }), {
+            status: 500,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+          })
+        : undefined,
+    );
+    const readsOnOpen = requests.filter((r) => r.method === 'GET' && r.path === '/lists').length;
+    failing = true;
+
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists').length).toBe(
+        readsOnOpen + 1,
+      );
+    });
+
+    expect(screen.getByRole('button', { name: /^Courses,/ })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+  });
+
   it('donne à « Nouvelle liste » une zone tactile d’au moins 44 px', async () => {
     await openScreen();
 

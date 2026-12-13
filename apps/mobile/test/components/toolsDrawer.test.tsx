@@ -198,6 +198,35 @@ describe('le menu des outils', () => {
     expect(readLists).toHaveBeenCalledTimes(2);
   });
 
+  it('une lecture du compteur dépassée par une plus récente n’écrit rien (#277)', async () => {
+    const answers: ((lists: (typeof LIST_A)[]) => void)[] = [];
+    await setup(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    await openDrawer();
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    expect(answers).toHaveLength(2);
+
+    // La lecture du signal répond d'abord, celle de l'ouverture ensuite, avec l'ancien total.
+    await act(async () => {
+      answers[1]?.([LIST_A, LIST_B]);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      answers[0]?.([LIST_A]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('5 à faire')).toBeOnTheScreen();
+    expect(screen.queryByText('2 à faire')).toBeNull();
+  });
+
   it('laisse la place à la barre d’état et à la barre de gestes dans le panneau', async () => {
     await setup();
     await openDrawer();

@@ -853,6 +853,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       /** A retry: the steps of the old reply, which come back with its text if it ends before. */
       const previousSteps = get().messages[replyKey]?.activity ?? [];
       let flushTimer: unknown = null;
+      /** A tool of this reply changed the lists: the pages that show them read them again. */
+      let listsTouched = false;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
 
@@ -931,6 +933,17 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         });
       }
 
+      /**
+       * Once the reply is over, done or not: if one of its tools changed the lists, the pages
+       * that show them read them again (#277) — once, a stopped or failed reply included, the
+       * server keeping what the tool did.
+       */
+      function tellListsChanged(): void {
+        if (!listsTouched) return;
+        listsTouched = false;
+        notifyListsChanged();
+      }
+
       /** The reply is over for the user: the send button comes back. */
       function release(): void {
         if (active !== control) return;
@@ -992,6 +1005,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             ) ?? -1;
           const step = steps?.[index];
           if (steps === null || step === undefined) return;
+          if (state === 'done' && (step.tool === 'lists' || list !== undefined))
+            listsTouched = true;
           showSteps(
             steps.with(index, { ...step, label, state, ...(list !== undefined && { list }) }),
           );
@@ -1002,9 +1017,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           patch(replyKey, { status: 'complete' });
           release();
           deps.onReplyComplete?.();
-          // Les outils de la réponse ont pu toucher les listes : les pages qui les montrent se
-          // relisent (#277).
-          notifyListsChanged();
+          tellListsChanged();
           if (staleRead) {
             staleRead = false;
             void read(true);
@@ -1029,6 +1042,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           flush();
           cancelRunning();
           release();
+          tellListsChanged();
           if (reason === 'done' || failed) return;
           if (previousStatus !== null && !visible()) {
             // A retry with no visible text yet: the server kept the reply as it was, its steps

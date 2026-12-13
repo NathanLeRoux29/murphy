@@ -37,7 +37,9 @@ export default function ListsScreen() {
   const cancelPendingRead = useRef<(() => void) | null>(null);
 
   /** Reads the lists; also what « Réessayer » does after a failed read. */
-  const read = useCallback(() => {
+  /** Reads the lists. A `background` read (a reply of Murphy's ended, #277) keeps the lists
+      shown when it fails. */
+  const read = useCallback((background = false) => {
     let current = true;
     listsApi
       .listLists()
@@ -45,17 +47,18 @@ export default function ListsScreen() {
         if (current) setLoad({ stage: 'ready', lists });
       })
       .catch((error: unknown) => {
-        // Nothing stale is kept from an earlier read: the failure is said instead.
-        if (current) {
-          setLoad({ stage: 'failed', message: failureMessage(failureOf(error)) });
-        }
+        if (!current) return;
+        const failed: Load = { stage: 'failed', message: failureMessage(failureOf(error)) };
+        // Nothing stale is kept from an earlier read: the failure is said instead — but for a
+        // read in the background, which keeps the lists shown.
+        setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
       });
     return () => {
       current = false;
     };
   }, []);
 
-  useFocusEffect(read);
+  useFocusEffect(useCallback(() => read(), [read]));
 
   useEffect(
     () => () => {
@@ -66,14 +69,23 @@ export default function ListsScreen() {
 
   /** Reads the lists again: a re-read still on its way is cancelled, and this one is registered
       to be cancelled at the screen's closing. */
-  const reread = useCallback((): void => {
-    cancelPendingRead.current?.();
-    cancelPendingRead.current = read();
-  }, [read]);
+  const reread = useCallback(
+    (background = false): void => {
+      cancelPendingRead.current?.();
+      cancelPendingRead.current = read(background);
+    },
+    [read],
+  );
 
-  // Une réponse de Murphy finie a pu toucher les listes, pendant que l'écran restait ouvert :
-  // il les relit de lui-même, comme au focus (#277).
-  useEffect(() => onListsChanged(reread), [reread]);
+  // Une réponse de Murphy a touché les listes pendant que l'écran restait ouvert : il les relit
+  // de lui-même, en fond, comme au focus (#277).
+  useEffect(
+    () =>
+      onListsChanged(() => {
+        reread(true);
+      }),
+    [reread],
+  );
 
   /** « Réessayer » : the old message is cleared and the loading comes back. The button leaves
       the screen while it loads, so one more press sends nothing. */

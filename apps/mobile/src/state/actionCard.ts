@@ -3,6 +3,7 @@ import type { Action, ActionArgs, ActionState } from '@murphy/shared';
 import { actionApi } from '../api';
 import type { ActionClient } from '../api/actions';
 import { failureMessage, failureOf } from '../api/errors';
+import { notifyListsChanged } from './listsRefresh';
 import { useMessageStore, type ActionDecision, type MessageStore } from './messages';
 
 /**
@@ -56,7 +57,10 @@ export function createActionCardHandlers(
    */
   async function attempt(id: string, change: () => Promise<Action>): Promise<ActionOutcome> {
     try {
-      store().applyAction(await change());
+      const action = await change();
+      store().applyAction(action);
+      // A list deleted (#277): the pages that show the lists read them again.
+      if (action.tool === 'lists_delete' && action.state === 'done') notifyListsChanged();
       return { ok: true };
     } catch (error) {
       const failure = failureOf(error);

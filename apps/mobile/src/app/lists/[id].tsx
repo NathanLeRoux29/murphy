@@ -81,34 +81,61 @@ export default function ListScreen() {
   // La relecture lancée hors du focus (élément disparu) : annulée à la fermeture de l'écran,
   // et recouverte par la suivante, pour ne rien écrire de périmé dans un écran démonté.
   const cancelPendingRead = useRef<(() => void) | null>(null);
+  // Les changements faits sur cet écran : combien ont commencé, combien sont encore en route.
+  // Une relecture de fond (#277) partie avant l'un d'eux, ou rendue pendant, est périmée.
+  const changes = useRef({ started: 0, pending: 0 });
 
   /** Reads the list. The returned `done` says whether the read answered with a list (the
       callers that must know — say, to announce a gone element — wait for it); `cancel` keeps a
-      still-running read from writing anything. */
-  const read = useCallback((): { cancel: () => void; done: Promise<boolean> } => {
-    if (id === undefined) {
-      setLoad({ stage: 'failed', message: NO_LIST });
-      return { cancel: () => undefined, done: Promise.resolve(false) };
+      still-running read from writing anything. A `background` read (a reply of Murphy's ended,
+      #277) changes nothing the owner did meanwhile: its answer is dropped if a change started
+      since or is still on its way, and its failure keeps the list shown. */
+  const read = useCallback(
+    (background = false): { cancel: () => void; done: Promise<boolean> } => {
+      if (id === undefined) {
+        setLoad({ stage: 'failed', message: NO_LIST });
+        return { cancel: () => undefined, done: Promise.resolve(false) };
+      }
+      let current = true;
+      const startedBefore = changes.current.started;
+      const stale = () =>
+        background && (changes.current.started !== startedBefore || changes.current.pending > 0);
+      const done = listsApi
+        .getList(id)
+        .then((detail) => {
+          if (current && !stale()) {
+            setLoad({ stage: 'ready', list: detail.list, items: detail.items });
+          }
+          return true;
+        })
+        .catch((failure: unknown) => {
+          if (!current) return false;
+          const failed: Load = { stage: 'failed', message: failureMessage(failureOf(failure)) };
+          // Nothing stale is kept from an earlier read: the failure is said instead — but for a
+          // read in the background, which keeps the list shown.
+          setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
+          return false;
+        });
+      return {
+        cancel: () => {
+          current = false;
+        },
+        done,
+      };
+    },
+    [id],
+  );
+
+  /** A change of the list sent from this screen, counted so a background read cannot undo it. */
+  async function change<T>(run: () => Promise<T>): Promise<ListOutcome<T>> {
+    changes.current.started += 1;
+    changes.current.pending += 1;
+    try {
+      return await attemptListChange(run);
+    } finally {
+      changes.current.pending -= 1;
     }
-    let current = true;
-    const done = listsApi
-      .getList(id)
-      .then((detail) => {
-        if (current) setLoad({ stage: 'ready', list: detail.list, items: detail.items });
-        return true;
-      })
-      .catch((failure: unknown) => {
-        // Nothing stale is kept from an earlier read: the failure is said instead.
-        if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(failure)) });
-        return false;
-      });
-    return {
-      cancel: () => {
-        current = false;
-      },
-      done,
-    };
-  }, [id]);
+  }
 
   useFocusEffect(useCallback(() => read().cancel, [read]));
 
@@ -121,19 +148,22 @@ export default function ListScreen() {
 
   /** Reads the list again: a re-read still on its way is cancelled, and this one is registered
       to be cancelled at the screen's closing. The promise says whether the list was read. */
-  const reread = useCallback((): Promise<boolean> => {
-    cancelPendingRead.current?.();
-    const attempt = read();
-    cancelPendingRead.current = attempt.cancel;
-    return attempt.done;
-  }, [read]);
+  const reread = useCallback(
+    (background = false): Promise<boolean> => {
+      cancelPendingRead.current?.();
+      const attempt = read(background);
+      cancelPendingRead.current = attempt.cancel;
+      return attempt.done;
+    },
+    [read],
+  );
 
-  // Une réponse de Murphy finie a pu toucher cette liste, pendant que l'écran restait ouvert :
-  // il la relit de lui-même, comme au focus (#277).
+  // Une réponse de Murphy a touché les listes pendant que l'écran restait ouvert : il relit
+  // celle-ci de lui-même, en fond, sans défaire ce que le propriétaire change entre-temps (#277).
   useEffect(
     () =>
       onListsChanged(() => {
-        void reread();
+        void reread(true);
       }),
     [reread],
   );
@@ -160,7 +190,7 @@ export default function ListScreen() {
     // Le texte brut du champ au moment de l'envoi : le clavier d'Android glisse une espace
     // après le mot suggéré, et seule cette version exacte doit s'effacer après l'ajout.
     const sent = text;
-    const outcome = await attemptListChange(async () => {
+    const outcome = await change(async () => {
       const added = await listsApi.addItems(id, [value]);
       setLoad((current) =>
         current.stage === 'ready' ? { ...current, items: [...current.items, ...added] } : current,
@@ -200,7 +230,7 @@ export default function ListScreen() {
         items: [...without.slice(0, at), next, ...without.slice(at)],
       };
     });
-    const outcome = await attemptListChange(async () => {
+    const outcome = await change(async () => {
       const saved = await listsApi.setItemChecked(id, item.id, !item.checked);
       setLoad((current) =>
         current.stage === 'ready'
@@ -240,7 +270,7 @@ export default function ListScreen() {
   async function clearChecked(): Promise<void> {
     if (id === undefined) return;
     setError(null);
-    const outcome = await attemptListChange(async () => {
+    const outcome = await change(async () => {
       await listsApi.clearChecked(id);
       setLoad((current) =>
         current.stage === 'ready'
@@ -259,7 +289,7 @@ export default function ListScreen() {
   function saveItem(item: ListItem, text: string): Promise<ListOutcome> {
     if (id === undefined)
       return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
-    return attemptListChange(async () => {
+    return change(async () => {
       const saved = await listsApi.setItemText(id, item.id, text);
       setLoad((current) =>
         current.stage === 'ready'
@@ -285,7 +315,7 @@ export default function ListScreen() {
   function deleteItem(item: ListItem): Promise<ListOutcome> {
     if (id === undefined)
       return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
-    return attemptListChange(async () => {
+    return change(async () => {
       await listsApi.deleteItem(id, item.id);
       setLoad((current) =>
         current.stage === 'ready'
@@ -312,7 +342,7 @@ export default function ListScreen() {
   function renameList(name: string): Promise<ListOutcome> {
     if (id === undefined)
       return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
-    return attemptListChange(async () => {
+    return change(async () => {
       const renamed = await listsApi.renameList(id, name);
       setLoad((current) => (current.stage === 'ready' ? { ...current, list: renamed } : current));
       setMenuOpen(false);
@@ -324,7 +354,7 @@ export default function ListScreen() {
   function deleteList(): Promise<ListOutcome> {
     if (id === undefined)
       return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
-    return attemptListChange(async () => {
+    return change(async () => {
       try {
         await listsApi.deleteList(id);
       } catch (error) {

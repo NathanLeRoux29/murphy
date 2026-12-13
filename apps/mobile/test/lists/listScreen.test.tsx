@@ -197,6 +197,64 @@ describe('écran d’une liste', () => {
     });
   });
 
+  it('garde la liste affichée quand cette relecture de fond échoue (#277)', async () => {
+    let failing = false;
+    const requests = await openScreen(initialState(), (request) =>
+      failing && request.method === 'GET' && request.path === `/lists/${COURSES.id}`
+        ? json({ error: 'internal', message: 'Panne.' }, 500)
+        : undefined,
+    );
+    const readsBefore = calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+    failing = true;
+
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
+    });
+
+    // Une réponse qui ne touchait peut-être pas à cette liste ne la remplace pas par une erreur.
+    expect(checkbox('Lait')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+  });
+
+  it('une relecture de fond partie avant un cochage ne le défait pas (#277)', async () => {
+    let release: ((response: Response) => void) | null = null;
+    let holding = false;
+    const requests = await openScreen(initialState(), (request) => {
+      if (!holding || request.method !== 'GET' || request.path !== `/lists/${COURSES.id}`) {
+        return undefined;
+      }
+      holding = false;
+      return new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    });
+    const readsBefore = calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+    holding = true;
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 1);
+    });
+
+    await toggle('Lait');
+    await waitFor(() => {
+      expect(calls(requests, 'PATCH', /checked$/)).toBe(1);
+    });
+    // La photo prise avant le cochage arrive après : Lait y est encore à faire.
+    await act(async () => {
+      release?.(json({ list: COURSES, items: initialState().items }));
+      await Promise.resolve();
+    });
+
+    expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
+  });
+
   it('montre « Chargement… » pendant la lecture', async () => {
     fetchMock.mockImplementation(() => new Promise<Response>(() => null));
     await renderRouter('./src/app', { initialUrl: `/lists/${COURSES.id}` });
