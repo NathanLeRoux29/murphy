@@ -257,10 +257,12 @@ export const trainingPhaseSchema = z
 
 /** Whether phases come in order, none overlapping another, none past the week `weeks`. */
 export function phasesFitWeeks(phases: readonly TrainingPhase[], weeks: number): boolean {
-  return phases.every(
-    (phase, i) =>
-      phase.endWeek <= weeks && (i === 0 || phase.startWeek > (phases[i - 1]?.endWeek ?? 0)),
-  );
+  let lastWeek = 0;
+  for (const phase of phases) {
+    if (phase.startWeek <= lastWeek || phase.endWeek > weeks) return false;
+    lastWeek = phase.endWeek;
+  }
+  return true;
 }
 
 /** The error of phases that do not fit (`phasesFitWeeks`). */
