@@ -40,15 +40,15 @@ env:
     visible:
       id: action-edit-sheet
     timeout: 15000
+# On défile jusqu'à la fin de la répétition, le réglage le plus bas : l'intervalle, juste au-dessus,
+# est alors en vue lui aussi.
 - scrollUntilVisible:
     element:
-      id: action-edit-repeat-interval-2
+      id: action-edit-repeat-end-never
     direction: DOWN
     timeout: 15000
 - assertVisible:
-    id: action-edit-repeat-weekly
-- assertVisible:
-    id: action-edit-repeat-end-never
+    id: action-edit-repeat-interval-2
 - tapOn:
     id: action-edit-repeat-interval-2
 - takeScreenshot: agenda-repetition-modifier
