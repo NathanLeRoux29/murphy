@@ -12,6 +12,7 @@ import {
   MAX_TRAINING_PHASES,
   TRAINING_PHASES_RULE,
   TRAINING_RUN_BLOCKS_RULE,
+  TRAINING_SESSIONS_PER_DAY_RULE,
   isTrainingRunType,
   trainingDifficultySchema,
   trainingFormSchema,
@@ -29,6 +30,7 @@ import {
   trainingRunBlocksBelong,
   trainingRunDoneSchema,
   trainingSessionTypeSchema,
+  trainingSessionsFitDays,
   trainingSetDoneSchema,
   trainingTitleSchema,
   trainingWeekNumberSchema,
@@ -99,8 +101,8 @@ const sessionsWithin = (
 
 /**
  * « Créer le programme »: its goal, its phases, the profile Murphy gathered while talking (written
- * when the card is validated, as the route would take it), its first week, one session at least,
- * and the pains it works on.
+ * when the card is validated, as the route would take it), its first week, one session at least
+ * and two a day at most, and the pains it works on.
  */
 const programCardSchema = z
   .object({
@@ -119,11 +121,12 @@ const programCardSchema = z
     (card) =>
       sessionsWithin(card.sessions, card.startDay, addDays(card.startDay, DAYS_IN_A_WEEK - 1)),
     { error: 'A session outside the first week of the program.' },
-  );
+  )
+  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE);
 
 /**
  * « Semaine N »: the week proposed, from its first day to its last (seven days at most), its
- * sessions within those days, and what changes.
+ * sessions within those days, two a day at most, and what changes.
  */
 const weekCardSchema = z
   .object({
@@ -143,7 +146,8 @@ const weekCardSchema = z
   )
   .refine((card) => sessionsWithin(card.sessions, card.startDay, card.endDay), {
     error: 'A session outside the days of the week.',
-  });
+  })
+  .refine((card) => trainingSessionsFitDays(card.sessions), TRAINING_SESSIONS_PER_DAY_RULE);
 
 /** « Ajuster une séance »: a session to come, and what changes (load, volume, exercise). */
 const sessionAdjustCardSchema = z.object({

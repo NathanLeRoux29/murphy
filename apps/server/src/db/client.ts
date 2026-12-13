@@ -21,6 +21,9 @@ import { createMessageStore, type MessageStore } from './messages';
 import { createPhotoStore, type PhotoStore } from './photos';
 import * as schema from './schema';
 import { createSettingStore, type SettingStore } from './settings';
+import { createTrainingProgramStore, type TrainingProgramStore } from './training';
+import { createTrainingPainStore, type TrainingPainStore } from './trainingPains';
+import { createTrainingProfileStore, type TrainingProfileStore } from './trainingProfile';
 
 export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 
@@ -45,6 +48,11 @@ export interface Db {
   lists: ListStore;
   /** The catalog of exercises, filled by `exercises:import`. */
   exercises: ExerciseStore;
+  /**
+   * The training: the profile, the pains followed, the programs and their sessions, and what was
+   * done of them. The pains and the feelings are health data: never in a journal nor an error.
+   */
+  training: TrainingProfileStore & TrainingPainStore & TrainingProgramStore;
   /** The clock every store was built on: the one a service reads, never a second clock. */
   now(): number;
   /**
@@ -150,6 +158,11 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     greetings,
     lists: createListStore(db, now, newId, afterErase),
     exercises: createExerciseStore(db),
+    training: {
+      ...createTrainingProfileStore(db, now, afterErase),
+      ...createTrainingPainStore(db, now, newId, afterErase),
+      ...createTrainingProgramStore(db, now, newId, afterErase),
+    },
     now,
     // The stores' own transactions become savepoints inside this one.
     transaction: (fn) => sqlite.transaction(fn)(),

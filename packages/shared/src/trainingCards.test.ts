@@ -151,6 +151,11 @@ describe('trainingCardSchema · program', () => {
     refuses(program({ sessions: [planned({ day: '2026-12-21' })] }));
   });
 
+  it('holds two sessions a day at most', () => {
+    accepts(program({ sessions: [planned(), planned()] }));
+    refuses(program({ sessions: [planned(), planned(), planned()] }));
+  });
+
   it('refuses run blocks on a session that is not a run, and a planned exercise unclear', () => {
     refuses(program({ sessions: [planned({ runBlocks: [block] })] }));
     refuses(
@@ -159,7 +164,9 @@ describe('trainingCardSchema · program', () => {
   });
 
   it('caps the sessions, their exercises and the pains', () => {
-    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () => planned());
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, (_, i) =>
+      planned({ day: `2026-12-${String(14 + Math.floor(i / 2))}` }),
+    );
     accepts(program({ sessions }));
     refuses(program({ sessions: [...sessions, planned()] }));
     refuses(
@@ -216,11 +223,17 @@ describe('trainingCardSchema · week', () => {
     refuses(week({ sessions: [planned({ day: '2026-12-28' })] }));
     refuses(week({ sessions: [planned({ day: '2026-12-20' })] }));
     accepts(week({ sessions: [] }));
-    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, () =>
-      planned({ day: '2026-12-22' }),
+    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, (_, i) =>
+      planned({ day: `2026-12-${String(21 + Math.floor(i / 2))}` }),
     );
     accepts(week({ sessions }));
     refuses(week({ sessions: [...sessions, planned({ day: '2026-12-22' })] }));
+  });
+
+  it('holds two sessions a day at most', () => {
+    const day = planned({ day: '2026-12-22' });
+    accepts(week({ sessions: [day, day] }));
+    refuses(week({ sessions: [day, day, day] }));
   });
 });
 

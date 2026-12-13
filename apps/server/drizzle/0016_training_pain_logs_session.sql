@@ -1,0 +1,1 @@
+CREATE INDEX `training_pain_logs_session_idx` ON `training_pain_logs` (`session_id`);
