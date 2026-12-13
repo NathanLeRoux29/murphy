@@ -263,6 +263,9 @@ export function createTrainingProgramTool(): ToolDefinition<typeof programParame
             profile: args.profile,
             sessions: args.sessions,
             painZones: args.painZones,
+            // What else confirming writes, as the trial found it: the app draws it too.
+            ...(archived === undefined ? {} : { archivedTitle: archived.title }),
+            addedPainZones: createdPains.map((pain) => pain.zone),
           },
         };
       }),

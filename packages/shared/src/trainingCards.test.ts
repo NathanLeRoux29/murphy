@@ -118,6 +118,19 @@ describe('trainingCardSchema · program', () => {
     expect(trainingCardSchema.parse(program())).toEqual(program());
   });
 
+  it('says the program it archives and the pains it adds, as the trial found them', () => {
+    const card = program({ archivedTitle: 'Remise en forme', addedPainZones: ['Genou droit'] });
+    expect(trainingCardSchema.parse(card)).toEqual(card);
+    // A card of a server before them reads without them: the app falls back on the detail.
+    accepts(program());
+    refuses(program({ archivedTitle: '' }));
+    refuses(
+      program({
+        addedPainZones: Array.from({ length: MAX_TRAINING_PAINS + 1 }, (_, i) => `Z${String(i)}`),
+      }),
+    );
+  });
+
   it('fills the profile it writes as the route does', () => {
     const parsed = trainingCardSchema.parse(
       program({ profile: { ...profile, reviewWeekday: undefined, reviewTime: undefined } }),

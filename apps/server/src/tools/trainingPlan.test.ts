@@ -66,7 +66,11 @@ describe('the planning tools of the training', () => {
       expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
       expect(action?.state).toBe('pending');
       expect(action?.proposal.title).toBe('Créer le programme');
-      expect(action?.proposal.training).toEqual({ kind: 'program', ...programArgs() });
+      expect(action?.proposal.training).toEqual({
+        kind: 'program',
+        ...programArgs(),
+        addedPainZones: ['Genou droit'],
+      });
       const { detail } = action?.proposal ?? { detail: '' };
       for (const part of [
         'Remise en forme → trail 25 km',
@@ -111,6 +115,12 @@ describe('the planning tools of the training', () => {
       ]) {
         expect(detail).toContain(part);
       }
+      // The same on the card the app draws: the program archived, the pains added.
+      expect(action?.proposal.training).toMatchObject({
+        kind: 'program',
+        archivedTitle: 'Remise en forme',
+        addedPainZones: ['Bas du dos'],
+      });
     });
 
     it('archives nothing and adds no pain on its card when there is none to', async () => {
@@ -121,6 +131,9 @@ describe('the planning tools of the training', () => {
       expect(detail).not.toContain('Douleurs suivies ajoutées');
       expect(detail).not.toContain('Jours exclus');
       expect(detail).not.toContain('Date visée');
+      const card = action?.proposal.training;
+      expect(card).toMatchObject({ kind: 'program', addedPainZones: [] });
+      expect(card).not.toHaveProperty('archivedTitle');
     });
 
     it('writes the profile, the pains not followed yet and the program on confirmation', async () => {
@@ -242,7 +255,11 @@ describe('the planning tools of the training', () => {
       ).jsonSchema) as { properties: Record<string, unknown> };
       expect(Object.keys(schema.properties)).not.toContain('target');
       const { action } = await bench.call(programArgs());
-      expect(action?.proposal.training).toEqual({ kind: 'program', ...programArgs() });
+      expect(action?.proposal.training).toEqual({
+        kind: 'program',
+        ...programArgs(),
+        addedPainZones: ['Genou droit'],
+      });
     });
 
     it('fails as changed when another program became active since the card', async () => {
