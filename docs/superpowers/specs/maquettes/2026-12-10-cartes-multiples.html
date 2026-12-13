@@ -196,7 +196,19 @@ select.field{appearance:auto}
 .vh,.live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 :is(button,a,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.spin{animation:none}.sw .knob::after,.steps-btn .chev{transition:none}}
-#pA,#pB{height:740px}
+#pA{height:740px}
+.carwrap{display:flex;flex-direction:column;gap:8px}
+.car{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -16px;padding:0 16px;scrollbar-width:none;overscroll-behavior-x:contain}
+.car::-webkit-scrollbar{display:none}
+.car>.slide{flex:0 0 86%;scroll-snap-align:center;display:flex;flex-direction:column}
+.car>.slide>.icard{flex:1}
+.car>.slide>.mini{margin:auto 0}
+.dots{display:flex;justify-content:center;gap:2px}
+.dots button{width:24px;height:24px;border:0;background:none;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.dots button::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--line2)}
+.dots button.on::after{background:var(--accent)}
+.allbtn{width:100%}
+.stack{display:flex;flex-direction:column;gap:8px}
 </style>
 </head>
 <body>
@@ -210,9 +222,9 @@ select.field{appearance:auto}
 </svg>
 <main class="band">
 <h1>Plusieurs propositions dans une réponse</h1>
-<p class="lead">Maquette proposée le 2026-12-10 pour les issues <b>#314</b> (plusieurs cartes à valider dans une seule réponse) et <b>#313</b> (événements d'agenda qui se répètent). Aujourd'hui, Murphy ne peut proposer qu'<b>une seule écriture par réponse</b> : pour caler trois événements, il faut trois échanges. Ici, il en propose <b>jusqu'à cinq d'un coup</b>, et chaque carte se valide, se modifie ou s'annule <b>seule</b>, comme aujourd'hui. Les écrans sont interactifs : touche « Créer » ou « Annuler ».</p>
+<p class="lead">Maquette proposée le 2026-12-10 pour les issues <b>#314</b> (plusieurs cartes à valider dans une seule réponse) et <b>#313</b> (événements d'agenda qui se répètent). Aujourd'hui, Murphy ne peut proposer qu'<b>une seule écriture par réponse</b> : pour caler trois événements, il faut trois échanges. Ici, il en propose <b>jusqu'à cinq d'un coup</b>, chaque carte se valide, se modifie ou s'annule <b>seule</b>, comme aujourd'hui, ou <b>toutes d'un coup</b> avec « Tout créer ». Les écrans sont interactifs : fais défiler les cartes, touche « Créer », « Annuler » ou « Tout créer ».</p>
 <ul class="toc">
-<li><a href="#plusieurs">1 · Plusieurs cartes</a></li>
+<li><a href="#plusieurs">1 · Plusieurs cartes à faire défiler</a></li>
 <li><a href="#repete">2 · Un événement qui se répète</a></li>
 <li><a href="#etats">3 · Des cartes dans des états différents</a></li>
 <li><a href="#regles">4 · Les règles</a></li>
@@ -220,11 +232,11 @@ select.field{appearance:auto}
 
 <section class="part" id="plusieurs">
 <h2>1 · Plusieurs cartes sous une réponse</h2>
-<p class="intro">Tu demandes « cale-moi le garagiste mardi à 14 h, le dentiste jeudi à 9 h et le sport samedi matin ». Murphy répond en une fois, et propose les trois événements. Deux formes possibles : <b>A, les cartes empilées</b> (ma recommandation), ou <b>B, les cartes repliées</b>.</p>
+<p class="intro">Tu demandes « cale-moi le garagiste mardi à 14 h, le dentiste jeudi à 9 h et le sport samedi matin ». Murphy répond en une fois et propose les trois événements. Version retenue le 2026-12-13 : <b>la carte d'aujourd'hui, en plusieurs exemplaires, qu'on fait défiler sur le côté</b>, et un bouton <b>« Tout créer »</b> sous les cartes.</p>
 <div class="row">
   <div class="opt">
-    <h3>A · Cartes empilées<span class="tag prop">Recommandée</span></h3>
-    <p>Chaque proposition garde la carte de l'agenda telle qu'elle est aujourd'hui, l'une sous l'autre, dans l'ordre où Murphy les cite.</p>
+    <h3>Cartes à faire défiler<span class="tag">Retenue</span></h3>
+    <p>Glisse la carte vers la gauche pour passer à la suivante (ici, à la souris : fais défiler ou touche un point). La carte suivante dépasse à droite pour montrer qu'il y en a d'autres.</p>
     <div class="phone" id="pA">
       <div class="app">
         <div class="top"><button class="burger" type="button" aria-label="Menu">☰</button><span class="t">Rendez-vous de la semaine</span></div>
@@ -232,69 +244,65 @@ select.field{appearance:auto}
           <div class="me">Cale-moi le garagiste mardi à 14 h, le dentiste jeudi à 9 h et le sport samedi matin</div>
           <div class="who"><svg><use href="#i-murphy"/></svg>Murphy</div>
           <div class="ans"><p>Je te propose les <strong>trois événements</strong> ci-dessous. Attention, mardi à 14 h tu as déjà le <strong>dentiste</strong> : je l'ai signalé sur la carte.</p></div>
-          <div class="icard" data-card>
-            <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 1 sur 3 · Créer un événement</div>
-            <div class="ititle">Garagiste</div>
-            <div class="erows">
-              <div class="er"><svg><use href="#i-clock"/></svg><span>Mardi 15 décembre, 14&nbsp;h – 15&nbsp;h</span></div>
-              <div class="er"><svg><use href="#i-pin"/></svg><span>Garage du Port</span></div>
-              <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+          <div class="carwrap" data-carousel>
+          <div class="car" role="region" aria-roledescription="carrousel" aria-label="3 propositions" tabindex="0">
+            <div class="slide" role="group" aria-roledescription="diapositive" aria-label="Proposition 1 sur 3" data-slide>
+            <div class="icard" data-card>
+              <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 1 sur 3 · Créer un événement</div>
+              <div class="ititle">Garagiste</div>
+              <div class="erows">
+                <div class="er"><svg><use href="#i-clock"/></svg><span>Mardi 15 décembre, 14&nbsp;h – 15&nbsp;h</span></div>
+                <div class="er"><svg><use href="#i-pin"/></svg><span>Garage du Port</span></div>
+                <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+              </div>
+              <div class="warnline"><svg><use href="#i-warn"/></svg><span>Chevauche : Dentiste 14&nbsp;h–15&nbsp;h</span></div>
+              <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
             </div>
-            <div class="warnline"><svg><use href="#i-warn"/></svg><span>Chevauche : Dentiste 14&nbsp;h–15&nbsp;h</span></div>
-            <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
+            </div>
+            <div class="slide" role="group" aria-roledescription="diapositive" aria-label="Proposition 2 sur 3" data-slide>
+            <div class="icard" data-card>
+              <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 2 sur 3 · Créer un événement</div>
+              <div class="ititle">Dentiste</div>
+              <div class="erows">
+                <div class="er"><svg><use href="#i-clock"/></svg><span>Jeudi 17 décembre, 9&nbsp;h – 10&nbsp;h</span></div>
+                <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+              </div>
+              <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
+            </div>
+            </div>
+            <div class="slide" role="group" aria-roledescription="diapositive" aria-label="Proposition 3 sur 3" data-slide>
+            <div class="icard" data-card>
+              <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 3 sur 3 · Créer un événement</div>
+              <div class="ititle">Sport</div>
+              <div class="erows">
+                <div class="er"><svg><use href="#i-clock"/></svg><span>Samedi 19 décembre, 10&nbsp;h – 11&nbsp;h 30</span></div>
+                <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
+              </div>
+              <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
+            </div>
+            </div>
           </div>
-          <div class="icard" data-card>
-            <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 2 sur 3 · Créer un événement</div>
-            <div class="ititle">Dentiste</div>
-            <div class="erows">
-              <div class="er"><svg><use href="#i-clock"/></svg><span>Jeudi 17 décembre, 9&nbsp;h – 10&nbsp;h</span></div>
-              <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
-            </div>
-            <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
-          </div>
-          <div class="icard" data-card>
-            <div class="ih"><svg><use href="#i-cal"/></svg>Proposition 3 sur 3 · Créer un événement</div>
-            <div class="ititle">Sport</div>
-            <div class="erows">
-              <div class="er"><svg><use href="#i-clock"/></svg><span>Samedi 19 décembre, 10&nbsp;h – 11&nbsp;h 30</span></div>
-              <div class="er"><span class="cdot"><i style="background:#A78BFA"></i></span><span>Agenda principal</span></div>
-            </div>
-            <div class="ibtns"><button class="b1" type="button" data-do="ok">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button" data-do="off">Annuler</button></div>
+          <div class="dots" role="group" aria-label="Aller à une proposition"><button type="button" class="on" aria-label="Proposition 1" aria-current="true"></button><button type="button" aria-label="Proposition 2"></button><button type="button" aria-label="Proposition 3"></button></div>
+          <button class="b2 allbtn" type="button" data-all>Tout créer (3)</button>
           </div>
         </div>
         <div class="foot"><div class="bar"><input class="inp" placeholder="Écris à Murphy…" aria-label="Message"><button class="send" type="button" aria-label="Envoyer" disabled>↑</button></div></div>
       </div>
     </div>
-    <ul class="verdict"><li class="p">Rien de nouveau à apprendre : c'est la carte d'aujourd'hui, en plusieurs exemplaires.</li><li class="p">Tout se lit sans toucher : heures, lieux, conflits.</li><li class="p">« Proposition 1 sur 3 » dit au lecteur d'écran combien il y en a.</li><li class="m">Trois cartes prennent de la place : il faut faire défiler.</li></ul>
   </div>
-  <div class="opt">
-    <h3>B · Cartes repliées<span class="tag alt">Autre possibilité</span></h3>
-    <p>Une ligne par proposition sous un titre « 3 propositions » ; toucher une ligne déplie sa carte complète, avec ses boutons.</p>
-    <div class="phone" id="pB">
-      <div class="app">
-        <div class="top"><button class="burger" type="button" aria-label="Menu">☰</button><span class="t">Rendez-vous de la semaine</span></div>
-        <div class="chat">
-          <div class="me">Cale-moi le garagiste mardi à 14 h, le dentiste jeudi à 9 h et le sport samedi matin</div>
-          <div class="who"><svg><use href="#i-murphy"/></svg>Murphy</div>
-          <div class="ans"><p>Je te propose les <strong>trois événements</strong> ci-dessous. Attention, mardi à 14 h tu as déjà le <strong>dentiste</strong>.</p></div>
-          <div class="icard">
-            <div class="ih"><svg><use href="#i-cal"/></svg>3 propositions · touche pour voir et créer</div>
-            <button class="mini" type="button" aria-expanded="false" data-fold="b1"><span class="mk" style="color:var(--warn)">!</span><b>Garagiste</b><span class="mt">mar. 15 déc., 14 h – 15 h · chevauche</span><span class="chev">›</span></button>
-            <div id="b1" hidden>
-              <div class="erows" style="padding:4px 2px 0"><div class="er"><svg><use href="#i-pin"/></svg><span>Garage du Port</span></div></div>
-              <div class="warnline" style="margin-top:6px"><svg><use href="#i-warn"/></svg><span>Chevauche : Dentiste 14&nbsp;h–15&nbsp;h</span></div>
-              <div class="ibtns" style="margin-top:8px"><button class="b1" type="button">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button">Annuler</button></div>
-            </div>
-            <button class="mini" type="button" aria-expanded="false" data-fold="b2"><span class="mk"> </span><b>Dentiste</b><span class="mt">jeu. 17 déc., 9 h – 10 h</span><span class="chev">›</span></button>
-            <div id="b2" hidden><div class="ibtns" style="margin-top:4px"><button class="b1" type="button">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button">Annuler</button></div></div>
-            <button class="mini" type="button" aria-expanded="false" data-fold="b3"><span class="mk"> </span><b>Sport</b><span class="mt">sam. 19 déc., 10 h – 11 h 30</span><span class="chev">›</span></button>
-            <div id="b3" hidden><div class="ibtns" style="margin-top:4px"><button class="b1" type="button">Créer</button><button class="b2" type="button">Modifier</button><button class="b3" type="button">Annuler</button></div></div>
-          </div>
-        </div>
-        <div class="foot"><div class="bar"><input class="inp" placeholder="Écris à Murphy…" aria-label="Message"><button class="send" type="button" aria-label="Envoyer" disabled>↑</button></div></div>
-      </div>
-    </div>
-    <ul class="verdict"><li class="p">Compact : trois propositions tiennent sur un écran.</li><li class="m">Un appui de plus pour chaque création.</li><li class="m">Un nouveau composant à écrire, à tester et à rendre accessible.</li><li class="m">Les détails (lieu, agenda) sont cachés tant qu'on n'a pas déplié.</li></ul>
+  <div class="opt" style="align-self:center">
+    <section class="note" style="margin-top:0">
+    <h3>Comment ça marche</h3>
+    <ul>
+      <li>Chaque carte est <b>la carte d'aujourd'hui</b>, avec ses boutons Créer, Modifier et Annuler : on peut toujours décider carte par carte.</li>
+      <li>Les cartes <b>se font défiler sur le côté</b> et s'arrêtent bien centrées ; la suivante dépasse à droite. Les points dessous disent où on en est.</li>
+      <li><b>« Tout créer (N) »</b> crée d'un coup toutes les cartes encore en attente, dans l'ordre. N baisse quand une carte est créée ou annulée à la main ; le bouton disparaît quand il en reste moins de deux.</li>
+      <li>Une carte qui chevauche un rendez-vous garde son avertissement ; « Tout créer » la crée quand même, comme le ferait son propre bouton « Créer ».</li>
+      <li>Si une création échoue pendant « Tout créer », les autres continuent ; la carte en échec garde « Réessayer ».</li>
+      <li>Quand plus aucune carte n'attend, le carrousel se replie en lignes « ✓ Créé » / « Annulé » les unes sous les autres (partie 3).</li>
+      <li>Lecteur d'écran : chaque carte se lit « Proposition N sur M », et on passe de l'une à l'autre dans l'ordre normal de lecture.</li>
+    </ul>
+    </section>
   </div>
 </div>
 </section>
@@ -391,7 +399,7 @@ select.field{appearance:auto}
 <section class="note" style="margin-top:20px">
 <ul>
 <li><b>Cinq cartes au plus</b> par réponse. Au-delà, Murphy propose les cinq premières et dit qu'il fera le reste ensuite.</li>
-<li><b>Pas de bouton « Tout créer »</b> pour l'instant : chaque carte se confirme seule, comme demandé. Il pourra venir plus tard si l'usage le réclame.</li>
+<li><b>Un bouton « Tout créer (N) »</b> sous les cartes, dès qu'au moins deux attendent ; chaque carte garde aussi ses propres boutons. Il crée les cartes en attente une à une, dans l'ordre ; un échec n'arrête pas les suivantes.</li>
 <li><b>Le contrôle des chevauchements compte aussi les autres propositions de la même réponse</b> : deux créations proposées au même moment se signalent l'une l'autre, « Chevauche : Garagiste (proposition 1) ».</li>
 <li>Les cartes s'affichent <b>dans l'ordre où Murphy les propose</b>, sous sa réponse. Chacune porte « Proposition N sur M », lu par le lecteur d'écran.</li>
 <li>Murphy dit dans sa réponse combien il propose de cartes et ce qui accroche (un conflit, une heure à préciser).</li>
@@ -401,24 +409,54 @@ select.field{appearance:auto}
 </section>
 </main>
 <script>
+function lineFor(title, ok) {
+  var line = document.createElement('button');
+  line.type = 'button';
+  line.className = 'mini ' + (ok ? 'ok' : 'struck');
+  line.innerHTML = '<span class="mk">' + (ok ? '✓' : '⊘') + '</span><b>' + (ok ? 'Créé' : 'Annulé') + '</b><span class="mt">· ' + title + '</span><span class="chev">›</span>';
+  return line;
+}
+function settle(card, ok) {
+  var title = card.querySelector('.ititle').textContent;
+  var wrap = card.closest('[data-carousel]');
+  card.replaceWith(lineFor(title, ok));
+  if (wrap) refresh(wrap);
+}
+function refresh(wrap) {
+  var left = wrap.querySelectorAll('[data-card]').length;
+  var all = wrap.querySelector('[data-all]');
+  if (all) { all.textContent = 'Tout créer (' + left + ')'; all.hidden = left < 2; }
+  if (left === 0) {
+    var stack = document.createElement('div');
+    stack.className = 'stack';
+    wrap.querySelectorAll('.slide > .mini').forEach(function (m) { stack.appendChild(m); });
+    wrap.replaceWith(stack);
+  }
+}
 document.querySelectorAll('[data-card] [data-do]').forEach(function (b) {
-  b.addEventListener('click', function () {
-    var card = b.closest('[data-card]');
-    var title = card.querySelector('.ititle').textContent;
-    var ok = b.getAttribute('data-do') === 'ok';
-    var line = document.createElement('button');
-    line.type = 'button';
-    line.className = 'mini ' + (ok ? 'ok' : 'struck');
-    line.innerHTML = '<span class="mk">' + (ok ? '✓' : '⊘') + '</span><b>' + (ok ? 'Créé' : 'Annulé') + '</b><span class="mt">· ' + title + '</span><span class="chev">›</span>';
-    card.replaceWith(line);
-  });
+  b.addEventListener('click', function () { settle(b.closest('[data-card]'), b.getAttribute('data-do') === 'ok'); });
 });
-document.querySelectorAll('[data-fold]').forEach(function (b) {
-  b.addEventListener('click', function () {
-    var panel = document.getElementById(b.getAttribute('data-fold'));
-    var open = b.getAttribute('aria-expanded') === 'true';
-    b.setAttribute('aria-expanded', String(!open));
-    panel.hidden = open;
+document.querySelectorAll('[data-carousel]').forEach(function (wrap) {
+  var car = wrap.querySelector('.car');
+  var slides = Array.prototype.slice.call(car.querySelectorAll('[data-slide]'));
+  var dots = Array.prototype.slice.call(wrap.querySelectorAll('.dots button'));
+  function current() {
+    var mid = car.scrollLeft + car.clientWidth / 2, best = 0, dist = Infinity;
+    slides.forEach(function (sl, i) { var c = sl.offsetLeft + sl.offsetWidth / 2, d = Math.abs(c - mid); if (d < dist) { dist = d; best = i; } });
+    return best;
+  }
+  car.addEventListener('scroll', function () {
+    var i = current();
+    dots.forEach(function (d, j) { d.classList.toggle('on', i === j); if (i === j) d.setAttribute('aria-current', 'true'); else d.removeAttribute('aria-current'); });
+  });
+  dots.forEach(function (d, i) {
+    d.addEventListener('click', function () {
+      var sl = slides[i];
+      car.scrollTo({ left: sl.offsetLeft - (car.clientWidth - sl.offsetWidth) / 2, behavior: 'smooth' });
+    });
+  });
+  wrap.querySelector('[data-all]').addEventListener('click', function () {
+    Array.prototype.slice.call(wrap.querySelectorAll('[data-card]')).forEach(function (c) { settle(c, true); });
   });
 });
 document.querySelectorAll('.seg button').forEach(function (b) {
