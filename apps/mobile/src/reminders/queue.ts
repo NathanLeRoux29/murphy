@@ -33,7 +33,27 @@ export type QueuedAction =
       timerId: string;
       queuedAt?: number | undefined;
       refusedAt?: number | undefined;
-    };
+    }
+  | TrainingSetAction;
+
+/**
+ * A set of a training session ticked while the server was out of reach (#331): sent again as it
+ * is — the server replaces a set of the same exercise and number, so a replay never counts it
+ * twice. `at` is the moment it was ticked. Moves, postponements and skips never come here: a
+ * postponement replayed would push the session two weeks away.
+ */
+export interface TrainingSetAction {
+  kind: 'training-set';
+  sessionId: string;
+  sessionExerciseId: string;
+  setNumber: number;
+  reps: number | null;
+  loadKg: number | null;
+  durationSeconds: number | null;
+  at: string;
+  queuedAt?: number | undefined;
+  refusedAt?: number | undefined;
+}
 
 /** How the queue is kept on the phone: the settings' storage (`settings/storage.ts`). */
 export interface QueueStorage {
@@ -64,12 +84,35 @@ const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind',
     queuedAt: z.number().optional(),
     refusedAt: z.number().optional(),
   }),
+  z.object({
+    kind: z.literal('training-set'),
+    sessionId: z.string(),
+    sessionExerciseId: z.string(),
+    setNumber: z.number(),
+    reps: z.number().nullable(),
+    loadKg: z.number().nullable(),
+    durationSeconds: z.number().nullable(),
+    at: z.string(),
+    queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
+  }),
 ]);
 
 const storedQueueSchema = z.array(storedActionSchema);
 
-/** Whether two queued actions speak of the same occurrence of the same reminder. */
+/**
+ * Whether two queued actions speak of the same thing: the same occurrence of the same reminder,
+ * the same timer, or the same set of the same exercise of a session.
+ */
 function sameOccurrence(left: QueuedAction, right: QueuedAction): boolean {
+  if (left.kind === 'training-set' || right.kind === 'training-set') {
+    return (
+      left.kind === 'training-set' &&
+      right.kind === 'training-set' &&
+      left.sessionExerciseId === right.sessionExerciseId &&
+      left.setNumber === right.setNumber
+    );
+  }
   if (left.kind === 'timer-cancel' || right.kind === 'timer-cancel') {
     return (
       left.kind === 'timer-cancel' &&
@@ -90,7 +133,11 @@ function sameOccurrence(left: QueuedAction, right: QueuedAction): boolean {
 export function mergeAction(queue: readonly QueuedAction[], action: QueuedAction): QueuedAction[] {
   const kept = queue.filter((known) => {
     if (action.kind === 'reminder-done') {
-      return known.kind === 'timer-cancel' || known.reminderId !== action.reminderId;
+      return (
+        known.kind === 'timer-cancel' ||
+        known.kind === 'training-set' ||
+        known.reminderId !== action.reminderId
+      );
     }
     return !sameOccurrence(known, action);
   });

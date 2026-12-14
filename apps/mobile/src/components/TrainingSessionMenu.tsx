@@ -1,24 +1,16 @@
 import type { TrainingSessionDetail, TrainingSessionRescheduleRequest } from '@murphy/shared';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { trainingApi } from '../api';
-import { failureMessage, failureOf } from '../api/errors';
 import { dayParts, formatClock, longDate } from '../format/training';
 import { moveButtonLabel, moveTargets, type MoveTarget } from '../format/trainingSession';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { BottomSheet, SheetError } from './BottomSheet';
+import { BottomSheet, SheetAction, SheetError } from './BottomSheet';
 import { Icon } from './Icon';
 import { CalendarDays, Redo2, Repeat, SkipForward } from './icons';
 import type { LucideIcon } from 'lucide-react-native';
 import { StartDiscussionButton } from './StartDiscussionButton';
-
-/** What a change gave back: the session as it now stands, and what to say of it. */
-export interface RescheduleDone {
-  session: TrainingSessionDetail;
-  notice: string | null;
-}
 
 interface TrainingSessionMenuProps {
   session: TrainingSessionDetail;
@@ -28,8 +20,16 @@ interface TrainingSessionMenuProps {
   days: readonly string[];
   /** The sessions of that week, to grey out the days already taken. */
   week: readonly TrainingSessionDetail[];
+  /**
+   * A change is on its way, or the session is being read again after a failure: every change
+   * waits. Held by the screen, so a menu closed and opened again still knows it.
+   */
+  busy: boolean;
+  /** The failure of the last change, said in the panel. */
+  error: string | null;
+  /** Sends a change; the screen sends it once, and never through the offline queue. */
+  onApply: (change: TrainingSessionRescheduleRequest) => void;
   onClose: () => void;
-  onDone: (done: RescheduleDone) => void;
 }
 
 /** What a target day says to screen readers: « jeudi 31 », « lundi 28, passé »… */
@@ -64,53 +64,28 @@ function replaceMessage(session: TrainingSessionDetail, exercise: string): strin
 
 /**
  * The ⋮ menu of a session (#331, mockup of the training, section 5): move it to another day of
- * its week, at its hour or another one; postpone it to the week after; skip it; or ask Murphy
- * for a variant of one of its exercises. The three changes apply at once — the owner makes them —
- * and each is sent once: a postponement repeated would push the session two weeks away, so the
- * buttons wait for the answer and nothing is queued offline.
+ * its week, at its hour or another one; postpone it to the week after; skip it, once confirmed; or
+ * ask Murphy for a variant of one of its exercises, the panel closed first. The changes apply at
+ * once — the owner makes them — and the screen sends each one once (`busy`).
  */
 export function TrainingSessionMenu({
   session,
   today,
   days,
   week,
+  busy,
+  error,
+  onApply,
   onClose,
-  onDone,
 }: TrainingSessionMenuProps) {
   const [day, setDay] = useState<string | null>(null);
   const [time, setTime] = useState(session.time);
   const [picking, setPicking] = useState(false);
   const [replacing, setReplacing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Set at once: a second press in the same frame sends nothing.
-  const sending = useRef(false);
+  const [confirmingSkip, setConfirmingSkip] = useState(false);
 
   const targets = moveTargets(days, week, session, today);
   const canMove = day !== null || time !== session.time;
-
-  async function apply(change: TrainingSessionRescheduleRequest): Promise<void> {
-    if (sending.current) return;
-    sending.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await trainingApi.reschedule(session.id, change);
-      const notice =
-        change.action === 'move'
-          ? `Séance déplacée au ${longDate(next.day)}.`
-          : change.action === 'postpone'
-            ? `Séance reportée au ${longDate(next.day)}.`
-            : null;
-      onDone({ session: next, notice });
-    } catch (failure) {
-      setError(failureMessage(failureOf(failure)));
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
-  }
-
   return (
     <BottomSheet testID="session-menu" title={session.title} onClose={onClose}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -188,7 +163,7 @@ export function TrainingSessionMenu({
               onPress={() => {
                 // The hour is always sent, the session's own when it was not changed: the server
                 // then keeps exactly what the panel shows.
-                void apply({ action: 'move', day: day ?? session.day, time });
+                onApply({ action: 'move', day: day ?? session.day, time });
               }}
             >
               <Text style={styles.bigText}>{moveButtonLabel(day ?? session.day, time)}</Text>
@@ -201,7 +176,7 @@ export function TrainingSessionMenu({
           label="Reporter à la semaine prochaine"
           disabled={busy}
           onPress={() => {
-            void apply({ action: 'postpone' });
+            onApply({ action: 'postpone' });
           }}
         />
         <OptionRow
@@ -209,9 +184,33 @@ export function TrainingSessionMenu({
           label="Sauter cette séance"
           disabled={busy || session.status === 'skipped'}
           onPress={() => {
-            void apply({ action: 'skip' });
+            setConfirmingSkip(true);
           }}
         />
+        {confirmingSkip && (
+          <View style={styles.confirm}>
+            <Text accessibilityLiveRegion="polite" style={styles.optionText}>
+              Sauter cette séance ?
+            </Text>
+            <View style={styles.choices}>
+              <SheetAction
+                label="Annuler"
+                onPress={() => {
+                  setConfirmingSkip(false);
+                }}
+              />
+              <SheetAction
+                label="Oui, sauter"
+                danger
+                busy={busy}
+                onPress={() => {
+                  setConfirmingSkip(false);
+                  onApply({ action: 'skip' });
+                }}
+              />
+            </View>
+          </View>
+        )}
         {session.exercises.length > 0 && (
           <OptionRow
             icon={Repeat}
@@ -228,6 +227,7 @@ export function TrainingSessionMenu({
               key={exercise.id}
               label={`Remplacer « ${exercise.name} »`}
               message={replaceMessage(session, exercise.name)}
+              onStarted={onClose}
             />
           ))}
         <SheetError message={error} testID="session-menu-failed" />
@@ -321,5 +321,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   off: { opacity: 0.4 },
+  confirm: { gap: spacing[1] },
+  choices: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing[2] },
   separator: { height: 1, marginVertical: spacing[1], backgroundColor: colors.borderStrong },
 });
