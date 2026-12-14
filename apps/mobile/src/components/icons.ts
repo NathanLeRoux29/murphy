@@ -6,6 +6,7 @@
  */
 import AlignLeft from 'lucide-react-native/icons/align-left';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
+import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
 import Ban from 'lucide-react-native/icons/ban';
@@ -17,6 +18,7 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleDot from 'lucide-react-native/icons/circle-dot';
 import Clock from 'lucide-react-native/icons/clock';
+import Dot from 'lucide-react-native/icons/dot';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
 import Footprints from 'lucide-react-native/icons/footprints';
@@ -42,6 +44,7 @@ import X from 'lucide-react-native/icons/x';
 export {
   AlignLeft,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   Ban,
@@ -53,6 +56,7 @@ export {
   ChevronRight,
   CircleDot,
   Clock,
+  Dot,
   Dumbbell,
   EllipsisVertical,
   Footprints,

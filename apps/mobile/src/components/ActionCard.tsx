@@ -286,6 +286,7 @@ export function FoldedActionLine({
       </View>
       <Text style={styles.lead}>{lead}</Text>
       <Text
+        testID={`${testID}-title`}
         style={[styles.lineTitle, (struck ?? cancelled) && commonStyles.struck]}
         numberOfLines={1}
       >

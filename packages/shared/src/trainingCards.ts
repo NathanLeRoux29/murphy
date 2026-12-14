@@ -101,7 +101,11 @@ const sessionsWithin = (
 /**
  * « Créer le programme »: its goal, its phases, the profile Murphy gathered while talking (written
  * when the card is validated, as the route would take it), its first week, one session at least
- * and two a day at most, and the pains it works on.
+ * and two a day at most, and the pains it works on. What else confirming writes, as the server's
+ * trial found it: the title of the program it archives (none when no program is active), the
+ * zones of the pains it starts following (empty when none) and whether it replaces a profile
+ * already there — all absent from a card of a server before them, which the app knows by the
+ * missing `addedPainZones` and draws as a generic card with the detail.
  */
 const programCardSchema = z
   .object({
@@ -114,6 +118,9 @@ const programCardSchema = z
     profile: trainingProfileRequestSchema,
     sessions: z.array(trainingPlannedSessionSchema).min(1).max(MAX_SESSIONS_PER_WEEK),
     painZones: z.array(trainingPainZoneSchema).max(MAX_TRAINING_PAINS),
+    archivedTitle: trainingTitleSchema.optional(),
+    addedPainZones: z.array(trainingPainZoneSchema).max(MAX_TRAINING_PAINS).optional(),
+    profileReplaced: z.boolean().optional(),
   })
   .refine((card) => trainingPhasesFitWeeks(card.phases, card.weeks), TRAINING_PHASES_RULE)
   .refine(
