@@ -152,7 +152,7 @@ export const tuesdayRun = session(2, {
 
 /** The rows of the exercises of Wednesday's gym session: the squat, then the wall sit. */
 export const SQUAT_ROW_ID = exerciseRowId(3, 0);
-export const WALL_SIT_ROW_ID = exerciseRowId(3, 1);
+const WALL_SIT_ROW_ID = exerciseRowId(3, 1);
 
 /** The tips Murphy tied to the knee, on Wednesday's exercises. */
 export const SQUAT_TIP =
