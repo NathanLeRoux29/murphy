@@ -11,6 +11,8 @@ export interface StartDiscussionButtonProps {
   label: string;
   /** The first message of the discussion, ready made. */
   message: string;
+  /** Called just before the discussion opens: a panel that holds the button closes there. */
+  onStarted?: () => void;
 }
 
 /**
@@ -20,7 +22,7 @@ export interface StartDiscussionButtonProps {
  * the screen while the discussion was being created, nothing is sent and nobody is brought back,
  * as on the home screen.
  */
-export function StartDiscussionButton({ label, message }: StartDiscussionButtonProps) {
+export function StartDiscussionButton({ label, message, onStarted }: StartDiscussionButtonProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Set at once: a second press in the same frame, before the button shows it is busy, does
@@ -53,6 +55,7 @@ export function StartDiscussionButton({ label, message }: StartDiscussionButtonP
     }
     if (leaves.current !== leavesAtStart) return;
     useMessageStore.getState().sendFirst(created.value.id, message);
+    onStarted?.();
     router.navigate({ pathname: '/c/[id]', params: { id: created.value.id } });
   }
 

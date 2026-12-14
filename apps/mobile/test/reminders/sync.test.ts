@@ -326,6 +326,68 @@ describe('la sortie de l’émetteur', () => {
   );
 });
 
+describe('l’émetteur des séries d’entraînement (#331)', () => {
+  const action = {
+    kind: 'training-set' as const,
+    sessionId: '44444444-4444-4444-8444-444444444444',
+    sessionExerciseId: '55555555-5555-4555-8555-555555555555',
+    setNumber: 2,
+    reps: 8,
+    loadKg: 16,
+    durationSeconds: null,
+    at: '2026-12-30T17:40:00.000Z',
+  };
+
+  it('envoie la série avec le moment où elle a été cochée', async () => {
+    const sent: unknown[] = [];
+    const built = build({
+      training: {
+        logSet: (sessionId, set) => {
+          sent.push([sessionId, set]);
+          return Promise.resolve({} as never);
+        },
+      },
+    });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('done');
+    expect(sent).toEqual([
+      [
+        action.sessionId,
+        {
+          sessionExerciseId: action.sessionExerciseId,
+          setNumber: 2,
+          reps: 8,
+          loadKg: 16,
+          durationSeconds: null,
+          at: action.at,
+        },
+      ],
+    ]);
+  });
+
+  it('un refus définitif la retire et le dit ; hors ligne, elle attend', async () => {
+    const gone: unknown[] = [];
+    const refusal = new ApiError({
+      kind: 'server',
+      status: 409,
+      code: 'conflict',
+      message: 'Cette séance a été sautée.',
+    });
+    const built = build({
+      training: { logSet: () => Promise.reject(refusal) },
+      onTrainingSetGone: (queued, message) => {
+        gone.push([queued, message]);
+      },
+    });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('gone');
+    expect(gone).toEqual([[action, 'Cette séance a été sautée.']]);
+
+    const offline = build({
+      training: { logSet: () => Promise.reject(new ApiError({ kind: 'offline' })) },
+    });
+    await expect(senderOf(offline.deps)(action)).resolves.toBe('unreachable');
+  });
+});
+
 describe('l’autorisation des notifications', () => {
   it('est dite accordée à qui suit l’état', async () => {
     const built = build();

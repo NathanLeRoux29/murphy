@@ -299,3 +299,41 @@ describe('la persistance de la file', () => {
     expect(parseQueue(memoryStorage('[{"kind":"bizarre"}]'))).toEqual([]);
   });
 });
+
+describe('les séries d’entraînement dans la file (#331)', () => {
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+  const ROW_ID = '55555555-5555-4555-8555-555555555555';
+
+  function set(setNumber: number, reps: number): QueuedAction {
+    return {
+      kind: 'training-set',
+      sessionId: SESSION_ID,
+      sessionExerciseId: ROW_ID,
+      setNumber,
+      reps,
+      loadKg: 16,
+      durationSeconds: null,
+      at: '2026-12-30T17:40:00.000Z',
+    };
+  }
+
+  it('une série renvoyée remplace la précédente ; une autre série reste', () => {
+    const queue = mergeAction(mergeAction([set(1, 10), set(2, 10)], snooze(10)), set(1, 8));
+    expect(queue).toEqual([set(2, 10), snooze(10), set(1, 8)]);
+  });
+
+  it('un « Fait » de rappel ne retire aucune série', () => {
+    const done: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    };
+    expect(mergeAction([set(1, 10)], done)).toEqual([set(1, 10), done]);
+  });
+
+  it('fait le tour du stockage', async () => {
+    const storage = memoryStorage();
+    await stringifyQueue(storage, [set(1, 10)]);
+    expect(parseQueue(storage)).toEqual([set(1, 10)]);
+  });
+});

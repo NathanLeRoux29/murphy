@@ -143,7 +143,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "listes"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -573,6 +574,10 @@
     "apps/mobile/src/components/TrainingParts.tsx": ["listes"],
     "apps/mobile/src/components/TrainingProfile.tsx": ["listes"],
     "apps/mobile/src/components/TrainingWeek.tsx": ["listes"],
+    "apps/mobile/src/app/sessions/": ["listes"],
+    "apps/mobile/src/components/TrainingSession.tsx": ["listes"],
+    "apps/mobile/src/components/TrainingSessionMenu.tsx": ["listes"],
+    "apps/mobile/src/format/trainingSession.ts": ["listes"],
     "apps/mobile/src/components/useFocusLoad.ts": ["listes"]
   },
   "e2eServerFiles": [

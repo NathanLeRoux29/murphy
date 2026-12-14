@@ -3,9 +3,10 @@ import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Alert, AppState, Platform } from 'react-native';
 
-import { remindersApi } from '../api';
+import { remindersApi, trainingApi } from '../api';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
+import { parseQueue, type TrainingSetAction } from './queue';
 import { act, RESPONSE_TASK, respondToResponse, type RespondDeps } from './respond';
 import {
   askReminderPermissions,
@@ -64,6 +65,12 @@ const exactAlarm: PermissionModule = {
   requestPermissionsAsync: () => ExpoNotifications.requestExactAlarmPermissionsAsync(),
 };
 
+/**
+ * The sets of a training session the server refused for good while the queue was replayed, until
+ * the session's screen takes them to say so (#331).
+ */
+const trainingSetDrops: { action: TrainingSetAction; message: string }[] = [];
+
 /** Everything one synchronisation needs, wired to the real app. */
 const baseDeps: SyncDeps = {
   reminders: remindersApi,
@@ -98,6 +105,10 @@ const baseDeps: SyncDeps = {
     }),
   onPermission: setRemindersPermission,
   onExactAlarm: setRemindersExactAlarm,
+  training: trainingApi,
+  onTrainingSetGone: (action, message) => {
+    trainingSetDrops.push({ action, message });
+  },
 };
 
 /**
@@ -266,4 +277,56 @@ export function handleInitialResponse(): void {
   });
   // Answered once: the remembered response is cleared, so nothing reads it again.
   ExpoNotifications.clearLastNotificationResponse();
+}
+
+/** What became of a set of a training session sent from its screen (#331). */
+export type TrainingSetSend =
+  | { outcome: 'sent' }
+  /** Out of reach, or not taken yet: it waits in the queue, and is sent again later. */
+  | { outcome: 'queued' }
+  /** Refused for good (a 4xx but a refused access code or too many requests): not noted. */
+  | { outcome: 'refused'; message: string };
+
+/**
+ * Sends a set ticked on the session's screen through the offline queue of the reminders (#311):
+ * written to the queue first, then sent; it leaves the queue once the server took it or refused
+ * it for good, and otherwise waits for the next synchronisation. A set sent again replaces the one
+ * queued, and the server replaces a set of the same number: a replay never counts it twice.
+ * Behind the synchronisation's lock, so the sends of the screen and the replays never cross.
+ */
+export function sendTrainingSet(set: TrainingSetAction): Promise<TrainingSetSend> {
+  return runner.locked(async () => {
+    // The server's word, when it refuses the set for good.
+    const refusal = { message: '' };
+    const send = senderOf({
+      ...syncDeps,
+      onTrainingSetGone: (_action, message) => {
+        refusal.message = message;
+      },
+    });
+    const outcome = await act(set, { queueStorage: syncDeps.queueStorage, send });
+    if (outcome === 'done') return { outcome: 'sent' };
+    if (outcome === 'gone') return { outcome: 'refused', message: refusal.message };
+    return { outcome: 'queued' };
+  });
+}
+
+/** The sets of a session still waiting in the queue, by `<exercise row>#<set number>`. */
+export function queuedTrainingSets(sessionId: string): Map<string, TrainingSetAction> {
+  const queued = new Map<string, TrainingSetAction>();
+  for (const action of parseQueue(syncDeps.queueStorage)) {
+    if (action.kind === 'training-set' && action.sessionId === sessionId) {
+      queued.set(`${action.sessionExerciseId}#${String(action.setNumber)}`, action);
+    }
+  }
+  return queued;
+}
+
+/** Takes the sets of a session the server refused for good during a replay. */
+export function takeTrainingSetDrops(
+  sessionId: string,
+): { action: TrainingSetAction; message: string }[] {
+  const taken = trainingSetDrops.filter((drop) => drop.action.sessionId === sessionId);
+  for (const drop of taken) trainingSetDrops.splice(trainingSetDrops.indexOf(drop), 1);
+  return taken;
 }

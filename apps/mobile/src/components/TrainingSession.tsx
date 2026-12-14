@@ -1,0 +1,940 @@
+import type { TrainingSessionDetail, TrainingSessionRescheduleRequest } from '@murphy/shared';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { trainingApi } from '../api';
+import { failureMessage, failureOf } from '../api/errors';
+import { longDate, weekDays } from '../format/training';
+import {
+  exercisePlan,
+  formatCountdown,
+  formatRest,
+  loadText,
+  parseLoad,
+  parseSetCount,
+  sessionHeading,
+} from '../format/trainingSession';
+import {
+  queuedTrainingSets,
+  sendTrainingSet,
+  syncAppReminders,
+  takeTrainingSetDrops,
+} from '../reminders/app';
+import type { TrainingSetAction } from '../reminders/queue';
+import {
+  colors,
+  exerciseColors,
+  fontFamily,
+  fontSize,
+  iconSize,
+  MIN_TOUCH,
+  radii,
+  spacing,
+} from '../theme';
+import { announcePolitely } from './announcePolitely';
+import { BackButton } from './BackButton';
+import { Icon } from './Icon';
+import { Check, ChevronRight, EllipsisVertical, Timer } from './icons';
+import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
+import { TrainingSessionMenu } from './TrainingSessionMenu';
+
+type SessionExercise = TrainingSessionDetail['exercises'][number];
+
+/** The numbers of a set that can be typed. */
+type Field = 'load' | 'reps' | 'duration';
+
+/** How long « Séance déplacée au… » stays on screen. */
+const NOTICE_MS = 5_000;
+
+/** How often the sets waiting in the queue are sent again while the screen is open. */
+const FLUSH_MS = 30_000;
+
+/** What the screen reads: the session, the server's day and the sessions of its week. */
+interface SessionRead {
+  session: TrainingSessionDetail;
+  today: string;
+  /** The seven days of the session's week; none when the program is no longer active. */
+  days: string[];
+  week: readonly TrainingSessionDetail[];
+}
+
+/**
+ * Reads the session, and its week to know which days are free: the current week comes with the
+ * program; another one (a session postponed) is read on its own.
+ */
+async function readSession(id: string): Promise<SessionRead> {
+  const [session, active] = await Promise.all([
+    trainingApi.getSession(id),
+    trainingApi.getProgram(),
+  ]);
+  const { program, today } = active;
+  if (program?.id !== session.programId) return { session, today, days: [], week: [] };
+  const week =
+    active.currentWeek === session.weekNumber
+      ? active.sessions
+      : (await trainingApi.getWeek(session.weekNumber)).sessions;
+  return { session, today, days: weekDays(program, session.weekNumber), week };
+}
+
+/** What « Séance déplacée au… » or « Séance reportée au… » says; a skip says it in the status. */
+function noticeOf(
+  change: TrainingSessionRescheduleRequest,
+  next: TrainingSessionDetail,
+): string | null {
+  if (change.action === 'move') return `Séance déplacée au ${longDate(next.day)}.`;
+  if (change.action === 'postpone') return `Séance reportée au ${longDate(next.day)}.`;
+  return null;
+}
+
+/** A set as the screen keeps it: what will be sent, and whether it is ticked. */
+interface SetEntry {
+  reps: number | null;
+  loadKg: number | null;
+  durationSeconds: number | null;
+  done: boolean;
+}
+
+function setKey(rowId: string, setNumber: number): string {
+  return `${rowId}#${String(setNumber)}`;
+}
+
+/** A set as the session gives it: done with what was noted, or else as planned. */
+function entryOf(
+  session: TrainingSessionDetail,
+  exercise: SessionExercise,
+  setNumber: number,
+): SetEntry {
+  const log = session.setLogs.find(
+    (set) => set.sessionExerciseId === exercise.id && set.setNumber === setNumber,
+  );
+  if (log === undefined) {
+    return {
+      reps: exercise.reps,
+      loadKg: exercise.loadKg,
+      durationSeconds: exercise.durationSeconds,
+      done: false,
+    };
+  }
+  return {
+    reps: exercise.reps === null ? null : (log.reps ?? exercise.reps),
+    loadKg: log.loadKg,
+    durationSeconds:
+      exercise.reps === null ? (log.durationSeconds ?? exercise.durationSeconds) : null,
+    done: true,
+  };
+}
+
+/** A set waiting in the offline queue: ticked, with what it holds. */
+function queuedEntry(action: TrainingSetAction): SetEntry {
+  return {
+    reps: action.reps,
+    loadKg: action.loadKg,
+    durationSeconds: action.durationSeconds,
+    done: true,
+  };
+}
+
+/** What a field reads; `undefined` when it cannot be read. */
+function parseField(field: Field, text: string): number | null | undefined {
+  if (field === 'load') return parseLoad(text);
+  return parseSetCount(text, field === 'reps' ? 'reps' : 'duration');
+}
+
+/** What a field shows of a set. */
+function fieldText(field: Field, entry: SetEntry): string {
+  if (field === 'load') return loadText(entry.loadKg);
+  const value = field === 'reps' ? entry.reps : entry.durationSeconds;
+  return value === null ? '' : String(value);
+}
+
+function patchOf(field: Field, value: number | null): Partial<SetEntry> {
+  if (field === 'load') return { loadKg: value };
+  return field === 'reps' ? { reps: value } : { durationSeconds: value };
+}
+
+/** A copy of `record` without the keys `drop` names. */
+function without<T>(record: Record<string, T>, drop: (key: string) => boolean): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !drop(key)));
+}
+
+/** « Série 1 de « Squat » », as the messages name a set. */
+function setName(setNumber: number, exercise: string): string {
+  return `Série ${String(setNumber)} de « ${exercise} »`;
+}
+
+/** What is said of a value that cannot be read, put back to the previous one. */
+function unreadableText(
+  field: Field,
+  typed: string,
+  exercise: SessionExercise,
+  setNumber: number,
+  entry: SetEntry,
+): string {
+  const of = `de la série ${String(setNumber)} de « ${exercise.name} »`;
+  const kept = fieldText(field, entry);
+  const what =
+    field === 'reps'
+      ? `les répétitions ${of} restent à ${kept}`
+      : field === 'load'
+        ? `la charge ${of} ${kept === '' ? 'reste vide' : `reste à ${kept}`}`
+        : `la durée ${of} reste à ${kept} s`;
+  return `« ${typed} » ne se lit pas : ${what}.`;
+}
+
+/** The rest that runs: when it ends, on the phone's clock. Said at its start and at its end. */
+function useRest(): {
+  remaining: number | null;
+  start: (seconds: number) => void;
+  skip: () => void;
+} {
+  const [rest, setRest] = useState<{ until: number; remaining: number } | null>(null);
+  const until = rest?.until;
+  useEffect(() => {
+    if (until === undefined) return undefined;
+    const timer = setInterval(() => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left > 0) {
+        setRest({ until, remaining: left });
+        return;
+      }
+      setRest(null);
+      announcePolitely('Repos fini.');
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [until]);
+  const start = useCallback((seconds: number) => {
+    if (seconds <= 0) return;
+    setRest({ until: Date.now() + seconds * 1000, remaining: seconds });
+    announcePolitely(`Repos : ${formatRest(seconds)}.`);
+  }, []);
+  const skip = useCallback(() => {
+    setRest(null);
+  }, []);
+  return { remaining: rest?.remaining ?? null, start, skip };
+}
+
+/**
+ * The session's screen (#331, mockup of the training, sections 2 and 5): each exercise and its
+ * sets, the load and the repetitions (or the duration) filled in and editable, a box to tick.
+ * Ticking sends the set at once, through the offline queue of #311 when the server is out of
+ * reach; the rest starts once the set is noted or queued. A touch on an exercise of the catalog
+ * opens its sheet. The ⋮ menu moves, postpones or skips the session — each change sent once, never
+ * queued — or asks Murphy for a variant of an exercise. The sets already noted come back when the
+ * screen opens again. A read again that fails keeps what is on screen and says so.
+ */
+export function TrainingSession({ sessionId }: { sessionId: string | undefined }) {
+  const insets = useSafeAreaInsets();
+  const [data, setData] = useState<SessionRead | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // A change on its way, held here: a menu closed and opened again cannot send it twice.
+  const [rescheduling, setRescheduling] = useState(false);
+  const reschedulingNow = useRef(false);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const readCount = useRef(0);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const reread = useCallback(async (): Promise<void> => {
+    if (sessionId === undefined) return;
+    readCount.current += 1;
+    const mine = readCount.current;
+    try {
+      const value = await readSession(sessionId);
+      if (!alive.current || mine !== readCount.current) return;
+      setData(value);
+      setReadError(null);
+    } catch (error) {
+      if (alive.current && mine === readCount.current) {
+        setReadError(failureMessage(failureOf(error)));
+      }
+    }
+  }, [sessionId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setNotice(null);
+      void reread();
+    }, [reread]),
+  );
+
+  useEffect(() => {
+    if (notice === null) return undefined;
+    const timer = setTimeout(() => {
+      setNotice(null);
+    }, NOTICE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [notice]);
+
+  const reschedule = useCallback(
+    (change: TrainingSessionRescheduleRequest) => {
+      if (sessionId === undefined || reschedulingNow.current) return;
+      reschedulingNow.current = true;
+      setRescheduling(true);
+      setMenuError(null);
+      void (async () => {
+        try {
+          const next = await trainingApi.reschedule(sessionId, change);
+          if (!alive.current) return;
+          setData((known) => (known === null ? known : { ...known, session: next }));
+          setNotice(noticeOf(change, next));
+          setMenuOpen(false);
+          // Its week may have changed: read again before the menu can open on the old one.
+          await reread();
+        } catch (error) {
+          const failure = failureOf(error);
+          if (alive.current) setMenuError(failureMessage(failure));
+          // Without a readable answer, the change may have reached the server: the session is
+          // read again before another try, so a postponement is never sent a second time blind.
+          if (failure.kind === 'offline' || failure.kind === 'invalid-response') await reread();
+        } finally {
+          reschedulingNow.current = false;
+          if (alive.current) setRescheduling(false);
+        }
+      })();
+    },
+    [sessionId, reread],
+  );
+
+  const session = data?.session ?? null;
+
+  return (
+    <View testID="session-screen" style={styles.screen}>
+      <View style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
+        <BackButton
+          label="Retour"
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace('/training');
+          }}
+        />
+        <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
+          {session?.title ?? 'Séance'}
+        </Text>
+        {session !== null && session.status !== 'done' && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Menu de la séance"
+            style={styles.menuButton}
+            onPress={() => {
+              setMenuOpen(true);
+            }}
+          >
+            <Icon icon={EllipsisVertical} size={iconSize.header} color={colors.textStrong} />
+          </Pressable>
+        )}
+      </View>
+      {data === null && sessionId !== undefined && readError === null && (
+        <Text style={styles.hint}>Chargement…</Text>
+      )}
+      {data === null && (sessionId === undefined || readError !== null) && (
+        <View style={styles.failed}>
+          <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+            {readError ?? 'Séance introuvable.'}
+          </Text>
+          {sessionId !== undefined && (
+            <RetryButton
+              onPress={() => {
+                setReadError(null);
+                void reread();
+              }}
+            />
+          )}
+        </View>
+      )}
+      {data !== null && (
+        <SessionBody
+          key={data.session.id}
+          session={data.session}
+          notice={notice}
+          readError={readError}
+          onRetry={() => {
+            void reread();
+          }}
+          bottomInset={insets.bottom}
+        />
+      )}
+      {menuOpen && data !== null && (
+        <TrainingSessionMenu
+          session={data.session}
+          today={data.today}
+          days={data.days}
+          week={data.week}
+          busy={rescheduling}
+          error={menuError}
+          onApply={reschedule}
+          onClose={() => {
+            setMenuOpen(false);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+/** The content of the screen, once the session is read. */
+function SessionBody({
+  session,
+  notice,
+  readError,
+  onRetry,
+  bottomInset,
+}: {
+  session: TrainingSessionDetail;
+  notice: string | null;
+  /** The failure of the last read again: what is on screen stays. */
+  readError: string | null;
+  onRetry: () => void;
+  bottomInset: number;
+}) {
+  // The sets changed on this screen; the others are read from the queue, then the session.
+  const [entries, setEntries] = useState<Record<string, SetEntry>>({});
+  // What is being typed, read when the typing ends or when the set is ticked.
+  const [drafts, setDrafts] = useState<Record<string, Partial<Record<Field, string>>>>({});
+  const [queued, setQueued] = useState(() => queuedTrainingSets(session.id));
+  const [failure, setFailure] = useState<string | null>(null);
+  const [fieldNotice, setFieldNotice] = useState<string | null>(null);
+  // The sets being ticked: a second touch sends nothing.
+  const ticking = useRef(new Set<string>());
+  // The last send of each set: only its answer counts.
+  const tickets = useRef(new Map<string, number>());
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const rest = useRest();
+
+  // The session read again: the queue may have been replayed meanwhile.
+  const [seenSession, setSeenSession] = useState(session);
+  if (seenSession !== session) {
+    setSeenSession(session);
+    setQueued(queuedTrainingSets(session.id));
+  }
+
+  const refreshQueued = useCallback(() => {
+    setQueued(queuedTrainingSets(session.id));
+  }, [session.id]);
+
+  /** The sets the server refused for good while the queue was replayed: unticked, and said. */
+  const takeDrops = useCallback(() => {
+    const drops = takeTrainingSetDrops(session.id);
+    const last = drops.at(-1);
+    if (last === undefined) return;
+    const dropped = new Set(
+      drops.map(({ action }) => setKey(action.sessionExerciseId, action.setNumber)),
+    );
+    setEntries((known) => without(known, (key) => dropped.has(key)));
+    const exercise = session.exercises.find((one) => one.id === last.action.sessionExerciseId);
+    setFailure(
+      `${setName(last.action.setNumber, exercise?.name ?? '')} non notée : ${last.message}`,
+    );
+  }, [session]);
+
+  useFocusEffect(
+    useCallback(() => {
+      takeDrops();
+    }, [takeDrops]),
+  );
+
+  // While sets wait in the queue, it is replayed now and then: they leave when the network is back.
+  const waiting = queued.size > 0;
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(() => {
+      const before = queuedTrainingSets(session.id);
+      void syncAppReminders().then(() => {
+        if (!alive.current) return;
+        // What was queued stays ticked once sent, until the session is read again.
+        setEntries((known) => {
+          const next = { ...known };
+          for (const [key, action] of before) next[key] ??= queuedEntry(action);
+          return next;
+        });
+        refreshQueued();
+        takeDrops();
+      });
+    }, FLUSH_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [waiting, session.id, refreshQueued, takeDrops]);
+
+  function entry(exercise: SessionExercise, setNumber: number): SetEntry {
+    const key = setKey(exercise.id, setNumber);
+    const local = entries[key];
+    if (local !== undefined) return local;
+    const waitingSet = queued.get(key);
+    return waitingSet === undefined
+      ? entryOf(session, exercise, setNumber)
+      : queuedEntry(waitingSet);
+  }
+
+  function sayUnreadable(text: string): void {
+    setFieldNotice(text);
+    announcePolitely(text);
+  }
+
+  async function send(
+    exercise: SessionExercise,
+    setNumber: number,
+    next: SetEntry,
+    previous: SetEntry,
+    fresh: boolean,
+  ): Promise<void> {
+    const key = setKey(exercise.id, setNumber);
+    const ticket = (tickets.current.get(key) ?? 0) + 1;
+    tickets.current.set(key, ticket);
+    setEntries((known) => ({ ...known, [key]: next }));
+    setFailure(null);
+    const result = await sendTrainingSet({
+      kind: 'training-set',
+      sessionId: session.id,
+      sessionExerciseId: exercise.id,
+      setNumber,
+      reps: next.reps,
+      loadKg: next.loadKg,
+      durationSeconds: next.durationSeconds,
+      at: new Date().toISOString(),
+    });
+    if (!alive.current) return;
+    refreshQueued();
+    // A later send of the same set went out meanwhile: this answer no longer counts.
+    if (tickets.current.get(key) !== ticket) return;
+    if (result.outcome === 'refused') {
+      setEntries((known) => ({ ...known, [key]: previous }));
+      setFailure(`${setName(setNumber, exercise.name)} non notée : ${result.message}`);
+      return;
+    }
+    // Noted, or waiting in the queue: the rest can start.
+    if (fresh) rest.start(exercise.restSeconds);
+  }
+
+  /** The set with what is being typed in it; a value that cannot be read gives way, said. */
+  function withDrafts(exercise: SessionExercise, setNumber: number): SetEntry {
+    const key = setKey(exercise.id, setNumber);
+    let current = entry(exercise, setNumber);
+    for (const [field, text] of Object.entries(drafts[key] ?? {}) as [Field, string][]) {
+      const value = parseField(field, text);
+      if (value === undefined) {
+        if (text !== fieldText(field, current)) {
+          sayUnreadable(unreadableText(field, text, exercise, setNumber, current));
+        }
+      } else current = { ...current, ...patchOf(field, value) };
+    }
+    setDrafts((known) => without(known, (one) => one === key));
+    return current;
+  }
+
+  function tick(exercise: SessionExercise, setNumber: number): void {
+    const key = setKey(exercise.id, setNumber);
+    if (ticking.current.has(key) || entry(exercise, setNumber).done) return;
+    ticking.current.add(key);
+    const current = withDrafts(exercise, setNumber);
+    void send(
+      exercise,
+      setNumber,
+      { ...current, done: true },
+      { ...current, done: false },
+      true,
+    ).finally(() => {
+      ticking.current.delete(key);
+    });
+  }
+
+  function type(exercise: SessionExercise, setNumber: number, field: Field, text: string): void {
+    const key = setKey(exercise.id, setNumber);
+    setDrafts((known) => ({ ...known, [key]: { ...known[key], [field]: text } }));
+  }
+
+  function endTyping(exercise: SessionExercise, setNumber: number, field: Field): void {
+    const key = setKey(exercise.id, setNumber);
+    const text = drafts[key]?.[field];
+    if (text === undefined) return;
+    setDrafts((known) => ({
+      ...known,
+      [key]: without(known[key] ?? {}, (one) => one === field),
+    }));
+    const current = entry(exercise, setNumber);
+    const value = parseField(field, text);
+    if (value === undefined) {
+      if (text !== fieldText(field, current)) {
+        sayUnreadable(unreadableText(field, text, exercise, setNumber, current));
+      }
+      return;
+    }
+    const next = { ...current, ...patchOf(field, value) };
+    if (fieldText(field, next) === fieldText(field, current)) return;
+    // A set already noted is sent again with its correction: the server replaces it.
+    if (current.done) void send(exercise, setNumber, next, current, false);
+    else setEntries((known) => ({ ...known, [key]: next }));
+  }
+
+  const lifting = session.type === 'gym' || session.type === 'home';
+  const checkable = session.status === 'planned';
+
+  return (
+    <ScrollView
+      testID="session-content"
+      style={styles.body}
+      contentContainerStyle={[styles.content, { paddingBottom: bottomInset + spacing[4] }]}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Text style={styles.meta}>{sessionHeading(session)}</Text>
+      {session.status === 'skipped' && <Text style={styles.status}>Séance sautée.</Text>}
+      {session.status === 'done' && <Text style={styles.status}>Séance faite.</Text>}
+      {readError !== null && (
+        <View style={styles.readFailed}>
+          <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+            {`La séance n’a pas pu être relue : ${readError}`}
+          </Text>
+          <RetryButton onPress={onRetry} />
+        </View>
+      )}
+      {notice !== null && (
+        <Text testID="session-notice" accessibilityLiveRegion="polite" style={styles.notice}>
+          {notice}
+        </Text>
+      )}
+      {rest.remaining !== null && (
+        <View testID="session-rest" style={styles.rest}>
+          <Icon icon={Timer} size={iconSize.menu} color={colors.accent} />
+          <Text style={styles.restLabel}>Repos</Text>
+          <Text style={styles.restTime}>{formatCountdown(rest.remaining)}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Passer le repos"
+            style={styles.restSkip}
+            onPress={rest.skip}
+          >
+            <Text style={styles.restSkipText}>Passer</Text>
+          </Pressable>
+        </View>
+      )}
+      {failure !== null && (
+        <Text testID="session-set-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
+          {failure}
+        </Text>
+      )}
+      {fieldNotice !== null && (
+        <Text testID="session-field-notice" style={styles.fieldNotice}>
+          {fieldNotice}
+        </Text>
+      )}
+      {session.why !== null && <Text style={styles.why}>{session.why}</Text>}
+      {lifting &&
+        session.exercises.map((exercise) => (
+          <View key={exercise.id} style={styles.exercise}>
+            <ExerciseHeader session={session} exercise={exercise} />
+            {exercise.exerciseId === null && exercise.painTip !== null && (
+              <Text style={styles.tip}>{exercise.painTip}</Text>
+            )}
+            {Array.from({ length: exercise.sets }, (_, index) => index + 1).map((setNumber) => {
+              const key = setKey(exercise.id, setNumber);
+              const shown = entry(exercise, setNumber);
+              const text = (field: Field) => drafts[key]?.[field] ?? fieldText(field, shown);
+              return (
+                <SetRow
+                  key={setNumber}
+                  exercise={exercise}
+                  setNumber={setNumber}
+                  done={shown.done}
+                  pending={queued.has(key) && entries[key]?.done !== false}
+                  text={text}
+                  checkable={checkable}
+                  onTick={() => {
+                    tick(exercise, setNumber);
+                  }}
+                  onType={(field, typed) => {
+                    type(exercise, setNumber, field, typed);
+                  }}
+                  onEndTyping={(field) => {
+                    endTyping(exercise, setNumber, field);
+                  }}
+                />
+              );
+            })}
+          </View>
+        ))}
+      {lifting && checkable && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Terminer la séance"
+          style={styles.finish}
+          onPress={() => {
+            // The feeling screen (#334) comes here; until then, back to the page.
+            if (router.canGoBack()) router.back();
+            else router.replace('/training');
+          }}
+        >
+          <Text style={styles.finishText}>Terminer la séance</Text>
+        </Pressable>
+      )}
+    </ScrollView>
+  );
+}
+
+/** The name and the plan of an exercise; a touch opens the sheet of an entry of the catalog. */
+function ExerciseHeader({
+  session,
+  exercise,
+}: {
+  session: TrainingSessionDetail;
+  exercise: SessionExercise;
+}) {
+  const content = (
+    <>
+      <SessionTypeIcon type={session.type} />
+      <View style={trainingStyles.rowTexts}>
+        <Text style={trainingStyles.rowName}>{exercise.name}</Text>
+        <Text style={trainingStyles.rowMeta}>{exercisePlan(exercise)}</Text>
+      </View>
+    </>
+  );
+  const { exerciseId } = exercise;
+  if (exerciseId === null) return <View style={styles.exerciseHeader}>{content}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${exercise.name}, ouvrir la fiche`}
+      style={styles.exerciseHeader}
+      onPress={() => {
+        // Only ids in the address: the sheet reads the tip from the session (review of #348).
+        router.push({
+          pathname: '/exercises/[id]',
+          params: { id: exerciseId, session: session.id },
+        });
+      }}
+    >
+      {content}
+      <Icon icon={ChevronRight} size={iconSize.menu} color={colors.textSecondary} />
+    </Pressable>
+  );
+}
+
+/** A set: its number, its load, its repetitions or its duration, and its box. */
+function SetRow({
+  exercise,
+  setNumber,
+  done,
+  pending,
+  text,
+  checkable,
+  onTick,
+  onType,
+  onEndTyping,
+}: {
+  exercise: SessionExercise;
+  setNumber: number;
+  done: boolean;
+  /** Ticked, waiting in the offline queue. */
+  pending: boolean;
+  text: (field: Field) => string;
+  /** A session still planned: neither done nor skipped. */
+  checkable: boolean;
+  onTick: () => void;
+  onType: (field: Field, text: string) => void;
+  onEndTyping: (field: Field) => void;
+}) {
+  const n = String(setNumber);
+  const { name } = exercise;
+  const count: Field = exercise.reps === null ? 'duration' : 'reps';
+  const field = (which: Field, label: string, unit: string) => (
+    <View style={styles.field}>
+      <TextInput
+        accessibilityLabel={label}
+        value={text(which)}
+        editable={checkable}
+        keyboardType={which === 'load' ? 'decimal-pad' : 'number-pad'}
+        maxLength={6}
+        selectTextOnFocus
+        style={[styles.input, done && styles.inputDone]}
+        onChangeText={(typed) => {
+          onType(which, typed);
+        }}
+        onEndEditing={() => {
+          onEndTyping(which);
+        }}
+      />
+      <Text style={styles.unit}>{unit}</Text>
+    </View>
+  );
+  return (
+    <View testID={`session-set-${exercise.id}-${n}`}>
+      <View style={styles.set}>
+        <Text style={styles.setNumber}>{n}</Text>
+        {field('load', `${name}, charge de la série ${n}, en kg`, 'kg')}
+        {count === 'reps'
+          ? field('reps', `${name}, répétitions de la série ${n}`, 'rép.')
+          : field('duration', `${name}, durée de la série ${n}, en secondes`, 's')}
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityLabel={`${name}, série ${n} faite${pending ? ', en attente d’envoi' : ''}`}
+          accessibilityState={{ checked: done, disabled: !checkable || done }}
+          disabled={!checkable || done}
+          style={styles.checkbox}
+          onPress={onTick}
+        >
+          <View style={[styles.box, done && styles.boxOn, !checkable && styles.boxOff]}>
+            {done && <Icon icon={Check} size={iconSize.step} color={colors.onPrimaryButton} />}
+          </View>
+        </Pressable>
+      </View>
+      {pending && <Text style={styles.pending}>en attente d’envoi</Text>}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[1],
+    paddingLeft: spacing[1],
+    paddingRight: spacing[1],
+    paddingBottom: spacing[2],
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  title: {
+    flex: 1,
+    color: colors.textStrong,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.heading,
+  },
+  menuButton: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hint: { ...trainingStyles.hint, padding: spacing[4] },
+  failed: { padding: spacing[4], gap: spacing[3] },
+  readFailed: { gap: spacing[2] },
+  errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
+  fieldNotice: { color: colors.warning, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
+  body: { flex: 1 },
+  content: { padding: spacing[4], gap: spacing[3] },
+  meta: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
+  status: { color: colors.textSecondary, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  notice: { color: colors.success, fontFamily: fontFamily.medium, fontSize: fontSize.body },
+  why: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.body },
+  rest: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    paddingLeft: spacing[3],
+    paddingRight: spacing[1],
+    borderRadius: radii.card,
+    backgroundColor: colors.accentDim,
+  },
+  restLabel: { color: colors.text, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
+  restTime: {
+    color: colors.textStrong,
+    fontFamily: fontFamily.bold,
+    fontSize: 18,
+    fontVariant: ['tabular-nums'],
+  },
+  restSkip: {
+    marginLeft: 'auto',
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: spacing[3],
+  },
+  restSkipText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  exercise: {
+    gap: spacing[1],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2],
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.card,
+  },
+  exerciseHeader: {
+    minHeight: MIN_TOUCH,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[3],
+  },
+  tip: {
+    padding: spacing[2],
+    borderWidth: 1,
+    borderColor: exerciseColors.tipBorder,
+    borderRadius: radii.control,
+    backgroundColor: colors.warningBackground,
+    color: colors.warning,
+    fontFamily: fontFamily.medium,
+    fontSize: fontSize.caption,
+  },
+  set: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
+  setNumber: {
+    width: 24,
+    textAlign: 'center',
+    color: colors.textSecondary,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.caption,
+  },
+  field: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
+  input: {
+    flex: 1,
+    minHeight: MIN_TOUCH - 6,
+    paddingHorizontal: spacing[2],
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    color: colors.textStrong,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+    textAlign: 'center',
+  },
+  inputDone: { color: colors.textSecondary, borderColor: colors.border },
+  unit: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
+  pending: {
+    alignSelf: 'flex-end',
+    color: colors.warning,
+    fontFamily: fontFamily.medium,
+    fontSize: 11,
+  },
+  checkbox: {
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  box: {
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.borderStrong,
+    borderRadius: 6,
+  },
+  boxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  boxOff: { opacity: 0.4 },
+  finish: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.card,
+  },
+  finishText: { color: colors.textStrong, fontFamily: fontFamily.bold, fontSize: fontSize.body },
+});

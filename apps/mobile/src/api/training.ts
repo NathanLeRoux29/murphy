@@ -6,6 +6,9 @@ import {
   trainingPainSchema,
   trainingPainsResponseSchema,
   trainingProfileResponseSchema,
+  trainingSessionDetailSchema,
+  trainingSetLogSchema,
+  trainingWeekResponseSchema,
   type TrainingActiveProgramResponse,
   type TrainingExerciseProgressResponse,
   type TrainingHistoryResponse,
@@ -13,6 +16,11 @@ import {
   type TrainingPainCreateRequest,
   type TrainingPainHistoryResponse,
   type TrainingProfile,
+  type TrainingSessionDetail,
+  type TrainingSessionRescheduleRequest,
+  type TrainingSetLog,
+  type TrainingSetLogRequest,
+  type TrainingWeekResponse,
 } from '@murphy/shared';
 
 import { createRequester, validate, type ApiClientDeps } from './client';
@@ -37,10 +45,44 @@ export interface TrainingClient {
   getHistory(): Promise<TrainingHistoryResponse>;
   /** The workload of an exercise of the catalog, session by session, the oldest first. */
   getProgress(exerciseId: string): Promise<TrainingExerciseProgressResponse>;
+  /** The week `weekNumber` of the active program, its sessions in detail. */
+  getWeek(weekNumber: number): Promise<TrainingWeekResponse>;
+  /** A session, its exercises and the sets already done of it (#331). */
+  getSession(id: string): Promise<TrainingSessionDetail>;
+  /**
+   * A set done, sent as it is ticked; sent again (same exercise, same number), it replaces the
+   * previous one: safe to repeat.
+   */
+  logSet(sessionId: string, set: TrainingSetLogRequest): Promise<TrainingSetLog>;
+  /**
+   * Moves, postpones or skips a session; the session as it now stands. A postponement is not
+   * safe to repeat (each one pushes a week further): it is sent once, never queued.
+   */
+  reschedule(
+    sessionId: string,
+    change: TrainingSessionRescheduleRequest,
+  ): Promise<TrainingSessionDetail>;
 }
 
 export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
   const request = createRequester(deps);
+
+  /** A write of a session: `POST /training/sessions/:id/<what>`, its answer checked. */
+  async function post<T>(
+    sessionId: string,
+    what: string,
+    body: unknown,
+    schema: Parameters<typeof validate<T>>[0],
+  ): Promise<T> {
+    const data = await request({
+      method: 'POST',
+      path: `/training/sessions/${encodeURIComponent(sessionId)}/${what}`,
+      body,
+      status: 200,
+      conversationRoute: false,
+    });
+    return validate(schema, data);
+  }
 
   /** A read of the training: `GET path`, its answer checked by `schema`. */
   async function read<T>(path: string, schema: Parameters<typeof validate<T>>[0]): Promise<T> {
@@ -74,5 +116,12 @@ export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
         `/training/progress/${encodeURIComponent(exerciseId)}`,
         trainingExerciseProgressResponseSchema,
       ),
+    getWeek: (weekNumber) =>
+      read(`/training/weeks/${String(weekNumber)}`, trainingWeekResponseSchema),
+    getSession: (id) =>
+      read(`/training/sessions/${encodeURIComponent(id)}`, trainingSessionDetailSchema),
+    logSet: (sessionId, set) => post(sessionId, 'sets', set, trainingSetLogSchema),
+    reschedule: (sessionId, change) =>
+      post(sessionId, 'reschedule', change, trainingSessionDetailSchema),
   };
 }

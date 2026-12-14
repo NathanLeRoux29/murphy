@@ -1,5 +1,6 @@
 import type { TrainingProfile, TrainingProgram, TrainingSessionDetail } from '@murphy/shared';
-import { StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
@@ -14,6 +15,7 @@ import {
   weekSessionMeta,
   type SessionBadge,
 } from '../format/training';
+import { todaysSession } from '../format/trainingSession';
 import { colors, fontFamily, fontSize, iconSize, radii, spacing, trainingColors } from '../theme';
 import { HIDDEN } from './common';
 import { Icon } from './Icon';
@@ -59,6 +61,7 @@ function cycleOf(
  */
 export function TrainingWeek({ program, weekNumber, sessions, profile, today }: TrainingWeekProps) {
   const progress = cycleOf(program, weekNumber, today);
+  const todays = todaysSession(sessions, today);
   return (
     <View style={trainingStyles.tab}>
       <View testID="training-goal" style={styles.goal}>
@@ -101,8 +104,25 @@ export function TrainingWeek({ program, weekNumber, sessions, profile, today }: 
           ));
         })}
       </View>
+      {todays !== null && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Commencer la séance du jour"
+          style={styles.start}
+          onPress={() => {
+            openSession(todays.id);
+          }}
+        >
+          <Text style={styles.startText}>Commencer la séance du jour</Text>
+        </Pressable>
+      )}
     </View>
   );
+}
+
+/** Opens the screen of a session (#331). */
+function openSession(id: string): void {
+  router.push({ pathname: '/sessions/[id]', params: { id } });
 }
 
 /**
@@ -135,8 +155,8 @@ function DayLabel({ day }: { day: string }) {
 }
 
 /**
- * A session of the week. Said in one piece to screen readers: day, title, details, state; today's
- * day says « aujourd’hui » when no badge says it already.
+ * A session of the week; a touch opens it. Said in one piece to screen readers: day, title,
+ * details, state; today's day says « aujourd’hui » when no badge says it already.
  */
 function SessionRow({ session, today }: { session: TrainingSessionDetail; today: string }) {
   const meta = weekSessionMeta(session);
@@ -152,11 +172,15 @@ function SessionRow({ session, today }: { session: TrainingSessionDetail; today:
     .filter((part) => part !== undefined)
     .join(', ');
   return (
-    <View
+    <Pressable
       testID="training-day"
-      accessible
+      accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint="Ouvre la séance"
       style={[trainingStyles.row, session.day === today && styles.todayRow]}
+      onPress={() => {
+        openSession(session.id);
+      }}
     >
       <DayLabel day={session.day} />
       <SessionTypeIcon type={session.type} />
@@ -165,7 +189,7 @@ function SessionRow({ session, today }: { session: TrainingSessionDetail; today:
         <Text style={trainingStyles.rowMeta}>{meta}</Text>
       </View>
       {badge !== null && <Badge badge={badge} />}
-    </View>
+    </Pressable>
   );
 }
 
@@ -230,6 +254,20 @@ const styles = StyleSheet.create({
   barFill: { height: '100%', backgroundColor: colors.accent },
   next: { marginTop: spacing[3] },
   todayRow: { backgroundColor: trainingColors.todayRow },
+  start: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing[4],
+    borderRadius: radii.card,
+    backgroundColor: colors.accent,
+  },
+  startText: {
+    color: colors.onPrimaryButton,
+    fontFamily: fontFamily.bold,
+    fontSize: fontSize.body,
+    textAlign: 'center',
+  },
   day: { width: 34, alignItems: 'center' },
   dayName: { color: colors.textSecondary, fontFamily: fontFamily.bold, fontSize: 11 },
   dayDate: { color: colors.textStrong, fontFamily: fontFamily.bold, fontSize: 17 },

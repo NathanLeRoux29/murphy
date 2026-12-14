@@ -242,7 +242,7 @@ export async function act(
       ringsAt: number,
     ) => Promise<() => Promise<void>>;
   },
-): Promise<void> {
+): Promise<SendOutcome> {
   const now = deps.now ?? (() => Date.now());
   // La date de la presse accompagne l'action : le rejeu saura la dater (et le serveur, la
   // rejouer à l'identique).
@@ -280,4 +280,5 @@ export async function act(
     );
   }
   // Injoignable : la file écrite au début suffit, rien n'est daté.
+  return outcome;
 }

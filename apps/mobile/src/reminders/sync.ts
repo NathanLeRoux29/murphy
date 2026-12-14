@@ -1,6 +1,7 @@
 import type { RemindersClient } from '../api/reminders';
+import type { TrainingClient } from '../api/training';
 
-import { ApiError } from '../api/errors';
+import { ApiError, failureMessage } from '../api/errors';
 import { applyPlan, planFromPhone, type NotificationsModule } from './notifier';
 import { desiredNotifications, type DesiredNotification } from './plan';
 import {
@@ -11,6 +12,7 @@ import {
   type QueuedAction,
   type QueueStorage,
   type SendOutcome,
+  type TrainingSetAction,
 } from './queue';
 
 /**
@@ -59,6 +61,10 @@ export interface SyncDeps {
   onPermission(state: PermissionState, canAskAgain: boolean): void;
   /** Told how the exact alarms stand, for the Rappels page. */
   onExactAlarm(state: ExactAlarmState): void;
+  /** Where the sets of a training session ticked offline are sent (#331). */
+  training?: Pick<TrainingClient, 'logSet'>;
+  /** Told when the server refused a queued set for good: the session's screen says so. */
+  onTrainingSetGone?: (action: TrainingSetAction, message: string) => void;
 }
 
 /**
@@ -102,14 +108,29 @@ function permissionStateOf(answer: {
 export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<SendOutcome> {
   return async (action) => {
     try {
-      if (action.kind === 'reminder-done')
+      if (action.kind === 'training-set') {
+        if (deps.training === undefined) return 'unreachable';
+        await deps.training.logSet(action.sessionId, {
+          sessionExerciseId: action.sessionExerciseId,
+          setNumber: action.setNumber,
+          reps: action.reps,
+          loadKg: action.loadKg,
+          durationSeconds: action.durationSeconds,
+          at: action.at,
+        });
+      } else if (action.kind === 'reminder-done')
         await deps.reminders.doneReminder(action.reminderId, action.dueAt);
       else if (action.kind === 'reminder-snooze') {
         await deps.reminders.snoozeReminder(action.reminderId, action.minutes, action.dueAt);
       } else await deps.reminders.cancelTimer(action.timerId);
       return 'done';
     } catch (error) {
-      if (isGone(error)) return 'gone';
+      if (isGone(error)) {
+        if (action.kind === 'training-set' && error instanceof ApiError) {
+          deps.onTrainingSetGone?.(action, failureMessage(error.failure));
+        }
+        return 'gone';
+      }
       // Le délai des sept jours ne court que quand le serveur a parlé : « hors ligne » (panne de
       // réseau, ou un 5xx sans l'enveloppe d'erreur JSON — la page d'un proxy, par exemple, que
       // le client lit « hors ligne ») ne date rien, pas plus qu'une erreur qui n'est même pas
