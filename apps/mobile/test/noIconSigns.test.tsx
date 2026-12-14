@@ -24,6 +24,7 @@ import {
   type FakeStream,
 } from './fakeServer';
 import { memoryCard } from './memoryFixtures';
+import { CARD_SESSION, programCard, trainingAction, weekCard } from './trainingCardFixtures';
 import { item, list, listsServer, stateOf, type ListsState } from './listsFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from './secureStore';
@@ -82,15 +83,33 @@ const EMOJI = /\p{Extended_Pictographic}/u;
 /** Nested French quotes, allowed in the text of a message bubble only. */
 const QUOTES = /[‹›]/g;
 
-/** The texts of the subtree of `node`, nested texts included; ‹ › dropped inside a bubble. */
+/**
+ * Les textes des cartes de l'entraînement qui portent les mots du modèle ou du serveur, tels
+ * qu'écrits : un titre « Remise en forme → trail 25 km », un changement « 3 × 10 → 4 × 10 ».
+ * Ce sont des textes, jamais des icônes : leurs signes sont permis, leurs emoji non. Le reste de
+ * la carte, et ses icônes, restent soumis aux signes.
+ */
+const SERVER_TEXTS =
+  /^action-(?:card|detail)-(?:title|line-\d+-(?:text|old)|plan-text|warn-text)$|^action-line-title$/u;
+
+/** The signs, all of them, dropped from a text of the server. */
+const ALL_SIGNS = new RegExp(SIGNS.source, 'gu');
+
+/**
+ * The texts of the subtree of `node`, nested texts included; ‹ › dropped inside a bubble, the
+ * signs inside a text of the server.
+ */
 function renderedTexts(node: ReturnType<typeof screen.toJSON> | null, inBubble = false): string[] {
   if (node === null) return [];
   const { testID: testId } = node.props as { testID?: string };
   const bubble = inBubble || (testId !== undefined && MESSAGE_BUBBLES.has(testId));
+  const server = testId !== undefined && SERVER_TEXTS.test(testId);
   const texts: string[] = [];
   for (const child of node.children) {
     if (typeof child === 'string') {
-      if (node.type === 'Text') texts.push(bubble ? child.replace(QUOTES, '') : child);
+      if (node.type !== 'Text') continue;
+      if (server) texts.push(child.replace(ALL_SIGNS, ''));
+      else texts.push(bubble ? child.replace(QUOTES, '') : child);
     } else if (typeof child === 'object') texts.push(...renderedTexts(child, bubble));
   }
   return texts;
@@ -126,13 +145,12 @@ const history = [
 ];
 
 /** The server: one conversation, `history` in it. Each send opens a stream fed by the test. */
-function startServer(memory: object[] = []): Server {
+function startServer(memory: object[] = [], messages: object[] = history): Server {
   const streams: FakeStream[] = [];
   serve(fetchMock, TEST_SETTINGS.serverUrl, (request) => {
     if (request.method === 'GET' && request.path === '/conversations')
       return json({ conversations: [conversation(CONVERSATION_ID)] });
-    if (request.method === 'GET' && request.path === MESSAGES_PATH)
-      return json({ messages: history });
+    if (request.method === 'GET' && request.path === MESSAGES_PATH) return json({ messages });
     if (request.method === 'GET' && request.path === '/memory') return json({ facts: memory });
     if (request.method === 'POST' && request.path.endsWith('/messages')) {
       const stream = fakeStream(request.signal);
@@ -342,6 +360,47 @@ describe('aucun signe ni emoji rendu comme icône (#273)', () => {
     await screen.findByRole('header', {
       name: 'Nouvel événement : Garagiste : révision de la voiture, mardi 8 décembre, de 14 h 30 à 15 h 30',
     });
+    expectNoIconSign();
+  });
+
+  it('cartes de l’entraînement : les textes du serveur gardent leurs signes, l’appli n’en dessine aucun', async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-0000000000e${String(n)}`;
+    startServer(
+      [],
+      [
+        {
+          ...message('assistant', 'Voici ce que je te propose.'),
+          actions: [
+            trainingAction(programCard(), { id: id(1) }),
+            trainingAction(weekCard(), { id: id(2) }),
+            trainingAction(
+              {
+                kind: 'session_adjust',
+                session: CARD_SESSION,
+                changes: [{ tone: 'up', text: 'Fente avant : 3 × 10 → 4 × 10' }],
+              },
+              { id: id(3) },
+            ),
+            trainingAction(programCard(), {
+              id: id(4),
+              state: 'done',
+              result: { label: 'Programme créé' },
+            }),
+          ],
+        },
+      ],
+    );
+    await open(`/c/${CONVERSATION_ID}`);
+    await screen.findByRole('header', {
+      name: 'Créer le programme : Remise en forme → trail 25 km',
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Voir la semaine type' }));
+    // Les signes sont là, écrits par le modèle ou le serveur : la carte les montre tels quels.
+    expect(screen.getByText('Fente avant : 3 × 10 → 4 × 10')).toBeOnTheScreen();
+    expect(
+      screen.getByText('Squat avec haltères : 3 × 10 à 16 kg → 4 × 8 à 18 kg'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('· Remise en forme → trail 25 km')).toBeOnTheScreen();
     expectNoIconSign();
   });
 

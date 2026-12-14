@@ -11,6 +11,7 @@ import {
   REVIEW_NOTE,
 } from '../format/calendarCard';
 import { openWebLink } from '../format/links';
+import { trainingCard } from '../format/trainingCard';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -29,6 +30,7 @@ import { Icon } from './Icon';
 import { CalendarCardBody } from './CalendarCardBody';
 import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
+import { TrainingCardBody } from './TrainingCardBody';
 
 const NOT_SENDING: Readonly<Record<string, ActionDecision>> = {};
 
@@ -96,6 +98,7 @@ const ended = (state: Action['state']) => state === 'done' || state === 'cancell
 function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const content = actionContent(action);
   const calendar = calendarCard(action);
+  const training = calendar === null ? trainingCard(action) : null;
   const [failure, setFailure] = useState<CardFailure | null>(null);
   const error =
     failure !== null &&
@@ -263,11 +266,13 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
         heading={content.heading}
         headerLabel={content.headerLabel}
         {...(calendar === null
-          ? {
-              title: action.proposal.title,
-              labels: content.labels,
-              detail: action.proposal.detail,
-            }
+          ? training === null
+            ? {
+                title: action.proposal.title,
+                labels: content.labels,
+                detail: action.proposal.detail,
+              }
+            : { body: <TrainingCardBody testID="action-card" card={training} titleHidden /> }
           : {
               body: (
                 <CalendarCardBody
@@ -288,7 +293,13 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
                   />
                 ) : null,
             })}
-        notice={running ? null : reviewed && shown === 'pending' ? REVIEW_NOTE : content.notice}
+        notice={
+          running
+            ? null
+            : reviewed && shown === 'pending'
+              ? (content.reviewNote ?? REVIEW_NOTE)
+              : content.notice
+        }
         status={status}
         // While the panel is open, it shows the failure itself: said once.
         error={editing ? null : error}
@@ -391,11 +402,14 @@ interface ActionDetailPanelProps {
 function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps) {
   const cancelled = action.state === 'cancelled';
   const card = calendarCard(action);
+  const training = card === null ? trainingCard(action) : null;
   const gone = action.state === 'failed' && action.failure === 'gone';
   const url = action.result?.url;
   return (
     <BottomSheet testID="action-detail" title={content.heading} onClose={onClose}>
-      {card === null ? (
+      {training !== null ? (
+        <TrainingCardBody testID="action-detail" card={training} struck={cancelled || gone} />
+      ) : card === null ? (
         <ActionBody
           testID="action-detail"
           title={action.proposal.title}

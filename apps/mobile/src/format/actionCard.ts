@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { calendarCard, calendarContent } from './calendarCard';
 import { countedLength } from './textLength';
+import { trainingCard, trainingContent } from './trainingCard';
 
 /** The tool that proposes an issue on the repository (`report_issue` on the server). */
 const REPORT_ISSUE = 'report_issue';
@@ -74,6 +75,8 @@ export interface ActionContent {
   lineStruck?: boolean;
   /** A folded line of a failed action: grey, no green mark of success. */
   lineGrey?: boolean;
+  /** What the card says once « Revoir » reread it, when not the agenda's own words. */
+  reviewNote?: string;
 }
 
 /** The words of a kind of action: how it is named in each state. */
@@ -175,6 +178,8 @@ function foldedLine(mark: FoldedLine['mark'], lead: string, title: string): Fold
 export function actionContent(action: Action): ActionContent {
   const card = calendarCard(action);
   if (card !== null) return calendarContent(action, card);
+  const training = trainingCard(action);
+  if (training !== null) return trainingContent(action, training);
   const issue = action.tool === REPORT_ISSUE;
   const words = action.tool === LISTS_DELETE ? LISTS_DELETE_WORDS : issue ? ISSUE : GENERIC;
   const { title } = action.proposal;

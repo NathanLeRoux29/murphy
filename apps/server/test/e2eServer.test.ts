@@ -73,6 +73,8 @@ import {
   E2E_LISTS_ADD_TRIGGER,
   E2E_LISTS_DELETE_REPLY,
   E2E_LISTS_DELETE_TRIGGER,
+  E2E_TRAINING_PROGRAM_REPLY,
+  E2E_TRAINING_PROGRAM_TRIGGER,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
   e2eGreetingsBatch,
@@ -1381,6 +1383,81 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     const lists = (await (await call(`${url}/lists`)).json()) as { lists: unknown[] };
     expect(lists.lists).toHaveLength(1);
     expect(await lastMessage(url, id)).toMatchObject({ actions: proposed });
+  });
+
+  it(`${E2E_TRAINING_PROGRAM_TRIGGER}: the fake model proposes « Créer le programme » from today, then the owner creates it`, async () => {
+    const { url } = await startWithFake();
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      `Construis mon programme d’entraînement`,
+    );
+
+    expect(text).toBe(E2E_TRAINING_PROGRAM_REPLY);
+    const action = onlyAction(events);
+    expect(action).toMatchObject({
+      tool: 'training_program_propose',
+      state: 'pending',
+      proposal: {
+        title: 'Créer le programme',
+        training: {
+          kind: 'program',
+          title: 'Remise en forme → trail 25 km',
+          addedPainZones: ['Genou droit'],
+          profileReplaced: false,
+          sessions: [
+            {
+              exercises: [
+                {
+                  name: 'Squat avec haltères',
+                  painTip: 'Descends tant que le genou reste sous 3/10.',
+                },
+              ],
+            },
+            { title: 'Footing' },
+          ],
+        },
+      },
+    });
+    // Nothing is written until the owner creates it.
+    const before = (await (await call(`${url}/training/program`)).json()) as { program: unknown };
+    expect(before.program).toBeNull();
+    expect(await lastMessage(url, id)).toMatchObject({ actions: [action] });
+
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Programme créé' },
+    });
+    const after = (await (await call(`${url}/training/program`)).json()) as {
+      program: { title: string } | null;
+    };
+    expect(after.program?.title).toBe('Remise en forme → trail 25 km');
+  });
+
+  it(`${E2E_TRAINING_PROGRAM_TRIGGER} again: the card says the program it archives and the profile it replaces, and never fails`, async () => {
+    const { url } = await startWithFake();
+    const first = onlyAction(
+      (await sendInNewConversation(url, E2E_TRAINING_PROGRAM_TRIGGER)).events,
+    );
+    await call(`${url}/actions/${first.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+
+    const again = onlyAction(
+      (await sendInNewConversation(url, E2E_TRAINING_PROGRAM_TRIGGER)).events,
+    );
+
+    expect(again.proposal.training).toMatchObject({
+      kind: 'program',
+      archivedTitle: 'Remise en forme → trail 25 km',
+      addedPainZones: [],
+      profileReplaced: true,
+    });
   });
 
   it('rappelle-moi de sortir les poubelles lundi 8 h: the fake model creates the reminder, and the card rides the stream and the bubbles', async () => {
