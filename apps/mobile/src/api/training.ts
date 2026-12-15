@@ -16,6 +16,7 @@ import {
   type TrainingPainCreateRequest,
   type TrainingPainHistoryResponse,
   type TrainingProfile,
+  type TrainingRunLogRequest,
   type TrainingSessionDetail,
   type TrainingSessionRescheduleRequest,
   type TrainingSetLog,
@@ -54,6 +55,14 @@ export interface TrainingClient {
    * previous one: safe to repeat.
    */
   logSet(sessionId: string, set: TrainingSetLogRequest): Promise<TrainingSetLog>;
+  /**
+   * The run noted after a run (#332); the session, now done. Sent again, it replaces the
+   * previous one: safe to repeat.
+   */
+  logRun(
+    sessionId: string,
+    run: Partial<TrainingRunLogRequest> & Pick<TrainingRunLogRequest, 'durationSeconds'>,
+  ): Promise<TrainingSessionDetail>;
   /**
    * Moves, postpones or skips a session; the session as it now stands. A postponement is not
    * safe to repeat (each one pushes a week further): it is sent once, never queued.
@@ -121,6 +130,7 @@ export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
     getSession: (id) =>
       read(`/training/sessions/${encodeURIComponent(id)}`, trainingSessionDetailSchema),
     logSet: (sessionId, set) => post(sessionId, 'sets', set, trainingSetLogSchema),
+    logRun: (sessionId, run) => post(sessionId, 'run', run, trainingSessionDetailSchema),
     reschedule: (sessionId, change) =>
       post(sessionId, 'reschedule', change, trainingSessionDetailSchema),
   };

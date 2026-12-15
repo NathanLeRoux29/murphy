@@ -38,6 +38,7 @@ import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { Check, ChevronRight, EllipsisVertical, Timer } from './icons';
 import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
+import { RunSection } from './TrainingRun';
 import { TrainingSessionMenu } from './TrainingSessionMenu';
 
 type SessionExercise = TrainingSessionDetail['exercises'][number];
@@ -224,7 +225,8 @@ function useRest(): {
  * reach; the rest starts once the set is noted or queued. A touch on an exercise of the catalog
  * opens its sheet. The ⋮ menu moves, postpones or skips the session — each change sent once, never
  * queued — or asks Murphy for a variant of an exercise. The sets already noted come back when the
- * screen opens again. A read again that fails keeps what is on screen and says so.
+ * screen opens again. A read again that fails keeps what is on screen and says so. A run shows
+ * its blocks and « Ma sortie » instead (#332, `TrainingRun.tsx`).
  */
 export function TrainingSession({ sessionId }: { sessionId: string | undefined }) {
   const insets = useSafeAreaInsets();
@@ -363,6 +365,7 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
           onRetry={() => {
             void reread();
           }}
+          reread={reread}
           bottomInset={insets.bottom}
         />
       )}
@@ -390,6 +393,7 @@ function SessionBody({
   notice,
   readError,
   onRetry,
+  reread,
   bottomInset,
 }: {
   session: TrainingSessionDetail;
@@ -397,6 +401,8 @@ function SessionBody({
   /** The failure of the last read again: what is on screen stays. */
   readError: string | null;
   onRetry: () => void;
+  /** Reads the session again; the same function from one render to the next. */
+  reread: () => Promise<void>;
   bottomInset: number;
 }) {
   // The sets changed on this screen; the others are read from the queue, then the session.
@@ -635,7 +641,8 @@ function SessionBody({
           {fieldNotice}
         </Text>
       )}
-      {session.why !== null && <Text style={styles.why}>{session.why}</Text>}
+      {lifting && session.why !== null && <Text style={styles.why}>{session.why}</Text>}
+      {!lifting && <RunSection session={session} reread={reread} />}
       {lifting &&
         session.exercises.map((exercise) => (
           <View key={exercise.id} style={styles.exercise}>

@@ -4,7 +4,7 @@ import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-rout
 import { AccessibilityInfo } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
-import { queuedTrainingSets } from '../../src/reminders/app';
+import { queuedTrainingRun, queuedTrainingSets } from '../../src/reminders/app';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
@@ -54,6 +54,8 @@ interface SessionServer {
   readSession?: Answer;
   /** The answer to a set sent; by default, the set as the server keeps it. */
   logSet?: Answer;
+  /** The answer to a run noted; by default, the session done with this run. */
+  logRun?: Answer;
   /** The answer to a move, a postponement or a skip; by default, `session`. */
   reschedule?: Answer;
 }
@@ -68,6 +70,19 @@ function keptSet(request: Request): Response {
   return json({ ...squatSetDone(body.setNumber, body.reps, body.loadKg), ...body });
 }
 
+/** The run the server keeps: the session done with it, and read so from now on. */
+function keptRun(state: SessionServer): Answer {
+  return (request) => {
+    const body = request.body as Omit<NonNullable<TrainingSessionDetail['runLog']>, 'sessionId'>;
+    state.session = {
+      ...state.session,
+      status: 'done',
+      runLog: { sessionId: state.session.id, ...body },
+    };
+    return json(state.session);
+  };
+}
+
 const offline: Answer = () => {
   throw new Error('coupé');
 };
@@ -80,6 +95,7 @@ function answer(state: SessionServer, request: Request): Response | Promise<Resp
     return state.readSession?.(request) ?? json(state.session);
   }
   if (path === `${SESSION_PATH}/sets`) return (state.logSet ?? keptSet)(request);
+  if (path === `${SESSION_PATH}/run`) return (state.logRun ?? keptRun(state))(request);
   if (path === `${SESSION_PATH}/reschedule`) {
     return state.reschedule?.(request) ?? json(state.session);
   }
@@ -724,5 +740,236 @@ describe('menu ⋮ de la séance', () => {
 
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Menu de la séance' })).toBeOnTheScreen();
+  });
+});
+
+describe('sortie de course (#332)', () => {
+  const block = {
+    durationSeconds: null,
+    distanceMeters: null,
+    repetitions: null,
+  };
+  const intervals: TrainingSessionDetail = {
+    ...fridayIntervals,
+    id: wednesdayGym.id,
+    why: 'Réveiller la vitesse sans trop de fatigue : 10 minutes vite au total, en petits morceaux.',
+    runBlocks: [
+      {
+        ...block,
+        label: 'Échauffement',
+        durationSeconds: 900,
+        paceMinSecondsPerKm: 410,
+        paceMaxSecondsPerKm: 435,
+        expectedFeeling: 'tu peux parler',
+      },
+      {
+        ...block,
+        label: '1 min vite, 1 min trot',
+        durationSeconds: 60,
+        repetitions: 10,
+        paceMinSecondsPerKm: 320,
+        paceMaxSecondsPerKm: 340,
+        expectedFeeling: 'dur mais contrôlé, 7/10',
+      },
+      {
+        ...block,
+        label: 'Retour au calme',
+        distanceMeters: 1_500,
+        paceMinSecondsPerKm: 420,
+        paceMaxSecondsPerKm: 420,
+        expectedFeeling: 'ou marche',
+      },
+    ],
+  };
+
+  function runServer(over: Partial<SessionServer> = {}): SessionServer {
+    return { ...defaultServer(), session: intervals, ...over };
+  }
+
+  async function fill(label: string | RegExp, text: string): Promise<void> {
+    await fireEvent.changeText(screen.getByLabelText(label), text);
+  }
+
+  async function openForm(state: SessionServer = runServer()): Promise<Request[]> {
+    const requests = await openSession(state);
+    await press('Noter ma sortie');
+    await screen.findByTestId('run-form');
+    return requests;
+  }
+
+  it('montre les blocs avec leur allure et leur ressenti, et « Pourquoi cette séance »', async () => {
+    await openSession(runServer());
+
+    const blocks = screen.getByTestId('run-blocks');
+    expect(within(blocks).getByText('15 min')).toBeOnTheScreen();
+    expect(within(blocks).getByText('Échauffement')).toBeOnTheScreen();
+    expect(within(blocks).getByText('6:50 – 7:15 /km · tu peux parler')).toBeOnTheScreen();
+    expect(within(blocks).getByText('10 ×')).toBeOnTheScreen();
+    expect(
+      within(blocks).getByText('1 min · 5:20 – 5:40 /km · dur mais contrôlé, 7/10'),
+    ).toBeOnTheScreen();
+    expect(within(blocks).getByText('1,5 km')).toBeOnTheScreen();
+    expect(within(blocks).getByText('7:00 /km · ou marche')).toBeOnTheScreen();
+    expect(screen.getByText('Pourquoi cette séance')).toBeOnTheScreen();
+    expect(screen.getByText(intervals.why ?? '')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Noter ma sortie' })).toBeOnTheScreen();
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
+  it('« Ma sortie » calcule l’allure, envoie la sortie et ramène à la page', async () => {
+    const requests = await openForm();
+
+    expect(screen.getByLabelText('Fractions tenues, sur 10')).toBeOnTheScreen();
+    expect(screen.getByTestId('run-pace')).toHaveTextContent('—');
+    await fill('Distance, en km', '7,4');
+    await fill(/^Durée/, '46:20');
+    expect(screen.getByTestId('run-pace')).toHaveTextContent('6:16 /km · calculée');
+    await fill('Dénivelé positif, en m', '40');
+    await fill('Fractions tenues, sur 10', '10');
+    await fill('Un mot sur la sortie (facultatif)', ' genou ok ');
+    await press('Enregistrer ma sortie');
+
+    expect(await screen.findByTestId('training-content')).toBeOnTheScreen();
+    expect(posts(requests, '/run')).toEqual([
+      {
+        distanceMeters: 7_400,
+        durationSeconds: 2_780,
+        elevationGainMeters: 40,
+        intervalsDone: 10,
+        note: 'genou ok',
+      },
+    ]);
+  });
+
+  it('refuse une saisie illisible ou absurde, champ par champ, sans rien envoyer', async () => {
+    const requests = await openForm();
+
+    await press('Enregistrer ma sortie');
+    expect(screen.getByText('Durée : elle est obligatoire.')).toBeOnTheScreen();
+
+    await fill('Distance, en km', 'sept');
+    await fill(/^Durée/, '46:7');
+    await fill('Fractions tenues, sur 10', '12');
+    await press('Enregistrer ma sortie');
+    expect(screen.getByText('Distance : écris des kilomètres, par exemple 7,4.')).toBeOnTheScreen();
+    expect(
+      screen.getByText('Durée : écris-la en minutes, en mm:ss ou en h:mm:ss, par exemple 46:20.'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('Fractions tenues : 10 au plus.')).toBeOnTheScreen();
+    expect(announced()).toContain('Distance : écris des kilomètres, par exemple 7,4.');
+
+    await fill('Distance, en km', '42');
+    await fill(/^Durée/, '1:00:00');
+    await fill('Fractions tenues, sur 10', '');
+    await press('Enregistrer ma sortie');
+    expect(
+      screen.getByText(
+        'Allure de 1:26 /km : plus rapide que possible, vérifie la distance et la durée.',
+      ),
+    ).toBeOnTheScreen();
+    expect(posts(requests, '/run')).toEqual([]);
+    expect(screen.getByTestId('run-form')).toBeOnTheScreen();
+  });
+
+  it('« Fermer » garde ce qui a été tapé, sans rien envoyer', async () => {
+    const requests = await openForm();
+    await fill(/^Durée/, '46:20');
+
+    await press('Fermer');
+    expect(screen.queryByTestId('run-form')).toBeNull();
+    await press('Noter ma sortie');
+
+    expect(screen.getByLabelText(/^Durée/)).toHaveDisplayValue('46:20');
+    expect(posts(requests, '/run')).toEqual([]);
+  });
+
+  it('un refus du serveur reste dans « Ma sortie », qui reste ouverte', async () => {
+    const state = runServer({
+      logRun: () => envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.'),
+    });
+    await openForm(state);
+    await fill(/^Durée/, '30');
+
+    await press('Enregistrer ma sortie');
+
+    expect(
+      await screen.findByText('Sortie non notée : Cette séance est sautée : elle ne se note pas.'),
+    ).toBeOnTheScreen();
+    expect(screen.getByTestId('run-form')).toBeOnTheScreen();
+    expect(queuedTrainingRun(intervals.id)).toBeNull();
+  });
+
+  it('sans réseau, la sortie attend dans la file, puis part au retour du réseau', async () => {
+    const state = runServer({ logRun: offline });
+    const requests = await openForm(state);
+    await fill('Distance, en km', '7,4');
+    await fill(/^Durée/, '46:20');
+
+    await press('Enregistrer ma sortie');
+
+    expect(await screen.findByText('Ma sortie · en attente d’envoi')).toBeOnTheScreen();
+    expect(screen.getByText('7,4 km · 46 min · 6:16 /km')).toBeOnTheScreen();
+    expect(screen.queryByTestId('run-form')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Noter ma sortie' })).toBeNull();
+    expect(queuedTrainingRun(intervals.id)).toMatchObject({ durationSeconds: 2_780 });
+
+    // Le réseau revient : la file est rejouée, puis la séance relue.
+    state.logRun = keptRun(state);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(await screen.findByText('Séance faite.')).toBeOnTheScreen();
+    expect(screen.queryByText('Ma sortie · en attente d’envoi')).toBeNull();
+    expect(screen.getByText('7,4 km · 46 min · 6:16 /km')).toBeOnTheScreen();
+    expect(posts(requests, '/run')).toHaveLength(2);
+    expect(queuedTrainingRun(intervals.id)).toBeNull();
+  });
+
+  it('une sortie en file refusée au rejeu le dit, et peut se noter de nouveau', async () => {
+    const state = runServer({ logRun: offline });
+    await openForm(state);
+    await fill(/^Durée/, '30');
+    await press('Enregistrer ma sortie');
+    await screen.findByText('Ma sortie · en attente d’envoi');
+
+    state.logRun = () =>
+      envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(
+      await screen.findByText('Sortie non notée : Cette séance est sautée : elle ne se note pas.'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Ma sortie · en attente d’envoi')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Noter ma sortie' })).toBeOnTheScreen();
+    expect(queuedTrainingRun(intervals.id)).toBeNull();
+  });
+
+  it('une course faite montre sa sortie notée, sans bouton pour la noter', async () => {
+    await openSession(
+      runServer({
+        session: {
+          ...intervals,
+          status: 'done',
+          runLog: {
+            sessionId: intervals.id,
+            distanceMeters: 7_400,
+            durationSeconds: 2_780,
+            elevationGainMeters: 40,
+            intervalsDone: 10,
+            note: 'genou ok',
+          },
+        },
+      }),
+    );
+
+    expect(screen.getByText('Ma sortie')).toBeOnTheScreen();
+    expect(
+      screen.getByText('7,4 km · 46 min · 6:16 /km · 40 m D+ · 10 fractions sur 10'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('genou ok')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Noter ma sortie' })).toBeNull();
   });
 });
