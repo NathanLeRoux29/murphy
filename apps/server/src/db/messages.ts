@@ -26,6 +26,8 @@ export interface MessageStore {
     role: MessageRole;
     content: string;
     status: MessageStatus;
+    /** For a reply to a turn the app launched: the instruction of the server it answers. */
+    prompt?: string;
   }): Message;
   /**
    * With `activity` or `sources`, saves them too (an empty list removes them); without, keeps the
@@ -57,6 +59,11 @@ export interface MessageStore {
   list(conversationId: string): Message[];
   /** The texts of the owner's messages of the conversation, in order: nothing else is read. */
   userContents(conversationId: string): string[];
+  /**
+   * The instructions of the server the replies of a conversation answer, by reply id: only the
+   * model reads them (`selectHistory`), never the app.
+   */
+  prompts(conversationId: string): Map<string, string>;
   last(conversationId: string): Message | undefined;
   /**
    * Every web page the replies of a conversation cite, reply by reply in the conversation's order,
@@ -142,6 +149,7 @@ export function createMessageStore(
             role: input.role,
             content: input.content,
             status: input.status,
+            prompt: input.prompt ?? null,
             createdAt: timestamp,
             seq: sql`(SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE conversation_id = ${input.conversationId})`,
           })
@@ -222,6 +230,14 @@ export function createMessageStore(
         .orderBy(asc(messages.seq))
         .all()
         .map((row) => row.content);
+    },
+    prompts(conversationId) {
+      const rows = db
+        .select({ id: messages.id, prompt: messages.prompt })
+        .from(messages)
+        .where(and(eq(messages.conversationId, conversationId), isNotNull(messages.prompt)))
+        .all();
+      return new Map(rows.flatMap(({ id, prompt }) => (prompt === null ? [] : [[id, prompt]])));
     },
     last(conversationId) {
       const row = db

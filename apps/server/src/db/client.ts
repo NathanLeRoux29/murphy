@@ -26,6 +26,7 @@ import { createTrainingPainStore, type TrainingPainStore } from './trainingPains
 import { createTrainingProfileStore, type TrainingProfileStore } from './trainingProfile';
 import { createTrainingStart, type TrainingStart } from './trainingStart';
 import { createTrainingCardStore, type TrainingCardStore } from './trainingCards';
+import { createTrainingTurnStore, type TrainingTurnStore } from './trainingTurns';
 
 export type DrizzleDb = BetterSQLite3Database<typeof schema>;
 
@@ -58,6 +59,7 @@ export interface Db {
     TrainingPainStore &
     TrainingProgramStore &
     TrainingCardStore &
+    TrainingTurnStore &
     TrainingStart;
   /** The clock every store was built on: the one a service reads, never a second clock. */
   now(): number;
@@ -197,6 +199,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
       ...trainingPains,
       ...trainingPrograms,
       ...createTrainingCardStore(db, now),
+      ...createTrainingTurnStore(db, now, newId),
       ...createTrainingStart({
         profile: trainingProfile,
         pains: trainingPains,

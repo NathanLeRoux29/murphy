@@ -4,6 +4,7 @@ import {
   check,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   unique,
@@ -94,6 +95,11 @@ export const messages = sqliteTable(
      * that cites none.
      */
     sources: text('sources'),
+    /**
+     * The instruction of the server a reply answers, for a turn the app launched (#333): the model
+     * reads it as the turn ahead of the reply, the app never sees it. Null for any other message.
+     */
+    prompt: text('prompt'),
   },
   (table) => [
     unique('messages_conversation_id_seq_unique').on(table.conversationId, table.seq),
@@ -645,3 +651,23 @@ export const trainingCardWrites = sqliteTable('training_card_writes', {
     .references(() => actions.id, { onDelete: 'cascade' }),
   createdAt: integer('created_at').notNull(),
 });
+
+/**
+ * The conversation « Entraînement · semaine N » of a week of a program, where the app launches
+ * the review of the week and the turn after a session (#333). Gone with its conversation (the
+ * next turn creates another one) or with its program.
+ */
+export const trainingWeekConversations = sqliteTable(
+  'training_week_conversations',
+  {
+    programId: text('program_id')
+      .notNull()
+      .references(() => trainingPrograms.id, { onDelete: 'cascade' }),
+    weekNumber: integer('week_number').notNull(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .unique()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.programId, table.weekNumber] })],
+);

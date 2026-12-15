@@ -8,6 +8,7 @@ import {
   trainingProfileResponseSchema,
   trainingSessionDetailSchema,
   trainingSetLogSchema,
+  trainingTurnConversationResponseSchema,
   trainingWeekResponseSchema,
   type TrainingActiveProgramResponse,
   type TrainingExerciseProgressResponse,
@@ -20,6 +21,8 @@ import {
   type TrainingSessionRescheduleRequest,
   type TrainingSetLog,
   type TrainingSetLogRequest,
+  type TrainingTurnConversationResponse,
+  type TrainingTurnRequest,
   type TrainingWeekResponse,
 } from '@murphy/shared';
 
@@ -62,6 +65,11 @@ export interface TrainingClient {
     sessionId: string,
     change: TrainingSessionRescheduleRequest,
   ): Promise<TrainingSessionDetail>;
+  /**
+   * The conversation « Entraînement · semaine N » where a turn of Murphy is launched (#333),
+   * created or found again: the current week for the review, the week of the session after it.
+   */
+  turnConversation(request: TrainingTurnRequest): Promise<TrainingTurnConversationResponse>;
 }
 
 export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
@@ -123,5 +131,15 @@ export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
     logSet: (sessionId, set) => post(sessionId, 'sets', set, trainingSetLogSchema),
     reschedule: (sessionId, change) =>
       post(sessionId, 'reschedule', change, trainingSessionDetailSchema),
+    async turnConversation(turn) {
+      const data = await request({
+        method: 'POST',
+        path: '/training/conversation',
+        body: turn,
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(trainingTurnConversationResponseSchema, data);
+    },
   };
 }
