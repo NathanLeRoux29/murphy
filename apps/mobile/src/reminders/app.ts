@@ -6,7 +6,7 @@ import { Alert, AppState, Platform } from 'react-native';
 import { remindersApi, trainingApi } from '../api';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
-import { parseQueue, type TrainingSetAction } from './queue';
+import { parseQueue, type TrainingRunAction, type TrainingSetAction } from './queue';
 import { act, RESPONSE_TASK, respondToResponse, type RespondDeps } from './respond';
 import {
   askReminderPermissions,
@@ -71,6 +71,9 @@ const exactAlarm: PermissionModule = {
  */
 const trainingSetDrops: { action: TrainingSetAction; message: string }[] = [];
 
+/** Likewise, the runs noted the server refused for good during a replay (#332). */
+const trainingRunDrops: { action: TrainingRunAction; message: string }[] = [];
+
 /** Everything one synchronisation needs, wired to the real app. */
 const baseDeps: SyncDeps = {
   reminders: remindersApi,
@@ -108,6 +111,9 @@ const baseDeps: SyncDeps = {
   training: trainingApi,
   onTrainingSetGone: (action, message) => {
     trainingSetDrops.push({ action, message });
+  },
+  onTrainingRunGone: (action, message) => {
+    trainingRunDrops.push({ action, message });
   },
 };
 
@@ -329,4 +335,44 @@ export function takeTrainingSetDrops(
   const taken = trainingSetDrops.filter((drop) => drop.action.sessionId === sessionId);
   for (const drop of taken) trainingSetDrops.splice(trainingSetDrops.indexOf(drop), 1);
   return taken;
+}
+
+/**
+ * Sends the run noted on « Ma sortie » (#332) through the same offline queue as the sets: written
+ * to the queue first, then sent; it waits for the next synchronisation when the server is out of
+ * reach. The server replaces the run of a session, and a run sent again replaces the one queued:
+ * a replay never notes it twice. Behind the synchronisation's lock, like the sets.
+ */
+export function sendTrainingRun(run: TrainingRunAction): Promise<TrainingSetSend> {
+  return runner.locked(async () => {
+    const refusal = { message: '' };
+    const send = senderOf({
+      ...syncDeps,
+      onTrainingRunGone: (_action, message) => {
+        refusal.message = message;
+      },
+    });
+    const outcome = await act(run, { queueStorage: syncDeps.queueStorage, send });
+    if (outcome === 'done') return { outcome: 'sent' };
+    if (outcome === 'gone') return { outcome: 'refused', message: refusal.message };
+    return { outcome: 'queued' };
+  });
+}
+
+/** The run of a session still waiting in the queue, `null` when none. */
+export function queuedTrainingRun(sessionId: string): TrainingRunAction | null {
+  const found = parseQueue(syncDeps.queueStorage).findLast(
+    (action): action is TrainingRunAction =>
+      action.kind === 'training-run' && action.sessionId === sessionId,
+  );
+  return found ?? null;
+}
+
+/** Takes the last run of a session the server refused for good during a replay, if any. */
+export function takeTrainingRunDrop(
+  sessionId: string,
+): { action: TrainingRunAction; message: string } | null {
+  const taken = trainingRunDrops.filter((drop) => drop.action.sessionId === sessionId);
+  for (const drop of taken) trainingRunDrops.splice(trainingRunDrops.indexOf(drop), 1);
+  return taken.at(-1) ?? null;
 }

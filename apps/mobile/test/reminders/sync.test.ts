@@ -388,6 +388,66 @@ describe('l’émetteur des séries d’entraînement (#331)', () => {
   });
 });
 
+describe('l’émetteur des sorties de course (#332)', () => {
+  const action = {
+    kind: 'training-run' as const,
+    sessionId: '44444444-4444-4444-8444-444444444444',
+    distanceMeters: 7_400,
+    durationSeconds: 2_780,
+    elevationGainMeters: 40,
+    intervalsDone: 10,
+    note: 'genou ok',
+  };
+
+  it('envoie la sortie notée', async () => {
+    const sent: unknown[] = [];
+    const built = build({
+      training: {
+        logRun: (sessionId, run) => {
+          sent.push([sessionId, run]);
+          return Promise.resolve({} as never);
+        },
+      },
+    });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('done');
+    expect(sent).toEqual([
+      [
+        action.sessionId,
+        {
+          distanceMeters: 7_400,
+          durationSeconds: 2_780,
+          elevationGainMeters: 40,
+          intervalsDone: 10,
+          note: 'genou ok',
+        },
+      ],
+    ]);
+  });
+
+  it('un refus définitif la retire et le dit ; hors ligne, elle attend', async () => {
+    const gone: unknown[] = [];
+    const refusal = new ApiError({
+      kind: 'server',
+      status: 409,
+      code: 'conflict',
+      message: 'Cette séance est sautée : elle ne se note pas.',
+    });
+    const built = build({
+      training: { logRun: () => Promise.reject(refusal) },
+      onTrainingRunGone: (queued, message) => {
+        gone.push([queued, message]);
+      },
+    });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('gone');
+    expect(gone).toEqual([[action, 'Cette séance est sautée : elle ne se note pas.']]);
+
+    const offline = build({
+      training: { logRun: () => Promise.reject(new ApiError({ kind: 'offline' })) },
+    });
+    await expect(senderOf(offline.deps)(action)).resolves.toBe('unreachable');
+  });
+});
+
 describe('l’autorisation des notifications', () => {
   it('est dite accordée à qui suit l’état', async () => {
     const built = build();

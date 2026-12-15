@@ -337,3 +337,53 @@ describe('les séries d’entraînement dans la file (#331)', () => {
     expect(parseQueue(storage)).toEqual([set(1, 10)]);
   });
 });
+
+describe('la sortie de course dans la file (#332)', () => {
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+  const OTHER_SESSION_ID = '66666666-6666-4666-8666-666666666666';
+
+  function run(sessionId: string, durationSeconds: number): QueuedAction {
+    return {
+      kind: 'training-run',
+      sessionId,
+      distanceMeters: 7_400,
+      durationSeconds,
+      elevationGainMeters: null,
+      intervalsDone: 10,
+      note: 'genou ok',
+    };
+  }
+
+  it('une sortie renvoyée remplace la précédente de la même séance ; les autres restent', () => {
+    const set: QueuedAction = {
+      kind: 'training-set',
+      sessionId: SESSION_ID,
+      sessionExerciseId: '55555555-5555-4555-8555-555555555555',
+      setNumber: 1,
+      reps: 10,
+      loadKg: null,
+      durationSeconds: null,
+      at: '2026-12-30T17:40:00.000Z',
+    };
+    const queue = mergeAction(
+      mergeAction([run(SESSION_ID, 2_780), run(OTHER_SESSION_ID, 1_800)], set),
+      run(SESSION_ID, 2_700),
+    );
+    expect(queue).toEqual([run(OTHER_SESSION_ID, 1_800), set, run(SESSION_ID, 2_700)]);
+  });
+
+  it('un « Fait » de rappel ne retire aucune sortie', () => {
+    const done: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    };
+    expect(mergeAction([run(SESSION_ID, 2_780)], done)).toEqual([run(SESSION_ID, 2_780), done]);
+  });
+
+  it('fait le tour du stockage', async () => {
+    const storage = memoryStorage();
+    await stringifyQueue(storage, [run(SESSION_ID, 2_780)]);
+    expect(parseQueue(storage)).toEqual([run(SESSION_ID, 2_780)]);
+  });
+});

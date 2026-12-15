@@ -100,17 +100,17 @@ const MAX_BLOCK_DURATION_SECONDS = 6 * 3_600;
 
 /** The longest block by distance, and the longest run, in metres. */
 const MAX_BLOCK_DISTANCE_METERS = 100_000;
-const MAX_RUN_DISTANCE_METERS = 300_000;
+export const MAX_RUN_DISTANCE_METERS = 300_000;
 
 /** The longest run, in seconds: two days, an ultra-trail. */
-const MAX_RUN_DURATION_SECONDS = 48 * 3_600;
+export const MAX_RUN_DURATION_SECONDS = 48 * 3_600;
 
 /** The most positive elevation of a run, in metres. */
-const MAX_RUN_ELEVATION_METERS = 20_000;
+export const MAX_RUN_ELEVATION_METERS = 20_000;
 
 /** The most repetitions of a block, and intervals held of a run. */
 const MAX_BLOCK_REPETITIONS = 50;
-const MAX_RUN_INTERVALS = 100;
+export const MAX_RUN_INTERVALS = 100;
 
 /** The longest identifier of an event of the agenda, as Google gives it. */
 const MAX_CALENDAR_EVENT_ID_LENGTH = 1_024;
