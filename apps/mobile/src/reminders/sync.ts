@@ -12,6 +12,7 @@ import {
   type QueuedAction,
   type QueueStorage,
   type SendOutcome,
+  type TrainingRunAction,
   type TrainingSetAction,
 } from './queue';
 
@@ -62,9 +63,11 @@ export interface SyncDeps {
   /** Told how the exact alarms stand, for the Rappels page. */
   onExactAlarm(state: ExactAlarmState): void;
   /** Where the sets of a training session ticked offline are sent (#331). */
-  training?: Pick<TrainingClient, 'logSet'>;
+  training?: Partial<Pick<TrainingClient, 'logSet' | 'logRun'>>;
   /** Told when the server refused a queued set for good: the session's screen says so. */
   onTrainingSetGone?: (action: TrainingSetAction, message: string) => void;
+  /** Told when the server refused a queued run for good (#332): the session's screen says so. */
+  onTrainingRunGone?: (action: TrainingRunAction, message: string) => void;
 }
 
 /**
@@ -108,8 +111,17 @@ function permissionStateOf(answer: {
 export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<SendOutcome> {
   return async (action) => {
     try {
-      if (action.kind === 'training-set') {
-        if (deps.training === undefined) return 'unreachable';
+      if (action.kind === 'training-run') {
+        if (deps.training?.logRun === undefined) return 'unreachable';
+        await deps.training.logRun(action.sessionId, {
+          distanceMeters: action.distanceMeters,
+          durationSeconds: action.durationSeconds,
+          elevationGainMeters: action.elevationGainMeters,
+          intervalsDone: action.intervalsDone,
+          note: action.note,
+        });
+      } else if (action.kind === 'training-set') {
+        if (deps.training?.logSet === undefined) return 'unreachable';
         await deps.training.logSet(action.sessionId, {
           sessionExerciseId: action.sessionExerciseId,
           setNumber: action.setNumber,
@@ -128,6 +140,9 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<Send
       if (isGone(error)) {
         if (action.kind === 'training-set' && error instanceof ApiError) {
           deps.onTrainingSetGone?.(action, failureMessage(error.failure));
+        }
+        if (action.kind === 'training-run' && error instanceof ApiError) {
+          deps.onTrainingRunGone?.(action, failureMessage(error.failure));
         }
         return 'gone';
       }

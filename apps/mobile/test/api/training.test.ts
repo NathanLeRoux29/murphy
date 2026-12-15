@@ -6,6 +6,7 @@ import {
   SQUAT_ID,
   SQUAT_ROW_ID,
   activeProgram,
+  fridayIntervals,
   history,
   knee,
   kneeHistory,
@@ -73,6 +74,20 @@ interface RouteCase {
   expected: unknown;
   nonConforming: () => Response;
 }
+
+/** Friday's intervals, noted: done, with its run. */
+const ranFriday = {
+  ...fridayIntervals,
+  status: 'done' as const,
+  runLog: {
+    sessionId: fridayIntervals.id,
+    distanceMeters: 7_400,
+    durationSeconds: 2_780,
+    elevationGainMeters: null,
+    intervalsDone: null,
+    note: null,
+  },
+};
 
 const routes: RouteCase[] = [
   {
@@ -186,6 +201,16 @@ const routes: RouteCase[] = [
     success: () => json({ conversationId: KNEE_ID, weekNumber: 3 }),
     expected: { conversationId: KNEE_ID, weekNumber: 3 },
     nonConforming: () => json({ conversationId: KNEE_ID }),
+  },
+  {
+    name: 'logRun',
+    args: [fridayIntervals.id, { durationSeconds: 2_780, distanceMeters: 7_400 }],
+    method: 'POST',
+    path: `/training/sessions/${fridayIntervals.id}/run`,
+    body: { durationSeconds: 2_780, distanceMeters: 7_400 },
+    success: () => json(ranFriday),
+    expected: ranFriday,
+    nonConforming: () => json({ session: ranFriday }),
   },
   {
     name: 'reschedule',

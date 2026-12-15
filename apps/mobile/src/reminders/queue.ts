@@ -34,7 +34,8 @@ export type QueuedAction =
       queuedAt?: number | undefined;
       refusedAt?: number | undefined;
     }
-  | TrainingSetAction;
+  | TrainingSetAction
+  | TrainingRunAction;
 
 /**
  * A set of a training session ticked while the server was out of reach (#331): sent again as it
@@ -51,6 +52,23 @@ export interface TrainingSetAction {
   loadKg: number | null;
   durationSeconds: number | null;
   at: string;
+  queuedAt?: number | undefined;
+  refusedAt?: number | undefined;
+}
+
+/**
+ * The run noted on « Ma sortie » while the server was out of reach (#332): sent again as it is —
+ * the server replaces the run of a session, so a replay never notes it twice. A run noted again
+ * for the same session replaces the one queued.
+ */
+export interface TrainingRunAction {
+  kind: 'training-run';
+  sessionId: string;
+  distanceMeters: number | null;
+  durationSeconds: number;
+  elevationGainMeters: number | null;
+  intervalsDone: number | null;
+  note: string | null;
   queuedAt?: number | undefined;
   refusedAt?: number | undefined;
 }
@@ -96,6 +114,17 @@ const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind',
     queuedAt: z.number().optional(),
     refusedAt: z.number().optional(),
   }),
+  z.object({
+    kind: z.literal('training-run'),
+    sessionId: z.string(),
+    distanceMeters: z.number().nullable(),
+    durationSeconds: z.number(),
+    elevationGainMeters: z.number().nullable(),
+    intervalsDone: z.number().nullable(),
+    note: z.string().nullable(),
+    queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
+  }),
 ]);
 
 const storedQueueSchema = z.array(storedActionSchema);
@@ -105,6 +134,13 @@ const storedQueueSchema = z.array(storedActionSchema);
  * the same timer, or the same set of the same exercise of a session.
  */
 function sameOccurrence(left: QueuedAction, right: QueuedAction): boolean {
+  if (left.kind === 'training-run' || right.kind === 'training-run') {
+    return (
+      left.kind === 'training-run' &&
+      right.kind === 'training-run' &&
+      left.sessionId === right.sessionId
+    );
+  }
   if (left.kind === 'training-set' || right.kind === 'training-set') {
     return (
       left.kind === 'training-set' &&
@@ -136,6 +172,7 @@ export function mergeAction(queue: readonly QueuedAction[], action: QueuedAction
       return (
         known.kind === 'timer-cancel' ||
         known.kind === 'training-set' ||
+        known.kind === 'training-run' ||
         known.reminderId !== action.reminderId
       );
     }
