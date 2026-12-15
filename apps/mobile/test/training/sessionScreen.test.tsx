@@ -926,6 +926,27 @@ describe('sortie de course (#332)', () => {
     expect(queuedTrainingRun(intervals.id)).toBeNull();
   });
 
+  it('une sortie en file refusée au rejeu le dit, et peut se noter de nouveau', async () => {
+    const state = runServer({ logRun: offline });
+    await openForm(state);
+    await fill(/^Durée/, '30');
+    await press('Enregistrer ma sortie');
+    await screen.findByText('Ma sortie · en attente d’envoi');
+
+    state.logRun = () =>
+      envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(
+      await screen.findByText('Sortie non notée : Cette séance est sautée : elle ne se note pas.'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Ma sortie · en attente d’envoi')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Noter ma sortie' })).toBeOnTheScreen();
+    expect(queuedTrainingRun(intervals.id)).toBeNull();
+  });
+
   it('une course faite montre sa sortie notée, sans bouton pour la noter', async () => {
     await openSession(
       runServer({
