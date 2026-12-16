@@ -567,7 +567,8 @@ describe('onglet Semaine', () => {
   it('relit la page quand elle revient au premier plan', async () => {
     const requests = await openScreen();
     const reads = () => requests.filter((request) => request.path === '/training/program').length;
-    expect(reads()).toBe(1);
+    // La page, et le bilan de la semaine (#336) au démarrage.
+    expect(reads()).toBe(2);
 
     await act(() => {
       router.push('/settings');
@@ -577,7 +578,7 @@ describe('onglet Semaine', () => {
     });
 
     await waitFor(() => {
-      expect(reads()).toBe(2);
+      expect(reads()).toBe(3);
     });
   });
 

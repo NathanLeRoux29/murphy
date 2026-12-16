@@ -209,7 +209,11 @@ describe('navigation des réglages', () => {
       .getAllByRole('button')
       .map((element) => element.props['accessibilityLabel'] as string);
     expect(names.indexOf('Mémoire, 23 faits sur 100')).toBe(names.indexOf('Personnalité') + 1);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${URL}/memory`);
+    // La première lecture de l'écran ; celles du bilan de la semaine (#336) partent du démarrage.
+    const screenReads = fetchMock.mock.calls
+      .map(([input]) => input as string)
+      .filter((input) => !input.startsWith(`${URL}/training/`));
+    expect(screenReads[0]).toBe(`${URL}/memory`);
     expect(flatStyle(memory).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
   });
 
