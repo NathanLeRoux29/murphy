@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { addDays, GREETING_PERIODS, type GreetingPeriod } from '@murphy/shared';
+import {
+  addDays,
+  GREETING_PERIODS,
+  type GreetingPeriod,
+  type TrainingExercise,
+} from '@murphy/shared';
 import type { LogStream } from '../src/app.js';
 import { createDb } from '../src/db/client.js';
 import { GREETING_MARKER } from '../src/greetings/instructions.js';
@@ -258,6 +263,32 @@ export const E2E_TRAINING_PROGRAM_REPLY =
 /** Murphy's reply when the program was refused. */
 const E2E_TRAINING_REFUSED_REPLY = 'Je n’ai pas pu te proposer de programme.';
 
+/**
+ * The one entry of the catalog of the e2e server: the squat of the program the fake model
+ * proposes points to it, so that the session's screen opens its sheet. An entry Murphy added: no
+ * drawing, no license, nothing downloaded.
+ */
+export const E2E_SQUAT_EXERCISE_ID = '6b0e3c1a-2f4d-4e8b-9a7c-5d1e2f3a4b5c';
+const E2E_SQUAT_EXERCISE: TrainingExercise = {
+  id: E2E_SQUAT_EXERCISE_ID,
+  slug: 'squat-avec-halteres',
+  name: 'Squat avec haltères',
+  translated: true,
+  primaryMuscles: ['quadriceps'],
+  secondaryMuscles: ['fessiers'],
+  equipment: ['haltères'],
+  level: 'beginner',
+  source: 'murphy',
+  steps: [
+    'Debout, pieds écartés de la largeur des hanches, un haltère dans chaque main.',
+    'Descends en poussant les hanches vers l’arrière, le dos droit.',
+    'Remonte en poussant dans les talons.',
+  ],
+  mistakes: ['Laisser les genoux rentrer vers l’intérieur.'],
+  images: null,
+  license: null,
+};
+
 /** The arguments of the program the fake model proposes, from `today` (`YYYY-MM-DD`). */
 function trainingProgramArguments(today: string): string {
   return JSON.stringify({
@@ -294,7 +325,7 @@ function trainingProgramArguments(today: string): string {
         why: 'Le renfo du genou.',
         exercises: [
           {
-            exerciseId: null,
+            exerciseId: E2E_SQUAT_EXERCISE_ID,
             name: 'Squat avec haltères',
             sets: 3,
             reps: 10,
@@ -1134,6 +1165,8 @@ export async function startE2eServer({
       recoverInterrupted: false,
     });
     stored.googleConnection.save({ refreshToken, scope: FAKE_GOOGLE_CALENDAR_SCOPE });
+    // The catalog holds the squat of the program the fake model proposes: its sheet opens.
+    stored.exercises.save([{ exercise: E2E_SQUAT_EXERCISE, english: null }]);
     stored.close();
     running = await startServer(
       {

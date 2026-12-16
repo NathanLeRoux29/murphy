@@ -1,0 +1,41 @@
+# Sous-parcours : crée le programme d'entraînement du faux modèle depuis une discussion neuve
+# (E2E_TRAINING_PROGRAM_TRIGGER, dans apps/server/test/e2eServer.ts), puis ouvre la page
+# Entraînement sur sa semaine 1. Le programme commence le jour même du serveur : « Salle · bas du
+# corps » le lendemain, « Footing » trois jours après. Un programme laissé par un passage précédent
+# est archivé et remplacé : la suite ne dépend pas de ce que les passages précédents ont laissé.
+# L'appelant a déjà enregistré les Réglages.
+appId: dev.murphy.app
+---
+# Toujours une discussion neuve : depuis « Nouvelle discussion », l'envoi ouvre la discussion créée
+# et le clavier se ferme.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: construis mon programme
+- tapOn: Envoyer
+# Pas de hideKeyboard : l'envoi a fermé le clavier, et sans clavier ouvert, Android le prend pour
+# un retour.
+- extendedWaitUntil:
+    visible:
+      id: action-card-confirm
+      text: Créer le programme
+    timeout: 30000
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Programme créé : Remise en forme → trail 25 km\. Ouvrir le détail'
+    timeout: 20000
+# La page Entraînement, par le menu des outils.
+- tapOn: Ouvrir les outils
+- tapOn:
+    id: tools-training-icon
+- extendedWaitUntil:
+    visible:
+      id: training-content
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Salle · bas du corps
+    timeout: 10000
+- assertVisible: Footing

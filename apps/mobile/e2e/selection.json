@@ -12,7 +12,7 @@
     "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran",
     "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages",
     "listes": "Cartes des listes dans la discussion : carte d’action, « Voir la liste », suppression confirmée, compteur du menu",
-    "entrainement": "Cartes de l’entraînement dans la discussion : « Créer le programme », « Voir la semaine type », création confirmée"
+    "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -44,11 +44,11 @@
     "apps/mobile/src/app/memory.tsx": ["memoire"],
     "apps/mobile/src/app/personality.tsx": ["reglages"],
     "apps/mobile/src/app/credits.tsx": ["reglages"],
-    "apps/mobile/src/app/exercises/": ["reglages"],
-    "apps/mobile/src/components/ExerciseDrawings.tsx": ["reglages"],
-    "apps/mobile/src/components/ExerciseSheet.tsx": ["reglages"],
-    "apps/mobile/src/format/exerciseDrawing.ts": ["reglages"],
-    "apps/mobile/src/components/useScreenReader.ts": ["reglages"],
+    "apps/mobile/src/app/exercises/": ["reglages", "entrainement"],
+    "apps/mobile/src/components/ExerciseDrawings.tsx": ["reglages", "entrainement"],
+    "apps/mobile/src/components/ExerciseSheet.tsx": ["reglages", "entrainement"],
+    "apps/mobile/src/format/exerciseDrawing.ts": ["reglages", "entrainement"],
+    "apps/mobile/src/components/useScreenReader.ts": ["reglages", "entrainement"],
     "apps/mobile/src/app/(drawer)/index.tsx": [
       "discussion",
       "sources",
@@ -100,7 +100,8 @@
       "outils",
       "photos",
       "agenda",
-      "listes"
+      "listes",
+      "entrainement"
     ],
     "apps/mobile/src/components/IssueEditPanel.tsx": [
       "discussion",
@@ -121,7 +122,8 @@
       "outils",
       "photos",
       "agenda",
-      "listes"
+      "listes",
+      "entrainement"
     ],
     "apps/mobile/src/format/actionCard.ts": [
       "discussion",
@@ -144,7 +146,8 @@
       "photos",
       "agenda",
       "hors-ligne",
-      "listes"
+      "listes",
+      "entrainement"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -177,7 +180,8 @@
       "photos",
       "agenda",
       "listes",
-      "reglages"
+      "reglages",
+      "entrainement"
     ],
     "apps/mobile/src/components/Chevron.tsx": [
       "discussion",
@@ -555,23 +559,23 @@
       "listes"
     ],
     "apps/mobile/src/format/training.ts": ["*"],
-    "apps/mobile/src/app/(drawer)/training.tsx": ["listes"],
-    "apps/mobile/src/components/LineChart.tsx": ["listes"],
-    "apps/mobile/src/components/StartDiscussionButton.tsx": ["listes"],
-    "apps/mobile/src/components/TrainingHistory.tsx": ["listes"],
-    "apps/mobile/src/components/TrainingPainPanel.tsx": ["listes"],
-    "apps/mobile/src/components/TrainingParts.tsx": ["listes"],
-    "apps/mobile/src/components/TrainingProfile.tsx": ["listes"],
-    "apps/mobile/src/components/TrainingWeek.tsx": ["listes"],
-    "apps/mobile/src/app/sessions/": ["listes"],
-    "apps/mobile/src/components/TrainingSession.tsx": ["listes"],
-    "apps/mobile/src/components/TrainingRun.tsx": ["listes"],
-    "apps/mobile/src/components/TrainingSessionMenu.tsx": ["listes"],
-    "apps/mobile/src/app/feeling/": ["listes"],
-    "apps/mobile/src/components/TrainingFeeling.tsx": ["listes"],
-    "apps/mobile/src/format/trainingSession.ts": ["listes"],
-    "apps/mobile/src/format/trainingRun.ts": ["listes"],
-    "apps/mobile/src/components/useFocusLoad.ts": ["listes"]
+    "apps/mobile/src/app/(drawer)/training.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/LineChart.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/StartDiscussionButton.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingHistory.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingPainPanel.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingParts.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingProfile.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingWeek.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/app/sessions/": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingSession.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingRun.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingSessionMenu.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/app/feeling/": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingFeeling.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/format/trainingSession.ts": ["listes", "entrainement"],
+    "apps/mobile/src/format/trainingRun.ts": ["listes", "entrainement"],
+    "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement"]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",
@@ -596,6 +600,8 @@
     "accueil-dodo.yaml": 48,
     "hors-ligne.yaml": 30,
     "entrainement-cartes.yaml": 90,
+    "entrainement-deplacer.yaml": 100,
+    "entrainement-seance.yaml": 150,
     "listes-cartes.yaml": 100,
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,

@@ -1,0 +1,119 @@
+# Une séance de salle, de bout en bout (#338) : le programme du faux modèle créé depuis la
+# discussion, la séance « Salle · bas du corps » ouverte depuis la semaine, la fiche du squat (une
+# entrée du catalogue du serveur de bout en bout, E2E_SQUAT_EXERCISE_ID, avec le conseil pour la
+# douleur lu dans la séance), les trois séries cochées, puis « Terminer la séance » et
+# « C’était comment ? » : « Enregistrer » ouvre la discussion de la semaine où Murphy réagit, et la
+# semaine marque la séance « Fait ».
+appId: dev.murphy.app
+name: Séance, fiche d’exercice et ressenti
+tags:
+  - entrainement
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- runFlow: common/programme-entrainement.yaml
+
+# La séance de salle.
+- tapOn: Salle · bas du corps
+- extendedWaitUntil:
+    visible:
+      id: session-content
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Squat avec haltères, ouvrir la fiche
+    timeout: 10000
+- assertVisible: Squat avec haltères, série 1 faite
+- takeScreenshot: entrainement-seance
+
+# La fiche de l'exercice : le mouvement, ce qu'il faut éviter et le conseil de la séance.
+- tapOn: Squat avec haltères, ouvrir la fiche
+- extendedWaitUntil:
+    visible:
+      id: exercise-content
+    timeout: 15000
+- assertVisible: Le mouvement
+- assertVisible: 'Remonte en poussant dans les talons\.'
+- scrollUntilVisible:
+    element:
+      id: exercise-pain-tip
+      text: 'Descends tant que le genou reste sous 3/10\.'
+    direction: DOWN
+    timeout: 10000
+- takeScreenshot: entrainement-fiche-exercice
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: session-content
+    timeout: 10000
+
+# Les trois séries cochées, chacune notée par le serveur.
+- tapOn: Squat avec haltères, série 1 faite
+- extendedWaitUntil:
+    visible:
+      text: Squat avec haltères, série 1 faite
+      checked: true
+    timeout: 10000
+# Le repos part une fois la série notée.
+- extendedWaitUntil:
+    visible:
+      id: session-rest
+    timeout: 10000
+- tapOn: Squat avec haltères, série 2 faite
+- extendedWaitUntil:
+    visible:
+      text: Squat avec haltères, série 2 faite
+      checked: true
+    timeout: 10000
+- tapOn: Squat avec haltères, série 3 faite
+- extendedWaitUntil:
+    visible:
+      text: Squat avec haltères, série 3 faite
+      checked: true
+    timeout: 10000
+- takeScreenshot: entrainement-series-cochees
+
+# « Terminer la séance » ouvre « C’était comment ? ».
+- scrollUntilVisible:
+    element: Terminer la séance
+    direction: DOWN
+    timeout: 10000
+- tapOn: Terminer la séance
+- extendedWaitUntil:
+    visible:
+      id: feeling-content
+    timeout: 15000
+- assertVisible: 'C’était comment \?'
+- tapOn: Difficulté 6 sur 10
+- assertVisible:
+    text: Difficulté 6 sur 10
+    checked: true
+- tapOn: En forme
+- assertVisible:
+    text: En forme
+    checked: true
+- takeScreenshot: entrainement-ressenti
+- scrollUntilVisible:
+    element: Enregistrer
+    direction: DOWN
+    timeout: 10000
+- tapOn: Enregistrer
+# La discussion de la semaine s'ouvre à la place, et Murphy y réagit.
+- extendedWaitUntil:
+    visible: '.*Ceci est une réponse de test.*'
+    timeout: 30000
+- takeScreenshot: entrainement-reaction
+
+# La semaine marque la séance faite.
+- tapOn: Ouvrir les outils
+- tapOn:
+    id: tools-training-icon
+- extendedWaitUntil:
+    visible:
+      id: training-content
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Fait
+    timeout: 10000
+- takeScreenshot: entrainement-seance-faite

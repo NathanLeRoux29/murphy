@@ -624,6 +624,17 @@ describe('menu ⋮ de la séance', () => {
     expect(screen.getByRole('button', { name: 'jeudi 31' })).toBeEnabled();
   });
 
+  it('nomme chaque jour par son état, et le bouton qui déplace, pour les parcours e2e', async () => {
+    await openMenu();
+
+    expect(screen.getAllByTestId('session-move-day-past')).toHaveLength(2);
+    expect(screen.getByTestId('session-move-day-current')).toBeDisabled();
+    expect(screen.getByTestId('session-move-day-busy')).toBeDisabled();
+    const [firstFree] = screen.getAllByTestId('session-move-day-free');
+    expect(firstFree).toHaveProp('accessibilityLabel', 'jeudi 31');
+    expect(screen.getByTestId('session-move-confirm')).toBeDisabled();
+  });
+
   it('déplace en renvoyant l’heure ; l’avis s’efface après quelques secondes', async () => {
     const state = defaultServer();
     const requests = await openMenu({

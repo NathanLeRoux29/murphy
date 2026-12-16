@@ -99,6 +99,7 @@ export function TrainingSessionMenu({
                 return (
                   <Pressable
                     key={target.day}
+                    testID={`session-move-day-${target.state}`}
                     accessibilityRole="button"
                     accessibilityLabel={targetLabel(target)}
                     accessibilityState={{ disabled: off || busy, selected: chosen }}
@@ -155,6 +156,7 @@ export function TrainingSessionMenu({
               />
             )}
             <Pressable
+              testID="session-move-confirm"
               accessibilityRole="button"
               accessibilityLabel={moveButtonLabel(day ?? session.day, time)}
               accessibilityState={{ disabled: !canMove || busy, busy }}
