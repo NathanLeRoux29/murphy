@@ -3988,19 +3988,22 @@ describe('tour lancé par l’appli (#333)', () => {
     expect(countRequests(harness, 'POST', TURN_PATH)).toBe(1);
   });
 
-  it('un tour déjà fait ou en cours (409) : rien d’affiché en erreur, la discussion est relue', async () => {
-    const harness = setupTurn(() => envelope(409, 'conflict', 'Murphy a déjà répondu.'));
+  it.each(['Murphy a déjà répondu.', 'Ce programme n’est plus en cours.'])(
+    'un tour refusé (409, « %s ») : le message du serveur est dit, la discussion est relue (#336)',
+    async (message) => {
+      const harness = setupTurn(() => envelope(409, 'conflict', message));
 
-    await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });
+      await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });
 
-    await waitFor(() => {
-      expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(2);
-    });
-    expect(harness.store.getState().error).toBeNull();
-    expect(harness.store.getState().replying).toBe(false);
-    expect(shown(harness.store)).toEqual([
-      ['user', 'Une recette de crêpes ?', 'complete'],
-      ['assistant', 'Voici…', 'complete'],
-    ]);
-  });
+      await waitFor(() => {
+        expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(2);
+      });
+      expect(harness.store.getState().error).toBe(message);
+      expect(harness.store.getState().replying).toBe(false);
+      expect(shown(harness.store)).toEqual([
+        ['user', 'Une recette de crêpes ?', 'complete'],
+        ['assistant', 'Voici…', 'complete'],
+      ]);
+    },
+  );
 });

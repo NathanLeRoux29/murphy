@@ -577,3 +577,27 @@ describe('toucher la notification du lendemain matin (#335)', () => {
     expect(built.actions).toEqual([]);
   });
 });
+
+describe('toucher la notification du bilan de la semaine (#336)', () => {
+  const reviewData = { murphy: 'training-review', weekday: 0, time: '19:00' };
+
+  it('ouvre le bilan, et attend qu’il soit lancé', async () => {
+    const built = deps();
+    let reviews = 0;
+    built.openWeekReview = () => {
+      reviews += 1;
+      return Promise.resolve();
+    };
+    await expect(
+      respondToData(reviewData, 'expo.modules.notifications.actions.DEFAULT', built),
+    ).resolves.toBe('opened');
+    expect(reviews).toBe(1);
+    expect(built.opened).toBe(0);
+    expect(built.trainingOpened).toBe(0);
+    expect(built.actions).toEqual([]);
+  });
+
+  it('sans ouverture du bilan branchée, ne fait rien', async () => {
+    await expect(respondToData(reviewData, null, deps())).resolves.toBe('ignored');
+  });
+});

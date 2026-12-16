@@ -7,6 +7,7 @@ import {
   type NotificationAction,
   type NotificationChannelInput,
   type NotificationContentInput,
+  type WeeklyTriggerInput,
 } from 'expo-notifications';
 
 import {
@@ -37,7 +38,8 @@ export interface NotificationsModule {
     /** The stable key of the occurrence: scheduling under it replaces a previous one. */
     identifier?: string;
     content: NotificationContentInput;
-    trigger: DateTriggerInput;
+    /** A date for the reminders, the timers and the next morning; a week for the review (#336). */
+    trigger: DateTriggerInput | WeeklyTriggerInput;
   }): Promise<string>;
   cancelScheduledNotificationAsync(id: string): Promise<void>;
   deleteNotificationChannelAsync(id: string): Promise<void>;

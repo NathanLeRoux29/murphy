@@ -28,7 +28,7 @@ import {
   type StreamHandlers,
 } from '../api/stream';
 import { systemTimers } from '../api/timers';
-import { syncAppReminders } from '../reminders/app';
+import { syncAppReminders, syncTrainingReview } from '../reminders/app';
 import { deletePhotoFile, readPhotoBytes, type LocalPhoto } from '../photos/files';
 import { MESSAGE_PHOTOS_GONE, photosGone } from '../photos/notices';
 import { useConversationStore } from './conversations';
@@ -1428,11 +1428,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             previousStatus: null,
             onFailure(failure) {
               remove(replyKey);
-              if (failure.kind === 'server' && failure.status === 409) {
-                void read();
-                return;
-              }
               fail(failure, conversationId);
+              // 409 : un tour déjà fait ou en cours, ou une semaine qui n'est plus celle du
+              // programme (#336). La discussion est relue pour montrer où en est le serveur ; son
+              // message reste à l'écran.
+              if (failure.kind === 'server' && failure.status === 409) void read(true);
             },
           },
           (handlers) => startTrainingTurn(deps.stream, conversationId, request, handlers),
@@ -1558,6 +1558,8 @@ export const useMessageStore = createMessageStore({
   },
   onReplyComplete() {
     void syncAppReminders();
+    // Murphy a pu changer le jour du bilan ou archiver le programme (#336).
+    void syncTrainingReview();
   },
 });
 

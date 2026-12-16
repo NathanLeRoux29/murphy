@@ -554,18 +554,7 @@
       "hors-ligne",
       "listes"
     ],
-    "apps/mobile/src/format/training.ts": [
-      "discussion",
-      "sources",
-      "recherche",
-      "memoire",
-      "signaler",
-      "outils",
-      "photos",
-      "agenda",
-      "hors-ligne",
-      "listes"
-    ],
+    "apps/mobile/src/format/training.ts": ["*"],
     "apps/mobile/src/app/(drawer)/training.tsx": ["listes"],
     "apps/mobile/src/components/LineChart.tsx": ["listes"],
     "apps/mobile/src/components/StartDiscussionButton.tsx": ["listes"],

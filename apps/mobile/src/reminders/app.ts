@@ -5,6 +5,7 @@ import { Alert, AppState, Platform } from 'react-native';
 
 import type { TrainingPain, TrainingSessionDetail } from '@murphy/shared';
 
+import type { TrainingTurnResult } from '../state/trainingTurn';
 import { remindersApi, trainingApi } from '../api';
 import { scheduleNextMorning } from './nextMorning';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
@@ -20,6 +21,7 @@ import {
 } from './sync';
 import { setRemindersExactAlarm, setRemindersPermission } from './state';
 import { snoozeStandInContent, permissionExplanation } from './texts';
+import { alignWeekReview, weekReviewOf } from './weekReview';
 
 /**
  * The app's own wiring of the reminders' notifications: the real module of `expo-notifications`,
@@ -201,9 +203,34 @@ async function scheduleSnoozeStandIn(
   return () => notifications.cancelScheduledNotificationAsync(identifier);
 }
 
+/**
+ * How the review of the week opens (#336): `openTrainingTurn`, given by the root layout. It is not
+ * imported here: the background task of the buttons loads this module, and must not load the
+ * conversations with it. Before the layout gives it, a touch on the review does nothing.
+ */
+let weekReviewOpener: (() => Promise<TrainingTurnResult>) | undefined;
+
+export function setWeekReviewOpener(open: (() => Promise<TrainingTurnResult>) | undefined): void {
+  weekReviewOpener = open;
+}
+
+/** The touch on the review of the week: the turn launched, or the reason it was not, said. */
+async function openWeekReview(): Promise<void> {
+  const open = weekReviewOpener;
+  if (open === undefined) return;
+  let result: TrainingTurnResult;
+  try {
+    result = await open();
+  } catch {
+    result = { ok: false, message: 'Murphy n’a pas pu lancer le bilan.' };
+  }
+  if (!result.ok) Alert.alert('Bilan de la semaine', result.message);
+}
+
 /** What a touch on a notification does, wired to the real app. */
 export function respondDeps(): RespondDeps {
   return {
+    openWeekReview,
     openPage: () => {
       router.push('/reminders');
     },
@@ -274,6 +301,28 @@ export async function syncAppReminders(): Promise<void> {
     await runner.sync();
   } catch {
     // Jamais au propriétaire : la synchronisation suivante refera l'essai.
+  }
+}
+
+/**
+ * Aligns the notification of the review of the week (#336) on the active program and the profile:
+ * at the start-up, at the return to the foreground and after a reply of Murphy's, who may change
+ * the profile or archive the program. Behind the synchronisation's lock. Never throws: out of
+ * reach, the phone keeps what it has. A review scheduled asks the notification permission, like a
+ * reminder does.
+ */
+export async function syncTrainingReview(): Promise<void> {
+  try {
+    const [active, profile] = await Promise.all([
+      trainingApi.getProgram(),
+      trainingApi.getProfile(),
+    ]);
+    const review = weekReviewOf(active, profile);
+    await runner.locked(() => alignWeekReview({ notifications }, review));
+    // Non attendue, comme dans la synchronisation : la question attend le propriétaire.
+    if (review !== null) void askReminderPermissions(syncDeps).catch(() => undefined);
+  } catch {
+    // Jamais au propriétaire : la prochaine synchronisation refera l'essai.
   }
 }
 

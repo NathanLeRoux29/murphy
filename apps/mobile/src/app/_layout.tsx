@@ -11,10 +11,17 @@ import { offlineBannerLayout } from '../components/OfflineBanner';
 import { StartupSplash } from '../components/StartupSplash';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
-import { handleInitialResponse, startReminders, syncAppReminders } from '../reminders/app';
+import {
+  handleInitialResponse,
+  setWeekReviewOpener,
+  startReminders,
+  syncAppReminders,
+  syncTrainingReview,
+} from '../reminders/app';
 import { listenForeground, useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
+import { openTrainingTurn } from '../state/trainingTurn';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
 
 // Appelés hors du composant, comme le recommande Expo : sinon l'écran de démarrage peut déjà être caché.
@@ -24,6 +31,9 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
   // Le fond natif est déjà noir (`backgroundColor` dans app.json) : rien d'autre à faire.
 });
+// Le toucher du bilan de la semaine (#336) ouvre la discussion de la semaine et y lance le bilan :
+// branché ici, avant la réponse initiale d'une appli ouverte par la notification.
+setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
 
 /**
  * Reads the conversation list once the settings are known and after each change of the settings;
@@ -33,8 +43,9 @@ function useRefresh(settings: Settings | null | undefined): void {
   useEffect(() => {
     if (settings != null) {
       void useConversationStore.getState().refreshList();
-      // Les notifications programmées suivent ce que le serveur garde (#281).
+      // Les notifications programmées suivent ce que le serveur garde (#281), le bilan aussi (#336).
       void syncAppReminders();
+      void syncTrainingReview();
     }
   }, [settings]);
   useEffect(() => {
@@ -49,6 +60,7 @@ function useRefresh(settings: Settings | null | undefined): void {
           useMessageStore.getState().resumeActionWatch('background');
           void refresh();
           void syncAppReminders();
+          void syncTrainingReview();
         },
         // In the background, a running action is no longer read again: it is at the return.
         () => {

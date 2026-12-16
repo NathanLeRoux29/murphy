@@ -26,6 +26,11 @@ export interface RespondDeps {
   openPage(): void;
   /** Opens the Entraînement page (`/training`): the body of the next morning's notification. */
   openTraining?(): void;
+  /**
+   * Opens the conversation of the week and launches the review there (#336): the body of the
+   * review's notification. Never throws: a failure is told to the owner.
+   */
+  openWeekReview?(): Promise<void>;
   /** Sends the action now, or queues it (`act` below). The title is the notification's own. */
   act(action: QueuedAction, meta?: { title?: string }): Promise<void>;
   /** Closes the notification that was touched. */
@@ -71,6 +76,13 @@ function morningOfData(data: unknown): { painId: string; sessionId: string } | u
     typeof sessionId === 'string'
     ? { painId, sessionId }
     : undefined;
+}
+
+/** Whether the data are the ones of the review of the week (#336), the app's own. */
+function isWeekReview(data: unknown): boolean {
+  if (typeof data !== 'object' || data === null) return false;
+  const { murphy } = data as Record<string, unknown>;
+  return murphy === 'training-review';
 }
 
 /** The buttons of the next morning's notification, and the answer each one gives. */
@@ -135,6 +147,10 @@ export async function respondToData(
       return 'acted';
     }
     deps.openTraining?.();
+    return 'opened';
+  }
+  if (isWeekReview(data) && deps.openWeekReview !== undefined) {
+    await deps.openWeekReview();
     return 'opened';
   }
   return 'ignored';
