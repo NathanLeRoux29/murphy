@@ -13,6 +13,7 @@ import {
   handleInitialResponse,
   remindersSyncDeps,
   respondDeps,
+  scheduleTrainingNextMorning,
   startReminders,
   SYNC_WAIT_MS,
   syncAppReminders,
@@ -388,6 +389,59 @@ describe('les touches sur les notifications, via les dépendances de réponse', 
     // L'arrêt est envoyé, la notification refermée, puis la synchronisation suit.
     expect(seen.map(pathOf)).toEqual([`/timers/${TIMER_ID}/cancel`, '/reminders', '/timers']);
     expect(dismissed).toEqual(['scheduled-1']);
+  });
+});
+
+describe('la notification du lendemain matin (#335)', () => {
+  const PAIN_ID = '77777777-7777-4777-8777-777777777777';
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+  const morning = (actionIdentifier: string) => ({
+    actionIdentifier,
+    notification: {
+      request: {
+        identifier: `scheduled-${actionIdentifier}`,
+        content: { data: { murphy: 'training-morning', painId: PAIN_ID, sessionId: SESSION_ID } },
+      },
+    },
+  });
+
+  it('« Moins bien » hors ligne : la réponse attend dans la file, la notification se referme', async () => {
+    const deps = respondDeps();
+    const dismissed: string[] = [];
+    deps.dismiss = (id) => {
+      dismissed.push(id);
+      return Promise.resolve();
+    };
+    await respondToResponse(morning('worse'), deps);
+    const queue = JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]') as unknown[];
+    expect(queue).toEqual([
+      expect.objectContaining({
+        kind: 'training-morning',
+        painId: PAIN_ID,
+        sessionId: SESSION_ID,
+        value: 'worse',
+      }),
+    ]);
+    expect(dismissed).toEqual(['scheduled-worse']);
+  });
+
+  it('le corps ouvre la page Entraînement', async () => {
+    await respondToResponse(morning(ExpoNotifications.DEFAULT_ACTION_IDENTIFIER), respondDeps());
+    expect(router.push).toHaveBeenCalledWith('/training');
+  });
+
+  it('la programmation ne lève jamais : sans notification, le ressenti reste enregistré', async () => {
+    const schedule = jest
+      .spyOn(ExpoNotifications, 'scheduleNotificationAsync')
+      .mockRejectedValueOnce(new Error('refusé'));
+    await expect(
+      scheduleTrainingNextMorning(
+        { id: SESSION_ID, day: '2026-12-30', painsDuring: [{ painId: PAIN_ID, value: 3 }] },
+        [{ id: PAIN_ID, zone: 'Genou droit' }],
+      ),
+    ).resolves.toBeUndefined();
+    expect(schedule).toHaveBeenCalledTimes(1);
+    schedule.mockRestore();
   });
 });
 

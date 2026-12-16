@@ -24,6 +24,8 @@ export const RESPONSE_TASK = 'murphy-reminders-response';
 export interface RespondDeps {
   /** Opens the Rappels page (`/reminders`). */
   openPage(): void;
+  /** Opens the Entraînement page (`/training`): the body of the next morning's notification. */
+  openTraining?(): void;
   /** Sends the action now, or queues it (`act` below). The title is the notification's own. */
   act(action: QueuedAction, meta?: { title?: string }): Promise<void>;
   /** Closes the notification that was touched. */
@@ -59,6 +61,24 @@ function timerOfData(data: unknown): string | undefined {
   const { murphy, timerId } = data as Record<string, unknown>;
   return murphy === 'timer' && typeof timerId === 'string' ? timerId : undefined;
 }
+
+/** The pain and session the next morning's data speak of, when they are the app's own. */
+function morningOfData(data: unknown): { painId: string; sessionId: string } | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { murphy, painId, sessionId } = data as Record<string, unknown>;
+  return murphy === 'training-morning' &&
+    typeof painId === 'string' &&
+    typeof sessionId === 'string'
+    ? { painId, sessionId }
+    : undefined;
+}
+
+/** The buttons of the next morning's notification, and the answer each one gives. */
+const MORNING_ANSWERS: ReadonlyMap<string, 'better' | 'same' | 'worse'> = new Map([
+  ['better', 'better'],
+  ['same', 'same'],
+  ['worse', 'worse'],
+]);
 
 /**
  * Handles one touch on a notification: a button sends its action and closes the notification,
@@ -103,6 +123,18 @@ export async function respondToData(
       return 'acted';
     }
     deps.openPage();
+    return 'opened';
+  }
+  const morning = morningOfData(data);
+  if (morning !== undefined) {
+    const value = MORNING_ANSWERS.get(actionIdentifier ?? '');
+    if (value !== undefined) {
+      // Le moment de la réponse part avec elle : rejouée plus tard, elle garde l'heure du matin.
+      await deps.act({ kind: 'training-morning', ...morning, value, at: new Date().toISOString() });
+      if (notificationId !== '') await deps.dismiss(notificationId);
+      return 'acted';
+    }
+    deps.openTraining?.();
     return 'opened';
   }
   return 'ignored';

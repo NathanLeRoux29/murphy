@@ -490,3 +490,53 @@ describe('les plafonds de la file : un pour les rappels, un pour l’entraîneme
     expect(parseQueue(storage)).toEqual([...stored, set(20)]);
   });
 });
+
+describe('la réponse du lendemain matin dans la file (#335)', () => {
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+  const PAIN_ID = '77777777-7777-4777-8777-777777777777';
+  const OTHER_PAIN_ID = '88888888-8888-4888-8888-888888888888';
+
+  function morning(painId: string, value: 'better' | 'same' | 'worse'): QueuedAction {
+    return {
+      kind: 'training-morning',
+      painId,
+      sessionId: SESSION_ID,
+      value,
+      at: '2026-12-31T07:20:00.000Z',
+    };
+  }
+
+  it('une réponse donnée de nouveau remplace la précédente de la même douleur et de la même séance', () => {
+    const queue = mergeAction(
+      mergeAction([morning(PAIN_ID, 'worse')], morning(OTHER_PAIN_ID, 'same')),
+      morning(PAIN_ID, 'better'),
+    );
+    expect(queue).toEqual([morning(OTHER_PAIN_ID, 'same'), morning(PAIN_ID, 'better')]);
+  });
+
+  it('un « Fait » de rappel ne retire aucune réponse du lendemain', () => {
+    const done: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    };
+    expect(mergeAction([morning(PAIN_ID, 'same')], done)).toEqual([morning(PAIN_ID, 'same'), done]);
+  });
+
+  it('compte avec l’entraînement, pas avec les rappels', () => {
+    const reminders = Array.from({ length: 50 }, (_, index) =>
+      snooze(10, new Date(Date.UTC(2026, 11, 1, 8) + index * 3_600_000).toISOString()),
+    );
+    const queue = [morning(PAIN_ID, 'same'), ...reminders].reduce<QueuedAction[]>(
+      (kept, action) => capQueue(mergeAction(kept, action)),
+      [],
+    );
+    expect(queue).toEqual([morning(PAIN_ID, 'same'), ...reminders]);
+  });
+
+  it('fait le tour du stockage', async () => {
+    const storage = memoryStorage();
+    await stringifyQueue(storage, [morning(PAIN_ID, 'worse')]);
+    expect(parseQueue(storage)).toEqual([morning(PAIN_ID, 'worse')]);
+  });
+});

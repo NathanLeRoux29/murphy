@@ -62,8 +62,11 @@ export interface SyncDeps {
   onPermission(state: PermissionState, canAskAgain: boolean): void;
   /** Told how the exact alarms stand, for the Rappels page. */
   onExactAlarm(state: ExactAlarmState): void;
-  /** Where the sets of a training session ticked offline are sent (#331). */
-  training?: Partial<Pick<TrainingClient, 'logSet' | 'logRun'>>;
+  /**
+   * Where the training's actions queued offline are sent: the sets (#331), the runs (#332) and
+   * the answers of the next morning (#335).
+   */
+  training?: Partial<Pick<TrainingClient, 'logSet' | 'logRun' | 'answerNextMorning'>>;
   /** Told when the server refused a queued set for good: the session's screen says so. */
   onTrainingSetGone?: (action: TrainingSetAction, message: string) => void;
   /** Told when the server refused a queued run for good (#332): the session's screen says so. */
@@ -111,7 +114,15 @@ function permissionStateOf(answer: {
 export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<SendOutcome> {
   return async (action) => {
     try {
-      if (action.kind === 'training-run') {
+      if (action.kind === 'training-morning') {
+        if (deps.training?.answerNextMorning === undefined) return 'unreachable';
+        await deps.training.answerNextMorning({
+          painId: action.painId,
+          sessionId: action.sessionId,
+          value: action.value,
+          at: action.at,
+        });
+      } else if (action.kind === 'training-run') {
         if (deps.training?.logRun === undefined) return 'unreachable';
         await deps.training.logRun(action.sessionId, {
           distanceMeters: action.distanceMeters,

@@ -20,12 +20,14 @@ const reminderData = {
 
 function deps(): RespondDeps & {
   readonly opened: number;
+  readonly trainingOpened: number;
   readonly actions: QueuedAction[];
   readonly dismissed: string[];
   readonly titles: (string | undefined)[];
 } {
   const state = {
     opened: 0,
+    trainingOpened: 0,
     actions: [] as QueuedAction[],
     dismissed: [] as string[],
     titles: [] as (string | undefined)[],
@@ -37,6 +39,9 @@ function deps(): RespondDeps & {
     get actions() {
       return state.actions;
     },
+    get trainingOpened() {
+      return state.trainingOpened;
+    },
     get dismissed() {
       return state.dismissed;
     },
@@ -45,6 +50,9 @@ function deps(): RespondDeps & {
     },
     openPage: () => {
       state.opened += 1;
+    },
+    openTraining: () => {
+      state.trainingOpened += 1;
     },
     act: (action, meta) => {
       state.actions.push(action);
@@ -513,5 +521,59 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
       },
     );
     expect(calls).toBe(0);
+  });
+});
+
+describe('toucher la notification du lendemain matin (#335)', () => {
+  const PAIN_ID = '77777777-7777-4777-8777-777777777777';
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+  const morningData = { murphy: 'training-morning', painId: PAIN_ID, sessionId: SESSION_ID };
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: Date.parse('2026-12-31T07:20:00.000Z') });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['better', 'better'],
+    ['same', 'same'],
+    ['worse', 'worse'],
+  ] as const)(
+    '« %s » envoie la réponse de la douleur et de la séance, puis la referme',
+    async (button, value) => {
+      const built = deps();
+      await expect(respondToData(morningData, button, built, NOTIFICATION_ID)).resolves.toBe(
+        'acted',
+      );
+      expect(built.actions).toEqual([
+        {
+          kind: 'training-morning',
+          painId: PAIN_ID,
+          sessionId: SESSION_ID,
+          value,
+          at: '2026-12-31T07:20:00.000Z',
+        },
+      ]);
+      expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+    },
+  );
+
+  it('le corps ouvre la page Entraînement, sans rien envoyer', async () => {
+    const built = deps();
+    await expect(respondToData(morningData, null, built)).resolves.toBe('opened');
+    expect(built.trainingOpened).toBe(1);
+    expect(built.opened).toBe(0);
+    expect(built.actions).toEqual([]);
+  });
+
+  it('des données incomplètes ne font rien', async () => {
+    const built = deps();
+    await expect(
+      respondToData({ murphy: 'training-morning', painId: PAIN_ID }, 'same', built),
+    ).resolves.toBe('ignored');
+    expect(built.actions).toEqual([]);
   });
 });

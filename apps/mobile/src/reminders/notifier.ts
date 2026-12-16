@@ -90,7 +90,16 @@ export async function ensureCategories({ notifications }: NotifierDeps): Promise
   await notifications.setNotificationCategoryAsync('minuteur', [
     { identifier: 'stop', buttonTitle: 'Arrêter', options: { opensAppToForeground: false } },
   ]);
+  // Le lendemain matin d'une séance où une douleur a été notée (#335).
+  await notifications.setNotificationCategoryAsync(NEXT_MORNING_CATEGORY, [
+    { identifier: 'better', buttonTitle: 'Mieux', options: { opensAppToForeground: false } },
+    { identifier: 'same', buttonTitle: 'Pareil', options: { opensAppToForeground: false } },
+    { identifier: 'worse', buttonTitle: 'Moins bien', options: { opensAppToForeground: false } },
+  ]);
 }
+
+/** The category of the buttons of the next morning's notification (#335). */
+export const NEXT_MORNING_CATEGORY = 'lendemain';
 
 /** The category of buttons that goes with a channel: the reminder's, or the timer's. */
 function categoryOf(channelId: string): string {
