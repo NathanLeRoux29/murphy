@@ -41,7 +41,7 @@ export const PHOTO_NOTE =
  * For the model only: the turn ahead of a reply the app launched (#333), the instruction of the
  * server it answers. The owner wrote nothing and never sees it.
  */
-export function promptNote(prompt: string): string {
+function promptNote(prompt: string): string {
   return `[Server note — consigne de l'appli, pas un message du propriétaire] ${prompt}`;
 }
 

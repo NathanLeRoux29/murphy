@@ -20,7 +20,7 @@ export interface TrainingTurnStore {
 }
 
 /** The title of the conversation of a week: the owner may rename it, the link stays. */
-export function trainingWeekTitle(weekNumber: number): string {
+function trainingWeekTitle(weekNumber: number): string {
   return `Entraînement · semaine ${String(weekNumber)}`;
 }
 

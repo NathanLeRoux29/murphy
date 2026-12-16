@@ -54,7 +54,12 @@ export function createTrainingTurnOpener(
   };
 }
 
-/** The opener of the app, on its stores and its router. */
+/**
+ * The opener of the app, on its stores and its router: what the turn after a session (#334) and
+ * the review of the week (#336) call.
+ *
+ * @public
+ */
 export const openTrainingTurn = createTrainingTurnOpener({
   turnConversation: (request) => trainingApi.turnConversation(request),
   startTurn: (conversationId, request) =>

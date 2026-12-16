@@ -15,10 +15,10 @@ import { TRAINING_SESSION_CHANGE_TOOL_NAME } from '../tools/trainingSession.js';
  * and an id. Nor any health data: the model reads the feeling with its tools.
  */
 
-export const NO_ACTIVE_PROGRAM = "Aucun programme d'entraînement en cours.";
-export const NOT_A_TRAINING_CONVERSATION =
+const NO_ACTIVE_PROGRAM = "Aucun programme d'entraînement en cours.";
+const NOT_A_TRAINING_CONVERSATION =
   "Cette discussion n'est pas celle d'une semaine d'entraînement.";
-export const SESSION_OF_ANOTHER_WEEK = "Cette séance n'est pas de la semaine de cette discussion.";
+const SESSION_OF_ANOTHER_WEEK = "Cette séance n'est pas de la semaine de cette discussion.";
 export const INVALID_TURN = 'Demande de tour invalide.';
 
 /**
