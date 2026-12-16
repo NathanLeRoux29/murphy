@@ -189,6 +189,11 @@ export default function RootLayout() {
             options={{ headerShown: false }}
           />
           <Stack.Screen
+            name="feeling/[id]"
+            // « C’était comment ? » dessine son en-tête, comme la séance.
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
             name="credits"
             options={{
               title: 'Crédits',

@@ -38,7 +38,7 @@ import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { Check, ChevronRight, EllipsisVertical, Timer } from './icons';
 import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
-import { RunSection } from './TrainingRun';
+import { openFeeling, RunSection } from './TrainingRun';
 import { TrainingSessionMenu } from './TrainingSessionMenu';
 
 type SessionExercise = TrainingSessionDetail['exercises'][number];
@@ -226,7 +226,8 @@ function useRest(): {
  * opens its sheet. The ⋮ menu moves, postpones or skips the session — each change sent once, never
  * queued — or asks Murphy for a variant of an exercise. The sets already noted come back when the
  * screen opens again. A read again that fails keeps what is on screen and says so. A run shows
- * its blocks and « Ma sortie » instead (#332, `TrainingRun.tsx`).
+ * its blocks and « Ma sortie » instead (#332, `TrainingRun.tsx`). « Terminer la séance » opens
+ * « C’était comment ? » (#334); a session done without its feeling offers « Mon ressenti ».
  */
 export function TrainingSession({ sessionId }: { sessionId: string | undefined }) {
   const insets = useSafeAreaInsets();
@@ -683,12 +684,22 @@ function SessionBody({
           accessibilityLabel="Terminer la séance"
           style={styles.finish}
           onPress={() => {
-            // The feeling screen (#334) comes here; until then, back to the page.
-            if (router.canGoBack()) router.back();
-            else router.replace('/training');
+            openFeeling(session.id);
           }}
         >
           <Text style={styles.finishText}>Terminer la séance</Text>
+        </Pressable>
+      )}
+      {session.status === 'done' && session.feedback === null && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Mon ressenti"
+          style={styles.finish}
+          onPress={() => {
+            openFeeling(session.id);
+          }}
+        >
+          <Text style={styles.finishText}>Mon ressenti</Text>
         </Pressable>
       )}
     </ScrollView>

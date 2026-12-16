@@ -1,0 +1,308 @@
+import type { TrainingSessionDetail } from '@murphy/shared';
+import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { AccessibilityInfo } from 'react-native';
+
+import { fetch as appFetch } from '../../src/api/fetch';
+import { useSettingsStore } from '../../src/settings/store';
+import { useConversationStore } from '../../src/state/conversations';
+import { useMessageStore } from '../../src/state/messages';
+import { CONVERSATION_ID, envelope, json, serve, type Request } from '../fakeServer';
+import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
+import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
+import {
+  BACK_ID,
+  KNEE_ID,
+  activeProgram,
+  back,
+  knee,
+  resolvedPain,
+  wednesdayGym,
+} from '../trainingFixtures';
+
+jest.mock(
+  'expo-secure-store/build/ExpoSecureStore',
+  () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
+);
+jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+
+const fetchMock = jest.mocked(appFetch);
+const BASE = TEST_SETTINGS.serverUrl;
+const SESSION_PATH = `/training/sessions/${wednesdayGym.id}`;
+const KNEE = 'Genou droit, sous la rotule';
+
+type Answer = (request: Request) => Response | Promise<Response>;
+
+/** What the fake server holds; each test changes what it needs. */
+interface FeelingServer {
+  session: TrainingSessionDetail;
+  /** The answer to a read of the session; by default, `session`. */
+  readSession?: Answer;
+  /** The answer to the feeling sent; by default, the session done with it. */
+  feedback?: Answer;
+  /** The answer to the conversation of the turn; by default, the week's. */
+  turnConversation?: Answer;
+}
+
+function keptFeeling(state: FeelingServer): Answer {
+  return (request) => {
+    const body = request.body as {
+      difficulty: number;
+      form: 'tired' | 'normal' | 'fresh';
+      note: string | null;
+      pains: { painId: string; value: number }[];
+    };
+    state.session = {
+      ...state.session,
+      status: 'done',
+      feedback: {
+        sessionId: state.session.id,
+        difficulty: body.difficulty,
+        form: body.form,
+        note: body.note,
+        at: '2026-12-30T19:30:00.000Z',
+      },
+      painsDuring: body.pains,
+    };
+    return json(state.session);
+  };
+}
+
+function answer(state: FeelingServer, request: Request): Response | Promise<Response> {
+  const { method, path } = request;
+  if (path === '/training/program') return json(activeProgram);
+  if (path === '/training/pains') return json({ pains: [knee, back, resolvedPain] });
+  if (path === SESSION_PATH && method === 'GET') {
+    return state.readSession?.(request) ?? json(state.session);
+  }
+  if (path === `${SESSION_PATH}/feedback`) return (state.feedback ?? keptFeeling(state))(request);
+  if (path === '/training/conversation') {
+    return (
+      state.turnConversation?.(request) ?? json({ conversationId: CONVERSATION_ID, weekNumber: 3 })
+    );
+  }
+  if (path === '/conversations') return json({ conversations: [] });
+  if (path.endsWith('/messages')) return json({ messages: [] });
+  throw new Error(`Requête inattendue : ${method} ${path}`);
+}
+
+const startTurn = jest.fn<Promise<boolean>, [string, unknown]>(() => Promise.resolve(true));
+const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
+
+beforeEach(() => {
+  resetSecureStore();
+  seedSettings();
+  fetchMock.mockReset();
+  announce.mockClear();
+  startTurn.mockClear();
+  useSettingsStore.setState({ settings: undefined });
+  jest.spyOn(useMessageStore.getState(), 'startTurn').mockImplementation(startTurn);
+  jest
+    .spyOn(useConversationStore.getState(), 'refreshList')
+    .mockResolvedValue({ ok: true, value: [] });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+async function openFeeling(state: FeelingServer = { session: wednesdayGym }): Promise<Request[]> {
+  const requests = serve(fetchMock, BASE, (request) => answer(state, request));
+  await renderRouter('./src/app', { initialUrl: `/feeling/${state.session.id}` });
+  await screen.findByTestId('feeling-content');
+  return requests;
+}
+
+function posts(requests: readonly Request[], path: string): unknown[] {
+  return requests
+    .filter((request) => request.method === 'POST' && request.path === path)
+    .map((request) => request.body);
+}
+
+function radio(name: string) {
+  return screen.getByRole('radio', { name });
+}
+
+async function choose(name: string): Promise<void> {
+  await fireEvent.press(radio(name));
+}
+
+async function press(name: string): Promise<void> {
+  await fireEvent.press(screen.getByRole('button', { name }));
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+function announced(): unknown[] {
+  return announce.mock.calls.map((call) => call[0]);
+}
+
+describe('écran « C’était comment ? »', () => {
+  it('demande la difficulté, la forme et la douleur de chaque douleur suivie', async () => {
+    await openFeeling();
+
+    expect(screen.getByRole('header', { name: 'C’était comment ?' })).toBeOnTheScreen();
+    expect(screen.getAllByRole('radio', { name: /^Difficulté \d+ sur 10$/ })).toHaveLength(10);
+    expect(radio('Difficulté 7 sur 10')).not.toBeChecked();
+    expect(screen.getByText('très facile')).toBeOnTheScreen();
+    expect(screen.getByText('maximale')).toBeOnTheScreen();
+    expect(radio('Normale')).toBeChecked();
+    expect(radio('Fatigué')).not.toBeChecked();
+    expect(radio('En forme')).not.toBeChecked();
+    expect(screen.getByText(`${KNEE}, pendant la séance`)).toBeOnTheScreen();
+    expect(screen.getByText('Bas du dos, pendant la séance')).toBeOnTheScreen();
+    expect(
+      screen.getAllByRole('radio', { name: new RegExp(`^${KNEE} : \\d+ sur 10$`) }),
+    ).toHaveLength(11);
+    // A pain resolved is no longer asked.
+    expect(screen.queryByText('Épaule gauche, pendant la séance')).toBeNull();
+    expect(screen.getByLabelText('Autre chose à dire ? (facultatif)')).toBeOnTheScreen();
+  });
+
+  it('« Enregistrer » envoie le ressenti, puis ouvre la discussion où Murphy réagit', async () => {
+    const requests = await openFeeling();
+
+    await choose('Difficulté 7 sur 10');
+    await choose('En forme');
+    await choose(`${KNEE} : 2 sur 10`);
+    await fireEvent.changeText(
+      screen.getByLabelText('Autre chose à dire ? (facultatif)'),
+      ' squats faciles ',
+    );
+    expect(radio('Difficulté 7 sur 10')).toBeChecked();
+    expect(radio('En forme')).toBeChecked();
+    expect(radio('Normale')).not.toBeChecked();
+    await press('Enregistrer');
+
+    expect(await screen.findByTestId('chat-screen')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    expect(posts(requests, `${SESSION_PATH}/feedback`)).toEqual([
+      {
+        difficulty: 7,
+        form: 'fresh',
+        note: 'squats faciles',
+        // The back, left alone, is not noted.
+        pains: [{ painId: KNEE_ID, value: 2 }],
+      },
+    ]);
+    const turn = { reason: 'session-done', sessionId: wednesdayGym.id };
+    expect(posts(requests, '/training/conversation')).toEqual([turn]);
+    expect(startTurn).toHaveBeenCalledWith(CONVERSATION_ID, turn);
+  });
+
+  it('au-delà de 5/10, la douleur est signalée en orange, sans rien bloquer', async () => {
+    await openFeeling();
+    const warning = 'Au-delà de 5/10 pendant l’effort : Murphy en tiendra compte pour la suite.';
+
+    await choose('Bas du dos : 5 sur 10');
+    expect(screen.queryByText(warning)).toBeNull();
+
+    await choose('Bas du dos : 6 sur 10');
+    expect(screen.getByText(warning)).toHaveStyle({ color: '#F59E0B' });
+    expect(radio('Bas du dos : 6 sur 10')).toBeChecked();
+    expect(radio('Bas du dos : 5 sur 10')).not.toBeChecked();
+  });
+
+  it('sans difficulté, demande de la choisir et n’envoie rien', async () => {
+    const requests = await openFeeling();
+
+    await press('Enregistrer');
+
+    expect(screen.getByText('Choisis la difficulté de la séance.')).toBeOnTheScreen();
+    expect(announced()).toContain('Choisis la difficulté de la séance.');
+    expect(posts(requests, `${SESSION_PATH}/feedback`)).toEqual([]);
+  });
+
+  it('un refus du serveur est dit, et Murphy n’est pas lancé', async () => {
+    const requests = await openFeeling({
+      session: wednesdayGym,
+      feedback: () => envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.'),
+    });
+
+    await choose('Difficulté 5 sur 10');
+    await press('Enregistrer');
+
+    expect(
+      await screen.findByText(
+        'Ressenti non enregistré : Cette séance est sautée : elle ne se note pas.',
+      ),
+    ).toBeOnTheScreen();
+    expect(posts(requests, '/training/conversation')).toEqual([]);
+    expect(startTurn).not.toHaveBeenCalled();
+    expect(screen.getByTestId('feeling-content')).toBeOnTheScreen();
+  });
+
+  it('Murphy injoignable : le ressenti reste enregistré, « Enregistrer » réessaie', async () => {
+    let calls = 0;
+    const requests = await openFeeling({
+      session: wednesdayGym,
+      turnConversation: () => {
+        calls += 1;
+        if (calls === 1) throw new Error('coupé');
+        return json({ conversationId: CONVERSATION_ID, weekNumber: 3 });
+      },
+    });
+
+    await choose('Difficulté 6 sur 10');
+    await press('Enregistrer');
+
+    expect(
+      await screen.findByText(/^Ressenti enregistré, mais Murphy n’a pas pu être lancé : /),
+    ).toBeOnTheScreen();
+    expect(startTurn).not.toHaveBeenCalled();
+
+    await press('Enregistrer');
+    expect(await screen.findByTestId('chat-screen')).toBeOnTheScreen();
+    expect(posts(requests, '/training/conversation')).toHaveLength(2);
+  });
+
+  it('reprend le ressenti déjà donné', async () => {
+    await openFeeling({
+      session: {
+        ...wednesdayGym,
+        status: 'done',
+        feedback: {
+          sessionId: wednesdayGym.id,
+          difficulty: 8,
+          form: 'tired',
+          note: 'Dur',
+          at: '2026-12-30T19:30:00.000Z',
+        },
+        painsDuring: [{ painId: BACK_ID, value: 3 }],
+      },
+    });
+
+    expect(radio('Difficulté 8 sur 10')).toBeChecked();
+    expect(radio('Fatigué')).toBeChecked();
+    expect(radio('Bas du dos : 3 sur 10')).toBeChecked();
+    expect(screen.getByLabelText('Autre chose à dire ? (facultatif)')).toHaveDisplayValue('Dur');
+  });
+
+  it('une lecture qui échoue est dite, avec « Réessayer »', async () => {
+    let reads = 0;
+    await (async () => {
+      const state: FeelingServer = {
+        session: wednesdayGym,
+        readSession: () => {
+          reads += 1;
+          if (reads === 1) throw new Error('coupé');
+          return json(wednesdayGym);
+        },
+      };
+      serve(fetchMock, BASE, (request) => answer(state, request));
+      await renderRouter('./src/app', { initialUrl: `/feeling/${wednesdayGym.id}` });
+    })();
+
+    expect(
+      await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.'),
+    ).toBeOnTheScreen();
+    await press('Réessayer');
+    await settle();
+    expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
+  });
+});

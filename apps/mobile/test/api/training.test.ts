@@ -89,6 +89,20 @@ const ranFriday = {
   },
 };
 
+/** Wednesday's session, its feeling given: done, with the knee at 2/10. */
+const feltWednesday = {
+  ...wednesdayGym,
+  status: 'done' as const,
+  feedback: {
+    sessionId: wednesdayGym.id,
+    difficulty: 7,
+    form: 'normal' as const,
+    note: null,
+    at: '2026-12-30T19:30:00.000Z',
+  },
+  painsDuring: [{ painId: KNEE_ID, value: 2 }],
+};
+
 const routes: RouteCase[] = [
   {
     name: 'getProgram',
@@ -211,6 +225,19 @@ const routes: RouteCase[] = [
     success: () => json(ranFriday),
     expected: ranFriday,
     nonConforming: () => json({ session: ranFriday }),
+  },
+  {
+    name: 'giveFeedback',
+    args: [
+      wednesdayGym.id,
+      { difficulty: 7, form: 'normal', note: null, pains: [{ painId: KNEE_ID, value: 2 }] },
+    ],
+    method: 'POST',
+    path: `/training/sessions/${wednesdayGym.id}/feedback`,
+    body: { difficulty: 7, form: 'normal', note: null, pains: [{ painId: KNEE_ID, value: 2 }] },
+    success: () => json(feltWednesday),
+    expected: feltWednesday,
+    nonConforming: () => json({ session: feltWednesday }),
   },
   {
     name: 'reschedule',
