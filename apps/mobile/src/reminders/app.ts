@@ -294,10 +294,11 @@ export type TrainingSetSend =
   | { outcome: 'refused'; message: string };
 
 /**
- * Sends a set ticked on the session's screen through the offline queue of the reminders (#311):
- * written to the queue first, then sent; it leaves the queue once the server took it or refused
- * it for good, and otherwise waits for the next synchronisation. A set sent again replaces the one
- * queued, and the server replaces a set of the same number: a replay never counts it twice.
+ * Sends a set ticked on the session's screen through the offline queue of the reminders (#311),
+ * counted under the training's own cap (#350): written to the queue first, then sent; it leaves
+ * the queue once the server took it or refused it for good, and otherwise waits for the next
+ * synchronisation. A set sent again replaces the one queued, and the server replaces a set of the
+ * same number: a replay never counts it twice.
  * Behind the synchronisation's lock, so the sends of the screen and the replays never cross.
  */
 export function sendTrainingSet(set: TrainingSetAction): Promise<TrainingSetSend> {

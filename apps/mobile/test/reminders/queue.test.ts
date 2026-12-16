@@ -387,3 +387,106 @@ describe('la sortie de course dans la file (#332)', () => {
     expect(parseQueue(storage)).toEqual([run(SESSION_ID, 2_780)]);
   });
 });
+
+describe('les plafonds de la file : un pour les rappels, un pour l’entraînement (#350)', () => {
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+
+  /** The set `setNumber` of the exercise row `row`: each one a distinct set of the session. */
+  function set(setNumber: number, row = 0): QueuedAction {
+    return {
+      kind: 'training-set',
+      sessionId: SESSION_ID,
+      sessionExerciseId: `55555555-5555-4555-8555-${String(row).padStart(12, '0')}`,
+      setNumber,
+      reps: 10,
+      loadKg: 16,
+      durationSeconds: null,
+      at: '2026-12-30T17:40:00.000Z',
+    };
+  }
+
+  /** The report of the occurrence `index` of the reminder: each one a distinct occurrence. */
+  function reminder(index: number): QueuedAction {
+    return snooze(10, new Date(Date.UTC(2026, 11, 1, 8) + index * 3_600_000).toISOString());
+  }
+
+  /** Presses the actions one by one while offline, as `respond.ts` and the session's screen do. */
+  function pressAll(actions: readonly QueuedAction[], start: QueuedAction[] = []): QueuedAction[] {
+    return actions.reduce((queue, action) => capQueue(mergeAction(queue, action)), start);
+  }
+
+  it('60 séries cochées hors ligne : aucune ne se perd', () => {
+    const sixty = Array.from({ length: 60 }, (_, index) => set(index + 1));
+    expect(pressAll(sixty)).toEqual(sixty);
+  });
+
+  it('une séance complète de 20 exercices × 20 séries tient entière', () => {
+    const session = Array.from({ length: 400 }, (_, index) =>
+      set((index % 20) + 1, Math.floor(index / 20)),
+    );
+    expect(pressAll(session)).toEqual(session);
+  });
+
+  it('401 séries : seule la plus ancienne sort de la file', () => {
+    const sets = Array.from({ length: 401 }, (_, index) => set(index + 1));
+    const queue = pressAll(sets);
+    expect(queue).toHaveLength(400);
+    expect(queue).toEqual(sets.slice(1));
+  });
+
+  it('50 rappels puis 100 séries : aucun rappel ne sort', () => {
+    const reminders = Array.from({ length: 50 }, (_, index) => reminder(index));
+    const sets = Array.from({ length: 100 }, (_, index) => set(index + 1));
+    expect(pressAll([...reminders, ...sets])).toEqual([...reminders, ...sets]);
+  });
+
+  it('400 séries puis des rappels : aucune série ne sort, les rappels gardent leur plafond de 50', () => {
+    const sets = Array.from({ length: 400 }, (_, index) => set(index + 1));
+    const reminders = Array.from({ length: 51 }, (_, index) => reminder(index));
+    const queue = pressAll([...sets, ...reminders]);
+    expect(queue).toEqual([...sets, ...reminders.slice(1)]);
+  });
+
+  it('rappels et séries mêlés : chacun garde son plafond, l’ordre des presses est gardé', () => {
+    const mixed = Array.from({ length: 460 }, (_, index) =>
+      index % 9 === 0 ? reminder(index) : set(index + 1),
+    );
+    const queue = pressAll(mixed);
+    const reminders = mixed.filter((action) => action.kind === 'reminder-snooze');
+    const sets = mixed.filter((action) => action.kind === 'training-set');
+    expect(reminders).toHaveLength(52);
+    expect(sets).toHaveLength(408);
+    const kept = new Set<QueuedAction>([...reminders.slice(-50), ...sets.slice(-400)]);
+    expect(queue).toEqual(mixed.filter((action) => kept.has(action)));
+  });
+
+  it('une sortie de course compte avec les séries, pas avec les rappels', () => {
+    const run: QueuedAction = {
+      kind: 'training-run',
+      sessionId: SESSION_ID,
+      distanceMeters: 7_400,
+      durationSeconds: 2_780,
+      elevationGainMeters: null,
+      intervalsDone: null,
+      note: null,
+    };
+    const reminders = Array.from({ length: 50 }, (_, index) => reminder(index));
+    const sets = Array.from({ length: 400 }, (_, index) => set(index + 1));
+    const queue = pressAll([run, ...reminders, ...sets]);
+    expect(queue).toEqual([...reminders, ...sets]);
+  });
+
+  it('relit sans perte une file écrite par la version précédente de l’appli', async () => {
+    // L'ancienne file : un seul plafond de 50, rappels, minuteur et séries mêlés, sans date.
+    const stored: QueuedAction[] = [
+      ...Array.from({ length: 30 }, (_, index) => reminder(index)),
+      { kind: 'timer-cancel', timerId: TIMER_ID },
+      ...Array.from({ length: 19 }, (_, index) => set(index + 1)),
+    ];
+    const storage = memoryStorage(JSON.stringify(stored));
+    expect(capQueue(parseQueue(storage))).toEqual(stored);
+    const next = pressAll([set(20)], parseQueue(storage));
+    await stringifyQueue(storage, next);
+    expect(parseQueue(storage)).toEqual([...stored, set(20)]);
+  });
+});

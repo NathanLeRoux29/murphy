@@ -247,8 +247,8 @@ export async function act(
   // La date de la presse accompagne l'action : le rejeu saura la dater (et le serveur, la
   // rejouer à l'identique).
   const stamped: QueuedAction = { ...action, queuedAt: now() };
-  // Le plafond tient aussi ici : une longue série de presses hors ligne ne dépasse pas 50
-  // entre deux synchronisations.
+  // Les plafonds tiennent aussi ici : une longue série de presses hors ligne ne dépasse pas 50
+  // rappels ni 400 actions de l'entraînement entre deux synchronisations.
   const queue = capQueue(mergeAction(parseQueue(deps.queueStorage), stamped));
   await saveQueue(deps.queueStorage, queue);
   let cancelStandIn: (() => Promise<void>) | undefined;
