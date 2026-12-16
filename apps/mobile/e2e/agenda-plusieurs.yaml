@@ -1,0 +1,57 @@
+# Trois rendez-vous proposés dans une seule réponse (#314) : les cartes défilent sur le côté,
+# chacune « Proposition N sur 3 » ; la deuxième signale qu'elle chevauche la première ;
+# « Tout créer (3) » les crée une à une, puis le carrousel se replie en trois lignes « Créé ».
+# « cale trois rendez vous » fait lire au faux modèle un vendredi libre, puis proposer les trois
+# créations d'un coup (E2E_CALENDAR_CREATE_SEVERAL_TRIGGER, dans apps/server/test/e2eServer.ts).
+appId: dev.murphy.app
+name: Trois événements proposés, tous créés
+tags:
+  - agenda
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Cale trois rendez vous vendredi
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-carousel
+    timeout: 30000
+- extendedWaitUntil:
+    visible: 'Tout créer \(3\)'
+    timeout: 30000
+- assertVisible: 'Proposition 1 sur 3 · Nouvel événement'
+- assertVisible: Garagiste
+- takeScreenshot: agenda-plusieurs-cartes
+
+# Le deuxième point amène la deuxième carte : elle chevauche la première proposition.
+- tapOn:
+    id: action-carousel-dot-2
+- extendedWaitUntil:
+    visible: 'Proposition 2 sur 3 · Nouvel événement'
+    timeout: 15000
+- assertVisible: 'Chevauche : Garagiste \(proposition 1\) 14 h–15 h'
+- takeScreenshot: agenda-plusieurs-chevauche
+
+# « Tout créer (3) » : les trois cartes sont créées, puis repliées en lignes.
+- tapOn: 'Tout créer \(3\)'
+- extendedWaitUntil:
+    notVisible:
+      id: action-carousel
+    timeout: 45000
+- assertNotVisible:
+    id: action-card
+- assertVisible:
+    id: action-line
+    text: 'Créé : Garagiste,.*'
+- assertVisible:
+    id: action-line
+    text: 'Créé : Dentiste,.*'
+- assertVisible:
+    id: action-line
+    text: 'Créé : Sport,.*'
+- takeScreenshot: agenda-plusieurs-crees

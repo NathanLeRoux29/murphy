@@ -17,6 +17,8 @@ import type { ActionDecision } from '../../src/state/messages';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import {
   ACTION_ID,
+  calendarAction,
+  calendarUpdateAction,
   createdIssue,
   ISSUE_CONTEXT,
   issueAction,
@@ -626,5 +628,148 @@ describe('la carte d’une suppression de liste (#277)', () => {
     expect(button('Réessayer')).toBeOnTheScreen();
     await fireEvent.press(button('Réessayer'));
     expect(handlers.confirm).toHaveBeenCalledWith(ACTION_ID);
+  });
+});
+
+/** A creation of the agenda, the `n`-th of a reply that proposed several. */
+function creation(n: number, more: Partial<Action> = {}): Action {
+  const base = calendarAction();
+  const card = base.proposal.calendar;
+  if (card === undefined) throw new Error('Aucune carte d’agenda.');
+  const title = ['Garagiste', 'Dentiste', 'Sport'][n - 1] ?? `Événement ${String(n)}`;
+  return calendarAction({
+    id: `9c8b7a6d-5e4f-4a3b-8c2d-1e0f0000010${String(n)}`,
+    proposal: {
+      title: `Nouvel événement : ${title}`,
+      detail: `Créer « ${title} ».`,
+      calendar: { ...card, event: { ...card.event, title } },
+    },
+    ...more,
+  });
+}
+
+const idOf = (n: number) => creation(n).id;
+
+describe('plusieurs cartes dans une réponse (#314)', () => {
+  it('une seule carte s’affiche comme avant, sans carrousel ni « Tout créer »', async () => {
+    await renderCards([creation(1)]);
+
+    expect(screen.queryByTestId('action-carousel')).toBeNull();
+    expect(screen.getByRole('header', { name: /^Nouvel événement : Garagiste/ })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Tout créer/ })).toBeNull();
+  });
+
+  it('les cartes défilent sur le côté, chacune lue « Proposition N sur M », dans l’ordre', async () => {
+    await renderCards([creation(1), creation(2), creation(3)]);
+
+    expect(screen.getByTestId('action-carousel')).toBeOnTheScreen();
+    const headers = screen.getAllByRole('header');
+    expect(headers.map((header) => header.props['accessibilityLabel'] as string)).toEqual([
+      expect.stringMatching(/^Proposition 1 sur 3, Nouvel événement : Garagiste/),
+      expect.stringMatching(/^Proposition 2 sur 3, Nouvel événement : Dentiste/),
+      expect.stringMatching(/^Proposition 3 sur 3, Nouvel événement : Sport/),
+    ]);
+    expect(screen.getByText('Proposition 1 sur 3 · Nouvel événement')).toBeOnTheScreen();
+    // Chaque carte garde ses boutons.
+    expect(screen.getAllByRole('button', { name: 'Créer' })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: 'Modifier' })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: 'Annuler' })).toHaveLength(3);
+    // Un point par carte, le premier allumé.
+    expect(button('Aller à la proposition 1').props['accessibilityState']).toMatchObject({
+      selected: true,
+    });
+    expect(button('Aller à la proposition 3').props['accessibilityState']).toMatchObject({
+      selected: false,
+    });
+  });
+
+  it('« Tout créer (N) » crée les cartes en attente une à une, dans l’ordre', async () => {
+    const handlers = fakeHandlers();
+    const pending: (() => void)[] = [];
+    handlers.confirm.mockImplementation(
+      () =>
+        new Promise<ActionOutcome>((resolve) => {
+          pending.push(() => {
+            resolve({ ok: true });
+          });
+        }),
+    );
+    await renderCards([creation(1), creation(2), creation(3)], handlers);
+
+    await fireEvent.press(button('Tout créer (3)'));
+    // Une à la fois : la suivante attend la réponse de la précédente.
+    expect(handlers.confirm.mock.calls).toEqual([[idOf(1)]]);
+    await act(async () => {
+      pending[0]?.();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(handlers.confirm.mock.calls).toEqual([[idOf(1)], [idOf(2)]]);
+    await act(async () => {
+      pending[1]?.();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(handlers.confirm.mock.calls).toEqual([[idOf(1)], [idOf(2)], [idOf(3)]]);
+    await act(async () => {
+      pending[2]?.();
+      await Promise.resolve();
+    });
+    await settle();
+  });
+
+  it('un échec n’arrête pas les suivantes, et sa carte garde « Réessayer »', async () => {
+    const handlers = fakeHandlers();
+    handlers.confirm.mockImplementation((id) =>
+      Promise.resolve(
+        id === idOf(1)
+          ? { ok: false, message: 'Google Agenda ne répond pas.', state: 'failed' as const }
+          : { ok: true },
+      ),
+    );
+    const { update } = await renderCards([creation(1), creation(2)], handlers);
+
+    await fireEvent.press(button('Tout créer (2)'));
+    await settle();
+    await settle();
+    expect(handlers.confirm.mock.calls).toEqual([[idOf(1)], [idOf(2)]]);
+    // Le serveur a rendu la première en échec, la seconde créée.
+    await update([creation(1, { state: 'failed' }), creation(2, { state: 'done' })]);
+    expect(button('Réessayer')).toBeOnTheScreen();
+    expect(screen.getByTestId('action-carousel')).toBeOnTheScreen();
+  });
+
+  it('N baisse quand une carte est traitée à la main ; le bouton disparaît sous deux cartes', async () => {
+    const { update } = await renderCards([creation(1), creation(2), creation(3)]);
+    expect(button('Tout créer (3)')).toBeOnTheScreen();
+
+    await update([creation(1, { state: 'cancelled' }), creation(2), creation(3)]);
+    expect(button('Tout créer (2)')).toBeOnTheScreen();
+
+    await update([creation(1, { state: 'cancelled' }), creation(2), creation(3)], {
+      [idOf(2)]: 'confirm',
+    });
+    expect(screen.queryByRole('button', { name: /Tout créer/ })).toBeNull();
+  });
+
+  it('pas de « Tout créer » quand une carte en attente n’est pas une création', async () => {
+    await renderCards([creation(1), { ...calendarUpdateAction(), id: idOf(2) }]);
+
+    expect(screen.getByTestId('action-carousel')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /Tout créer/ })).toBeNull();
+  });
+
+  it('quand plus rien n’attend, le carrousel se replie en lignes « Créé » / « Annulé »', async () => {
+    const { update } = await renderCards([creation(1), creation(2)]);
+
+    await update([creation(1, { state: 'done' }), creation(2)]);
+    expect(screen.getByTestId('action-carousel')).toBeOnTheScreen();
+    announcePolitely.mockClear();
+    await update([creation(1, { state: 'done' }), creation(2, { state: 'cancelled' })]);
+
+    expect(screen.queryByTestId('action-carousel')).toBeNull();
+    expect(screen.getAllByTestId('action-line')).toHaveLength(2);
+    // La dernière carte décidée se dit encore, même repliée.
+    expect(announcePolitely).toHaveBeenCalledTimes(1);
   });
 });

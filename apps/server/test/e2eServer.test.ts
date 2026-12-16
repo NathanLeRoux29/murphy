@@ -62,6 +62,8 @@ import {
   E2E_STEPS_TRIGGER,
   E2E_CALENDAR_CREATE_OUTAGE_TRIGGER,
   E2E_CALENDAR_CREATE_OVERLAP_TRIGGER,
+  E2E_CALENDAR_CREATE_SEVERAL_TRIGGER,
+  E2E_CALENDAR_SEVERAL_REPLY,
   E2E_CALENDAR_CREATE_REPEAT_TRIGGER,
   E2E_CALENDAR_CREATE_TRIGGER,
   E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER,
@@ -801,6 +803,46 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(await lastMessage(url, id)).toMatchObject({
       actions: [{ id: action.id, state: 'done' }],
     });
+  });
+
+  it('a message asking for three events: the fake model proposes three cards in one step, the second citing the first', async () => {
+    const { url } = await startWithFake();
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      `Stp, ${E2E_CALENDAR_CREATE_SEVERAL_TRIGGER} vendredi`,
+    );
+
+    expect(text).toBe(E2E_CALENDAR_SEVERAL_REPLY);
+    const actions = proposedActions(events);
+    expect(actions.map(({ proposal }) => proposal.calendar?.event.title)).toEqual([
+      'Garagiste',
+      'Dentiste',
+      'Sport',
+    ]);
+    expect(actions[0]?.proposal.calendar?.overlaps).toBeUndefined();
+    expect(actions[1]?.proposal.calendar?.overlaps).toEqual({
+      count: 1,
+      items: [
+        { title: 'Garagiste (proposition 1)', start: '2026-01-23T14:00', end: '2026-01-23T15:00' },
+      ],
+    });
+    expect(actions[2]?.proposal.calendar?.overlaps).toBeUndefined();
+    // Every card is created in turn; the message keeps them in order.
+    for (const action of actions) {
+      const decided = await call(`${url}/actions/${action.id}/decision`, {
+        method: 'POST',
+        body: { decision: 'confirm' },
+      });
+      expect(await decided.json()).toMatchObject({ state: 'done' });
+    }
+    expect(await lastMessage(url, id)).toMatchObject({
+      actions: actions.map(({ id: actionId }) => ({ id: actionId, state: 'done' })),
+    });
+
+    // A second pass finds the day as the first one did: what it created is forgotten.
+    const again = await sendInNewConversation(url, E2E_CALENDAR_CREATE_SEVERAL_TRIGGER);
+    const [first] = proposedActions(again.events);
+    expect(first?.proposal.calendar?.overlaps).toBeUndefined();
   });
 
   it('a creation that overlaps: the card says what it would cross, and never blocks it', async () => {
