@@ -33,8 +33,10 @@ import {
   instantOfStamp,
   overlapsLine,
   overlapsOfSlots,
+  proposalOverlaps,
   uncheckedLine,
   uncheckedOf,
+  withProposalOverlaps,
   type SlotsOverlaps,
   type UncheckedCalendars,
   periodOf,
@@ -540,7 +542,8 @@ export function createCalendarCreateTool({
         }
       },
     },
-    proposal: async (rawArgs, { signal }) => {
+    proposal: async (rawArgs, context) => {
+      const { signal } = context;
       const args = rawArgs as CreateArgs;
       const snapshot = args.google;
       if (snapshot === undefined)
@@ -576,13 +579,17 @@ export function createCalendarCreateTool({
         repeat === undefined
           ? [{ start: args.start, end: args.end }]
           : firstOccurrences(repeat, args, zone, REPEAT_OVERLAP_OCCURRENCES);
-      const { overlaps, unchecked: unread } = await overlapsForSlots(
-        calendar,
-        snapshot,
-        slots,
-        args.allDay,
-        {},
-        signal,
+      const found = await overlapsForSlots(calendar, snapshot, slots, args.allDay, {}, signal);
+      const unread = found.unchecked;
+      const overlaps = withProposalOverlaps(
+        found.overlaps,
+        proposalOverlaps(
+          context.actions.proposedSoFar?.() ?? [],
+          context.actionId,
+          slots,
+          args.allDay,
+          zone,
+        ),
       );
       const recurrence = repeat === undefined ? undefined : repeatText(repeat, args.start);
       const unchecked = uncheckedOf(unread);
@@ -1399,7 +1406,8 @@ export function createCalendarUpdateTool({
       key: SERVER_ARGS_KEY,
       collect: (context, modelArgs) => collectTarget(calendar, context, modelArgs, true),
     },
-    proposal: async (rawArgs, { signal }) => {
+    proposal: async (rawArgs, context) => {
+      const { signal } = context;
       const args = rawArgs as UpdateArgs;
       const snapshot = args.google;
       if (snapshot === undefined)
@@ -1431,7 +1439,7 @@ export function createCalendarUpdateTool({
         }
       }
       // The overlaps follow the event as it will be, never as it stands.
-      const { overlaps, unchecked: unread } = await overlapsForCard(
+      const found = await overlapsForCard(
         calendar,
         snapshotOfTarget(snapshot),
         merged.start,
@@ -1439,6 +1447,18 @@ export function createCalendarUpdateTool({
         merged.allDay,
         { calendarId: snapshot.calendarId, eventId: snapshot.eventId, seriesId: series?.id },
         signal,
+      );
+      const unread = found.unchecked;
+      // The other proposals of the reply count too, as the creation's do.
+      const overlaps = withProposalOverlaps(
+        found.overlaps,
+        proposalOverlaps(
+          context.actions.proposedSoFar?.() ?? [],
+          context.actionId,
+          [{ start: merged.start, end: merged.end }],
+          merged.allDay,
+          zone,
+        ),
       );
       const unchecked = uncheckedOf(unread);
       const before: CalendarCardBefore = {};

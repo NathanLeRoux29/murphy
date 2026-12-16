@@ -260,6 +260,37 @@ describe('action routes', () => {
       return { ...test, action, edit };
     }
 
+    it('builds the card of an edit with the other proposals of its reply, its own among them', async () => {
+      const seen: { ids: string[]; self: string | undefined }[] = [];
+      const definition: ToolDefinition = {
+        ...createTestWriteTool(),
+        proposal: (args, context) => {
+          seen.push({
+            ids: (context.actions.proposedSoFar?.() ?? []).map(({ id }) => id),
+            self: context.actionId,
+          });
+          const { title, body } = args as TestNote;
+          return { title: `Note : ${title}`, detail: body };
+        },
+      };
+      const test = await buildTestApp({ extraTools: [definition] });
+      const { action, messageId } = seedAction(test.db);
+      const second = test.db.actions.propose({
+        messageId,
+        tool: TEST_WRITE_TOOL_NAME,
+        args: { title: 'Pain', body: 'Complet.' },
+        proposal: { title: 'Note : Pain', detail: 'Complet.' },
+      });
+      const response = await test.app.inject({
+        method: 'PATCH',
+        url: `/actions/${action.id}`,
+        headers: test.authHeaders,
+        payload: { args: { title: 'Lait', body: 'Entier.' } },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(seen).toEqual([{ ids: [action.id, second.id], self: action.id }]);
+    });
+
     it('answers with the message of a target no longer there, at an edit too', async () => {
       const t = await setup();
       const { action } = seedAction(t.db, {

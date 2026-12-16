@@ -38,7 +38,7 @@ export interface Db {
   /** The reminders Murphy keeps for the owner, and the timers he launched. */
   reminders: ReminderStore;
   timers: TimerStore;
-  /** The actions Murphy proposed to the owner, one at most per reply. */
+  /** The actions Murphy proposed to the owner, `MAX_ACTIONS_PER_REPLY` at most per reply. */
   actions: ActionStore;
   /** The photos the owner sent; their files are the caller's (see `photos/files.ts`). */
   photos: PhotoStore;

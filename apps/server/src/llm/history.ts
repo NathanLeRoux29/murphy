@@ -201,7 +201,7 @@ function listed(source: ReplySource, { timeZone, conversationExists }: SourceOpt
 }
 
 /**
- * An action as the model is told it, in the history or when a reply proposes a second one: its
+ * An action as the model is told it, in the history or when a reply proposes it again: its
  * tool, title, state, reason of failure and result, the texts neutralized like the reply's,
  * never its arguments, its identifier, nor the address of its result — the address of an event
  * of Google Agenda holds the identifier of the calendar inside it, and no address of a result
@@ -224,7 +224,7 @@ export function toldAction({ tool, proposal, state, failure, result }: Action) {
  * A reply as the model gets it back: its text, any server note in it neutralized, then the
  * sources it cites, web pages and earlier conversations, so that "source 2" means the same thing
  * to the owner and to the model on the next turns (to search it again, say), then what became of
- * the action it proposed.
+ * the actions it proposed, in order.
  */
 function replyContentOf({ content, sources, actions }: Message, options: SourceOptions): string {
   const parts = content === '' ? [] : [withoutServerNotes(content)];

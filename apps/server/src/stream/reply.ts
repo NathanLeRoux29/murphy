@@ -502,6 +502,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         client: context.client,
         previousTools: previousReplyTools(history, context.userMessageId ?? assistantMessageId),
         toolsUsed: () => toolsOf(activity.entries()),
+        proposedSoFar: () => db.actions.byMessage(conversationId).get(assistantMessageId) ?? [],
       };
       for await (const chunk of llm.streamChat({
         // Read at reply time: a personality change applies from the next reply on, and the card

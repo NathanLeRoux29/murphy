@@ -185,9 +185,9 @@ export const memoryEvents = sqliteTable(
 );
 
 /**
- * The actions Murphy proposed to the owner through a tool that writes, one at most per reply: the
- * card under the reply, shown again on reload, and what confirming carries out. Gone with the
- * reply.
+ * The actions Murphy proposed to the owner through a tool that writes, `MAX_ACTIONS_PER_REPLY` at
+ * most per reply, in the order of `created_at`: each one a card under the reply, shown again on
+ * reload, and what confirming carries out. Gone with the reply.
  */
 export const actions = sqliteTable(
   'actions',
@@ -225,7 +225,7 @@ export const actions = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => [
-    unique('actions_message_id_unique').on(table.messageId),
+    index('actions_message_id_idx').on(table.messageId),
     check(
       'actions_state_check',
       sql`${table.state} IN ('pending', 'running', 'done', 'failed', 'cancelled')`,

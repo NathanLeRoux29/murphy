@@ -945,6 +945,7 @@ describe('streamAssistantReply', () => {
         client: {},
         previousTools: [],
         toolsUsed: expect.any(Function) as unknown,
+        proposedSoFar: expect.any(Function) as unknown,
       },
       timers: t.context.timers,
     });
@@ -971,6 +972,21 @@ describe('streamAssistantReply', () => {
     expect(actions?.client).toEqual(client);
     // By name, each once, in the order of their first bubble.
     expect(actions?.toolsUsed()).toEqual(['web_search', 'datetime']);
+  });
+
+  it("tells a write tool's card the actions the reply proposed so far, in order", async () => {
+    const llm = scriptedLlm([text('Midi.')]);
+    const t = await setup(llm);
+    await streamAssistantReply(t.context);
+    const first = t.db.actions.propose({
+      messageId: t.assistant.id,
+      tool: TEST_WRITE_TOOL_NAME,
+      args: { title: 'Lait', body: 'Entier.' },
+      proposal: { title: 'Note : Lait', detail: 'Entier.' },
+    });
+
+    const actions = llm.calls[0]?.tools?.actions;
+    expect(actions?.proposedSoFar?.().map(({ id }) => id)).toEqual([first.id]);
   });
 
   it("tells a write tool's card the tools of the bubbles of Murphy's previous reply", async () => {

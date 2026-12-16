@@ -1,4 +1,9 @@
-import { CALENDAR_COLOR_PATTERN, type CalendarCard, type CalendarCardEvent } from '@murphy/shared';
+import {
+  CALENDAR_COLOR_PATTERN,
+  type Action,
+  type CalendarCard,
+  type CalendarCardEvent,
+} from '@murphy/shared';
 
 import { dayBounds, offsetAt } from './calendarEvents.js';
 import { localDateTime } from './date.js';
@@ -363,6 +368,58 @@ export async function overlapsOfSlots(
         .map(({ title, start, end }) => ({ title, start, end })),
     },
     unchecked,
+  };
+}
+
+/** The states of an action still to decide: its event is not in Google yet. */
+const OPEN_STATES: ReadonlySet<Action['state']> = new Set(['pending', 'running', 'failed']);
+
+/**
+ * The overlaps of the other proposals of the same reply (#314): the events their cards would
+ * create or move, still to decide, that cross one of the slots, each named with its number in
+ * the reply, « Garagiste (proposition 1) ». As with Google, an all-day event never counts, nor
+ * does a deletion, nor the action itself (`self`, at a modification); one decided is either in
+ * Google already (done) or never will be (cancelled).
+ */
+export function proposalOverlaps(
+  proposed: readonly Action[],
+  self: string | undefined,
+  slots: readonly { start: string; end: string }[],
+  allDay: boolean,
+  zone: string,
+): { title: string; start: string; end: string }[] {
+  const periods = slots.flatMap(({ start, end }) => {
+    const period = periodOf(start, end, allDay, zone);
+    return period === undefined ? [] : [period];
+  });
+  return proposed.flatMap((action, index) => {
+    const card = action.proposal.calendar;
+    if (action.id === self || !OPEN_STATES.has(action.state) || card === undefined) return [];
+    if (card.operation === 'delete' || card.event.allDay) return [];
+    const { title, start, end } = card.event;
+    const other = periodOf(start, end, false, zone);
+    if (other === undefined) return [];
+    const crosses = periods.some(
+      (period) => other.startInstant < period.endInstant && other.endInstant > period.startInstant,
+    );
+    if (!crosses) return [];
+    const name = shortened(title ?? 'Sans titre', 160);
+    return [{ title: `${name} (proposition ${String(index + 1)})`, start, end }];
+  });
+}
+
+/** The overlaps of Google with the ones of the other proposals: by start, three shown at most. */
+export function withProposalOverlaps(
+  overlaps: CalendarCard['overlaps'],
+  proposed: readonly { title: string; start: string; end: string }[],
+): CalendarCard['overlaps'] {
+  if (proposed.length === 0) return overlaps;
+  const items = [...(overlaps?.items ?? []), ...proposed].sort((left, right) =>
+    left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
+  );
+  return {
+    count: (overlaps?.count ?? 0) + proposed.length,
+    items: items.slice(0, SHOWN_OVERLAPS),
   };
 }
 
