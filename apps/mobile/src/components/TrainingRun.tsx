@@ -49,10 +49,9 @@ import { SquarePen, X } from './icons';
 /** How often a run waiting in the queue is sent again while the screen is open. */
 const FLUSH_MS = 30_000;
 
-/** Back to the Entraînement page, as « Terminer la séance » does. */
-function backToPage(): void {
-  if (router.canGoBack()) router.back();
-  else router.replace('/training');
+/** « C’était comment ? » (#334) of the session, after it: once its sets or its run are noted. */
+export function openFeeling(sessionId: string): void {
+  router.push({ pathname: '/feeling/[id]', params: { id: sessionId } });
 }
 
 /** The run planned (#332, mockup of the training, section 3): its blocks, then why. */
@@ -95,8 +94,7 @@ function RunPlan({ session }: { session: TrainingSessionDetail }) {
  * « Ma sortie » — distance, duration (the only field required), elevation, the pace computed,
  * the intervals held, a word. The run noted goes through the offline queue of #311, like the
  * sets: out of reach, it waits there, said on the screen, and is sent again now and then. Once
- * sent, back to the page — the feeling screen (#334) comes here later. A run done shows what was
- * noted of it.
+ * sent, « C’était comment ? » (#334) opens. A run done shows what was noted of it.
  */
 export function RunSection({
   session,
@@ -189,7 +187,8 @@ export function RunSection({
         return;
       }
       if (result.outcome === 'sent') {
-        backToPage();
+        setOpen(false);
+        openFeeling(session.id);
         return;
       }
       setDropped(null);

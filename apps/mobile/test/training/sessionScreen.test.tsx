@@ -91,6 +91,7 @@ function answer(state: SessionServer, request: Request): Response | Promise<Resp
   const { method, path } = request;
   if (path === '/training/program') return json(state.program);
   if (path === '/training/profile') return json({ profile: null });
+  if (path === '/training/pains') return json({ pains: [] });
   if (path === SESSION_PATH && method === 'GET') {
     return state.readSession?.(request) ?? json(state.session);
   }
@@ -510,7 +511,7 @@ describe('écran de séance', () => {
     expect(repsField(3)).toHaveDisplayValue('7');
   });
 
-  it('« Terminer la séance » ramène à la page Entraînement', async () => {
+  it('« Terminer la séance » ouvre « C’était comment ? », et « Retour » ramène à la séance', async () => {
     serve(fetchMock, BASE, (request) => answer(defaultServer(), request));
     jest.setSystemTime(NOW);
     await renderRouter('./src/app', { initialUrl: '/training' });
@@ -520,7 +521,38 @@ describe('écran de séance', () => {
 
     await press('Terminer la séance');
 
-    expect(await screen.findByTestId('training-content')).toBeOnTheScreen();
+    expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/feeling/${wednesdayGym.id}`);
+    await press('Retour');
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
+  });
+
+  it('une séance faite sans ressenti propose « Mon ressenti »', async () => {
+    await openSession({ ...defaultServer(), session: { ...wednesdayGym, status: 'done' } });
+    expect(screen.queryByRole('button', { name: 'Terminer la séance' })).toBeNull();
+
+    await press('Mon ressenti');
+    expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
+  });
+
+  it('une séance faite avec son ressenti ne le redemande pas', async () => {
+    await openSession({
+      ...defaultServer(),
+      session: {
+        ...wednesdayGym,
+        status: 'done',
+        feedback: {
+          sessionId: wednesdayGym.id,
+          difficulty: 7,
+          form: 'normal',
+          note: null,
+          at: '2026-12-30T19:30:00.000Z',
+        },
+      },
+    });
+
+    expect(screen.getByText('Séance faite.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Mon ressenti' })).toBeNull();
   });
 });
 
@@ -816,7 +848,7 @@ describe('sortie de course (#332)', () => {
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
   });
 
-  it('« Ma sortie » calcule l’allure, envoie la sortie et ramène à la page', async () => {
+  it('« Ma sortie » calcule l’allure, envoie la sortie, puis demande le ressenti', async () => {
     const requests = await openForm();
 
     expect(screen.getByLabelText('Fractions tenues, sur 10')).toBeOnTheScreen();
@@ -829,7 +861,7 @@ describe('sortie de course (#332)', () => {
     await fill('Un mot sur la sortie (facultatif)', ' genou ok ');
     await press('Enregistrer ma sortie');
 
-    expect(await screen.findByTestId('training-content')).toBeOnTheScreen();
+    expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
     expect(posts(requests, '/run')).toEqual([
       {
         distanceMeters: 7_400,
@@ -971,5 +1003,7 @@ describe('sortie de course (#332)', () => {
     ).toBeOnTheScreen();
     expect(screen.getByText('genou ok')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Noter ma sortie' })).toBeNull();
+    // Its feeling not given yet: it can be.
+    expect(screen.getByRole('button', { name: 'Mon ressenti' })).toBeOnTheScreen();
   });
 });

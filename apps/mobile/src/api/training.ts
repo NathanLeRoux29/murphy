@@ -12,6 +12,7 @@ import {
   trainingWeekResponseSchema,
   type TrainingActiveProgramResponse,
   type TrainingExerciseProgressResponse,
+  type TrainingFeedbackRequest,
   type TrainingHistoryResponse,
   type TrainingPain,
   type TrainingPainCreateRequest,
@@ -65,6 +66,14 @@ export interface TrainingClient {
   logRun(
     sessionId: string,
     run: Partial<TrainingRunLogRequest> & Pick<TrainingRunLogRequest, 'durationSeconds'>,
+  ): Promise<TrainingSessionDetail>;
+  /**
+   * The feeling at the end of a session and the pains during it (#334); the session, now done.
+   * Sent again, it replaces the previous one: safe to repeat.
+   */
+  giveFeedback(
+    sessionId: string,
+    feedback: TrainingFeedbackRequest,
   ): Promise<TrainingSessionDetail>;
   /**
    * Moves, postpones or skips a session; the session as it now stands. A postponement is not
@@ -139,6 +148,8 @@ export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
       read(`/training/sessions/${encodeURIComponent(id)}`, trainingSessionDetailSchema),
     logSet: (sessionId, set) => post(sessionId, 'sets', set, trainingSetLogSchema),
     logRun: (sessionId, run) => post(sessionId, 'run', run, trainingSessionDetailSchema),
+    giveFeedback: (sessionId, feedback) =>
+      post(sessionId, 'feedback', feedback, trainingSessionDetailSchema),
     reschedule: (sessionId, change) =>
       post(sessionId, 'reschedule', change, trainingSessionDetailSchema),
     async turnConversation(turn) {

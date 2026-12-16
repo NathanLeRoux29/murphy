@@ -578,6 +578,8 @@
     "apps/mobile/src/components/TrainingSession.tsx": ["listes"],
     "apps/mobile/src/components/TrainingRun.tsx": ["listes"],
     "apps/mobile/src/components/TrainingSessionMenu.tsx": ["listes"],
+    "apps/mobile/src/app/feeling/": ["listes"],
+    "apps/mobile/src/components/TrainingFeeling.tsx": ["listes"],
     "apps/mobile/src/format/trainingSession.ts": ["listes"],
     "apps/mobile/src/format/trainingRun.ts": ["listes"],
     "apps/mobile/src/components/useFocusLoad.ts": ["listes"]
