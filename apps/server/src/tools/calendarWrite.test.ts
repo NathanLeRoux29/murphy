@@ -1,4 +1,4 @@
-import { calendarCardSchema } from '@murphy/shared';
+import { calendarCardSchema, type Action } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 
 import type {
@@ -615,6 +615,175 @@ describe('the calendar_create_event tool, the overlaps', () => {
     );
     expect(cardOf(proposal)).not.toHaveProperty('overlaps');
     expect(note).toEqual({});
+  });
+});
+
+/** An action the reply proposed before, its card of the agenda holding `event`. */
+function proposedBefore(
+  id: string,
+  operation: 'create' | 'update' | 'delete',
+  event: { title: string; start: string; end: string; allDay?: boolean },
+  state: Action['state'] = 'pending',
+): Action {
+  return {
+    id,
+    tool: CALENDAR_CREATE_TOOL_NAME,
+    state,
+    args: {},
+    proposal: {
+      title: `Nouvel événement : ${event.title}`,
+      detail: 'Créer.',
+      calendar: {
+        operation,
+        event: {
+          allDay: false,
+          ...event,
+          calendar: { ref: 'cal-0000000a', name: 'Perso', primary: true },
+        },
+        timeZone: 'Europe/Paris',
+      },
+    },
+  };
+}
+
+/** A context whose reply proposed `actions` before, in that order. */
+function withProposed(actions: readonly Action[], actionId?: string): Partial<ToolContext> {
+  const base = toolContext().actions;
+  return {
+    actions: { ...base, proposedSoFar: () => actions },
+    ...(actionId === undefined ? {} : { actionId }),
+  };
+}
+
+describe('the calendar_create_event tool, the other proposals of the reply', () => {
+  it('cites the proposals of the same reply it would cross, by their number, with the events of Google', async () => {
+    const calendar = dayCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { proposal, note } = okOf(
+      await propose(
+        tool,
+        { ...CREATE_ARGS, start: '2026-12-08T11:00', end: '2026-12-08T12:30' },
+        withProposed([
+          proposedBefore('a1', 'create', {
+            title: 'Coiffeur',
+            start: '2026-12-08T12:00',
+            end: '2026-12-08T13:00',
+          }),
+          // Cancelled, done, a deletion, all day, or out of the period: none counts.
+          proposedBefore(
+            'a2',
+            'create',
+            { title: 'Annulé', start: '2026-12-08T11:00', end: '2026-12-08T12:00' },
+            'cancelled',
+          ),
+          proposedBefore(
+            'a3',
+            'create',
+            { title: 'Fait', start: '2026-12-08T11:00', end: '2026-12-08T12:00' },
+            'done',
+          ),
+          proposedBefore('a4', 'delete', {
+            title: 'Supprimé',
+            start: '2026-12-08T11:00',
+            end: '2026-12-08T12:00',
+          }),
+          proposedBefore('a5', 'create', {
+            title: 'Journée',
+            start: '2026-12-08',
+            end: '2026-12-08',
+            allDay: true,
+          }),
+          proposedBefore('a6', 'update', {
+            title: 'Déplacé',
+            start: '2026-12-08T10:00',
+            end: '2026-12-08T11:30',
+          }),
+        ]),
+      ),
+    );
+    expect(cardOf(proposal)['overlaps']).toEqual({
+      count: 2,
+      items: [
+        { title: 'Déplacé (proposition 6)', start: '2026-12-08T10:00', end: '2026-12-08T11:30' },
+        { title: 'Coiffeur (proposition 1)', start: '2026-12-08T12:00', end: '2026-12-08T13:00' },
+      ],
+    });
+    expect((proposal as { detail: string }).detail).toContain('Coiffeur (proposition 1)');
+    expect(JSON.stringify(note)).toContain('Coiffeur (proposition 1)');
+  });
+
+  it('adds them to the events of Google, three shown at most, all counted', async () => {
+    const calendar = dayCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { proposal } = okOf(
+      await propose(
+        tool,
+        CREATE_ARGS,
+        withProposed([
+          proposedBefore('a1', 'create', {
+            title: 'Garagiste',
+            start: '2026-12-08T13:30',
+            end: '2026-12-08T14:45',
+          }),
+        ]),
+      ),
+    );
+    expect(cardOf(proposal)['overlaps']).toEqual({
+      count: 4,
+      items: [
+        { title: 'Garagiste (proposition 1)', start: '2026-12-08T13:30', end: '2026-12-08T14:45' },
+        { title: 'Dentiste', start: '2026-12-08T14:00', end: '2026-12-08T15:00' },
+        { title: 'Troisième', start: '2026-12-08T14:30', end: '2026-12-08T15:30' },
+      ],
+    });
+  });
+
+  it('leaves out its own action, at a modification', async () => {
+    const calendar = new StubCalendar();
+    const tool = createCalendarCreateTool({ calendar });
+    const { proposal } = okOf(
+      await propose(
+        tool,
+        CREATE_ARGS,
+        withProposed(
+          [
+            proposedBefore('self', 'create', {
+              title: 'Garagiste',
+              start: '2026-12-08T14:30',
+              end: '2026-12-08T15:30',
+            }),
+          ],
+          'self',
+        ),
+      ),
+    );
+    expect(cardOf(proposal)).not.toHaveProperty('overlaps');
+  });
+});
+
+describe('the calendar_update_event tool, the other proposals of the reply', () => {
+  it('cites the proposals of the same reply the event would cross once changed', async () => {
+    const calendar = targetCalendar();
+    const tool = createCalendarUpdateTool({ calendar });
+    const { proposal } = okOf(
+      await propose(
+        tool,
+        UPDATE_ARGS,
+        withProposed([
+          proposedBefore('a1', 'create', {
+            title: 'Garagiste',
+            start: '2026-12-08T16:30',
+            end: '2026-12-08T17:30',
+          }),
+        ]),
+      ),
+    );
+    expect(cardOf(proposal)['overlaps']).toEqual({
+      count: 1,
+      items: [
+        { title: 'Garagiste (proposition 1)', start: '2026-12-08T16:30', end: '2026-12-08T17:30' },
+      ],
+    });
   });
 });
 

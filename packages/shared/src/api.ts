@@ -70,8 +70,8 @@ export const messageSchema = z.object({
    */
   memory: messageMemorySchema,
   /**
-   * The action the reply proposed to the owner, with what became of it (`messageActionsSchema`):
-   * read loosely, like `memory`. Absent for a reply that proposed none.
+   * The actions the reply proposed to the owner, in order, each with what became of it
+   * (`messageActionsSchema`): read loosely, like `memory`. Absent for a reply that proposed none.
    */
   actions: messageActionsSchema,
   /** The photos of a message of the owner, in the order sent. Absent for a message without any. */

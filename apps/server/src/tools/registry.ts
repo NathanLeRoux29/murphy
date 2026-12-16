@@ -33,6 +33,12 @@ export interface ReplyActions {
   readonly previousTools: readonly string[];
   /** The tools whose bubbles the reply showed so far, by name, each once, in order. */
   toolsUsed(): readonly string[];
+  /**
+   * The actions the reply proposed so far, in the order proposed, a modification's own among them
+   * (`actionId`): what a card compares itself with, its number being its place here (the
+   * overlaps of the agenda). None when absent.
+   */
+  proposedSoFar?(): readonly Action[];
 }
 
 /**

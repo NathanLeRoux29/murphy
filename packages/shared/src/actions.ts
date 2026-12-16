@@ -26,6 +26,12 @@ export function isKnownActionState(state: unknown): boolean {
  */
 export const actionFailureSchema = z.enum(['outage', 'disconnected', 'changed', 'gone']);
 
+/**
+ * The most actions one reply of Murphy proposes, retries of the reply included: each one its own
+ * card, decided on its own (#314). Past it, the model is told to propose the rest later.
+ */
+export const MAX_ACTIONS_PER_REPLY = 5;
+
 /** The longest detail of a card, in code points once trimmed: the text of an issue, say. */
 export const MAX_ACTION_DETAIL_LENGTH = 10_000;
 
@@ -99,9 +105,10 @@ export const actionSchema = z.object({
 });
 
 /**
- * The actions a reply proposed (one at most), read one by one: an action of a state this version
- * does not know, or a damaged one, is left out; anything but a list reads as none. Either way the
- * conversation stays readable.
+ * The actions a reply proposed (`MAX_ACTIONS_PER_REPLY` at most), in the order proposed, read one
+ * by one: an action of a state this version does not know, or a damaged one, is left out;
+ * anything but a list reads as none. Either way the conversation stays readable. A reply of an
+ * earlier version holds one action: a list of one.
  */
 export const messageActionsSchema = readEach(actionSchema).optional().catch(undefined);
 

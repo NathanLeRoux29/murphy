@@ -82,8 +82,8 @@ function noop(): void {
 
 /**
  * What a confirmed write tool runs with: the action's reply and conversation, the run's signal,
- * the action's identifier as its idempotency key, and what only a reply in progress fills, left
- * empty (sources, memory card, actions).
+ * the action's identifier as its idempotency key, the actions its reply proposed, and what only a
+ * reply in progress fills, left empty (sources, memory card).
  */
 function runContext(
   db: Db,
@@ -98,7 +98,15 @@ function runContext(
     signal,
     sources: new ReplySources(),
     memory: new ReplyMemory({ messageId, facts: [], emit: noop }),
-    actions: { messageId, proposed: noop, client: {}, previousTools: [], toolsUsed: () => [] },
+    actions: {
+      messageId,
+      proposed: noop,
+      client: {},
+      previousTools: [],
+      toolsUsed: () => [],
+      // A modification sees the other proposals of its reply: their overlaps, their numbers.
+      proposedSoFar: () => db.actions.byMessage(conversationId).get(messageId) ?? [],
+    },
     actionId: action.id,
     ...(timers === undefined ? {} : { timers }),
   };

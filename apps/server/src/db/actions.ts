@@ -1,5 +1,6 @@
 import {
   actionSchema,
+  MAX_ACTIONS_PER_REPLY,
   type Action,
   type ActionArgs,
   type ActionFailure,
@@ -14,9 +15,9 @@ import { actions, messages } from './schema';
 
 /**
  * Why the store refused: no reply of Murphy (`message`) or no action of that identifier, a reply
- * that already proposed one, or a transition its state does not allow.
+ * that already proposed `MAX_ACTIONS_PER_REPLY` of them, or a transition its state does not allow.
  */
-export type ActionRefusal = 'message_not_found' | 'already_proposed' | 'not_found' | 'conflict';
+export type ActionRefusal = 'message_not_found' | 'too_many' | 'not_found' | 'conflict';
 
 /** A change the store refused, nothing written: its message is French, for the owner. */
 export class ActionError extends Error {
@@ -92,8 +93,9 @@ export type ActionOutcome =
 
 export interface ActionStore {
   /**
-   * Murphy proposes an action during the reply `messageId`: saved `pending`. One per reply,
-   * whatever the attempts: a retry of the reply cannot propose a second one.
+   * Murphy proposes an action during the reply `messageId`: saved `pending`, after the ones the
+   * reply proposed before. `MAX_ACTIONS_PER_REPLY` per reply, whatever the attempts: a retry of
+   * the reply cannot propose more.
    */
   propose(input: {
     messageId: string;
@@ -154,7 +156,7 @@ type Row = typeof actions.$inferSelect;
 
 const NOT_FOUND = 'Action introuvable.';
 const MESSAGE_NOT_FOUND = 'Message introuvable.';
-const ALREADY_PROPOSED = 'Cette réponse a déjà proposé une action.';
+const TOO_MANY = `Cette réponse a déjà proposé ${String(MAX_ACTIONS_PER_REPLY)} actions.`;
 
 /** Why a transition is refused, by the state the action is in. */
 const CONFLICTS: Record<ActionState, string> = {
@@ -322,8 +324,8 @@ export function createActionStore(
           .select({ id: actions.id })
           .from(actions)
           .where(eq(actions.messageId, messageId))
-          .get();
-        if (taken !== undefined) throw new ActionError('already_proposed', ALREADY_PROPOSED);
+          .all();
+        if (taken.length >= MAX_ACTIONS_PER_REPLY) throw new ActionError('too_many', TOO_MANY);
         const timestamp = version();
         const row = db
           .insert(actions)

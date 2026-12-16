@@ -1,4 +1,4 @@
-import type { Action, ActionProposal } from '@murphy/shared';
+import { MAX_ACTIONS_PER_REPLY, type Action, type ActionProposal } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { migrationsFolder } from '../../test/helpers.js';
@@ -13,8 +13,9 @@ import {
   buildProposal,
   reviewProposal,
   ACTION_UNAVAILABLE,
-  ONE_ACTION_PER_REPLY,
   PROPOSAL_TIMEOUT_MS,
+  ALREADY_PROPOSED_IN_REPLY,
+  TOO_MANY_ACTIONS,
   ProposalRefusal,
   ProposalUnavailable,
 } from './proposeAction.js';
@@ -90,19 +91,48 @@ describe('a write tool called by the model', () => {
     expect(proposed).toEqual([action]);
   });
 
-  /** The refusal of a second action, as the model reads it: why, then the first one. */
+  /** The refusal of an action proposed again, as the model reads it: why, then the first one. */
   function refusal(error: unknown): { why: string; action: unknown } {
     if (typeof error !== 'string') throw new Error('No refusal.');
     const at = error.indexOf('{');
     return { why: error.slice(0, at).trim(), action: JSON.parse(error.slice(at)) as unknown };
   }
 
-  it('refuses a second action in the same reply, and tells the model why', async () => {
+  it('proposes several actions in one reply, each saved and passed on to the app in order', async () => {
+    expect(await call(NOTE)).toEqual({ ok: true, value: ACTION_PROPOSED });
+    expect(await call({ title: 'Autre', body: 'Autre chose.' })).toEqual({
+      ok: true,
+      value: ACTION_PROPOSED,
+    });
+    const saved = db.actions.byMessage(conversationId).get(messageId) ?? [];
+    expect(saved.map(({ proposal }) => proposal.title)).toEqual(['Note : Courses', 'Note : Autre']);
+    expect(proposed).toEqual(saved);
+  });
+
+  it('refuses an action past the fifth of the reply, before reading any service, and tells the model why', async () => {
+    for (let index = 1; index <= MAX_ACTIONS_PER_REPLY; index += 1) {
+      await call({ title: `Note ${String(index)}`, body: 'Lait.' });
+    }
+    const proposal = vi.fn(() => CARD);
+    const result = await call(
+      { title: 'Une de trop', body: 'Lait.' },
+      {
+        ...createTestWriteTool(),
+        proposal,
+      },
+    );
+    expect(result).toEqual({ ok: false, error: TOO_MANY_ACTIONS });
+    expect(TOO_MANY_ACTIONS).toContain(String(MAX_ACTIONS_PER_REPLY));
+    expect(proposal).not.toHaveBeenCalled();
+    expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(MAX_ACTIONS_PER_REPLY);
+  });
+
+  it('refuses the very same action proposed again in the reply, and tells the model what became of it', async () => {
     await call(NOTE);
-    const result = await call({ title: 'Autre', body: 'Autre chose.' });
+    const result = await call(NOTE);
     expect(result).toMatchObject({ ok: false });
     expect(refusal((result as { error: unknown }).error)).toEqual({
-      why: ONE_ACTION_PER_REPLY,
+      why: ALREADY_PROPOSED_IN_REPLY,
       action: {
         tool: TEST_WRITE_TOOL_NAME,
         untrustedTitle: 'Note : Courses',
@@ -112,6 +142,37 @@ describe('a write tool called by the model', () => {
     });
     expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
     expect(proposed).toHaveLength(1);
+  });
+
+  it('proposes the calls of one step one after the other, in the order the model made them', async () => {
+    const titlesSeen: number[] = [];
+    let release: () => void = () => undefined;
+    const slowFirst: ToolDefinition = {
+      ...createTestWriteTool(),
+      proposal: async (args, context) => {
+        const { title } = args as typeof NOTE;
+        // What the reply proposed so far, as the card of this one sees it.
+        titlesSeen.push(context.db.actions.byMessage(conversationId).get(messageId)?.length ?? 0);
+        if (title === 'Première') {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return { title: `Note : ${title}`, detail: 'Lait.' };
+      },
+    };
+    const first = call({ title: 'Première', body: 'Lait.' }, slowFirst);
+    const second = call({ title: 'Seconde', body: 'Lait.' }, slowFirst);
+    await Promise.resolve();
+    release();
+    await Promise.all([first, second]);
+    const saved = db.actions.byMessage(conversationId).get(messageId) ?? [];
+    expect(saved.map(({ proposal }) => proposal.title)).toEqual([
+      'Note : Première',
+      'Note : Seconde',
+    ]);
+    // The second card was built once the first one was saved: it may cite it.
+    expect(titlesSeen).toEqual([0, 1]);
   });
 
   it.each([
@@ -127,7 +188,7 @@ describe('a write tool called by the model', () => {
       undefined,
     ],
   ] as const)(
-    'tells the model, on a second action, what became of the first one: %s',
+    'tells the model, on the same action proposed again, what became of the first one: %s',
     async (state, outcome, result) => {
       await call(NOTE);
       const [first] = db.actions.byMessage(conversationId).get(messageId) ?? [];
@@ -141,7 +202,7 @@ describe('a write tool called by the model', () => {
 
       const second = await call(NOTE);
       expect(refusal((second as { error: unknown }).error)).toEqual({
-        why: ONE_ACTION_PER_REPLY,
+        why: ALREADY_PROPOSED_IN_REPLY,
         action: {
           tool: TEST_WRITE_TOOL_NAME,
           untrustedTitle: 'Note : Courses',
@@ -282,7 +343,7 @@ describe('a write tool called by the model', () => {
     expect(proposed).toEqual([action]);
   });
 
-  it('checks the one-action rule before reading any service', async () => {
+  it('refuses the same action proposed again before reading any service', async () => {
     const collect = vi.fn(() => 'du serveur');
     const parameters = z.object({ title: z.string(), body: z.string(), stamp: z.string() });
     const definition: ToolDefinition = {
@@ -296,7 +357,7 @@ describe('a write tool called by the model', () => {
     const second = await call({ ...NOTE, stamp: 'du modèle' }, definition);
     expect(collect).not.toHaveBeenCalled();
     expect(refusal((second as { error: unknown }).error)).toEqual({
-      why: ONE_ACTION_PER_REPLY,
+      why: ALREADY_PROPOSED_IN_REPLY,
       action: {
         tool: TEST_WRITE_TOOL_NAME,
         untrustedTitle: 'Note : Courses',

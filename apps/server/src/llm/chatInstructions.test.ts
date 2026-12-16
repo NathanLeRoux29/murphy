@@ -359,7 +359,8 @@ describe('REPORT_ISSUE_INSTRUCTIONS', () => {
       'calendar_create_event',
       'calendar_update_event',
       'calendar_delete_event',
-      'une seule écriture par réponse',
+      "jusqu'à 5 cartes dans une même réponse",
+      'combien de cartes',
       'agenda principal',
       'Regarde la journée avec calendar_events avant de proposer',
       'chevauche',
@@ -370,6 +371,7 @@ describe('REPORT_ISSUE_INSTRUCTIONS', () => {
     ]) {
       expect(CALENDAR_INSTRUCTIONS).toContain(part);
     }
+    expect(CALENDAR_INSTRUCTIONS).not.toContain('une seule écriture par réponse');
   });
 
   it('hold only visible characters and plain spaces', () => {

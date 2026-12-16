@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionSchema, type ActionProposal } from '@murphy/shared';
+import { actionSchema, MAX_ACTIONS_PER_REPLY, type ActionProposal } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ActionError, shownAction, type ActionRefusal } from './actions';
@@ -90,11 +90,24 @@ describe('ActionStore', () => {
       expect(db.actions.get(action.id)).toEqual(action);
     });
 
-    it('refuses a second action for the same reply: one per reply, retries included', () => {
+    it('keeps up to five actions for the same reply, in the order proposed', () => {
       const { conversationId, messageId } = seedReply();
-      propose(messageId);
-      expect(refusal(() => propose(messageId))).toBe('already_proposed');
-      expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
+      const ids = Array.from({ length: MAX_ACTIONS_PER_REPLY }, () => propose(messageId).id);
+      expect(
+        db.actions
+          .byMessage(conversationId)
+          .get(messageId)
+          ?.map(({ id }) => id),
+      ).toEqual(ids);
+    });
+
+    it('refuses a sixth action for the same reply, retries included', () => {
+      const { conversationId, messageId } = seedReply();
+      for (let index = 0; index < MAX_ACTIONS_PER_REPLY; index += 1) propose(messageId);
+      expect(refusal(() => propose(messageId))).toBe('too_many');
+      expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(
+        MAX_ACTIONS_PER_REPLY,
+      );
     });
 
     it('refuses a message of the owner, or one that is gone', () => {
