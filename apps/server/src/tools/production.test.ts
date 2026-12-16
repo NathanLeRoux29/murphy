@@ -79,6 +79,20 @@ describe('createProductionTools', () => {
       'calendar_update_event',
       'calendar_delete_event',
     ]);
+    // A creation may name the session of the training it is the event of (#337).
+    const create = createProductionTools({ calendar })
+      .all()
+      .find((tool) => tool.name === 'calendar_create_event');
+    const session = '00000000-0000-4000-8000-000000000001';
+    expect(
+      create?.parameters.safeParse({
+        title: 'Salle',
+        start: '2026-12-17T18:30',
+        end: '2026-12-17T19:30',
+        allDay: false,
+        trainingSessionId: session,
+      }),
+    ).toMatchObject({ success: true, data: { trainingSessionId: session } });
   });
 
   it('adds report_issue, last, when it is given the issues of the repository', () => {

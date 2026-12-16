@@ -3,6 +3,7 @@ import type { WritableCalendarClient } from '../google/calendar.js';
 import { createCalculateTool } from './calculate.js';
 import type { CurrencyRatesService } from './currencyRates.js';
 import { createCalendarEventsTool } from './calendarEvents.js';
+import { withSessionCreation, withSessionUnlinking } from './calendarSessions.js';
 import {
   createCalendarCreateTool,
   createCalendarDeleteTool,
@@ -71,9 +72,10 @@ export function createProductionTools({
       ? []
       : [
           createCalendarEventsTool({ calendar }),
-          createCalendarCreateTool({ calendar }),
-          createCalendarUpdateTool({ calendar }),
-          createCalendarDeleteTool({ calendar }),
+          // The events of the sessions of the training are tied to them (#337).
+          withSessionCreation(createCalendarCreateTool({ calendar }), calendar),
+          withSessionUnlinking(createCalendarUpdateTool({ calendar }), 'update'),
+          withSessionUnlinking(createCalendarDeleteTool({ calendar }), 'delete'),
         ]),
     // Together or not at all: the rules of both come with web_search (`chatInstructions`).
     // read_page may also open again the sources stored with the conversation's replies.

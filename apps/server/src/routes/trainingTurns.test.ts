@@ -374,3 +374,91 @@ describe('a turn the app launches', () => {
     expect(server.db.messages.list(conversationId)).toEqual([]);
   });
 });
+
+describe('the turn after a week validated (#337)', () => {
+  /** A card « Semaine 2 » of a conversation, carried out or not. */
+  function weekCard(
+    server: TestServer,
+    programId: string,
+    { done = true, tool = 'training_week_propose' } = {},
+  ) {
+    const conversationId = server.db.conversations.create().id;
+    const messageId = server.db.messages.append({
+      conversationId,
+      role: 'assistant',
+      content: 'Voici la semaine 2.',
+      status: 'complete',
+    }).id;
+    const action = server.db.actions.propose({
+      messageId,
+      tool,
+      args: { weekNumber: 2, sessions: [], target: { programId, from: '2026-12-21', week: [] } },
+      proposal: { title: 'Semaine 2', detail: 'Du lun. 21 déc. au dim. 27 déc.' },
+    });
+    if (done) {
+      server.db.actions.start(action.id);
+      server.db.actions.finish(action.id, { state: 'done' });
+    }
+    return { conversationId, actionId: action.id };
+  }
+
+  it('asks Murphy to propose the sessions of the week in the agenda, once', async () => {
+    const server = await trainingServer();
+    const { program } = seedProgram(server);
+    const { conversationId, actionId } = weekCard(server, program.id);
+    const request = { reason: 'week-validated', actionId } as const;
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Je les mets dans ton agenda.'] });
+
+    expectDone(await readSse(await launch(server, conversationId, request)));
+
+    const [instruction] = modelMessages(server, 0);
+    const text = String(instruction?.content);
+    expect(text).toContain('valider la semaine 2');
+    expect(text).toContain(actionId);
+    expect(text).toContain('calendar_create_event');
+    expect(text).toContain('trainingSessionId');
+    expect(text).toContain('Au plus 5 cartes');
+    await expectError(await launch(server, conversationId, request), 409, 'Murphy a déjà répondu.');
+  });
+
+  it('refuses a card of another conversation, not carried out, or no week', async () => {
+    const server = await trainingServer();
+    const { program } = seedProgram(server);
+    const done = weekCard(server, program.id);
+    const pending = weekCard(server, program.id, { done: false });
+    const other = weekCard(server, program.id, { tool: 'training_log' });
+    const refusal = "Cette carte n'est pas une semaine validée de cette discussion.";
+
+    for (const [conversationId, actionId] of [
+      [pending.conversationId, done.actionId],
+      [pending.conversationId, pending.actionId],
+      [other.conversationId, other.actionId],
+      [done.conversationId, '00000000-0000-4000-8000-0000000000aa'],
+    ] as const) {
+      await expectError(
+        await launch(server, conversationId, { reason: 'week-validated', actionId }),
+        409,
+        refusal,
+      );
+    }
+    startAnotherProgram(server);
+    await expectError(
+      await launch(server, done.conversationId, {
+        reason: 'week-validated',
+        actionId: done.actionId,
+      }),
+      409,
+      "Cette discussion est celle d'un programme qui n'est plus en cours.",
+    );
+    // The conversation of a week is the card's own: none is created for it.
+    await expectError(
+      await post(server, '/training/conversation', {
+        reason: 'week-validated',
+        actionId: done.actionId,
+      }),
+      400,
+      'Demande de tour invalide.',
+    );
+    expect(server.fake.requests).toEqual([]);
+  });
+});

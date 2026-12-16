@@ -235,6 +235,8 @@ describe('the reading tools of the training', () => {
         loadKg: 16,
         durationSeconds: null,
       });
+      // The event of the agenda tied to it (#337): what calendar_update_event names.
+      db.training.linkCalendarEvent(gym.id, 'a1b2c3d4e5f60718293a4b5c6d7e8f90');
       const result = await read({ part: 'week' });
       expect(result).toMatchObject({
         ok: true,
@@ -253,7 +255,7 @@ describe('the reading tools of the training', () => {
               status: 'planned',
               originalDay: null,
               plannedMinutes: 60,
-              hasCalendarEvent: false,
+              calendarEventId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
               untrustedTitle: `Salle ${DISGUISED}`,
               untrustedWhy: null,
               exercises: [

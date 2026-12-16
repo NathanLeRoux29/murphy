@@ -538,6 +538,18 @@ describe('CALENDAR_INSTRUCTIONS', () => {
     expect(rule).toContain("aujourd'hui");
   });
 
+  it('tie the event of a session to it, and make it follow the session (#337)', () => {
+    const lines = CALENDAR_INSTRUCTIONS.split('\n');
+    const creation = lines.find((line) => line.includes('trainingSessionId'));
+    expect(creation).toContain('calendar_create_event');
+    expect(creation).toContain('jamais un second événement');
+    const follow = lines.find((line) => line.includes('reporter ou sauter'));
+    expect(follow).toContain('même réponse');
+    expect(follow).toContain('calendar_update_event');
+    expect(follow).toContain('calendar_delete_event');
+    expect(follow).toContain('calendarEventId');
+  });
+
   it('hold only visible characters and plain spaces', () => {
     for (const text of [CALENDAR_INSTRUCTIONS, CALENDAR_UNAVAILABLE]) {
       expect(text).not.toMatch(/[^\P{C}\n]/u);
@@ -1031,6 +1043,12 @@ describe('the training instructions', () => {
     expect(line).toContain('postponed');
     expect(line).toContain('retirées');
     expect(line).not.toContain("garde l'essentiel)");
+  });
+
+  it('propose one card of the training a reply, the cards of its event in the agenda apart', () => {
+    const line = lineWith(TRAINING_WEEK_TOOL_NAME);
+    expect(line).toContain("une seule carte de l'entraînement par réponse");
+    expect(line).not.toContain('une seule par réponse');
   });
 
   it('never give a diagnosis, nor an opinion presented as medical', () => {
