@@ -137,6 +137,8 @@ export interface ActionCardProps {
   extra?: ReactNode;
   /** A deletion: a discreet red border, and its heading icon with it. */
   danger?: boolean;
+  /** A slide of a carousel: no margin of its own, the whole height of the slide. */
+  flush?: boolean;
 }
 
 /**
@@ -161,9 +163,13 @@ export function ActionCard({
   body,
   extra,
   danger = false,
+  flush = false,
 }: ActionCardProps) {
   return (
-    <View testID={testID} style={[styles.card, danger && styles.dangerCard]}>
+    <View
+      testID={testID}
+      style={[styles.card, danger && styles.dangerCard, flush && styles.flushCard]}
+    >
       <View
         accessible
         accessibilityRole="header"
@@ -252,6 +258,8 @@ export interface FoldedActionLineProps {
   /** What screen readers say of the line. */
   label: string;
   onPress: () => void;
+  /** A slide of a carousel: no margin of its own. */
+  flush?: boolean;
 }
 
 /**
@@ -268,13 +276,14 @@ export function FoldedActionLine({
   grey = false,
   label,
   onPress,
+  flush = false,
 }: FoldedActionLineProps) {
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={styles.line}
+      style={[styles.line, flush && styles.flushLine]}
       onPress={onPress}
     >
       <View testID={`${testID}-mark`} {...HIDDEN}>
@@ -311,6 +320,8 @@ const styles = StyleSheet.create({
   },
   /** A deletion: a discreet red border, the mockup's. */
   dangerCard: { borderColor: colors.dangerBorder },
+  /** A slide of a carousel: the slide sets the margins, the card fills its height. */
+  flushCard: { flexGrow: 1, marginHorizontal: 0 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
   headingText: {
     color: colors.textSecondary,
@@ -372,6 +383,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.bubble,
     backgroundColor: colors.surface,
   },
+  /** A slide of a carousel: the slide sets the margins. */
+  flushLine: { marginHorizontal: 0 },
   lead: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
   lineTitle: {
     flex: 1,

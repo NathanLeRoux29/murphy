@@ -170,6 +170,8 @@ const E2E_CALENDAR_DAY = '2026-01-15';
  */
 const E2E_CALENDAR_UPDATE_DAY = '2026-01-22';
 const E2E_CALENDAR_OUTAGE_DAY = '2026-01-21';
+/** The day of the three creations proposed at once (#314), a Friday no other scenario writes on. */
+const E2E_CALENDAR_SEVERAL_DAY = '2026-01-23';
 /** Murphy's reply once the agenda was read: the events of the fixed day, agenda named. */
 export const E2E_CALENDAR_REPLY =
   'Je vois ta journée : repas de famille toute la journée (Famille), rappel à 8 h (Famille), ' +
@@ -195,6 +197,17 @@ export const E2E_CALENDAR_CREATE_OVERLAP_TRIGGER = 'ajoute un rendez vous qui ch
  * overlaps the meeting of the neighbourhood.
  */
 export const E2E_CALENDAR_CREATE_REPEAT_TRIGGER = 'ajoute le sport chaque jeudi';
+/**
+ * Words that make the fake model propose three events at once on a Friday (#314), in one step of
+ * three calls: the garagiste at 14 h, the dentist at 14 h 30 (its card cites the garagiste,
+ * « proposition 1 »), the sport at 18 h. The day is read first.
+ */
+export const E2E_CALENDAR_CREATE_SEVERAL_TRIGGER = 'cale trois rendez vous';
+/** The titles of the three events, forgotten before each pass: none of them is left behind. */
+const E2E_SEVERAL_TITLES = ['Garagiste', 'Dentiste', 'Sport'] as const;
+/** Murphy's reply once the three cards are proposed: how many, and what overlaps. */
+export const E2E_CALENDAR_SEVERAL_REPLY =
+  'Je te propose trois rendez-vous : le dentiste chevauche le garagiste, je l’ai signalé sur sa carte.';
 /**
  * The title of the creation holds the word that makes the fake Google fail the first creation:
  * « Réessayer » then creates it, once.
@@ -591,6 +604,23 @@ function calendarWriteCall(text: string, result: unknown): StreamScenario | unde
   if (lowered.includes(E2E_CALENDAR_CREATE_OVERLAP_TRIGGER)) {
     return createCall({ title: 'Garagiste', start: '2026-01-15T09:30', end: '2026-01-15T10:30' });
   }
+  if (lowered.includes(E2E_CALENDAR_CREATE_SEVERAL_TRIGGER)) {
+    const [garagiste, dentiste, sport] = E2E_SEVERAL_TITLES;
+    const on = (title: string, start: string, end: string) =>
+      createCall({
+        title,
+        start: `${E2E_CALENDAR_SEVERAL_DAY}T${start}`,
+        end: `${E2E_CALENDAR_SEVERAL_DAY}T${end}`,
+      }).calls[0];
+    return {
+      kind: 'toolCalls',
+      calls: [
+        on(garagiste, '14:00', '15:00'),
+        on(dentiste, '14:30', '15:30'),
+        on(sport, '18:00', '19:00'),
+      ],
+    };
+  }
   if (lowered.includes(E2E_CALENDAR_CREATE_REPEAT_TRIGGER)) {
     return createCall({
       title: 'Sport',
@@ -649,7 +679,7 @@ function createCall({
   end?: string;
   /** The settings of an event that repeats, as the model gives them. */
   repeat?: { frequency: string };
-}): StreamScenario {
+}): Extract<StreamScenario, { kind: 'toolCalls' }> {
   return {
     kind: 'toolCalls',
     calls: [
@@ -760,12 +790,15 @@ export function e2ePhotoReply(count: number): string {
 
 /**
  * The result of the tool the request ends with, if the fake model called `name` just before;
- * `undefined` otherwise.
+ * `undefined` otherwise. After a step of several calls, the result of the first one.
  */
 function endingResultOf(body: unknown, name: string): unknown {
   const messages = messagesOf(body);
-  const call = messages.at(-2) as { tool_calls?: unknown } | undefined;
-  const result = messages.at(-1) as { content?: unknown } | undefined;
+  // The results of the calls of one step follow their assistant message, one by one.
+  let at = messages.length - 1;
+  while (at > 0 && roleOf(messages[at]) === 'tool' && roleOf(messages[at - 1]) === 'tool') at -= 1;
+  const call = messages[at - 1] as { tool_calls?: unknown } | undefined;
+  const result = messages[at] as { content?: unknown } | undefined;
   if (roleOf(result) !== 'tool' || roleOf(call) !== 'assistant') return undefined;
   const calls = Array.isArray(call?.tool_calls) ? (call.tool_calls as unknown[]) : [];
   const called = calls.some(
@@ -875,7 +908,11 @@ function e2eReply(body: unknown): StreamScenario {
     CALENDAR_DELETE_TOOL_NAME,
   ]) {
     const written = endingResultOf(body, name);
-    if (written !== undefined) return afterCalendarWrite(written);
+    if (written === undefined) continue;
+    if (userTextOf(body).toLowerCase().includes(E2E_CALENDAR_CREATE_SEVERAL_TRIGGER)) {
+      return { kind: 'stream', chunks: [E2E_CALENDAR_SEVERAL_REPLY] };
+    }
+    return afterCalendarWrite(written);
   }
   // Only the replies the triggers started: another scenario's stream, enqueued by a test, that
   // ends on a result of the lists tool keeps the usual answer.
@@ -937,6 +974,9 @@ function e2eReply(body: unknown): StreamScenario {
   if (asksFor(body, E2E_CALENDAR_CREATE_OVERLAP_TRIGGER)) return calendarCall();
   if (asksFor(body, E2E_CALENDAR_CREATE_TRIGGER)) return calendarCall();
   if (asksFor(body, E2E_CALENDAR_CREATE_REPEAT_TRIGGER)) return calendarCall();
+  if (asksFor(body, E2E_CALENDAR_CREATE_SEVERAL_TRIGGER)) {
+    return calendarCall(E2E_CALENDAR_SEVERAL_DAY);
+  }
   if (asksFor(body, E2E_CALENDAR_UPDATE_TRIGGER)) return calendarCall(E2E_CALENDAR_UPDATE_DAY);
   for (const trigger of [E2E_CALENDAR_DELETE_TRIGGER, E2E_CALENDAR_DELETE_OCCURRENCE_TRIGGER]) {
     if (asksFor(body, trigger)) return calendarDaysCall();
@@ -1055,6 +1095,9 @@ function resetAgendaScenarios(google: FakeGoogle, body: unknown): void {
   }
   if (asksFor(body, E2E_CALENDAR_CREATE_REPEAT_TRIGGER)) {
     google.forgetEvents(E2E_REPEAT_LEFTOVER_PREFIX);
+  }
+  if (asksFor(body, E2E_CALENDAR_CREATE_SEVERAL_TRIGGER)) {
+    for (const title of E2E_SEVERAL_TITLES) google.forgetEvents(title);
   }
 }
 

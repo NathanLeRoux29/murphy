@@ -391,8 +391,9 @@ describe('aucun signe ni emoji rendu comme icône (#273)', () => {
       ],
     );
     await open(`/c/${CONVERSATION_ID}`);
+    // Plusieurs cartes dans la réponse : un carrousel, chacune « Proposition N sur M » (#314).
     await screen.findByRole('header', {
-      name: 'Créer le programme : Remise en forme → trail 25 km',
+      name: 'Proposition 1 sur 4, Créer le programme : Remise en forme → trail 25 km',
     });
     await fireEvent.press(screen.getByRole('button', { name: 'Voir la semaine type' }));
     // Les signes sont là, écrits par le modèle ou le serveur : la carte les montre tels quels.

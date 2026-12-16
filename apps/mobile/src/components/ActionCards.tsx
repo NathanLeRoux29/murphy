@@ -1,6 +1,13 @@
-import type { Action, CalendarCard } from '@murphy/shared';
+import type { Action, ActionState, CalendarCard } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewInstance,
+} from 'react-native';
 
 import { actionContent, issueForm, LISTS_DELETE, type ActionContent } from '../format/actionCard';
 import {
@@ -31,11 +38,15 @@ import { CalendarCardBody } from './CalendarCardBody';
 import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
 import { TrainingCardBody } from './TrainingCardBody';
+import { useReducedMotion } from './useReducedMotion';
 
 const NOT_SENDING: Readonly<Record<string, ActionDecision>> = {};
 
+/** The share of the width a card takes in the carousel: the next one shows on the right. */
+const SLIDE_SHARE = 0.86;
+
 export interface ActionCardsProps {
-  /** The action the reply proposed (one at most), as it stands now. */
+  /** The actions the reply proposed, in order, as they stand now. */
   actions: readonly Action[];
   handlers: ActionCardHandlers;
   /**
@@ -46,18 +57,168 @@ export interface ActionCardsProps {
 }
 
 /**
+ * What the cards of a reply share, whatever the layout they are in: what each one last showed
+ * (`shown`), so that a card mounted again, once the carousel folds into lines, still says what
+ * its action became; and how each card confirms itself (`confirmers`), for « Tout créer ».
+ */
+interface CardsMemory {
+  shown: Map<string, ActionState>;
+  confirmers: Map<string, () => Promise<void>>;
+}
+
+/**
  * The cards of the actions a reply proposed, under it, after the line « Murphy a retenu »: each
- * one waits for the owner's decision, then folds into a line.
+ * one waits for the owner's decision, then folds into a line. One card, or cards all decided:
+ * one under the other. Several cards of which one at least still waits (#314): a carousel.
  */
 export function ActionCards({ actions, handlers, sending = NOT_SENDING }: ActionCardsProps) {
+  // One per reply's cards, kept across renders and layouts.
+  const [memory] = useState<CardsMemory>(() => ({ shown: new Map(), confirmers: new Map() }));
+  const open = actions.some((action) => actionContent(action).line === null);
+  if (actions.length > 1 && open) {
+    return (
+      <ActionCarousel actions={actions} handlers={handlers} sending={sending} memory={memory} />
+    );
+  }
   return actions.map((action) => (
     <ProposedAction
       key={action.id}
       action={action}
       handlers={handlers}
       sending={sending[action.id]}
+      memory={memory}
     />
   ));
+}
+
+interface ActionCarouselProps {
+  actions: readonly Action[];
+  handlers: ActionCardHandlers;
+  sending: Readonly<Record<string, ActionDecision>>;
+  memory: CardsMemory;
+}
+
+/**
+ * The cards of a reply that proposed several (#314): side by side, scrolled sideways, each one
+ * stopped in the middle, the next one showing on the right; dots below say which one shows. A
+ * screen reader reads them in order, each one named « Proposition N sur M ». « Tout créer (N) »
+ * creates, one after the other, every creation still waiting, as its own « Créer » would: shown
+ * while two of them wait at least, and only when every card waiting is a creation of the agenda.
+ */
+function ActionCarousel({ actions, handlers, sending, memory }: ActionCarouselProps) {
+  const [width, setWidth] = useState(0);
+  const [current, setCurrent] = useState(0);
+  const [creating, setCreating] = useState(false);
+  // Set at once: a second press in the same frame starts nothing.
+  const creatingRef = useRef(false);
+  const scroller = useRef<ScrollViewInstance>(null);
+  const reducedMotion = useReducedMotion();
+  // What the cards are now, for « Tout créer » under way: a card decided by hand meanwhile is
+  // left as it is.
+  const latest = useRef(actions);
+  useEffect(() => {
+    latest.current = actions;
+  });
+
+  const slide = width > 0 ? Math.round(width * SLIDE_SHARE) : undefined;
+  const gap = spacing[2];
+  const interval = slide === undefined ? undefined : slide + gap;
+  const inset = slide === undefined ? spacing[4] : (width - slide) / 2;
+  const waiting = actions.filter(
+    (action) => action.state === 'pending' && sending[action.id] === undefined,
+  );
+  const allCreations =
+    waiting.length >= 2 && waiting.every((action) => calendarCard(action)?.operation === 'create');
+
+  async function createAll(): Promise<void> {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
+    for (const { id } of waiting) {
+      // Decided by hand meanwhile, or already being sent: nothing more to do for it.
+      const now = latest.current.find((action) => action.id === id);
+      if (now?.state !== 'pending') continue;
+      await memory.confirmers.get(id)?.();
+    }
+    creatingRef.current = false;
+    setCreating(false);
+  }
+
+  function show(index: number): void {
+    if (interval === undefined) return;
+    scroller.current?.scrollTo({ x: index * interval, animated: !reducedMotion });
+  }
+
+  return (
+    <View
+      testID="action-carousel"
+      onLayout={(event) => {
+        setWidth(event.nativeEvent.layout.width);
+      }}
+    >
+      <ScrollView
+        ref={scroller}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        decelerationRate="fast"
+        disableIntervalMomentum
+        {...(interval === undefined ? {} : { snapToInterval: interval })}
+        contentContainerStyle={[styles.slides, { gap, paddingHorizontal: inset }]}
+        scrollEventThrottle={32}
+        onScroll={(event) => {
+          if (interval === undefined) return;
+          const index = Math.round(event.nativeEvent.contentOffset.x / interval);
+          setCurrent(Math.min(Math.max(index, 0), actions.length - 1));
+        }}
+      >
+        {actions.map((action, index) => (
+          <View key={action.id} style={[styles.slide, slide !== undefined && { width: slide }]}>
+            <ProposedAction
+              action={action}
+              handlers={handlers}
+              sending={sending[action.id]}
+              memory={memory}
+              position={{ number: index + 1, count: actions.length }}
+            />
+          </View>
+        ))}
+      </ScrollView>
+      <View style={styles.dots}>
+        {actions.map((action, index) => {
+          const on = index === current;
+          return (
+            <Pressable
+              key={action.id}
+              testID={`action-carousel-dot-${String(index + 1)}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Aller à la proposition ${String(index + 1)}`}
+              accessibilityState={{ selected: on }}
+              hitSlop={spacing[2] + 2}
+              style={styles.dot}
+              onPress={() => {
+                show(index);
+              }}
+            >
+              <View style={[styles.dotMark, on && styles.dotOn]} />
+            </Pressable>
+          );
+        })}
+      </View>
+      {allCreations && (
+        <Pressable
+          testID="action-cards-all"
+          accessibilityRole="button"
+          accessibilityLabel={`Tout créer (${String(waiting.length)})`}
+          accessibilityState={{ disabled: creating }}
+          disabled={creating}
+          style={[styles.all, creating && styles.off]}
+          onPress={() => void createAll()}
+        >
+          <Text style={styles.allText}>{`Tout créer (${String(waiting.length)})`}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
 }
 
 /**
@@ -66,13 +227,20 @@ export function ActionCards({ actions, handlers, sending = NOT_SENDING }: Action
  * card showed when it mounted. The only voice of the card's state: its status line is no live
  * region.
  */
-function useResultAnnouncement(shown: Action['state'], announcement: string | null): void {
-  const said = useRef(shown);
+function useResultAnnouncement(
+  id: string,
+  shown: Action['state'],
+  announcement: string | null,
+  memory: CardsMemory,
+): void {
+  // A card mounted again (the carousel folded into lines) starts from what it last showed.
+  const said = useRef(memory.shown.get(id) ?? shown);
   useEffect(() => {
+    memory.shown.set(id, shown);
     if (said.current === shown) return;
     said.current = shown;
     if (announcement !== null) announcePolitely(announcement);
-  }, [shown, announcement]);
+  }, [id, shown, announcement, memory]);
 }
 
 interface ProposedActionProps {
@@ -80,6 +248,9 @@ interface ProposedActionProps {
   handlers: ActionCardHandlers;
   /** The decision being sent, or `undefined`. */
   sending: ActionDecision | undefined;
+  memory: CardsMemory;
+  /** Its place among the cards of a carousel: « Proposition N sur M ». */
+  position?: { number: number; count: number };
 }
 
 /**
@@ -95,8 +266,12 @@ interface CardFailure {
 
 const ended = (state: Action['state']) => state === 'done' || state === 'cancelled';
 
-function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
+function ProposedAction({ action, handlers, sending, memory, position }: ProposedActionProps) {
   const content = actionContent(action);
+  const place =
+    position === undefined
+      ? null
+      : `Proposition ${String(position.number)} sur ${String(position.count)}`;
   const calendar = calendarCard(action);
   const training = calendar === null ? trainingCard(action) : null;
   const [failure, setFailure] = useState<CardFailure | null>(null);
@@ -132,7 +307,12 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
   const [reviewed, setReviewed] = useState(false);
   // A confirmation being sent shows as running, before the server says so.
   const shown = sending === 'confirm' ? 'running' : action.state;
-  useResultAnnouncement(shown, shown === action.state ? content.announcement : null);
+  useResultAnnouncement(
+    action.id,
+    shown,
+    shown === action.state ? content.announcement : null,
+    memory,
+  );
 
   async function send(decision: ActionDecision): Promise<void> {
     setFailure(null);
@@ -147,6 +327,14 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
       announcePolitely('Proposition revue avec la version actuelle');
     }
   }
+
+  // « Tout créer » confirms the card as its own « Créer » would: the same failure kept.
+  useEffect(() => {
+    memory.confirmers.set(action.id, () => send('confirm'));
+    return () => {
+      memory.confirmers.delete(action.id);
+    };
+  });
 
   /** « Seulement celui-ci » / « Tous les suivants »: sent as an edit of the arguments. */
   async function chooseScope(scope: 'one' | 'following'): Promise<void> {
@@ -183,6 +371,7 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
       <>
         <FoldedActionLine
           testID="action-line"
+          flush={position !== undefined}
           mark={line.mark}
           lead={line.lead}
           title={content.lineTitle ?? action.proposal.title}
@@ -263,8 +452,9 @@ function ProposedAction({ action, handlers, sending }: ProposedActionProps) {
     <>
       <ActionCard
         testID="action-card"
-        heading={content.heading}
-        headerLabel={content.headerLabel}
+        heading={place === null ? content.heading : `${place} · ${content.heading}`}
+        headerLabel={place === null ? content.headerLabel : `${place}, ${content.headerLabel}`}
+        flush={position !== undefined}
         {...(calendar === null
           ? training === null
             ? {
@@ -458,8 +648,30 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
   );
 }
 
-/** The styles of the detail panel: what became of the action, and the link to its result. */
+/**
+ * The styles of the carousel, and of the detail panel: what became of the action, and the link
+ * to its result.
+ */
 const styles = StyleSheet.create({
+  slides: { alignItems: 'stretch', paddingVertical: spacing[1] },
+  /** A slide: its card fills it; a line stands in its middle. */
+  slide: { justifyContent: 'center' },
+  dots: { flexDirection: 'row', justifyContent: 'center', gap: spacing[1] },
+  dot: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  dotMark: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.borderStrong },
+  dotOn: { backgroundColor: colors.accent },
+  all: {
+    minHeight: MIN_TOUCH,
+    marginHorizontal: spacing[4],
+    marginVertical: spacing[1],
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+  },
+  allText: { color: colors.textStrong, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  off: { opacity: 0.45 },
   done: {
     flexShrink: 1,
     color: colors.success,
