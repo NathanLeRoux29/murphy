@@ -7,6 +7,7 @@ import {
 } from '@murphy/shared';
 import { SchedulableTriggerInputTypes } from 'expo-notifications';
 
+import { programStage } from '../format/training';
 import type { NotifierDeps } from './notifier';
 import { REMINDERS_CHANNEL } from './plan';
 
@@ -29,17 +30,9 @@ const WEEK_REVIEW_KEY = 'week-review';
 /** The mark of the app's own notification of the review, in its data. */
 const WEEK_REVIEW_MARK = 'training-review';
 
-const DAY_MS = 86_400_000;
-
-/** The last day of a program, `YYYY-MM-DD`: its start plus its weeks, less a day. */
-function lastDayOf(program: Pick<TrainingProgram, 'startDay' | 'weeks'>): string {
-  const start = Date.parse(`${program.startDay}T00:00:00.000Z`);
-  return new Date(start + (program.weeks * 7 - 1) * DAY_MS).toISOString().slice(0, 10);
-}
-
 /**
- * When the review rings, `null` when it must not: no program, an archived one, or one past its
- * last day (`today` is the server's day). Without a profile, the review by default.
+ * When the review rings, `null` when it must not: no program, an archived one, one not started yet
+ * or one past its last day (`today` is the server's day). Without a profile, the review by default.
  */
 export function weekReviewOf(
   active: {
@@ -49,7 +42,7 @@ export function weekReviewOf(
   profile: Pick<TrainingProfile, 'reviewWeekday' | 'reviewTime'> | null,
 ): WeekReview | null {
   const { program, today } = active;
-  if (program?.status !== 'active' || today > lastDayOf(program)) return null;
+  if (program?.status !== 'active' || programStage(program, today) !== 'running') return null;
   return {
     weekday: profile?.reviewWeekday ?? DEFAULT_TRAINING_REVIEW_WEEKDAY,
     time: profile?.reviewTime ?? DEFAULT_TRAINING_REVIEW_TIME,

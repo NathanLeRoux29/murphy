@@ -31,6 +31,11 @@ describe('le moment du bilan de la semaine (#336)', () => {
     ).toBeNull();
   });
 
+  it('un programme pas encore commencé n’a pas encore de bilan, son premier jour l’a', () => {
+    expect(weekReviewOf({ program, today: '2026-12-06' }, profile)).toBeNull();
+    expect(weekReviewOf({ program, today: '2026-12-07' }, profile)).not.toBeNull();
+  });
+
   it('un programme terminé n’a plus de bilan, mais son dernier jour l’a encore', () => {
     // Quatre semaines depuis le lundi 7 décembre : le dernier jour est le dimanche 3 janvier.
     expect(weekReviewOf({ program, today: '2027-01-03' }, profile)).not.toBeNull();

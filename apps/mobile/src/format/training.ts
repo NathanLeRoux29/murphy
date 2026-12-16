@@ -50,7 +50,10 @@ export function weekdayOf(day: string): number {
 type ProgramStage = 'upcoming' | 'running' | 'finished';
 
 /** Where a program stands on `today`: not begun yet, running, or past its last week. */
-export function programStage(program: TrainingProgram, today: string): ProgramStage {
+export function programStage(
+  program: Pick<TrainingProgram, 'startDay' | 'weeks'>,
+  today: string,
+): ProgramStage {
   if (today < program.startDay) return 'upcoming';
   return today > addDays(program.startDay, program.weeks * 7 - 1) ? 'finished' : 'running';
 }
