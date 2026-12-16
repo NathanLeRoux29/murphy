@@ -15,14 +15,17 @@ import {
   respondDeps,
   scheduleTrainingNextMorning,
   startReminders,
+  setWeekReviewOpener,
   SYNC_WAIT_MS,
   syncAppReminders,
+  syncTrainingReview,
 } from '../../src/reminders/app';
 import { askReminderPermissions } from '../../src/reminders/sync';
 import { respondToResponse } from '../../src/reminders/respond';
 import { useRemindersPermission } from '../../src/reminders/state';
 import { useSettingsStore } from '../../src/settings/store';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
+import { activeProgram, noProgram, profile } from '../trainingFixtures';
 import { resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
 
 /**
@@ -88,18 +91,22 @@ jest.mock('../../src/api', () => {
   const { useSettingsStore } = jest.requireActual<typeof import('../../src/settings/store')>(
     '../../src/settings/store',
   );
+  const { createTrainingClient } =
+    jest.requireActual<typeof import('../../src/api/training')>('../../src/api/training');
+  const clientDeps = {
+    // Comme le vrai client : les réglages viennent du store, lus à chaque demande. Le store
+    // n'est pas chargé, la demande est crue hors ligne — c'est ce que la tâche doit éviter.
+    getSettings: () => {
+      const { settings } = useSettingsStore.getState();
+      if (settings == null) throw new Error('Réglages absents.');
+      return settings;
+    },
+    fetch: (input: unknown, init: RequestInit = {}) => mockRoute({ url: input as string, init }),
+    timers: { setTimeout: () => 1, clearTimeout: () => undefined },
+  };
   return {
-    remindersApi: createRemindersClient({
-      // Comme le vrai client : les réglages viennent du store, lus à chaque demande. Le store
-      // n'est pas chargé, la demande est crue hors ligne — c'est ce que la tâche doit éviter.
-      getSettings: () => {
-        const { settings } = useSettingsStore.getState();
-        if (settings == null) throw new Error('Réglages absents.');
-        return settings;
-      },
-      fetch: (input, init = {}) => mockRoute({ url: input as string, init }),
-      timers: { setTimeout: () => 1, clearTimeout: () => undefined },
-    }),
+    remindersApi: createRemindersClient(clientDeps),
+    trainingApi: createTrainingClient(clientDeps),
   };
 });
 
@@ -816,5 +823,120 @@ describe('les boutons quand l’appli est tuée : la tâche d’arrière-plan', 
     });
     await flush();
     expect(seen.map(pathOf)).toContain(`/timers/${TIMER_ID}/cancel`);
+  });
+});
+
+describe('le bilan de la semaine (#336)', () => {
+  const reviewResponse = {
+    actionIdentifier: ExpoNotifications.DEFAULT_ACTION_IDENTIFIER,
+    notification: {
+      request: {
+        identifier: 'week-review',
+        content: { data: { murphy: 'training-review', weekday: 0, time: '19:00' } },
+      },
+    },
+  };
+
+  /** Le serveur simulé de l'entraînement : le programme et le profil donnés. */
+  function serveTraining(active: unknown, withProfile: unknown): void {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === '/training/program') return Promise.resolve(json(active));
+      if (path === '/training/profile') return Promise.resolve(json({ profile: withProfile }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+  }
+
+  /** Les notifications du bilan programmées sur la doublure. */
+  function scheduledReviews(): { trigger: unknown }[] {
+    return [...expoNotificationsMemory.scheduled.values()].filter(
+      (request) =>
+        (request.content as { data?: { murphy?: string } }).data?.murphy === 'training-review',
+    );
+  }
+
+  afterEach(() => {
+    setWeekReviewOpener(undefined);
+    jest.restoreAllMocks();
+  });
+
+  it('programme le bilan au jour et à l’heure du profil, une seule fois', async () => {
+    serveTraining(activeProgram, { ...profile, reviewWeekday: 6, reviewTime: '18:30' });
+    await syncTrainingReview();
+    await syncTrainingReview();
+    expect(scheduledReviews()).toEqual([
+      {
+        identifier: 'week-review',
+        content: expect.objectContaining({ title: 'Le bilan de ta semaine' }) as unknown,
+        trigger: {
+          type: 'weekly',
+          weekday: 7,
+          hour: 18,
+          minute: 30,
+          channelId: 'rappels',
+        },
+      },
+    ]);
+  });
+
+  it('le programme archivé ou disparu annule le bilan', async () => {
+    serveTraining(activeProgram, profile);
+    await syncTrainingReview();
+    expect(scheduledReviews()).toHaveLength(1);
+    serveTraining(noProgram, profile);
+    await syncTrainingReview();
+    expect(scheduledReviews()).toEqual([]);
+  });
+
+  it('hors ligne, rien ne change et rien ne lève', async () => {
+    serveTraining(activeProgram, profile);
+    await syncTrainingReview();
+    offline();
+    await expect(syncTrainingReview()).resolves.toBeUndefined();
+    expect(scheduledReviews()).toHaveLength(1);
+  });
+
+  it('le toucher lance le bilan de la semaine', async () => {
+    const opener = jest.fn(() =>
+      Promise.resolve({
+        ok: true as const,
+        conversationId: '0b6c1a3e-5f2d-4c8a-9e7b-1d2f3a4b5c6d',
+      }),
+    );
+    setWeekReviewOpener(opener);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await respondToResponse(reviewResponse, respondDeps());
+    expect(opener).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['sans réseau', 'Murphy est injoignable.'],
+    ['refusé par le serveur', 'Murphy a déjà répondu.'],
+  ])('%s : le message est dit, rien ne plante', async (_case, message) => {
+    setWeekReviewOpener(() => Promise.resolve({ ok: false, message }));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await expect(respondToResponse(reviewResponse, respondDeps())).resolves.toBe('opened');
+    expect(alert).toHaveBeenCalledWith('Bilan de la semaine', message);
+  });
+
+  it('une ouverture qui lève est dite aussi, sans planter', async () => {
+    setWeekReviewOpener(() => Promise.reject(new Error('boum')));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await expect(respondToResponse(reviewResponse, respondDeps())).resolves.toBe('opened');
+    expect(alert).toHaveBeenCalledWith('Bilan de la semaine', 'Murphy n’a pas pu lancer le bilan.');
+  });
+
+  it('appli tuée : la touche qui l’a ouverte lance le bilan', async () => {
+    const opener = jest.fn(() => Promise.resolve({ ok: false as const, message: 'x' }));
+    setWeekReviewOpener(opener);
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    jest
+      .spyOn(ExpoNotifications, 'getLastNotificationResponse')
+      .mockReturnValue(reviewResponse as never);
+    handleInitialResponse();
+    await flush();
+    expect(opener).toHaveBeenCalledTimes(1);
+    expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ import * as SystemUI from 'expo-system-ui';
 import { useState } from 'react';
 import {
   AccessibilityInfo,
+  Alert,
   AppState,
   StyleSheet,
   type AppStateStatus,
@@ -15,6 +16,7 @@ import {
 
 import { fetch as appFetch } from '../src/api/fetch';
 import { fontMap } from '../src/fonts';
+import { respondDeps } from '../src/reminders/app';
 import { useSettingsStore } from '../src/settings/store';
 import { useConversationStore } from '../src/state/conversations';
 import { useMessageStore } from '../src/state/messages';
@@ -167,6 +169,27 @@ describe('layout racine', () => {
 
     expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
     expect(SplashScreen.hide).toHaveBeenCalled();
+  });
+
+  it('aligne la notification du bilan de la semaine dès les réglages lus (#336)', async () => {
+    mockedUseFonts.mockReturnValue([true, null]);
+    jest.mocked(appFetch).mockClear();
+    await renderRouter('./src/app');
+    const paths = jest
+      .mocked(appFetch)
+      .mock.calls.map(([input]) => new URL(input as string).pathname);
+    expect(paths).toEqual(expect.arrayContaining(['/training/program', '/training/profile']));
+
+    // Le toucher du bilan est branché sur le tour lancé par l'appli : hors ligne, il le dit.
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await act(() => respondDeps().openWeekReview?.());
+    expect(alert).toHaveBeenCalledWith('Bilan de la semaine', expect.any(String));
+    const turn = jest
+      .mocked(appFetch)
+      .mock.calls.map(([input]) => new URL(input as string).pathname)
+      .filter((path) => path === '/training/conversation');
+    expect(turn).toHaveLength(1);
+    alert.mockRestore();
   });
 
   it('rend quand même l’appli, avec la police du système, si la police ne se charge pas', async () => {
