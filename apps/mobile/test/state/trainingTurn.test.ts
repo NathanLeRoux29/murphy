@@ -35,11 +35,19 @@ describe('ouverture d’un tour de Murphy lancé par l’appli', () => {
     expect(deps.turnConversation).toHaveBeenCalledWith(request);
     expect(deps.startTurn).toHaveBeenCalledWith(CONVERSATION_ID, request);
     expect(deps.refreshConversations).toHaveBeenCalled();
-    expect(deps.navigate).toHaveBeenCalledWith(CONVERSATION_ID);
+    expect(deps.navigate).toHaveBeenCalledWith(CONVERSATION_ID, 'navigate');
     // The turn is launched before the screen opens: the screen finds the reply under way.
     expect(deps.startTurn.mock.invocationCallOrder[0]).toBeLessThan(
       deps.navigate.mock.invocationCallOrder[0] ?? 0,
     );
+  });
+
+  it('remplace l’écran qui l’a lancé quand il le demande : on n’y revient pas en arrière', async () => {
+    const { deps, open } = setup();
+
+    await open({ reason: 'session-done', sessionId: SESSION_ID }, { replace: true });
+
+    expect(deps.navigate).toHaveBeenCalledWith(CONVERSATION_ID, 'replace');
   });
 
   it('un double appui ne demande la discussion qu’une fois', async () => {

@@ -49,9 +49,23 @@ import { SquarePen, X } from './icons';
 /** How often a run waiting in the queue is sent again while the screen is open. */
 const FLUSH_MS = 30_000;
 
-/** « C’était comment ? » (#334) of the session, after it: once its sets or its run are noted. */
-export function openFeeling(sessionId: string): void {
-  router.push({ pathname: '/feeling/[id]', params: { id: sessionId } });
+/**
+ * Opens « C’était comment ? » (#334) of the session, after it: once its sets or its run are
+ * noted. Once only (#357): a second touch before the screen shows opens nothing more; back on
+ * this screen, it opens again.
+ */
+export function useOpenFeeling(sessionId: string): () => void {
+  const opened = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      opened.current = false;
+    }, []),
+  );
+  return useCallback(() => {
+    if (opened.current) return;
+    opened.current = true;
+    router.push({ pathname: '/feeling/[id]', params: { id: sessionId } });
+  }, [sessionId]);
 }
 
 /** The run planned (#332, mockup of the training, section 3): its blocks, then why. */
@@ -105,6 +119,7 @@ export function RunSection({
   reread: () => Promise<void>;
 }) {
   const planned = plannedIntervals(session);
+  const openFeeling = useOpenFeeling(session.id);
   const [form, setForm] = useState<RunForm>(EMPTY_RUN_FORM);
   const [open, setOpen] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<RunFormError, string>>>({});
@@ -188,7 +203,7 @@ export function RunSection({
       }
       if (result.outcome === 'sent') {
         setOpen(false);
-        openFeeling(session.id);
+        openFeeling();
         return;
       }
       setDropped(null);

@@ -5,8 +5,15 @@ import { ApiError } from '../../src/api/errors';
 import { createActionCardHandlers, type ActionCardStore } from '../../src/state/actionCard';
 import { onListsChanged } from '../../src/state/listsRefresh';
 import { createMessageStore } from '../../src/state/messages';
+import { syncTrainingReview } from '../../src/reminders/app';
 import { ACTION_ID, createdIssue, issueAction, listDeleteAction } from '../fakeServer';
 import { manualTimers } from '../timers';
+import { programCard, trainingAction, weekCard } from '../trainingCardFixtures';
+
+jest.mock('../../src/reminders/app', () => ({
+  ...jest.requireActual<typeof import('../../src/reminders/app')>('../../src/reminders/app'),
+  syncTrainingReview: jest.fn(() => Promise.resolve()),
+}));
 
 const CODES = { 400: 'invalid_request', 404: 'not_found', 409: 'conflict' } as const;
 
@@ -262,5 +269,37 @@ describe('la suppression d’une liste confirmée (#277)', () => {
 
     expect(listener).not.toHaveBeenCalled();
     stop();
+  });
+});
+
+describe('« Créer le programme » validé (#357)', () => {
+  const sync = jest.mocked(syncTrainingReview);
+
+  beforeEach(() => {
+    sync.mockClear();
+  });
+
+  it('programme aussitôt la notification du bilan de la semaine', async () => {
+    const { client, handlers } = setup();
+    client.decideAction.mockResolvedValue(trainingAction(programCard(), { state: 'done' }));
+
+    await handlers.confirm(ACTION_ID);
+
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
+  it('rien pour un programme annulé, ni pour une autre carte', async () => {
+    const { client, handlers } = setup();
+    client.decideAction.mockResolvedValueOnce(
+      trainingAction(programCard(), { state: 'cancelled' }),
+    );
+    client.decideAction.mockResolvedValueOnce(trainingAction(weekCard(), { state: 'done' }));
+    client.decideAction.mockResolvedValueOnce(createdIssue());
+
+    await handlers.cancel(ACTION_ID);
+    await handlers.confirm(ACTION_ID);
+    await handlers.confirm(ACTION_ID);
+
+    expect(sync).not.toHaveBeenCalled();
   });
 });

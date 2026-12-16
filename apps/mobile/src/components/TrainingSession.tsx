@@ -38,7 +38,7 @@ import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { Check, ChevronRight, EllipsisVertical, Timer } from './icons';
 import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
-import { openFeeling, RunSection } from './TrainingRun';
+import { RunSection, useOpenFeeling } from './TrainingRun';
 import { TrainingSessionMenu } from './TrainingSessionMenu';
 
 type SessionExercise = TrainingSessionDetail['exercises'][number];
@@ -425,6 +425,7 @@ function SessionBody({
     };
   }, []);
   const rest = useRest();
+  const openFeeling = useOpenFeeling(session.id);
 
   // The session read again: the queue may have been replayed meanwhile.
   const [seenSession, setSeenSession] = useState(session);
@@ -684,7 +685,7 @@ function SessionBody({
           accessibilityLabel="Terminer la séance"
           style={styles.finish}
           onPress={() => {
-            openFeeling(session.id);
+            openFeeling();
           }}
         >
           <Text style={styles.finishText}>Terminer la séance</Text>
@@ -696,7 +697,7 @@ function SessionBody({
           accessibilityLabel="Mon ressenti"
           style={styles.finish}
           onPress={() => {
-            openFeeling(session.id);
+            openFeeling();
           }}
         >
           <Text style={styles.finishText}>Mon ressenti</Text>

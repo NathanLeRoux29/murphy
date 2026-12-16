@@ -24,21 +24,41 @@ function nextMorningKey(sessionId: string, painId: string): string {
   return `next-morning:${sessionId}:${painId}`;
 }
 
-/** A day `YYYY-MM-DD` read in the phone's zone, at the given hour. */
-function localDay(day: string, hour: number, minute: number, offsetDays = 0): Date {
+/** A day `YYYY-MM-DD`: its year, its month counted from 0, its date. */
+function dayParts(day: string): [number, number, number] {
   const [year = 0, month = 1, date = 1] = day.split('-').map(Number);
-  return new Date(year, month - 1, date + offsetDays, hour, minute);
+  return [year, month - 1, date];
 }
 
+/** The instant of an hour of a day on the phone's clock; the month counted from 0, the day may
+ * overflow into the next month. */
+export type LocalTime = (
+  year: number,
+  monthIndex: number,
+  day: number,
+  hour: number,
+  minute: number,
+) => number;
+
+/** The phone's clock, its summer time included. */
+const phoneTime: LocalTime = (year, monthIndex, day, hour, minute) =>
+  new Date(year, monthIndex, day, hour, minute).getTime();
+
 /**
- * When it rings: at 8:15 the day after the session; a feeling given late (the morning after, or
- * days later) rings at the next 8:15 still to come, never in the past.
+ * When it rings: at 8:15 the day after the session, on the phone's clock — a feeling given after
+ * midnight still rings that morning. Once that morning has passed, `null` (#357): the question
+ * is about the morning after the session, never another one — and a notification that already
+ * rang is never scheduled again.
  */
-export function nextMorningAt(sessionDay: string, now: number): number {
+export function nextMorningAt(
+  sessionDay: string,
+  now: number,
+  localTime: LocalTime = phoneTime,
+): number | null {
   const { hour, minute } = NEXT_MORNING_TIME;
-  const rings = localDay(sessionDay, hour, minute, 1);
-  while (rings.getTime() <= now) rings.setDate(rings.getDate() + 1);
-  return rings.getTime();
+  const [year, monthIndex, date] = dayParts(sessionDay);
+  const rings = localTime(year, monthIndex, date + 1, hour, minute);
+  return rings > now ? rings : null;
 }
 
 /**
@@ -51,7 +71,7 @@ export function nextMorningContent(
   sessionDay: string,
   ringsAt: number,
 ): { title: string; body: string } {
-  const session = localDay(sessionDay, 0, 0);
+  const session = new Date(...dayParts(sessionDay));
   const ring = new Date(ringsAt);
   const dayBefore = new Date(ring.getFullYear(), ring.getMonth(), ring.getDate() - 1);
   const when =
@@ -67,7 +87,8 @@ export function nextMorningContent(
 /**
  * Schedules one notification per pain noted during the session — each answer is the one of a
  * pain — and cancels those of this session whose pain is no longer noted (a feeling corrected).
- * A pain the list does not know is left out: its zone is missing for the text.
+ * The morning after the session passed, nothing is scheduled, and what is left of this session
+ * is cancelled. A pain the list does not know is left out: its zone is missing for the text.
  */
 export async function scheduleNextMorning(
   { notifications }: NotifierDeps,
@@ -75,7 +96,8 @@ export async function scheduleNextMorning(
   pains: readonly Pick<TrainingPain, 'id' | 'zone'>[],
   now: number,
 ): Promise<void> {
-  const noted = new Set(session.painsDuring.map((pain) => pain.painId));
+  const ringsAt = nextMorningAt(session.day, now);
+  const noted = new Set(ringsAt === null ? [] : session.painsDuring.map((pain) => pain.painId));
   for (const entry of await notifications.getAllScheduledNotificationsAsync()) {
     const data = entry.request.content.data;
     if (typeof data !== 'object' || data === null) continue;
@@ -89,7 +111,7 @@ export async function scheduleNextMorning(
       await notifications.cancelScheduledNotificationAsync(entry.identifier);
     }
   }
-  const ringsAt = nextMorningAt(session.day, now);
+  if (ringsAt === null) return;
   for (const { painId } of session.painsDuring) {
     const pain = pains.find((one) => one.id === painId);
     if (pain === undefined) continue;

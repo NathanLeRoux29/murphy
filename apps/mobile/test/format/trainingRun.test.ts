@@ -90,6 +90,9 @@ describe('saisie de « Ma sortie »', () => {
     expect(parseRunDistance('0')).toEqual({ error: 'Distance : plus de 0 km attendu.' });
     expect(parseRunDistance('0,0001')).toHaveProperty('error');
     expect(parseRunDistance('301')).toEqual({ error: 'Distance : 300 km au plus.' });
+    expect(parseRunDistance('km')).toEqual({
+      error: 'Distance : écris des kilomètres, par exemple 7,4.',
+    });
   });
 
   it('lit une durée en minutes, mm:ss, h:mm:ss ou « 1 h 05 »', () => {
@@ -98,6 +101,8 @@ describe('saisie de « Ma sortie »', () => {
     expect(parseRunDuration('46')).toEqual({ value: 2_760 });
     expect(parseRunDuration('46 min')).toEqual({ value: 2_760 });
     expect(parseRunDuration('1 h 05')).toEqual({ value: 3_900 });
+    expect(parseRunDuration('1 h 5')).toEqual({ value: 3_900 });
+    expect(parseRunDuration('1h5min')).toEqual({ value: 3_900 });
     expect(parseRunDuration('2h')).toEqual({ value: 7_200 });
     expect(parseRunDuration('75:00')).toEqual({ value: 4_500 });
   });
@@ -111,6 +116,7 @@ describe('saisie de « Ma sortie »', () => {
     expect(parseRunDuration('46:75')).toEqual(unreadable);
     expect(parseRunDuration('1:75:00')).toEqual(unreadable);
     expect(parseRunDuration('une heure')).toEqual(unreadable);
+    expect(parseRunDuration('1 h 75')).toEqual(unreadable);
     expect(parseRunDuration('0:00')).toEqual({ error: 'Durée : plus de 0 seconde attendu.' });
     expect(parseRunDuration('49:00:00')).toEqual({ error: 'Durée : 48 h au plus.' });
   });
@@ -125,6 +131,9 @@ describe('saisie de « Ma sortie »', () => {
       error: 'Dénivelé : écris des mètres entiers, par exemple 250.',
     });
     expect(parseRunElevation('20001')).toEqual({ error: 'Dénivelé : 20 000 m au plus.' });
+    expect(parseRunElevation('m')).toEqual({
+      error: 'Dénivelé : écris des mètres entiers, par exemple 250.',
+    });
   });
 
   it('lit les fractions tenues, au plus celles prévues', () => {

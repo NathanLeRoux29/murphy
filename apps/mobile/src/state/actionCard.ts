@@ -3,6 +3,7 @@ import type { Action, ActionArgs, ActionState } from '@murphy/shared';
 import { actionApi } from '../api';
 import type { ActionClient } from '../api/actions';
 import { failureMessage, failureOf } from '../api/errors';
+import { syncTrainingReview } from '../reminders/app';
 import { notifyListsChanged } from './listsRefresh';
 import { useMessageStore, type ActionDecision, type MessageStore } from './messages';
 
@@ -61,6 +62,10 @@ export function createActionCardHandlers(
       store().applyAction(action);
       // A list deleted (#277): the pages that show the lists read them again.
       if (action.tool === 'lists_delete' && action.state === 'done') notifyListsChanged();
+      // A program created (#357): the review of its week is scheduled now, not at the next start.
+      if (action.proposal.training?.kind === 'program' && action.state === 'done') {
+        void syncTrainingReview();
+      }
       return { ok: true };
     } catch (error) {
       const failure = failureOf(error);

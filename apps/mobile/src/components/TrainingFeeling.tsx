@@ -195,7 +195,11 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
       // Seulement après la réponse 200 : le serveur refuse la réponse du lendemain d'une séance
       // pas faite ou d'une douleur pas notée (#335).
       await scheduleTrainingNextMorning(saved, pains);
-      const opened = await openTrainingTurn({ reason: 'session-done', sessionId: session.id });
+      // In the place of this screen: going back leads to the session, not to a feeling sent again.
+      const opened = await openTrainingTurn(
+        { reason: 'session-done', sessionId: session.id },
+        { replace: true },
+      );
       if (!opened.ok && alive.current) {
         say(`Ressenti enregistré, mais Murphy n’a pas pu être lancé : ${opened.message}`);
       }
