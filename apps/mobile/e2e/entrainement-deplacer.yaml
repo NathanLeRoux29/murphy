@@ -1,0 +1,59 @@
+# Déplacer une séance (#338) : le programme du faux modèle créé depuis la discussion, la séance
+# « Footing » (trois jours après le jour du serveur) ouverte depuis la semaine, puis son menu ⋮ :
+# « Déplacer à un autre jour » grise le jour de la séance et celui de la salle, et la déplace au
+# deuxième jour libre de la semaine (le surlendemain : le premier est aujourd'hui, que le badge
+# « Aujourd’hui » afficherait à la place de « Déplacé »). L'avis le dit, le menu se ferme, et la
+# semaine marque la séance « Déplacé ». Les jours portent leur état en testID : le parcours ne
+# dépend pas de la date du passage.
+appId: dev.murphy.app
+name: Déplacer une séance
+tags:
+  - entrainement
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- runFlow: common/programme-entrainement.yaml
+
+- tapOn: Footing
+- extendedWaitUntil:
+    visible:
+      id: session-content
+    timeout: 15000
+- tapOn: Menu de la séance
+- extendedWaitUntil:
+    visible:
+      id: session-menu
+    timeout: 10000
+- assertVisible: Déplacer à un autre jour
+# Le jour de la séance et celui de la salle ne se choisissent pas.
+- assertVisible:
+    id: session-move-day-current
+- assertVisible:
+    id: session-move-day-busy
+- tapOn:
+    id: session-move-day-free
+    index: 1
+- takeScreenshot: entrainement-deplacer-menu
+- tapOn:
+    id: session-move-confirm
+- extendedWaitUntil:
+    visible:
+      id: session-notice
+      text: 'Séance déplacée au .*\.'
+    timeout: 15000
+- assertNotVisible:
+    id: session-menu
+- takeScreenshot: entrainement-seance-deplacee
+
+# La semaine marque la séance déplacée.
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: training-content
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Déplacé
+    timeout: 10000
+- takeScreenshot: entrainement-semaine-deplace

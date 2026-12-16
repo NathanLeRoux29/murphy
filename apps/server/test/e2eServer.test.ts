@@ -73,6 +73,7 @@ import {
   E2E_LISTS_ADD_TRIGGER,
   E2E_LISTS_DELETE_REPLY,
   E2E_LISTS_DELETE_TRIGGER,
+  E2E_SQUAT_EXERCISE_ID,
   E2E_TRAINING_PROGRAM_REPLY,
   E2E_TRAINING_PROGRAM_TRIGGER,
   E2E_UPDATE_TRIGGER,
@@ -1436,6 +1437,34 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       program: { title: string } | null;
     };
     expect(after.program?.title).toBe('Remise en forme → trail 25 km');
+  });
+
+  it(`${E2E_TRAINING_PROGRAM_TRIGGER}: the squat is an entry of the catalog, whose sheet reads`, async () => {
+    const { url } = await startWithFake();
+    const action = onlyAction(
+      (await sendInNewConversation(url, E2E_TRAINING_PROGRAM_TRIGGER)).events,
+    );
+    await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+
+    const active = (await (await call(`${url}/training/program`)).json()) as {
+      sessions: { exercises: { name: string; exerciseId: string | null }[] }[];
+    };
+    const squat = active.sessions.flatMap((session) => session.exercises)[0];
+    expect(squat).toMatchObject({
+      name: 'Squat avec haltères',
+      exerciseId: E2E_SQUAT_EXERCISE_ID,
+    });
+    const sheet = await call(`${url}/exercises/${E2E_SQUAT_EXERCISE_ID}`);
+    expect(sheet.status).toBe(200);
+    expect(await sheet.json()).toMatchObject({
+      id: E2E_SQUAT_EXERCISE_ID,
+      name: 'Squat avec haltères',
+      source: 'murphy',
+      images: null,
+    });
   });
 
   it(`${E2E_TRAINING_PROGRAM_TRIGGER} again: the card says the program it archives and the profile it replaces, and never fails`, async () => {
