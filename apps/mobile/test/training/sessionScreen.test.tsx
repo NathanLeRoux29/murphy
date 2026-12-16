@@ -39,6 +39,7 @@ jest.mock('@react-native-community/datetimepicker', () => ({
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
 const SESSION_PATH = `/training/sessions/${wednesdayGym.id}`;
+const SESSION_ROUTE = `/sessions/${wednesdayGym.id}`;
 const SQUAT = 'Squat avec haltères';
 const WALL_SIT = 'Chaise contre le mur';
 
@@ -535,6 +536,45 @@ describe('écran de séance', () => {
     expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
   });
 
+  it('un double appui sur « Terminer la séance » n’ouvre « C’était comment ? » qu’une fois', async () => {
+    await openSession();
+
+    const finish = screen.getByRole('button', { name: 'Terminer la séance' });
+    await fireEvent.press(finish);
+    await fireEvent.press(finish);
+    await screen.findByTestId('feeling-content');
+    await press('Retour');
+
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(SESSION_ROUTE);
+  });
+
+  it('un double appui sur « Mon ressenti » n’ouvre « C’était comment ? » qu’une fois', async () => {
+    await openSession({ ...defaultServer(), session: { ...wednesdayGym, status: 'done' } });
+
+    const feeling = screen.getByRole('button', { name: 'Mon ressenti' });
+    await fireEvent.press(feeling);
+    await fireEvent.press(feeling);
+    await screen.findByTestId('feeling-content');
+    await press('Retour');
+
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(SESSION_ROUTE);
+  });
+
+  it('revenu de « C’était comment ? », « Terminer la séance » l’ouvre de nouveau', async () => {
+    await openSession();
+
+    await press('Terminer la séance');
+    await screen.findByTestId('feeling-content');
+    await press('Retour');
+    await screen.findByTestId('session-content');
+    await press('Terminer la séance');
+
+    expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/feeling/${wednesdayGym.id}`);
+  });
+
   it('une séance faite avec son ressenti ne le redemande pas', async () => {
     await openSession({
       ...defaultServer(),
@@ -871,6 +911,21 @@ describe('sortie de course (#332)', () => {
         note: 'genou ok',
       },
     ]);
+  });
+
+  it('un double appui sur « Enregistrer ma sortie » n’envoie qu’une sortie', async () => {
+    const state = runServer();
+    const later = deferred();
+    const requests = await openForm({ ...state, logRun: later.answer });
+    await fill(/^Durée/, '46:20');
+
+    const save = screen.getByRole('button', { name: 'Enregistrer ma sortie' });
+    await fireEvent.press(save);
+    await fireEvent.press(save);
+    later.give(json({ ...intervals, status: 'done' }));
+    await settle();
+
+    expect(posts(requests, '/run')).toHaveLength(1);
   });
 
   it('refuse une saisie illisible ou absurde, champ par champ, sans rien envoyer', async () => {

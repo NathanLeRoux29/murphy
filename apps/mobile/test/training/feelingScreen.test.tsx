@@ -1,4 +1,5 @@
 import type { TrainingSessionDetail } from '@murphy/shared';
+import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo } from 'react-native';
 
@@ -319,6 +320,28 @@ describe('écran « C’était comment ? »', () => {
     await press('Enregistrer');
     expect(await screen.findByTestId('chat-screen')).toBeOnTheScreen();
     expect(posts(requests, '/training/conversation')).toHaveLength(2);
+    // The second try sends the feeling again: the server takes it as a correction.
+    expect(posts(requests, `${SESSION_PATH}/feedback`)).toHaveLength(2);
+  });
+
+  it('la discussion remplace « C’était comment ? » : « Retour » ramène à la séance, pas au formulaire', async () => {
+    const state: FeelingServer = { session: wednesdayGym };
+    serve(fetchMock, BASE, (request) => answer(state, request));
+    await renderRouter('./src/app', { initialUrl: `/sessions/${wednesdayGym.id}` });
+    await screen.findByTestId('session-content');
+    await press('Terminer la séance');
+    await screen.findByTestId('feeling-content');
+
+    await choose('Difficulté 6 sur 10');
+    await press('Enregistrer');
+    expect(await screen.findByTestId('chat-screen')).toBeOnTheScreen();
+
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+    expect(screen).toHavePathname(`/sessions/${wednesdayGym.id}`);
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
   });
 
   it('reprend le ressenti déjà donné', async () => {

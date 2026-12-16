@@ -17,8 +17,16 @@ export interface TrainingTurnOpenerDeps {
   startTurn(conversationId: string, request: TrainingTurnRequest): Promise<boolean>;
   /** Reads the list of the conversations again: the week's may be new. */
   refreshConversations(): Promise<unknown>;
-  /** Shows the conversation. */
-  navigate(conversationId: string): void;
+  /** Shows the conversation: over the screen on top, or in its place (`replace`). */
+  navigate(conversationId: string, how: 'navigate' | 'replace'): void;
+}
+
+export interface TrainingTurnOpenOptions {
+  /**
+   * The conversation takes the place of the screen that launched the turn — « C’était
+   * comment ? » (#357): going back from it never comes back to a form already sent.
+   */
+  replace?: boolean;
 }
 
 /**
@@ -29,10 +37,16 @@ export interface TrainingTurnOpenerDeps {
  */
 export function createTrainingTurnOpener(
   deps: TrainingTurnOpenerDeps,
-): (request: TrainingTurnRequest) => Promise<TrainingTurnResult> {
+): (
+  request: TrainingTurnRequest,
+  options?: TrainingTurnOpenOptions,
+) => Promise<TrainingTurnResult> {
   let opening: Promise<TrainingTurnResult> | null = null;
 
-  async function open(request: TrainingTurnRequest): Promise<TrainingTurnResult> {
+  async function open(
+    request: TrainingTurnRequest,
+    options: TrainingTurnOpenOptions,
+  ): Promise<TrainingTurnResult> {
     let conversationId: string;
     try {
       ({ conversationId } = await deps.turnConversation(request));
@@ -42,12 +56,12 @@ export function createTrainingTurnOpener(
     // Launched before the screen opens: the screen finds the reply under way, and keeps it.
     await deps.startTurn(conversationId, request);
     void deps.refreshConversations();
-    deps.navigate(conversationId);
+    deps.navigate(conversationId, options.replace === true ? 'replace' : 'navigate');
     return { ok: true, conversationId };
   }
 
-  return (request) => {
-    opening ??= open(request).finally(() => {
+  return (request, options = {}) => {
+    opening ??= open(request, options).finally(() => {
       opening = null;
     });
     return opening;
@@ -63,7 +77,9 @@ export const openTrainingTurn = createTrainingTurnOpener({
   startTurn: (conversationId, request) =>
     useMessageStore.getState().startTurn(conversationId, request),
   refreshConversations: () => useConversationStore.getState().refreshList(),
-  navigate: (conversationId) => {
-    router.navigate({ pathname: '/c/[id]', params: { id: conversationId } });
+  navigate: (conversationId, how) => {
+    const href = { pathname: '/c/[id]', params: { id: conversationId } } as const;
+    if (how === 'replace') router.replace(href);
+    else router.navigate(href);
   },
 });

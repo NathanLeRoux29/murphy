@@ -95,6 +95,14 @@ function compact(text: string): string {
   return text.replace(/\s/g, '').toLowerCase();
 }
 
+/** A text compacted, without the unit that ends it — only when a digit comes before it: the
+ * unit alone stays, and is refused. */
+function withoutUnit(typed: string, unit: string): string {
+  return /\d$/.test(typed.slice(0, -unit.length)) && typed.endsWith(unit)
+    ? typed.slice(0, -unit.length)
+    : typed;
+}
+
 /** « 20 000 », the French way. */
 function thousands(value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -102,7 +110,7 @@ function thousands(value: number): string {
 
 /** A distance in kilometres, a comma or a point for the decimals: in metres. */
 export function parseRunDistance(text: string): FieldRead<number | null> {
-  const typed = compact(text).replace(/km$/, '');
+  const typed = withoutUnit(compact(text), 'km');
   if (typed === '') return { value: null };
   if (!/^\d{1,3}(?:[.,]\d{1,3})?$/.test(typed)) {
     return { error: 'Distance : écris des kilomètres, par exemple 7,4.' };
@@ -115,7 +123,8 @@ export function parseRunDistance(text: string): FieldRead<number | null> {
   return { value: meters };
 }
 
-/** The seconds a duration typed gives: minutes, mm:ss, h:mm:ss, « 1 h 05 »; `null` unreadable. */
+/** The seconds a duration typed gives: minutes, mm:ss, h:mm:ss, « 1 h 05 » or « 1 h 5 »; `null`
+ * unreadable. */
 function durationSeconds(typed: string): number | null {
   const minutes = /^(\d{1,4})(?:min)?$/.exec(typed);
   if (minutes !== null) return Number(minutes[1]) * 60;
@@ -125,7 +134,7 @@ function durationSeconds(typed: string): number | null {
     if (hours !== undefined && Number(mins) > 59) return null;
     return Number(hours ?? 0) * 3_600 + Number(mins) * 60 + Number(secs);
   }
-  const hourly = /^(\d{1,2})h([0-5]\d)?$/.exec(typed);
+  const hourly = /^(\d{1,2})h(?:([0-5]?\d)(?:min)?)?$/.exec(typed);
   if (hourly !== null) return Number(hourly[1]) * 3_600 + Number(hourly[2] ?? 0) * 60;
   return null;
 }
@@ -147,7 +156,7 @@ export function parseRunDuration(text: string): FieldRead<number> {
 
 /** A positive elevation, in whole metres. */
 export function parseRunElevation(text: string): FieldRead<number | null> {
-  const typed = compact(text).replace(/m$/, '');
+  const typed = withoutUnit(compact(text), 'm');
   if (typed === '') return { value: null };
   if (!/^\d{1,6}$/.test(typed)) {
     return { error: 'Dénivelé : écris des mètres entiers, par exemple 250.' };
