@@ -195,9 +195,9 @@ export type SendOutcome = 'done' | 'gone' | 'refused' | 'unreachable';
 
 /**
  * An action the server refused is abandoned after this long: a 401 would otherwise replay it at
- * every synchronisation, up to 50 requests each time, for an occurrence that is long past
+ * every synchronisation, up to the queue's caps each time, for an occurrence that is long past
  * anyway. The count starts at the server's first answer that is not « out of reach »
- * (`refusedAt`); an action the server never refused stays queued, under the queue's cap.
+ * (`refusedAt`); an action the server never refused stays queued, under the queue's caps.
  */
 const QUEUE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -234,14 +234,41 @@ export async function replayActions(
 }
 
 /**
- * The most actions the queue holds: beyond that, the oldest leave first — the queue stays
- * bounded on a phone that stays offline for a long time, at the cost of the oldest presses.
+ * The most actions of the reminders and timers the queue holds: beyond that, the oldest leave
+ * first — the queue stays bounded on a phone that stays offline for a long time, at the cost of
+ * the oldest presses.
  */
 const QUEUE_LIMIT = 50;
 
-/** Keeps at most the last `QUEUE_LIMIT` actions: the oldest ones leave first. */
+/**
+ * The most actions of the training (ticked sets, « Ma sortie ») the queue holds, counted apart
+ * from the reminders (#350): the largest session, 20 exercises × 20 sets, fits whole offline.
+ */
+const TRAINING_QUEUE_LIMIT = 400;
+
+function isTraining(action: QueuedAction): boolean {
+  return action.kind === 'training-set' || action.kind === 'training-run';
+}
+
+/**
+ * Keeps at most the last `QUEUE_LIMIT` actions of the reminders and timers and the last
+ * `TRAINING_QUEUE_LIMIT` actions of the training, in the order they were pressed: within each
+ * group the oldest ones leave first, and an action of one group never pushes out one of the
+ * other.
+ */
 export function capQueue(queue: readonly QueuedAction[]): QueuedAction[] {
-  return queue.length <= QUEUE_LIMIT ? [...queue] : queue.slice(-QUEUE_LIMIT);
+  const training = queue.filter(isTraining).length;
+  // How many of the oldest actions of each group still have to leave, counted down as they go.
+  let trainingExcess = training - TRAINING_QUEUE_LIMIT;
+  let reminderExcess = queue.length - training - QUEUE_LIMIT;
+  return queue.filter((action) => {
+    if (isTraining(action)) {
+      trainingExcess -= 1;
+      return trainingExcess < 0;
+    }
+    reminderExcess -= 1;
+    return reminderExcess < 0;
+  });
 }
 
 /** Writes the queue to the phone's storage. */
