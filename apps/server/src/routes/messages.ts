@@ -152,17 +152,18 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
 
 /**
  * The rows of a turn the app launched (#333): a new reply row that holds the instruction of the
- * server, and no message of the owner. The same instruction right after its own reply is not
- * answered twice: refused once that reply completed (a French 409), regenerated in place when it
- * did not.
+ * server, and no message of the owner. The same instruction is never answered twice in the
+ * conversation: its reply is regenerated in place when it is the last message and did not
+ * complete, and the turn is refused otherwise (a French 409), whatever came after it.
  */
 function turnRows(db: Db, conversationId: string, request: TrainingTurnRequest): ReplyRows {
   const prompt = trainingTurnPrompt(db, conversationId, request);
   const last = db.messages.last(conversationId);
-  if (last?.role === 'assistant' && db.messages.prompts(conversationId).get(last.id) === prompt) {
-    if (last.status === 'complete') throw conflict(ALREADY_ANSWERED);
+  const prompts = db.messages.prompts(conversationId);
+  if (last?.role === 'assistant' && last.status !== 'complete' && prompts.get(last.id) === prompt) {
     return { assistantMessageId: last.id, previous: previousOf({ ...last, status: last.status }) };
   }
+  if ([...prompts.values()].includes(prompt)) throw conflict(ALREADY_ANSWERED);
   const reply = db.messages.append({
     conversationId,
     role: 'assistant',

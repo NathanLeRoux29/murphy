@@ -18,6 +18,8 @@ import { TRAINING_SESSION_CHANGE_TOOL_NAME } from '../tools/trainingSession.js';
 const NO_ACTIVE_PROGRAM = "Aucun programme d'entraînement en cours.";
 const NOT_A_TRAINING_CONVERSATION =
   "Cette discussion n'est pas celle d'une semaine d'entraînement.";
+const PROGRAM_NO_LONGER_ACTIVE =
+  "Cette discussion est celle d'un programme qui n'est plus en cours.";
 const SESSION_OF_ANOTHER_WEEK = "Cette séance n'est pas de la semaine de cette discussion.";
 export const INVALID_TURN = 'Demande de tour invalide.';
 
@@ -45,7 +47,7 @@ export function trainingTurnWeek(
 
 /**
  * The instruction of a turn in the conversation `conversationId`, which must be the one of a week
- * (French 409 otherwise), the session of the turn after a session in that very week.
+ * of the active program (French 409 otherwise), the session of the turn after a session in that very week.
  */
 export function trainingTurnPrompt(
   db: Db,
@@ -54,6 +56,10 @@ export function trainingTurnPrompt(
 ): string {
   const week = db.training.conversationWeek(conversationId);
   if (week === undefined) throw conflict(NOT_A_TRAINING_CONVERSATION);
+  // The tools read the active program: a week of an archived one would be read in another.
+  if (db.training.activeProgram()?.id !== week.programId) {
+    throw conflict(PROGRAM_NO_LONGER_ACTIVE);
+  }
   const n = String(week.weekNumber);
   if (request.reason === 'week-review') {
     return [

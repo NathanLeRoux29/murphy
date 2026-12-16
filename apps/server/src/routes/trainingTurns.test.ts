@@ -42,6 +42,18 @@ function seedProgram(server: TestServer) {
   return { program, first, later };
 }
 
+/** The owner starts another program: the first one is archived. */
+function startAnotherProgram(server: TestServer) {
+  return server.db.training.createProgram({
+    title: 'Trail',
+    goal: 'Courir un trail de 40 km',
+    startDay: '2026-12-14',
+    weeks: 8,
+    phases: [{ name: 'Reprise', startWeek: 1, endWeek: 8 }],
+    sessions: [run()],
+  });
+}
+
 function post(server: TestServer, path: string, body: unknown, signal?: AbortSignal) {
   return fetch(`${server.url}${path}`, {
     method: 'POST',
@@ -163,6 +175,19 @@ describe('the conversation of the week of a turn', () => {
     );
     expect(server.db.conversations.list()).toEqual([]);
   });
+
+  it('refuses a session of a program no longer active', async () => {
+    const server = await trainingServer();
+    const { first } = seedProgram(server);
+    startAnotherProgram(server);
+
+    await expectError(
+      await post(server, '/training/conversation', { reason: 'session-done', sessionId: first.id }),
+      404,
+      'Séance introuvable.',
+    );
+    expect(server.db.conversations.list()).toEqual([]);
+  });
 });
 
 describe('a turn the app launches', () => {
@@ -264,6 +289,41 @@ describe('a turn the app launches', () => {
     // Once answered, the same instruction is refused: the app opens the conversation as it is.
     await expectError(await launch(server, conversationId), 409, 'Murphy a déjà répondu.');
     expect(server.fake.requests.filter(({ stream }) => stream)).toHaveLength(2);
+  });
+
+  it('does not answer the same instruction twice, even after the owner wrote', async () => {
+    const server = await trainingServer();
+    const { first } = seedProgram(server);
+    const request = { reason: 'session-done', sessionId: first.id } as const;
+    const { conversationId } = await weekConversation(server, request);
+    server.fake.enqueueStream(
+      { kind: 'stream', chunks: ['Bravo.'] },
+      { kind: 'stream', chunks: ['De rien.'] },
+    );
+    expectDone(await readSse(await launch(server, conversationId, request)));
+    expectDone(
+      await readSse(
+        await post(server, `/conversations/${conversationId}/messages`, { content: 'Merci' }),
+      ),
+    );
+
+    await expectError(await launch(server, conversationId, request), 409, 'Murphy a déjà répondu.');
+    expect(server.db.messages.list(conversationId)).toHaveLength(3);
+  });
+
+  it('refuses a turn in the conversation of a program no longer active', async () => {
+    const server = await trainingServer();
+    seedProgram(server);
+    const { conversationId } = await weekConversation(server);
+    startAnotherProgram(server);
+
+    await expectError(
+      await launch(server, conversationId),
+      409,
+      "Cette discussion est celle d'un programme qui n'est plus en cours.",
+    );
+    expect(server.fake.requests).toEqual([]);
+    expect(server.db.messages.list(conversationId)).toEqual([]);
   });
 
   it('retries a failed turn with its instruction', async () => {
