@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
+import { scheduleTrainingNextMorning } from '../reminders/app';
 import { openTrainingTurn } from '../state/trainingTurn';
 import {
   colors,
@@ -176,8 +177,9 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
     setSaving(true);
     try {
       const word = note.trim();
+      let saved: TrainingSessionDetail;
       try {
-        await trainingApi.giveFeedback(session.id, {
+        saved = await trainingApi.giveFeedback(session.id, {
           difficulty,
           form,
           note: word === '' ? null : word,
@@ -190,6 +192,9 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
         if (alive.current) say(`Ressenti non enregistré : ${failureMessage(failureOf(error))}`);
         return;
       }
+      // Seulement après la réponse 200 : le serveur refuse la réponse du lendemain d'une séance
+      // pas faite ou d'une douleur pas notée (#335).
+      await scheduleTrainingNextMorning(saved, pains);
       const opened = await openTrainingTurn({ reason: 'session-done', sessionId: session.id });
       if (!opened.ok && alive.current) {
         say(`Ressenti enregistré, mais Murphy n’a pas pu être lancé : ${opened.message}`);

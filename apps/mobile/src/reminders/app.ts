@@ -3,7 +3,10 @@ import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Alert, AppState, Platform } from 'react-native';
 
+import type { TrainingPain, TrainingSessionDetail } from '@murphy/shared';
+
 import { remindersApi, trainingApi } from '../api';
+import { scheduleNextMorning } from './nextMorning';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
 import { parseQueue, type TrainingRunAction, type TrainingSetAction } from './queue';
@@ -204,6 +207,9 @@ export function respondDeps(): RespondDeps {
     openPage: () => {
       router.push('/reminders');
     },
+    openTraining: () => {
+      router.push('/training');
+    },
     // Une même réponse n'agit qu'une fois, même sortie deux fois d'expo-notifications.
     seen: secureStorage(SEEN_KEY),
     act: async (action, meta) => {
@@ -376,4 +382,21 @@ export function takeTrainingRunDrop(
   const taken = trainingRunDrops.filter((drop) => drop.action.sessionId === sessionId);
   for (const drop of taken) trainingRunDrops.splice(trainingRunDrops.indexOf(drop), 1);
   return taken.at(-1) ?? null;
+}
+
+/**
+ * Schedules the notifications of the next morning (#335) for the pains noted during a session.
+ * Called only with the session the server answered once it took the feeling: it refuses (409)
+ * an answer for a session not done or a pain not noted. Never throws: a notification that could
+ * not be scheduled must not hide that the feeling is saved.
+ */
+export async function scheduleTrainingNextMorning(
+  session: Pick<TrainingSessionDetail, 'id' | 'day' | 'painsDuring'>,
+  pains: readonly Pick<TrainingPain, 'id' | 'zone'>[],
+): Promise<void> {
+  try {
+    await scheduleNextMorning({ notifications }, session, pains, Date.now());
+  } catch {
+    // Sans notification, le ressenti reste enregistré : rien à dire au propriétaire ici.
+  }
 }

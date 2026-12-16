@@ -18,6 +18,16 @@ import {
 } from '../trainingFixtures';
 
 const TOKEN = 'code-secret-de-test-0123456789';
+const MORNING_AT = '2026-12-31T07:20:00.000Z';
+/** The answer of the next morning, as the server holds it. */
+const morningAnswer = {
+  id: 'a1b2c3d4-0000-4000-b000-000000000009',
+  painId: KNEE_ID,
+  at: MORNING_AT,
+  moment: 'next_morning',
+  value: 'same',
+  sessionId: wednesdayGym.id,
+};
 const BASE = 'http://h:3000';
 
 function json(body: unknown, status = 200): Response {
@@ -238,6 +248,16 @@ const routes: RouteCase[] = [
     success: () => json(feltWednesday),
     expected: feltWednesday,
     nonConforming: () => json({ session: feltWednesday }),
+  },
+  {
+    name: 'answerNextMorning',
+    args: [{ painId: KNEE_ID, sessionId: wednesdayGym.id, value: 'same', at: MORNING_AT }],
+    method: 'POST',
+    path: '/training/next-morning',
+    body: { painId: KNEE_ID, sessionId: wednesdayGym.id, value: 'same', at: MORNING_AT },
+    success: () => json(morningAnswer),
+    expected: morningAnswer,
+    nonConforming: () => json({ log: morningAnswer }),
   },
   {
     name: 'reschedule',

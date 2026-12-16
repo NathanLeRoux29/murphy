@@ -3,6 +3,7 @@ import {
   trainingExerciseProgressResponseSchema,
   trainingHistoryResponseSchema,
   trainingPainHistoryResponseSchema,
+  trainingPainLogSchema,
   trainingPainSchema,
   trainingPainsResponseSchema,
   trainingProfileResponseSchema,
@@ -14,9 +15,11 @@ import {
   type TrainingExerciseProgressResponse,
   type TrainingFeedbackRequest,
   type TrainingHistoryResponse,
+  type TrainingNextMorningRequest,
   type TrainingPain,
   type TrainingPainCreateRequest,
   type TrainingPainHistoryResponse,
+  type TrainingPainLog,
   type TrainingProfile,
   type TrainingRunLogRequest,
   type TrainingSessionDetail,
@@ -75,6 +78,12 @@ export interface TrainingClient {
     sessionId: string,
     feedback: TrainingFeedbackRequest,
   ): Promise<TrainingSessionDetail>;
+  /**
+   * How a pain noted during a session feels the next morning (#335). Refused (409) when the
+   * session is not done or the pain was not noted during it. Sent again, it replaces the
+   * previous answer: safe to repeat.
+   */
+  answerNextMorning(answer: TrainingNextMorningRequest): Promise<TrainingPainLog>;
   /**
    * Moves, postpones or skips a session; the session as it now stands. A postponement is not
    * safe to repeat (each one pushes a week further): it is sent once, never queued.
@@ -150,6 +159,16 @@ export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
     logRun: (sessionId, run) => post(sessionId, 'run', run, trainingSessionDetailSchema),
     giveFeedback: (sessionId, feedback) =>
       post(sessionId, 'feedback', feedback, trainingSessionDetailSchema),
+    async answerNextMorning(answer) {
+      const data = await request({
+        method: 'POST',
+        path: '/training/next-morning',
+        body: answer,
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(trainingPainLogSchema, data);
+    },
     reschedule: (sessionId, change) =>
       post(sessionId, 'reschedule', change, trainingSessionDetailSchema),
     async turnConversation(turn) {

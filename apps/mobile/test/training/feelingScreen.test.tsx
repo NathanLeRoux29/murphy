@@ -6,6 +6,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
+import { expoNotificationsMemory, resetExpoNotifications } from '../expoNotificationsStandIn';
 import { CONVERSATION_ID, envelope, json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
@@ -91,6 +92,7 @@ const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOpti
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
+  resetExpoNotifications();
   resetSecureStore();
   seedSettings();
   fetchMock.mockReset();
@@ -136,6 +138,14 @@ async function settle(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
   });
+}
+
+/** The notifications of the next morning the screen scheduled (#335). */
+function mornings(): { title: unknown; data: unknown }[] {
+  return [...expoNotificationsMemory.scheduled.values()]
+    .map((request) => request.content as { title: unknown; data: { murphy?: unknown } })
+    .filter((content) => content.data.murphy === 'training-morning')
+    .map((content) => ({ title: content.title, data: content.data }));
 }
 
 function announced(): unknown[] {
@@ -193,6 +203,56 @@ describe('écran « C’était comment ? »', () => {
     const turn = { reason: 'session-done', sessionId: wednesdayGym.id };
     expect(posts(requests, '/training/conversation')).toEqual([turn]);
     expect(startTurn).toHaveBeenCalledWith(CONVERSATION_ID, turn);
+  });
+
+  it('le serveur a pris le ressenti : la notification du lendemain matin de chaque douleur notée est programmée (#335)', async () => {
+    await openFeeling();
+
+    await choose('Difficulté 6 sur 10');
+    await choose(`${KNEE} : 3 sur 10`);
+    await press('Enregistrer');
+    expect(await screen.findByTestId('chat-screen')).toBeOnTheScreen();
+
+    expect(mornings()).toEqual([
+      {
+        title: `${KNEE} : ce matin ?`,
+        data: { murphy: 'training-morning', painId: KNEE_ID, sessionId: wednesdayGym.id },
+      },
+    ]);
+  });
+
+  it('sans douleur notée, aucune notification du lendemain', async () => {
+    await openFeeling();
+
+    await choose('Difficulté 6 sur 10');
+    await press('Enregistrer');
+    expect(await screen.findByTestId('chat-screen')).toBeOnTheScreen();
+
+    expect(mornings()).toEqual([]);
+  });
+
+  it('un ressenti refusé ou resté sans réponse ne programme rien pour le lendemain', async () => {
+    await openFeeling({
+      session: wednesdayGym,
+      feedback: () => envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.'),
+    });
+    await choose('Difficulté 5 sur 10');
+    await choose(`${KNEE} : 3 sur 10`);
+    await press('Enregistrer');
+    expect(await screen.findByText(/^Ressenti non enregistré : /)).toBeOnTheScreen();
+    expect(mornings()).toEqual([]);
+
+    await openFeeling({
+      session: wednesdayGym,
+      feedback: () => {
+        throw new Error('coupé');
+      },
+    });
+    await choose('Difficulté 5 sur 10');
+    await choose(`${KNEE} : 3 sur 10`);
+    await press('Enregistrer');
+    expect(await screen.findByText(/^Ressenti non enregistré : /)).toBeOnTheScreen();
+    expect(mornings()).toEqual([]);
   });
 
   it('au-delà de 5/10, la douleur est signalée en orange, sans rien bloquer', async () => {

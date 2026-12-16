@@ -63,7 +63,11 @@ describe('les catégories de boutons demandées à Android', () => {
   it('crée « rappel » : « Dans 10 min », « Dans 1 h », « Fait », sans ouvrir l’appli', async () => {
     const notifications = fakeNotifications();
     await ensureCategories({ notifications });
-    expect(notifications.categories.map((one) => one.id)).toEqual(['rappel', 'minuteur']);
+    expect(notifications.categories.map((one) => one.id)).toEqual([
+      'rappel',
+      'minuteur',
+      'lendemain',
+    ]);
     expect(notifications.categories[0]?.actions).toEqual([
       {
         identifier: 'snooze10',
@@ -80,6 +84,18 @@ describe('les catégories de boutons demandées à Android', () => {
     await ensureCategories({ notifications });
     expect(notifications.categories[1]?.actions).toEqual([
       { identifier: 'stop', buttonTitle: 'Arrêter', options: { opensAppToForeground: false } },
+    ]);
+  });
+});
+
+describe('la catégorie du lendemain matin (#335)', () => {
+  it('crée « lendemain » : « Mieux », « Pareil », « Moins bien », sans ouvrir l’appli', async () => {
+    const notifications = fakeNotifications();
+    await ensureCategories({ notifications });
+    expect(notifications.categories[2]?.actions).toEqual([
+      { identifier: 'better', buttonTitle: 'Mieux', options: { opensAppToForeground: false } },
+      { identifier: 'same', buttonTitle: 'Pareil', options: { opensAppToForeground: false } },
+      { identifier: 'worse', buttonTitle: 'Moins bien', options: { opensAppToForeground: false } },
     ]);
   });
 });

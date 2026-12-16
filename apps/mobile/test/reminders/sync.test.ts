@@ -448,6 +448,55 @@ describe('l’émetteur des sorties de course (#332)', () => {
   });
 });
 
+describe('l’émetteur des réponses du lendemain matin (#335)', () => {
+  const action = {
+    kind: 'training-morning' as const,
+    painId: '77777777-7777-4777-8777-777777777777',
+    sessionId: '44444444-4444-4444-8444-444444444444',
+    value: 'worse' as const,
+    at: '2026-12-31T07:20:00.000Z',
+    queuedAt: 1,
+  };
+
+  it('envoie la réponse, avec le moment où elle a été donnée', async () => {
+    const sent: unknown[] = [];
+    const built = build({
+      training: {
+        answerNextMorning: (answer) => {
+          sent.push(answer);
+          return Promise.resolve({} as never);
+        },
+      },
+    });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('done');
+    expect(sent).toEqual([
+      {
+        painId: action.painId,
+        sessionId: action.sessionId,
+        value: 'worse',
+        at: '2026-12-31T07:20:00.000Z',
+      },
+    ]);
+  });
+
+  it('un 409 (séance pas faite, douleur pas notée) la retire ; hors ligne, elle attend', async () => {
+    const refusal = new ApiError({
+      kind: 'server',
+      status: 409,
+      code: 'conflict',
+      message: 'Cette douleur n’a pas été notée pendant la séance.',
+    });
+    const built = build({ training: { answerNextMorning: () => Promise.reject(refusal) } });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('gone');
+
+    const offline = build({
+      training: { answerNextMorning: () => Promise.reject(new ApiError({ kind: 'offline' })) },
+    });
+    await expect(senderOf(offline.deps)(action)).resolves.toBe('unreachable');
+    await expect(senderOf(build({}).deps)(action)).resolves.toBe('unreachable');
+  });
+});
+
 describe('l’autorisation des notifications', () => {
   it('est dite accordée à qui suit l’état', async () => {
     const built = build();
