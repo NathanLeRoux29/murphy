@@ -18,3 +18,4 @@ export * from './streamEvents';
 export * from './text';
 export * from './training';
 export * from './trainingCards';
+export * from './trainingTurns';

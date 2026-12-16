@@ -9,6 +9,7 @@ import {
   type StreamErrorCode,
   type StreamEvent,
   type ToolResultState,
+  type TrainingTurnRequest,
 } from '@murphy/shared';
 
 import { buildRequest, conversationPath, type Route, type Settings, type Timers } from './client';
@@ -32,7 +33,11 @@ export type StreamEndReason = 'done' | 'error' | 'cut' | 'stopped';
  * `done`, whatever happens next.
  */
 export interface StreamHandlers {
-  onStart(ids: { userMessageId: string; assistantMessageId: string }): void;
+  onStart(ids: {
+    /** Absent for a turn the app launched (#333): no message of the owner. */
+    userMessageId?: string;
+    assistantMessageId: string;
+  }): void;
   onDelta(text: string): void;
   onDone(messageId: string): void;
   onTitle(title: string): void;
@@ -130,6 +135,29 @@ export function retryLastReply(
     {
       method: 'POST',
       path: `${conversationPath(conversationId)}/messages/retry`,
+      headers: clientHeaders(deps.clientInfo ?? {}),
+    },
+    handlers,
+  );
+}
+
+/**
+ * Launches a turn of Murphy in the conversation of a week of the training (#333): the app names
+ * the reason only, the server writes the instruction, and the reply streams as any other, without
+ * a message of the owner.
+ */
+export function startTrainingTurn(
+  deps: StreamDeps,
+  conversationId: string,
+  request: TrainingTurnRequest,
+  handlers: StreamHandlers,
+): StreamControl {
+  return openStream(
+    deps,
+    {
+      method: 'POST',
+      path: `${conversationPath(conversationId)}/training-turn`,
+      body: request,
       headers: clientHeaders(deps.clientInfo ?? {}),
     },
     handlers,
@@ -245,7 +273,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
     switch (event.type) {
       case 'start':
         handlers.onStart({
-          userMessageId: event.userMessageId,
+          ...(event.userMessageId !== undefined && { userMessageId: event.userMessageId }),
           assistantMessageId: event.assistantMessageId,
         });
         break;

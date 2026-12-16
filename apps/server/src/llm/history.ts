@@ -37,6 +37,26 @@ const ACTION_NOTE =
 export const PHOTO_NOTE =
   '[Server note, not written by Murphy: photo sent earlier, no longer visible]';
 
+/**
+ * For the model only: the turn ahead of a reply the app launched (#333), the instruction of the
+ * server it answers. The owner wrote nothing and never sees it.
+ */
+function promptNote(prompt: string): string {
+  return `[Server note — consigne de l'appli, pas un message du propriétaire] ${prompt}`;
+}
+
+/** The turn a reply to an instruction of the server stands on, for the model. */
+function promptTurn(reply: Message, prompt: string): Message {
+  return {
+    id: reply.id,
+    conversationId: reply.conversationId,
+    role: 'user',
+    content: promptNote(prompt),
+    status: 'complete',
+    createdAt: reply.createdAt,
+  };
+}
+
 /** How the history lists the sources of a reply (`HistoryOptions`). */
 type SourceOptions = Required<Pick<HistoryOptions, 'timeZone' | 'conversationExists'>>;
 
@@ -263,8 +283,14 @@ function historyWindow(
   messages: readonly Message[],
   limit: number,
   excludeId: string | undefined,
+  prompts: ReadonlyMap<string, string> = new Map(),
 ): Message[] {
-  const usable = messages.filter((message) => message.id !== excludeId && hasContent(message));
+  // A reply to an instruction of the server stands on it, the reply being generated included.
+  const usable = messages.flatMap((message) => {
+    const prompt = prompts.get(message.id);
+    const own = message.id === excludeId || !hasContent(message) ? [] : [message];
+    return prompt === undefined ? own : [promptTurn(message, prompt), ...own];
+  });
   // Not `slice(-limit)`: `slice(-0)` would keep everything.
   const recent = usable.slice(Math.max(0, usable.length - limit));
   const firstUser = recent.findIndex((message) => message.role === 'user');
@@ -282,9 +308,10 @@ export async function shownPhotos(
   read: (photoId: string) => Promise<Buffer | undefined>,
   limit = HISTORY_LIMIT,
   excludeId?: string,
+  prompts?: ReadonlyMap<string, string>,
 ): Promise<Map<string, Buffer>> {
   // The window of `selectHistory`: a photo out of it never reaches the model, nor is it read.
-  const ids = historyWindow(messages, limit, excludeId)
+  const ids = historyWindow(messages, limit, excludeId, prompts)
     .filter(({ role, photos }) => role === 'user' && photos !== undefined && photos.length > 0)
     .slice(-SHOWN_PHOTO_MESSAGES)
     .flatMap(({ photos }) => (photos ?? []).map(({ id }) => id));
@@ -314,6 +341,11 @@ export interface HistoryOptions {
    * `PHOTO_NOTE`. None by default.
    */
   photos?: ReadonlyMap<string, Buffer>;
+  /**
+   * The instructions of the server the replies answer, by reply id (`MessageStore.prompts`): each
+   * becomes a turn of its own ahead of its reply (`promptNote`). None by default.
+   */
+  prompts?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -329,9 +361,10 @@ export function selectHistory(
     timeZone = serverTimeZone(),
     conversationExists = () => true,
     photos = new Map(),
+    prompts,
   }: HistoryOptions = {},
 ): ChatMessage[] {
-  return historyWindow(messages, limit, excludeId).map((message): ChatMessage => {
+  return historyWindow(messages, limit, excludeId, prompts).map((message): ChatMessage => {
     if (message.role === 'user') return { role: 'user', content: userContentOf(message, photos) };
     return {
       role: 'assistant',

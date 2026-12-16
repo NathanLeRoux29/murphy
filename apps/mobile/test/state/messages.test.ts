@@ -3930,3 +3930,77 @@ describe('photos du message auquel répond Murphy', () => {
     expect(photosAnswered(conversation, 'inconnue')).toBe(0);
   });
 });
+
+describe('tour lancé par l’appli (#333)', () => {
+  const TURN_PATH = `/conversations/${CONVERSATION_ID}/training-turn`;
+  const turnStart = { type: 'start', assistantMessageId: ASSISTANT_ID } as const;
+
+  /** A store whose training turns open a stream the test feeds, or answer `refusal`. */
+  function setupTurn(refusal?: () => Response): Harness {
+    const streams: FakeStream[] = [];
+    const harness = setup((request) => {
+      if (request.method !== 'POST' || request.path !== TURN_PATH) return undefined;
+      if (refusal !== undefined) return refusal();
+      const stream = fakeStream(request.signal);
+      streams.push(stream);
+      return stream.response;
+    });
+    return { ...harness, streams };
+  }
+
+  it('ouvre la discussion, lance le tour sans bulle du propriétaire, et suit la réponse', async () => {
+    const harness = setupTurn();
+
+    await expect(
+      harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' }),
+    ).resolves.toBe(true);
+
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ path: TURN_PATH, body: { reason: 'week-review' } });
+    expect(harness.store.getState().replying).toBe(true);
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+    const stream = harness.streams[0];
+    if (stream === undefined) throw new Error('Flux absent');
+    stream.push(turnStart, delta('Belle semaine.'), done);
+    stream.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store)).toEqual([
+      ['user', 'Une recette de crêpes ?', 'complete'],
+      ['assistant', 'Voici…', 'complete'],
+      ['assistant', 'Belle semaine.', 'complete'],
+    ]);
+  });
+
+  it('un double appui ne lance qu’un tour', async () => {
+    const harness = setupTurn();
+    const store = harness.store.getState();
+
+    const results = await Promise.all([
+      store.startTurn(CONVERSATION_ID, { reason: 'week-review' }),
+      store.startTurn(CONVERSATION_ID, { reason: 'week-review' }),
+    ]);
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(countRequests(harness, 'POST', TURN_PATH)).toBe(1);
+  });
+
+  it('un tour déjà fait ou en cours (409) : rien d’affiché en erreur, la discussion est relue', async () => {
+    const harness = setupTurn(() => envelope(409, 'conflict', 'Murphy a déjà répondu.'));
+
+    await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });
+
+    await waitFor(() => {
+      expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(2);
+    });
+    expect(harness.store.getState().error).toBeNull();
+    expect(harness.store.getState().replying).toBe(false);
+    expect(shown(harness.store)).toEqual([
+      ['user', 'Une recette de crêpes ?', 'complete'],
+      ['assistant', 'Voici…', 'complete'],
+    ]);
+  });
+});

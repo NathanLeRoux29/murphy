@@ -12,6 +12,7 @@ import {
   type Photo,
   type ReplySource,
   type StreamErrorCode,
+  type TrainingTurnRequest,
 } from '@murphy/shared';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
@@ -20,6 +21,7 @@ import type { ApiClient, ServerMessage, Timers } from '../api/client';
 import { failureMessage, failureOf, type ApiFailure } from '../api/errors';
 import {
   retryLastReply,
+  startTrainingTurn,
   sendMessage,
   type StreamControl,
   type StreamDeps,
@@ -164,6 +166,14 @@ interface MessagesState {
    * otherwise, or when `send` would refuse.
    */
   retry(): boolean;
+  /**
+   * Opens a conversation of a week of the training (as `open`), then launches a turn of Murphy
+   * there (#333): no bubble of the owner, the reply streams at the end. Resolves `false`, launching
+   * nothing, when the conversation could not be read, another one opened meanwhile, or a reply is
+   * coming (a second press). The server refusing it (409: a turn under way, or this one already
+   * answered) shows no error: the conversation is read again, as it stands.
+   */
+  startTurn(conversationId: string, request: TrainingTurnRequest): Promise<boolean>;
   /** Stops the reply in progress: the partial text stays. */
   stop(): void;
   /**
@@ -957,7 +967,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         onStart({ userMessageId, assistantMessageId }) {
           started = true;
           deps.onSuccess?.();
-          if (userKey !== null) {
+          if (userKey !== null && userMessageId !== undefined) {
             patch(userKey, { id: userMessageId });
             serverHolds(userKey);
           }
@@ -1388,6 +1398,44 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             },
           },
           (handlers) => retryLastReply(deps.stream, conversationId, handlers),
+        );
+        return true;
+      },
+
+      async startTurn(conversationId, request) {
+        await get().open(conversationId);
+        if (get().conversationId !== conversationId || !canSend()) return false;
+        localCount += 1;
+        const replyKey = `local-reply-${String(localCount)}`;
+        set({
+          keys: [...get().keys, replyKey],
+          messages: {
+            ...get().messages,
+            [replyKey]: {
+              key: replyKey,
+              id: null,
+              role: 'assistant',
+              content: '',
+              status: 'streaming',
+            },
+          },
+        });
+        follow(
+          {
+            conversationId,
+            userKey: null,
+            replyKey,
+            previousStatus: null,
+            onFailure(failure) {
+              remove(replyKey);
+              if (failure.kind === 'server' && failure.status === 409) {
+                void read();
+                return;
+              }
+              fail(failure, conversationId);
+            },
+          },
+          (handlers) => startTrainingTurn(deps.stream, conversationId, request, handlers),
         );
         return true;
       },

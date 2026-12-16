@@ -18,7 +18,8 @@ const streamErrorCodeSchema = z.enum([
 
 const startEventSchema = z.object({
   type: z.literal('start'),
-  userMessageId: z.uuid(),
+  /** The message of the owner it answers; absent for a turn the app launched (#333). */
+  userMessageId: z.uuid().optional(),
   assistantMessageId: z.uuid(),
 });
 

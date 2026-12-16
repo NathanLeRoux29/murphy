@@ -15,6 +15,7 @@ import type { ApiFailure } from '../../src/api/errors';
 import {
   retryLastReply,
   sendMessage,
+  startTrainingTurn,
   type StreamDeps,
   type StreamEndReason,
   type StreamHandlers,
@@ -62,7 +63,7 @@ const ACTION: Action = {
 };
 
 type Recorded =
-  | ['start', { userMessageId: string; assistantMessageId: string }]
+  | ['start', Parameters<StreamHandlers['onStart']>[0]]
   | ['delta', string]
   | ['done', string]
   | ['title', string]
@@ -1603,5 +1604,20 @@ describe('gestionnaires qui lèvent une erreur', () => {
       ['end', 'cut'],
     ]);
     expect(harness.calls[0]?.init.signal?.aborted).toBe(true);
+  });
+});
+
+describe('startTrainingTurn', () => {
+  it('envoie le motif du tour, sans texte, et transmet le flux sans message du propriétaire', async () => {
+    const turnStart: StreamEvent = { type: 'start', assistantMessageId: ASSISTANT_ID };
+    const harness = setup((call) => sseText(sse(turnStart, delta('Bravo.'), done), call));
+    const rec = recorder();
+    startTrainingTurn(harness.deps, ID, { reason: 'week-review' }, rec.handlers);
+    await rec.ended;
+    const [call] = harness.calls;
+    expect(call?.url).toBe(`${BASE}/conversations/${ID}/training-turn`);
+    expect(call?.init.method).toBe('POST');
+    expect(call?.init.body).toBe(JSON.stringify({ reason: 'week-review' }));
+    expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
   });
 });

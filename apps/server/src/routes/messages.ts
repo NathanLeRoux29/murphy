@@ -6,13 +6,16 @@ import {
   MAX_PHOTOS_PER_MESSAGE,
   PHOTO_EXPIRED_MESSAGE,
   PLATFORM_HEADER,
+  trainingTurnRequestSchema,
   type ClientInfo,
   type Message,
+  type TrainingTurnRequest,
 } from '@murphy/shared';
 import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
+import { INVALID_TURN, trainingTurnPrompt } from '../llm/trainingTurn.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import { errorCode } from '../photos/files.js';
 import type { Photos } from '../photos/service.js';
@@ -39,12 +42,14 @@ interface MessageRoutesOptions {
 
 /** The rows a reply works on, prepared under the conversation's lock. */
 interface ReplyRows {
-  userMessageId: string;
+  /** Absent for a turn the app launched: no message of the owner. */
+  userMessageId?: string;
   assistantMessageId: string;
   /** Set when the reply regenerates an existing row. */
   previous?: PreviousReply;
 }
 
+const ALREADY_ANSWERED = 'Murphy a déjà répondu.';
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
 const INVALID_PHOTO_MESSAGE =
   `Le message doit contenir un texte de ${String(MAX_MESSAGE_LENGTH)} caractères au plus, ` +
@@ -114,10 +119,20 @@ function appendReplyRow(db: Db, conversationId: string): Message {
   });
 }
 
+/** What a reply that did not complete held, before it is regenerated in place. */
+function previousOf(reply: Message & { status: PreviousReply['status'] }): PreviousReply {
+  return {
+    content: reply.content,
+    status: reply.status,
+    ...(reply.activity === undefined ? {} : { activity: reply.activity }),
+  };
+}
+
 /**
  * The rows of a retry: the last reply when it did not complete, regenerated in
  * place, or a new reply row when the server stopped between saving the user
- * message and its reply. Anything else is a French 409.
+ * message and its reply. A reply to an instruction of the server (#333) is
+ * regenerated on that instruction. Anything else is a French 409.
  */
 function retryRows(db: Db, conversationId: string): ReplyRows {
   const messages = db.messages.list(conversationId);
@@ -125,19 +140,38 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
   if (last?.role === 'user') {
     return { userMessageId: last.id, assistantMessageId: appendReplyRow(db, conversationId).id };
   }
-  const question = messages.findLast((message) => message.role === 'user');
-  if (last === undefined || last.status === 'complete' || question === undefined) {
-    throw conflict('Rien à réessayer.');
+  if (last === undefined || last.status === 'complete') throw conflict('Rien à réessayer.');
+  const previous = { ...previousOf({ ...last, status: last.status }) };
+  if (db.messages.prompts(conversationId).has(last.id)) {
+    return { assistantMessageId: last.id, previous };
   }
-  return {
-    userMessageId: question.id,
-    assistantMessageId: last.id,
-    previous: {
-      content: last.content,
-      status: last.status,
-      ...(last.activity === undefined ? {} : { activity: last.activity }),
-    },
-  };
+  const question = messages.findLast((message) => message.role === 'user');
+  if (question === undefined) throw conflict('Rien à réessayer.');
+  return { userMessageId: question.id, assistantMessageId: last.id, previous };
+}
+
+/**
+ * The rows of a turn the app launched (#333): a new reply row that holds the instruction of the
+ * server, and no message of the owner. The same instruction is never answered twice in the
+ * conversation: its reply is regenerated in place when it is the last message and did not
+ * complete, and the turn is refused otherwise (a French 409), whatever came after it.
+ */
+function turnRows(db: Db, conversationId: string, request: TrainingTurnRequest): ReplyRows {
+  const prompt = trainingTurnPrompt(db, conversationId, request);
+  const last = db.messages.last(conversationId);
+  const prompts = db.messages.prompts(conversationId);
+  if (last?.role === 'assistant' && last.status !== 'complete' && prompts.get(last.id) === prompt) {
+    return { assistantMessageId: last.id, previous: previousOf({ ...last, status: last.status }) };
+  }
+  if ([...prompts.values()].includes(prompt)) throw conflict(ALREADY_ANSWERED);
+  const reply = db.messages.append({
+    conversationId,
+    role: 'assistant',
+    content: '',
+    status: 'interrupted',
+    prompt,
+  });
+  return { assistantMessageId: reply.id };
 }
 
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
@@ -216,6 +250,16 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const { content, photos = [] } = body.data;
     await replyInConversation(request, reply, conversationId, () =>
       appendExchange(db, conversationId, content, photos),
+    );
+  });
+
+  // A turn of Murphy the app launches (#333), in the conversation of a week of the training.
+  app.post('/conversations/:id/training-turn', async (request, reply) => {
+    const conversationId = parseId(request.params);
+    const turn = trainingTurnRequestSchema.safeParse(request.body);
+    if (!turn.success) throw invalidRequest(INVALID_TURN);
+    await replyInConversation(request, reply, conversationId, () =>
+      turnRows(db, conversationId, turn.data),
     );
   });
 

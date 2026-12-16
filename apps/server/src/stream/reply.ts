@@ -214,7 +214,8 @@ export interface ReplyContext extends ReplySettings {
   stream: SseStream;
   log: Pick<FastifyBaseLogger, 'info' | 'error'>;
   conversationId: string;
-  userMessageId: string;
+  /** The message of the owner the reply answers; absent for a turn the app launched (#333). */
+  userMessageId?: string | undefined;
   /** The row to fill, created or reused by the caller. */
   assistantMessageId: string;
   /** What the app said of itself with the request (`clientInfoSchema`): for an action's card. */
@@ -334,8 +335,8 @@ function toolsOf(activity: readonly ActivityEntry[] | undefined): string[] {
  * The tools of Murphy's reply before the one being generated: the last reply ahead of the owner's
  * message it answers, the one a report most likely speaks of. None without such a reply.
  */
-function previousReplyTools(messages: Message[], userMessageId: string): string[] {
-  const asked = messages.findIndex(({ id }) => id === userMessageId);
+function previousReplyTools(messages: Message[], askedId: string): string[] {
+  const asked = messages.findIndex(({ id }) => id === askedId);
   const before = messages.slice(0, Math.max(asked, 0)).findLast(({ role }) => role === 'assistant');
   return toolsOf(before?.activity);
 }
@@ -345,7 +346,11 @@ function previousReplyTools(messages: Message[], userMessageId: string): string[
  * answered: only that reply may name the conversation. Decided from the stored
  * messages, so a retry of the first exchange qualifies too.
  */
-function firstQuestionOf(messages: Message[], userMessageId: string): Message | undefined {
+function firstQuestionOf(
+  messages: Message[],
+  userMessageId: string | undefined,
+): Message | undefined {
+  if (userMessageId === undefined) return undefined;
   const first = messages.find((message) => message.role === 'user');
   return first?.id === userMessageId ? first : undefined;
 }
@@ -456,16 +461,28 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       stream.onClientClose(() => {
         if (!replyOver) stopReply(controller, 'client');
       });
-      stream.send({ type: 'start', userMessageId: context.userMessageId, assistantMessageId });
+      stream.send({
+        type: 'start',
+        ...(context.userMessageId === undefined ? {} : { userMessageId: context.userMessageId }),
+        assistantMessageId,
+      });
       pingTimer = timers.setInterval(() => {
         stream.ping();
       }, context.pingIntervalMs);
       armIdleTimer();
       const history = db.messages.list(conversationId);
+      const prompts = db.messages.prompts(conversationId);
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const messages = selectHistory(history, undefined, assistantMessageId, {
         conversationExists: (id) => db.conversations.get(id) !== undefined,
-        photos: await shownPhotos(history, context.readPhoto, undefined, assistantMessageId),
+        photos: await shownPhotos(
+          history,
+          context.readPhoto,
+          undefined,
+          assistantMessageId,
+          prompts,
+        ),
+        prompts,
       });
       const holdsPhotos = history.some(({ photos }) => photos !== undefined && photos.length > 0);
       const offered = (name: string): boolean => context.tools.some((tool) => tool.name === name);
@@ -483,7 +500,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           stream.send({ type: 'action-proposed', action });
         },
         client: context.client,
-        previousTools: previousReplyTools(history, context.userMessageId),
+        previousTools: previousReplyTools(history, context.userMessageId ?? assistantMessageId),
         toolsUsed: () => toolsOf(activity.entries()),
       };
       for await (const chunk of llm.streamChat({

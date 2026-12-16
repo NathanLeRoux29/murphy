@@ -245,6 +245,35 @@ describe('MessageStore (in memory)', () => {
     expect(db.messages.userContents(UNKNOWN_ID)).toEqual([]);
   });
 
+  it('keeps the instruction a reply answers out of the message, for prompts alone', () => {
+    const a = db.conversations.create();
+    const other = db.conversations.create();
+    const reply = db.messages.append({
+      conversationId: a.id,
+      role: 'assistant',
+      content: 'Bilan.',
+      status: 'complete',
+      prompt: 'Fais le bilan.',
+    });
+    db.messages.append({
+      conversationId: a.id,
+      role: 'user',
+      content: 'Merci',
+      status: 'complete',
+    });
+    db.messages.append({
+      conversationId: other.id,
+      role: 'assistant',
+      content: 'Bravo.',
+      status: 'complete',
+      prompt: 'La séance est notée.',
+    });
+
+    expect(db.messages.prompts(a.id)).toEqual(new Map([[reply.id, 'Fais le bilan.']]));
+    expect(db.messages.list(a.id)[0]).not.toHaveProperty('prompt');
+    expect(db.messages.prompts(UNKNOWN_ID)).toEqual(new Map());
+  });
+
   describe('tool activity', () => {
     const RUNNING = [{ label: 'cherche « crêpes » sur internet', state: 'running' }] as const;
     const DONE = [

@@ -193,6 +193,16 @@ const routes: RouteCase[] = [
     nonConforming: () => json({ set: squatSetDone(1, 8, 16) }),
   },
   {
+    name: 'turnConversation',
+    args: [{ reason: 'session-done', sessionId: wednesdayGym.id }],
+    method: 'POST',
+    path: '/training/conversation',
+    body: { reason: 'session-done', sessionId: wednesdayGym.id },
+    success: () => json({ conversationId: KNEE_ID, weekNumber: 3 }),
+    expected: { conversationId: KNEE_ID, weekNumber: 3 },
+    nonConforming: () => json({ conversationId: KNEE_ID }),
+  },
+  {
     name: 'logRun',
     args: [fridayIntervals.id, { durationSeconds: 2_780, distanceMeters: 7_400 }],
     method: 'POST',
