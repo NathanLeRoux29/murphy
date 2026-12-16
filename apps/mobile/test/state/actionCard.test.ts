@@ -15,6 +15,8 @@ jest.mock('../../src/reminders/app', () => ({
   syncTrainingReview: jest.fn(() => Promise.resolve()),
 }));
 
+const CONVERSATION_ID = '00000000-0000-4000-8000-0000000000c1';
+
 const CODES = { 400: 'invalid_request', 404: 'not_found', 409: 'conflict' } as const;
 
 /** The error the action client throws for an error answer of the server. */
@@ -73,6 +75,11 @@ function setup() {
       sending.delete(id);
       events.push('end');
     }),
+    conversationId: CONVERSATION_ID,
+    startTurn: jest.fn<
+      ReturnType<ActionCardStore['startTurn']>,
+      Parameters<ActionCardStore['startTurn']>
+    >(() => Promise.resolve(true)),
   };
   const handlers = createActionCardHandlers(client, () => store);
   return { client, store, handlers, events, shown };
@@ -301,5 +308,33 @@ describe('« Créer le programme » validé (#357)', () => {
     await handlers.confirm(ACTION_ID);
 
     expect(sync).not.toHaveBeenCalled();
+  });
+});
+
+describe('une semaine validée (#337)', () => {
+  it('lance le tour où Murphy propose ses séances dans l’agenda, dans la discussion de la carte', async () => {
+    const { client, handlers, store } = setup();
+    client.decideAction.mockResolvedValue(trainingAction(weekCard(), { state: 'done' }));
+
+    await handlers.confirm(ACTION_ID);
+
+    expect(store.startTurn).toHaveBeenCalledTimes(1);
+    expect(store.startTurn).toHaveBeenCalledWith(CONVERSATION_ID, {
+      reason: 'week-validated',
+      actionId: ACTION_ID,
+    });
+  });
+
+  it('rien pour une semaine annulée ou en échec, ni pour une autre carte', async () => {
+    const { client, handlers, store } = setup();
+    client.decideAction.mockResolvedValueOnce(trainingAction(weekCard(), { state: 'cancelled' }));
+    client.decideAction.mockResolvedValueOnce(trainingAction(weekCard(), { state: 'failed' }));
+    client.decideAction.mockResolvedValueOnce(trainingAction(programCard(), { state: 'done' }));
+
+    await handlers.cancel(ACTION_ID);
+    await handlers.confirm(ACTION_ID);
+    await handlers.confirm(ACTION_ID);
+
+    expect(store.startTurn).not.toHaveBeenCalled();
   });
 });
