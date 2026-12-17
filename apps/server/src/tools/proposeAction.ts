@@ -281,7 +281,9 @@ function readArgs(
  * The action of the reply that is this very call again (the same tool, the same arguments of the
  * model): a retry of the reply that proposes again what its earlier attempt did. Both arguments
  * are compared as the tool's schema reads them: the saved ones went through it already, and a
- * key in excess the model sends again must not make the same action read as another one.
+ * key in excess the model sends again must not make the same action read as another one. Saved
+ * under an earlier schema that the current one refuses (a deployment between two attempts), both
+ * are compared as they are, without the server arguments (#371).
  */
 function sameAction(
   definition: ToolDefinition,
@@ -291,8 +293,19 @@ function sameAction(
   return proposed.find(({ tool, args }) => {
     if (tool !== definition.name) return false;
     const asked = readArgs(definition, modelArgs, args);
-    return asked !== undefined && asked === readArgs(definition, args, args);
+    const saved = readArgs(definition, args, args);
+    if (asked !== undefined && saved !== undefined) return asked === saved;
+    return rawArgs(definition, modelArgs) === canonical(withoutServerArgs(definition, args));
   });
+}
+
+/** Arguments of the model as they came, without the server arguments, in their JSON. */
+function rawArgs(definition: ToolDefinition, modelArgs: unknown): string {
+  const fields =
+    typeof modelArgs === 'object' && modelArgs !== null && !Array.isArray(modelArgs)
+      ? (modelArgs as ActionArgs)
+      : {};
+  return canonical(withoutServerArgs(definition, fields));
 }
 
 /**

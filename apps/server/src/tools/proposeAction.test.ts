@@ -404,6 +404,39 @@ describe('a write tool called by the model', () => {
     expect(proposed).toHaveLength(1);
   });
 
+  describe('an action saved under an earlier schema, which the current one refuses (#371)', () => {
+    /** The tool as an earlier deployment had it: its server arguments a text. */
+    const before: ToolDefinition = {
+      ...createTestWriteTool(),
+      parameters: z.object({ title: z.string(), body: z.string(), stamp: z.string() }),
+      serverArgs: { key: 'stamp', collect: () => 'du serveur' },
+    };
+    /** The same tool deployed since: its server arguments a number, which the saved text fails. */
+    const now: ToolDefinition = {
+      ...before,
+      parameters: z.object({ title: z.string(), body: z.string(), stamp: z.number() }),
+      serverArgs: { key: 'stamp', collect: () => 7 },
+    };
+
+    it('still refuses the same action proposed again, its arguments compared as they are', async () => {
+      await call(NOTE, before);
+
+      const second = await call(NOTE, now);
+
+      expect(refusal((second as { error: unknown }).error).why).toBe(ALREADY_PROPOSED_IN_REPLY);
+      expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
+    });
+
+    it('proposes another action, whose arguments differ', async () => {
+      await call(NOTE, before);
+
+      const second = await call({ title: 'Autre', body: 'Autre chose.' }, now);
+
+      expect(second).toEqual({ ok: true, value: ACTION_PROPOSED });
+      expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(2);
+    });
+  });
+
   it('proposes nothing when the service the card reads is unavailable, and tells the model why', async () => {
     const definition: ToolDefinition = {
       ...createTestWriteTool(),

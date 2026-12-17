@@ -54,9 +54,17 @@ export function createActionCardHandlers(
   client: ActionClient,
   store: () => ActionCardStore,
 ): ActionCardHandlers {
+  /**
+   * The actions confirmed here whose confirmation failed during a reply: whether it went through
+   * is read at the reply's end (#371). An action leaves once what follows it is done.
+   */
+  const confirmedDuringReply = new Set<string>();
+
   /** What follows an action carried out by the owner's decision, `done`. */
   function carriedOut(action: Action): void {
     if (action.state !== 'done') return;
+    // Carried out: a read at the reply's end has nothing left to do for it.
+    confirmedDuringReply.delete(action.id);
     // A list deleted (#277): the pages that show the lists read them again.
     if (action.tool === 'lists_delete') notifyListsChanged();
     // A program created (#357): the review of its week is scheduled now, not at the next start.
@@ -70,6 +78,17 @@ export function createActionCardHandlers(
   }
 
   /**
+   * The read waited for by a confirmation that failed during a reply is done: what follows the
+   * action, if it went through, is done once — not again for a second confirmation that waited
+   * too, nor for one already carried out since.
+   */
+  function readAfterReply(id: string): void {
+    if (!confirmedDuringReply.delete(id)) return;
+    const shown = store().shownAction(id);
+    if (shown !== undefined) carriedOut(shown);
+  }
+
+  /**
    * Sends a change, then shows the action the server gave back. A refusal keeps the server's own
    * message, which is clear. After any failure but a 400 (which changed nothing: a secret,
    * arguments refused), the card reads where the action stands: a 409 (decided elsewhere, already
@@ -77,7 +96,7 @@ export function createActionCardHandlers(
    * decision having perhaps gone through. Read again done or cancelled, the action ended there:
    * no failure is told. During a reply, that read waits for its end (`readLater`). Anything but an `ApiError` is `offline`, without any detail.
    * A `confirming` change read again done went through, its answer lost: what follows it is done
-   * all the same (#342, #364).
+   * all the same (#342, #364), at the reply's end when the read waits for it — once (#371).
    */
   async function attempt(
     id: string,
@@ -94,10 +113,20 @@ export function createActionCardHandlers(
       const message = failureMessage(failure);
       const status = failure.kind === 'server' ? failure.status : undefined;
       if (failure.kind !== 'server' || failure.status !== 400) {
-        const refresh = await store().refreshActions();
+        // Marked before the read: its end may come before this function goes on.
+        if (confirming) confirmedDuringReply.add(id);
+        const refresh = await store().refreshActions(
+          confirming
+            ? () => {
+                readAfterReply(id);
+              }
+            : undefined,
+        );
         if (refresh === 'later') {
           return { ok: false, message, readLater: true, ...(status !== undefined && { status }) };
         }
+        // Read now: whether it went through is known below.
+        confirmedDuringReply.delete(id);
       }
       const shown = store().shownAction(id);
       const state = shown?.state;

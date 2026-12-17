@@ -414,3 +414,110 @@ describe('une semaine validée (#337)', () => {
     expect(store.startTurn).not.toHaveBeenCalled();
   });
 });
+
+describe('une confirmation qui échoue pendant une réponse, faite en fait (#371)', () => {
+  /** A failed confirmation during a reply: its read waits for the reply's end, kept here. */
+  function duringReply(setupResult: ReturnType<typeof setup>): (() => void)[] {
+    const waiting: (() => void)[] = [];
+    setupResult.store.refreshActions.mockImplementation((afterRead) => {
+      if (afterRead !== undefined) waiting.push(afterRead);
+      return Promise.resolve('later');
+    });
+    setupResult.client.decideAction.mockRejectedValue(
+      serverError(409, 'Cette action est déjà faite.'),
+    );
+    return waiting;
+  }
+
+  /** The reply ends: its read finds the action `state`, then calls what waited for it. */
+  function replyEnds(
+    { shown }: ReturnType<typeof setup>,
+    waiting: (() => void)[],
+    state: ActionState,
+  ): void {
+    shown.state = state;
+    for (const afterRead of waiting.splice(0)) afterRead();
+  }
+
+  it('lance les suites une fois la réponse finie, si la relecture la trouve faite', async () => {
+    const harness = setup();
+    harness.shown.action = trainingAction(weekCard());
+    const waiting = duringReply(harness);
+
+    await expect(harness.handlers.confirm(ACTION_ID)).resolves.toMatchObject({ readLater: true });
+    expect(harness.store.startTurn).not.toHaveBeenCalled();
+
+    replyEnds(harness, waiting, 'done');
+    expect(harness.store.startTurn).toHaveBeenCalledTimes(1);
+    expect(harness.store.startTurn).toHaveBeenCalledWith(CONVERSATION_ID, {
+      reason: 'week-validated',
+      actionId: ACTION_ID,
+    });
+  });
+
+  it('prévient aussi les pages des listes pour une suppression faite', async () => {
+    const listener = jest.fn();
+    const stop = onListsChanged(listener);
+    const harness = setup();
+    harness.shown.action = listDeleteAction();
+    const waiting = duringReply(harness);
+
+    await harness.handlers.confirm(ACTION_ID);
+    replyEnds(harness, waiting, 'done');
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('une seule fois, même après deux confirmations échouées', async () => {
+    const harness = setup();
+    harness.shown.action = trainingAction(weekCard());
+    const waiting = duringReply(harness);
+
+    await harness.handlers.confirm(ACTION_ID);
+    await harness.handlers.confirm(ACTION_ID);
+    replyEnds(harness, waiting, 'done');
+
+    expect(harness.store.startTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it('pas en double quand une confirmation suivante a réussi', async () => {
+    const harness = setup();
+    harness.shown.action = trainingAction(weekCard());
+    const waiting = duringReply(harness);
+
+    await harness.handlers.confirm(ACTION_ID);
+    harness.client.decideAction.mockResolvedValueOnce(
+      trainingAction(weekCard(), { state: 'done' }),
+    );
+    await harness.handlers.confirm(ACTION_ID);
+    expect(harness.store.startTurn).toHaveBeenCalledTimes(1);
+    replyEnds(harness, waiting, 'done');
+
+    expect(harness.store.startTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it('rien si la relecture la trouve toujours en attente', async () => {
+    const harness = setup();
+    harness.shown.action = trainingAction(weekCard());
+    const waiting = duringReply(harness);
+
+    await harness.handlers.confirm(ACTION_ID);
+    replyEnds(harness, waiting, 'pending');
+
+    expect(harness.store.startTurn).not.toHaveBeenCalled();
+  });
+
+  it('rien pour une annulation ou une modification, même si la relecture trouve l’action faite', async () => {
+    const harness = setup();
+    harness.shown.action = trainingAction(weekCard());
+    const waiting = duringReply(harness);
+    harness.client.editAction.mockRejectedValue(serverError(409, 'Cette action n’attend plus.'));
+
+    await harness.handlers.cancel(ACTION_ID);
+    await harness.handlers.edit(ACTION_ID, ARGS);
+    replyEnds(harness, waiting, 'done');
+
+    expect(harness.store.startTurn).not.toHaveBeenCalled();
+  });
+});
