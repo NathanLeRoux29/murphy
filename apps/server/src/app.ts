@@ -39,7 +39,10 @@ export interface AppOptions {
   rateLimitMax: number;
   pingIntervalMs: number;
   titleTimeoutMs: number;
-  /** On close, how long to wait for the replies, the titles and the actions to end once aborted. */
+  /**
+   * On close, how long to wait for the replies, the titles, the actions and the greetings to end
+   * once aborted, all within this one deadline.
+   */
   shutdownTimeoutMs: number;
   /**
    * On close, how long the actions being carried out may end on their own before they are
@@ -85,7 +88,10 @@ export interface AppDeps {
    * tests of the replies count their own timers only.
    */
   photoTimers?: Timers;
-  /** Called on close when the shutdown deadline is reached before every reply has ended. */
+  /**
+   * Called on close when the shutdown deadline is reached before every reply, action and greetings'
+   * generation has ended.
+   */
   onShutdownDeadline?: () => void;
 }
 
@@ -161,20 +167,23 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
-    // The greetings' generation in flight is aborted at once; waited for below, like the replies.
-    const greetingsClosed = greetings.close();
+    // The greetings' generation in flight is aborted at once; waited for below, with the replies.
+    let greetingsPending = true;
+    const greetingsClosed = greetings.close().then(() => {
+      greetingsPending = false;
+    });
     photos.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
     await settlesWithin(actionRuns.close(), options.actionGraceMs, timers);
-    const ended = Promise.all([replies, actionRuns.abortAll()]);
+    // One deadline for all: the greetings are not waited for after the replies.
+    const ended = Promise.all([replies, actionRuns.abortAll(), greetingsClosed]);
     if (!(await settlesWithin(ended, options.shutdownTimeoutMs, timers))) {
       // A reply still generating its title counts in both.
       const pending = activeReplies.inFlight;
-      app.log.warn({ pending }, 'shutdown deadline reached');
+      app.log.warn({ pending, greetingsPending }, 'shutdown deadline reached');
       deps.onShutdownDeadline?.();
     }
-    await settlesWithin(greetingsClosed, options.shutdownTimeoutMs, timers);
   });
   await app.register(conversationRoutes, { db: deps.db, activeReplies, titles, photos });
   await app.register(photoRoutes, { photos });
