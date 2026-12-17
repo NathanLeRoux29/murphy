@@ -589,6 +589,7 @@ export function createCalendarCreateTool({
           slots,
           args.allDay,
           zone,
+          found.standing,
         ),
       );
       const recurrence = repeat === undefined ? undefined : repeatText(repeat, args.start);
@@ -1458,6 +1459,7 @@ export function createCalendarUpdateTool({
           [{ start: merged.start, end: merged.end }],
           merged.allDay,
           zone,
+          found.standing,
         ),
       );
       const unchecked = uncheckedOf(unread);

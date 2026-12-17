@@ -738,6 +738,50 @@ describe('the calendar_create_event tool, the other proposals of the reply', () 
     });
   });
 
+  /** A change of « following » that failed half done: the series it starts may stand already. */
+  function halfDone(): Action {
+    return {
+      ...proposedBefore('11111111-1111-4111-8111-111111111111', 'update', {
+        title: 'Garagiste',
+        start: '2026-12-08T14:00',
+        end: '2026-12-08T15:00',
+      }),
+      state: 'failed',
+      failure: 'outage',
+      halfDone: true,
+    };
+  }
+
+  it('counts a proposal failed half done once, by Google, when its event already stands there', async () => {
+    const calendar = new StubCalendar().list('perso@exemple.test', [
+      // The first occurrence of the new series, under the identifier of the action.
+      event({
+        id: '11111111111141118111111111111111_20261208T130000Z',
+        recurringEventId: '11111111111141118111111111111111',
+        summary: 'Garagiste',
+        start: { dateTime: '2026-12-08T14:00:00+01:00' },
+        end: { dateTime: '2026-12-08T15:00:00+01:00' },
+      }),
+    ]);
+    const tool = createCalendarCreateTool({ calendar });
+    const { proposal } = okOf(await propose(tool, CREATE_ARGS, withProposed([halfDone()])));
+    expect(cardOf(proposal)['overlaps']).toEqual({
+      count: 1,
+      items: [{ title: 'Garagiste', start: '2026-12-08T14:00', end: '2026-12-08T15:00' }],
+    });
+  });
+
+  it('still counts a proposal failed half done whose event Google does not hold yet', async () => {
+    const tool = createCalendarCreateTool({ calendar: new StubCalendar() });
+    const { proposal } = okOf(await propose(tool, CREATE_ARGS, withProposed([halfDone()])));
+    expect(cardOf(proposal)['overlaps']).toEqual({
+      count: 1,
+      items: [
+        { title: 'Garagiste (proposition 1)', start: '2026-12-08T14:00', end: '2026-12-08T15:00' },
+      ],
+    });
+  });
+
   it('leaves out its own action, at a modification', async () => {
     const calendar = new StubCalendar();
     const tool = createCalendarCreateTool({ calendar });

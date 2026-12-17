@@ -283,6 +283,11 @@ export interface SlotsOverlaps {
   overlaps?: CalendarCard['overlaps'];
   /** The names of the calendars whose events could not be read, each once, in their order. */
   unchecked: string[];
+  /**
+   * The ids of the events Google holds in the slots, and of their series, cancelled ones apart,
+   * overlaps or not: a proposal of the reply whose event stands there already counts by Google.
+   */
+  standing: ReadonlySet<string>;
 }
 
 /**
@@ -342,14 +347,19 @@ export async function overlapsOfSlots(
   }
   const unchecked = [...new Set(broken.map(({ entry }) => entry.name))];
   const found = new Map<string, { title: string; start: string; end: string; at: number }>();
+  const standing = new Set<string>();
   for (const { entry, period, events } of answers) {
     if (events === undefined) continue;
     for (const candidate of events.events) {
-      if (isExcluded(candidate, entry, exclude)) continue;
       const candidateStart = instantOfEvent(candidate.start);
       const candidateEnd = instantOfEvent(candidate.end);
       if (candidateStart === undefined || candidateEnd === undefined) continue;
       if (candidateStart >= period.endInstant || candidateEnd <= period.startInstant) continue;
+      if (candidate.status !== 'cancelled') {
+        standing.add(candidate.id);
+        if (candidate.recurringEventId !== undefined) standing.add(candidate.recurringEventId);
+      }
+      if (isExcluded(candidate, entry, exclude)) continue;
       found.set(`${entry.id}/${candidate.id}/${String(candidateStart)}`, {
         title: shortened(candidate.summary ?? 'Sans titre', 200),
         start: stampOf(candidate.start.dateTime, zone) ?? '',
@@ -358,7 +368,7 @@ export async function overlapsOfSlots(
       });
     }
   }
-  if (found.size === 0) return { unchecked };
+  if (found.size === 0) return { unchecked, standing };
   const sorted = [...found.values()].sort((left, right) => left.at - right.at);
   return {
     overlaps: {
@@ -368,10 +378,11 @@ export async function overlapsOfSlots(
         .map(({ title, start, end }) => ({ title, start, end })),
     },
     unchecked,
+    standing,
   };
 }
 
-/** The states of an action still to decide: its event is not in Google yet. */
+/** The states of an action still to decide: its event is not in Google yet, as a rule. */
 const OPEN_STATES: ReadonlySet<Action['state']> = new Set(['pending', 'running', 'failed']);
 
 /**
@@ -379,7 +390,9 @@ const OPEN_STATES: ReadonlySet<Action['state']> = new Set(['pending', 'running',
  * create or move, still to decide, that cross one of the slots, each named with its number in
  * the reply, « Garagiste (proposition 1) ». As with Google, an all-day event never counts, nor
  * does a deletion, nor the action itself (`self`, at a modification); one decided is either in
- * Google already (done) or never will be (cancelled).
+ * Google already (done) or never will be (cancelled). One still open whose event Google already
+ * holds under the action's own id (`standing`: an attempt that failed after its write, a
+ * « following » change half done) counts there, by Google, never twice.
  */
 export function proposalOverlaps(
   proposed: readonly Action[],
@@ -387,6 +400,7 @@ export function proposalOverlaps(
   slots: readonly { start: string; end: string }[],
   allDay: boolean,
   zone: string,
+  standing: ReadonlySet<string> = new Set(),
 ): { title: string; start: string; end: string }[] {
   const periods = slots.flatMap(({ start, end }) => {
     const period = periodOf(start, end, allDay, zone);
@@ -395,6 +409,7 @@ export function proposalOverlaps(
   return proposed.flatMap((action, index) => {
     const card = action.proposal.calendar;
     if (action.id === self || !OPEN_STATES.has(action.state) || card === undefined) return [];
+    if (standing.has(eventIdForAction(action.id))) return [];
     if (card.operation === 'delete' || card.event.allDay) return [];
     const { title, start, end } = card.event;
     const other = periodOf(start, end, false, zone);
