@@ -56,39 +56,135 @@ export interface ActionCardsProps {
   sending?: Readonly<Record<string, ActionDecision>> | undefined;
 }
 
+/** How the card of an action saves what its panel « Modifier » sends, and closes it. */
+interface CardEditor {
+  save: (args: Action['args']) => Promise<ActionOutcome>;
+  close: () => void;
+}
+
 /**
  * What the cards of a reply share, whatever the layout they are in: what each one last showed
  * (`shown`), so that a card mounted again, once the carousel folds into lines, still says what
- * its action became; and how each card confirms itself (`confirmers`), for « Tout créer ».
+ * its action became; how each card confirms itself (`confirmers`), for « Tout créer »; and how
+ * each one saves an edit (`editors`), for the panel « Modifier » drawn out of the cards.
  */
 interface CardsMemory {
   shown: Map<string, ActionState>;
   confirmers: Map<string, () => Promise<void>>;
+  editors: Map<string, CardEditor>;
+}
+
+/** The panel « Modifier » an action may show now: only a pending one, no decision on its way. */
+type EditTarget =
+  | { calendar: CalendarCard; form: NonNullable<ReturnType<typeof calendarForm>> }
+  | { calendar: null; form: NonNullable<ReturnType<typeof issueForm>> };
+
+function editTarget(action: Action, sending: ActionDecision | undefined): EditTarget | null {
+  if (action.state !== 'pending' || sending !== undefined) return null;
+  const calendar = calendarCard(action);
+  if (calendar !== null) {
+    const form = calendarForm(calendar);
+    return form === null ? null : { calendar, form };
+  }
+  const form = issueForm(action);
+  return form === null ? null : { calendar: null, form };
 }
 
 /**
  * The cards of the actions a reply proposed, under it, after the line « Murphy a retenu »: each
  * one waits for the owner's decision, then folds into a line. One card, or cards all decided:
- * one under the other. Several cards of which one at least still waits (#314): a carousel.
+ * one under the other. Several cards of which one at least still waits (#314): a carousel. The
+ * panel « Modifier » is drawn here, at the same place whatever the layout: a second card coming
+ * while it is open, the first one moving into the carousel, keeps it open with what it holds
+ * (#364).
  */
 export function ActionCards({ actions, handlers, sending = NOT_SENDING }: ActionCardsProps) {
   // One per reply's cards, kept across renders and layouts.
-  const [memory] = useState<CardsMemory>(() => ({ shown: new Map(), confirmers: new Map() }));
+  const [memory] = useState<CardsMemory>(() => ({
+    shown: new Map(),
+    confirmers: new Map(),
+    editors: new Map(),
+  }));
+  /** The action whose panel « Modifier » the owner opened. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const edited = actions.find((action) => action.id === editing);
+  const target = edited === undefined ? null : editTarget(edited, sending[edited.id]);
   const open = actions.some((action) => actionContent(action).line === null);
-  if (actions.length > 1 && open) {
-    return (
-      <ActionCarousel actions={actions} handlers={handlers} sending={sending} memory={memory} />
+  const cards =
+    actions.length > 1 && open ? (
+      <ActionCarousel
+        actions={actions}
+        handlers={handlers}
+        sending={sending}
+        memory={memory}
+        editing={target === null ? null : editing}
+        onEdit={setEditing}
+      />
+    ) : (
+      actions.map((action) => (
+        <ProposedAction
+          key={action.id}
+          action={action}
+          handlers={handlers}
+          sending={sending[action.id]}
+          memory={memory}
+          editing={target !== null && editing === action.id}
+          onEdit={setEditing}
+        />
+      ))
     );
-  }
-  return actions.map((action) => (
-    <ProposedAction
-      key={action.id}
-      action={action}
-      handlers={handlers}
-      sending={sending[action.id]}
-      memory={memory}
+  return (
+    <>
+      {cards}
+      {edited !== undefined && target !== null && (
+        <EditPanel
+          key={edited.id}
+          action={edited}
+          target={target}
+          handlers={handlers}
+          memory={memory}
+          onEdit={setEditing}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * The panel « Modifier » of a card, drawn by `ActionCards`: it saves and closes through the card
+ * (`memory.editors`), mounted again or not in between.
+ */
+function EditPanel({
+  action: { id, args },
+  target,
+  handlers,
+  memory,
+  onEdit,
+}: {
+  action: Action;
+  target: EditTarget;
+  handlers: ActionCardHandlers;
+  memory: CardsMemory;
+  onEdit: (id: string | null) => void;
+}) {
+  const save = (next: Action['args']) =>
+    memory.editors.get(id)?.save(next) ?? handlers.edit(id, next);
+  const close = () => {
+    const editor = memory.editors.get(id);
+    if (editor === undefined) onEdit(null);
+    else editor.close();
+  };
+  return target.calendar !== null ? (
+    <CalendarEditPanel
+      card={target.calendar}
+      form={target.form}
+      args={args}
+      onSave={save}
+      onClose={close}
     />
-  ));
+  ) : (
+    <IssueEditPanel form={target.form} args={args} onSave={save} onClose={close} />
+  );
 }
 
 interface ActionCarouselProps {
@@ -96,6 +192,9 @@ interface ActionCarouselProps {
   handlers: ActionCardHandlers;
   sending: Readonly<Record<string, ActionDecision>>;
   memory: CardsMemory;
+  /** The action whose panel « Modifier » is open, if any. */
+  editing: string | null;
+  onEdit: (id: string | null) => void;
 }
 
 /**
@@ -105,7 +204,14 @@ interface ActionCarouselProps {
  * creates, one after the other, every creation still waiting, as its own « Créer » would: shown
  * while two of them wait at least, and only when every card waiting is a creation of the agenda.
  */
-function ActionCarousel({ actions, handlers, sending, memory }: ActionCarouselProps) {
+function ActionCarousel({
+  actions,
+  handlers,
+  sending,
+  memory,
+  editing,
+  onEdit,
+}: ActionCarouselProps) {
   const [width, setWidth] = useState(0);
   const [current, setCurrent] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -178,6 +284,8 @@ function ActionCarousel({ actions, handlers, sending, memory }: ActionCarouselPr
               handlers={handlers}
               sending={sending[action.id]}
               memory={memory}
+              editing={editing === action.id}
+              onEdit={onEdit}
               position={{ number: index + 1, count: actions.length }}
             />
           </View>
@@ -249,6 +357,10 @@ interface ProposedActionProps {
   /** The decision being sent, or `undefined`. */
   sending: ActionDecision | undefined;
   memory: CardsMemory;
+  /** Its panel « Modifier » is open: drawn by `ActionCards`, out of the card. */
+  editing: boolean;
+  /** Opens (its id) or closes (`null`) the panel « Modifier ». */
+  onEdit: (id: string | null) => void;
   /** Its place among the cards of a carousel: « Proposition N sur M ». */
   position?: { number: number; count: number };
 }
@@ -266,7 +378,15 @@ interface CardFailure {
 
 const ended = (state: Action['state']) => state === 'done' || state === 'cancelled';
 
-function ProposedAction({ action, handlers, sending, memory, position }: ProposedActionProps) {
+function ProposedAction({
+  action,
+  handlers,
+  sending,
+  memory,
+  editing,
+  onEdit,
+  position,
+}: ProposedActionProps) {
   const content = actionContent(action);
   const place =
     position === undefined
@@ -298,7 +418,7 @@ function ProposedAction({ action, handlers, sending, memory, position }: Propose
       setFailure(ended(action.state) ? null : { message: failure.message, state: action.state });
     }
   }
-  const [panel, setPanel] = useState<'detail' | 'edit' | null>(null);
+  const [detail, setDetail] = useState(false);
   /** A choice of scope being sent: one at a time, the card waits for the server. */
   const [changing, setChanging] = useState(false);
   // Set at once: a second press in the same frame sends nothing, before the state says so.
@@ -350,8 +470,12 @@ function ProposedAction({ action, handlers, sending, memory, position }: Propose
   }
 
   // Closed by the owner: the failure the panel showed goes with it.
-  const closePanel = () => {
-    setPanel(null);
+  const closeDetail = () => {
+    setDetail(false);
+    setFailure(null);
+  };
+  const closeEdit = () => {
+    onEdit(null);
     setFailure(null);
   };
 
@@ -364,6 +488,14 @@ function ProposedAction({ action, handlers, sending, memory, position }: Propose
     keep(outcome);
     return outcome;
   };
+
+  // The panel « Modifier », drawn by `ActionCards`, saves and closes through the card.
+  useEffect(() => {
+    memory.editors.set(action.id, { save: saveEdit, close: closeEdit });
+    return () => {
+      memory.editors.delete(action.id);
+    };
+  });
 
   if (content.line !== null) {
     const { line } = content;
@@ -380,13 +512,11 @@ function ProposedAction({ action, handlers, sending, memory, position }: Propose
           grey={content.lineGrey === true}
           label={line.label}
           onPress={() => {
-            setPanel('detail');
+            setDetail(true);
           }}
         />
         <ActionError testID="action-card-error" message={error} inset />
-        {panel === 'detail' && (
-          <ActionDetailPanel action={action} content={content} onClose={closePanel} />
-        )}
+        {detail && <ActionDetailPanel action={action} content={content} onClose={closeDetail} />}
       </>
     );
   }
@@ -406,10 +536,6 @@ function ProposedAction({ action, handlers, sending, memory, position }: Propose
     action.state === 'pending' && calendar !== null ? calendarForm(calendar) : null;
   const issueFormOrNull =
     action.state === 'pending' && calendar === null ? issueForm(action) : null;
-  const editing =
-    panel === 'edit' &&
-    (calendarFormOrNull !== null || issueFormOrNull !== null) &&
-    sending === undefined;
   // « L'événement a changé depuis la proposition. » is not retried: « Revoir » rereads the
   // service, and the card comes back to wait, with what Google holds now as the « before ».
   const changed = action.state === 'failed' && action.failure === 'changed';
@@ -435,7 +561,7 @@ function ProposedAction({ action, handlers, sending, memory, position }: Propose
             testID: 'action-card-edit',
             onPress: () => {
               setFailure(null);
-              setPanel('edit');
+              onEdit(action.id);
             },
           } as const,
         ]
@@ -497,23 +623,6 @@ function ProposedAction({ action, handlers, sending, memory, position }: Propose
         disabled={running || sending !== undefined || changing}
         danger={deletion}
       />
-      {editing && calendarFormOrNull !== null && calendar !== null && (
-        <CalendarEditPanel
-          card={calendar}
-          form={calendarFormOrNull}
-          args={action.args}
-          onSave={saveEdit}
-          onClose={closePanel}
-        />
-      )}
-      {editing && issueFormOrNull !== null && (
-        <IssueEditPanel
-          form={issueFormOrNull}
-          args={action.args}
-          onSave={saveEdit}
-          onClose={closePanel}
-        />
-      )}
     </>
   );
 }

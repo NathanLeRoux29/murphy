@@ -759,6 +759,26 @@ describe('plusieurs cartes dans une réponse (#314)', () => {
     expect(screen.queryByRole('button', { name: /Tout créer/ })).toBeNull();
   });
 
+  it('une deuxième carte arrivée pendant « Modifier » ne ferme pas le panneau ni ne perd la saisie (#364)', async () => {
+    const { handlers, update } = await renderCards([issueAction()]);
+    await fireEvent.press(button('Modifier'));
+    await fireEvent.changeText(screen.getByTestId('action-edit-title'), 'fix: autre titre');
+
+    // La réponse propose une seconde carte : la première passe dans le carrousel.
+    await update([issueAction(), creation(2)]);
+
+    expect(screen.getByTestId('action-carousel')).toBeOnTheScreen();
+    expect(screen.getByTestId('action-edit')).toBeOnTheScreen();
+    expect(screen.getByTestId('action-edit-title').props['value']).toBe('fix: autre titre');
+    await fireEvent.press(screen.getByTestId('action-edit-save'));
+    await settle();
+    expect(handlers.edit).toHaveBeenCalledWith(
+      ACTION_ID,
+      expect.objectContaining({ title: 'fix: autre titre' }),
+    );
+    expect(screen.queryByTestId('action-edit')).toBeNull();
+  });
+
   it('quand plus rien n’attend, le carrousel se replie en lignes « Créé » / « Annulé »', async () => {
     const { update } = await renderCards([creation(1), creation(2)]);
 
