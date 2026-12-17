@@ -216,6 +216,41 @@ describe('the events of the sessions of the training (#337)', () => {
       expect(run.result).toMatchObject({ ok: true });
     });
 
+    it.each([
+      ['moved', { action: 'move', day: '2026-12-18' }],
+      ['postponed', { action: 'postpone' }],
+      ['skipped', { action: 'skip' }],
+    ] as const)(
+      'creates nothing for a session %s since the card, and ties nothing',
+      async (_, change) => {
+        const { action } = await bench.call(creation(gymId));
+        bench.db.training.reschedule(gymId, change);
+        expect(await bench.confirm(action)).toMatchObject({
+          ok: false,
+          failure: 'changed',
+          error: /La séance a changé depuis la carte/,
+        });
+        expect(calendar.inserts).toEqual([]);
+        expect(bench.db.training.getSession(gymId)?.calendarEventId).toBeNull();
+      },
+    );
+
+    it('creates nothing once the program of the session is no longer active', async () => {
+      const { action } = await bench.call(creation(gymId));
+      bench.seedProgram();
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(calendar.inserts).toEqual([]);
+      expect(bench.db.training.getSession(gymId)?.calendarEventId).toBeNull();
+    });
+
+    it('refuses an event that repeats for a session, which happens once', async () => {
+      const { result, action } = await bench.call(
+        creation(gymId, { repeat: { frequency: 'daily' } }),
+      );
+      expect(result).toMatchObject({ ok: false, error: /never repeats/ });
+      expect(action).toBeUndefined();
+    });
+
     it('creates nothing once the session got another event, or is gone', async () => {
       const { action } = await bench.call(creation(gymId));
       calendar.put('ailleurs');

@@ -58,11 +58,19 @@ const ALREADY_PROPOSED_FOR_OWNER = 'Un événement de cette séance est déjà p
 const SESSION_GONE = 'Not done: the session of the event is no longer there. Nothing was created.';
 const SESSION_HAS_EVENT =
   'Not done: the session got its event elsewhere since the card. Nothing was created.';
+const SESSION_CHANGED =
+  "Not done: La séance a changé depuis la carte (déplacée, reportée, sautée ou d'un programme " +
+  "qui n'est plus en cours) : l'événement n'est pas créé. Nothing was created.";
+const REPEATS =
+  'Not proposed: the event of a session never repeats, a session happening once. Leave repeat ' +
+  'out, one event a session.';
+const REPEATS_FOR_OWNER = "L'événement d'une séance ne se répète pas.";
 
 /** What the arguments of a creation say of its session and its calendars. */
 interface CreationArgs {
   trainingSessionId?: string;
   start: string;
+  repeat?: unknown;
   google?: { calendars: { id: string; writable: boolean }[] };
 }
 
@@ -98,6 +106,16 @@ function proposedElsewhere(context: ToolContext, toolName: string, sessionId: st
   );
 }
 
+/** Whether the session is still planned, in the program still active. */
+function stillPlanned(
+  { db }: ToolContext,
+  session: { status: string; programId: string },
+): boolean {
+  return (
+    session.status === 'planned' && db.training.getProgram(session.programId)?.status === 'active'
+  );
+}
+
 /** The checks of a card naming a session; a refusal throws, for the model and the owner. */
 async function requireSessionFree(
   calendar: CalendarClient & Pick<WritableCalendarClient, 'getEvent'>,
@@ -107,12 +125,10 @@ async function requireSessionFree(
   sessionId: string,
 ): Promise<void> {
   const { db } = context;
+  if (args.repeat != null) throw new ProposalRefusal(REPEATS, REPEATS_FOR_OWNER);
   const session = db.training.getSession(sessionId);
   if (session === undefined) throw new ProposalGone(NO_SESSION, NO_SESSION_FOR_OWNER);
-  if (
-    session.status !== 'planned' ||
-    db.training.getProgram(session.programId)?.status !== 'active'
-  ) {
+  if (!stillPlanned(context, session)) {
     throw new ProposalRefusal(NOT_PLANNED, NOT_PLANNED_FOR_OWNER);
   }
   if (args.start.slice(0, 10) !== session.day) {
@@ -179,6 +195,11 @@ export function withSessionCreation(
       }
       const session = db.training.getSession(sessionId);
       if (session === undefined) return { ok: false, error: SESSION_GONE, failure: 'gone' };
+      // Moved, postponed or skipped since the card (another card confirmed meanwhile): the event
+      // would stand on the old day, tied to a session no longer there.
+      if (!stillPlanned(context, session) || args.start.slice(0, 10) !== session.day) {
+        return { ok: false, error: SESSION_CHANGED, failure: 'changed' };
+      }
       const own = eventIdForAction(actionId);
       const linked = session.calendarEventId;
       if (
