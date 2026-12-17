@@ -42,7 +42,7 @@ export interface ActionCardHandlers {
 export type ActionCardStore = Pick<
   ReturnType<MessageStore['getState']>,
   | 'applyAction'
-  | 'actionState'
+  | 'shownAction'
   | 'refreshActions'
   | 'startSending'
   | 'endSending'
@@ -54,6 +54,21 @@ export function createActionCardHandlers(
   client: ActionClient,
   store: () => ActionCardStore,
 ): ActionCardHandlers {
+  /** What follows an action carried out by the owner's decision, `done`. */
+  function carriedOut(action: Action): void {
+    if (action.state !== 'done') return;
+    // A list deleted (#277): the pages that show the lists read them again.
+    if (action.tool === 'lists_delete') notifyListsChanged();
+    // A program created (#357): the review of its week is scheduled now, not at the next start.
+    if (action.proposal.training?.kind === 'program') void syncTrainingReview();
+    // A week validated (#337): Murphy proposes its sessions in the agenda, in the conversation of
+    // its card, the one open.
+    const { conversationId } = store();
+    if (action.proposal.training?.kind === 'week' && conversationId) {
+      void store().startTurn(conversationId, { reason: 'week-validated', actionId: action.id });
+    }
+  }
+
   /**
    * Sends a change, then shows the action the server gave back. A refusal keeps the server's own
    * message, which is clear. After any failure but a 400 (which changed nothing: a secret,
@@ -61,23 +76,18 @@ export function createActionCardHandlers(
    * running…), a 404, and a failure whose end is unknown (unreachable, too slow, unreadable), the
    * decision having perhaps gone through. Read again done or cancelled, the action ended there:
    * no failure is told. During a reply, that read waits for its end (`readLater`). Anything but an `ApiError` is `offline`, without any detail.
+   * A `confirming` change read again done went through, its answer lost: what follows it is done
+   * all the same (#342, #364).
    */
-  async function attempt(id: string, change: () => Promise<Action>): Promise<ActionOutcome> {
+  async function attempt(
+    id: string,
+    change: () => Promise<Action>,
+    confirming = false,
+  ): Promise<ActionOutcome> {
     try {
       const action = await change();
       store().applyAction(action);
-      // A list deleted (#277): the pages that show the lists read them again.
-      if (action.tool === 'lists_delete' && action.state === 'done') notifyListsChanged();
-      // A program created (#357): the review of its week is scheduled now, not at the next start.
-      if (action.proposal.training?.kind === 'program' && action.state === 'done') {
-        void syncTrainingReview();
-      }
-      // A week validated (#337): Murphy proposes its sessions in the agenda, in the conversation of
-      // its card, the one open.
-      const { conversationId } = store();
-      if (action.proposal.training?.kind === 'week' && action.state === 'done' && conversationId) {
-        void store().startTurn(conversationId, { reason: 'week-validated', actionId: action.id });
-      }
+      carriedOut(action);
       return { ok: true };
     } catch (error) {
       const failure = failureOf(error);
@@ -89,7 +99,9 @@ export function createActionCardHandlers(
           return { ok: false, message, readLater: true, ...(status !== undefined && { status }) };
         }
       }
-      const state = store().actionState(id);
+      const shown = store().shownAction(id);
+      const state = shown?.state;
+      if (confirming && shown !== undefined) carriedOut(shown);
       if (state === 'done' || state === 'cancelled') return { ok: true };
       return {
         ok: false,
@@ -108,7 +120,7 @@ export function createActionCardHandlers(
   async function decide(id: string, decision: ActionDecision): Promise<ActionOutcome> {
     if (!store().startSending(id, decision)) return { ok: true };
     try {
-      return await attempt(id, () => client.decideAction(id, decision));
+      return await attempt(id, () => client.decideAction(id, decision), decision === 'confirm');
     } finally {
       store().endSending(id);
     }

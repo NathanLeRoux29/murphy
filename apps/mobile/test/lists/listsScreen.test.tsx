@@ -418,6 +418,52 @@ describe('écran Listes', () => {
     expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
   });
 
+  it('une relecture de fond partie avant une création ne fait pas disparaître la liste créée (#342)', async () => {
+    let release: ((response: Response) => void) | null = null;
+    let holding = false;
+    const requests = await openScreen(initialState(), (request) => {
+      if (!holding || request.method !== 'GET' || request.path !== '/lists') return undefined;
+      holding = false;
+      return new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    });
+    const readsOnOpen = requests.filter((r) => r.method === 'GET' && r.path === '/lists').length;
+    // La photo des listes d'avant la création : elle sera rendue après elle.
+    const before = {
+      lists: initialState().lists.map((l) => ({ ...l, todoCount: 0, itemCount: 0 })),
+    };
+    holding = true;
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(requests.filter((r) => r.method === 'GET' && r.path === '/lists').length).toBe(
+        readsOnOpen + 1,
+      );
+    });
+
+    await press('Nouvelle liste');
+    await fireEvent.changeText(screen.getByTestId('lists-new-name'), 'Épicerie');
+    await fireEvent.press(screen.getByRole('button', { name: 'Créer' }));
+    await screen.findByText('Épicerie');
+    await act(async () => {
+      release?.(
+        new Response(JSON.stringify(before), {
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Épicerie')).toBeOnTheScreen();
+    // La relecture ignorée est refaite une fois la création finie : la ligne y est toujours.
+    await waitFor(() => {
+      expect(screen.getAllByTestId('lists-row')).toHaveLength(4);
+    });
+  });
+
   it('donne à « Nouvelle liste » une zone tactile d’au moins 44 px', async () => {
     await openScreen();
 

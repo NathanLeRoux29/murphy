@@ -4,6 +4,7 @@ import {
   countdown,
   dayLongLabel,
   monthlyHint,
+  msUntilNextDay,
   newReminderForm,
   reminderCardStatusLabel,
   reminderCardWhen,
@@ -233,6 +234,15 @@ describe('les cartes des rappels et des minuteurs dans la discussion (#283)', ()
     expect(reminderCardWhen({ dueAt: '2026-12-11T07:00:00.000Z', timeZone: PARIS }, NOW)).toBe(
       'Demain à 08:00',
     );
+  });
+
+  it('dit combien de temps reste avant le jour suivant, dans le fuseau du rappel (#342)', () => {
+    // 14 h 23 min 10 s à Paris : minuit vient 9 h 36 min 50 s plus tard.
+    expect(msUntilNextDay(NOW, PARIS)).toBe(((9 * 60 + 36) * 60 + 50) * 1000);
+    // À New York, il est 8 h 23 min 10 s.
+    expect(msUntilNextDay(NOW, 'America/New_York')).toBe(((15 * 60 + 36) * 60 + 50) * 1000);
+    // À minuit pile, un jour entier.
+    expect(msUntilNextDay(Date.parse('2026-12-10T23:00:00.000Z'), PARIS)).toBe(86_400_000);
   });
 
   it.each([

@@ -271,6 +271,24 @@ export function reminderCardWhen(
   return `${day.charAt(0).toUpperCase()}${day.slice(1)} à ${reminderTime(reminder)}`;
 }
 
+/**
+ * How long until the next midnight in `timeZone`: what a card says of a day (« demain ») holds
+ * until then. Read on the wall clock, so a change of hour earlier in the day counts right.
+ */
+export function msUntilNextDay(now: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(now);
+  const part = (type: string): number => Number(parts.find((one) => one.type === type)?.value);
+  // Certains moteurs écrivent minuit « 24 » malgré `h23` : ce serait un délai nul, en boucle.
+  const seconds = ((part('hour') % 24) * 60 + part('minute')) * 60 + part('second');
+  return 86_400_000 - seconds * 1000 - (now % 1000);
+}
+
 /** What a card says of a reminder no longer active; nothing while it is. */
 export function reminderCardStatusLabel(status: ReminderCardStatus): string | null {
   switch (status) {

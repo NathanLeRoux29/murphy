@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { List, ListSummary } from '@murphy/shared';
 
 import { listsApi } from '../../api';
-import { attemptListChange } from '../../api/lists';
+import { attemptListChange, type ListOutcome } from '../../api/lists';
 import { failureMessage, failureOf } from '../../api/errors';
 import { ChevronRight, Plus } from '../../components/icons';
 import { Icon } from '../../components/Icon';
@@ -35,28 +35,66 @@ export default function ListsScreen() {
   // La relecture lancée par « Réessayer » : annulée à la fermeture de l'écran, et recouverte
   // par la suivante, pour ne rien écrire de périmé dans un écran démonté.
   const cancelPendingRead = useRef<(() => void) | null>(null);
+  // Les créations faites sur cet écran : combien ont commencé, combien sont encore en route, et
+  // la relecture de fond à refaire une fois qu'elles sont finies (#342).
+  const changes = useRef<{ started: number; pending: number; again: (() => void) | null }>({
+    started: 0,
+    pending: 0,
+    again: null,
+  });
 
-  /** Reads the lists; also what « Réessayer » does after a failed read. */
-  /** Reads the lists. A `background` read (a reply of Murphy's ended, #277) keeps the lists
-      shown when it fails. */
+  /** Reads the lists; also what « Réessayer » does after a failed read. A `background` read (a
+      reply of Murphy's ended, #277) keeps the lists shown when it fails, and changes nothing the
+      owner did meanwhile: its answer is dropped if a creation was on its way at its start,
+      started since or is still on its way, and it is made again once none is (#342). */
   const read = useCallback((background = false) => {
     let current = true;
-    listsApi
-      .listLists()
-      .then((lists) => {
-        if (current) setLoad({ stage: 'ready', lists });
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        const failed: Load = { stage: 'failed', message: failureMessage(failureOf(error)) };
-        // Nothing stale is kept from an earlier read: the failure is said instead — but for a
-        // read in the background, which keeps the lists shown.
-        setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
-      });
+    const attempt = (): void => {
+      const startedBefore = changes.current.started;
+      const busyAtStart = changes.current.pending > 0;
+      listsApi
+        .listLists()
+        .then((lists) => {
+          if (!current) return;
+          const stale =
+            background &&
+            (busyAtStart ||
+              changes.current.started !== startedBefore ||
+              changes.current.pending > 0);
+          if (!stale) setLoad({ stage: 'ready', lists });
+          else if (changes.current.pending === 0) attempt();
+          else changes.current.again = attempt;
+        })
+        .catch((error: unknown) => {
+          if (!current) return;
+          const failed: Load = { stage: 'failed', message: failureMessage(failureOf(error)) };
+          // Nothing stale is kept from an earlier read: the failure is said instead — but for a
+          // read in the background, which keeps the lists shown.
+          setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
+        });
+    };
+    attempt();
     return () => {
       current = false;
     };
   }, []);
+
+  /** A creation sent from this screen, counted so a background read cannot undo it; the
+      background read dropped meanwhile is made again once none is on its way. */
+  async function change<T>(run: () => Promise<T>): Promise<ListOutcome<T>> {
+    changes.current.started += 1;
+    changes.current.pending += 1;
+    try {
+      return await attemptListChange(run);
+    } finally {
+      changes.current.pending -= 1;
+      const again = changes.current.again;
+      if (changes.current.pending === 0 && again !== null) {
+        changes.current.again = null;
+        again();
+      }
+    }
+  }
 
   useFocusEffect(useCallback(() => read(), [read]));
 
@@ -201,7 +239,7 @@ export default function ListsScreen() {
           title="Nouvelle liste"
           hint="Une liste de choses à cocher : « Courses », « À faire »…"
           save={async (name) => {
-            const outcome = await attemptListChange(() => listsApi.createList(name));
+            const outcome = await change(() => listsApi.createList(name));
             if (outcome.ok) created(outcome.value);
             return outcome;
           }}

@@ -709,6 +709,34 @@ describe('envoi d’un message', () => {
     stop();
   });
 
+  it('prévient que les listes ont bougé quand une autre discussion s’ouvre après qu’un outil des listes a agi (#342)', async () => {
+    const listener = jest.fn();
+    const stop = onListsChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'ajoute des éléments à « Courses »', 'lists'),
+      toolResult(1, 'a ajouté des éléments à « Courses »', {
+        tool: 'lists',
+        list: listCard('added', 'Courses', [{ text: 'Lait' }]),
+      }),
+    );
+    await waitFor(() => {
+      const { keys, messages } = harness.store.getState();
+      expect(messages[keys.at(-1) ?? '']?.activity?.[0]?.state).toBe('done');
+    });
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    // Le serveur garde ce que l'outil a fait : les pages des listes se relisent quand même.
+    await waitFor(() => {
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+    stop();
+  });
+
   it('ne prévient pas d’une réponse en erreur sans outil des listes', async () => {
     const listener = jest.fn();
     const stop = onListsChanged(listener);
@@ -3855,16 +3883,16 @@ describe('carte d’action', () => {
       reads.answer(json({ messages: both(created, other) }));
       await read;
 
-      expect(harness.store.getState().actionState(ACTION_ID)).toBe('done');
-      expect(harness.store.getState().actionState(other.id)).toBe('running');
+      expect(harness.store.getState().shownAction(ACTION_ID)?.state).toBe('done');
+      expect(harness.store.getState().shownAction(other.id)?.state).toBe('running');
     });
 
-    it('dit où en est une action montrée', async () => {
+    it('rend une action montrée, telle qu’elle est montrée', async () => {
       const harness = setupWith(() => json({ messages: withActions([running]) }));
       await openConversation(harness);
 
-      expect(harness.store.getState().actionState(ACTION_ID)).toBe('running');
-      expect(harness.store.getState().actionState(toolCallId(9))).toBeUndefined();
+      expect(harness.store.getState().shownAction(ACTION_ID)).toEqual(running);
+      expect(harness.store.getState().shownAction(toolCallId(9))).toBeUndefined();
     });
 
     it('une relecture en retard ne fait pas reculer la carte', async () => {

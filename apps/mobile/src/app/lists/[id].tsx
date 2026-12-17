@@ -81,15 +81,21 @@ export default function ListScreen() {
   // La relecture lancée hors du focus (élément disparu) : annulée à la fermeture de l'écran,
   // et recouverte par la suivante, pour ne rien écrire de périmé dans un écran démonté.
   const cancelPendingRead = useRef<(() => void) | null>(null);
-  // Les changements faits sur cet écran : combien ont commencé, combien sont encore en route.
-  // Une relecture de fond (#277) partie avant l'un d'eux, ou rendue pendant, est périmée.
-  const changes = useRef({ started: 0, pending: 0 });
+  // Les changements faits sur cet écran : combien ont commencé, combien sont encore en route, et
+  // la relecture de fond à refaire une fois qu'ils sont finis. Une relecture de fond (#277)
+  // partie pendant l'un d'eux, avant, ou rendue pendant, est périmée (#342).
+  const changes = useRef<{ started: number; pending: number; again: (() => void) | null }>({
+    started: 0,
+    pending: 0,
+    again: null,
+  });
 
   /** Reads the list. The returned `done` says whether the read answered with a list (the
       callers that must know — say, to announce a gone element — wait for it); `cancel` keeps a
       still-running read from writing anything. A `background` read (a reply of Murphy's ended,
-      #277) changes nothing the owner did meanwhile: its answer is dropped if a change started
-      since or is still on its way, and its failure keeps the list shown. */
+      #277) changes nothing the owner did meanwhile: its answer is dropped if a change was on its
+      way at its start, started since or is still on its way, and it is made again once none is
+      (#342); its failure keeps the list shown. */
   const read = useCallback(
     (background = false): { cancel: () => void; done: Promise<boolean> } => {
       if (id === undefined) {
@@ -97,36 +103,47 @@ export default function ListScreen() {
         return { cancel: () => undefined, done: Promise.resolve(false) };
       }
       let current = true;
-      const startedBefore = changes.current.started;
-      const stale = () =>
-        background && (changes.current.started !== startedBefore || changes.current.pending > 0);
-      const done = listsApi
-        .getList(id)
-        .then((detail) => {
-          if (current && !stale()) {
-            setLoad({ stage: 'ready', list: detail.list, items: detail.items });
-          }
-          return true;
-        })
-        .catch((failure: unknown) => {
-          if (!current) return false;
-          const failed: Load = { stage: 'failed', message: failureMessage(failureOf(failure)) };
-          // Nothing stale is kept from an earlier read: the failure is said instead — but for a
-          // read in the background, which keeps the list shown.
-          setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
-          return false;
-        });
+      const attempt = (): Promise<boolean> => {
+        const startedBefore = changes.current.started;
+        const busyAtStart = changes.current.pending > 0;
+        return listsApi
+          .getList(id)
+          .then((detail) => {
+            if (!current) return true;
+            const stale =
+              background &&
+              (busyAtStart ||
+                changes.current.started !== startedBefore ||
+                changes.current.pending > 0);
+            if (!stale) setLoad({ stage: 'ready', list: detail.list, items: detail.items });
+            else if (changes.current.pending === 0) void attempt();
+            else
+              changes.current.again = () => {
+                void attempt();
+              };
+            return true;
+          })
+          .catch((failure: unknown) => {
+            if (!current) return false;
+            const failed: Load = { stage: 'failed', message: failureMessage(failureOf(failure)) };
+            // Nothing stale is kept from an earlier read: the failure is said instead — but for
+            // a read in the background, which keeps the list shown.
+            setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
+            return false;
+          });
+      };
       return {
         cancel: () => {
           current = false;
         },
-        done,
+        done: attempt(),
       };
     },
     [id],
   );
 
-  /** A change of the list sent from this screen, counted so a background read cannot undo it. */
+  /** A change of the list sent from this screen, counted so a background read cannot undo it;
+      the background read dropped meanwhile is made again once none is on its way. */
   async function change<T>(run: () => Promise<T>): Promise<ListOutcome<T>> {
     changes.current.started += 1;
     changes.current.pending += 1;
@@ -134,6 +151,11 @@ export default function ListScreen() {
       return await attemptListChange(run);
     } finally {
       changes.current.pending -= 1;
+      const again = changes.current.again;
+      if (changes.current.pending === 0 && again !== null) {
+        changes.current.again = null;
+        again();
+      }
     }
   }
 

@@ -142,9 +142,24 @@ describe('la carte d’un rappel créé par Murphy (#283, maquette section 6)', 
       });
 
       expect(screen.getByText(label)).toBeOnTheScreen();
+      // Le changement arrive après une relecture : le lecteur d'écran l'annonce (#342).
+      expect(screen.getByText(label).props['accessibilityLiveRegion']).toBe('polite');
       expect(screen.queryByRole('button', { name: /^Annuler le rappel/ })).toBeNull();
     },
   );
+
+  it('une discussion restée ouverte passe minuit : « demain » devient « aujourd’hui » (#342)', async () => {
+    await show([{ reminder: reminderCard('created', { dueAt: '2026-12-11T07:00:00.000Z' }) }]);
+    expect(screen.getByText('Demain à 08:00')).toBeOnTheScreen();
+
+    // Le vendredi 11 décembre, 0 h 01 à Paris.
+    await act(async () => {
+      jest.advanceTimersByTime(Date.parse('2026-12-10T23:01:00.000Z') - NOW);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Aujourd’hui à 08:00')).toBeOnTheScreen();
+  });
 
   it('un rappel annulé par Murphy : « Rappel annulé », sans « Annuler »', async () => {
     await show([{ reminder: reminderCard('cancelled') }]);
