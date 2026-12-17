@@ -253,6 +253,73 @@ describe('écran d’une liste', () => {
     });
 
     expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
+    // La relecture ignorée repart une fois le cochage fini : ce que Murphy a changé arrive quand
+    // même (#342).
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(readsBefore + 2);
+    });
+    expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
+  });
+
+  it('une relecture de fond partie pendant un cochage ne le défait pas, et repart ensuite (#342)', async () => {
+    const state = initialState();
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    let releaseCheck: (() => void) | null = null;
+    let releaseRead: ((response: Response) => void) | null = null;
+    let holdingRead = false;
+    const requests = await openScreen(state, (request) => {
+      if (request.method === 'PATCH' && request.path.endsWith('/checked')) {
+        return new Promise<Response>((resolve) => {
+          releaseCheck = () => {
+            const lait = item(10, COURSES.id, 'Lait');
+            const checked = { ...lait, checked: true, checkedAt: '2026-12-08T12:00:00.000Z' };
+            state.items = state.items.map((i) => (i.id === checked.id ? checked : i));
+            resolve(json(checked));
+          };
+        });
+      }
+      if (holdingRead && request.method === 'GET' && request.path === `/lists/${COURSES.id}`) {
+        holdingRead = false;
+        return new Promise<Response>((resolve) => {
+          releaseRead = resolve;
+        });
+      }
+      return undefined;
+    });
+    const reads = () => calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+    const readsBefore = reads();
+
+    await toggle('Lait');
+    await waitFor(() => {
+      expect(calls(requests, 'PATCH', /checked$/)).toBe(1);
+    });
+    // La relecture part alors que le cochage est en route : sa réponse peut le précéder.
+    holdingRead = true;
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(reads()).toBe(readsBefore + 1);
+    });
+    await act(async () => {
+      releaseCheck?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith('Lait coché');
+    });
+    // Elle arrive après la fin du cochage, avec Lait encore à faire.
+    await act(async () => {
+      releaseRead?.(json({ list: COURSES, items: initialState().items }));
+      await Promise.resolve();
+    });
+
+    expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
+    await waitFor(() => {
+      expect(reads()).toBe(readsBefore + 2);
+    });
+    expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
   });
 
   it('montre « Chargement… » pendant la lecture', async () => {
