@@ -23,9 +23,11 @@ import { DATETIME_TOOL_NAME, localDateTime, serverTimeZone } from '../src/tools/
 import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
 import { LISTS_DELETE_TOOL_NAME } from '../src/tools/listsDelete.js';
 import { MEMORY_FULL, MEMORY_TOOL_NAME } from '../src/tools/memory.js';
+import { REMINDERS_TOOL_NAME } from '../src/tools/reminders.js';
 import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../src/tools/searchConversations.js';
 import { SearchError, type SearchService } from '../src/tools/searxng.js';
+import { TIMERS_TOOL_NAME } from '../src/tools/timers.js';
 import { TRAINING_PROGRAM_TOOL_NAME } from '../src/tools/trainingPlan.js';
 import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import {
@@ -261,6 +263,38 @@ export const E2E_LISTS_DELETE_TRIGGER = 'supprime ma liste de courses';
 const LISTS_DELETE_ARGUMENTS = JSON.stringify({ list: 'Courses' });
 /** Murphy's reply once the deletion was proposed: the card asks the owner. */
 export const E2E_LISTS_DELETE_REPLY = 'Je te propose de la supprimer : confirme sur la carte.';
+
+/**
+ * Words that make the fake model create a reminder « Prendre les vitamines » every day at 08:00,
+ * from tomorrow on, in the time zone of the server: never a day gone by, whatever the hour of the
+ * run. A pass may leave one more: reminders may share a text.
+ */
+export const E2E_REMINDER_REPEAT_TRIGGER = 'rappelle moi chaque matin';
+/** Murphy's reply once the reminder was created: the card says the rest. */
+export const E2E_REMINDER_REPEAT_REPLY = 'C’est noté, je te le rappellerai chaque matin.';
+/** Words that make the fake model launch a ten-minute timer for the pasta. */
+export const E2E_TIMER_TRIGGER = 'lance un minuteur';
+const TIMER_ARGUMENTS = JSON.stringify({ action: 'start', minutes: 10, label: 'Pâtes' });
+/** Murphy's reply once the timer runs: the card counts down. */
+export const E2E_TIMER_REPLY = 'C’est parti pour dix minutes.';
+/** Words of a reminder without an hour: the fake model asks for it, and creates nothing. */
+export const E2E_REMINDER_VAGUE_TRIGGER = 'rappelle moi d appeler le garage';
+/** Murphy's question when the hour of a reminder is missing. */
+export const E2E_REMINDER_HOUR_QUESTION = 'À quelle heure veux-tu que je te le rappelle ?';
+/** Murphy's reply when the reminders or the timers refused. */
+const E2E_REMINDERS_REFUSED_REPLY = 'Je n’ai pas pu toucher à tes rappels.';
+
+/** The creation of the reminder of every morning, from tomorrow on, on the server's day. */
+function reminderRepeatArguments(): string {
+  const tomorrow = addDays(localDateTime(new Date(), serverTimeZone()).day, 1);
+  return JSON.stringify({
+    action: 'create',
+    text: 'Prendre les vitamines',
+    day: tomorrow,
+    time: '08:00',
+    repeat: 'daily',
+  });
+}
 
 /**
  * Words that make the fake model propose a training program on the card « Créer le programme »,
@@ -875,14 +909,17 @@ function afterSearch(result: unknown): StreamScenario {
  * The answer of the fake model to a reply's request: after the results of a web search,
  * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a
  * result of the lists tool, the next step of the adding (`afterLists`); after a result of
- * `lists_delete`, the proposal said; after a result of `training_program_propose`, the reply that
+ * `lists_delete`, the proposal said; after a result of `reminders` or `timers`, the reply that
+ * says it done; after a result of `training_program_propose`, the reply that
  * presents it; after a search in the conversations, a text citing the first
  * excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
  * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
  * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`;
  * to one asking for a search, a call to `web_search` or to `search_conversations`; to one asking
- * to remember, update or forget, a call to `memory`; to one asking to build the program, a call to
+ * to remember, update or forget, a call to `memory`; to one asking for a reminder every morning or
+ * a timer, a call to `reminders` or `timers`, and to a reminder without an hour, the question of
+ * the hour; to one asking to build the program, a call to
  * `training_program_propose`; to one asking for a note, a call to the test
  * write tool; to one reporting a bug or an idea, a call to `report_issue` (`issueRequest`);
  * otherwise `E2E_REPLY`.
@@ -928,6 +965,17 @@ function e2eReply(body: unknown): StreamScenario {
     lastUserText(body).toLowerCase().includes(E2E_LISTS_DELETE_TRIGGER)
   ) {
     return { kind: 'stream', chunks: [E2E_LISTS_DELETE_REPLY] };
+  }
+  for (const [tool, trigger, reply] of [
+    [REMINDERS_TOOL_NAME, E2E_REMINDER_REPEAT_TRIGGER, E2E_REMINDER_REPEAT_REPLY],
+    [TIMERS_TOOL_NAME, E2E_TIMER_TRIGGER, E2E_TIMER_REPLY],
+  ] as const) {
+    const result = endingResultOf(body, tool);
+    if (result === undefined || !lastUserText(body).toLowerCase().includes(trigger)) continue;
+    const { ok } = (typeof result === 'object' && result !== null ? result : {}) as {
+      ok?: unknown;
+    };
+    return { kind: 'stream', chunks: [ok === true ? reply : E2E_REMINDERS_REFUSED_REPLY] };
   }
   const program = endingResultOf(body, TRAINING_PROGRAM_TOOL_NAME);
   if (
@@ -987,6 +1035,18 @@ function e2eReply(body: unknown): StreamScenario {
       kind: 'toolCalls',
       calls: [{ name: LISTS_DELETE_TOOL_NAME, arguments: LISTS_DELETE_ARGUMENTS }],
     };
+  }
+  if (asksFor(body, E2E_REMINDER_REPEAT_TRIGGER)) {
+    return {
+      kind: 'toolCalls',
+      calls: [{ name: REMINDERS_TOOL_NAME, arguments: reminderRepeatArguments() }],
+    };
+  }
+  if (asksFor(body, E2E_TIMER_TRIGGER)) {
+    return { kind: 'toolCalls', calls: [{ name: TIMERS_TOOL_NAME, arguments: TIMER_ARGUMENTS }] };
+  }
+  if (asksFor(body, E2E_REMINDER_VAGUE_TRIGGER)) {
+    return { kind: 'stream', chunks: [E2E_REMINDER_HOUR_QUESTION] };
   }
   if (asksFor(body, E2E_TRAINING_PROGRAM_TRIGGER)) {
     const today = localDateTime(new Date(), serverTimeZone()).day;

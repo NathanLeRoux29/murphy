@@ -1,0 +1,122 @@
+# La page d'une liste, à la main (#278) : le menu des outils ouvre les listes, « Nouvelle liste »
+# crée Bricolage, deux éléments ajoutés depuis le champ du haut, l'un coché descend sous
+# « Cochés (1) », puis « Vider les cochés » le retire. La liste est supprimée à la fin depuis son
+# menu : le compteur du menu des outils, lu par listes-cartes.yaml, n'en garde rien. Demander à
+# Murphy d'ajouter à une liste et la supprimer par la carte de confirmation : listes-cartes.yaml.
+appId: dev.murphy.app
+name: Page d'une liste
+tags:
+  - listes
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir les outils
+- tapOn: Listes
+- extendedWaitUntil:
+    visible:
+      id: lists-screen
+    timeout: 15000
+
+# « Nouvelle liste » : le nom, puis « Créer » ; la liste s'ajoute à la page.
+- extendedWaitUntil:
+    visible:
+      id: lists-new
+    timeout: 10000
+- tapOn:
+    id: lists-new
+- extendedWaitUntil:
+    visible:
+      id: lists-new-panel
+    timeout: 10000
+- tapOn:
+    id: lists-new-name
+- inputText: Bricolage
+- tapOn: Créer
+- extendedWaitUntil:
+    notVisible:
+      id: lists-new-panel
+    timeout: 15000
+- tapOn: Bricolage
+- extendedWaitUntil:
+    visible:
+      id: list-screen
+    timeout: 10000
+- assertVisible:
+    id: list-title
+    text: Bricolage
+
+# Deux éléments, chacun validé par la touche Entrée du clavier.
+- tapOn:
+    id: list-add-field
+- inputText: Perceuse
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      text: Perceuse
+      checked: false
+    timeout: 10000
+- tapOn:
+    id: list-add-field
+- inputText: Chevilles
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      text: Chevilles
+      checked: false
+    timeout: 10000
+- takeScreenshot: listes-page-ajout
+
+# Cocher : l'élément descend sous « Cochés (1) », barré ; l'autre reste en haut.
+- tapOn:
+    text: Perceuse
+    checked: false
+- extendedWaitUntil:
+    visible:
+      text: Perceuse
+      checked: true
+    timeout: 10000
+- assertVisible:
+    text: Perceuse
+    checked: true
+    below: 'Cochés \(1\)'
+- assertVisible:
+    text: Chevilles
+    checked: false
+    above: 'Cochés \(1\)'
+- takeScreenshot: listes-page-coche
+
+# « Vider les cochés » retire l'élément coché, et l'en-tête des cochés avec lui.
+- tapOn: Vider les cochés
+- extendedWaitUntil:
+    notVisible:
+      text: Perceuse
+    timeout: 10000
+- assertNotVisible: 'Cochés \(\d+\)'
+- assertVisible:
+    text: Chevilles
+    checked: false
+- takeScreenshot: listes-page-videe
+
+# La liste supprimée depuis son menu : la page des listes ne l'a plus.
+- tapOn: Menu de la liste
+- extendedWaitUntil:
+    visible:
+      id: list-menu-panel
+    timeout: 10000
+- tapOn: Supprimer
+# La question commence elle aussi par « Supprimer » : le bouton est celui d'en dessous.
+- extendedWaitUntil:
+    visible: 'Supprimer « Bricolage » \? .*'
+    timeout: 10000
+- tapOn:
+    text: Supprimer
+    below: 'Supprimer « Bricolage » \? .*'
+- extendedWaitUntil:
+    visible:
+      id: lists-screen
+    timeout: 15000
+- extendedWaitUntil:
+    notVisible: 'Bricolage.*'
+    timeout: 10000

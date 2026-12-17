@@ -445,6 +445,37 @@ describe('« Arrêter » un minuteur depuis la page Rappels (#282)', () => {
     expect(expoNotificationsMemory.scheduled.size).toBe(0);
   });
 
+  // Le serveur a pris l'arrêt : un téléphone qui refuse de lire ou de retirer ses sonneries (les
+  // notifications refusées, par exemple) ne le fait pas passer pour un échec « hors ligne ».
+  it.each([
+    ['la lecture des sonneries', 'getAllScheduledNotificationsAsync'],
+    ['le retrait de la sonnerie', 'cancelScheduledNotificationAsync'],
+  ] as const)('%s échoue : l’arrêt reste envoyé, rien en file', async (_what, method) => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    await scheduleTimerRing();
+    const spy = jest
+      .spyOn(ExpoNotifications, method)
+      .mockRejectedValueOnce(new Error('notifications refusées'));
+
+    try {
+      await expect(stopTimer(TIMER_ID)).resolves.toBe('sent');
+      await flush();
+    } finally {
+      spy.mockRestore();
+    }
+
+    const queue = JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]') as unknown[];
+    expect(queue).toEqual([]);
+  });
+
   it('hors ligne : l’arrêt attend dans la file, et le téléphone ne sonne déjà plus', async () => {
     offline();
     await scheduleTimerRing();

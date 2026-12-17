@@ -390,11 +390,23 @@ export async function stopTimer(timerId: string): Promise<'sent' | 'queued'> {
       { kind: 'timer-cancel', timerId },
       { queueStorage: syncDeps.queueStorage, send: senderOf(syncDeps) },
     );
-    const scheduled = await notifications.getAllScheduledNotificationsAsync();
+    // Le retrait local ne fait jamais échouer l'arrêt : le serveur l'a déjà pris (ou la file le
+    // garde), et une erreur du téléphone (notifications refusées…) passerait pour « hors ligne ».
+    // La synchronisation qui suit retire ce qui serait resté.
+    let scheduled: Awaited<ReturnType<typeof notifications.getAllScheduledNotificationsAsync>>;
+    try {
+      scheduled = await notifications.getAllScheduledNotificationsAsync();
+    } catch {
+      return sent;
+    }
     for (const entry of scheduled) {
-      const data = entry.request.content.data as Record<string, unknown> | null | undefined;
+      const data = entry.content.data as Record<string, unknown> | null | undefined;
       if (data?.['murphy'] === 'timer' && data['timerId'] === timerId) {
-        await notifications.cancelScheduledNotificationAsync(entry.identifier);
+        try {
+          await notifications.cancelScheduledNotificationAsync(entry.identifier);
+        } catch {
+          // Les autres sonneries de ce minuteur sont tout de même retirées.
+        }
       }
     }
     return sent;

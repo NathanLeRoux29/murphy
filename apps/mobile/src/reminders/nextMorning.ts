@@ -99,7 +99,7 @@ export async function scheduleNextMorning(
   const ringsAt = nextMorningAt(session.day, now);
   const noted = new Set(ringsAt === null ? [] : session.painsDuring.map((pain) => pain.painId));
   for (const entry of await notifications.getAllScheduledNotificationsAsync()) {
-    const data = entry.request.content.data;
+    const data = entry.content.data;
     if (typeof data !== 'object' || data === null) continue;
     const { murphy, painId, sessionId } = data as Record<string, unknown>;
     if (

@@ -57,7 +57,9 @@ export function fakeNotifications(): FakeNotifications {
       return Promise.resolve(
         fake.scheduled.map((one) => ({
           identifier: one.identifier,
-          request: { content: { data: one.data } },
+          // La forme du vrai module : `{ identifier, content, trigger }`, sans `request` autour.
+          content: { data: one.data },
+          trigger: null,
         })),
       );
     },
